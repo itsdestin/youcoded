@@ -28,10 +28,7 @@ describe('defaultPivot', () => {
 
 describe('POSES', () => {
   it('every pose names only known part ids and a valid face', () => {
-    // 'blink' joined the list on 2026-09-04, and it is the only addition a pose
-    // may make: the blink SCHEDULER owns a momentary blink, but a pose owns a
-    // SUSTAINED closed eye, which is what sleeping is. Every rig already ships
-    // a rig-face-blink group, so this costs no theme any new artwork.
+    // 'blink' is for sustained closed eyes (sleep); every rig already ships rig-face-blink.
     for (const pose of Object.values(POSES)) {
       expect(['idle', 'welcome', 'curious', 'shocked', 'dizzy', 'blink', 'happy', 'shutdown']).toContain(pose.face);
       for (const id of Object.keys(pose.parts)) {
@@ -40,12 +37,7 @@ describe('POSES', () => {
     }
   });
 
-  // THE BODY CAN MOVE (2026-09-04). Before this, `rig-body` was allowed by the
-  // type, accepted in a pose, and then silently DROPPED — applyPose skipped it
-  // by name and the spring loop only ever drove limbs. So the promo film's own
-  // power-down could not be reproduced by the shipped app on any theme. Sleeping
-  // is the first behaviour that needs it, and a pose that declares a body
-  // transform nothing applies is worse than one that declares none.
+  // A pose's `rig-body` transform must be applied: applyPose once dropped it silently.
   it('a sleep pose settles the BODY, not just the limbs', () => {
     const sleeps = Object.entries(POSES).filter(([name]) => name.startsWith('sleep'));
     expect(sleeps.length).toBeGreaterThan(0);
@@ -57,9 +49,7 @@ describe('POSES', () => {
       expect(['shutdown', 'blink'], `${name} closes his eyes`).toContain(pose.face);
     }
   });
-  // SIGN-CONVENTION PINS (2026-07-16 workbench): limbs hang down from their
-  // pivot, positive = clockwise. These caught a real bug — the original plan
-  // sketch had the wave crossing the face.
+  // Sign convention: limbs hang from their pivot, positive = clockwise.
   it('welcome raises the right arm OUTWARD (negative rotation)', () => {
     expect(POSES.welcome.parts['rig-arm-right']!.rotate!).toBeLessThan(0);
   });
@@ -96,9 +86,7 @@ describe('stepSpring', () => {
 
 describe('dragTargets', () => {
   it('limbs trail behind horizontal motion (drag right → clockwise-positive lag)', () => {
-    // Hanging limbs pivot at the top: when the body moves right the tips lag
-    // back-LEFT of the pivot, which is a CLOCKWISE (positive) rotation.
-    // Pinned after the 2026-07-16 dev test — the original sign read backwards.
+    // Body moves right, hanging tips lag left of the pivot: clockwise (positive).
     const t = dragTargets(10, 0);
     expect(t['rig-arm-left']).toBeGreaterThan(0);
     expect(t['rig-leg-left']).toBeGreaterThan(0);

@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// jsdom ships NO canvas 2D context: getContext('2d') returns null and logs
-// "Not implemented". The lens must survive that — which is also a real
-// production defense on a context-starved device, so it is worth pinning.
-import React from 'react';
+// jsdom has no 2D canvas context; the lens must survive that (as on a starved device).
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -81,9 +78,7 @@ describe('Loupe', () => {
   });
 
   it('hides over a control that must stay usable', () => {
-    // The lens parked itself on top of the pill that turns it off, making the
-    // magnifier impossible to switch off (reported 2026-08-27). Anything marked
-    // data-loupe-block is off limits.
+    // The lens must not park on the pill that turns it off (data-loupe-block).
     const block = document.createElement('div');
     block.setAttribute('data-loupe-block', '');
     block.getBoundingClientRect = () => ({
@@ -105,10 +100,7 @@ describe('Loupe', () => {
   });
 
   it('hides outside the pane that clips the picture', () => {
-    // A picture zoomed past its pane is only trimmed by CSS overflow: its rect
-    // still reports the whole untrimmed box, so hit-testing the picture alone
-    // sent the lens out over the chat pane, magnifying off-screen margin
-    // (reported 2026-08-27). The clip box is the second gate.
+    // A zoomed picture's rect reports its untrimmed box, so the clip box is a second gate.
     const pane = document.createElement('div');
     pane.getBoundingClientRect = () => ({
       left: 100, top: 100, right: 400, bottom: 500, width: 300, height: 400, x: 100, y: 100, toJSON: () => ({}),
@@ -130,9 +122,7 @@ describe('Loupe', () => {
   });
 
   it('goes quiet behind a dialog', () => {
-    // Reported 2026-08-27: with a dialog open, the lens kept tracking and
-    // painting behind the scrim. It should not react when it is not the surface
-    // being pointed at.
+    // With a dialog open the lens must not track behind the scrim.
     const { container } = render(
       <Loupe resolveSource={() => ({ el: sourceEl() })} displayScale={1} />,
     );
@@ -142,9 +132,7 @@ describe('Loupe', () => {
     tick();
     expect(lens()).toBe('visible');
 
-    // A scrim element is mounted at ALL times and fades in/out, so an invisible
-    // one must NOT hide the lens — testing for mere presence stopped the
-    // magnifier working entirely (2026-08-27).
+    // The scrim is always mounted, so an invisible one must not hide the lens.
     const idle = document.createElement('div');
     idle.className = 'layer-scrim';
     idle.style.opacity = '0';

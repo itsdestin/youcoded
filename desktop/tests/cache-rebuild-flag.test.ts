@@ -1,12 +1,5 @@
-// The expected-rebuild flag (cache follow-ups item 8, backend half).
-//
-// A cache miss is either EXPECTED — the harness itself moved the prefix (a
-// prune commit, a summary, a model swap) — or a surprise that means one of the
-// cache fixes regressed. The harness knows every time it moves the prefix, so it
-// marks the next request and the turn that carried it. Anything with low cache
-// reads and no flag is a regression to investigate; anything with the flag is
-// the known price of that event. Without this, a regression in items 1–7 is
-// invisible: requests keep succeeding, the bill is just higher.
+// The expected-rebuild flag: when the harness moves the prompt prefix itself (prune, summary, model swap) it
+// marks the next request and turn, so low cache reads without the flag mean a regression.
 import { describe, it, expect } from 'vitest';
 import { makeSession, scriptModel, drainTurn } from './helpers/harness-fakes';
 import { FAKE_SUMMARY } from './helpers/harness-fakes';

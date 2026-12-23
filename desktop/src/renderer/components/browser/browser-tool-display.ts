@@ -1,15 +1,13 @@
-// The Browser's tool-card wording (2026-10-13), shared by native ("BrowserAct")
-// and Claude Code ("mcp__youcoded-browser-<id>__BrowserAct") calls — ToolCard's
-// friendlyToolDisplay hands every Browser call here (shared/browser-types.ts
-// browserToolOf). Past tense once done, "-ing" while running, like every card.
+// The Browser's tool-card wording, shared by native ("BrowserAct") and Claude Code
+// ("mcp__youcoded-browser-<id>__BrowserAct") calls via shared/browser-types.ts browserToolOf.
+// Past tense once done, "-ing" while running, like every card.
 
 function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max) + '…' : s;
 }
 
-/** Plain-language card labels for the Browser's steps. Typed text is never
- *  shown when the field looks like a password, card number or other secret
- *  (design review UX #16) — the card says "(hidden)" instead. */
+/** Plain-language card labels. Typed text is never shown when the field looks like a password, card
+ *  number or other secret; the card says "(hidden)". */
 export function browserToolDisplay(name: string, input: Record<string, unknown>, active: boolean): { label: string; detail: string } {
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const hostOfUrl = (u: string) => { try { return new URL(/^[a-z]+:/i.test(u) ? u : `https://${u}`).host; } catch { return u; } };
@@ -19,7 +17,7 @@ export function browserToolDisplay(name: string, input: Record<string, unknown>,
     case 'BrowserHistory': return { label: active ? `Going ${str(input.direction)}` : `Went ${str(input.direction)}`, detail: '' };
     case 'BrowserZoom': return { label: active ? 'Setting page zoom' : 'Set page zoom', detail: `· ${input.zoom === 'auto' ? 'Automatic' : String(input.zoom) + '%'}` };
     case 'BrowserNavigate': {
-      // WHY: old transcripts/queued callers still use Navigate for zoom; never label it "Opened ".
+      // Older transcripts and queued callers use Navigate for zoom; never label it "Opened ".
       if (!input.url && !input.go && input.zoom !== undefined) return browserToolDisplay('BrowserZoom', input, active);
       const go = str(input.go);
       if (go) return { label: active ? `Going ${go}` : `Went ${go}`, detail: '' };

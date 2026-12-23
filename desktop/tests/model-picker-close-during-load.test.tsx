@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, act, fireEvent, screen } from '@testing-library/react';
 import ModelPicker from '../src/renderer/components/model/ModelPicker';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 
-// Closing the panel while a load is still in flight used to drop the answer and never ask again.
+// Closing the panel mid-load must not drop the answer for good.
 describe('ModelPicker — closing while a load is in flight', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -28,4 +27,19 @@ describe('ModelPicker — closing while a load is in flight', () => {
     await act(async () => { await Promise.resolve(); });
     expect(list).toHaveBeenCalledTimes(3);
   });
+});
+
+it('lists a model downloaded to this computer before anything is searched or starred', async () => {
+  (window as any).claude = {
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
+    providers: {
+      list: vi.fn().mockResolvedValue([{ id: 'local', label: 'Local', ready: true, type: 'local-engine' }]),
+      catalog: vi.fn().mockResolvedValue([{ id: 'tiny-model', providerId: 'local', label: 'Tiny Model' }]),
+    },
+    models: { onDownloadProgress: () => () => {} },
+  };
+  render(<ModelPicker {...({ value: null, onSelect: () => {}, includeClaude: false } as any)} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+  expect(await screen.findByText('Tiny Model')).toBeInTheDocument();
+  cleanup(); delete (window as any).claude;
 });

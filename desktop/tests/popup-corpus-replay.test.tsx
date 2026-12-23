@@ -1,21 +1,8 @@
 // @vitest-environment jsdom
-// Every real capture in tests/fixtures/popup-corpus/ replayed through the
-// app's own pop-up detector (usePromptDetector), with the hook system's
-// permission event simulated at realistic delays.
-//
-// WHY: the detector now gives a card to ANY Claude Code dialog that takes the
-// keyboard mid-session, not just the ones it knows by name. Ordinary
-// permission, question and plan menus look the same on screen — they belong
-// to the hook system's cards, and must never get a second card. So for every
-// capture, with the hook event arriving at once, after 150 ms, after 400 ms,
-// after 1.5 s (later than the generic card's 1 s wait), or never:
-//   • a hook-owned menu gets NO detector card while its hook card is up — and
-//     one that went up before a late hook is withdrawn when the hook arrives;
-//   • with no hook at all, at most one fallback card per menu;
-//   • a moment with no pop-up never gets a card (quoted menus in replies,
-//     numbered lists, suggestion lists, the status line…);
-//   • every card is dismissed once its pop-up is gone (a stale card would
-//     block every send — hasPendingInteraction).
+// Every capture in fixtures/popup-corpus/ replayed through usePromptDetector, with the hook permission
+// event arriving at once, late (beyond the generic card's wait) or never. A hook-owned menu never
+// gets a second card (one raised early is withdrawn); with no hook, at most one fallback card; no
+// pop-up, no card; and every card goes once its pop-up does (a stale one blocks every send).
 import fs from 'fs';
 import path from 'path';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';

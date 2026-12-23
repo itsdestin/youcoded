@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
-import { JoinRefused, SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
+import { SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
 import { RelayClient } from '../../src/main/mesh/relay-client';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { JoinWorld, sameRoster, sleep, until } from './join-world';
@@ -13,7 +13,7 @@ let W: JoinWorld;
 afterEach(async () => { await W?.close(); });
 
 describe('two sets of one join', () => {
-  it('B (a set of one) pairs to A (a set of one): A\'s person is asked "Add this device?" with both lists, B\'s person is NOT asked a second question (design 2.4), and they end as ONE set with A\'s identity', async () => {
+  it('B (a set of one) pairs to A (a set of one): A\'s person is asked "Add this device?" with both lists, B\'s person confirms the number, and they end as ONE set with A\'s identity', async () => {
     W = await new JoinWorld().init();
     await W.boot('A', { holdings: async () => ({ chats: 630, projects: 9 }) }); await W.boot('B', { holdings: async () => ({ chats: 212, projects: 4 }) });
     await W.get('A').createSet(); await W.get('A').openRelay(); await W.get('B').createSet(); await W.get('B').openRelay();
@@ -24,7 +24,7 @@ describe('two sets of one join', () => {
     let asked = false;
     expect(W.get('B').isSetOfOne()).toBe(true);
     const { hostPrompt } = await W.pair('A', 'B', { onJoinPrompt: () => { asked = true; } });
-    expect(asked, 'a device whose set is only itself is not asked to combine').toBe(false);
+    expect(asked, 'the person at the new device confirms too').toBe(true);
     expect(hostPrompt!.joining!.counts).toEqual({ chats: 212, projects: 4 });
     // the host's screen names every device that will end up together (the joining one first), read from B's signed roster
     expect(hostPrompt!.joining!.devices.map((d) => d.name)).toEqual(['B']);
@@ -229,14 +229,13 @@ describe('a kill at every durable step', () => {
         const preparedBefore = SWITCH_STEPS.indexOf(step) >= SWITCH_STEPS.indexOf('next-keys-written');
         if (preparedBefore || who === 'companion') {
           // WHY 240 s of REAL time (full-suite run at load ~130: the wait timed out at 60 s, then the same file passed alone): the restart resumes the merge by itself and on a timer
-          // (service.ts activate -> afterChange -> join-flow maybeMove at start, again on every relay ready/connect and every heads tick, plus the 3 s follow retry), and it logs nothing when it
+          // (service.ts activate -> afterChange -> join-flow maybeMove at start, again on every heads tick, plus the 3 s retry), and it logs nothing when it
           // succeeds, so a slow merge and a stuck one look the same in the log. Alone it merges in ~1 s; this is a bound on a starved machine, not a pause the merge needs.
           try { await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 240_000); }
           catch (e) {
             // WHY the failure carries the evidence: what the restarted device holds on disk and what it logged says which retry never came (diagnostic only)
             const d = W.devs.get(victim)!.dir; const ls = (x: string): string => { try { return fs.readdirSync(x).join(','); } catch { return '-'; } };
-            let moves = '-'; try { moves = fs.readFileSync(path.join(d, 'mesh', 'moves.json'), 'utf8'); } catch { /* diagnostic only */ }
-            throw new Error(`${(e as Error).message}\nDIAG dir=${ls(path.join(d, 'mesh'))} next=${ls(path.join(d, 'mesh', 'next'))} moves=${moves} kinds=${W.get(victim).status().rosterIds.length}\nLOG\n${W.logs.filter((l) => l.startsWith(`${victim} `)).slice(-40).join('\n')}`);
+            throw new Error(`${(e as Error).message}\nDIAG dir=${ls(path.join(d, 'mesh'))} next=${ls(path.join(d, 'mesh', 'next'))} kinds=${W.get(victim).status().rosterIds.length}\nLOG\n${W.logs.filter((l) => l.startsWith(`${victim} `)).slice(-40).join('\n')}`);
           }
           await W.settle(['A', 'B', 'C'], 240_000);
           await sameRoster(W, ['A', 'B', 'C']);
@@ -255,7 +254,7 @@ describe('a kill at every durable step', () => {
 });
 
 // ---------------------------------------------------------------- a failure that is NOT a kill: nobody restarts the device, so the retry must come from the device itself
-describe('a companion whose own follow fails once, without a restart', () => {
+describe('a device whose own follow fails once, without a restart', () => {
   for (const step of ['next-roster-written', 'next-keys-written', 'keys-committed', 'roster-in-place'] as const) {
     it(`still ends merged by itself when one attempt fails at "${step}" (the device is not restarted)`, async () => {
       W = await new JoinWorld().init();
@@ -300,7 +299,7 @@ describe('the abandoned set', () => {
 });
 
 describe('removals around the merge', () => {
-  it('a device removed in the old set while the joiner had not heard of it is never admitted to the merged set (the gateway checks the old set as it is now, before sealing anything), and gets nothing', async () => {
+  it('a device removed in the old set while the joiner had not heard of it ends removed in the merged set (the device that removed it writes the removal there when it follows), and gets nothing', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'D']) await W.boot(n);
     await W.makeSet('A'); await W.makeSet('B', 'C', 'D');
@@ -321,121 +320,76 @@ describe('removals around the merge', () => {
   }, 240_000);
 });
 
-describe('a companion is asked first (the product behaviour): what it is shown, and what a no leaves behind', () => {
-  it('shows who moved it, the set, and every device it has never seen (name and short fingerprint); nothing changes until yes; on yes it is welcomed and follows', async () => {
-    W = await new JoinWorld().init();
-    await W.boot('A'); await W.boot('B'); await W.boot('C', { moveConsent: 'ask' });
-    await W.makeSet('A'); await W.makeSet('B', 'C');
-    const aSet = await W.setIdOf('A'); const cSet = await W.setIdOf('C');
-    await W.pair('A', 'B');
-    await until(() => W.get('C').pendingMove() !== null, 'C is asked');
-    const q = W.get('C').pendingMove()!;
-    expect(q.fromName).toBe('B');
-    expect(q.toSet).toBe(aSet);
-    expect(q.devices.map((d) => d.name).sort()).toEqual(['A', 'B', 'C']);
-    expect(q.unseen.map((d) => d.name)).toEqual(['A']); // A is the only device C has never seen
-    expect(q.unseen[0].fingerprint).toMatch(/^[0-9a-f]{8}$/);
-    await sleep(500); // settle: it must not move by itself
-    expect(await W.setIdOf('C')).toBe(cSet);
-    expect(W.get('A').status().activeDevices).not.toContain(W.deviceId('C')); // not listed in the host's set before its yes
-    await W.get('C').decideMove(true);
-    await until(async () => (await W.setIdOf('C')) === aSet, 'C welcomed and moved', 60_000);
-    await W.settle(['A', 'B', 'C']);
-    // The device that moved is not told about devices that were already in the set it chose to join (it joined into that history);
-    // the other devices are told about it, naming the device that signed its admission.
-    expect(await W.get('C').deviceNotices()).toEqual([]);
-    // B signed C's admission, so A is told "C was added by B" and B (which did it) is not.
-    const atA = await W.get('A').deviceNotices();
-    expect(atA.map((n) => `${n.kind}:${n.name}<-${n.byName}`)).toEqual(['added:C<-B']);
-    expect(await W.get('B').deviceNotices()).toEqual([]);
-    await W.get('A').ackDeviceNotices(atA.map((n) => n.key));
-    expect(await W.get('A').deviceNotices()).toEqual([]);
-  }, 120_000);
-  it('says no: stays in its old set whole, is not listed in the host set, and holds no working copy of that set\'s secret', async () => {
-    W = await new JoinWorld().init();
-    await W.boot('A'); await W.boot('B'); await W.boot('C', { moveConsent: 'ask' });
-    await W.makeSet('A'); await W.makeSet('B', 'C');
-    const cSet = await W.setIdOf('C'); const aSet = await W.setIdOf('A');
-    await W.pair('A', 'B');
-    await until(() => W.get('C').pendingMove() !== null, 'C is asked');
-    await W.get('C').decideMove(false);
-    await until(async () => (await W.setIdOf('B')) === aSet, 'B merged', 60_000);
-    await sleep(2000); // settle: nothing may move C now
-    expect(await W.setIdOf('C')).toBe(cSet);
-    expect(W.get('C').pendingMove()).toBeNull();
-    expect(W.get('A').status().activeDevices).not.toContain(W.deviceId('C'));
-    expect(W.get('A').status().activeDevices).toHaveLength(2);
-    // nothing on C's disk opens the host set's secret: look for its 32 bytes anywhere under C's folder
-    const secret = (await W.get('A').keys.load())!.secrets.get(1)!;
-    const found: string[] = [];
-    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (fs.readFileSync(f).includes(secret)) found.push(f); } };
-    walk(W.devs.get('C')!.dir);
-    expect(found).toEqual([]);
-  }, 120_000);
-});
+// ---------------------------------------------------------------- what moves over, and what is said when something could not
+const rosterNames = (n: string): string[] => W.get(n).roster.activeDevices().map((d) => d.name).sort();
+const inSet = async (n: string): Promise<string> => W.setIdOf(n);
 
-describe('a set of more than one device is still asked (the confirmation stays for real sets)', () => {
-  it('B+C (two devices) pairs to A: the joining person is shown both lists and what each side holds, and must say yes; a set that once had a companion, now removed, is asked too', async () => {
-    W = await new JoinWorld().init();
-    await W.boot('A', { holdings: async () => ({ chats: 630, projects: 9 }) }); await W.boot('B', { holdings: async () => ({ chats: 212, projects: 4 }) }); await W.boot('C');
-    await W.makeSet('A'); await W.makeSet('B', 'C');
-    await until(() => W.get('B').status().pendingDevices.length === 0, 'B and C finished pairing');
-    expect(W.get('B').isSetOfOne()).toBe(false);
-    let shown = false;
-    await W.pair('A', 'B', { onJoinPrompt: (p) => { shown = true; expect(p.host.counts).toEqual({ chats: 630, projects: 9 }); expect(p.mine.counts).toEqual({ chats: 212, projects: 4 }); expect(p.mine.devices.map((d) => d.name).sort()).toEqual(['B', 'C']); } });
-    expect(shown).toBe(true);
-  }, 120_000);
-  it('a former two-device set reduced to one device is NOT a set of one (the removed companion may still hold the secret): it is asked', async () => {
+describe('every device of both sets ends up in one, asking nothing', () => {
+  it('a chat named on a device the joining set had already removed keeps its name and lines everywhere, and that device stays removed', async () => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B'); await W.boot('C');
-    await W.makeSet('A'); await W.makeSet('B', 'C');
-    await until(() => W.get('B').status().pendingDevices.length === 0, 'B and C finished pairing');
+    await W.makeSet('B', 'C');
+    const file = chatPath(W.devs.get('C')!.claudeDir, S1);
+    fs.writeFileSync(file, Buffer.concat([...exchange(1, S1), ...exchange(2, S1)]));
+    await W.get('C').chatFeedPoke();
+    const chat = `claude-code:${S1}`;
+    const row = async (n: string): Promise<string> => { const r = (await W.get(n).chats()).find((x) => x.chatId === chat); return r ? `${r.title}|${r.state}|${r.versions.map((v) => v.lines).join(',')}` : 'absent'; };
+    await until(async () => (await row('B')).endsWith('|10'), 'B holds the chat', 40_000);
+    await W.get('C').renameChat(chat, 'named on C');
+    await until(async () => (await row('B')).startsWith('named on C'), 'B sees the name');
+    await W.get('B').renameChat(chat, 'named on B after C');
     await W.get('B').removeDevice(W.deviceId('C'));
-    await until(() => W.get('B').status().activeDevices.length === 1, 'B is alone again');
-    expect(W.get('B').isSetOfOne(), 'one active device, but a companion existed: not a set of one').toBe(false);
-    let shown = false;
-    await W.pair('A', 'B', { onJoinPrompt: () => { shown = true; } });
-    expect(shown, 'the confirmation question is asked').toBe(true);
+    const before = await row('B');
+    expect(before).toBe('named on B after C|ok|10');
+    await W.get('A').createSet(); await W.get('A').openRelay(); await W.ready('A');
+    await W.pair('A', 'B');
+    await until(async () => (await row('A')) === before && (await row('B')) === before, 'the chat is the same on A and B', 40_000);
+    expect(rosterNames('A')).toEqual(['A', 'B']);
+    expect(W.get('A').status().removedDevices).toContain(W.deviceId('C'));
   }, 120_000);
-});
 
-describe('a set of one that stops being one before the offer arrives is asked after all', () => {
-  it('the answer is decided when the offer arrives, not when the join began', async () => {
+  it('a device the note did not know of is added by one that follows it, which posts its own note', async () => {
     W = await new JoinWorld().init();
-    await W.boot('A'); await W.boot('B');
-    await W.makeSet('A'); await W.get('B').createSet(); await W.get('B').openRelay(); await W.ready('B');
-    const spy = vi.spyOn(W.get('B'), 'isSetOfOne');
-    spy.mockReturnValueOnce(true).mockReturnValue(false);                     // a set of one when the join begins; a companion has joined it by the time the offer comes
-    let asked = false;
-    await W.pair('A', 'B', { onJoinPrompt: () => { asked = true; } });
-    expect(asked, 'the person is asked: it is a real set now').toBe(true);
-    vi.restoreAllMocks();
-  }, 120_000);
-});
-
-describe('a late companion is told, by name, that it was left behind (review t6/t8b, real services)', () => {
-  it('D is admitted to the old set after A\'s person saw the list: D stays in the old set, A\'s set never lists it, and D reports it', async () => {
-    W = await new JoinWorld().init();
-    await W.boot('A'); await W.boot('B'); await W.boot('C'); await W.boot('D');
-    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.get('A').openRelay(); await W.ready('A');
-    const A = W.get('A'); const B = W.get('B');
-    const { code } = await A.openPairingViaRelay();
-    await B.joinWithCode(code);
-    await until(() => !!A.pairingPrompt(), 'host prompt');
-    const prompt = A.pairingPrompt()!;
-    expect(prompt.joining!.devices.map((d) => d.name).sort()).toEqual(['B', 'C']);
-    await W.pair('C', 'D'); // D is admitted to the old set while the host's person is still looking
-    await until(() => B.status().activeDevices.length === 3, 'B hears about D', 30_000);
-    await A.hostPairingDecide(prompt.conn, true);
-    await until(() => !!B.joinPrompt(), 'joiner prompt');
-    B.joinDecide(true);
-    await until(() => B.joinStatus().done || !!B.joinStatus().failed, 'B done', 60_000);
-    const aSet = await W.setIdOf('A');
-    await until(async () => (await W.setIdOf('C')) === aSet, 'C moved', 60_000);
-    await until(() => W.get('D').status().leftInOldSet !== null, 'D is told', 60_000);
-    expect(W.get('D').status().leftInOldSet!.by).toBe('B');
-    expect(await W.setIdOf('D')).not.toBe(aSet);
-    expect(A.status().activeDevices).toHaveLength(3); // A, B, C: never D
-    expect(A.status().activeDevices).not.toContain(W.deviceId('D'));
+    for (const n of ['A', 'B', 'C', 'D']) await W.boot(n);
+    await W.makeSet('A'); await W.makeSet('B', 'C');
+    W.get('B').setOffline(true);           // B's note is written without ever having heard of D
+    await W.pair('C', 'D');
+    await W.pair('A', 'B', { waitDone: false });
+    await sleep(300);
+    W.get('B').setOffline(false);
+    const aSet = await inSet('A');
+    await until(async () => (await inSet('C')) === aSet && (await inSet('D')) === aSet, 'C followed and passed it on to D', 90_000);
+    await W.settle(['A', 'B', 'C', 'D'], 60_000);
+    await sameRoster(W, ['A', 'B', 'C', 'D']);
+    expect((await W.get('D').joinedBy())!.by).toBe(W.deviceId('C'));
+    expect((await W.get('C').joinedBy())!.by).toBe(W.deviceId('B'));
   }, 240_000);
+
+  it('a device that removed the joining one before reading its note stays where it is, keeps the others with it, and can say who was invited', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C', 'D']) await W.boot(n);
+    await W.makeSet('A'); await W.makeSet('B', 'C', 'D');
+    const bSet = await inSet('B');
+    await W.stop('D');
+    W.get('C').setOffline(true);
+    await W.pair('A', 'B');
+    await W.get('C').removeDevice(W.deviceId('B'));
+    W.get('C').setOffline(false);
+    await W.boot('D');
+    await until(() => W.get('D').status().removedDevices.includes(W.deviceId('B')), 'D hears of the removal', 40_000);
+    await sleep(1500); // nothing may move after that
+    expect(await inSet('C')).toBe(bSet);
+    expect(await inSet('D')).toBe(bSet);
+    expect(W.get('C').status().removedInviters).toEqual([{ by: W.deviceId('B'), listed: expect.arrayContaining([W.deviceId('D')]) }]);
+  }, 180_000);
+
+  it('a device back after longer than the relay keeps things, with nobody there, can say so', async () => {
+    W = await new JoinWorld().init();
+    await W.boot('A'); await W.boot('B'); await W.makeSet('A', 'B');
+    expect(W.get('A').status().othersSilentSince).toBeNull();
+    await W.stop('B'); await W.stop('A');
+    const later = Date.now() + 100 * 24 * 3_600_000;
+    await W.boot('A', { now: () => later + Math.floor(performance.now()) });
+    await until(() => W.get('A').status().othersSilentSince !== null, 'A says it has heard nobody');
+  }, 60_000);
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { type PromptButton } from '../../shared/ink-select-parser';
@@ -8,21 +8,9 @@ import { useIsWatchedChat } from '../state/watch-state';
 
 // --- Kept-card actions (a hook socket died, Claude Code's menu may be live) ---
 //
-// Ported from PR #278 (2026-07-30 permission-ask-timeout spec §3). The card's
-// own buttons answered through the hook socket, which is gone. Re-read the
-// terminal: if Claude Code's menu is still up and EVERY row carries a printed
-// number, offer that menu's own rows as buttons that type the number (a digit
-// picks its row regardless of the cursor — ink-select-parser.menuToButtons).
-// Otherwise say so and offer Dismiss. Resolution comes from the prompt
-// detector's menu-gone rule (or Dismiss), never from the click itself: nothing
-// here can confirm the keystroke landed.
-//
-// The menu must show THIS card's call (kept-card-binding.ts: full path, whole
-// command, MCP server/tool/arguments) — so a card whose ask was already
-// answered does not answer the next DIFFERENT ask; two asks with identical
-// visible input cannot be told apart (see that file). A click re-reads the
-// screen and re-checks the binding before typing, so a 2s-old read can never
-// pick a row (review 2026-09-23, F1/P1).
+// Re-read the terminal: if the menu is up and every row has a number, offer those rows as buttons
+// that type it; else offer Dismiss. A click never resolves the card (nothing confirms it landed).
+// The menu must match THIS card's call (kept-card-binding.ts), re-checked on click.
 const REBIND_POLL_MS = 2000;
 const REBIND_REARM_MS = 2000;
 
@@ -30,7 +18,7 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   sessionId?: string;
   toolName: string;
   input: Record<string, unknown> | undefined;
-  /** The session folder: Claude Code prints paths inside it relative to it. */
+  /** Session folder; Claude Code prints paths relative to it. */
   cwd?: string;
   onDismiss: () => void;
 }) {
@@ -45,8 +33,7 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   const rearm = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    // WHY: kept cards remain mounted in hidden chats; reread immediately on return,
-    // but do not poll terminal buffers for options nobody can see.
+    // Kept cards stay mounted in hidden chats: don't poll unseen, reread on return.
     if (!sessionId || !onScreen || watched) return;
     const read = () => {
       const screen = getVisibleScreenText(sessionId);
@@ -60,15 +47,13 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
 
   const press = (b: PromptButton) => {
     if (!sessionId || clicked || watched) return;
-    // Re-read NOW: the button came from a read up to REBIND_POLL_MS old.
     const fresh = keptCardButtons(getVisibleScreenText(sessionId), toolName, inputRef.current, cwd);
     const same = fresh?.find((f) => f.label === b.label && f.input === b.input);
     setButtons(fresh);
     if (!same) { setChanged(true); return; }
     setChanged(false);
     setClicked(true);
-    // A deliberate menu-driving write (pty-input-gate.ts header): a bare digit,
-    // never arrows + Enter.
+    // Bare digit, never arrows + Enter (pty-input-gate.ts).
     window.claude.session.sendInput(sessionId, b.input);
     rearm.current = setTimeout(() => setClicked(false), REBIND_REARM_MS);
   };

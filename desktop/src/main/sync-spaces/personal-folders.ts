@@ -11,7 +11,7 @@ const SHAPES = ['Devices/#', 'Leases/#', 'Tags/tag_#', ...['claude', 'native'].f
 export const UNWATCHED_PERSONAL = [...WHOLE, 'Conversations/claude', 'Conversations/native'];
 
 /** Hidden things at the top of Personal that the app, git or the operating system makes. Every other hidden file or folder is the person's own (a notes app's settings, say) and travels. */
-export const APP_HIDDEN = ['.youcoded', '.git', '.DS_Store', '._*', '.directory', '.Trash', '.Trash-*', '.Trashes', '.Spotlight-V100', '.fseventsd', '.TemporaryItems', '.DocumentRevisions-V100'] as const;
+const APP_HIDDEN = ['.youcoded', '.git', '.DS_Store', '._*', '.directory', '.Trash', '.Trash-*', '.Trashes', '.Spotlight-V100', '.fseventsd', '.TemporaryItems', '.DocumentRevisions-V100'] as const;
 
 // WHY folded: Windows and macOS see "tags", "Tags" and "Tags." as one folder, so another device could otherwise write into it under another spelling
 const fold = (s: string): string => s.normalize('NFC').toLowerCase().replace(/[. ]+$/, '');

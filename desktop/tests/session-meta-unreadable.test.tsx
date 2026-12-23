@@ -1,18 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The other two note editors never show — or overwrite — a note they could not read.
- *
- * Code review 2026-09-11, F1, on error inventory false message 12. Commit 008eedb4 made both
- * hosts answer `unreadable` for a failed read and taught the close prompt to honour it. The
- * two other editors of the same note did not: useSessionMeta (the in-session tags chip) and
- * usePreviewMeta (the drawer's preview sheet) still loaded a failed read as an empty note,
- * and both save the WHOLE note text on edit — so typing replaced the stored note nobody was
- * shown.
- *
- * WHY the drawer half is not here (Plan B, 2026-09-16): "SessionDrawer renders its note editor
- * only behind previewMeta.unreadable" is the ast-grep rule note-editor-guarded-on-unreadable in
- * the workspace's scripts/ast-grep/rules/.
- */
+* The other two note editors (tags chip and drawer preview) never show or overwrite a note they could
+* not read: both save the WHOLE text, so a failed read shown as empty would replace the stored note. The
+* drawer half is the ast-grep rule note-editor-guarded-on-unreadable.
+*/
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, waitFor, cleanup } from '@testing-library/react';
 import { useSessionMeta } from '../src/renderer/hooks/useSessionMeta';
@@ -61,8 +52,7 @@ describe('usePreviewMeta (the drawer preview sheet) — an unreadable note is re
   });
 });
 
-// 2026-10-04: only the newest read may land. A slow answer for the conversation you just
-// left used to overwrite the tags of the one now on screen.
+// Only the newest read may land: a slow answer for the conversation just left must not overwrite tags.
 describe('useSessionMeta — a late answer for the previous session is ignored', () => {
   it('switching sessions keeps the new session\'s tags when the old read finishes last', async () => {
     let finishOld!: (v: unknown) => void;

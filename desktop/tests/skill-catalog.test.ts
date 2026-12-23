@@ -1,8 +1,5 @@
-// The catalog is the ONE place that knows skills live at
-// <root>/skills/<name>/SKILL.md. scanSkills() finds them but returns
-// `prompt: '/<id>'` — a slash command, not the instructions — and throws the
-// directory away, so a native execution path has nothing to load. This closes
-// that gap without inventing a second registry.
+// The catalog is the ONE place that knows skills live at <root>/skills/<name>/SKILL.md; scanSkills() returns a
+// slash command and drops the directory, so native execution needs this.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -42,8 +39,7 @@ describe('skill catalog', () => {
       expect(catalog.load('wrap-up')).toMatchObject({
         id: 'wrap-up', body: 'Improve the workspace.', file: path.join(skillDir, 'SKILL.md'),
       });
-      // WHY pinned (#251 code review F1): the "What the assistant was given" pop-up files a
-      // skill under Project context only when this says 'project'; everything else is Global.
+      // The context pop-up files a skill under Project only when this says 'project'.
       expect(catalog.scopeOf?.('wrap-up')).toBe('project');
       for (const s of catalog.list().filter((x) => x.id !== 'wrap-up')) expect(catalog.scopeOf?.(s.id)).toBe('global');
       expect(catalog.scopeOf?.('no-such-skill')).toBeUndefined();
@@ -84,11 +80,8 @@ describe('skill catalog', () => {
   });
 
   it('resolves a BARE name against a plugin-qualified id', () => {
-    // The bug Destin hit 2026-07-28: scanSkills ids plugin skills as
-    // `<plugin>:<skill>` (wecoded-themes-plugin:theme-builder), but the user —
-    // and ThemeScreen's own button — types `/theme-builder`. Exact-match lookup
-    // reported a correctly-installed skill as missing. Claude Code accepts the
-    // bare command name, so we must too.
+    // scanSkills ids plugin skills `<plugin>:<skill>`, but the user (and ThemeScreen's button) type the bare
+    // name, which Claude Code accepts.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-q-'));
     fs.writeFileSync(path.join(dir, 'SKILL.md'), 'Build a theme.', 'utf8');
     const entry = { ...entryFor('wecoded-themes-plugin:theme-builder', dir) } as SkillEntry;

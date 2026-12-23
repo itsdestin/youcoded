@@ -1,7 +1,6 @@
-// The computer's own reading of a Claude Code session's live facts (one-core R5-4a): permission mode from the terminal footer (against REAL
-// Claude Code 2.1.281 captures), /model and /compact from what a screen typed, "Conversation cleared" from the SessionStart hook's own
-// `source`, and the prompt cards and the "may be stuck" reading the computer's own terminal copy finds (main/session-screens.ts). Real record, real
-// publish; only the two deliveries are fakes.
+// The computer's reading of a Claude Code session's live facts: permission mode from the footer (real
+// captures), /model and /compact from typed input, "Conversation cleared" from SessionStart's `source`,
+// and prompt and "may be stuck" cards from its terminal copy. Real record and publish.
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -72,11 +71,31 @@ describe('Claude Code summary correlation', () => {
     expect(h.records.isCompacting(S)).toBe(true);
   });
 
-  it('does not clear an identified host operation merely because a transcript file shrinks', () => {
-    const h = host({ now: () => 100, setTimer: vi.fn(), clearTimer: vi.fn() });
-    h.live.compactStarted(S, 'new', 100);
-    h.records.note(S, 'transcript:shrink', { sessionId: S });
-    expect(h.records.isCompacting(S, 'new')).toBe(true);
+  it('a precomputed summary written before the /compact still ends it, dated by its boundary line', () => {
+    // Real shape (Claude Code 2.1.345): boundary at the compaction, attachment lines, then a summary line written
+    // ten minutes EARLIER in the background, whose parent is the last attachment rather than the boundary.
+    const started = Date.parse('2026-12-11T10:12:50Z');
+    let t = started;
+    const timers: Array<() => void> = [];
+    const h = host({ now: () => t, setTimer: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimer: () => {} });
+    h.live.compactStarted(S, 'cc-request', started);
+    const tally = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 };
+    const lines = [
+      { type: 'system', subtype: 'compact_boundary', uuid: 'boundary', timestamp: '2026-12-11T10:12:54.028Z', compactMetadata: { trigger: 'manual', precomputed: true } },
+      { type: 'attachment', uuid: 'att', parentUuid: 'boundary', timestamp: '2026-12-11T10:12:54.100Z', attachment: { type: 'plan_mode' } },
+      { type: 'user', uuid: 'summary', parentUuid: 'att', timestamp: '2026-12-11T10:06:32.386Z', isCompactSummary: true, isVisibleInTranscriptOnly: true,
+        message: { role: 'user', content: 'This session is being continued from a previous conversation.' } },
+    ];
+    const events = lines.flatMap(l => parseTranscriptLine(JSON.stringify(l), S, tally));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'compact-summary', timestamp: Date.parse('2026-12-11T10:12:54.028Z'), data: { sourceTimestamp: Date.parse('2026-12-11T10:12:54.028Z') } });
+    const annotated = h.live.prepareTranscript(events[0]);
+    expect(annotated).toMatchObject({ data: { operationId: 'cc-request' } });
+    h.records.note(S, 'transcript:event', annotated);
+    h.live.noteTranscript(S, annotated);
+    expect(h.records.isCompacting(S)).toBe(false);
+    t += COMPACT_IDLE_LIMIT_MS * 2; timers.splice(0).forEach(fn => fn());
+    expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]); // no "Compaction may have failed" afterwards
   });
 
   it('does not publish a second CC start that could replace a running operation', () => {
@@ -328,7 +347,7 @@ describe('permission mode, read once from real Claude Code 2.1.281 terminal capt
   });
 
   it('reads the footer when cursor moves stand in for the spaces (as Claude Code draws it on the phone)', () => {
-    // Bytes read off the phone, 2026-11-01.
+    // Bytes read off a phone.
     const phone = '\x1b[3G\x1b[38;5;220m⏵⏵\x1b[6Gauto\x1b[11Gmode\x1b[16Gon\x1b[38;5;246m (shift+tab\x1b[30Gto\x1b[33Gcycle)';
     expect(detectPermissionMode(phone)).toBe('auto');
     const h = host();
@@ -475,6 +494,52 @@ describe('/model, /compact and /clear', () => {
   });
 });
 
+describe('an Antigravity compaction', () => {
+  it('is never ended by silence: agy says nothing until it is done, and its own owner always reports the end', () => {
+    let t = 1_000_000;
+    const timers: Array<() => void> = [];
+    const h = host({ claude: false, now: () => t, setTimer: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimer: () => {} });
+    h.live.noteNativeCompaction({ sessionId: S, phase: 'start', id: 'op', startedAt: t, ownerEnds: true });
+    t += COMPACT_IDLE_LIMIT_MS * 3; timers.shift()?.();
+    expect(h.records.isCompacting(S)).toBe(true);
+    expect(h.lives().map((l) => l.kind)).toEqual(['compact-start']);
+    h.live.noteNativeCompaction({ sessionId: S, phase: 'end', id: 'op', outcome: 'failed' });
+    expect(h.records.isCompacting(S)).toBe(false);
+  });
+});
+
+describe('a /compact Claude Code is still running', () => {
+  it('is not called failed while Claude Code has not answered it, and is once it has answered and gone quiet', () => {
+    let t = 1_000_000;
+    const timers: Array<() => void> = [];
+    const h = host({ now: () => t, setTimer: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimer: () => {} });
+    const request = { kind: 'command', command: 'compact' } as const;
+    h.live.directCommandStarted(S, request);
+    t += COMPACT_IDLE_LIMIT_MS * 3; timers.shift()!();             // four quiet minutes, still unanswered: keep waiting
+    expect(h.lives().some(l => l.kind === 'compact-end')).toBe(false);
+    h.live.directCommandFinished(S, request, { status: 'unknown', message: 'Control receipt timed out after handoff' });
+    timers.shift()!();                                              // answered (backstop) and still quiet: now it ends
+    expect(h.lives().at(-1)).toMatchObject({ kind: 'compact-end', outcome: 'failed' });
+  });
+  it('forgets the running /compact when the chat ends', () => {
+    const h = host({ setTimer: vi.fn(), clearTimer: vi.fn() });
+    h.live.directCommandStarted(S, { kind: 'command', command: 'compact' });
+    const running = (h.live as unknown as { compactsRunning: Map<string, string> }).compactsRunning;
+    expect(running.size).toBe(1);
+    h.live.forget(S);
+    expect(running.size).toBe(0);
+  });
+  it('a second /compact the computer ignored does not keep the first one alive', () => {
+    let t = 1_000_000;
+    const timers: Array<() => void> = [];
+    const h = host({ now: () => t, setTimer: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimer: () => {} });
+    h.live.compactStarted(S, 'typed');
+    h.live.directCommandStarted(S, { kind: 'command', command: 'compact' });
+    t += COMPACT_IDLE_LIMIT_MS + 1; timers.shift()!();
+    expect(h.lives().at(-1)).toMatchObject({ kind: 'compact-end', id: 'typed', outcome: 'failed' });
+  });
+});
+
 describe('prompt cards the computer finds in a terminal', () => {
   const card = { promptId: 'p1', title: 'Usage Limit Reached', buttons: [{ label: 'Stop and wait', input: '2' }] };
   it('is published once however often it is found, held for a later screen, and gone when dismissed', () => {
@@ -548,10 +613,9 @@ describe('a typed /clear when the hook is slow or absent', () => {
 });
 
 describe('a model switch Claude Code refuses', () => {
-  // The terminal's own words are NOT read for a refusal any more (2026-10-02, one-core sync-fix1). The old reader scanned the whole screen for
-  // "model ... not found/unavailable", and the screen holds the conversation as well: a chat that merely said "the model was not found", or Claude Code's own
-  // footer "auto mode unavailable for this model", made every /model lose its divider. Two anchored facts remain: a reply from another model, and a
-  // "Switch model?" pop-up that came and went without Claude Code ever recording the command (answered "No, go back").
+  // The terminal's words are NOT read for a model refusal: the screen holds the conversation too. Only two
+  // anchored facts: a reply from another model, and a "Switch model?" pop-up that went without the command
+  // being recorded.
   const typed = (h: ReturnType<typeof host>) => { h.records.note(S, 'transcript:event', { type: 'assistant-text', sessionId: S, uuid: 'a0', timestamp: 1, data: { text: 'hi', model: 'claude-opus-4-7' } }); h.sent.length = 0; h.live.noteInput(S, '/model haiku\r'); };
   // Taken back = the label is put back on the model the session was on (there is no host divider to retract any more).
   const retracted = (h: ReturnType<typeof host>) => h.lives().filter((l) => l.kind === 'model').at(-1)?.model === 'claude-opus-4-7';

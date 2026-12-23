@@ -1,35 +1,16 @@
-// The report: the one page a non-developer reads to decide whether a block of
-// guidance actually changed how models write.
+// Renders the one page a non-developer reads to decide whether a block of guidance
+// changed how models write. PURE (no filesystem, clock or network) so the same run
+// always renders the same page; test-engine/harness-eval.mjs writes it.
 //
-// WHY it is PURE (a string in, a string out, no filesystem, no clock, no
-// network): the same property append-review.ts has, for the same reason. "This
-// never disturbs an earlier result" and "the same run always renders the same
-// page" are assertable in a unit test rather than habits the runner is trusted
-// to keep. The orchestrator (test-engine/harness-eval.mjs) does the writing.
-//
-// WHY the layout is what it is: the reader paid real money for these runs and
-// has to be able to (a) see the answer at a glance and (b) check any single
-// claim in about five seconds without opening a transcript. So: a grid of
-// tasks x instruction arms per model, then every model's full written answer
-// verbatim, then a pointer to the raw conversations on disk. Every grade
-// carries the quote it was based on, spelled exactly as the answer spells it,
-// so Ctrl-F finds it.
-//
-// SEVEN THINGS THIS FILE REFUSES TO HIDE — each is here because something went
-// wrong earlier in this project:
-//   1. A check that never ran is NOT a check that passed. `never ran` is
-//      rendered as its own state, never folded into a pass or a failure.
-//   2. A run whose grades were ALL discarded is ungraded, and says so. An
-//      empty grade list must never read as "no issues found".
-//   3. Judge warnings print ABOVE the grades and are never averaged into a
-//      score — including the contradiction warnings, which are heuristic and
-//      can be wrong in a way a reader can see and dismiss.
-//   4. Self-grading (the judge model is also under test) is flagged on the
-//      rows it affects.
-//   5. Every grade prints its verbatim quote.
-//   6. A combination that never ran is NAMED. Silence reads as success.
-//   7. The stated limits print unconditionally: one run per combination is
-//      noise, not evidence, and there is no resume.
+// A grid of tasks x arms x models, then every answer verbatim, with each grade's
+// quote findable by Ctrl-F. The page must never hide:
+//   1. a check that never ran (its own state, neither pass nor fail);
+//   2. a run whose grades were all discarded (ungraded, not "no issues");
+//   3. judge warnings (above the grades, never averaged in);
+//   4. self-grading;
+//   5. each grade's verbatim quote;
+//   6. a combination that never ran (named);
+//   7. its limits: one run per combination is noise, and there is no resume.
 import type { Cell, EvalPlan } from './matrix';
 import { cellFilename } from './matrix';
 import type { CaseRun, CheckResult } from './case-types';
@@ -38,52 +19,41 @@ import { JUDGE_SCALE_MAX } from './judge';
 import type { RunFacts } from './run-facts';
 import { renderRunFacts } from './run-facts';
 
-/** Everything the report knows about one cell of the matrix.
- *
- *  WHY the graded parts are all optional: a cell can fail at any point along
- *  the chain (the worker never started, the run errored, the checks could not
- *  be evaluated, the judge 402'd), and each of those is a DIFFERENT sentence
- *  in the report. Collapsing them into one "no data" shape is exactly how a
- *  402 gets rendered as a green row. */
+/**
+ * Optional fields because a cell can fail at any point and each is a different
+ * sentence in the report; one "no data" shape would render a 402 as green.
+ */
 export interface CellResult {
   cell: Cell;
-  /** The finished run, or null/absent when the cell produced none. */
+  /** Null/absent when the cell produced none. */
   run?: CaseRun | null;
-  /** The REAL failure text from the orchestrator, never a guess. */
+  /** The real failure text from the orchestrator. */
   error?: string;
   timedOut?: boolean;
-  /** Mechanical checks, three-state (`passed` / `failed` / `never-ran`). */
+  /** passed / failed / never-ran. */
   checks?: CheckResult[];
-  /** The judge's verdict. Absent = grading was not attempted at all. */
+  /** Absent = grading was not attempted. */
   judge?: JudgeResult;
-  /** What the transcript measurably shows (run-facts.ts). */
+  /** What the transcript measurably shows. */
   facts?: RunFacts;
-  /** Set when grading itself could not be carried out (as opposed to the
-   *  judge answering and being unusable, which is `judge.unavailable`). */
+  /** Grading could not be carried out (unlike an unusable answer, `judge.unavailable`). */
   gradingError?: string;
 }
 
 export interface ReportMeta {
-  /** Full ISO timestamp of when the run started. Split as a string, never
-   *  parsed into a Date — that would make this function timezone-dependent and
-   *  therefore not pure across machines. */
+  /** Split as a string: parsing a Date would make output timezone-dependent. */
   startedISO: string;
   buildSha: string;
-  /** The real reason the matrix stopped early, if it did. Optional so the
-   *  brief's `{ startedISO, buildSha }` signature still type-checks. */
+  /** Why the matrix stopped early. */
   stopReason?: string;
 }
 
-/** Widest a grid cell's error excerpt gets before the reader is sent to the
- *  detail block below, which carries the untruncated text. */
+/** Grid error excerpt width; the detail block has the full text. */
 const GRID_ERROR_CHARS = 60;
 
 // --- small pure helpers ------------------------------------------------------
 
-/** `2026-08-12T14:03:22.941Z` -> `2026-08-12 14:03 UTC`. A plain string split,
- *  for the same reason append-review.ts uses one: no Date, no timezone, no
- *  locale — the same input renders the same everywhere. "UTC" is printed only
- *  when the timestamp actually claims it. */
+/** Plain string split; "UTC" only when the timestamp claims it. */
 function stamp(iso: string): string {
   const [date, time = ''] = String(iso).split('T');
   const hhmm = time.slice(0, 5);
@@ -91,19 +61,15 @@ function stamp(iso: string): string {
   return /z$/i.test(time) ? `${date} ${hhmm} UTC` : `${date} ${hhmm}`;
 }
 
-/** A `|` inside a markdown table cell ends the cell. Roster labels and case
- *  ids are hand-written, so escape rather than trust. */
+/** A `|` would end the table cell. */
 function cellText(value: string): string {
   return value.replace(/\|/g, '\\|');
 }
 
-/** A fence long enough to contain `text` whatever backticks it holds.
- *
- *  WHY fenced at all: a model's answer routinely contains its own headings and
- *  code fences, and pasting it raw would let it take over the document's
- *  structure (or silently swallow the sections after it). WHY a computed
- *  length: a fixed ``` breaks the moment an answer contains one, which is
- *  every answer about code. */
+/**
+ * A fence longer than any backtick run inside, so an answer's own headings and
+ * fences cannot take over the page.
+ */
 function fenceFor(text: string): string {
   let longest = 2;
   for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
@@ -113,9 +79,7 @@ function fenceFor(text: string): string {
 const CHECK_ICON: Record<CheckResult['state'], string> = {
   passed: '✅',
   failed: '❌',
-  // WHY not a green or red mark: `never-ran` is neither. It is the state that
-  // caused the `notes/pristine.md` class of bug — a check whose precondition
-  // never happened silently counting as a pass.
+  // `never-ran` is neither a pass nor a fail.
   'never-ran': '⚠️',
 };
 
@@ -125,16 +89,9 @@ const CHECK_WORD: Record<CheckResult['state'], string> = {
   'never-ran': 'NEVER RAN',
 };
 
-/** The one-line check tally that goes in a grid cell. Every state that is
- *  present is named; a state with zero entries is omitted so a clean row stays
- *  short. `never ran` is spelled out in full, never abbreviated into the pass
- *  count. */
+/** Names every state present; `never ran` is never folded into passes. */
 function checkTally(checks: CheckResult[] | undefined): string {
-  // Fix pass 1 (2026-08-12 review, IMPORTANT 4): `undefined` is NOT `[]`.
-  // Nothing recorded means the checks could not be evaluated (the grading step
-  // threw before or during them); an empty array means the case genuinely
-  // declares none. Collapsing the two printed "nothing could be measured" as a
-  // definite fact about the case — the never-ran failure shape one level up.
+  // `undefined` (not recorded) is not `[]` (the case declares none).
   if (checks === undefined) return '⚠️ checks not recorded';
   if (!checks.length) return 'no checks';
   const count = (state: CheckResult['state']) => checks.filter((c) => c.state === state).length;
@@ -145,30 +102,20 @@ function checkTally(checks: CheckResult[] | undefined): string {
   return parts.join(', ');
 }
 
-/** Why a cell has no grades, in the words of whatever actually failed — or
- *  `null` when it does have grades. Ordered most-specific first. */
+/** Why a cell has no grades, most specific first; null when it has them. */
 function ungradedReason(result: CellResult, judgeModelId: string | null | undefined): string | null {
   const judge = result.judge;
-  // Fix pass 1 (2026-08-12 review, MINOR 2): kept grades outrank a
-  // `gradingError`. The judge answering and THEN the .grades.json write failing
-  // used to render as NOT GRADED, suppressing grades that had already been paid
-  // for. The error is not hidden — renderCellBlock prints it as a warning above
-  // the grades — but it no longer deletes the thing it happened after.
+  // Kept grades outrank a gradingError (e.g. writing them failed after grading);
+  // the error still prints above them.
   if (judge && judge.grades.length > 0) return null;
   if (result.gradingError) return `grading could not be carried out: ${result.gradingError}`;
   if (!judge) {
-    // No judge result AT ALL, and no grading error either — nothing recorded
-    // grading for this cell. Say only that; the orchestrator always assigns a
-    // judge result, so guessing a cause here would be inventing one.
+    // Nothing recorded grading: do not guess a cause.
     return judgeModelId
       ? 'no judge result was recorded for this cell, so nothing was graded'
       : 'no judge was configured for this plan, so nothing was graded';
   }
-  // Fix pass 1 (2026-08-12 review, IMPORTANT 3): FIRST, because "no call was
-  // made" must never fall through to a sentence about what a judge returned.
-  // judgeRun sets this on both of its no-op paths (no judge, empty rubric); the
-  // orchestrator hands that result straight through, so this is the branch a
-  // plan without a judge actually reaches.
+  // First: "no call was made" must never read as something a judge returned.
   if (judge.notAttempted) return judge.notAttempted;
   if (judge.unavailable) return judge.unavailable;
   if (judge.grades.length === 0 && judge.attempted > 0) {
@@ -176,18 +123,12 @@ function ungradedReason(result: CellResult, judgeModelId: string | null | undefi
       + 'discarded (0 kept) — see the warnings above. This is not "no issues found"; it is "nothing the judge said '
       + 'could be verified".';
   }
-  // Only reachable now when a judge call WAS made and came back with an empty
-  // grade list (`{"grades": []}` parses to attempted 0 with no `unavailable`).
-  // The no-call cases are caught by `notAttempted` above, so this sentence no
-  // longer asserts a call that never happened.
+  // A call was made and returned an empty list.
   if (judge.grades.length === 0) return 'the judge returned no grades for this run';
   return null;
 }
 
-/** `8/10 (2 of 3 rubric items kept)` — the score, and how much of the rubric it
- *  actually covers. WHY the denominator is `kept`, not the rubric length: a
- *  total over items that were never graded would read as a low score instead of
- *  a thin one. */
+/** The denominator is `kept`: ungraded items would read as a low score. */
 function gradeTotal(judge: JudgeResult, rubricSize: number): string {
   const sum = judge.grades.reduce((total, grade) => total + grade.score, 0);
   const max = judge.grades.length * JUDGE_SCALE_MAX;
@@ -197,55 +138,44 @@ function gradeTotal(judge: JudgeResult, rubricSize: number): string {
   return `${sum}/${max}${coverage}`;
 }
 
-/** Does this cell's own model also sit in the judge's chair?
- *
- *  WHY the report computes this itself instead of relying on judge.ts's
- *  warning: the warning only exists when a judge call was actually made, and
- *  self-grading is exactly as true (and exactly as worth flagging) on a row
- *  whose judge call failed. The base-model fold matches judge.ts's — everything
- *  after the first `:` is an OpenRouter serving-tier suffix, so `x/y` grading
- *  `x/y:beta` is the same weights grading their own output. */
+/**
+ * Computed here because judge.ts only warns when a call was made. Same base-model
+ * fold as judge.ts.
+ */
 function isSelfGraded(judgeModelId: string | null | undefined, run: CaseRun | null | undefined): boolean {
   if (!judgeModelId || !run?.modelId) return false;
   const base = (id: string) => id.trim().toLowerCase().split(':')[0];
   return base(judgeModelId) === base(run.modelId);
 }
 
-/** The key a result is filed under in the grid: one square of tasks x arms x
- *  models. Builds and repeats land in the SAME square (they are extra runs of
- *  the same combination), and are labelled individually inside it. */
+/** Builds and repeats share a grid square, labelled inside it. */
 function squareKey(caseId: string, instructionsId: string, model: string): string {
   return JSON.stringify([caseId, instructionsId, model]);
 }
 
-/** How one run inside a square is labelled when the square holds more than
- *  one — otherwise the label is noise on every row. */
+/** Label only when a square holds more than one run. */
 function runLabel(cell: Cell): string {
   return `${cell.buildId}#${cell.repeat}`;
 }
 
 // --- the grid ----------------------------------------------------------------
 
-/** What a single square says. This is the five-second answer, so it carries
- *  the three states of the checks and the grade total, and nothing else. */
+/** The five-second answer: check states and grade total. */
 function squareSummary(result: CellResult, rubricSize: number): string {
   if (!result.run) {
-    // A cell that produced no run at all. The REAL error, truncated only here;
-    // the detail block below prints it whole.
+    // Truncated only here.
     const why = result.timedOut ? 'timed out' : 'failed to run';
     const detail = (result.error ?? '').replace(/\s+/g, ' ').trim();
     const excerpt = detail.length > GRID_ERROR_CHARS ? `${detail.slice(0, GRID_ERROR_CHARS)}…` : detail;
     return `❗ ${why}${excerpt ? ` — ${excerpt}` : ''}`;
   }
-  // `result.checks` is passed THROUGH, not defaulted to `[]`: checkTally has to
-  // see the difference between "no check results were recorded" and "this case
-  // declares no checks" (fix pass 1, IMPORTANT 4).
+  // Passed through, not defaulted to []: see checkTally.
   const parts = [checkTally(result.checks)];
   const judge = result.judge;
   if (judge && judge.grades.length > 0) {
     parts.push(`grades ${gradeTotal(judge, rubricSize)}`);
   } else {
-    // NEVER an empty grade column: see the file header, item 2.
+    // Never an empty grade column.
     parts.push('**not graded**');
   }
   if (judge?.warnings.length) parts.push(`⚠️ ${judge.warnings.length} judge warning${judge.warnings.length === 1 ? '' : 's'}`);
@@ -288,7 +218,7 @@ function renderGrid(
     for (const caseId of plan.cases) {
       const cells = plan.instructions.map((arm) => {
         const results = bySquare.get(squareKey(caseId, arm.id, model)) ?? [];
-        // Item 6: a combination with no result is NAMED, not omitted.
+        // A combination with no result is named.
         if (!results.length) return '⬜ did not run';
         const rubricSize = rubricSizes.get(caseId) ?? 0;
         return results
@@ -315,8 +245,7 @@ function renderCellBlock(
   lines.push(`### ${index}. ${cell.caseId} · ${cell.instructionsId} · ${cell.model}`, '');
   lines.push(
     `\`${cell.id}\` · build \`${cell.buildId}\` · run ${cell.repeat + 1} · `
-    // The transcript name comes from cellFilename (matrix.ts) and nowhere else:
-    // the raw cell id contains '|' and spaces, so it was never a filename.
+    // The raw cell id is not a safe filename; use cellFilename.
     + `transcript \`${cellFilename(cell)}.json\``,
     '',
   );
@@ -327,7 +256,7 @@ function renderCellBlock(
         ? '**This cell timed out.** Nothing was produced; whatever it had already consumed is spent.'
         : '**This cell produced no run.**',
       '',
-      // The orchestrator's own words. Never a guessed cause.
+      // The orchestrator's own words.
       result.error ? `> ${result.error}` : '> No error text was recorded for this cell.',
       '',
     );
@@ -339,13 +268,7 @@ function renderCellBlock(
   lines.push('**Checks**', '');
   const checks = result.checks;
   if (checks === undefined) {
-    // Fix pass 1 (2026-08-12 review, IMPORTANT 4). This used to be `?? []`,
-    // which printed "This case declares no mechanical checks." for a case that
-    // declares three — a definite negative FACT about the case, invented from
-    // the absence of data. Reachable whenever the grading step threw before the
-    // checks were recorded (a collectRunFacts failure did exactly this). The
-    // real reason, if there is one, is the grading error printed elsewhere in
-    // this block; this line claims nothing beyond what is known.
+    // Never print "declares no checks" just because none were recorded.
     lines.push(
       '- ⚠️ **NOT RECORDED** — no check results were recorded for this cell, so nothing mechanical was measured. '
       + 'This is NOT "this case declares no checks", and it is NOT a pass.',
@@ -361,19 +284,13 @@ function renderCellBlock(
   }
 
   lines.push(`**Grades**${judgeModelId ? ` — judge \`${judgeModelId}\`` : ''}`, '');
-  // Item 3: warnings print ABOVE the grades, as their own block, and are never
-  // folded into a score. Item 4: self-grading is one of them.
+  // Warnings print above the grades; self-grading is one.
   if (isSelfGraded(judgeModelId, result.run) && !result.judge?.warnings.some((w) => /self-grad/i.test(w))) {
     lines.push(`> ⚠️ **Self-grading:** the judge (\`${judgeModelId}\`) is the model that wrote this answer.`, '');
   }
   for (const warning of result.judge?.warnings ?? []) lines.push(`> ⚠️ ${warning.replace(/^⚠️\s*/, '')}`, '');
 
-  // Fix pass 1 (2026-08-12 review, MINOR 2): a grading error that happened AFTER
-  // the judge produced grades (the .grades.json write failing is the reachable
-  // one) is printed HERE, above the grades it did not invalidate — instead of
-  // replacing them with NOT GRADED, which threw away work already paid for. The
-  // sentence says only what is known: grading did not finish, in the words of
-  // whatever failed, with no guess at which step was lost.
+  // A grading error after grades exist prints above them rather than replacing them.
   if (result.gradingError && (result.judge?.grades.length ?? 0) > 0) {
     lines.push(
       '> ⚠️ **Grading did not finish**, but the judge had already returned the grades below, so they are printed. '
@@ -389,8 +306,7 @@ function renderCellBlock(
     const judge = result.judge as JudgeResult;
     for (const grade of judge.grades) {
       lines.push(`- **${grade.id}** — ${grade.score}/${JUDGE_SCALE_MAX}`);
-      // Item 5: the verbatim quote, spelled as the ANSWER spells it, so
-      // Ctrl-F on this page finds it in the answer printed below.
+      // Spelled as the answer spells it, so Ctrl-F finds it.
       lines.push(`  - quote: “${grade.quote}”`);
       if (grade.reason) lines.push(`  - the judge's reason: ${grade.reason}`);
     }
@@ -410,14 +326,12 @@ function renderCellBlock(
 
 // --- the report --------------------------------------------------------------
 
-/** Render the whole run as one markdown page. Pure: same input, byte-identical
- *  output. */
+/** Pure: same input, byte-identical output. */
 export function renderReport(plan: EvalPlan, results: CellResult[], meta: ReportMeta): string {
   const judgeModelId = plan.judge ?? null;
   const repeats = plan.repeats ?? 1;
 
-  // File every result under its square of the grid, preserving the order the
-  // orchestrator produced them in (which is expandPlan's order).
+  // Keeps expandPlan's order.
   const bySquare = new Map<string, CellResult[]>();
   for (const result of results) {
     const key = squareKey(result.cell.caseId, result.cell.instructionsId, result.cell.model);
@@ -425,10 +339,7 @@ export function renderReport(plan: EvalPlan, results: CellResult[], meta: Report
     if (bucket) bucket.push(result); else bySquare.set(key, [result]);
   }
 
-  // Rubric size per case, learned from the judge results themselves (the report
-  // has no case registry and must not grow one — it would make this function
-  // dependent on a module that reads files). `attempted` is the judge's row
-  // count, which is the rubric length whenever the judge answered at all.
+  // Rubric size comes from judge results; a case registry would read files.
   const rubricSizes = new Map<string, number>();
   for (const result of results) {
     const attempted = result.judge?.attempted ?? 0;
@@ -438,18 +349,8 @@ export function renderReport(plan: EvalPlan, results: CellResult[], meta: Report
 
   const ran = results.filter((r) => r.run).length;
 
-  // The BUILD arms, which are an axis of expandPlan (matrix.ts) and were missing
-  // from this count until fix pass 1 (2026-08-12 review, IMPORTANT 2): a
-  // master-vs-branch plan expands to twice these cells, so two builds both
-  // running printed "**2 of 1** planned cell produced a run" — an impossible
-  // number on the line that tells the reader how much of what they paid for
-  // actually happened.
-  //
-  // WHY the fallback chain: `builds` is optional in the plan FILE (the
-  // orchestrator resolves and injects the current build before expanding), so a
-  // plan object handed straight to this renderer may not carry it. Falling back
-  // to the build ids the RESULTS actually carry keeps the keys below matching
-  // real cells; with neither, there is exactly one unnamed arm.
+  // Builds are an axis of expandPlan too. `builds` is optional in the plan, so fall
+  // back to the ids in the results.
   const buildIds: (string | null)[] = plan.builds?.length
     ? plan.builds.map((build) => build.id)
     : [...new Set(results.map((r) => r.cell.buildId))];
@@ -474,7 +375,7 @@ export function renderReport(plan: EvalPlan, results: CellResult[], meta: Report
     );
   }
 
-  // Item 7: unconditional. These print on every report, complete or not.
+  // Printed unconditionally.
   lines.push('## What this report can and cannot tell you', '');
   lines.push(
     repeats === 1
@@ -496,34 +397,19 @@ export function renderReport(plan: EvalPlan, results: CellResult[], meta: Report
 
   lines.push(...renderGrid(plan, bySquare, rubricSizes, judgeModelId));
 
-  // Item 6, in list form as well as in the grid: the combinations that produced
-  // nothing, named one by one. A reader scanning for "what did I not get?"
-  // should not have to reconstruct it from empty squares.
-  //
-  // Fix pass 1 (2026-08-12 review). Two things were wrong with this list:
-  //   IMPORTANT 2 — the key was case x arm x model, with no BUILD in it, so a
-  //     plan whose `branch` arm never ran at all had that whole arm vanish
-  //     silently: "every combination produced at least one result" was printed
-  //     about a comparison that only ever tested one side. Branch-vs-master is
-  //     the use case this file exists for.
-  //   MINOR 1 — membership was keyed on a CellResult EXISTING, not on a run
-  //     existing. A matrix where every cell 402'd therefore printed "None —
-  //     every combination produced at least one result" two screens under a
-  //     "0 of 4" header. A result that carries an error is not a run.
+  // Names every combination that produced no run. Keyed with the build (a whole arm
+  // must not vanish), and by a run existing: an error result is not a run.
   const ranCombos = new Set<string>();
   for (const result of results) {
     if (result.run) ranCombos.add(JSON.stringify([result.cell.caseId, result.cell.instructionsId, result.cell.model, result.cell.buildId]));
   }
-  // Which combinations were ATTEMPTED (a result exists) but produced no run —
-  // told apart below from the ones that never started, because "the provider
-  // refused it" and "it never happened" are different facts about the money.
+  // "Attempted and failed" and "never started" are different facts about the money.
   const attemptedCombos = new Set<string>();
   for (const result of results) {
     if (!result.run) attemptedCombos.add(JSON.stringify([result.cell.caseId, result.cell.instructionsId, result.cell.model, result.cell.buildId]));
   }
   const missing: string[] = [];
-  // The build id is only spelled out when there is more than one arm: on a
-  // single-build plan it is the same word on every line and reads as noise.
+  // Name the build only when there is more than one.
   const showBuild = buildIds.length > 1;
   for (const caseId of plan.cases) {
     for (const arm of plan.instructions) {
@@ -542,10 +428,7 @@ export function renderReport(plan: EvalPlan, results: CellResult[], meta: Report
   lines.push('## Combinations that did not run', '');
   if (!missing.length) {
     lines.push('None — every combination in this plan produced at least one run.', '');
-    // Repeats are the only axis not in the key above, so when every combination
-    // ran and cells are still missing, repeats is what they are. Printed because
-    // the header's "N of M" would otherwise contradict this line with no
-    // explanation anywhere on the page.
+    // Repeats are not in the key above, so say when they are what is missing.
     if (ran < planned) {
       lines.push(
         `${planned - ran} of the ${planned} planned cells still produced no run: this plan asks for ${repeats} runs `
@@ -580,11 +463,6 @@ export function renderReport(plan: EvalPlan, results: CellResult[], meta: Report
     '',
   );
 
-  // WHY no blank-line collapsing pass here: an earlier draft ran
-  // `.replace(/\n{3,}/g, '\n\n')` over the finished page to tidy the seams —
-  // which would also have rewritten any model answer containing a run of blank
-  // lines. The answers are printed VERBATIM because the judge's quotes are
-  // checked against them; a cosmetic pass over the whole document is a pass
-  // over the evidence too.
+  // No tidying pass over the page: it would rewrite answers that must stay verbatim.
   return `${lines.join('\n').trimEnd()}\n`;
 }

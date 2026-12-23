@@ -1,14 +1,5 @@
-// desktop/tests/usage-snapshot.test.ts
-//
-// WHY this file exists: `/usage` and `/cost` are built entirely out of ONE
-// derivation, and until now nothing tested it. It lived inside App.tsx as a
-// `useCallback`, no test imports App.tsx at all, and a reviewer deleted the
-// native-totals fallback — the whole point of the commit that added it — while
-// all 5,820 tests stayed green. The fallback is what stops `/usage` in a
-// YouCoded-runtime session falling through the slash-command dispatcher and
-// being typed at the model as a chat message. That is not something the
-// presentation layer can guard, so the derivation moved out to
-// src/renderer/state/usage-snapshot.ts and is pinned here.
+// The one derivation behind `/usage` and `/cost` (state/usage-snapshot.ts). Without its
+// native-totals fallback, `/usage` in a native session is typed at the model as chat.
 import { describe, it, expect } from 'vitest';
 import { pruneExpiredUsage } from '../src/renderer/state/usage-snapshot';
 import { buildUsageSnapshot, nativeContextWindow, type UsageSnapshotInput } from '../src/renderer/state/usage-snapshot';
@@ -41,12 +32,8 @@ const turn = (over: Partial<TurnUsage> = {}): TurnUsage => ({
 });
 
 describe('buildUsageSnapshot — the native totals fallback', () => {
-  // THE regression this module exists for. A brand-new native session has
-  // measured nothing: no Claude Code statusline (it runs none), no context
-  // reading, no subscription cache. Every one of those is null, and the ONLY
-  // thing left saying "this session exists and I can describe it" is its
-  // totals object. Return null here and the dispatcher treats /usage as
-  // unhandled and types the literal text "/usage" at the model.
+  // A new native session has only its totals object: returning null here types "/usage" at the
+  // model.
   it('returns a snapshot for a native session that has measured nothing yet', () => {
     const snap = buildUsageSnapshot({ ...base, isNative: true, session: nativeSession(turn()) });
     expect(snap).not.toBeNull();
@@ -54,10 +41,7 @@ describe('buildUsageSnapshot — the native totals fallback', () => {
   });
 
   it('returns null for a Claude Code session that has measured nothing yet', () => {
-    // No statusline AND no counted turn: genuinely nothing to snapshot, and the
-    // card must not be opened on an empty page. (Token totals ARE now read for
-    // Claude Code sessions — see the 2026-09-03 note in usage-snapshot.ts — but
-    // an all-zero totals object is "no turn has run", so this still holds.)
+    // No statusline and no counted turn: nothing to snapshot.
     expect(buildUsageSnapshot({ ...base, isNative: false, session: nativeSession(turn()) })).toBeNull();
   });
 
@@ -75,16 +59,7 @@ describe('buildUsageSnapshot — the native totals fallback', () => {
   });
 
   it('lets a measured zero through as the real measurement it is', () => {
-    // The mirror image, and the half that is easy to break: a cold or expired
-    // prompt cache genuinely reads 0 cached tokens. That is a measurement, and
-    // collapsing it to null would hide a true answer.
-    //
-    // Rewritten 2026-09-03: this used to prove the point with a statusline
-    // fixture, back when the card's token counts came from there. They come
-    // from session totals now (the statusline's are one request's, not the
-    // session's), so the same point is made where it now lives — a counted turn
-    // with a cold cache. inputTokens > 0 is what says "a turn was counted"; the
-    // zeros beside it are then real.
+    // A cold cache reads 0, which is a real measurement: inputTokens > 0 says a turn was counted.
     const totals = {
       ...emptyTotals(), inputTokens: 4_000, outputTokens: 0,
       cacheReadTokens: 0, cacheCreationTokens: 0,
@@ -147,7 +122,7 @@ describe('buildUsageSnapshot — live native display totals', () => {
     const totals = nativeDisplayTotals(session.totals, session.inProgressUsage)!;
     expect(totals.anyUnpriced).toBe(false);
     expect(widgetUnavailableReason('session-cost', { runtime: 'native', hasPricedWork: totals.anyPriced,
-      anyUnpriced: totals.anyUnpriced, runsLocally: totals.anyFree, chatgptWindows: false })).toBeNull();
+      anyUnpriced: totals.anyUnpriced, runsLocally: totals.anyFree, planWindows: false })).toBeNull();
   });
 
   it('keeps free, unpriced and absent progress costs distinct', () => {
@@ -193,11 +168,7 @@ describe('buildUsageSnapshot — live native usage', () => {
 });
 
 describe('buildUsageSnapshot — context', () => {
-  // Task 26 item 1: the bar showed a context pill for a native session and the
-  // card showed no context row at all, because the card only ever read the
-  // Claude Code statusline's contextPercent. Two surfaces, one session, two
-  // answers — the exact thing this work exists to prevent. The card now reads
-  // the SAME selector the bar does, with the same `??` precedence.
+  // The card must read the same context selector as the status bar, same `??` precedence.
   const usage = turn({ contextLength: 200_000, contextUsedTokens: 78_000 });
 
   it('fills a native session’s context from the same figure the status bar shows', () => {
@@ -218,25 +189,13 @@ describe('buildUsageSnapshot — context', () => {
   });
 
   it('never borrows native context for a Claude Code session', () => {
-    // A CC session writes no native turn usage, but the gate is explicit rather
-    // than incidental: the runtime split is what keeps one label from meaning
-    // two different measurements.
-    //
-    // Task 29 item 3: this fixture used to also pass `contextPercent: 30`, so
-    // the statusline figure won no matter what the gate did and the test stayed
-    // green with `isNative ?` deleted — it proved nothing its name claimed.
-    // With no statusline reading at all, the ONLY way a number can appear here
-    // is the native fallback firing where it must not.
+    // A CC session never takes the native fallback. No statusline reading here, so a number
+    // could only come from it.
     const snap = buildUsageSnapshot({ ...base, isNative: false, session: nativeSession(usage), usage: { five_hour: { utilization: 10, resets_at: 'x' } } });
     expect(snap!.contextPercent).toBeNull();
   });
 
-  // Task 29 item 2: EVERY fixture in this file had a single-entry timeline, so
-  // `lastTurnUsage` walking FORWARD instead of backward passed all 30 tests.
-  // The regression that hides behind that: a native session that has run
-  // several turns shows turn 1's context on this card and turn N's on the
-  // status bar — two surfaces disagreeing about one session, which is the exact
-  // failure this whole branch exists to stop.
+  // Two turns, so walking the timeline forward instead of backward fails.
   it('reads the LATEST completed turn, not the first one', () => {
     const first = turn({ contextLength: 200_000, contextUsedTokens: 20_000 });   // 90% remaining
     const latest = turn({ contextLength: 200_000, contextUsedTokens: 150_000 }); // 25% remaining
@@ -308,8 +267,7 @@ describe('pruneExpiredUsage', () => {
     expect(pruneExpiredUsage(undefined, NOW)).toBeNull();
     expect(pruneExpiredUsage({}, NOW)).toBeNull();
   });
-  // Words deck W-2 = a (2026-09-05): a free ChatGPT plan reports one 30-day
-  // window under `other`, and it must age out exactly like the two named ones.
+  // A free ChatGPT plan's one 30-day `other` window ages out like the named ones.
   it('prunes an expired `other` window and keeps a live one', () => {
     const u = {
       five_hour: { utilization: 42, resets_at: '2026-09-03T13:00:00Z' },
@@ -363,5 +321,18 @@ describe('the context window follows the current model, not the last turn', () =
   it('falls back to the last turn’s window when the record has none', () => {
     expect(nativeContextWindow({ ...nativeSession(usage), sessionContext: { contextWindowTokens: null } })).toBe(1_000_000);
     expect(nativeContextWindow(nativeSession(usage))).toBe(1_000_000);
+  });
+});
+
+describe('buildUsageSnapshot — large changes left out of the lines total', () => {
+  const stats = { costUsd: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, contextTokens: null, duration: null, apiDuration: null, linesAdded: 40, linesRemoved: 2 };
+  it('says how many, when the total is the app\'s own count (with a reply still running too)', () => {
+    const totals = { ...emptyTotals(), linesAdded: 3, largeChanges: 1 };
+    expect(buildUsageSnapshot({ ...base, isNative: true, session: nativeSession(turn(), totals) })!.largeChangesLeftOut).toBe(1);
+    expect(buildUsageSnapshot({ ...base, isNative: true, session: { ...nativeSession(turn(), totals), inProgressUsage: turn({ inputTokens: 5 }) } })!.largeChangesLeftOut).toBe(1);
+  });
+  it('says nothing when Claude Code counted the lines itself, or when none was left out', () => {
+    expect(buildUsageSnapshot({ ...base, stats, session: nativeSession(turn(), { ...emptyTotals(), largeChanges: 1 }) })!.largeChangesLeftOut).toBeUndefined();
+    expect(buildUsageSnapshot({ ...base, isNative: true, session: nativeSession(turn(), { ...emptyTotals(), linesAdded: 3 }) })!.largeChangesLeftOut).toBeUndefined();
   });
 });

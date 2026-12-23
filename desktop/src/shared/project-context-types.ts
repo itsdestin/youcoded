@@ -26,6 +26,5 @@ export interface ContextGroup {
   files: ContextFile[];
 }
 
-// Recognized agent-instruction filenames. Format-agnostic so future harnesses
-// (opencode, gemini, custom) are surfaced without code changes.
+// Format-agnostic, so other harnesses' instruction files show without code changes.
 export const RECOGNIZED_INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md'] as const;

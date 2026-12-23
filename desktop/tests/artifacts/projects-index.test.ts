@@ -5,30 +5,9 @@ import { tmpdir } from 'os';
 import { writeSidecar } from '../../src/main/artifacts/artifact-store';
 import { SIDECAR_SCHEMA_VERSION } from '../../src/shared/artifacts/types';
 
-// Fix (finding 4, final review): countArtifacts's alive-check must not throw
-// on a malformed external record whose absolutePath is null — see
-// projects-index.ts's WHY comment on the guard for the full defect (the old
-// `fs.access(null)` call threw INSIDE a try and was swallowed; the new
-// isAbsoluteRecorded(full) guard sits OUTSIDE that try and would throw a raw
-// TypeError on null instead).
-//
-// This mocks trackedArtifacts to pass every sidecar record through
-// unfiltered. That's necessary, not incidental: visible-artifacts.ts's REAL
-// filter (rule 4) requires an external record to match a manualIncludes PIN
-// to be "visible" at all, and the pin-match key is built from absolutePath —
-// `a.absolutePath ? canonicalize(a.absolutePath, null) : null`. A null
-// absolutePath always produces a null key, and `if (key && included.has(key))`
-// short-circuits false for any falsy key, so NO sidecar/manualIncludes shape
-// can carry such a record past the real trackedArtifacts (verified directly:
-// every attempted pin — matching by path, by the literal string 'null', by
-// empty string — still filters the record out). So this exact input can never
-// reach countArtifacts's guard via the real end-to-end pipeline today. The
-// mock exercises the guard in isolation anyway, as defense in depth: the type
-// (`absolutePath: string | null`) allows this value, trackedArtifacts's own
-// history shows its filtering rule has changed before (its comments note a
-// 2026-07-23 attempt to make externals visible without a pin, reverted the
-// same day), and countArtifacts should not silently rely on an orthogonal
-// module's filter to avoid crashing on its own input.
+// countArtifacts's alive-check must not throw on an external record with a null absolutePath. The real
+// trackedArtifacts never lets one through, so it is mocked to pass everything: the guard is exercised in
+// isolation, as that filter is another module's rule.
 vi.mock('../../src/main/artifacts/visible-artifacts', () => ({
   trackedArtifacts: (artifacts: any[]) => artifacts,
 }));

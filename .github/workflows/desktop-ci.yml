@@ -17,8 +17,8 @@ on:
 
 permissions:
   contents: read
-# WHY: only a newer run of this PR supersedes it. The reusable Android child
-# deliberately has NO concurrency group: github.workflow there is this caller.
+# Only a newer run of this PR supersedes it. The reusable Android workflow has no concurrency
+# group, because github.workflow there is this caller.
 concurrency:
   group: full-app-ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -63,8 +63,7 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
-      # WHY: retain OS-specific semantic checks, once per selected OS, without
-      # forcing every shard to wait for a global semantic-check matrix.
+      # OS-specific checks run once per OS, without making shards wait.
       - name: OS semantic checks
         if: matrix.shard == 1 && runner.os != 'Linux'
         run: |
@@ -107,9 +106,8 @@ jobs:
       - name: Test beta version numbering
         run: node --test ../scripts/beta-version.test.mjs
       - name: Ensure transport and filesystem proof tools
-        # WHY: AppImage's extraction runtime discards directory modes; prove the
-        # stored filesystem with a mode-preserving extractor and a real fixture.
-        run: (command -v zstd && command -v unsquashfs && command -v mksquashfs) || (sudo apt-get update && sudo apt-get install -y zstd squashfs-tools)
+        # AppImage's own extraction drops directory modes, so the proof needs a mode-preserving extractor.
+        run: (command -v zstd && command -v unsquashfs && command -v mksquashfs) || ((sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y zstd squashfs-tools)
       - name: Test CI policy and evidence
         run: node --test ../scripts/ci-policy.test.mjs ../scripts/ci-android-policy.test.mjs ../scripts/ci-gradle-outcomes.test.mjs ../scripts/ci-evidence.test.mjs ../scripts/ci-linux.test.mjs ../scripts/ci-inputs.test.mjs
       - run: npm ci
@@ -119,8 +117,7 @@ jobs:
         run: npm run typecheck
       - name: Dead-code check (knip)
         run: npm run knip
-      # WHY (hygiene audit 2026-12-09): comments and docs that point at files that no longer
-      # exist. Linux only: a dead pointer is the same on every OS.
+      # Comments and docs that name missing files. One OS is enough.
       - name: Stale notes check
         run: npm run hygiene
       - name: Lint (oxlint)
@@ -153,11 +150,7 @@ jobs:
       fail-fast: false
       matrix:
         format: [AppImage, deb, rpm, pacman]
-    # WHY unpinned again (card #247, 2026-11-11): these checks were pinned to 24.04 for a day because
-    # the rpm built on 26.04 failed to unpack. Cause, measured: 26.04 ships rpm 6, which builds the new
-    # "v6" rpm whose inner file list bsdtar cannot read; rpm's own rpm2cpio can (see ci-linux.mjs).
-    # The v6 rpm itself installed with dnf/zypper on Fedora 41, 42 and latest, Rocky 9, Alma 8,
-    # openSUSE Leap 15.6 and Tumbleweed (run 43126293184), so nothing ties us to the old image.
+    # rpm 6 builds v6 rpms that bsdtar cannot list; rpm2cpio can (ci-linux.mjs).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -171,7 +164,8 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - name: Install Linux build deps
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd time squashfs-tools
+        # A failed list refresh only warns: an unrelated mirror's 403 must not fail the run.
+        run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools zstd time squashfs-tools
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: prepared-app
@@ -180,8 +174,7 @@ jobs:
         env:
           CI_PACKAGE_MODE: ${{ needs.changes.outputs.packageMode }}
         run: node scripts/ci-linux.mjs package "${{ matrix.format }}"
-      # WHY: installers are validated here but not uploaded by default. Keep
-      # current manifests, package metadata and sizes, not four duplicate blobs.
+      # Manifests and sizes, not four installers.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: always()
         with:
@@ -272,8 +265,7 @@ jobs:
         run: npm run lint:design
 
   completion:
-    # WHY: the stable required context includes Android and all current package
-    # and file-union proofs. Browser diagnostics never receive this context.
+    # The required check name; browser-only runs never receive it.
     name: ${{ needs.changes.outputs.route == 'browser' && 'Full build not selected (browser diagnostics)' || 'build (ubuntu-latest)' }}
     needs: [changes, tests, prepare, formats, android, evidence, browser]
     if: always() && needs.changes.outputs.route != 'browser'

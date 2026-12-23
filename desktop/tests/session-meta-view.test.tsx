@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-// The session menu's rows read tags/pin/note from ONE shared copy per session: fetched once, shared by every reader,
-// kept across menu reopens, refreshed when the backend says meta changed. (Every open used to cost two backend reads
-// per row, each landing mid-animation as chips popping in.)
+// Session menu rows read tags/pin/note from ONE shared copy per session: fetched once, kept across menu
+// reopens, refreshed on a meta change (or chips pop in mid-animation).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act, cleanup } from '@testing-library/react';
-import React from 'react';
 import { useSessionMetaView, resetSessionMetaViewForTests } from '../src/renderer/state/session-meta-view';
 
 let metaChanged: (() => void) | null = null;

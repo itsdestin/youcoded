@@ -1,11 +1,13 @@
-// Session setup reads user-controlled skill/plugin trees. Keep their synchronous
-// scanner (and Claude's instruction inventory) off the thread serving every window.
+// Session setup scans user-controlled trees synchronously, so it runs in a worker.
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import type { SessionContext, SkillEntry } from '../shared/types';
+import type { AgyDisk, AgyPluginInfo } from './agy/agy-context';
 
-export type DiscoveryJob = { kind: 'skills'; cwd: string } | { kind: 'claude-context'; cwd: string; modelLabel: string | null };
-export type DiscoveryReply = { ok: true; value: SkillEntry[] | SessionContext } | { ok: false; error: string };
+export type DiscoveryJob = { kind: 'skills'; cwd: string } | { kind: 'claude-context'; cwd: string; modelLabel: string | null }
+  | { kind: 'agy-context'; cwd: string; home: string; plugins: AgyPluginInfo[] };
+type DiscoveryValue = SkillEntry[] | SessionContext | AgyDisk;
+export type DiscoveryReply = { ok: true; value: DiscoveryValue } | { ok: false; error: string };
 interface DiscoveryWorker {
   on(event: 'message', cb: (reply: DiscoveryReply) => void): unknown;
   on(event: 'error' | 'exit', cb: (...args: any[]) => void): unknown;
@@ -15,22 +17,20 @@ interface DiscoveryWorker {
 
 export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) => DiscoveryWorker; timeoutMs?: number; stopTimeoutMs?: number } = {}) {
   const spawn = options.spawn ?? ((job: DiscoveryJob) => new Worker(path.join(__dirname, 'session-discovery-worker.js'), { workerData: job }));
-  // Policy ceiling, not a claimed benchmark: a broken/network-mounted plugin
-  // must fail setup rather than hold the discovery queue indefinitely.
+  // A broken or network-mounted plugin must not hold the queue forever.
   const timeoutMs = options.timeoutMs ?? 30_000;
   const stopTimeoutMs = options.stopTimeoutMs ?? 1000;
   let stopping: DiscoveryWorker | null = null;
-  const pending = new Map<string, Promise<SkillEntry[] | SessionContext>>();
+  const pending = new Map<string, Promise<DiscoveryValue>>();
   let tail: Promise<unknown> = Promise.resolve();
 
-  function run(job: DiscoveryJob): Promise<SkillEntry[] | SessionContext> {
+  function run(job: DiscoveryJob): Promise<DiscoveryValue> {
     const key = JSON.stringify(job);
     const existing = pending.get(key);
     if (existing) return existing;
-    // WHY serialize and coalesce: restoring many chats must not create a worker
-    // per tab or multiply filesystem pressure. Only simultaneous identical jobs
-    // share a result; a later session must see newly installed/edited skills.
-    const task = tail.then(() => new Promise<SkillEntry[] | SessionContext>((resolve, reject) => {
+    // Serialize: restoring many chats must not spawn a worker per tab. Only simultaneous
+    // identical jobs share a result, so later sessions see new skills.
+    const task = tail.then(() => new Promise<DiscoveryValue>((resolve, reject) => {
       if (stopping) { reject(new Error('Session discovery is still stopping a previous worker. Try again in a moment.')); return; }
       let worker: DiscoveryWorker;
       try { worker = spawn(job); } catch (error) { reject(error); return; }
@@ -40,9 +40,8 @@ export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) =>
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        // WHY: terminate() may itself wait on blocked filesystem I/O. Bound
-        // the caller's wait, but keep the slot occupied until the thread exits:
-        // subsequent jobs fail explicitly instead of leaking more stuck workers.
+        // terminate() can block on filesystem I/O: bound the caller's wait but hold the slot until
+        // exit, so stuck workers do not pile up.
         stopping = worker;
         worker.unref?.();
         let returned = false;
@@ -81,6 +80,7 @@ export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) =>
   return {
     skills: (cwd: string) => run({ kind: 'skills', cwd }) as Promise<SkillEntry[]>,
     claudeContext: (cwd: string, modelLabel: string | null) => run({ kind: 'claude-context', cwd, modelLabel }) as Promise<SessionContext>,
+    agyContext: (cwd: string, home: string, plugins: AgyPluginInfo[]) => run({ kind: 'agy-context', cwd, home, plugins }) as Promise<AgyDisk>,
   };
 }
 

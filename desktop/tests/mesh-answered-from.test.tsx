@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Watching deck W-12 ("it should just be a line added inside of an active/complete permission card when expanded"): when ANOTHER of the person's devices answered a
 // request that runs here, the card says "Allowed from Phone" / "Denied from Phone" inside its opened view, and nowhere else (no separate notice, nothing when collapsed).
-import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';

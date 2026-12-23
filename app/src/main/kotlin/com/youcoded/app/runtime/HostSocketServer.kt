@@ -10,12 +10,8 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
- * The backend's line to the phone: an abstract local socket, one JSON object per line.
- * {id, method, params} → {id, result} | {id, error}. The other end is desktop/src/main/headless/host-bridge.ts.
- *
- * WHY an abstract socket (2026-10-14, Android clean rebuild): it lives only in memory, and Android's
- * sandbox lets only this app's own processes (the backend runs as the app's user) reach a socket the app
- * created. The handler runs on the connection's thread; it must not touch views.
+ * One JSON object per line with headless/host-bridge.ts. An abstract socket, which only this app's
+ * processes can reach. Handlers run on the connection thread: no views.
  */
 class HostSocketServer(
     private val name: String,
@@ -59,8 +55,7 @@ class HostSocketServer(
         }
     }
 
-    // WHY (background notifications, 2026-11-01): the phone must tell the backend when the app comes on or off screen
-    // (host-bridge.ts onHostEvent), so "done" clears only when the person actually looks. One JSON line, no id.
+    // Tells the backend when the app comes on or off screen, so "done" clears only when looked at.
     private val writers = java.util.concurrent.CopyOnWriteArrayList<OutputStreamWriter>()
     fun emit(event: String, params: JSONObject) {
         val line = JSONObject().put("event", event).put("params", params).toString()

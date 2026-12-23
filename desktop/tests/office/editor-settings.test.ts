@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanEditorSettings, isEditorSettingKey, readEditorSettings, saveEditorSettings } from '../../src/main/office/editor-settings';
 
-// Finish plan Task 4: the editors' own settings (File → Advanced settings, the view toggles)
-// outlive the document's one-time office://<token> origin. Only settings keys are kept.
+// The editors' own settings outlive the document's one-time office://<token> origin. Only settings
+// keys are kept.
 describe('editor settings', () => {
   let userData: string;
   beforeEach(async () => { userData = await mkdtemp(path.join(tmpdir(), 'office-editor-settings-')); });

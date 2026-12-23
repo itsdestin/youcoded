@@ -1,4 +1,4 @@
-// Handoff-only exact evidence. Ordinary transcript mirroring intentionally remains size-gated.
+// Handoff-only exact evidence; ordinary transcript mirroring stays size-gated.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -20,14 +20,14 @@ type Base = {
 };
 export type SenderSnapshot = Base & {
   writer: { provider: Provider; sessionId: string; transcriptPath: string; projectCwd: string };
-  // Supplied by Task 3's proven stop barrier, NOT inferred from size/quiescence.
+  // From a proven stop barrier, never inferred from size or quiescence.
   stopped: () => boolean;
   currentWriter: () => boolean;
 };
 export type ReceiverImport = Base & {
   destination: string;
   projectPath: string | null;
-  // Task 4 owns the pending-start pin and cancellation token.
+  // The pending-start pin and cancellation token.
   mayCommit: () => boolean;
 };
 const incomplete = (reason: string): { status: 'incomplete'; reason: string } => ({ status: 'incomplete', reason });
@@ -45,8 +45,7 @@ function paths(base: Base): { mirror: string; receipt: string } | null {
   };
 }
 
-// WHY: lexical containment alone allows a synced symlink to redirect reads or writes.
-// Existing ancestors must be real directories, and existing leaves regular files.
+// WHY: lexical containment alone lets a synced symlink redirect reads or writes.
 async function contained(root: string, target: string, leafMayBeMissing = false): Promise<boolean> {
   const rel = path.relative(path.resolve(root), path.resolve(target));
   if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false;
@@ -59,14 +58,14 @@ async function contained(root: string, target: string, leafMayBeMissing = false)
       if (cursor === path.resolve(target) ? !stat.isFile() : !stat.isDirectory()) return false;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !leafMayBeMissing) return false;
-      // A missing parent is acceptable for a new destination; mkdir happens after validation.
+      // A missing parent is fine for a new destination.
     }
   }
   return true;
 }
 
 type Fingerprint = { byteLength: number; sha256: string; identity: string };
-// 64 KiB reads; pre/post fd and pathname identity checks detect replacement and mutation.
+// Pre/post fd and pathname identity checks detect replacement and mutation.
 async function fingerprint(file: string, root: string): Promise<Fingerprint | null> {
   if (!(await contained(root, file))) return null;
   let handle: fs.promises.FileHandle | undefined;
@@ -91,9 +90,8 @@ async function fingerprint(file: string, root: string): Promise<Fingerprint | nu
   } catch { return null; }
   finally { await handle?.close(); }
 }
-// WHY: copyFile may follow a replacement or grow without limit after the initial
-// fingerprint. Read from one no-follow fd, never past the signed receipt length,
-// then verify that fd AND its pathname still name exactly the expected bytes.
+// WHY: copyFile could follow a replacement or a growing file. Read one no-follow fd, never past the
+// receipt length, then verify that fd and its pathname still name the expected bytes.
 async function stageReceiptBytes(mirror: string, root: string, tmp: string, receipt: HandoffReceipt, expected: Fingerprint): Promise<boolean> {
   if (receipt.byteLength < 1 || receipt.byteLength > MAX_SYNC_FILE_BYTES || !(await contained(root, mirror))) return false;
   const input = await fsp.open(mirror, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
@@ -130,9 +128,7 @@ async function stageReceiptBytes(mirror: string, root: string, tmp: string, rece
 
 const same = (a: Fingerprint | null, b: Fingerprint | null): boolean => !!a && !!b && a.byteLength === b.byteLength && a.sha256 === b.sha256;
 const matches = (f: Fingerprint | null, r: HandoffReceipt): boolean => !!f && f.byteLength === r.byteLength && f.sha256 === r.sha256;
-// No await between these metadata probes and rename. This catches mutations by
-// normal local writers during the last awaited prefix/record/receipt checks;
-// it is not an atomic guarantee against a hostile process swapping a path.
+// No await between these probes and rename. Catches normal local writers, not a hostile path swap.
 function identityNow(file: string): string | null {
   try {
     const st = fs.lstatSync(file);
@@ -154,9 +150,7 @@ async function unambiguous(receipt: string): Promise<boolean> {
   try {
     const names = await fsp.readdir(path.dirname(receipt));
     const stem = path.basename(receipt, '.json').toLowerCase();
-    // git-transport.freeCopyName uses guards.conflictCopyName: '<id> (from
-    // <device>, <date>).json', including numbered device labels. Other id-prefix
-    // files aren't copies of this receipt; case-fold collisions still are.
+    // Only sync conflict copies ('<id> (from <device>, <date>).json') and case-fold twins count.
     return !names.some((n) => n !== path.basename(receipt) &&
       (n.toLowerCase() === `${stem}.json` ||
         (n.toLowerCase().startsWith(`${stem} (from `) && n.toLowerCase().endsWith(').json'))));
@@ -169,8 +163,7 @@ async function receiptFor(base: Base, file: string): Promise<HandoffReceipt | nu
     handle = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const st = await handle.stat();
     if (!st.isFile() || st.size < 1 || st.size > 2048) return null;
-    // WHY: stat followed by readFile can read an unbounded replacement; cap
-    // even a receipt growing during this read to one byte past the 2 KiB limit.
+    // WHY: the file may be replaced after stat; cap the read at one byte past the 2 KiB limit.
     const buf = Buffer.alloc(2049);
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
     if (bytesRead !== st.size || statIdentity(await handle.stat()) !== statIdentity(st) ||
@@ -181,10 +174,8 @@ async function receiptFor(base: Base, file: string): Promise<HandoffReceipt | nu
   finally { await handle?.close(); }
 }
 
-// WHY: an identical session filename under a different project is not this
-// record's final history. Bind the watcher/host's captured cwd to the record's
-// local project and its exact provider slug; realpath permits an alias in the
-// stored record without trusting a stale cwd or a same-ID file elsewhere.
+// WHY: the same session filename under another project is not this record's history: bind the
+// writer's cwd to the record's project and provider slug (realpath allows an aliased originalPath).
 async function writerProject(opts: SenderSnapshot): Promise<string | null> {
   const { writer, record, runtimeRoot } = opts;
   if (!path.isAbsolute(writer.projectCwd) || !path.isAbsolute(record.originalPath) ||
@@ -193,6 +184,8 @@ async function writerProject(opts: SenderSnapshot): Promise<string | null> {
     const actual = await fsp.realpath(writer.projectCwd);
     if ((await fsp.realpath(record.originalPath)) !== actual ||
         !(await fsp.stat(actual)).isDirectory()) return null;
+    // A new provider must name its own slug rule here, not inherit native's.
+    if (writer.provider !== 'claude' && writer.provider !== 'native') return null;
     const slug = writer.provider === 'claude' ? ccProjectSlug(writer.projectCwd) : nativeStoreSlug(writer.projectCwd);
     const realSlug = writer.provider === 'claude' ? ccProjectSlug(actual) : slug;
     const folder = path.dirname(path.resolve(writer.transcriptPath));
@@ -208,17 +201,14 @@ export async function publishHandoffTranscript(opts: SenderSnapshot): Promise<Pu
       !opts.stopped() || !opts.currentWriter() || !(await current(opts))) return incomplete('writer identity or stop not proven');
   const project = await writerProject(opts);
   if (!project || !opts.stopped() || !opts.currentWriter()) return incomplete('writer project differs from record');
-  // WHY: ordinary mirrorIn also targets this path. Hold its destination chain
-  // across the evidence read and publication; otherwise a late rename can make
-  // the newly published receipt describe bytes no longer at the mirror path.
+  // WHY: mirrorIn targets this path too; hold its destination chain across read and publication.
   return runSerializedTranscriptDestination(p.mirror, async () => {
   const source = await fingerprint(opts.writer.transcriptPath, opts.runtimeRoot);
   if (!source || !opts.stopped() || !opts.currentWriter()) return incomplete('source unavailable');
   let mirror = await fingerprint(p.mirror, opts.conversationsRoot);
   if (!same(source, mirror)) {
-    // WHY: ordinary mirroring is grow-only by size; handoff needs exact final
-    // bytes, but may extend ONLY a byte-prefix predecessor (or an absent mirror).
-    // Keep the destination serialization across copy, verification and receipt.
+    // WHY: ordinary mirroring is grow-only by size; handoff needs exact bytes but may only extend a
+    // byte-prefix predecessor (or an absent mirror).
     if (!(await contained(opts.conversationsRoot, p.mirror, true))) return incomplete('unsafe mirror');
     const old = mirror ? await fsp.stat(p.mirror).catch(() => null) : null;
     if (old && (old.size >= source.byteLength || !(await prefix(p.mirror, opts.writer.transcriptPath, old.size))))
@@ -254,7 +244,7 @@ export async function publishHandoffTranscript(opts: SenderSnapshot): Promise<Pu
         mirror?.identity !== (await fingerprint(p.mirror, opts.conversationsRoot))?.identity ||
         !(await current(opts)) || (await writerProject(opts)) !== project ||
         !(await unambiguous(p.receipt))) return incomplete('snapshot changed');
-    // WHY: current/unambiguous await disk work; stop or mapping can change there.
+    // WHY: stop or mapping can change during the awaits above.
     if (!opts.stopped() || !opts.currentWriter() || (await writerProject(opts)) !== project ||
         identityNow(opts.writer.transcriptPath) !== source?.identity || identityNow(p.mirror) !== mirror?.identity) return incomplete('snapshot changed');
     await fsp.rename(tmp, p.receipt);
@@ -264,7 +254,7 @@ export async function publishHandoffTranscript(opts: SenderSnapshot): Promise<Pu
   });
 }
 
-// Compare the existing local bytes, not lengths. A shorter *divergent* predecessor is never replaced.
+// Compare bytes, not lengths: a shorter divergent predecessor is never replaced.
 async function prefix(local: string, source: string, size: number): Promise<boolean> {
   if (!size) return true;
   const a = await fsp.open(local, 'r'); const b = await fsp.open(source, 'r');
@@ -284,11 +274,12 @@ export async function importHandoffTranscript(opts: ReceiverImport): Promise<Fre
   const project = opts.projectPath;
   if (!p || !project || path.basename(project) !== opts.record.projectName ||
       !(await fsp.lstat(project).then((st) => st.isDirectory(), () => false)) ||
+      (opts.context.provider !== 'claude' && opts.context.provider !== 'native') || // WHY: no implicit native/claude slug for any other provider
       path.resolve(opts.destination) !== path.resolve(opts.runtimeRoot,
         opts.context.provider === 'native' ? nativeStoreSlug(project) : ccProjectSlug(project), `${opts.context.sessionId}.jsonl`) ||
       !opts.mayCommit() || !(await current(opts)) ||
       !(await contained(opts.runtimeRoot, opts.destination, true))) return incomplete('unavailable destination or mapping');
-  // WHY: share the ordinary mirror's destination chain so neither direction can commit over a pinned startup.
+  // WHY: share the mirror's destination chain so neither direction commits over a pinned startup.
   return runSerializedTranscriptDestination(opts.destination, async () => {
     const receipt = await receiptFor(opts, p.receipt);
     if (!receipt || !opts.mayCommit()) return incomplete('missing or mismatched receipt');
@@ -302,8 +293,7 @@ export async function importHandoffTranscript(opts: ReceiverImport): Promise<Fre
       const mapping = await current(opts);
       const stillReceipt = await receiptFor(opts, p.receipt);
       const actual = await fingerprint(opts.destination, opts.runtimeRoot);
-      // WHY: the last fingerprint and receipt reads await I/O; cancellation or
-      // a same-sized rewrite can occur during either, before confirmation returns.
+      // WHY: cancellation or a same-size rewrite can happen during the awaits above.
       return mapping && JSON.stringify(stillReceipt) === JSON.stringify(receipt) && matches(actual, receipt) &&
         opts.mayCommit() && identityNow(opts.destination) === existing?.identity &&
         identityNow(p.mirror) === source?.identity && identityNow(p.receipt) === receiptIdentity
@@ -319,9 +309,7 @@ export async function importHandoffTranscript(opts: ReceiverImport): Promise<Fre
     try {
       await fsp.mkdir(path.dirname(opts.destination), { recursive: true });
       if (!await stageReceiptBytes(p.mirror, opts.conversationsRoot, tmp, receipt, source!)) return incomplete('copy or admission changed');
-      // WHY: retain the exact staged inode/size/timestamps validated against
-      // receipt bytes; existence alone at commit cannot exclude an intervening
-      // same-size rewrite of this temp file during the final awaited checks.
+      // WHY: pin the staged file's identity so a same-size rewrite of the temp cannot slip in.
       const staged = await fingerprint(tmp, opts.runtimeRoot);
       if (!matches(staged, receipt) ||
           !same(source, await fingerprint(p.mirror, opts.conversationsRoot)) ||
@@ -334,9 +322,7 @@ export async function importHandoffTranscript(opts: ReceiverImport): Promise<Fre
           finalStat?.size !== initialStat?.size || (now && !matches(now, receipt) &&
           (now.byteLength >= receipt.byteLength || !await prefix(opts.destination, tmp, now.byteLength))) ||
           (finalStat !== null && !finalStat.isFile())) return incomplete('destination changed');
-      // WHY: prefix() and the checks above await disk work. A same-sized local
-      // rewrite after prefix() returned true must not be overwritten by rename.
-      // Only bounded metadata checks run synchronously in this commit window.
+      // WHY: a same-size local rewrite after prefix() must not be overwritten; only sync checks from here.
       if (!opts.mayCommit() || identityNow(opts.destination) !== statIdentity(initialStat) ||
           identityNow(p.mirror) !== source?.identity || identityNow(p.receipt) !== receiptIdentity ||
           identityNow(tmp) !== staged?.identity) return incomplete('commit changed');

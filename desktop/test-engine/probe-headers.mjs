@@ -1,24 +1,7 @@
 #!/usr/bin/env node
-// Probe: the GGUF header reader really does answer "how big is this model's KV
-// cache?" from ONE 1 MB HTTP range request, against the live curated repos.
-//
-// WHY this cannot be a unit test: the whole design of gguf-header.ts rests on a
-// fact about real files that we do not control — that a converted GGUF writes
-// its architecture keys BEFORE its tokenizer arrays, and that all of them fit
-// inside the first megabyte. The tokenizer arrays run to tens of megabytes, so
-// if that ordering ever changed upstream, the model cards would quietly start
-// pulling the whole vocabulary of every model in the list just to draw a
-// "will it fit?" line. Unit tests use fixtures we wrote, and would keep passing.
-//
-// It also prints each repo's real numbers, which is how the layer rules in
-// gguf-header.ts were checked against llama.cpp in the first place.
-//
-// Usage:
-//   node test-engine/probe-headers.mjs                  # every curated repo
-//   node test-engine/probe-headers.mjs --repo unsloth/gemma-4-E2B-it-GGUF
-//   node test-engine/probe-headers.mjs --local ~/.cache/llama.cpp/x.gguf
-// Needs network for the repo mode. Re-run on every engine bump, alongside
-// probe-{health,models,chat,tools,download,speed,presets,vision}.
+// Probe: gguf-header.ts assumes real GGUFs put their architecture keys within the first 1MB, before
+// the tokenizer arrays; fixtures cannot show upstream changing that. Re-run on engine bumps.
+//   node test-engine/probe-headers.mjs [--repo <repo> | --local <file>]
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -28,11 +11,7 @@ import ts from 'typescript';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(here, '..', 'src', 'main', 'models', 'gguf-header.ts');
 
-// Load the REAL module — the point of the probe is that the shipping parser
-// handles these files, not that some copy of it does. Node's built-in type
-// stripping refuses a .ts file inside a "type": "commonjs" package, so the file
-// is transpiled (types removed only, no type checking) into a temp .mjs and
-// imported from there.
+// Import the real module (transpiled: type stripping is refused in a commonjs package).
 async function loadReader() {
   const out = ts.transpileModule(fs.readFileSync(SRC, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -90,9 +69,7 @@ function describe(h) {
     h.fullAttentionInterval != null ? `full_attn_interval=${h.fullAttentionInterval}` : null,
     h.nextnPredictLayers ? `nextn=${h.nextnPredictLayers}` : null,
     h.sharedKvLayers != null ? `shared_kv_layers=${h.sharedKvLayers}` : null,
-    // Which SOURCE the recurrent map came from matters: llama.cpp prefers the
-    // per-layer `recurrent_layers` array over `full_attention_interval`, so a
-    // repo switching to the array form is a thing to notice here first.
+    // llama.cpp prefers `recurrent_layers` over `full_attention_interval`; watch for a switch.
     h.recurrentLayers
       ? `recurrent ${h.recurrentLayers.filter(Boolean).length}/${h.recurrentLayers.length} layers`
       : null,

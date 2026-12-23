@@ -1,11 +1,6 @@
-// HarnessSession's accepted-history bookkeeping (cache Stage 4, architecture doc
-// docs/archive/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
-//
-// These drive a REAL HarnessSession over scripted models, because the thing
-// under test is not the bookkeeping class (accepted-history-capture.test.ts pins
-// that) but whether the DRIVER calls it at every site that moves history — and
-// only a real turn exercises the retry, interrupt, tool, steer, injection and
-// compaction paths in the order they actually occur.
+// HarnessSession's accepted-history capture (docs/archive/plans/2026-09-09-cache-stage4-architecture.md →
+// "Capture"): drives a REAL session, since the question is whether the driver records at every site that moves
+// history (retry, interrupt, tool, steer, injection, compaction).
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
@@ -116,20 +111,20 @@ describe('HarnessSession accepted history', () => {
     // WHY: the flat accepted list is not a message index. A portable summary
     // may start at the tool group in the middle of this same user turn.
     expect(history.map((m: any) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
-    expect(session.firstEventForCut(0)).toBe(contentEvents[0].uuid);
-    expect(session.firstEventForCut(1)).toBe(contentEvents[1].uuid);
+    expect((session as any).modelHistory.firstEventForCut(0)).toBe(contentEvents[0].uuid);
+    expect((session as any).modelHistory.firstEventForCut(1)).toBe(contentEvents[1].uuid);
     // A tool-result cannot start the tail if its paired call is retired.
-    expect(session.firstEventForCut(2)).toBeNull();
-    expect(session.firstEventForCut(3)).toBe(contentEvents[4].uuid);
-    expect(session.firstEventForCut(4)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(2)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(3)).toBe(contentEvents[4].uuid);
+    expect((session as any).modelHistory.firstEventForCut(4)).toBeNull();
   });
 
   it('does not guess a portable resume point from a flat restored seed', () => {
     const session = makeSession({ model: scriptModel([{ text: 'unused' }]) });
     session.seedHistory([{ role: 'user', content: 'old' }, { role: 'assistant', content: 'same text' }] as any,
       { eventUuids: ['a', 'b'], revision: 2 });
-    expect(session.firstEventForCut(1)).toBeNull();
-    expect(session.firstEventForCut(0)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(1)).toBeNull();
+    expect((session as any).modelHistory.firstEventForCut(0)).toBeNull();
   });
 
   it('a manual Retry drops the abandoned attempt\'s uuids and accepts the re-run\'s', async () => {
@@ -170,10 +165,10 @@ describe('HarnessSession accepted history', () => {
     expect(accepted.eventUuids).toContain(uuidOfText(events, 'visible partial'));
     expect(accepted.eventUuids).not.toContain(reasoning.uuid);
     expect(accepted.messages.at(-1)).toEqual({ role: 'assistant', content: 'visible partial' });
-    expect(session.firstEventForCut(1)).toBe(uuidOfText(events, 'visible partial'));
+    expect((session as any).modelHistory.firstEventForCut(1)).toBe(uuidOfText(events, 'visible partial'));
   });
 
-  it('does not start a retained plain-text assistant message at discarded reasoning', async () => {
+  it('a reply whose thinking is kept starts its retained message at that thinking', async () => {
     const model = modelFromStreams([
       () => completingStream(...reasoningChunks('r', 'secret reasoning'),
         ...textChunks('t', 'visible answer'), finishChunk('stop')),
@@ -183,8 +178,10 @@ describe('HarnessSession accepted history', () => {
     await session.send('go');
     const message = session.acceptedHistory().messages[1];
     expect(JSON.stringify(message.content)).toContain('visible answer');
-    expect(JSON.stringify(message.content)).not.toContain('secret reasoning');
-    expect(session.firstEventForCut(1)).toBe(uuidOfText(events, 'visible answer'));
+    expect(JSON.stringify(message.content)).toContain('secret reasoning');
+    const reasoning = events.find((e) => e.type === 'assistant-thinking' && e.data.text === 'secret reasoning')!;
+    // Thinking is always kept for the same model now (no setting), so it is part of the retained message and the cut point.
+    expect((session as any).modelHistory.firstEventForCut(1)).toBe(reasoning.uuid);
   });
 
   it('a steer and a rule injection each bump the revision without adding a uuid', async () => {
@@ -207,7 +204,7 @@ describe('HarnessSession accepted history', () => {
     await steered.send('go');
     expect(steered.acceptedHistory().eventUuids).toHaveLength(plain.eventUuids.length);
     expect(steered.acceptedHistory().revision).toBe(plain.revision + 1);
-    expect(steered.firstEventForCut(1)).toBeNull(); // later synthetic steer cannot be reconstructed from UUIDs
+    expect((steered as any).modelHistory.firstEventForCut(1)).toBeNull(); // later synthetic steer cannot be reconstructed from UUIDs
 
     const triggers: TriggerIndex = { match: () => [{ id: 'r1', source: '.claude/rules/api.md', body: 'Always validate input.' }] };
     const injected = build({ triggers });
@@ -215,7 +212,7 @@ describe('HarnessSession accepted history', () => {
     expect(injected.acceptedHistory().eventUuids).toHaveLength(plain.eventUuids.length);
     expect(injected.acceptedHistory().revision).toBe(plain.revision + 1);
     expect(JSON.stringify(injected.acceptedHistory().messages)).toContain('Always validate input');
-    expect(injected.firstEventForCut(1)).toBeNull(); // later injected rule also lacks an event
+    expect((injected as any).modelHistory.firstEventForCut(1)).toBeNull(); // later injected rule also lacks an event
   });
 
   it('labels a live skill invocation body as app-authored but not the user arguments event', async () => {
@@ -227,11 +224,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('spliceNotice records the user-message uuid it emitted and advances the revision', async () => {
-    // The post-Stop path (NativeSessionHost.drainDeliveries in 'splice' mode)
-    // pushes a finished helper's report into history WITHOUT running a turn.
-    // That push is byte-identical to the event it emitted, so it must be
-    // recorded like beginTurn's — otherwise the store has no anchor for it and
-    // falls back to a bounded literal copy of the whole report.
+    // The 'splice' delivery path pushes a helper's report into history without a turn: unrecorded, the store
+    // keeps a literal copy of the whole report.
     const session = makeSession({ model: scriptModel([{ text: 'ok' }]) });
     const events: TranscriptEvent[] = [];
     session.on('transcript-event', (e: TranscriptEvent) => events.push(e));
@@ -251,10 +245,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('an old tool result is retired into a summary with the compact-summary uuid', async () => {
-    // A tool result big enough to be worth pruning (20k chars = 5k tokens),
-    // followed by enough newer text to push it OUT of the protected recent
-    // window — without both, pruneToolOutputs hands the history straight back
-    // and there is no transformation to record (see the no-op test below).
+    // A tool result big enough (20k chars = 5k tokens), followed by enough newer
+    // text that it falls in the summarized span rather than the kept tail.
     const events: TranscriptEvent[] = [];
     const pruned = makeSession({ contextLength: 8192, onEvent: (e) => events.push(e),
       model: scriptModel([{ text: FAKE_SUMMARY }, { text: 'done' }]) });
@@ -272,7 +264,7 @@ describe('HarnessSession accepted history', () => {
     const summary = events.find(e => e.type === 'compact-summary')!;
     expect(summary).toBeDefined();
     expect(pruned.acceptedHistory().transformation).toEqual({ kind: 'summary', summaryEventUuid: summary.uuid });
-    expect(JSON.stringify(pruned.acceptedHistory().messages)).toContain('## Goal');
+    expect(JSON.stringify(pruned.acceptedHistory().messages)).toContain('## Objective');
     expect(JSON.stringify(pruned.acceptedHistory().messages)).not.toContain('y'.repeat(20_000));
 
     const noOpEvents: TranscriptEvent[] = [];
@@ -374,12 +366,9 @@ describe('HarnessSession accepted history', () => {
       tools: [fakeTool('Read'), fakeTool('Glob', { schema: z.object({ pattern: z.string() }) }), fakeTool('Write')],
     }).assemblyDigest()).not.toBe(base);
   });
-  it('a compaction that prunes nothing records no transformation and does not move the fence', async () => {
-    // WHY (fix pass, review finding 2): this history is over the compaction
-    // trigger, so prune RUNS — but its only tool output is eight characters
-    // long, so pruneToolOutputs hands every message back untouched. Tagging that
-    // as a transformation would bump the revision and invalidate a published
-    // checkpoint for a history that is byte-for-byte what it was.
+  it('a compaction with nothing to condense records no transformation and does not move the fence', async () => {
+    // Over the trigger, but nothing to condense: tagging that as a transformation would
+    // invalidate a published checkpoint for a history that is byte-for-byte unchanged.
     const session = makeSession({
       contextLength: 8192,
       model: scriptModel([
@@ -400,11 +389,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('a model swap after a resume stops reporting the seeded continuation binding', () => {
-    // WHY (fix pass, review finding 1): the seeded binding is the identity the
-    // RESTORED ciphertext was accepted under. A swap strips that ciphertext and
-    // moves the assembly digest to the new model, so continuing to report the
-    // old identity would label the checkpoint with an identity its content no
-    // longer descends from — and the store would happily replay it there.
+    // WHY: a swap strips the restored ciphertext and changes the assembly digest, so the seeded identity must
+    // not keep being reported or the store would replay it there.
     const session = makeSession({});
     session.seedHistory([{ role: 'user', content: 'earlier' }] as any, {
       eventUuids: ['u1'], revision: 4,
@@ -417,10 +403,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('a continuation strip moves the fence only when it actually removed something', () => {
-    // WHY (fix pass, review finding 3): the strip runs on EVERY identity change,
-    // including the first dispatch of a session that never carried a private
-    // part. It always allocates a new array, so only a part or a message
-    // actually disappearing is a real change.
+    // WHY: the strip runs on every identity change and always allocates, so only a removed part or message
+    // counts as a change.
     const plain = makeSession({});
     plain.seedHistory([
       { role: 'user', content: 'earlier' },
@@ -448,13 +432,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('a throw before the next step never re-pushes the previous step\'s partial', async () => {
-    // WHY this stubs a private method (fix pass, review finding 4): maybeCompact
-    // is the only awaited work between accepting step N and starting step N+1,
-    // and what is under test is the LOOP's ordering — that the in-flight partial
-    // is cleared before anything that can throw runs — not which internal call
-    // happens to throw. (In production the reachable throw is a transcript-event
-    // listener, i.e. the host's own persistence wire, raising while
-    // compact-summary is emitted.)
+    // WHY a private method is stubbed: maybeCompact is the only await between accepting step N and starting
+    // N+1; the test is that the partial is cleared before anything can throw.
     const read = fakeTool('Read');
     const events: TranscriptEvent[] = [];
     const session = makeSession({
@@ -578,11 +557,8 @@ describe('HarnessSession accepted history', () => {
     expect(accepted.eventUuids).toEqual(contentEvents.map((e) => e.uuid));
   });
   it('a summary ACCEPTS the compact-summary event uuid, on both the automatic and the manual path', async () => {
-    // WHY (review leftover 1): the transformation names the summary event, but
-    // the accepted list is what the store turns into content references. Without
-    // the uuid in that list the summary message has no event to point at, so it
-    // is persisted as a bounded copy of its own text instead of a reference to
-    // the compact-summary event that already holds it.
+    // WHY: without the summary event's uuid in the accepted list, the summary is persisted as a copy of its
+    // text instead of a reference.
     const autoEvents: TranscriptEvent[] = [];
     const summarized = makeSession({
       contextLength: 8192, onEvent: (e) => autoEvents.push(e),
@@ -619,11 +595,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('a listener that throws on the tool-use emit never re-pushes the accepted step\'s text', async () => {
-    // WHY (review leftover 3): the step's text is pushed and accepted at the top
-    // of the loop body, but everything after it — the tool-use emits, a
-    // permission ask, the turn-complete emit — can still throw into send()'s
-    // catch, which pushes whatever partial is still in hand. A transcript-event
-    // listener is the production throw: it is the host's own persistence wire.
+    // WHY: after the step's text is accepted, a throw (production: a transcript-event listener) reaches
+    // send()'s catch, which pushes the partial in hand.
     const read = fakeTool('Read');
     const events: TranscriptEvent[] = [];
     const session = makeSession({
@@ -651,12 +624,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('a same-binding setBinding after a resume keeps the seeded continuation identity', () => {
-    // WHY (review leftover 4): ipc-handlers/remote-server re-apply the CURRENT
-    // model on ordinary paths. The ciphertext strip is gated on a real change,
-    // so it correctly does nothing here — but clearing the seeded identity
-    // anyway would downgrade the published binding to the model-only fallback,
-    // describing accepted history the checkpoint no longer matches and making
-    // the next checkpoint ineligible for replay.
+    // WHY: the app re-applies the CURRENT model on ordinary paths; that must not clear the seeded identity, or
+    // the next checkpoint cannot be replayed.
     const identity = ['chatgpt', 'gpt-test', 'hashed-account', 'epoch-1'].join('\u0000');
     const session = new HarnessSession(
       makeOpts({ binding: { providerId: 'chatgpt', modelId: 'gpt-test' } }),

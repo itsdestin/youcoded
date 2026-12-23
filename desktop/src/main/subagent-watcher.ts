@@ -15,30 +15,25 @@ function agentIdOf(name: string): string {
 /** Most bytes one helper-transcript read takes at once. */
 const SUBAGENT_READ_CAP_BYTES = 1024 * 1024;
 
+/** How much newer than start() a file must look to count as new. The app and disk clocks can differ by a Windows
+ *  tick; erring old is safe, since the page reader still shows the helper. */
+const NEW_FILE_MARGIN_MS = 50;
+
 interface PerFileState {
   agentId: string;
   jsonlPath: string;
   metaPath: string;
   offset: number;
-  // Incomplete-trailing-line carry, kept as BYTES (a decoded-string carry
-  // corrupts multi-byte UTF-8 chars split across a read boundary — each half
-  // decodes to U+FFFD independently). Mirrors TranscriptWatcher.
+  // Incomplete last line, kept as BYTES: a string carry corrupts split UTF-8 characters.
   partialBytes: Buffer;
-  // Serialization guard: one readNewLines per file at a time; overlapping
-  // triggers (fs.watch burst + poll + forced re-read) coalesce into a rerun.
-  // Mirrors TranscriptWatcher — see its readNewLines comment for the race.
+  // One read per file at a time; overlapping triggers coalesce into a rerun.
   reading: boolean;
   rerunQueued: boolean;
   seenUuids: Set<string>;
   watcher: fs.FSWatcher | null;
   pollTimer: ReturnType<typeof setInterval> | null;
-  // True once the parent's tool-result for this helper has landed and its
-  // final read ran. WHY (perf, many tabs): a settled helper no longer holds its
-  // own fs.watch — every helper ever spawned used to keep one open until the
-  // whole session closed. The entry itself stays (offset + meta only) so a
-  // directory re-scan never re-tracks the file from byte 0 and replays it.
+  // Parent's tool-result landed: the watch is released. The entry stays, or a rescan would replay the file.
   settled: boolean;
-  // Fix 5: cache meta on first read so deliver() never re-reads from disk
   meta: SubagentMeta;
 }
 
@@ -47,30 +42,13 @@ export interface SubagentWatcherOptions {
   subagentsDir: string;
   index: SubagentIndex;
   emit: (event: TranscriptEvent) => void;
-  /** Re-read helper transcripts that already exist when start() runs. Off in production (see start());
-   *  tests that exercise the read path set it so they can write a file before starting. */
+  /** Tests only: also read transcripts that exist at start(). */
   replayExisting?: boolean;
 }
 
 /**
- * Watches one parent session's `<parent>/subagents/` directory. For each
- * `agent-<id>.jsonl` that appears, reads the sibling .meta.json, binds to
- * a parent Agent tool_use via SubagentIndex, then streams the JSONL
- * through parseTranscriptLine with parentAgentToolUseId + agentId stamped
- * on each emitted event.
- *
- * Windows fs.watch on a directory is flaky — there we combine fs.watch with a
- * slow poll that lists the directory and picks up new .jsonl files, and each
- * JSONL's fs.watch with a slow stat poll, matching TranscriptWatcher. Off
- * Windows the watches deliver on their own, so no poll runs beside a healthy
- * watch; a poll appears only when a watch fails (simplification audit W8).
- *
- * Timers are armed on demand, never at start: most sessions never run a helper,
- * so a session begins with NO timer. The bootstrap poll that waits for the
- * subagents directory to appear is armed by kickScan() (a parent Agent tool_use
- * was just seen — the directory is about to exist) and retired once it does;
- * the prune timer is armed by the first buffered event and stands down once the
- * buffer empties.
+ * Watches one session's `subagents/` folder and streams each helper's JSONL, stamped with its parent Agent call.
+ * Safety-net polls run only on Windows (flaky fs.watch) or when a watch fails. No timer is armed until needed.
  */
 export class SubagentWatcher {
   private readonly sessionId: string;
@@ -81,11 +59,10 @@ export class SubagentWatcher {
   private dirWatcher: fs.FSWatcher | null = null;
   private dirPollTimer: ReturnType<typeof setInterval> | null = null;
   private pruneTimer: ReturnType<typeof setInterval> | null = null;
-  // macOS start-gap rescans (see attachDirWatcher); cleared by stop().
+  // macOS start-gap rescans.
   private gapRescanTimers: ReturnType<typeof setTimeout>[] = [];
   private started = false;
-  // Directory-scan serialization (see scanDirectory). `generation` bumps on
-  // stop() so a scan still in flight tracks nothing for a closed session.
+  // `generation` bumps on stop(), so an in-flight scan tracks nothing.
   private scanInFlight: Promise<void> | null = null;
   private rescanQueued = false;
   private generation = 0;
@@ -105,19 +82,12 @@ export class SubagentWatcher {
   start(): void {
     if (this.started) return;
     this.started = true;
-    // Replay of any existing files. Async (B1): the helpers are tracked a tick
-    // later; their lines were always delivered asynchronously anyway.
-    // WHY startAtEnd (2026-10-22 freeze hunt): helpers that already exist when the session is watched
-    // are NOT replayed. The old whole-file replay read every old helper transcript at session start or
-    // resume (128 files / 682 MB measured: a 1.7 s freeze and ~700 MB of memory). Their history reaches
-    // the chat through getHistory (transcript-page.ts) exactly as the parent transcript's does, and the
-    // parent tailer already starts at its end for the same reason. Helpers that appear LATER still read
-    // from byte 0, and a file that grows is read from where it stood.
+    // Existing helper files start at their END: replaying them all froze the app and used hundreds of MB. History
+    // comes through getHistory; later files are read from byte 0.
     this.startedAtMs = Date.now();
     this.startAtEndOnce = !this.replayExisting;
     void this.scanDirectory();
     this.attachDirWatcher();
-    // The prune timer is armed lazily by deliver() on the first buffered event.
   }
 
   stop(): void {
@@ -131,8 +101,7 @@ export class SubagentWatcher {
     if (this.pruneTimer) { clearInterval(this.pruneTimer); this.pruneTimer = null; }
     for (const t of this.gapRescanTimers) clearTimeout(t);
     this.gapRescanTimers = [];
-    // Fix 3: null each watcher/timer before clearing the map so a
-    // one-more-firing callback finds state already cleaned up.
+    // Null first, so a late callback finds state cleaned up.
     for (const state of this.perFile.values()) {
       if (state.watcher) { state.watcher.close(); state.watcher = null; }
       if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
@@ -141,22 +110,8 @@ export class SubagentWatcher {
   }
 
   /**
-   * Subagent replay for one history page. Called by readTranscriptPage
-   * (transcript-page.ts) on every conversation open, scroll-up and buddy open.
-   *
-   * Takes a REQUIRED `index` parameter — the caller supplies a fresh,
-   * throwaway SubagentIndex primed with the parent Agent tool_uses from
-   * the current page. The live `this.index` is NEVER consulted, so
-   * replay can safely run alongside an active start() without corrupting
-   * live correlation.
-   *
-   * WHY async (2026-09-24, blocking-call batch B1): this listed the directory,
-   * read every helper's .meta.json and then every bound helper's whole
-   * transcript with *Sync calls, per page — with many helpers, every window
-   * froze on each scroll-up. Reads now run in parallel off the main thread;
-   * BINDING still happens in directory order (two helpers with the same
-   * description bind to parents in that order) and events come out in that
-   * same order, so the page is identical to what the sync version built.
+   * Helper replay for one history page. `index` is a throwaway primed with the page's Agent calls, never the live
+   * one. Reads run in parallel, but BINDING and output stay in directory order (same descriptions bind in order).
    */
   async getHistory(index: SubagentIndex): Promise<TranscriptEvent[]> {
     let names: string[];
@@ -180,7 +135,7 @@ export class SubagentWatcher {
       for (const line of raw.split('\n')) {
         const trimmed = line.trim();
         if (!trimmed) continue;
-        // WHY 'recorded': this is history, read long after it was written — see parseTranscriptLine.
+        // 'recorded': history keeps its own times.
         const parsed = parseTranscriptLine(trimmed, this.sessionId, undefined, 'recorded');
         for (const ev of parsed) {
           events.push(this.stamp(ev, parentToolUseId, agentId));
@@ -190,29 +145,16 @@ export class SubagentWatcher {
     return events;
   }
 
-  /**
-   * Called by TranscriptWatcher when it records a new parent Agent
-   * tool_use. Attempts to flush any pending (buffered) events for any
-   * agentId whose meta matches.
-   */
-  // Fix 1: remove state.bound mutation — index.lookup is single source of truth.
+  /** Emits buffered events once the parent Agent call is known. */
   flushPendingFor(agentId: string): void {
     const res = this.index.tryFlushPending(agentId);
     if (!res) return;
-    // WHY the cast: SubagentIndex buffers events as opaque `unknown` (it only counts
-    // and orders them); the only thing that ever buffers into it is deliver() below,
-    // which is handed parseTranscriptLine's output, i.e. StampableEvents.
+    // Safe cast: only deliver() buffers, and only StampableEvents.
     for (const ev of res.events as StampableEvent[]) {
       this.emitFn(this.stamp(ev, res.parentToolUseId, agentId));
     }
   }
 
-  /**
-   * Convenience wrapper for TranscriptWatcher: after the parent parses any
-   * new Agent tool_use, flush every agentId with pending buffered events.
-   * Most calls are no-ops.
-   */
-  // Fix 6: expose flushAllPending for Task 4 callers.
   flushAllPending(): void {
     for (const agentId of this.perFile.keys()) this.flushPendingFor(agentId);
   }
@@ -223,24 +165,15 @@ export class SubagentWatcher {
     if (state) this.readNewLines(state).catch(() => undefined);
   }
 
-  /**
-   * Event-driven kick from TranscriptWatcher when a parent Agent tool_use is
-   * recorded: a subagent just started, so discover the subagents dir / new
-   * JSONL files NOW instead of waiting for the safety-net polls. This is what
-   * lets the polls run slow without delaying first subagent output.
-   */
+  /** A helper just started: look now, so the polls can stay slow. */
   kickScan(): void {
     if (!this.started) return;
     if (!fs.existsSync(this.subagentsDir)) {
-      // A helper was just started but Claude Code has not created the
-      // directory yet — poll for it to appear (retired once it does). This is
-      // the only way the bootstrap poll is armed off Windows.
+      // Not created yet. Off Windows this is the only place the bootstrap poll is armed.
       this.startBootstrapPoll();
       return;
     }
     if (!this.dirWatcher) {
-      // Dir just appeared — retire the bootstrap poll and upgrade to
-      // fs.watch (+ the safety-net poll on Windows; attachDirWatcher decides).
       if (this.dirPollTimer) { clearInterval(this.dirPollTimer); this.dirPollTimer = null; }
       void this.scanDirectory();
       this.attachDirWatcher();
@@ -250,22 +183,8 @@ export class SubagentWatcher {
   }
 
   /**
-   * Called by TranscriptWatcher when a tool-result lands: if it completes a
-   * parent Agent tool call, that subagent's transcript is done growing — do
-   * one final read (bytes written between the last watch/poll tick and the
-   * result), then release the helper's own fs.watch AND its safety-net stat
-   * poll. Without this settle, a session that ran 50 subagents held 50
-   * watches (and, on Windows, 50 stat-poll timers) until it closed.
-   *
-   * WHY releasing the watch is safe: an unexpected late write still arrives.
-   * The session's DIRECTORY watch (which lives as long as the session) fires
-   * for writes to any file inside it, and onDirEvent() drains a settled
-   * helper's file when its name comes through — one stat + read per actual
-   * write, nothing while the file is quiet. When the directory watch is NOT
-   * healthy (it failed and a directory poll stands in, or Windows' safety-net
-   * poll catches a dropped notification), that poll drains settled helpers
-   * too (drainSettled). The session's own close (stop()) releases every
-   * entry, settled or not.
+   * The parent's tool-result landed: a final read, then release the helper's watch and poll. A late write still
+   * arrives through the directory watch (onDirEvent) or directory poll (drainSettled).
    */
   async settleByParent(parentToolUseId: string): Promise<void> {
     for (const state of this.perFile.values()) {
@@ -277,32 +196,30 @@ export class SubagentWatcher {
     }
   }
 
-  /** Test-only: whether an agent file's safety-net stat poll is running. */
+  /** Test-only. */
   hasActivePoll(agentId: string): boolean {
     return !!this.perFile.get(agentId)?.pollTimer;
   }
 
-  /** Test-only: whether an agent file still holds its own fs.watch. */
+  /** Test-only. */
   hasActiveWatch(agentId: string): boolean {
     return !!this.perFile.get(agentId)?.watcher;
   }
 
-  /** Test-only: how many helper entries this session is tracking. */
+  /** Test-only. */
   trackedCount(): number {
     return this.perFile.size;
   }
 
   // ---- internals ----
 
-  // WHY async (B1): read per helper on every history page and on every
-  // directory scan. A missing file is the same `null` the old existsSync gave.
   private async readMeta(agentId: string): Promise<SubagentMeta | null> {
     const metaPath = path.join(this.subagentsDir, `agent-${agentId}.meta.json`);
     try {
       const raw = await fs.promises.readFile(metaPath, 'utf8');
       const obj = JSON.parse(raw);
       if (typeof obj?.description !== 'string' || typeof obj?.agentType !== 'string') return null;
-      // toolUseId: the exact parent card — see SubagentIndex.bindSubagent.
+      // toolUseId names the exact parent card.
       return {
         description: obj.description, agentType: obj.agentType,
         ...(typeof obj.toolUseId === 'string' && obj.toolUseId ? { toolUseId: obj.toolUseId } : {}),
@@ -310,9 +227,7 @@ export class SubagentWatcher {
     } catch { return null; }
   }
 
-  /** The directory watch fired. New helper files are picked up by the scan;
-   *  a write to an already-SETTLED helper (which no longer has its own watch —
-   *  see settleByParent) is drained here so a late line is never lost. */
+  /** Also drains a late write to a SETTLED helper, which has no watch of its own. */
   private onDirEvent(filename: string | Buffer | null): void {
     void this.scanDirectory();
     if (!filename) return;
@@ -322,27 +237,14 @@ export class SubagentWatcher {
     if (state?.settled) this.readNewLines(state).catch(() => undefined);
   }
 
-  /**
-   * List the directory and start tracking any helper not yet tracked.
-   *
-   * WHY async + single-flight (2026-09-24, blocking-call batch B1): on Linux the
-   * directory watch fires for EVERY line an active helper appends, and each
-   * fire ran a readdirSync (+ a sync .meta.json read per new helper) on the
-   * main thread. Now one scan runs at a time; triggers that land meanwhile
-   * coalesce into ONE rerun (the readNewLines pattern), so two scans can never
-   * both track the same helper. `generation` fences a scan that is still in
-   * flight when stop() runs: it tracks nothing afterwards (no watch leaked on
-   * a closed session). Helpers are tracked in directory order, as before —
-   * binding order matters when two share a description.
-   */
+  /** Tracks new helpers. Single-flight with one rerun (on Linux the watch fires per appended line), so two scans
+   *  never track the same helper. Directory order matters for binding. */
   private scanDirectory(): Promise<void> {
     if (this.scanInFlight) { this.rescanQueued = true; return this.scanInFlight; }
     const gen = this.generation;
-    // The first scan after start() is the only one that sees pre-existing files (see start()).
+    // Only the first scan sees pre-existing files.
     const startAtEnd = this.startAtEndOnce;
     this.startAtEndOnce = false;
-    // Declared first so the finally below can compare against it (it only
-    // runs after the first await, by which point `run` is assigned).
     let run: Promise<void> | null = null;
     let firstPass = true;
     run = (async () => {
@@ -366,15 +268,11 @@ export class SubagentWatcher {
     if (gen !== this.generation) return;
     const fresh = names.filter(isAgentJsonl).map(agentIdOf).filter((id) => !this.perFile.has(id));
     if (fresh.length === 0) return;
-    // Sizes are taken right after the listing, alongside the meta reads, so the start point is as close
-    // to "now" as possible and a file watch can never read from 0 in the gap.
-    // A file CREATED after start() is a new helper, not history: it is read from its first byte even if this
-    // (async) scan only reaches it a moment later. Only files that were already there get the end-of-file start.
-    // The 2 ms margin keeps a file made in the same instant as start() on the end-of-file side (its lines also
-    // reach the chat through the page reader), so the clock's rounding can never make an old file look new.
+    // Sizes are taken right after the listing, as close to "now" as possible. A file created after start() is read
+    // from byte 0 (NEW_FILE_MARGIN_MS).
     const sizesP = startAtEnd
       ? Promise.all(fresh.map((id) => fs.promises.stat(path.join(this.subagentsDir, `agent-${id}.jsonl`)).then(
-          (st) => ((st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs) >= this.startedAtMs + 2 ? 0 : st.size), () => 0)))
+          (st) => ((st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs) >= this.startedAtMs + NEW_FILE_MARGIN_MS ? 0 : st.size), () => 0)))
       : null;
     const metas = await Promise.all(fresh.map((id) => this.readMeta(id)));
     const sizes = sizesP ? await sizesP : null;
@@ -387,10 +285,7 @@ export class SubagentWatcher {
 
   private attachDirWatcher(): void {
     if (!fs.existsSync(this.subagentsDir)) {
-      // The directory is created by Claude Code only once a subagent runs.
-      // Off Windows nothing is armed here: kickScan() starts the bootstrap
-      // poll when a helper actually starts. Windows keeps the poll from the
-      // start, as before, since its directory watch is the flaky one.
+      // Created only once a helper runs; off Windows, kickScan() arms the poll then.
       if (process.platform === 'win32') this.startBootstrapPoll();
       return;
     }
@@ -400,9 +295,7 @@ export class SubagentWatcher {
         if (this.dirWatcher) { this.dirWatcher.close(); this.dirWatcher = null; }
         this.startDirPoll();
       });
-      // WHY Windows only (audit W8): the safety-net poll exists for dropped
-      // directory notifications, which only Windows produces once a watch is
-      // armed; elsewhere it was a readdir every 5 s for the session's life.
+      // Only Windows drops notifications from an armed watch.
       if (process.platform === 'win32') this.startDirPoll();
       if (process.platform === 'darwin') this.scheduleGapRescans();
     } catch {
@@ -410,13 +303,7 @@ export class SubagentWatcher {
     }
   }
 
-  /** WHY (macOS CI, 2026-10-01): fs.watch on macOS is FSEvents, which starts
-   *  delivering a moment AFTER the watch is created. A helper's transcript
-   *  written in that moment produced no event, and with no poll off Windows it
-   *  sat unread until something else in the folder changed — its first steps
-   *  stayed missing from the chat. Two one-shot rescans across that window
-   *  (new files, plus any bytes already-tracked files gained) close it;
-   *  Linux and Windows deliver from the start and skip this. */
+  /** macOS FSEvents starts delivering a moment after the watch is created; two rescans cover that gap. */
   private scheduleGapRescans(): void {
     for (const delay of [500, 2_000]) {
       const t = setTimeout(() => {
@@ -429,13 +316,10 @@ export class SubagentWatcher {
     }
   }
 
-  /** Poll for the subagents directory to appear; upgrade to fs.watch once it
-   *  does. 5 s is deliberately slow — kickScan() (fired on the parent Agent
-   *  tool_use) covers the fast path, and is what arms this off Windows. */
+  /** Waits for the folder, then watches it. Slow on purpose: kickScan() is the fast path. */
   private startBootstrapPoll(): void {
     if (this.dirPollTimer) return;
     this.dirPollTimer = setInterval(() => {
-      // Fix 2: stop() was called after setInterval was scheduled — bail.
       if (!this.started) return;
       if (fs.existsSync(this.subagentsDir)) {
         if (this.dirPollTimer) { clearInterval(this.dirPollTimer); this.dirPollTimer = null; }
@@ -447,10 +331,7 @@ export class SubagentWatcher {
 
   private startDirPoll(): void {
     if (this.dirPollTimer) return;
-    // Fix 2 (defensive): guard against one-more-firing after stop().
-    // 5s: fs.watch + kickScan() are the fast paths; this only catches the
-    // rare Windows fs.watch dropped notification (or stands in for a watch
-    // that failed), so it can afford to be slow.
+    // A safety net, so slow.
     this.dirPollTimer = setInterval(() => {
       if (!this.started) return;
       void this.scanDirectory();
@@ -458,23 +339,14 @@ export class SubagentWatcher {
     }, 5000);
   }
 
-  /** Read any late output from helpers that already SETTLED. WHY: a settled
-   *  helper has no watch of its own (settleByParent), and scanDirectory() skips
-   *  files it already tracks — so when this directory poll is running (the
-   *  directory watch failed, or it is Windows' safety net for dropped
-   *  notifications), this is the only thing that still reads a background
-   *  helper that keeps writing after its parent's tool result. readNewLines is
-   *  one async stat per helper and returns at once when the file hasn't grown. */
+  /** Late output from SETTLED helpers: under the directory poll nothing else reads them. */
   private drainSettled(): void {
     for (const state of this.perFile.values()) {
       if (state.settled) this.readNewLines(state).catch(() => undefined);
     }
   }
 
-  /** Age out pending buffered events every 5 s so a lingering unbound helper
-   *  doesn't leak memory. Armed by the first buffered event; stands down as
-   *  soon as the buffer is empty again (audit W8: it used to run for every
-   *  session's life over a structure that is empty almost always). */
+  /** Ages out buffered events; runs only while the buffer is non-empty. */
   private armPruneTimer(): void {
     if (this.pruneTimer) return;
     this.pruneTimer = setInterval(() => {
@@ -490,8 +362,6 @@ export class SubagentWatcher {
     if (this.perFile.has(agentId)) return;
     const jsonlPath = path.join(this.subagentsDir, `agent-${agentId}.jsonl`);
     const metaPath = path.join(this.subagentsDir, `agent-${agentId}.meta.json`);
-    // Fix 1 + 5: removed `bound` field; meta is cached on state so deliver()
-    // never re-reads from disk and has no fragile two-source binding check.
     const state: PerFileState = {
       agentId,
       jsonlPath,
@@ -508,12 +378,10 @@ export class SubagentWatcher {
     };
     this.perFile.set(agentId, state);
 
-    // Try to bind immediately. If no parent yet, events read from the file
-    // will be buffered until flushPendingFor() is called by TranscriptWatcher.
+    // With no parent yet, events are buffered until flushPendingFor().
     this.index.bindSubagent(agentId, meta);
 
     this.attachFileWatch(state);
-    // Initial read — catches all existing bytes.
     this.readNewLines(state).catch(() => undefined);
   }
 
@@ -524,13 +392,10 @@ export class SubagentWatcher {
       });
       state.watcher.on('error', () => {
         if (state.watcher) { state.watcher.close(); state.watcher = null; }
-        // A settled helper needs no stand-in poll — the directory watch
-        // covers its rare late write (see settleByParent).
+        // The directory watch covers a settled helper.
         if (state.settled) return;
         this.startFilePoll(state);
       });
-      // Same platform rule as the directory poll (audit W8): a safety-net stat
-      // poll beside a healthy file watch only on Windows.
       if (process.platform === 'win32') this.startFilePoll(state);
     } catch {
       this.startFilePoll(state);
@@ -539,10 +404,7 @@ export class SubagentWatcher {
 
   private startFilePoll(state: PerFileState): void {
     if (state.pollTimer) return;
-    // Fix 2 (defensive): guard against one-more-firing after stop().
-    // Slow when fs.watch is attached (pure safety net — settleByParent stops
-    // this timer entirely once the parent tool-result lands); faster only
-    // when fs.watch failed and polling is the sole delivery path.
+    // Faster only when polling is the sole delivery path.
     state.pollTimer = setInterval(() => {
       if (!this.started) return;
       this.readNewLines(state).catch(() => undefined);
@@ -550,7 +412,6 @@ export class SubagentWatcher {
   }
 
   private async readNewLines(state: PerFileState): Promise<void> {
-    // Serialized per file — see PerFileState.reading.
     if (state.reading) {
       state.rerunQueued = true;
       return;
@@ -576,15 +437,11 @@ export class SubagentWatcher {
     }
     if (fileSize <= state.offset) return;
 
-    // WHY capped (2026-10-22 freeze hunt): this used to allocate and read everything unread in one go
-    // (up to a whole multi-MB transcript). Read at most 1 MiB, then come back for the rest after
-    // yielding to the event loop; partialBytes already carries a line or character split at the cap.
+    // Capped per read, then yield; partialBytes carries whatever the cap splits.
     const buffer = Buffer.alloc(Math.min(fileSize - state.offset, SUBAGENT_READ_CAP_BYTES));
     let handle: fs.promises.FileHandle;
     try { handle = await fs.promises.open(state.jsonlPath, 'r'); } catch { return; }
-    // Fix 4: advance offset only by bytesRead (not fileSize) so a short read
-    // or throw never skips unread bytes. Also slice the buffer to bytesRead so
-    // we don't stringify uninitialized padding.
+    // Advance by bytesRead, never fileSize: a short read must not skip bytes.
     let bytesRead = 0;
     try {
       const result = await handle.read(buffer, 0, buffer.length, state.offset);
@@ -595,15 +452,14 @@ export class SubagentWatcher {
     if (bytesRead === 0) return;
     state.offset += bytesRead;
     if (state.offset < fileSize) {
-      // More is waiting: have readNewLines loop again, after letting other work run.
+      // More is waiting: loop again after other work runs.
       state.rerunQueued = true;
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    // stop() may have run while the read (or the yield above) was in flight: deliver nothing for a closed session.
+    // stop() may have run meanwhile.
     if (!this.started) return;
 
-    // Stitch the byte carry BEFORE decoding so a multi-byte UTF-8 char split
-    // across reads reassembles losslessly (mirrors TranscriptWatcher).
+    // Join bytes BEFORE decoding, so split UTF-8 characters survive.
     const fresh = buffer.subarray(0, bytesRead);
     const combined = state.partialBytes.length
       ? Buffer.concat([state.partialBytes, fresh])
@@ -634,23 +490,15 @@ export class SubagentWatcher {
     }
   }
 
-  // Fix 1: consult index.lookup as the single source of truth for binding.
-  // The old two-check pattern (state.bound + index.lookup) was fragile —
-  // a stale state.bound=true after an unbind() would silently drop events.
+  // index.lookup is the only source of truth for binding.
   private deliver(state: PerFileState, ev: StampableEvent): void {
     const parentToolUseId = this.index.lookup(state.agentId);
     if (parentToolUseId) {
       this.emitFn(this.stamp(ev, parentToolUseId, state.agentId));
       return;
     }
-    // Not bound yet — buffer for eventual flush using cached meta.
     this.index.bufferPendingEvent(state.agentId, state.meta, ev);
-    // WHY flush right away (B1, 2026-09-24): the parent's Agent tool_use may
-    // have been recorded — and its flushAllPending() already run — AFTER this
-    // helper was tracked but BEFORE its first read landed. Nothing would flush
-    // again until an unrelated Agent call, so the helper's output sat unseen.
-    // The async directory scan widened that gap; tryFlushPending binds only
-    // if a matching parent exists and emits the buffer in order, else no-op.
+    // Flush now: the parent's Agent call may have arrived before this first read, and nothing would flush again.
     this.flushPendingFor(state.agentId);
     if (!this.index.lookup(state.agentId)) this.armPruneTimer();
   }

@@ -1,36 +1,8 @@
-// SpecialistCatalog — reads the three specialist-definition folders
-// (personal, Claude Code user-level, Claude Code project-level) and hands
-// out a merged, collision- and cap-resolved roster per project folder (cwd).
-// Task 4 wires it into the native session host so the assistant's Task tool
-// is rebuilt from it at every turn.
-//
-// WHY no file watchers: the Task tool is rebuilt from this catalog at the
-// START of every turn, never mid-turn (native-session-host.ts) — so "drop a
-// file in, the next thing you ask can hire it" only needs a re-check before
-// each root turn, not a live filesystem subscription. That gets the same
-// user-visible result with zero lifecycle to create, leak, or tear down.
-//
-// WHY staleness is a per-FILE fingerprint, never a directory stat: a
-// folder's own mtime does NOT change when a file already inside it is
-// edited — only when a file is added or removed. Watching the folder's mtime
-// would miss every content edit to an existing specialist file, which is
-// the common case (someone tweaking their own helper). The fingerprint is
-// therefore `name:mtimeMs:size` for every .md file in the folder, joined —
-// a handful of readdirSync/statSync calls per source, cheap enough to run
-// before every turn, and never a content hash. Accepted blind spot: an edit
-// that keeps the exact same byte size AND lands within the same millisecond
-// as the file's previous mtime is invisible to this check until something
-// else in that folder changes (a file added, removed, or differently
-// edited). Settings' Refresh button (reload()) always re-reads
-// unconditionally, so a user who notices a stale specialist can force it.
-//
-// WHY no teardown cleanup: several conversations can share one cwd, each
-// reading this same catalog. Dropping a cwd's cached entries when one of
-// those conversations closes would blank the roster out from under the
-// OTHER conversations still open on that folder — there is no single owner
-// to signal "I'm the last one, it's safe to drop." Entries are a handful of
-// small objects per folder; keeping them for the life of the process costs
-// far less than getting a correct multi-owner teardown right.
+// Reads the specialist-definition folders (personal, Claude Code user and project)
+// and hands out a merged roster per cwd. Re-checked before every root turn, so no
+// file watchers. Staleness is a per-FILE name:mtime:size fingerprint (a directory
+// mtime does not change when a file is edited); Settings Refresh re-reads regardless.
+// Cached cwds are never dropped: several conversations share one.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -44,12 +16,11 @@ import {
 } from './definition-files';
 import { listSpecialists, type SpecialistDefinition, type SpecialistRoster } from './registry';
 import { MAX_OFFERED_SPECIALISTS } from './limits';
-// Task 8: the ONE place a CatalogSnapshot becomes the renderer's
-// SpecialistsListResult — used by both the Electron handler and the remote-
-// server WS case so they can't drift on the mapping.
+// The one CatalogSnapshot -> SpecialistsListResult mapping, shared by the Electron
+// handler and the remote-server case.
 import type { SpecialistsListResult } from '../../../shared/types';
 
-export type SpecialistSource = 'builtin' | 'personal' | 'claude-code'; // claude-code covers BOTH CC folders; `path` tells them apart
+type SpecialistSource = 'builtin' | 'personal' | 'claude-code'; // claude-code covers BOTH CC folders; `path` tells them apart
 
 export interface CatalogEntry {
   definition: SpecialistDefinition;
@@ -60,8 +31,7 @@ export interface CatalogEntry {
   fullDescription?: string;
 }
 
-// A parse failure OR an id collision — listed in Settings, never offered to
-// the assistant.
+// A parse failure or id collision: listed in Settings, never offered.
 export interface SkippedFile {
   path: string;
   source: 'personal' | 'claude-code';
@@ -79,19 +49,13 @@ export interface SpecialistCatalogOpts {
   claudeUserDir?: string | null; // default ~/.claude/agents; null → off
 }
 
-// A loaded-but-not-yet-collision/cap-resolved entry — everything a
-// CatalogEntry needs except `offered`, which only resolveOffered can decide
-// (it needs every source's entries at once to know what's already taken and
-// how many have been offered so far).
+// Loaded, before `offered` is decided (that needs every source at once).
 export type RawEntry = Omit<CatalogEntry, 'offered'>;
 
 interface SourceState {
   entries: RawEntry[];
   skipped: SkippedFile[];
-  // undefined = never read. It compares unequal to any computed fingerprint
-  // (always a string), so a source that has never been read always looks
-  // "changed" on the next check — this is what makes a brand-new cwd load
-  // on its very first ensureFresh() call, with no separate first-load path.
+  // undefined = never read; it never equals a fingerprint, so first use loads.
   fingerprint: string | undefined;
 }
 
@@ -108,20 +72,11 @@ const WHERE_TAKEN: Record<SpecialistSource, string> = {
 };
 
 /**
- * Pure collision + cap resolution — no disk I/O, so it's unit-testable on
- * its own (see the `resolveOffered (pure)` tests). Takes each source's
- * already-loaded entries in load order (built-ins -> personal -> CC user ->
- * CC project) and returns the final CatalogEntry list with `offered` set,
- * plus any collision SkippedFiles (parse-failure SkippedFiles are the
- * caller's concern — this function never sees files that failed to parse,
- * only the ones that loaded successfully).
- *
- * Ids are unique; the FIRST loaded wins. Later files with a taken id are
- * skipped — never shadowing. WHY: "later shadows earlier" would
- * let a cloned repo's .claude/agents/worker.md silently replace the
- * built-in Worker; personal beats Claude Code because a user's own files
- * should never lose to a repo they merely cloned.
- */
+* Pure collision + cap resolution over entries in load order (built-ins, personal,
+* CC user, CC project). The FIRST id wins, never shadowing: a cloned repo's
+* worker.md must not silently replace the built-in Worker, and a user's own files
+* must not lose to a repo.
+*/
 export function resolveOffered(
   builtins: SpecialistDefinition[],
   personal: RawEntry[],
@@ -157,9 +112,8 @@ export function resolveOffered(
   addGroup(claudeUser, 'claude-code');
   addGroup(project, 'claude-code');
 
-  // Offered cap: the first MAX_OFFERED_SPECIALISTS non-built-in entries in
-  // load order (already reflected in `entries`' push order above) are
-  // offered; the rest are listed (never silently cut) with a warning.
+  // The first MAX_OFFERED_SPECIALISTS non-built-ins are offered; the rest are listed
+  // with a warning, never silently cut.
   let offeredCount = 0;
   for (const e of entries) {
     if (e.source === 'builtin') continue; // built-ins are always offered, don't count toward the cap
@@ -177,11 +131,7 @@ export function resolveOffered(
   return { entries, skipped };
 }
 
-// `name:mtimeMs:size` for every .md file in `dir`, joined — see the WHY
-// block at the top of this file for why this is per-file, not a directory
-// stat. A missing (or unreadable) folder fingerprints as the fixed string
-// '', so re-checking an absent folder costs one syscall and never looks
-// "changed" from itself.
+// See the file header. A missing or unreadable folder is ''.
 function fingerprintDir(dir: string): string {
   let names: string[];
   try {
@@ -196,20 +146,15 @@ function fingerprintDir(dir: string): string {
       const st = fs.statSync(path.join(dir, name));
       parts.push(`${name}:${st.mtimeMs}:${st.size}`);
     } catch {
-      // Deleted between readdir and stat — folding in a marker still changes
-      // the fingerprint versus the prior read, which is all that matters
-      // here (the actual re-read below will just skip the now-gone file).
+      // Deleted between readdir and stat: the marker still changes the fingerprint.
       parts.push(`${name}:gone`);
     }
   }
   return parts.join('|');
 }
 
-// Reads every .md file in `dir` and parses it with `loader`. Every fs read
-// is wrapped so a real I/O error (permissions, deleted mid-scan) becomes a
-// SkippedFile carrying the ACTUAL error message — never a guessed cause. A
-// missing folder is normal (no personal folder yet, no .claude/agents yet)
-// and yields zero entries, not an error.
+// Parses every .md in `dir`. Read errors become a SkippedFile with the real
+// message; a missing folder is just empty.
 function loadFolder(
   dir: string,
   source: 'personal' | 'claude-code',
@@ -254,9 +199,7 @@ export class SpecialistCatalog {
   private readonly personalDir: string;
   private readonly claudeUserDir: string | null;
 
-  // Personal and Claude-Code-user-level are ONE folder each, shared across
-  // every cwd — hence "globals". The project-level CC folder lives inside
-  // each cwd, so it's keyed per cwd.
+  // Personal and CC user folders are shared across cwds; the project folder is per cwd.
   private globals: { personal: SourceState; claudeUser: SourceState } = {
     personal: emptySourceState(),
     claudeUser: emptySourceState(),
@@ -265,9 +208,7 @@ export class SpecialistCatalog {
 
   constructor(opts?: SpecialistCatalogOpts) {
     this.home = opts?.home;
-    // Even without a home (host tests), personalDir is still a real path —
-    // it's shown in Settings via snapshot().folders regardless of whether
-    // this catalog instance actually reads it.
+    // Shown in Settings even when this instance does not read it.
     this.personalDir = path.join(this.home?.root ?? path.join(os.homedir(), '.youcoded'), 'specialists');
     this.claudeUserDir =
       opts?.claudeUserDir === null ? null : (opts?.claudeUserDir ?? path.join(os.homedir(), '.claude', 'agents'));
@@ -287,8 +228,7 @@ export class SpecialistCatalog {
     const dir = this.claudeUserDir;
     const fp = fingerprintDir(dir);
     if (fp === this.globals.claudeUser.fingerprint) return false;
-    // ~/.claude/agents is the USER's own folder -> a grant may travel across
-    // projects (D2). The project folder below is the untrusted case and does not.
+    // The user's own folder, so a grant may travel across projects.
     const { entries, skipped } = loadFolder(dir, 'claude-code',
       (f, raw) => loadClaudeCodeDefinition(f, raw, 'user'));
     this.globals.claudeUser = { entries, skipped, fingerprint: fp };
@@ -300,9 +240,8 @@ export class SpecialistCatalog {
     const fp = fingerprintDir(dir); // read-only — NEVER mkdir's inside a user's repo
     const existing = this.projects.get(cwd);
     if (existing && existing.fingerprint === fp) return false;
-    // <cwd>/.claude/agents ships INSIDE a repo the user may not have written, and
-    // its ids collide freely across repos ('code-reviewer' in two projects is two
-    // different files). Grants here stay pinned to this work dir (D2).
+    // <cwd>/.claude/agents ships inside a repo the user may not have written, and ids
+    // collide across repos, so grants here stay pinned to this work dir.
     const { entries, skipped } = loadFolder(dir, 'claude-code',
       (f, raw) => loadClaudeCodeDefinition(f, raw, 'project'));
     this.projects.set(cwd, { entries, skipped, fingerprint: fp });
@@ -310,20 +249,12 @@ export class SpecialistCatalog {
   }
 
   /**
-   * Fingerprints the three folders and (re)reads any that changed OR were
-   * never read; returns true if the resolved roster changed as a result.
-   * THE call for conversation create/resume AND before every root turn — a
-   * never-seen cwd fingerprints as changed on its very first call, so there
-   * is no separate "first load" path to keep in sync with this one.
-   *
-   * Task 8: `cwd` is optional so `specialists:list` can still ALWAYS re-read
-   * the two global sources (personal + Claude-Code-user-level) from a screen
-   * that has no active project folder to scope a project search to — the
-   * project source is simply skipped, never faked with a wrong path.
-   */
+  * Re-reads any source that changed or was never read; true if the roster changed.
+  * Called on create/resume and before every root turn. Without `cwd` only the two
+  * global sources are read.
+  */
   async ensureFresh(cwd?: string): Promise<boolean> {
-    // Every source must be checked regardless of the others' results — `||`
-    // between the calls directly would short-circuit and skip later checks.
+    // Check every source: `||` between the calls would short-circuit.
     const personalChanged = this.refreshPersonal();
     const claudeUserChanged = this.refreshClaudeUser();
     const projectChanged = cwd !== undefined ? this.refreshProject(cwd) : false;
@@ -358,13 +289,9 @@ export class SpecialistCatalog {
   }
 
   /**
-   * SYNC — reads the in-memory arrays at call time via closures, never a
-   * snapshot copied when roster() itself was called. Cheap to recompute on
-   * every list()/resolve() call (a few dozen objects, plain array/Map work,
-   * zero disk I/O), so there's no separate cache to keep in sync with
-   * ensureFresh()/reload(). Must not be called before ensureFresh(cwd) has
-   * resolved at least once for this cwd.
-   */
+  * SYNC: reads the in-memory arrays at call time, not a copy taken here. Call
+  * ensureFresh(cwd) at least once first.
+  */
   roster(cwd: string): SpecialistRoster {
     return {
       list: () => this.computeResolved(cwd).entries.filter((e) => e.offered).map((e) => e.definition),
@@ -393,22 +320,12 @@ export class SpecialistCatalog {
   async ensurePersonalFolder(): Promise<void> {
     if (!this.home) return; // no personal source configured (host tests) — nothing to create
     await this.home.ensureTextFile(path.join('specialists', STARTER_FILE_NAME), STARTER_FILE_CONTENTS);
-    // Force a re-read regardless of what the fingerprint check would say —
-    // whether ensureTextFile just created the file or left an existing one
-    // alone, the caller expects snapshot()/roster() to reflect the personal
-    // folder's current contents right after this call returns.
+    // Re-read even if the file already existed, so callers see current contents.
     this.globals.personal = emptySourceState();
     this.refreshPersonal();
   }
 }
 
-/** Task 8 — the ONE mapper from a CatalogSnapshot to specialists:list's
- *  response shape. `skipped` and `folders` already match SpecialistsListResult
- *  field-for-field (CatalogSnapshot was written to mirror it); the only real
- *  work is flattening each CatalogEntry's `definition` fields onto its own
- *  SpecialistDefinitionView row. Both the Electron handler (ipc-handlers.ts)
- *  and the remote-server WS case call this, so they cannot independently
- *  drift on what a definition looks like over the wire. */
 export function toListResult(snapshot: CatalogSnapshot): SpecialistsListResult {
   return {
     definitions: snapshot.entries.map((e) => ({
@@ -419,8 +336,7 @@ export function toListResult(snapshot: CatalogSnapshot): SpecialistsListResult {
       allowedTools: e.definition.allowedTools,
       modelPreference: e.definition.modelPreference,
       source: e.source,
-      // D2: from the DEFINITION, not re-derived from `path` here — one authority
-      // for how wide a grant may be (the folder the catalog actually read).
+      // From the definition, not re-derived from `path`: one authority for grant width.
       grantScope: e.definition.grantScope,
       path: e.path,
       warnings: e.warnings,

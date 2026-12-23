@@ -1,13 +1,6 @@
-/**
- * The bounded reader behind the preview pane, on both lanes.
- *
- * Its safety properties each have a test here: the reader must never read
- * outside the folders the app is allowed to read, must never present a
- * subagent's transcript as a conversation, and must never read a whole large
- * file to show its last page. What it RETURNS is pinned to the chat's own
- * pager (transcript-page.ts): a preview is only "what the conversation will
- * look like when resumed" while the two produce the same events.
- */
+// The bounded reader behind the preview pane, both lanes: never reads outside the allowed folders,
+// never presents a subagent transcript as a conversation, never reads a whole large file for its last
+// page, and returns the same events as the chat's own pager (transcript-page.ts).
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,11 +29,8 @@ describe('containedTranscriptPath', () => {
     // A symlink INSIDE the root pointing out of it is the interesting case:
     // the string check passes and only realpath catches it.
     expect(await containedTranscriptPath(path.join(root, 'link.jsonl'), [root])).toBeNull();
-    // The trailing-separator check: `/tmp/cs-root-x-evil` must not pass as
-    // being under `/tmp/cs-root-x`. The look-alike has to REALLY EXIST or
-    // realpath refuses it first and this asserts nothing — which is exactly
-    // what it did until a mutation run caught it (dropping `path.sep` from the
-    // containment check broke no test).
+    // The `path.sep` check: a sibling `<root>-evil` must not pass. It has to EXIST, or realpath refuses
+    // first and this asserts nothing.
     fs.mkdirSync(root + '-evil');
     fs.writeFileSync(path.join(root + '-evil', 'x.jsonl'), '');
     expect(await containedTranscriptPath(path.join(root + '-evil', 'x.jsonl'), [root])).toBeNull();
@@ -143,10 +133,7 @@ describe('readTranscriptSlice', () => {
 
   it('refuses a path outside every root even when the index names it', async () => {
     const { local, space } = setup();
-    // The decoy has to EXIST, or the reader reports the filesystem's ENOENT —
-    // which is also correct behaviour, just not the refusal under test. This
-    // used to name /etc/hostname: absent on macOS CI and on Windows, where the
-    // test failed with an ENOENT for D:\etc\hostname.
+    // The decoy has to EXIST, or the reader reports ENOENT instead of the refusal under test.
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-outside-'));
     const secret = path.join(outside, 'secret.jsonl');
     fs.writeFileSync(secret, read('claude-session.jsonl'));

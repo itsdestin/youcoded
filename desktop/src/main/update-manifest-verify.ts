@@ -1,27 +1,13 @@
-// update-manifest-verify.ts — verifying that a downloaded update is genuine.
-//
-// WHY (2026-09-10 security review, #7): the updater used to run whatever it
-// downloaded after checking only the host. Now each release publishes a signed
-// manifest — `youcoded-release.json { version, assets: [{ name, sha256, size }] }`
-// plus a detached ed25519 signature `youcoded-release.json.sig` — and the app
-// checks, before launching anything:
-//   1. the signature is valid for the embedded public key (else the manifest was
-//      forged or corrupted);
-//   2. the downloaded file's SHA-256 and size match its manifest entry (else the
-//      installer was swapped after signing);
-//   3. the manifest's version matches the release tag and is NEWER than the
-//      running version (no downgrade attacks).
-//
-// Pure and dependency-light so it can be unit-tested with a throwaway key. The
-// caller supplies the public key (production key embedded in update-signing-key.ts;
-// tests pass their own), so this file hard-codes no trust.
+// Verifies a downloaded update before it is run: ed25519 signature over `youcoded-release.json`, the file's
+// SHA-256 and size, and a version that matches the tag and is newer than the running one. The caller supplies
+// the public key, so tests use their own.
 
 import fs from 'fs';
 import crypto from 'crypto';
 import { UpdateInstallError } from './update-installer';
 import { sha256Hex } from './file-digest';
 
-export interface ReleaseAsset {
+interface ReleaseAsset {
   name: string;
   sha256: string; // lowercase hex
   size: number;
@@ -79,7 +65,7 @@ export function verifyManifestSignature(manifestBytes: Buffer, signature: Buffer
 
 /** SHA-256 of a file, streamed so a 150 MB installer isn't held in memory. */
 export function hashFileSha256(filePath: string): Promise<string> {
-  // WHY a wrapper: update-service and the updater tests import this name; the streaming itself lives in file-digest.ts.
+  // update-service and the updater tests import this name.
   return sha256Hex(filePath);
 }
 
@@ -88,17 +74,8 @@ export function normalizeVersion(v: string): string {
   return v.trim().replace(/^v/i, '');
 }
 
-/** Compare two versions the semver way: 1 if a>b, -1 if a<b, 0 if equal.
- *  The X.Y.Z numbers decide first. On a tie, a full release outranks any
- *  pre-release of it (`1.3.0` > `1.3.0-beta.77`), and two pre-releases compare
- *  part by part, numbers as numbers (`beta.100` > `beta.99`).
- *
- *  WHY (2026-09-11): this used to drop the `-beta…` suffix, so `1.3.0` and
- *  `1.3.0-beta.77` compared EQUAL and the gate below refused the full release as
- *  a "downgrade"; the update check in ipc-handlers.ts had its own copy that read
- *  the beta as [1,3,0,77], HIGHER than 1.3.0, so a beta was never even told the
- *  release existed. Everyone testing a 1.3 beta would have been stranded on it.
- *  One compare now serves both, and the tests pin beta → release. */
+/** Semver-style compare (1, -1, 0). A full release outranks its pre-releases (`1.3.0` > `1.3.0-beta.77`):
+ *  dropping the suffix would strand beta testers. */
 export function compareVersions(a: string, b: string): number {
   const split = (v: string) => {
     const s = normalizeVersion(v).split('+')[0]; // build metadata never orders
@@ -148,15 +125,8 @@ export interface VerifyUpdateInput {
   highestInstalledVersion?: string | null;
 }
 
-/**
- * Full gate: signature → manifest shape → tag/version/downgrade → this file's
- * hash+size. Resolves on success; rejects with UpdateInstallError:
- *   'signature-invalid' — the signature didn't verify (no retry; the manifest is
- *                          forged or the key is wrong — retrying re-downloads the
- *                          same bad thing).
- *   'verify-failed'     — a hash/size/version mismatch or a malformed manifest
- *                          (retry once: a corrupted download can succeed next time).
- */
+/** Full gate. Rejects 'signature-invalid' (no retry: forged or wrong key) or 'verify-failed'
+ *  (hash, size, version or shape; retry once, a download can be corrupted). */
 export async function verifyDownloadedUpdate(input: VerifyUpdateInput): Promise<ReleaseManifest> {
   const { filePath, fileName, manifestBytes, signatureBytes, tag, currentVersion, publicKeyPem, highestInstalledVersion } = input;
 
@@ -176,9 +146,7 @@ export async function verifyDownloadedUpdate(input: VerifyUpdateInput): Promise<
     throw new UpdateInstallError('verify-failed', `refusing downgrade: ${manifest.version} <= running ${currentVersion}`);
   }
 
-  // WHY (2026-10 security audit SC-9): "newer than running" alone lets someone who controls the
-  // release listing offer an old, signed, vulnerable build to a machine that was downgraded or
-  // reinstalled. Also refuse anything older than the highest version this machine has ever run.
+  // "Newer than running" alone allows offering an old signed build to a downgraded or reinstalled machine.
   if (highestInstalledVersion && compareVersions(manifest.version, highestInstalledVersion) < 0) {
     throw new UpdateInstallError('older-than-installed', `refusing rollback: ${manifest.version} < highest installed ${highestInstalledVersion}`);
   }
@@ -188,7 +156,7 @@ export async function verifyDownloadedUpdate(input: VerifyUpdateInput): Promise<
   if (!entry) {
     throw new UpdateInstallError('verify-failed', `no manifest entry for ${fileName}`);
   }
-  // WHY async (#183 T2): this now runs on the background download path, never a main-thread stat.
+  // Async: runs on the download path.
   const actualSize = (await fs.promises.stat(filePath)).size;
   if (actualSize !== entry.size) {
     throw new UpdateInstallError('verify-failed', `size ${actualSize} != manifest ${entry.size}`);

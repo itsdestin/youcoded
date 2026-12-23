@@ -428,10 +428,7 @@ describe('McpManager', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  // Releasing twice must not double-decrement. A session torn down on two
-  // routes (an error path AND the normal destroy()) would otherwise drop the
-  // refcount below what it actually holds and close a server ANOTHER session
-  // is still using. Fails if release() ever stops being idempotent.
+  // A double release must not close a server another session still uses.
   it('releasing the same lease twice is a no-op, not a double decrement', async () => {
     const close = vi.fn();
     const mgr = new McpManager(deps(vi.fn(), close));
@@ -455,24 +452,8 @@ describe('McpManager', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  // THE regression test for the resumed-session bug (ROADMAP, 2026-07-31),
-  // the reason acquire() returns a lease at all.
-  //
-  // A resumed session reuses its session id. Under the old
-  // `release(sessionId)` API both generations wrote to ONE holder-set entry
-  // keyed by that id, so the outgoing generation's release emptied the set and
-  // closed the connection the INCOMING generation had just been handed — every
-  // subsequent tool call in the resumed session returned "<server> is not
-  // connected."
-  //
-  // This test fails on the old code: two acquire('s1') calls put a single
-  // 's1' in `holders` (Set.add of a present member is a no-op), so the first
-  // release closes it. It passes now because each acquire() mints its own
-  // lease id, so the two generations are two distinct holders.
-  //
-  // The fake's `state` deliberately TRANSITIONS rather than being hardcoded
-  // 'ready' — a premature close() has to be observable as more than a spy
-  // count for this to be worth anything.
+  // A resumed session reuses its id, so each acquire() mints its own lease: the outgoing release must not close the
+  // incoming connection. The fake's `state` really transitions, so a premature close is observable.
   it('the outgoing generation of a resumed session cannot close the incoming one\'s connection', async () => {
     let state: 'idle' | 'ready' = 'idle';
     const close = vi.fn();
@@ -500,8 +481,7 @@ describe('McpManager', () => {
     const incoming = await mgr.acquire('s1');
     expect(incoming.servers).toHaveLength(1);
 
-    // The outgoing generation tears down. This is the exact call that used to
-    // kill the incoming session's tools.
+    // The outgoing generation tears down.
     await outgoing.release();
 
     expect(close).not.toHaveBeenCalled();
@@ -516,19 +496,8 @@ describe('McpManager', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  // The same scenario with the two generations genuinely OVERLAPPING, which is
-  // how it actually arises (NativeSessionHost.destroy() releasing while
-  // resume() acquires under the same id).
-  //
-  // NOTE WHAT THIS DOES AND DOES NOT ASSERT. When the release lands before the
-  // re-acquire has registered, the refcount legitimately hits zero, the old
-  // connection closes, and the re-acquire spawns a FRESH one. That is correct —
-  // one wasted respawn, no stolen connection. So this does not assert
-  // "close was never called"; it asserts the thing the user actually
-  // experiences: the incoming generation ends up holding a WORKING server, and
-  // nothing is left pooled once it releases. An earlier draft of this test
-  // asserted the stricter no-close and failed — the assertion was wrong, not
-  // the code.
+  // Overlapping generations: a release before the re-acquire registers may close and respawn, which is fine. Assert the
+  // incoming one holds a WORKING server and nothing stays pooled, not "close never called".
   it('an overlapping release and re-acquire of one session id leave a working connection', async () => {
     const close = vi.fn();
     let live = 0;
@@ -574,11 +543,7 @@ describe('McpManager', () => {
     expect(mgr.status()).toEqual([]);
   });
 
-  // The brief's other tests are all sequential awaits, which would not catch
-  // a manager that calls connect() twice when two sessions start at nearly
-  // the same moment. Real sessions DO start concurrently (Task 6 calls
-  // acquire() per session), so this race is genuinely reachable, not
-  // speculative — hence a real test, not just analysis in a report.
+  // Sessions really do start concurrently.
   it('connects once when two acquire()s race before connect() resolves', async () => {
     const connect = vi.fn();
     let resolveConnect: () => void = () => {};
@@ -607,16 +572,8 @@ describe('McpManager', () => {
     expect(connect).toHaveBeenCalledTimes(1);
   });
 
-  // Every leak window this file used to pin (a release() landing before
-  // resolveAllEnabled() resolved; between two servers' connects; during
-  // pass 2) had one shape: release() running before acquire() had finished
-  // registering its holders. Those tests are gone because the scenario is no
-  // longer constructible — release() lives on the object acquire() returns, so
-  // a caller cannot invoke it early. What survives is the ONE path where
-  // holders can still be registered without a lease ever reaching a caller:
-  // acquire() throwing partway through. That must clean up after itself, or
-  // the pooled subprocess is stranded for the life of the app with nothing
-  // left that could ever release it.
+  // acquire() throwing partway is the one path leaving holders with no lease: it must clean up or the subprocess is
+  // stranded.
   it('an acquire() that throws mid-flight releases the holders it already registered', async () => {
     const close = vi.fn();
     const registry = {
@@ -643,15 +600,7 @@ describe('McpManager', () => {
     expect(mgr.status()).toEqual([]);
   });
 
-  // Regression test for Finding 6: mcp-reconciler.ts's projectToClaudeJson
-  // already skips a server with missingSecrets (a synced entry whose secret
-  // ciphertext isn't on THIS device) so Claude Code never sees it — but
-  // McpManager.acquire() connected it anyway with a partial env/headers
-  // object, handing a real subprocess a missing token and surfacing whatever
-  // opaque auth error IT emits instead of a message naming the actual
-  // missing secret. Fails on the pre-fix code (connect IS called); passes
-  // once ensureConnected treats missingSecrets as needs-setup without ever
-  // touching connectionFactory.
+  // A server with missing secrets is never connected: needs-setup naming the key, not the server's opaque auth error.
   it('a server with missingSecrets is never connected and reports needs-setup naming the key', async () => {
     const connect = vi.fn();
     const registry = {
@@ -684,13 +633,7 @@ describe('McpManager', () => {
     expect(status?.error).toContain('GMAIL_TOKEN');
   });
 
-  // Regression test for Minor 9: `await entry.conn.close()` in the release
-  // loop was unguarded — a close() that rejects (the real McpConnection's
-  // never does, but the injected McpConnectionLike type permits it) would
-  // throw OUT of the loop, stranding every remaining holder the same call had
-  // not yet reached. Fails on the pre-fix code (the release rejects, and the
-  // second server's close() is never even attempted); passes once the close()
-  // call is wrapped in its own try/catch.
+  // One rejecting close() must not strand the other servers in the same release.
   it('a close() that rejects for one server does not strand the others in the same release', async () => {
     const closeGood = vi.fn();
     const registry = {

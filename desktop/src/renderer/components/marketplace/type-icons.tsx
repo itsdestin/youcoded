@@ -1,14 +1,11 @@
-// Inline 16px icons for the marketplace's type switch and trust badges,
-// sized and stroked like the SegmentedTabs icons (16px, 2px stroke) so a
-// seven-segment pill reads as one control. Kept together so the vocabulary
-// (Plugins · Skills · Specialists · Tools · Prompts · Themes) has one home.
+// Icons for the type switch and trust badges, sized like SegmentedTabs icons.
 import React from 'react';
 import type { CatalogItemType, CapabilityKind, OriginTier } from '../../../shared/catalog-types';
 import { PluginIcon, PaletteIcon } from '../ui';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
 
-export function SkillIcon({ size = 16 }: { size?: number }) {
+function SkillIcon({ size = 16 }: { size?: number }) {
   // Open book — a skill is instructions the assistant reads.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>
@@ -18,7 +15,7 @@ export function SkillIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export function SpecialistIcon({ size = 16 }: { size?: number }) {
+function SpecialistIcon({ size = 16 }: { size?: number }) {
   // Person with a small badge — a named helper with its own instructions.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>
@@ -29,7 +26,7 @@ export function SpecialistIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export function ToolIcon({ size = 16 }: { size?: number }) {
+function ToolIcon({ size = 16 }: { size?: number }) {
   // Plug — a tool connects the assistant to something outside.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>
@@ -40,7 +37,7 @@ export function ToolIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-export function PromptIcon({ size = 16 }: { size?: number }) {
+function PromptIcon({ size = 16 }: { size?: number }) {
   // Text lines with a quote mark — instructions you paste in.
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...stroke}>
@@ -68,10 +65,7 @@ export function OriginIcon({ tier, size = 12 }: { tier: OriginTier; size?: numbe
     return <PluginIcon />;
   }
   if (tier === 'verified') {
-    // A LIBRARY/LIST mark, not a shield. The old icon was a shield with a tick —
-    // visually a second safety badge sitting beside the real one, promising a
-    // publisher check that has never existed (see TrustBadges.tsx). This says
-    // what is actually true: the listing was taken from someone's catalogue.
+    // A list mark, not a shield, which would claim a check that does not exist.
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" {...s}>
         <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10v16H5.5A1.5 1.5 0 0 1 4 18.5z" />

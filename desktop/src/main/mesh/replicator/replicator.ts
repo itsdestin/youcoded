@@ -791,7 +791,7 @@ export class Replicator {
       if (ack && (e.lines < ack.lines || e.state !== 'ok')) peer.acks.delete(k);
       // (no size check for a KNOWN version, review 5: the entries of known versions are bounded by the announcements, at most MAX_ANNOUNCED_PER_DEVICE for each of the at most 17 devices of a set, under MAX_PEER_HEADS; a
       // cap no test could reach, and the mutant that removed it survived, was deleted. The cap for versions nobody announced, above, is the one a peer can actually reach.)
-      const prevH = peer.heads.get(k); const hx = e.hash.toString('hex');
+      const hx = e.hash.toString('hex');
       peer.heads.set(k, { lines: e.lines, hash: hx, state: e.state, at: now });
       await this.reconsider(e.version);
     }

@@ -13,13 +13,13 @@ const theirs = { contextPercent: 17, gitBranch: 'feature/x', sessionStats: { cos
 
 describe('the numbers of a watched chat', () => {
   it('are the running device\'s own once they have arrived, on either plan, and never this device\'s', () => {
-    const a = renderHook(() => useStatusBarData(feed as never, 's1', false, true, theirs)).result.current;
+    const a = renderHook(() => useStatusBarData(feed as never, 's1', false, false, true, theirs)).result.current;
     expect(a).toMatchObject({ usage: theirs.usage, contextPercent: 17, gitBranch: 'feature/x', sessionStats: { costUsd: 9.25 } });
-    const b = renderHook(() => useStatusBarData(feed as never, 's1', true, true, theirs)).result.current;
+    const b = renderHook(() => useStatusBarData(feed as never, 's1', true, false, true, theirs)).result.current;
     expect(b.usage).toEqual(theirs.chatgptUsage);
   });
   it('are none at all before the first set has arrived (this device\'s own never fill the gap)', () => {
-    const r = renderHook(() => useStatusBarData(feed as never, 's1', false, true, null)).result.current;
+    const r = renderHook(() => useStatusBarData(feed as never, 's1', false, false, true, null)).result.current;
     expect(r).toMatchObject({ usage: null, contextPercent: null, gitBranch: null, sessionStats: null });
   });
   it('a chat this device runs is unchanged', () => {
@@ -55,7 +55,7 @@ describe('the permission mode a watching device shows', () => {
   it('is sent by the running device for every chat it runs (its own record of each session\'s mode)', async () => {
     const fs = await import('node:fs'); const path = await import('node:path');
     const read = (p: string) => fs.readFileSync(path.join(__dirname, '../src/main', p), 'utf8');
-    expect(read('ipc-handlers.ts')).toMatch(/permissionModeMap\[desktopId\] = m/);
+    expect(read('status-feed.ts')).toMatch(/permissionModeMap\[desktopId\] = m/);
     expect(read('mesh/service.ts')).toMatch(/permissionMode: data\.permissionModeMap\[id\]/);
   });
 });

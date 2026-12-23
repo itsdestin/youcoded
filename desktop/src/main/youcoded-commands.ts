@@ -1,9 +1,4 @@
-// YouCoded-handled slash commands. Each has native UI implemented in
-// `src/renderer/state/slash-command-dispatcher.ts`. Keep this list in
-// sync with the `switch` cases in that file.
-//
-// `runsIn` is checked against the dispatcher itself: tests/slash-command-dispatcher.test.ts calls dispatchSlashCommand for every
-// command below as a YouCoded-runtime chat and fails if the route it takes disagrees with the value written here.
+// Slash commands with their own UI: keep in sync with slash-command-dispatcher.ts (its test checks `runsIn`).
 
 import type { CommandEntry } from '../shared/types';
 
@@ -19,9 +14,7 @@ export const YOUCODED_COMMANDS: CommandEntry[] = [
   { name: '/cost',    description: 'Show native Usage card',                          source: 'youcoded', clickable: true, runsIn: 'both', aliases: ['/usage'] },
 ];
 
-// Flatten primary entries + aliases so each is an independently
-// searchable row in the drawer. Aliases inherit description + click
-// behavior from the primary.
+// One searchable row per alias, inheriting from its command.
 export function expandWithAliases(entries: CommandEntry[]): CommandEntry[] {
   const out: CommandEntry[] = [];
   for (const entry of entries) {

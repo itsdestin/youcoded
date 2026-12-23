@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { gitChipLabel } from '../src/renderer/state/git-chip-label';
 
-// The Git Branch chip names the repo first and drops the generic "session/" prefix (Destin, 2026-10-16).
+// The Git Branch chip names the repo first and drops the generic "session/" prefix.
 describe('gitChipLabel', () => {
   it('puts the repo first and drops session/', () => {
     expect(gitChipLabel('youcoded-dev/session/work-cards-20261014')).toBe('youcoded-dev · work-cards-20261014');

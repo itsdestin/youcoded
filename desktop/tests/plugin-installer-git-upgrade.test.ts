@@ -1,17 +1,6 @@
-// Pins the git-source Update path.
-//
-// WHY THIS EXISTS: `update()` re-runs `installPlugin`, and installPlugin returns
-// `already_installed` the moment the plugin directory exists — BEFORE it reaches any
-// clone. Only the `local` branch then had a real upgrade (`upgradePluginFromLocal`), so
-// for `url` and `git-subdir` sources pressing Update touched no files at all. Measured
-// against the live registry on 2026-08-31: 237 of the 302 live entries are url or
-// git-subdir, so that was 79% of the store — the large majority of the plugins whose
-// Update button the overhaul just made clickable.
-//
-// The safety property the tests below encode: a FAILED upgrade must leave the installed
-// copy exactly as it was. The new files are cloned into a staging directory first and
-// only swapped in once the clone and the pin have both succeeded, mirroring
-// upgradePluginFromLocal's staging/retire/rollback dance.
+// The git-source Update path (most of the registry is url or git-subdir): installPlugin answers
+// `already_installed` once the folder exists, so update() needs its own upgrade. A FAILED upgrade
+// leaves the installed copy unchanged: clone into staging, swap only after clone and pin succeed.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
@@ -126,16 +115,13 @@ describe('upgradePluginFromGit', () => {
   });
 });
 
-// The wiring, not just the helper: pressing Update on a git-sourced plugin must
-// actually reach upgradePluginFromGit. Before this, update() fell through
-// installPlugin's `already_installed` guard and returned success having rewritten
-// nothing — which is the whole bug.
+// The wiring: pressing Update on a git-sourced plugin must reach upgradePluginFromGit.
 describe('update() reaches the git upgrade path', () => {
   it('rewrites the files of an installed url plugin', async () => {
     const { upgradePluginFromGit } = await import('../src/main/plugin-installer');
     const { installPlugin } = await import('../src/main/plugin-installer');
     const dir = seedInstalled('wired');
-    // installPlugin alone refuses — this is the guard update() used to stop at.
+    // installPlugin alone refuses an installed plugin.
     const blocked = await installPlugin({ id: 'wired', sourceType: 'url', sourceRef: 'https://github.com/o/r.git', sourceCommit: 'abc1234' } as any);
     expect(blocked.status).toBe('already_installed');
     expect(fs.existsSync(path.join(dir, 'NEW.txt'))).toBe(false);

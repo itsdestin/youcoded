@@ -1,9 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { deriveSettingsRowState, type DeriveSyncStateInput, type SpacesRowInput } from '../src/renderer/state/sync-display-state';
 
-// Settings-row derivation across BOTH sync systems (2026-07-22 fix): the row
-// used to key on the legacy rclone status alone, so a device running only the
-// primary GitHub sync — enabled and green in the popup — read "Not configured".
+// The Settings row covers BOTH sync systems: GitHub sync alone must not read "Not configured".
 
 const NO_LEGACY: DeriveSyncStateInput = {
   hasBackends: false,

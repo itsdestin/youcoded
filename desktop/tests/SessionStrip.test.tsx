@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-//
-// SessionStrip — the session pill bar and its All sessions menu. Each section
-// below keeps its own window.claude bridge, mount helper and hooks; only the
-// jsdom accommodations and the DataTransfer model are shared.
+// The session pill bar and its All sessions menu. Each section keeps its own window.claude bridge and mount
+// helper.
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
 import { render, fireEvent, within, screen, waitFor } from '@testing-library/react';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
@@ -12,12 +10,8 @@ import { SESSION_DRAG_MIME, endLocalSessionDrag } from '../src/renderer/session-
 import type { SessionStatusColor } from '../src/renderer/components/StatusDot';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 
-// The strip packs its pills against the bar parent's clientWidth, which jsdom
-// reports as 0 — leaving exactly ONE pill rendered. Hand it a real budget.
-//
-// The canvas stub is not cosmetic: the strip measures pill labels with
-// measureText, and jsdom answers getContext with a "Not implemented" console
-// error per call. Fourteen of those per run bury a real failure.
+// jsdom's clientWidth is 0, which leaves one pill. The canvas stub stops measureText's "Not implemented"
+// console errors burying a real failure.
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 1200 });
   (HTMLCanvasElement.prototype as any).getContext = () => ({
@@ -43,25 +37,10 @@ function transfer(initial: Record<string, string> = {}) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// INVARIANT: a row in the All sessions menu reorders by being dragged UP or
-// DOWN the list, from its grip, and lands where the insertion line says.
-//
-// Why this needs a guard: the menu rows used to share the pill bar's pointer
-// drag, whose target slot comes from the cursor's clientX against the BAR's
-// geometry with Y "ignored on purpose" — so the one gesture a vertical list
-// invites could never land anywhere, while a sideways drag reordered against
-// pills the dropdown isn't near. Nothing failed loudly; the grip was simply
-// inert, which is invisible to types, lint and every existing test.
-//
-// Two jsdom limits are worked around here, and BOTH were caught by a test that
-// passed for the wrong reason first. jsdom lays nothing out, so each row is
-// given a real 40px box below. And a synthetic dragover carries NO clientX or
-// clientY at all (measured: both arrive `undefined`), which silently sent
-// every case down the same branch of the midline test — so drag events here
-// are dispatched as real MouseEvents named 'dragover'/'drop' with the buffer
-// attached, which is the only shape that delivers a coordinate.
-// ---------------------------------------------------------------------------
+// A row in the All sessions menu reorders by dragging UP or DOWN from its grip and lands at the insertion
+// line. (The pill bar's pointer drag reads only clientX, so sharing it leaves the grip inert.)
+// jsdom lays nothing out, so rows get a 40px box. A synthetic dragover carries no clientX/Y, so drag events
+// are real MouseEvents named 'dragover'/'drop', or every case takes one midline branch.
 describe('All sessions menu reordering', () => {
   const MY_WINDOW = 1;
 
@@ -103,22 +82,14 @@ describe('All sessions menu reordering', () => {
 
   const ROW_H = 40;
 
-  /**
-   * The pointer path's drop runs behind `detach.dropResolve()`, so its effects
-   * land a couple of microtasks after pointerup. Waiting on the mock settling —
-   * not on a clock — keeps the negative assertion above honest.
-   */
+  /** The pointer path's drop runs behind `detach.dropResolve()`, so wait on the mock settling, not a clock,
+   *  to keep the negative assertion honest. */
   async function flushDropResolution() {
     await Promise.all(detach.dropResolve.mock.results.map((r) => r.value).filter(Boolean));
     await Promise.resolve();
   }
 
-  /**
-   * fireEvent.dragOver builds an event with NO coordinates — e.clientY arrives
-   * `undefined`, so every midline comparison silently takes the same branch. A
-   * real MouseEvent under the drag event's name is the only construction jsdom
-   * gives a working clientY, with the transfer buffer hung on afterwards.
-   */
+  /** fireEvent.dragOver has no coordinates (e.clientY undefined); a MouseEvent under the drag name does. */
   function dispatchDrag(el: HTMLElement, type: 'dragover' | 'drop', dt: unknown, clientY: number) {
     const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 150, clientY });
     Object.defineProperty(ev, 'dataTransfer', { value: dt });
@@ -159,12 +130,8 @@ describe('All sessions menu reordering', () => {
     return { ...view, onReorderSessions, onSelectSession, list, rows, grips };
   }
 
-  /**
-   * Drag row `from` by its grip and drop it over row `over`. `half` picks which
-   * side of that row's midline the cursor is on — the only thing separating
-   * "lands before this row" from "lands after it". With jsdom's zero-height
-   * boxes, clientY 0 reads as at-or-below the midline and -1 as above it.
-   */
+  /** Drag row `from` by its grip onto row `over`; `half` picks the side of the midline (with zero-height
+   *  boxes clientY 0 is at-or-below, -1 above). */
   function dragRowOnto(
     g: ReturnType<typeof openMenu>, from: number, over: number, half: 'above' | 'below' = 'below',
   ) {
@@ -243,11 +210,8 @@ describe('All sessions menu reordering', () => {
     });
 
     it('pressing the grip does not start the pill bar\'s pointer drag', async () => {
-      // The two systems must not both claim the gesture: taking pointer capture
-      // here can stop the browser ever firing dragstart. The tell is the pointer
-      // path's own drop behaviour — it selects the session it released — and it
-      // lands a few microtasks later, behind the async cross-window drop
-      // resolution, so the assertion has to wait for it or it passes vacuously.
+      // The pill path must not also claim the gesture (pointer capture can stop dragstart). Its tell is selecting
+      // the released session, a few microtasks later: wait, or the assertion passes vacuously.
       const g = openMenu();
       fireEvent.pointerDown(g.grips[1], { button: 0, clientX: 40, clientY: 200, pointerId: 1, pointerType: 'mouse' });
       fireEvent.pointerMove(g.rows[1], { clientX: 200, clientY: 200, pointerId: 1, pointerType: 'mouse' });
@@ -258,11 +222,8 @@ describe('All sessions menu reordering', () => {
     });
 
     it('the pill bar carries no grip, so the bail can never reach a pill drag', () => {
-      // handlePointerDown is shared with the header's pill drag — eleven review
-      // rounds of motion ride on it. The bail is safe there only because nothing
-      // in the bar matches its selector; put a grip in a pill and every pill drag
-      // dies silently. This is the guard for that, and it is why the change did
-      // not have to be gated on the platform.
+      // handlePointerDown is shared with the header pill drag and bails only because no pill matches its grip
+      // selector: a grip inside a pill would silently kill pill drags.
       const g = openMenu();
       const bar = g.container.querySelector('[data-session-strip]') as HTMLElement;
       expect(bar).toBeTruthy();
@@ -344,20 +305,10 @@ describe('All sessions menu reordering', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// INVARIANT: on the 'html-drag' tear-off model (Linux/Wayland) the pill is a
-// browser-native draggable whose drag carries the session id under the private
-// MIME type and offers 'move'; a session dropped on this window's strip from
-// another window is claimed by it; our own pill dropped back on the strip is a
-// reorder; a foreign file drop is left alone; and the pills are NOT draggable
-// on any other platform, where the pointer path owns the whole gesture.
-//
-// What jsdom CANNOT prove is that the compositor delivers a drag between two
-// real windows, or what the picture looks like; both were measured directly
-// (two-window probe, 2026-09-04: drops in both directions, session id intact,
-// a 330px picture whole and crisp at 1.5x). What is pinned here is the
-// routing, which is where a regression would actually hide.
-// ---------------------------------------------------------------------------
+// The 'html-drag' tear-off model (Linux/Wayland): the pill is a native draggable carrying the session id
+// under a private MIME type with 'move'; a drop from another window is claimed, our own is a reorder, file
+// drops are ignored, and other platforms' pills are not draggable. jsdom cannot prove cross-window
+// delivery; only the routing is pinned.
 describe('html-drag tear-off', () => {
   const MY_WINDOW = 1;
 
@@ -497,8 +448,7 @@ describe('html-drag tear-off', () => {
     });
 
     it('a drag that nothing accepted opens a new window — the desktop drop, as on Windows', () => {
-      // Escape ends a drag identically (dropEffect 'none'); Destin chose the
-      // desktop drop over Escape — cancelling is dragging back into the strip.
+      // Escape ends a drag like a desktop drop (dropEffect 'none'); cancelling is dragging back into the strip.
       const { pills } = mount();
       const dt = transfer();
       fireEvent.pointerDown(pills[0], { button: 0, clientX: 20, clientY: 10, pointerId: 1, pointerType: 'mouse' });
@@ -577,11 +527,7 @@ describe('html-drag tear-off', () => {
   });
 });
 
-// The session switcher's rename affordance, as decided on the
-// session-switcher-rename deck (SR-3, "pencil only"). The point of that choice
-// over the saved-conversation list's dotted-underline treatment is that the
-// NAME must keep switching sessions — so both halves are pinned here, not just
-// the pencil's existence.
+// Rename from the session list is a pencil only: the NAME must keep switching sessions.
 describe('renaming from the session list', () => {
   const MY_WINDOW = 1;
 
@@ -650,9 +596,7 @@ describe('renaming from the session list', () => {
 
   beforeEach(() => { vi.clearAllMocks(); document.body.innerHTML = ''; });
 
-  // Escape closes what is on top, one layer per press (found 2026-09-26: Escape did
-  // nothing to the All sessions menu, nor to the Rename session dialog opened from it —
-  // neither had joined the app's Escape stack). Mounted inside the provider the app has.
+  // Escape closes one layer per press, for the menu and the Rename dialog opened from it.
   describe('SessionStrip — Escape', () => {
     function mountWithEsc() {
       const root = document.createElement('div'); root.id = 'root'; document.body.appendChild(root);
@@ -742,18 +686,8 @@ describe('renaming from the session list', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// INVARIANT: a "sessions in other windows" row is a REAL row, not a label —
-// its X closes that session (passing the name, because App cannot look a peer
-// session's name up in its own list), dragging it into this window's list
-// claims it, and its status pill shows the colour the merge produced, green
-// included.
-//
-// Before this section was rebuilt these were a flat button with a bare dot:
-// no close, no drag, and always "Idle". Each behaviour here is one that
-// silently reverts to doing nothing if the handler is unhooked — the failure
-// mode is a dead control, which no type or lint check can see.
-// ---------------------------------------------------------------------------
+// A "sessions in other windows" row is a real row: its X closes that session (passing the name, which App
+// cannot look up), dragging it here claims it, and its status pill shows the merged colour.
 describe('sessions in other windows', () => {
   const MY_WINDOW = 1;
   const PEER_WINDOW = 2;
@@ -793,16 +727,16 @@ describe('sessions in other windows', () => {
     };
   });
 
-  function sess(id: string, name: string) {
-    return { id, name, cwd: '/home/d/projects/thing', status: 'active', permissionMode: 'normal' } as any;
+  function sess(id: string, name: string, extra: object = {}) {
+    return { id, name, cwd: '/home/d/projects/thing', status: 'active', permissionMode: 'normal', ...extra } as any;
   }
 
-  function mount(statuses: Array<[string, SessionStatusColor]> = []) {
+  function mount(statuses: Array<[string, SessionStatusColor]> = [], extra: object = {}) {
     const onCloseSession = vi.fn();
     const view = render(
       <ArtifactProvider value={{ state: {} as any, dispatch: vi.fn() } as any}>
         <SessionStrip
-          sessions={[sess('local', 'my session')]}
+          sessions={[sess('local', 'my session', extra)]}
           activeSessionId="local"
           onSelectSession={vi.fn()}
           onCreateSession={vi.fn()}
@@ -814,8 +748,8 @@ describe('sessions in other windows', () => {
           windowDirectory={{
             leaderWindowId: MY_WINDOW,
             windows: [
-              { window: { id: MY_WINDOW, label: 'window 1', createdAt: 0 }, sessions: [sess('local', 'my session')] },
-              { window: { id: PEER_WINDOW, label: 'window 2', createdAt: 0 }, sessions: [sess('theirs', 'their session')] },
+              { window: { id: MY_WINDOW, label: 'window 1', createdAt: 0 }, sessions: [sess('local', 'my session', extra)] },
+              { window: { id: PEER_WINDOW, label: 'window 2', createdAt: 0 }, sessions: [sess('theirs', 'their session', extra)] },
             ],
           } as any}
         />
@@ -872,6 +806,18 @@ describe('sessions in other windows', () => {
     it('shows Inactive when nothing knows the peer session\'s status', () => {
       const { peerList } = mount();
       expect(within(peerList).getByText('Idle')).toBeTruthy();
+    });
+
+    it('both lists say the same things about a session: name, danger, folder, model, status', () => {
+      const { peerList, localList } = mount([], { permissionMode: 'bypass', provider: 'claude', model: 'sonnet' });
+      for (const list of [localList, peerList]) {
+        expect(within(list).getByText(list === localList ? 'my session' : 'their session')).toBeTruthy();
+        expect(within(list).getByText('Danger')).toBeTruthy();
+        expect(within(list).getByText('thing')).toBeTruthy();
+        expect(within(list).getByText(/sonnet/i)).toBeTruthy();
+        expect(within(list).getByText('Idle')).toBeTruthy();
+      }
+      expect(within(peerList).getByText('window 2')).toBeTruthy();
     });
 
     it('ignores a foreign drag over this window\'s list', () => {

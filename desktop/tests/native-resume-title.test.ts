@@ -1,7 +1,5 @@
-// Pins the resume-time title re-apply. The native title feeder only broadcasts
-// a rename when it GENERATES a title, and an already-titled session never
-// regenerates — so before this module, resuming an already-named native
-// session left its header pill stuck on 'Resuming…' forever.
+// Resume re-applies the stored title: the namer only broadcasts when it GENERATES one, so a titled session would sit on
+// 'Resuming…'.
 import { describe, it, expect, vi } from 'vitest';
 import { reapplyStoredTitle, nameForTitleCheck, createProvisionalTitles, type ResumeTitleDeps } from '../src/main/native-resume-title';
 import { buildNamingPrompt } from '../src/main/session-namer';
@@ -61,9 +59,7 @@ describe('reapplyStoredTitle', () => {
   });
 });
 
-// Destin, 2026-09-02: a conversation that never got a title shows the first
-// message's opening words on the pill — the same name its Resume Browser row
-// shows — instead of 'Resuming…' until the next completed turn.
+// A conversation with no title shows the first message's opening words, as its Resume row does.
 describe('reapplyStoredTitle — no stored title', () => {
   it('falls back to the opening words, marked provisional', async () => {
     const deps = mkDeps({
@@ -99,8 +95,7 @@ describe('nameForTitleCheck', () => {
   });
 });
 
-// Review F5: the namer's review prompt used to receive the provisional opening
-// words as the "current name" and was told to keep them.
+// The namer must not be given the provisional opening words as the "current name", or it keeps them.
 describe('createProvisionalTitles', () => {
   it('the namer is given no current name while the pill shows provisional words', () => {
     const titles = createProvisionalTitles();

@@ -9,7 +9,7 @@
 import React from 'react';
 import { ConnectFourTile, ChessTile, FlappyTile, TwentyFortyEightTile } from './GameTiles';
 
-export type GameKind = 'solo' | 'versus';
+type GameKind = 'solo' | 'versus';
 
 /** What a SOLO game is handed. Deliberately tiny: a solo game is a local loop
  *  plus a number at the end. It never sees the network, the friends list, the
@@ -28,8 +28,7 @@ export interface SoloGameProps {
   /** The player's current best, for the game to show in its own chrome if it
    *  wants to. Undefined means they have never finished a run. */
   best?: number;
-  /** True when the player is signed in but their ONLINE best could not be loaded (card #134). A run cannot be called a
-   *  "new best" then: the online score may be higher. The game still shows the score and what it knows. */
+  /** True when signed in but the ONLINE best could not be loaded: no "new best" then, the online score may be higher. */
   onlineBestUnknown?: boolean;
   /** Back to the games shelf. The end-of-run card offers it, so a player who is
    *  done does not have to hunt for the header's back arrow. */
@@ -39,7 +38,7 @@ export interface SoloGameProps {
 export interface GameDefinition {
   /** Stable id. NOTE: for Connect 4 this is 'connect-four' because that is the
    *  string already on the wire (usePartyGame.ts sends it today) — deliberately
-   *  NOT the same as `party` below, which is the PartyKit party name. */
+   *  NOT the same as `party` below, which is the room server's party name. */
   id: string;
   name: string;
   kind: GameKind;
@@ -59,8 +58,8 @@ export interface GameDefinition {
    *  `format` turns the raw number into what the board shows, so "31 pipes"
    *  and "12,480" are the game's vocabulary and not the shell's. */
   scoring?: { label: string; higherIsBetter: boolean; format: (score: number) => string };
-  /** Versus games only: the PartyKit party that referees it. Distinct from `id`
-   *  — the shipped party is spelled 'connectfour' (partykit.json) while the
+  /** Versus games only: the room-server party that referees it. Distinct from `id`
+   *  — the shipped party is spelled 'connectfour' while the
    *  wire's gameType is 'connect-four'. Keeping both fields avoids a migration. */
   party?: string;
 }

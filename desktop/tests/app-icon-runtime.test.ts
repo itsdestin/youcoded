@@ -5,11 +5,8 @@ import zlib from 'zlib';
 import { parse as parseYaml } from 'yaml';
 import { readSource } from './helpers/guard-scope';
 
-// WHY this file exists: the RUNNING app resets its taskbar / Dock icon every time a theme
-// loads. It reset to icon.png, the edge-to-edge Windows tile, so on a Mac the Dock icon grew a
-// size bigger than every other app right after launch (2026-09-27). These tests pin that the
-// runtime default matches what electron-builder.yml ships per platform, and that the Mac
-// default really leaves Apple's margin while the Windows tile does not.
+// The running app resets its taskbar/Dock icon on every theme load, so the runtime default must match what
+// electron-builder.yml ships per platform: the Mac one keeps Apple's margin, the Windows tile does not.
 
 vi.mock('electron', () => ({ nativeImage: {}, app: { on: () => {} }, systemPreferences: {} }));
 import { defaultAppIconFile, reachesEdge, centerOnCanvas, MAC_ICON_SCALE } from '../src/main/app-icon';
@@ -81,8 +78,8 @@ describe('runtime app icon (app-icon.ts)', () => {
   });
 
   it('the theme icon swap and window creation never hard-code the Windows tile', () => {
-    // WHY theme-icon-swap.ts: window:set-icon (ipc/window.ts, one-core R3-8) hands the swap there.
-    for (const file of ['src/main/theme-icon-swap.ts', 'src/main/main.ts']) {
+    // window:set-icon (ipc/window.ts) hands the swap to theme-icon-swap.ts.
+    for (const file of ['src/main/theme-icon-swap.ts', 'src/main/app-window.ts']) {
       const src = readSource(path.join(DESKTOP, file));
       expect(src, `${file} must load its icon through app-icon.ts`).not.toMatch(/assets\/icon\.png/);
       expect(src).toContain('loadDefaultAppIcon(');
@@ -102,7 +99,7 @@ describe('runtime app icon (app-icon.ts)', () => {
   });
 });
 
-// Brand round 28: which icon the Mac Dock shows while a theme is on, per the user's icon look.
+// Which icon the Mac Dock shows while a theme is on, per the user's icon look.
 import { chooseDockIcon, hasLiquidGlass } from '../src/main/app-icon';
 import { parseMacIconLook } from '../src/main/mac-icon-look';
 describe('Mac Dock rule (chooseDockIcon)', () => {

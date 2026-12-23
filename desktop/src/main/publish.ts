@@ -1,19 +1,6 @@
-// publish.ts — the ONE way a session-scoped push leaves the core (one-core R5-1, seam S6).
-//
-// WHY (2026-10-01 one-core R5-1): about a dozen places did `sendForSession(id, channel, …)` and then, a line
-// later, `remoteServer.broadcast({ type, payload })` — two hand-kept audience lists that drifted whenever one
-// line was edited and the other was not. `publish` makes the pair one call, and the same call appends to the
-// session's record (session-record.ts). tests/session-publish-equivalence.test.ts pins that each converted
-// site delivers exactly what the pair delivered; the ast-grep rule `no-paired-session-send-and-broadcast`
-// rejects a new pair outside this file.
-//
-// WHY (2026-10-01 one-core R5-2): publish now NUMBERS the event first and puts `{epoch, seq}` on the phone's message, so a
-// phone can say where it got to and be sent exactly what it missed (session-open.ts). A screen that is being filled has
-// its pushes for that session held until its answer is out (audience-fill.ts), and the phones' audience is the sessions
-// each one has opened. The Claude Code hook relay now publishes through here too (its windows leg is the owner-only route
-// main.ts always used, passed as `windows`), so the record sees an ask whether or not remote access is on.
-//
-// Electron-free: the three deliveries are injected, so tests drive it without a window or a socket.
+// publish.ts — the one way a session-scoped push leaves the core: windows, phones and the session record
+// in one call (ast-grep `no-paired-session-send-and-broadcast`). Events are numbered so a phone can ask for
+// what it missed; a screen being filled has its pushes held (audience-fill.ts). Deliveries are injected.
 import type { SessionRecords } from './session-record';
 import type { AudienceFills } from './audience-fill';
 
@@ -42,23 +29,15 @@ export interface PublishDeps {
 }
 
 interface PublishOptions {
-  /**
-   * What the WINDOWS receive after the channel name, when it differs from the phones' payload. Default: the
-   * payload itself. Only session:meta-changed needs it (windows get `(sessionId, change)`, phones get
-   * `{sessionId, ...change}` — a shape difference that predates this file and is kept as it was).
-   */
+  /** What windows receive after the channel name, when it differs from the phones' payload (only
+   *  session:meta-changed does). */
   windowArgs?: unknown[];
-  /**
-   * A conversation-level push, not a session's event stream (one-core R5-3): every phone gets it, and the session's record does not note it.
-   * WHY: `session:meta-changed` (a tag, a note, a flag) is keyed by the conversation's CLAUDE id, which no phone watches (phones watch the
-   * computer's own session ids), so per-session delivery would have silently stopped a phone hearing a tag or note change live; and
-   * noting it would have made the record open a phantom session under that id. It is small and rare, so everyone gets it.
-   */
+  /** Conversation-level push: every phone gets it and the record does not note it. `session:meta-changed` is
+   *  keyed by the Claude id, which no phone watches. */
   everyPhone?: boolean;
   /** Runs between the windows' leg and the phones' leg; failures never block another audience. */
   afterWindows?: () => void;
-  /** Replaces the windows' leg when a session-scoped push has a window route of its own (the Claude Code hook relay goes to the
-   *  owner, never to a buddy subscriber). The phones' leg and the record are unchanged. */
+  /** Replaces the windows' leg (the hook relay goes to the owner, never a buddy subscriber). */
   windows?: (sessionId: string, channel: string, args: unknown[], hold?: HoldFn) => void;
 }
 
@@ -66,8 +45,7 @@ export type Publish = (sessionId: string, type: string, payload: unknown, option
 
 export function createPublish(deps: PublishDeps): Publish {
   return function publish(sessionId, type, payload, options) {
-    // Numbered FIRST so the phone's copy carries its number. The record is bookkeeping: a bug in it must never cost a
-    // screen its event, so it is fenced and the push goes out unnumbered if it throws.
+    // Numbered first so the phone's copy carries it. A record bug must never cost a screen its event.
     let stamp: { epoch: string; seq: number } | null = null;
     if (!options?.everyPhone) try {
       const seq = deps.records.note(sessionId, type, payload);
@@ -77,8 +55,7 @@ export function createPublish(deps: PublishDeps): Publish {
     const fills = deps.fills;
     const holdWindow: HoldFn | undefined = fills ? (id, deliver) => fills.hold(`w${id}`, sessionId, deliver) : undefined;
     const holdSocket: HoldFn | undefined = fills ? (id, deliver) => fills.hold(`s${id}`, sessionId, deliver) : undefined;
-    // Windows first, then phones: the order the pairs always had.
-    // WHY: one disposed renderer must not stop phone delivery or the native tool loop.
+    // One disposed renderer must not stop phone delivery or the native tool loop.
     try { (options?.windows ?? deps.toWindows)(sessionId, type, options?.windowArgs ?? [payload], holdWindow); } catch { /* page loss is isolated */ }
     try { options?.afterWindows?.(); } catch { /* independent bookkeeping */ }
     try { deps.toSockets({ type, payload, ...(stamp ?? {}) }, options?.everyPhone ? undefined : deps.socketsFor?.(sessionId), options?.everyPhone ? undefined : holdSocket); } catch { /* disconnected phone */ }

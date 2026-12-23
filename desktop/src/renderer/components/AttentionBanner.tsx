@@ -1,14 +1,18 @@
+import type { SessionProvider } from '../../shared/types';
 import React from 'react';
 import type { AttentionState } from '../state/chat-types';
 import BrailleSpinner from './BrailleSpinner';
 import { Button } from './ui';
-import { isChatGptAppLimitMessage, isChatGptLimitMessage } from '../../shared/chatgpt-types';
+import { isAgyLimitMessage } from '../../shared/agy-usage';
+import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL, isChatGptAppLimitMessage, isChatGptLimitMessage } from '../../shared/chatgpt-types';
+import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
-import { FoldRow } from './ui/FoldRow';
 import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
 import { BugReportPopup } from './development/BugReportPopup';
 import { ChatNoticeBubble } from './ChatNoticeBubble';
 import { NoInternetNotice, ProviderSignInCard } from './SignInNotices';
+import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
+import { requestOpenRouterKeyBox } from '../openrouter-key-request';
 
 // Banner shown in place of ThinkingIndicator when the classifier (or a
 // process-exit event) concludes chat view is out of sync with what the user
@@ -38,18 +42,11 @@ interface Props {
   /** Stalled card only: end the turn, keeping everything written so far.
    *  Identical to ESC — see ChatView, which wires it to the same handler. */
   onStop?: () => void;
-  /** Plan-limit card (Sign in with ChatGPT; review round 2, P-9): the Switch
-   *  Providers button opens the model picker for THIS conversation. */
+  /** Plan-limit card: opens the model picker for THIS conversation. */
   onSwitchProviders?: () => void;
-  /** Plan-limit card: opens OpenAI's upgrade page (chatgpt.com/explore/pro) so
-   *  the user can raise the exhausted window, side by side with switching
-   *  providers. Shown only for a plan-limit error, like Switch providers. */
-  onUpgradePlan?: () => void;
-  /** Official-route limit card: opens ChatGPT's usage page, where the user sees
-   *  what is left and can raise YouCoded's share of the plan. */
-  onManageUsage?: () => void;
-  /** OpenRouter "not enough credit" card: opens OpenRouter's add-credit page. */
-  onAddCredit?: () => void;
+  /** The full app's cards also link to the account pages (upgrade plan, ChatGPT usage, OpenRouter
+   *  credit); the buddy's small window leaves it off. */
+  accountLinks?: boolean;
   /** What KIND of failure the native error was (provider-failure.ts). With it the
    *  card says one plain sentence and offers that kind's way forward
    *  (error-card-copy.ts); without it (an older host) it renders as before. */
@@ -61,17 +58,11 @@ interface Props {
   /** Which runtime the session runs. Only 'native' changes anything: the
    *  'stuck' line drops its "check Terminal view" pointer, because a native
    *  session has no Terminal view. Anything else keeps the pointer. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
 }
 
-// Which failures get which button. Since 2026-09-18 the session-error event
-// can carry an `errorCode`, and the banner reads THAT — the earlier choice was
-// to pattern-match the sentence rather than thread a field through ~8 files,
-// on the reasoning that the sentence had one stable origin. It stopped being
-// true: a key OpenRouter refuses, an expired ChatGPT sign-in and a key that
-// can't be decrypted all needed the same button and none carried the phrase,
-// so each ended as raw text with no way out. The field is optional, so a
-// message without a code falls back to the phrase match below exactly as before.
+// Which failures get which button: read from the session-error event's `errorCode`. The field is optional,
+// so a message without a code falls back to the phrase match below.
 const OPEN_SETTINGS_CODES = new Set([
   'openrouter-key-rejected', 'openrouter-key-expired',
   'chatgpt-signin-expired', 'chatgpt-signin-required',
@@ -86,12 +77,13 @@ function isProviderConfigError(message: string | null | undefined): boolean {
   return !!message && /Settings → (Providers|Model Providers)|Assistant settings → Cloud providers/.test(message);
 }
 
+const openPage = (url: string) => () => { void window.claude.shell.openExternal(url); };
+
 const COPY: Record<Props['state'], string> = {
   'stuck': 'Still waiting on your assistant — check Terminal view if this persists.',
   'session-died': 'Session ended unexpectedly.',
-  // 'error' is native-runtime only (dispatcher: NATIVE_SESSION_ERROR, added in
-  // Phase 1 Plan A). The detailed provider message rides the 'session-error'
-  // transcript event; this banner copy stays generic.
+  // 'error' is native-runtime only; the provider's detailed message rides the 'session-error' event, so this
+  // copy stays generic.
   'error': 'The model provider returned an error — this turn has ended.',
   // Deliberately non-committal: a hung upstream and a dead socket are
   // indistinguishable from inside the app and always will be, so the copy
@@ -100,11 +92,8 @@ const COPY: Record<Props['state'], string> = {
   'stalled': 'Provider may have stalled',
 };
 
-// WHY: a native session has no Terminal view to check, so the Claude Code
-// pointer above would send the user looking for something that isn't there.
-// No button is added: a native 'stuck' always moves on within ~15s — to the
-// red 'stalled' card (Retry/Stop), a silent auto-retry, or the 'error' card
-// (harness-session.ts armWatchdog). Destin chose copy-only, 2026-09-16.
+// A native session has no Terminal view, so the Claude Code pointer above would be wrong. No button: a
+// native 'stuck' always moves on by itself within ~15s (harness-session.ts armWatchdog).
 const NATIVE_STUCK_COPY = 'Still waiting on your assistant.';
 
 // Destructive states pick up the L3 destructive ring tokens so they read as
@@ -122,30 +111,28 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onSummarise, provider }: Props) {
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, provider }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
   // approximate there.
   const now = useSecondsTick(state === 'stalled' && stalledSince != null);
 
-  // The sorted error card (error-card.questions Q-1…Q-4): when main says what kind
-  // of failure this was, one plain sentence, the provider's words under Details,
-  // and that kind's buttons. Cards that already had their own (OpenRouter key and
-  // credit, ChatGPT sign-in and plan limits) return null here and render below as before.
-  // Card #236 (round 2 Q-chat-button "match Claude"): a ChatGPT sign-in that ran out or a
-  // key OpenRouter refused gets the fix itself on the card — Sign in again / Reconnect — and,
-  // once back in, "Sign in successful" (review R-3: the person carries on with their next message). Replaces "Open settings".
+  // The sorted error card: when main says what kind of failure this was, one plain sentence, the provider's
+  // words under Details, and that kind's buttons. Cards with their own (OpenRouter key and credit, ChatGPT
+  // sign-in and plan limits) get null and render below. An expired ChatGPT sign-in or refused OpenRouter key
+  // gets the fix on the card itself.
   if (state === 'error' && (errorCode === 'chatgpt-signin-expired' || errorCode === 'chatgpt-signin-required')) {
-    // Review F4: a person who never connected ChatGPT is not told a sign-in "expired".
+    // A person who never connected ChatGPT is not told a sign-in "expired".
     return <ProviderSignInCard provider="chatgpt" neverSignedIn={errorCode === 'chatgpt-signin-required'} />;
   }
+  // Antigravity answered "Authentication required": the card signs in with Google right here.
+  if (state === 'error' && errorCode === AGY_SIGN_IN_REQUIRED) return <ProviderSignInCard provider="antigravity" />;
   if (state === 'error' && (errorCode === 'openrouter-key-rejected' || errorCode === 'openrouter-key-expired')) {
-    // Older connections never recorded how they were made, so both ways back are offered
-    // (round 2 Q-openrouter-how). Paste a new key opens the existing key window via Settings.
-    return <ProviderSignInCard provider="openrouter" keyExpired={errorCode === 'openrouter-key-expired'} onPasteKey={onOpenProviderSettings} />;
+    // Older connections never recorded how they were made, so both ways back are offered.
+    return <ProviderSignInCard provider="openrouter" keyExpired={errorCode === 'openrouter-key-expired'} onPasteKey={() => { requestOpenRouterKeyBox(); onOpenProviderSettings?.(); }} />;
   }
-  // The app's own connection check failed twice (main sets this code; round 2 S-offline-chat).
+  // The app's own connection check failed twice (main sets this code).
   if (state === 'error' && errorCode === 'no-internet') return <NoInternetNotice onRetry={onRetry} />;
 
   const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType) : null;
@@ -180,11 +167,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
       : state === 'stuck' && provider === 'native'
         ? NATIVE_STUCK_COPY
         : COPY[state];
-  // The 'error' banner's Try again button is UNCHANGED below (same element,
-  // same classes) — Task 11 reserves it and nothing here may alter it.
-  // Stalled gets its own Retry/Stop pair rather than reusing showRetry, so a
-  // future Task-11 wire-up of error's onRetry can't accidentally pick up
-  // stalled's styling (or vice versa) through a shared flag.
+  // Stalled gets its own Retry/Stop pair rather than reusing showRetry, so wiring up error's onRetry can't pick
+  // up stalled's styling (or vice versa) through a shared flag.
   const showRetry = state === 'error' && !!onRetry;
   const showStalledRetry = state === 'stalled' && !!onRetry;
   const showStop = state === 'stalled' && !!onStop;
@@ -196,19 +180,19 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
     && (errorCode ? OPEN_SETTINGS_CODES.has(errorCode) : isProviderConfigError(errorMessage));
   // Not enough OpenRouter credit for THIS request: the fix is on OpenRouter's
   // site, not in Settings — so this card's one action is Add credit.
-  const showAddCredit = state === 'error' && errorCode === 'openrouter-credit-short' && !!onAddCredit;
-  // A used-up ChatGPT plan window is not a failure to retry — the message
-  // already names when it resets — so Try again is withheld and the one useful
-  // action is offered instead: carry on with another connected provider.
+  const showAddCredit = state === 'error' && errorCode === 'openrouter-credit-short' && !!accountLinks;
+  // A used-up ChatGPT plan window is not retryable (the message names when it resets): no Try again, offer
+  // another connected provider instead.
   const codexLimit = state === 'error' && isChatGptLimitMessage(errorMessage);
   // The official route's limit names no reset time (OpenAI does not say), so
   // its way out is ChatGPT's own usage page rather than an upgrade link — the
   // cap may be YouCoded's share, which the user can raise there.
   const appLimit = state === 'error' && isChatGptAppLimitMessage(errorMessage);
-  const planLimit = codexLimit || appLimit;
+  // Antigravity's used-up plan: same card, minus the plan links (we know of no upgrade page to send anyone to).
+  const planLimit = codexLimit || appLimit || (state === 'error' && isAgyLimitMessage(errorMessage));
   const showSwitch = planLimit && !!onSwitchProviders;
-  const showUpgrade = codexLimit && !!onUpgradePlan;
-  const showManageUsage = appLimit && !!onManageUsage;
+  const showUpgrade = codexLimit && !!accountLinks;
+  const showManageUsage = appLimit && !!accountLinks;
 
   return (
     // in-view: opts the bubble into wallpaper-driven bubble glassmorphism
@@ -247,30 +231,25 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
           </Button>
         )}
         {showUpgrade && (
-          // Upgrade path for the exhausted plan: OpenAI's own upgrade page
-          // (the URL the Codex CLI's limit error names). Destin's requested
-          // label AND style: transparent (secondary), left of Switch providers.
-          <Button size="sm" variant="secondary" onClick={onUpgradePlan} className="ml-auto shrink-0">
+          // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
+          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
             Upgrade plan
           </Button>
         )}
         {showManageUsage && (
           // Same place and style as Upgrade plan on the other route's card.
-          <Button size="sm" variant="secondary" onClick={onManageUsage} className="ml-auto shrink-0">
+          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_MANAGE_USAGE_LINK)} className="ml-auto shrink-0">
             Manage usage
           </Button>
         )}
         {showSwitch && (
-          // P-9 (round 3): the message in Destin's words and one button that
-          // opens the model picker — the picker is where every provider and
-          // its models already are, so the choice is the user's, not a guess.
-          // Stays the green (primary) action, right of Upgrade plan.
+          // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
           <Button size="sm" onClick={onSwitchProviders} className="shrink-0">
             Switch providers
           </Button>
         )}
         {showAddCredit && (
-          <Button size="sm" onClick={onAddCredit} className="ml-auto shrink-0">
+          <Button size="sm" onClick={openPage(OPENROUTER_CREDITS_URL)} className="ml-auto shrink-0">
             Add credit
           </Button>
         )}
@@ -309,12 +288,12 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
 }) {
   const billing = billingUrl(providerType);
   // The card opens its own bug report, carrying the provider's exact words (as
-  // EngineCard does) — so App, held at its line budget, wires nothing new.
+  // EngineCard does), so App wires nothing.
   const [reporting, setReporting] = React.useState(false);
   const press: Partial<Record<ErrorCardAction, (() => void) | undefined>> = {
     'try-again': handlers.onRetry, 'open-settings': handlers.onOpenProviderSettings, 'switch-model': handlers.onSwitchProviders,
     'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true),
-    'billing': billing ? () => { void window.claude.shell.openExternal(billing); } : undefined,
+    'billing': billing ? openPage(billing) : undefined,
   };
   // An action whose handler this screen lacks (a phone without the picker, say) is left out, never a dead button.
   const actions = copy.actions.filter((a) => press[a]);
@@ -327,8 +306,7 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
       ))}
     </>
   ) : undefined;
-  // WHY ChatNoticeBubble (card #236): the same shell now draws the expired-sign-in and
-  // no-internet cards, so the three can never drift apart. Markup moved there unchanged.
+  // ChatNoticeBubble also draws the expired-sign-in and no-internet cards, so the three cannot drift apart.
   return (
     <>
       <ChatNoticeBubble tone="danger" line={copy.line} details={copy.details} buttons={buttons}

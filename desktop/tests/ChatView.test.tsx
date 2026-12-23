@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // ChatView — the chat pane, rendered against a quiescent session.
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, cleanup, screen, waitFor } from '@testing-library/react';
 
@@ -33,15 +32,12 @@ vi.mock('../src/renderer/state/chat-context', () => ({
   useChatDispatch: () => vi.fn(),
 }));
 
-// ChatView pulls several app-wide contexts it would normally get from App.
-// These tests only care about the pane itself, so they are stubbed rather
-// than provided for real.
-// The drawer's contents are unrelated; keep its pane open without needing a
-// project/artifact fixture just to test the model strip's containing block.
+// App-wide contexts are stubbed. The drawer's contents are irrelevant; its pane stays open so the model
+// strip's containing block needs no project fixture.
 vi.mock('../src/renderer/components/SessionDrawer', () => ({ SessionDrawer: () => <div>Files</div> }));
 
 vi.mock('../src/renderer/state/ArtifactContext', () => ({
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
+  // ChatView reads the artifact store through narrow selectors.
   useArtifactSelector: (select: (s: any) => unknown) => select(mocks.artifact),
   useArtifactDispatch: () => vi.fn(),
 }));
@@ -60,13 +56,8 @@ if (typeof (globalThis as any).IntersectionObserver === 'undefined') {
 import ChatView from '../src/renderer/components/ChatView';
 import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
 
-// The chat's Ctrl+F find bar gets its own ROW above the messages, like a
-// browser's, instead of a card floating over the first user message. The row
-// is an in-flow sibling right before the scroll container inside .chat-pane;
-// while it is open the scroll container drops its header-clearing padding
-// (chat-scroll--below-find-row) because the content now starts under the row,
-// not under the header. The artifact viewer keeps the floating card
-// (ContentFindBar's default layout) — untouched.
+// Ctrl+F's find bar is an in-flow row before the scroll container, which drops its header padding while
+// open (chat-scroll--below-find-row). The artifact viewer keeps the floating card.
 const ctrlF = () => fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
 
 describe('chat session DOM identity', () => {
@@ -156,19 +147,9 @@ describe('chat find bar row', () => {
   });
 });
 
-// App renders a ChatView for EVERY open session and used to hide the inactive
-// ones with visibility:hidden, which does NOT take an element out of layout.
-// Every window-resize tick therefore re-wrapped every open conversation —
-// measured at 117ms per resize step with 6 populated sessions (13 long tasks),
-// which presents as the window content freezing and then snapping to its new
-// size.
-//
-// The fix keys content-visibility on sessionActive. The two axes MUST stay
-// separate: folding this back into `visible` would put the active session's
-// chat pane into content-visibility:hidden whenever its terminal tab is
-// showing, reintroducing the chat↔terminal reflow that the visibility+opacity
-// approach was written to fix in the first place.
-/** The absolutely-positioned pane root ChatView returns. */
+// App keeps a ChatView per open session. visibility:hidden leaves them in layout (resize re-wraps every
+// chat), so content-visibility is keyed on sessionActive. Keep it separate from `visible`, or the active
+// pane goes content-visibility:hidden on its terminal tab and chat↔terminal reflows.
 function paneRoot(container: HTMLElement): HTMLElement {
   const el = container.querySelector<HTMLElement>('div[style*="position: absolute"]');
   if (!el) throw new Error('ChatView pane root not found');
@@ -192,9 +173,8 @@ describe('ChatView pane layout containment', () => {
   it('keeps the ACTIVE session in layout', () => {
     const style = renderPane({ visible: true, sessionActive: true });
     expect(style.contentVisibility).toBe('visible');
-    // Not 'visible': the active pane INHERITS visibility (no inline value), so
-    // an ancestor can hide the whole chat column under a floating-chrome
-    // screen (App's data-screen-open, 2026-09-17). Only 'hidden' is a bug here.
+    // The active pane INHERITS visibility (no inline value) so an ancestor can hide the column; only 'hidden'
+    // is a bug.
     expect(style.visibility).not.toBe('hidden');
   });
 
@@ -208,9 +188,8 @@ describe('ChatView pane layout containment', () => {
   });
 });
 
-// The expand flag is app-wide but the drawer is per-session. Expanding in one
-// session used to hide the chat of every other session (Destin, 2026-09-19):
-// only a session whose own drawer is open may take the expanded layout.
+// The expand flag is app-wide but drawers are per-session: only a session with its own drawer open takes
+// the expanded layout.
 describe('ChatView expanded drawer', () => {
   function shellClass(open: Record<string, boolean>) {
     mocks.artifact.drawerOpenBySession = open;
@@ -235,16 +214,11 @@ describe('ChatView expanded drawer', () => {
   });
 });
 
-// Every open session keeps its ChatView mounted; only the one on screen gets
-// `visible`. Window-level listeners registered regardless of that ran once per
-// open chat on every key — and ArrowUp called releaseStick() in EVERY chat, so
-// a background conversation stopped following its newest message because the
-// user scrolled a different one.
+// Every open session stays mounted, so window key listeners must act only in the visible chat (ArrowUp
+// would call releaseStick() in all of them, and background chats would stop following).
 describe('ChatView window keys reach only the chat on screen', () => {
-  // jsdom neither lays out nor scrolls. The Jump-to-bottom button only appears
-  // once the chat has REALLY moved away from the bottom (an un-pin that moves
-  // nothing must not flash it), so give the scroller a scrollable geometry and a
-  // scrollBy that moves it and fires the scroll event, as a browser does.
+  // jsdom does not lay out or scroll. Jump-to-bottom shows only once the chat really moved, so fake a
+  // scrollable geometry and a scrollBy that moves it and fires scroll.
   const proto = HTMLElement.prototype as any;
   const saved: Record<string, PropertyDescriptor | undefined> = {};
   beforeEach(() => {
@@ -316,9 +290,7 @@ describe('ChatView window keys reach only the chat on screen', () => {
     try {
       render(<ChatView sessionId="s1" visible sessionActive />);
       const types = add.mock.calls.map(([type]) => type);
-      // WHY no 'pointerdown' (2026-09-29): its only window listener was the
-      // homemade scroll glide's click-to-cancel, removed when wheel scrolling
-      // went back to the browser (tests/wheel-scroll-stays-native.test.ts).
+      // No 'pointerdown': wheel scrolling is native (tests/wheel-scroll-stays-native.test.ts).
       expect(types).toContain('keydown');
       expect(types).toContain('keyup');
     } finally {

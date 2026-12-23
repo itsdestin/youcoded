@@ -1,19 +1,6 @@
-// startup-dialog-shape.mjs — describe the Claude Code dialog on a terminal
-// screen in plain structural terms: its heading, its option labels, and HOW an
-// option is picked (a printed digit, the ❯ cursor moved with arrows, or
-// checkboxes toggled with Space).
-//
-// WHY a separate reader from the app's parser (src/renderer/parser/
-// ink-select-parser.ts): this one describes what Claude Code SHOWS, so the
-// drift check can say "the trust dialog's options lost their numbers" in words
-// even when the app's parser has stopped recognising the dialog at all — which
-// is exactly the failure it exists to catch. The app's own understanding is
-// checked separately, by replaying the same captures through the real parser
-// (tests/startup-dialogs.test.ts).
-//
-// Input is screen text as rows (a headless xterm's buffer, trailing spaces
-// trimmed). Empty rows may or may not be present — the app's serializer drops
-// them, a raw buffer keeps them — and both must read the same.
+// Describes a Claude Code dialog on screen: heading, options and how one is picked. Separate from the
+// app's parser so the drift check can say what changed even when that parser no longer recognizes it.
+// Input is screen rows; blank rows may or may not be present.
 
 const FOOTER = /(enter to confirm|esc to (cancel|exit|reject)|space to select)/i;
 const RULE = /^[─━═]{8,}$/;
@@ -73,9 +60,7 @@ export function readDialogShape(rows) {
     if (!l.trim()) { if (optionRows.length) break; continue; }
     if (i === cursorIdx) { optionRows.push({ i, text: m[4] }); continue; }
     if (colOf(l) === labelCol) {
-      // An unnumbered label that did not fit wraps onto the next row at the SAME
-      // column (40 columns: "Use this and all future MCP servers" / "in this
-      // project"), so the column alone cannot say "new option".
+      // A wrapped label continues at the same column, so the column alone cannot mean "new option".
       const prev = optionRows[optionRows.length - 1];
       const wrap = prev && !NUMBERED.test(l.trim()) ? wrapsInto(lines[prev.last ?? prev.i], l, width) : 'no';
       if (wrap === 'ambiguous') ambiguousWrap = true;
@@ -118,11 +103,8 @@ export function readDialogShape(rows) {
 }
 
 /**
- * Is `row` the wrapped remainder of `prevRow`'s label? Claude Code (Ink)
- * word-wraps greedily: a word moves to the next row only when it does not fit.
- * So if the row's first word would have fit after `prevRow`, it cannot be a
- * wrap — it is a new option. 'ambiguous' covers the 2-column band where the
- * dialog's right padding is not known.
+ * Ink wraps greedily: if the row's first word fit on the previous one, it is a new option.
+ * 'ambiguous' covers the unknown right padding.
  */
 export function wrapsInto(prevRow, row, width) {
   if (!width) return 'ambiguous';
@@ -134,16 +116,8 @@ export function wrapsInto(prevRow, row, width) {
 }
 
 /**
- * Describe a FIRST-INSTALL screen (theme picker, sign-in method) — the screens
- * Claude Code draws before it has any dialog chrome.
- *
- * WHY separate from readDialogShape: these screens have no "Enter to confirm"
- * footer, the theme picker is unnumbered and marks the current choice with a
- * "✔", and a decorative logo above them animates (so the whole screen never
- * holds still). We therefore describe only the question: the paragraph above
- * the option block, and the option rows around the ❯ cursor. The result has the
- * same fields as shapeSummary() input so diffSummaries() compares it unchanged.
- * Returns {present:false} when no ❯ row is on screen.
+ * First-install screens have no footer or numbers and an animated logo, so describe only the question
+ * and option rows. Same shape as shapeSummary(); {present:false} with no cursor row.
  */
 export function readScreenShape(rows) {
   const lines = rows.map((r) => r.replace(/\s+$/, ''));
@@ -214,13 +188,7 @@ export function shapeSummary(shape) {
   };
 }
 
-/**
- * What changed between a saved dialog summary and a fresh one, in words.
- * `breaking` changes are the ones the app depends on (heading, options, how an
- * option is picked, the footer, where the cursor starts); body wording is
- * reported as a note — it can move a title anchor, which the parser replay
- * test (not this diff) is what proves.
- */
+/** What changed between two summaries. `breaking` are what the app depends on; body wording is a note. */
 export function diffSummaries(name, saved, fresh) {
   const breaking = [];
   const notes = [];

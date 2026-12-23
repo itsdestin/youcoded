@@ -1,42 +1,29 @@
 /**
- * Canonical form for paths stored in sidecars and used for comparison.
- * Rules per spec § Path canonicalization:
- *   1. Normalize separators to forward slash
- *   2. Lowercase drive letter (Windows)
- *   3. Strip \\?\ prefix
- *   4. Resolve . and ..
- *   5. Internal paths → relative POSIX-style
- *   6. External paths → absolute canonical
- *   7. Strip trailing slashes
- *   8. Unicode form is left exactly as given (no NFC/NFD rewrite)
- *
- * Known v1 limitation: a bare `/` input returns `.`. Not a problem in practice
- * because artifact paths are always files (nested), never bare roots. Worth
- * cleaning up in a future task if the canonicalizer ever sees root-only inputs.
+ * Canonical form for paths stored in sidecars and used for comparison: forward slashes, lowercase drive letter,
+ * no \\?\ prefix, . and .. resolved, no trailing slash, project-internal paths relative.
+ * A bare `/` returns `.` (artifact paths are always files, never bare roots).
  */
 export function canonicalize(rawPath: string, projectRoot: string | null): string {
   if (!rawPath) return rawPath;
 
-  // 3. Strip \\?\ prefix
+  // Strip \\?\ prefix
   let p = rawPath.replace(/^\\\\\?\\/, '');
 
-  // 1. Normalize separators
+  // Normalize separators
   p = p.replace(/\\/g, '/');
 
-  // 2. Lowercase drive letter
+  // Lowercase drive letter
   p = p.replace(/^([A-Z]):/, (_, d) => d.toLowerCase() + ':');
 
-  // 8. WHY: no NFC rewrite. Ids built from here are turned back into disk paths
-  // to open/save; Linux and Windows treat a Mac-made (decomposed) accented name as
-  // different from the composed one, so rewriting it made real files unopenable.
+  // WHY no Unicode rewrite: ids are turned back into disk paths, and Linux and Windows treat a Mac-made
+  // (decomposed) accented name as different from the composed one.
 
-  // 7. Strip trailing slashes (but keep root '/' or 'c:/')
+  // Strip trailing slashes (but keep root '/' or 'c:/')
   if (p.length > 1 && !p.endsWith(':/')) {
     p = p.replace(/\/+$/, '');
   }
 
-  // If we have a project root and this looks like an absolute path inside it,
-  // or a relative path, resolve to relative.
+  // Inside the project root (or already relative): resolve to relative.
   if (projectRoot) {
     const root = canonicalize(projectRoot, null); // canonicalize root absolute
     if (p.startsWith(root + '/')) {
@@ -47,7 +34,7 @@ export function canonicalize(rawPath: string, projectRoot: string | null): strin
     return p;
   }
 
-  // 4. Resolve . and ..
+  // Resolve . and ..
   p = resolveDots(p);
   return p;
 }

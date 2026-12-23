@@ -2,25 +2,11 @@ import React from 'react';
 import BrailleSpinner from '../BrailleSpinner';
 
 /**
- * K5 — the status strip. "What is this subsystem doing right now", plus the one
- * action that resolves it.
- *
- * Replaces Remote access's ELEVEN ad-hoc setup branches (the spec said eight),
- * which between them used loose <p> tags, centred green text, centred muted
- * text, a bare button with no message at all, and full-width buttons stacked
- * mid-scroll. The words were mostly fine — the shape was eleven shapes.
- *
- * THIS IS THE ROLE THAT OWNS AN ACTION. K4's Callout deliberately has no action
- * slot, because a block that states something AND offers a button to resolve it
- * is this, not that. The two collapsed back into each other historically
- * because nothing enforced the split; the two APIs enforce it now.
- *
- * Dot colours are the app's status set and stay hardcoded — status colours are
- * theme-independent by standing rule (desktop/CLAUDE.md).
+ * "What is this subsystem doing now", plus the one action that resolves it (Callout has no
+ * action). Status dot colours are theme-independent.
  */
 
-// error: a chat's own failure notice (ChatNoticeStrip) — the same red dot the toast and ErrorState use.
-export type StatusTone = 'ok' | 'warn' | 'error' | 'idle' | 'busy';
+type StatusTone = 'ok' | 'warn' | 'error' | 'idle' | 'busy';
 
 const DOT: Record<Exclude<StatusTone, 'busy'>, string> = {
   ok: 'bg-green-500',
@@ -30,23 +16,12 @@ const DOT: Record<Exclude<StatusTone, 'busy'>, string> = {
 };
 
 export type StatusStripProps = {
-  /** `busy` swaps the dot for a spinner — a state in motion, not a state at rest. */
   tone?: StatusTone;
-  /** The status line itself. */
   children: React.ReactNode;
-  /**
-   * A quieter second line for the thing the user needs to know WHILE waiting —
-   * "This may take a few minutes", "Check your browser to sign in". Not for
-   * explaining what the feature is; that is a K4 info callout.
-   */
+  /** What to know WHILE waiting, not an explanation of the feature. */
   detail?: React.ReactNode;
-  /** The single action that resolves this state. Usually a <Button size="sm">. */
   action?: React.ReactNode;
-  /**
-   * Put the action on its own full-width line under the words instead of beside them. WHY (phone-reliability review
-   * P-1, Destin: "dont like the button styling or wrapped copy"): at phone width a button beside the words squeezed the
-   * status line onto two lines; the guide's rule is that buttons which cannot share the line go full width below.
-   */
+  /** Full-width line under the words, for phone widths. */
   actionBelow?: boolean;
   className?: string;
 };

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// WHY: a render crash has an unknown cause, so the crash screen must be the "we don't know why"
-// error (docs/error-message-standards.md shape 2): plain words, Report bug and Diagnose beside
-// Try again, and the raw JavaScript message only under Details — never as the sentence.
+// A render crash has an unknown cause, so the crash screen is the "we don't know why" error
+// (docs/error-message-standards.md): the raw message only under Details.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';

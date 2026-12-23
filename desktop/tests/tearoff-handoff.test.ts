@@ -4,20 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 // ---------------------------------------------------------------------------
-// INVARIANTS UNDER TEST — the two halves of "drag a session into a new window
-// and the conversation comes back complete" (Destin, 2026-09-03):
-//
-//   1. An ownership handoff aimed at a window that has not mounted yet is
-//      HELD and delivered when that window pulls. Electron drops a
-//      `webContents.send` with no listener; it does not queue it. Before this,
-//      every tear-off into a fresh window silently skipped its whole handoff.
-//
-//   2. A window that INHERITED a session gets its first page of history read to
-//      EOF, not to the transcript watcher's startOffset. The stop-at-startOffset
-//      rule assumes the requester already received the rest over the live
-//      stream — true of a window that was listening, false of one that just
-//      inherited the session. It showed a conversation frozen at the moment the
-//      session was resumed, missing every message since.
+// Tearing a session into a new window keeps the whole conversation:
+//   1. A handoff to a window not yet mounted is HELD until it pulls (Electron drops a
+//      send with no listener).
+//   2. A window that inherited a session reads its first history page to EOF, not to the
+//      watcher's startOffset.
 // ---------------------------------------------------------------------------
 
 import { PendingAcquireQueue } from '../src/main/pending-acquire';
@@ -80,8 +71,7 @@ describe('PendingAcquireQueue — a handoff survives a renderer that is not list
 
 
 // ---------------------------------------------------------------------------
-// The end-to-end half: the real transcript:page handler, asked for the same
-// session by an inheriting window and by an ordinary one.
+// End to end through the real transcript:page handler.
 // ---------------------------------------------------------------------------
 
 vi.mock('electron', () => {
@@ -155,8 +145,7 @@ vi.mock('../src/main/harness/native-session-host', () => {
 
     getHistory() { return null; }
 
-    // The IPC handlers read through the async twins and the liveness check
-    // (2026-09-16 C2); "not a native session" for all three.
+    // The handlers read through the async twins; "not a native session" for all three.
     async getHistoryPageAsync() { return null; }
 
     async getHistoryAsync() { return null; }
@@ -201,9 +190,7 @@ afterEach(() => {
 });
 
 /**
- * Write a transcript whose first `resumedTurns` turns existed when the watcher
- * attached, and whose remaining turns arrived live afterwards. That split is
- * exactly a session Destin resumed this morning and has been talking to since.
+ * The first `resumedTurns` turns exist when the watcher attaches; the rest arrive live.
  */
 function buildResumedTranscript(resumedTurns: number, liveTurns: number) {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tearoff-'));
@@ -270,10 +257,8 @@ describe('transcript:page — a window that INHERITED a session reads to the end
 
 
 
-  // 2026-09-27: messages vanished MID-conversation. A renderer rebuilt while
-  // the session kept running (reload, crash recovery, remount) got the short
-  // page above — everything said since the watcher attached disappeared from
-  // the chat, while Claude and the terminal still had it.
+  // A renderer rebuilt while the session runs must not get the short page, or everything
+  // since the watcher attached vanishes from the chat.
   it('a rebuilt renderer that asks toEnd gets the tail, with no transfer mark', async () => {
     buildResumedTranscript(3, 4);
     const { pageHandler } = buildHandlers();

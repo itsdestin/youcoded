@@ -1,8 +1,6 @@
-// Pins main/fs-read-head.ts, the ONE channel that hands a renderer the first
-// bytes of an arbitrary file (composer attachment previews). The contract that
-// matters for a channel reachable over the remote WebSocket: never more than
-// the cap whatever was asked, sensitive locations refused, binaries refused,
-// relative paths refused, honest errors otherwise.
+// fs-read-head is the ONE channel giving a renderer the first bytes of an arbitrary file (attachment previews)
+// and is reachable over the remote WebSocket: never over the cap, sensitive locations, binaries and relative
+// paths refused, honest errors.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
 import os from 'os';

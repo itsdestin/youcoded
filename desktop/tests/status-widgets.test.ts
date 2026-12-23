@@ -20,33 +20,28 @@ describe('widgetApplies', () => {
 });
 
 describe('widgetUnavailableReason', () => {
-  const native = { runtime: 'native' as const, hasPricedWork: true, anyUnpriced: false, runsLocally: false, chatgptWindows: false };
+  const native = { runtime: 'native' as const, hasPricedWork: true, anyUnpriced: false, runsLocally: false, planWindows: false };
   // A native session on a model that costs nothing to run and has priced nothing.
-  const local = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: false, runsLocally: true, chatgptWindows: false };
+  const local = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: false, runsLocally: true, planWindows: false };
   // A native session on a METERED model whose rate is not published. Nothing
   // could be priced, but the bar still draws a `Cost: not listed` chip for this
   // shape, so the menu row has to stay a switch the user can operate.
-  const unpriced = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: true, runsLocally: false, chatgptWindows: false };
+  const unpriced = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: true, runsLocally: false, planWindows: false };
   // A session that has simply not run anything yet. No sentence about price is
   // true here, so no sentence may be shown.
-  const fresh = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: false, runsLocally: false, chatgptWindows: false };
+  const fresh = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: false, runsLocally: false, planWindows: false };
   // The delegation shape spec §5 names: a free local parent whose specialist ran
   // on a metered model with no published rate.
-  const freeParentMeteredChild = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: true, runsLocally: true, chatgptWindows: false };
-  // A native session signed in with ChatGPT: the runtime is still 'native' (it
-  // never spawns Claude Code), but it has its OWN rolling 5h/7d windows from the
-  // ChatGPT plan, fed into the bar as real numbers (StatusBar.tsx's `chatgptWindows`).
-  const chatgpt = { runtime: 'native' as const, hasPricedWork: true, anyUnpriced: false, runsLocally: false, chatgptWindows: true };
+  const freeParentMeteredChild = { runtime: 'native' as const, hasPricedWork: false, anyUnpriced: true, runsLocally: true, planWindows: false };
+  // A ChatGPT-plan session: runtime 'native', but with its own real 5h/7d windows.
+  const chatgpt = { runtime: 'native' as const, hasPricedWork: true, anyUnpriced: false, runsLocally: false, planWindows: true };
 
   it('explains the subscription chips', () => {
     expect(widgetUnavailableReason('usage-5h', native)).toBe('Claude Code sessions only');
     expect(widgetUnavailableReason('usage-7d', native)).toBe('Claude Code sessions only');
   });
 
-  // The bug this covers: a ChatGPT-plan session's 5h/7d chips draw real numbers
-  // on the bar (StatusBar.tsx `show()` already special-cases `chatgptWindows`),
-  // but the Customize menu used to judge the row on `runtime` alone and called
-  // it "Claude Code sessions only" — false for the very session showing it.
+  // The Customize menu must not judge the plan chips on `runtime` alone.
   it('leaves the subscription chips switchable for a ChatGPT-plan session', () => {
     expect(widgetUnavailableReason('usage-5h', chatgpt)).toBeNull();
     expect(widgetUnavailableReason('usage-7d', chatgpt)).toBeNull();
@@ -69,24 +64,20 @@ describe('widgetUnavailableReason', () => {
       .toBe("Models on your own machine don't cost anything to run");
   });
 
-  // Task 20, defect B. Metered work really ran here (an unpriced specialist
-  // under a free local parent), so the "costs nothing to run" sentence would be
-  // false — and spec §5 names this delegation shape as the one that must never
-  // be hidden.
+  // Metered work ran (an unpriced specialist under a free local parent), so "costs nothing"
+  // would be false.
   it('never claims a session is free to run when metered work also ran', () => {
     expect(widgetUnavailableReason('session-cost', freeParentMeteredChild)).toBeNull();
   });
 
-  // A fresh session on a perfectly ordinary metered model used to be told
-  // "No published price for this model", which is false: nothing has been
-  // priced because nothing has run. A reason must be true or absent (spec §4).
+  // A reason must be true or absent: nothing is priced because nothing has run.
   it('explains nothing about cost before anything has run', () => {
     expect(widgetUnavailableReason('session-cost', fresh)).toBeNull();
   });
 
   it('says nothing about cost when priced work exists — local or metered', () => {
     expect(widgetUnavailableReason('session-cost', native)).toBeNull();
-    expect(widgetUnavailableReason('session-cost', { runtime: 'native', hasPricedWork: true, anyUnpriced: false, runsLocally: true, chatgptWindows: false })).toBeNull();
+    expect(widgetUnavailableReason('session-cost', { runtime: 'native', hasPricedWork: true, anyUnpriced: false, runsLocally: true, planWindows: false })).toBeNull();
   });
 
   it('never explains git-branch away — it is a missing feed, not a relevance rule', () => {
@@ -97,7 +88,7 @@ describe('widgetUnavailableReason', () => {
   });
 
   it('says nothing in a Claude Code session', () => {
-    const cc = { runtime: 'claude' as const, hasPricedWork: true, anyUnpriced: false, runsLocally: false, chatgptWindows: false };
+    const cc = { runtime: 'claude' as const, hasPricedWork: true, anyUnpriced: false, runsLocally: false, planWindows: false };
     expect(widgetUnavailableReason('usage-5h', cc)).toBeNull();
     expect(widgetUnavailableReason('session-time', cc)).toBeNull();
   });
@@ -105,7 +96,7 @@ describe('widgetUnavailableReason', () => {
   it('says nothing about cost in a Claude Code session, whatever the totals say', () => {
     // The Claude Code runtime shows Claude Code's own figure and never consults
     // the native totals, so no pricing flag may reach the menu.
-    const ccLocal = { runtime: 'claude' as const, hasPricedWork: false, anyUnpriced: true, runsLocally: true, chatgptWindows: false };
+    const ccLocal = { runtime: 'claude' as const, hasPricedWork: false, anyUnpriced: true, runsLocally: true, planWindows: false };
     expect(widgetUnavailableReason('session-cost', ccLocal)).toBeNull();
   });
 });

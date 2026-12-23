@@ -1419,7 +1419,7 @@
     } else {
       var kind = f.kind || 'loan';
       h += '<label class="fld"><span>What is it?</span><select id="f-kind" data-form-kind>' + Object.keys(KIND_ONE).map(function(k){ return '<option value="' + k + '"' + (k === kind ? ' selected' : '') + '>' + KIND_ONE[k] + '</option>'; }).join('') + '</select></label>';
-      h += field('institution', kind === 'asset' ? 'What it is (e.g. "2019 Civic")' : 'Company', kind === 'asset' ? '' : 'placeholder="' + (kind === 'bnpl' ? 'Affirm' : 'Earnest') + '" list="f-companies"');
+      h += field('institution', kind === 'asset' ? 'What it is (e.g. "2019 Civic")' : 'Company', kind === 'asset' ? '' : 'placeholder="' + (kind === 'bnpl' ? 'Klarna' : 'Chase') + '" list="f-companies"');
       if (kind !== 'asset') h += field('name', 'Account name', 'placeholder="' + (kind === 'bnpl' ? 'Laptop' : kind === 'credit' ? 'Store card' : 'Student loan') + '"');
       KINDS[kind].fields.forEach(function(fd){
         if (fd === 'balance') h += field('balance', 'Balance', 'inputmode="decimal"');

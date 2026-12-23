@@ -1,33 +1,7 @@
-// test-engine/probe-parallel.mjs — measures llama-server's parallel request
-// capacity (spec §4, plan 1a "specialists" fan-out). NOT a unit test: run
-// against a live llama-server to find how many SIMULTANEOUS short chat
-// completions the server actually services concurrently vs serializing them
-// behind one another. Two classifications, per N in {1, 2, 4}:
-//   - "serialized": total wall time for N requests ≈ N × single-request time
-//     (the server ran them one after another — no real batching)
-//   - "batched": total wall time ≈ single-request time + a small margin
-//     (the server's continuous-batching scheduler ran them together)
-// Follows the probe-tools.mjs convention: this script does NOT spawn a
-// server. Launch one yourself first, matching engine-supervisor.ts's real
-// router-mode spawn (src/main/engine/engine-supervisor.ts, the spawn(); context length and
-// auto-sleep live in the preset's [*] section since 2026-09-05, NOT on the
-// command line — a -c here outranks every preset):
-//
-//   llama-server --host 127.0.0.1 --port 8199 --no-webui --jinja \
-//     --models-dir <cacheDir> --models-max 2 --spec-default --cache-type-k q8_0 \
-//     --models-preset <models.ini>
-//
-// To test the `-np/--parallel` slot count, add it to that same command:
-//
-//   llama-server --host 127.0.0.1 --port 8199 --no-webui --jinja \
-//     --models-dir <cacheDir> --models-max 2 --spec-default --cache-type-k q8_0 \
-//     --models-preset <models.ini> --parallel 4
-//
-// Usage: node test-engine/probe-parallel.mjs <baseURL> <modelId> [N,N,...]
-// WHY the optional third argument (2026-09-04, stage-two probe re-run): the
-// original fixed {1,2,4} list stops exactly at the slot count, so it can show
-// batching but never the CEILING — what happens when fan-out exceeds the slots
-// (N=8 on a 4-slot server should serialize into two waves). Default unchanged.
+// Does a running llama-server batch N simultaneous requests or serialize them? Launch it yourself in
+// engine-supervisor.ts's spawn shape (add --parallel N to test slots; no -c, it outranks presets).
+//   node test-engine/probe-parallel.mjs <baseURL> <modelId> [N,N,...]
+// Pass N above the slot count to see the ceiling.
 const [base, model, nsArg] = process.argv.slice(2);
 const NS = nsArg ? nsArg.split(',').map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0) : [1, 2, 4];
 if (!base || !model) { console.error('usage: probe-parallel.mjs <baseURL> <modelId> [N,N,...]'); process.exit(2); }
@@ -68,8 +42,7 @@ async function runBatch(n) {
   }
 
   const rows = [];
-  // Review F1 (2026-09-04): the baseline used to be "the N=1 row", so a list without 1
-  // (e.g. 2,4,8) left it null and every percentage printed Infinity. Measure it once here.
+  // Measure the baseline here, so a list without 1 still has one.
   let singleAvg;
   try {
     singleAvg = (await runBatch(1)).avg;

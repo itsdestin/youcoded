@@ -1,14 +1,8 @@
-// prompt-card-reader.ts — decides, from what a terminal's screen shows, when a card goes up and when it comes down. One per session.
+// From what a terminal screen shows, decides when a prompt card goes up and comes down. One per session.
 //
-// WHY (2026-10-01 one-core R5-4b): this was the body of the renderer's usePromptDetector. The computer's main process now reads every Claude Code
-// terminal itself (main/session-screens.ts) and publishes the card once, so a phone gets setup cards with no computer window open. The Android app's
-// own runtime has no such host and keeps reading in its renderer until the Android rebuild. Both must make the SAME decisions from the same screen, so
-// the decisions live here once and each caller only supplies how to read the screen, what is waiting on the person, and where a card goes.
-//
-// What it does (unchanged from the window's detector): read the visible screen's Ink select menu (shared/ink-select-parser.ts); a menu that is a known
-// setup prompt (or, while the session is still starting, any Claude Code dialog) becomes a card after a short debounce, if no permission ask owns the menu;
-// a menu that leaves is dismissed after a debounce; a different menu replaces the card; an answered, navigated card whose identical dialog is still up a
-// second later gets a fresh one (Claude Code asked the same question again).
+// The computer's main process (main/session-screens.ts) and the Android app's renderer both use it, so they decide the
+// same way; each caller supplies how to read the screen, what is waiting, and where a card goes. A known setup prompt
+// (or, while starting, any Claude Code dialog) becomes a card after a debounce unless a permission ask owns the menu.
 import { parseInkSelect, menuToButtons, HELD_MESSAGE_TITLE, type ParsedMenu } from './ink-select-parser';
 import { cardTitleFor, cardDescriptionFor, PROMPT_DEBOUNCE_MS, GENERIC_CARD_DEBOUNCE_MS, POST_PERMISSION_COOLDOWN_MS, DISMISS_DEBOUNCE_MS, REISSUE_MS } from './prompt-card-rules';
 import { readInputFocus } from './cc-input-focus';
@@ -25,10 +19,8 @@ interface CardToShow {
 export interface PromptCardReaderDeps {
   /** The visible screen as text (shared/terminal-screen-text.ts), or null / '' when there is no terminal to read. */
   readScreen(): string | null | undefined;
-  /**
-   * What the session is waiting on, or null when it cannot be known right now (nothing is shown or dismissed then). `permissionCard`: a permission,
-   * question or plan card is up for this turn, LIVE OR KEPT (`asking` is the live ones only): a generic card never shows beside one.
-   */
+  /** What the session is waiting on, or null when unknown (nothing shown or dismissed). `permissionCard`: a
+   *  permission, question or plan card is up, live OR KEPT (`asking` is live only): no generic card beside one. */
   need(): { asking: boolean; started: boolean; permissionCard: boolean } | null;
   /** When the last live permission ask closed (ms), or 0: the menu may still be redrawing, so it is not read as a new one. */
   askClearedAt(): number;
@@ -53,7 +45,7 @@ export class PromptCardReader {
   private pendingShow: unknown | null = null;
   private dismissTimer: unknown | null = null;
   private reissueTimer: unknown | null = null;
-  /** The promptId of the GENERIC card on show (a mid-session dialog nobody named), withdrawn if a hook ask arrives after it (master's review F2, 2026-09-30). */
+  /** The GENERIC card on show, withdrawn if a hook ask arrives after it. */
   private genericShownId: string | null = null;
 
   constructor(private readonly deps: PromptCardReaderDeps) {}
@@ -61,7 +53,7 @@ export class PromptCardReader {
   /** A menu is on screen, or a card/timer of this reader is still waiting to be settled: the terminal is still worth reading. */
   get busy(): boolean { return this.lastMenuId !== null || this.pendingShow !== null || this.dismissTimer !== null; }
 
-  /** Is a card from this reader up? (And is it one a navigation answer applies to? Main uses this to know an Enter is an answer.) */
+  /** A card is up (main: is an Enter an answer to a navigated card?). */
   get shownNavigatedCard(): boolean { return this.shownPromptId !== null && this.shownHasPick; }
   get shownCardId(): string | null { return this.shownPromptId; }
 
@@ -71,9 +63,8 @@ export class PromptCardReader {
     if (!need) return;
     // A live ask silences the reader: the permission card owns that menu (a kept ask, whose hook closed, does not).
     if (need.asking) {
-      // A hook ask arrived AFTER a generic card went up for the same menu (its event trailed the 1 s wait): the hook's card owns the menu, so withdraw
-      // the generic one. Two cards for one question, both typing into it, is the duplicate this guards against. (The menu stays "shown", so it is
-      // not given a card again when the ask ends.)
+      // A hook ask arrived after a generic card went up for the same menu: withdraw it, or two cards type into one
+      // question. The menu stays "shown", so it gets no card again.
       if (this.genericShownId !== null) { const id = this.genericShownId; this.genericShownId = null; this.deps.dismiss(id); }
       return;
     }
@@ -90,9 +81,8 @@ export class PromptCardReader {
     if (menu) {
       this.clear('dismissTimer');
       if (menu.id !== lastMenuId) {
-        // A DIFFERENT menu replaced the previous one: retire the old card BEFORE the known-title gate below can bail out, or a recognised card
-        // followed by an unrecognised menu would stay open forever and block sends (crash-resumed sessions, 2026-07-16). Gated on a card
-        // actually shown, so id churn from false-positive "menus" (a streaming numbered list) costs nothing.
+        // A DIFFERENT menu replaced the previous one: retire the old card BEFORE the known-title gate can bail out, or it
+        // stays open and blocks sends. Gated on a card actually shown, so false-positive "menus" cost nothing.
         this.clear('pendingShow');
         if (lastMenuId && this.shownMenuId === lastMenuId) {
           this.shownMenuId = null;
@@ -103,15 +93,14 @@ export class PromptCardReader {
         }
         this.clear('reissueTimer');
         this.lastMenuId = menu.id;
-        // Known setup prompts, and dialogs that hold the keyboard, become cards; permission prompts and numbered lists are skipped (hooks handle permissions).
+        // Permission prompts and numbered lists are skipped (hooks handle permissions).
         const card = cardTitleFor(menu, starting, screen);
         if (card === null) return;
-        // A generic card never shows beside a permission card: a KEPT one (hook closed) does not silence this reader, so it is checked here too.
+        // A KEPT permission card (hook closed) does not silence this reader, so check it here.
         if (card.generic && need.permissionCard) return;
         this.scheduleShow(menu, card.title, menu.id, card.generic);
       } else {
-        // The SAME menu still (or again): a readable menu with no card showing and none scheduled gets one now (an unreadable frame inside the
-        // debounce cancelled the timer; review F2 of the window's detector, 2026-09-24).
+        // A readable menu with no card showing or scheduled gets one now (an unreadable frame may have cancelled the timer).
         const card = cardTitleFor(menu, starting, screen);
         const blockedByCard = card !== null && card.generic && need.permissionCard;
         if (card !== null && !blockedByCard && this.shownMenuId !== menu.id && this.pendingShow === null) this.scheduleShow(menu, card.title, menu.id, card.generic);
@@ -140,19 +129,18 @@ export class PromptCardReader {
 
   private scheduleShow(menu: ParsedMenu, title: string, promptId: string = menu.id, generic = false): void {
     if (title === HELD_MESSAGE_TITLE) this.deps.warmPeerTitles?.();
-    // Debounce: give the hook system time to deliver a PermissionRequest (the permission card handles that one instead). A generic card waits longer.
+    // Debounce so the hook system can deliver a PermissionRequest first. A generic card waits longer.
     this.pendingShow = this.deps.setTimer(() => {
       this.pendingShow = null;
       const need = this.deps.need();
       if (!need || need.asking) return;
       const cleared = this.deps.askClearedAt();
       if (cleared && this.deps.now() - cleared < POST_PERMISSION_COOLDOWN_MS) return;
-      // The menu must STILL be on screen: showing a card for a menu that has gone strands a card whose only clearer is a later screen change,
-      // and an idle terminal produces none (the "SHOW fired for a vanished menu" race, 2026-07-17).
+      // The menu must STILL be on screen: a card for a vanished menu is stranded on an idle terminal.
       const nowScreen = this.deps.readScreen();
       const nowMenu = nowScreen ? parseInkSelect(nowScreen) : null;
       if (!nowMenu || nowMenu.id !== menu.id) return;
-      // A generic card re-checks what made it one: no permission card (live OR kept) has claimed the menu, and the dialog still holds the keyboard.
+      // Re-check what made it generic: no permission card claimed it, and the dialog still holds the keyboard.
       if (generic && (need.permissionCard || readInputFocus(nowScreen ?? '').kind !== 'popup')) return;
       const buttons = menuToButtons(menu);
       const verified = buttons.some((b) => b.pick);
@@ -169,17 +157,15 @@ export class PromptCardReader {
           ...(b.submitInput !== undefined ? { submitInput: b.submitInput } : {}),
           ...(b.pick ? { pick: b.pick } : {}),
         })),
-        // An unnumbered dialog is answered by moving Claude Code's own cursor, so the card starts where that cursor is.
+        // An unnumbered dialog is answered by moving Claude Code's cursor, so start where it is.
         ...(verified ? { defaultIndex: nowMenu.selectedIndex } : {}),
       });
     }, generic ? GENERIC_CARD_DEBOUNCE_MS : PROMPT_DEBOUNCE_MS);
   }
 
   /**
-   * A card answered by verified navigation whose identical dialog is still on screen REISSUE_MS later gets a fresh card (a new id, `<menu id>~1`; the
-   * answered one stays as the record of the first answer). Guarded hard: only an ANSWERED card; only a navigated one (its driver confirmed Claude Code
-   * redrew after the Enter, while a digit answer completes before anything is known and a slow-to-leave menu would earn a "~1" card for a question
-   * already answered); at most once per dialog; and re-checked when the timer fires.
+   * An answered card whose identical dialog is still up REISSUE_MS later gets a fresh one (`<menu id>~1`). Only
+   * answered, navigated cards (a digit answer completes before anything is known), once per dialog, re-checked on fire.
    */
   private checkReissue(menu: ParsedMenu, title: string, generic: boolean): void {
     if (this.reissueTimer !== null) return;
@@ -192,7 +178,7 @@ export class PromptCardReader {
       const nowMenu = nowScreen ? parseInkSelect(nowScreen) : null;
       if (!nowMenu || nowMenu.id !== menu.id) return;
       if (!this.deps.isAnswered(promptId)) return;
-      // The answered card leaves (a host drops it from its record; a window's reducer keeps an ANSWERED card as the first answer's record).
+      // The answered card leaves (a window's reducer keeps it as the record of the first answer).
       this.deps.dismiss(promptId);
       this.scheduleShow(nowMenu, title, `${menu.id}~1`, generic);
     }, REISSUE_MS);

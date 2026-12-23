@@ -7,12 +7,8 @@ import {
   __resetMissingArtifactsCache,
 } from '../src/renderer/hooks/useMissingArtifacts';
 
-// The "deleted files flash": the Session Drawer used to hold the on-disk
-// verdict in component-local state that reset to EMPTY on every close, so each
-// open painted the full list and then removed rows one IPC round trip later.
-// These cases pin the two properties that make that impossible — knowledge
-// outlives the component, and it is never cleared before its replacement
-// arrives. Regressing either one brings the flash back.
+// No "deleted files flash": the on-disk verdict must outlive the drawer and never be cleared before its replacement
+// arrives.
 
 const ROOT = '/proj';
 
@@ -83,10 +79,7 @@ describe('useMissingArtifacts', () => {
   });
 
   it('shares one answer between two spellings of the same folder', async () => {
-    // The header badge and the drawer can be handed the same directory spelled
-    // differently (a trailing slash, a Windows drive letter cased either way);
-    // if they keyed separately, the second one to mount would start cold and
-    // flash. The IPC call still gets the caller's own spelling.
+    // One directory can be spelled two ways (trailing slash, drive-letter case); both must share a cache key.
     installBridge(async () => ({ ok: true, missingIds: ['b'] }));
     const first = renderHook(() => useMissingArtifacts('/proj/', ['a', 'b']));
     await waitFor(() => expect(first.result.current.known).toBe(true));
@@ -96,11 +89,7 @@ describe('useMissingArtifacts', () => {
   });
 
   it('re-asks when the id set is unchanged but the files were not', async () => {
-    // A rename, a status flip, or Claude re-creating a file it had deleted all
-    // change what is on disk WITHOUT changing the id list. The drawer drives
-    // that refresh explicitly; this pins that a second call with the same ids
-    // is honoured once the first has finished, so a stale "deleted" cannot
-    // survive until the drawer is closed and reopened.
+    // Disk can change with the same id list (rename, re-created file): a second call must be honoured.
     let answer: string[] = ['b'];
     const spy = installBridge(async () => ({ ok: true, missingIds: answer }));
     const { result } = renderHook(() => useMissingArtifacts(ROOT, ['a', 'b']));

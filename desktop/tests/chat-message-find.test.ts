@@ -69,9 +69,8 @@ describe('chat message Find corpus', () => {
     expect(resolveBodyRanges(body, '/tmp/find-example.txt')).toHaveLength(0);
     expect(resolveBodyRanges(body, 'hello')[0].toString()).toBe('hello');
   });
-  // Review 2026-10-04 item 5: a long code fence still being written is drawn as a frozen head (in
-  // chunks) plus a live tail. Find must treat it as ONE block: the same text as the source index,
-  // a match in the head and one in the tail both found, and the same after the fence closes.
+  // A long code fence still being written is drawn as a frozen head (in chunks) plus a live tail.
+  // Find must treat it as ONE block, the same as the source index.
   it('finds matches in the frozen head and the live tail of a streaming long fence, and after it closes', () => {
     const rows = Array.from({ length: 90 }, (_, i) => `const headword${i === 3 ? 'ZEBRA' : i} = ${i}; // tailword${i === 88 ? 'ZEBRA' : i}`);
     const open = `Here\n\n\`\`\`ts\n${rows.join('\n')}\n`;

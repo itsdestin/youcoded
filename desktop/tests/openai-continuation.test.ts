@@ -9,7 +9,7 @@ import {
   continuationEstimate,
   openAIContinuationMessages,
 } from '../src/main/harness/openai-continuation';
-import { planCompaction } from '../src/main/harness/compaction';
+import { estimateTokens } from '../src/main/harness/compaction';
 import { fakeTool, HARNESS, makeOpts } from './helpers/harness-fakes';
 import { completed, richToolStep, sse, textStep } from './helpers/responses-fakes';
 
@@ -216,10 +216,7 @@ describe('OpenAI continuation adapter and sizing', () => {
     expect(estimate).toEqual({ tokens: 7, incomplete: false });
     expect(JSON.stringify(messages)).not.toContain('secretFutureField');
     expect(JSON.stringify(messages).length).toBeGreaterThan(4_000_000);
-    expect(planCompaction(messages, {
-      contextLength: 100, triggerTokens: 75, protectedTokens: 10,
-      minPruneSavings: 10, pruneToChars: 100,
-    }, 0)).toEqual({ action: 'none' });
+    expect(estimateTokens(messages)).toBeLessThanOrEqual(75);
   });
 
   it('marks unknown reasoning usage incomplete and falls back to visible summary size', () => {
@@ -230,14 +227,6 @@ describe('OpenAI continuation adapter and sizing', () => {
     expect(continuationEstimate(messages[0])).toEqual({ tokens: 100, incomplete: true });
     // Unknown reasoning must create real conservative pressure rather than only
     // exposing a flag: with no measured occupancy this crosses the threshold.
-    expect(planCompaction(messages, {
-      contextLength: 120, triggerTokens: 90, protectedTokens: 10,
-      minPruneSavings: 10, pruneToChars: 100,
-    }, 0)).toEqual({ action: 'summarize' });
-    // A measured provider prompt is preferred when available, even if lower.
-    expect(planCompaction(messages, {
-      contextLength: 120, triggerTokens: 90, protectedTokens: 10,
-      minPruneSavings: 10, pruneToChars: 100,
-    }, 50)).toEqual({ action: 'none' });
+    expect(estimateTokens(messages)).toBeGreaterThan(90);
   });
 });

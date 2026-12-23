@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
-// Instant buttons on a phone (one-core R6-2): Stop, a permission answer, Close, Send and the permission-mode chip draw their change on the phone's
-// own screen AT ONCE, marked as waiting, and then one of four things happens:
-//   instant   - the change is on screen before the computer has said anything;
-//   confirm   - the computer says yes (a reply, or the record's own published state): the waiting mark goes and the change stays;
-//   refused   - the computer says no or errors: the change is undone and the person is told, in the computer's words (never a guessed cause);
-//   dropped   - the connection drops while it is waiting: the screen WAITS, and after the reconnect's fill it keeps whatever the record shows.
-// Plus: nothing is drawn twice (a stop echoed by the record, a card answered and then re-announced), nothing is ever resent, and the
-// computer's own window is exactly as before.
-//
-// The screen half is real: the chat store and reducer, the helper, the action functions, the send path. The computer is a stand-in whose
-// replies the test releases by hand, so "before the computer answered" is something a test can look at.
+// Instant buttons on a phone: Stop, permission answers, Close, Send and the mode chip draw their change at once, marked
+// waiting; then confirmed, undone with the computer's own words (refused), or kept waiting through a dropped
+// connection. Nothing is drawn twice or resent; the computer's window is unchanged.
+// The screen half is real; the test releases the computer's replies by hand.
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -22,7 +15,7 @@ import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import type { ChatAction } from '../src/renderer/state/chat-types';
 import { setConnectionMode } from '../src/renderer/platform';
 import { isPending, resetPendingForTests, registerPendingResume, reconcilePending, confirmPending, runPending } from '../src/renderer/state/pending-action';
-import { stopTurn, answerPermission, STOP_SETTLE_MS } from '../src/renderer/state/phone-actions';
+import { stopTurn, turnWatchOf, answerPermission, STOP_SETTLE_MS } from '../src/renderer/state/phone-actions';
 import { closeSession, setNativeModeNow, cycleClaudeModeNow } from '../src/renderer/state/phone-session-actions';
 import { sendToNative, sendToClaudeCode, canDrawSendNow, CC_SEND_CHECK_MS } from '../src/renderer/state/submit-outgoing';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
@@ -111,6 +104,38 @@ const interruptedTurns = (p: ReturnType<typeof phone>) => [...p.session().assist
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 describe('Stop', () => {
+  it('an Antigravity chat\'s Stop goes to the interrupt channel (main turns it into session/cancel), never Claude\'s Escape, at the computer', () => {
+    const w = wire(); const p = phone(); turnRunning(p);
+    setConnectionMode('local');
+    stopTurn({ sessionId: S, provider: 'antigravity', turn: turnWatch(p) });
+    expect(w.native.interrupt).toHaveBeenCalledWith(S);
+    expect(w.session.sendInput).not.toHaveBeenCalled();
+  });
+
+  it('an Antigravity chat shows that Stop was heard on the computer too, because agy may take ten seconds; a Claude Code chat there is unchanged', async () => {
+    vi.useFakeTimers();
+    const w = wire();
+    setConnectionMode('local');
+    const p = mounted(<StopButton sessionId={S} provider="antigravity" visible live />);
+    turnRunning(p as unknown as ReturnType<typeof phone>);
+    const button = screen.getByRole('button', { name: 'Stop generating' });
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('data-stopping', 'true');
+    act(() => stopTurn({ sessionId: S, provider: 'antigravity', turn: turnWatchOf(p.store, S, 'antigravity') })); // Escape, pressed as well
+    expect(w.native.interrupt).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); }); // the ten seconds, and time to replace the program
+    expect(chatNotice()).toBeUndefined();
+    expect(button).toHaveAttribute('data-stopping', 'true');
+    // The turn ends and a message sent meanwhile starts the next one in the same redraw: the new turn can be stopped again.
+    act(() => p.store.dispatchMany([interrupt(), { type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u2', text: 'and now this', timestamp: 10 } as ChatAction]));
+    expect(p.session().isThinking).toBe(true);
+    expect(button).not.toHaveAttribute('data-stopping');
+
+    expect(isPending(`stop:${S}`)).toBe(false);
+    act(() => stopTurn({ sessionId: S, provider: 'claude', turn: turnWatchOf(p.store, S, 'claude') }));
+    expect(isPending(`stop:${S}`)).toBe(false);
+  });
+
   it('INSTANT: the button is marked "stopping" the moment it is pressed, before the computer has said anything, and the stop is sent exactly once', () => {
     const w = wire(); const p = phone(); turnRunning(p);
     act(() => stopTurn({ sessionId: S, provider: 'claude', turn: turnWatch(p) }));

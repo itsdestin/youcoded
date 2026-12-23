@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// SessionDrawer — the per-session file pane, rendered inside the REAL ArtifactContext.
-// WHY a second file: SessionDrawer-scripted-state.test.tsx replaces ArtifactContext
-// with a file-wide vi.mock, and a vi.mock cannot be scoped to part of a file.
-import React from 'react';
+// SessionDrawer inside the REAL ArtifactContext (SessionDrawer-scripted-state.test.tsx mocks it file-wide).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
@@ -48,9 +45,7 @@ beforeAll(() => {
   };
 });
 
-// A file whose only version in THIS session is 'delivered' is labelled
-// "delivered" in the Session Drawer — not "viewed" (it is more than a view)
-// and not "created" (it was not modified). Spec 2026-08-25 §4.2.
+// A file only 'delivered' in this session is labelled "delivered", not "viewed" or "created".
 describe('SessionDrawer — delivered label', () => {
   it('centers filename and status beside an 84×48 preview without hiding the remove action', async () => {
     const artifact: ArtifactRecord = {
@@ -97,17 +92,8 @@ describe('SessionDrawer — delivered label', () => {
         <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="proj-1" projectName="proj" />
       </ArtifactContext.Provider>,
     );
-    // Read the label div directly (same approach as the row-labels section
-    // below). jsdom's `textContent`
-    // concatenates sibling elements with NO separator — "chart.png" (the
-    // filename span) runs straight into "delivered" (the label div) as one
-    // unbroken run of letters, so a container-wide `\bdelivered\b` regex
-    // never finds a word boundary before the "d" and always fails, pass or
-    // fail state. Isolating the label div sidesteps that entirely; there is
-    // only one row in this fixture so the class selector is unambiguous.
-    // The list holds one frame while the on-disk check settles (the drawer no
-    // longer paints rows it may be about to remove — see useMissingArtifacts),
-    // so the row arrives on the next tick rather than synchronously.
+    // Read the label div itself: textContent joins siblings with no separator, so a \bword\b match on the
+    // container never hits. The list holds a frame while the on-disk check settles.
     await waitFor(() => expect(container.querySelector('.text-3xs')).toBeTruthy());
     const label = container.querySelector('.text-3xs')?.textContent ?? '';
     expect(label).toMatch(/^delivered\b/);
@@ -115,25 +101,15 @@ describe('SessionDrawer — delivered label', () => {
   });
 });
 
-// Bug: the Session Drawer is a per-session activity log, but its row labels
-// (status word + timestamp) were computed from the artifact RECORD's whole
-// history — every session that ever touched the file, not just this one. A
-// file edited weeks ago in another session and merely READ in today's
-// session showed "edited · 7/26/2026": the word came from a record-global
-// version count, the date from the record-global lastModified cache. Neither
-// describes what THIS session did.
-//
-// Pinned here: a record with edits in other sessions and exactly one 'read'
-// version in the CURRENT session renders "viewed" + that read's own
+// Row labels describe what THIS session did, not the record's whole history: edits in other sessions plus
+// one read here shows "viewed" with that read's time.
 describe('SessionDrawer row labels are scoped to THIS session', () => {
   const SESSION = 'sess-current';
   const OTHER_SESSION_1 = 'sess-old-1';
   const OTHER_SESSION_2 = 'sess-old-2';
   const ROOT = '/home/u/proj';
 
-  // jsdom has no matchMedia — the preview header's narrow-viewport collapse
-  // (spec 2026-08-26 A4) calls useNarrowViewport() unconditionally on every
-  // SessionDrawer render now, same stub shape as use-narrow-viewport.test.tsx.
+  // jsdom has no matchMedia, which every SessionDrawer render needs (useNarrowViewport).
   (window as any).matchMedia = (window as any).matchMedia || ((q: string) => ({
     matches: false, media: q, onchange: null,
     addEventListener: () => {}, removeEventListener: () => {},
@@ -182,10 +158,7 @@ describe('SessionDrawer row labels are scoped to THIS session', () => {
         checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }),
         onChanged: undefined,
       },
-      // SessionDrawer's preview header (spec 2026-08-26 A1/A2/A4) calls
-      // useTagRegistry() UNCONDITIONALLY — not just while a preview is
-      // showing — so every SessionDrawer render needs this, even a test like
-      // this one that never opens a preview.
+      // The preview header calls useTagRegistry() even with no preview open.
       tags: { list: vi.fn().mockResolvedValue([]) },
     };
 
@@ -201,13 +174,8 @@ describe('SessionDrawer row labels are scoped to THIS session', () => {
       </ArtifactContext.Provider>,
     );
 
-    // Row label format is "{statusWord} · {relTime}" — rendered in its own
-    // div (ArtifactListItem's "text-3xs" line), separate from the filename
-    // div, so target it directly rather than a parent whose textContent
-    // would concatenate the filename in front of the label.
-    // The list holds one frame while the on-disk check settles (the drawer no
-    // longer paints rows it may be about to remove — see useMissingArtifacts),
-    // so the row arrives on the next tick rather than synchronously.
+    // The label "{statusWord} · {relTime}" has its own div. The list holds a frame while the on-disk check
+    // settles.
     await waitFor(() => expect(container.querySelector('.text-3xs')).toBeTruthy());
     const labelEl = container.querySelector('.text-3xs');
     const label = labelEl?.textContent ?? null;
@@ -224,12 +192,8 @@ describe('SessionDrawer row labels are scoped to THIS session', () => {
   });
 });
 
-// The Session Drawer holds its file list for one frame while the on-disk check
-// settles, so it never paints rows it is about to remove (the "deleted files
-// flash", 2026-08-30). A hold has a failure mode the flash does not: a list
-// that never appears at all. These cases pin both escapes — no folder to check
-// against, and a check that never answers — because a permanently blank file
-// pane is a far worse outcome than the cosmetic flash it replaced.
+// The list is held a frame for the on-disk check (no flash of deleted files); both escapes are pinned, no
+// folder to check and a check that never answers, so the pane cannot stay blank.
 const artifact: ArtifactRecord = {
   id: 'a1', path: 'out/report.md', kind: 'internal', absolutePath: null,
   lastModified: new Date().toISOString(), status: 'active',
@@ -275,26 +239,11 @@ describe('SessionDrawer settle hold', () => {
   });
 });
 
-// Bug: when the drawer previews a past conversation, its own top bar still
-// rendered (title-less, since no artifact is active) AND SessionPreviewPane
-// drew a second header directly beneath it — title, subtitle, and its own ✕.
-// Two headers, two close buttons, the top one blank. Destin: "two headers
-// with x's is weird tho." The fix reuses the drawer's existing top bar for a
-// preview exactly the way it's already used for an open file: the
-// conversation title takes the filename's slot, and the bar's one ✕ is the
-// only close control. This file pins that arrangement at the DRAWER level —
-// SessionPreviewPane no longer takes title/onClose props at all, so those
-// assertions can't live in its own test file anymore (see the note atop
-// tests/session-preview-pane.test.tsx).
+// A preview reuses the drawer's top bar: the conversation title takes the filename's slot and its ✕ is the
+// only close control (no second header).
 describe('SessionDrawer previewing a past conversation', () => {
 
-  /**
-   * Find a control by the words of its hover hint.
-   *
-   * These were `getByTitle` / `findByTitle`. The hints are the app's own
-   * <Tooltip> now rather than the browser's `title=` bubble, so the words sit on
-   * the control as `data-hint`. What each test asserts is unchanged.
-   */
+  /** Find a control by its hover hint: the app's <Tooltip> puts the words in `data-hint`. */
   const hintSel = (t: string) => `[data-hint="${t.replace(/"/g, '\\"')}"]`;
   const allByHint = (t: string) => Array.from(document.querySelectorAll(hintSel(t))) as HTMLElement[];
   const getByHint = (t: string): HTMLElement => {
@@ -308,12 +257,7 @@ describe('SessionDrawer previewing a past conversation', () => {
   };
 
 
-  // jsdom does not implement scrollIntoView; the chat components the preview
-  // renders may call it. jsdom also has no matchMedia — the preview header's narrow-viewport
-  // collapse (spec A4) now calls useNarrowViewport() unconditionally on every
-  // SessionDrawer render, same pattern as use-narrow-viewport.test.tsx's own
-  // stub. `matches: false` keeps these header-shape assertions on the WIDE
-  // (labelled) rendering, which is what they're pinning.
+  // jsdom implements neither scrollIntoView nor matchMedia. `matches: false` keeps the wide layout.
   beforeAll(() => {
     Element.prototype.scrollIntoView = vi.fn();
     (window as any).matchMedia = (window as any).matchMedia || ((q: string) => ({
@@ -331,14 +275,8 @@ describe('SessionDrawer previewing a past conversation', () => {
   function stateWithPreview() {
     return {
       ...initialArtifactState,
-      // sessionArtifacts must be a REAL (even empty) array here, not the
-      // fallback `[]` SessionDrawer computes inline when the key is absent —
-      // that fallback is a fresh literal every render, which starves the
-      // orphan-check effect's dependency array and free-spins. The real app
-      // never hits this: App.tsx/ChatView.tsx always dispatch
-      // SESSION_ARTIFACTS_LOADED (seeding this key, even to []) before the
-      // drawer can open. Mirror that precondition here rather than the
-      // key-absent shape a real render never starts from.
+      // sessionArtifacts must be a real array: the drawer's inline `[]` fallback is new each render and makes
+      // the orphan-check effect spin. The app always seeds the key before the drawer opens.
       sessionArtifacts: { [SESSION]: [] },
       drawerOpenBySession: { [SESSION]: true },
       activeSessionPreviewBySession: { [SESSION]: PREVIEW },
@@ -350,11 +288,7 @@ describe('SessionDrawer previewing a past conversation', () => {
       artifacts: { get: vi.fn(), checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }) },
       chatsearch: {
         read: vi.fn(async (req: { id: string }) => previewPage(req.id, [])),
-        // The preview header (A1/A2/A4) resolves the previewed id for Resume's
-        // enabled/disabled state. Answering 'unknown' keeps these pre-existing
-        // header-shape tests indifferent to Resume — they assert on the title/
-        // close-button/list-toggle behaviour this file exists to pin, not on
-        // Resume, which has its own test file.
+        // 'unknown' keeps these header tests indifferent to Resume.
         resolve: vi.fn().mockResolvedValue({ ok: true, results: [{ status: 'unknown', query: '' }] }),
       },
       session: { getMeta: vi.fn().mockResolvedValue({ tags: [], note: '', supported: true, flags: {} }) },
@@ -384,11 +318,7 @@ describe('SessionDrawer previewing a past conversation', () => {
       // title-less bar plus the pane's own ✕.)
       expect(allByHint('Close')).toHaveLength(1);
 
-      // The read-only/lane line the old pane header carried is still shown
-      // somewhere (now a quiet caption inside the scroll area), just not as a
-      // second header. Destin, 2026-08-27 gate (M-caption): "remove 'past
-      // conversation'. put read-only to the right of the assistant." — so the
-      // lane name leads and "read-only" trails it.
+      // The read-only caption sits in the scroll area, lane name first.
       expect(await screen.findByText(new RegExp(`${providerLabel(PREVIEW.provider)}.*read-only`))).toBeTruthy();
       expect(screen.queryByText(/Past conversation/)).toBeNull();
     });
@@ -440,8 +370,7 @@ describe('SessionDrawer previewing a past conversation', () => {
     });
   });
 
-  // ── Resume + tag/note sheet (spec 2026-08-26-conversation-preview-header-
-  // design.md, A1/A2/A4) ──
+  // ── Resume + tag/note sheet ──
   type Ok = Extract<ResolvedConversation, { status: 'ok' }>;
 
   function okRow(overrides: Partial<Ok> = {}): Ok {
@@ -499,10 +428,7 @@ describe('SessionDrawer previewing a past conversation', () => {
     );
   }
 
-  // Resume lives in a card at the foot of the preview since 2026-09-16 (Destin:
-  // "make the session artifact pane preview match this styling" — the Projects
-  // preview, which carries the Resume browser's own action card). The top bar
-  // keeps the tag button and gains Complete; it no longer carries Resume.
+  // Resume lives in a card at the foot of the preview; the top bar has tag and Complete only.
   describe('Resume card at the foot of the preview (spec A2 reasons)', () => {
     const resumeButton = () => screen.queryByRole('button', { name: 'Resume session' });
 
@@ -660,11 +586,8 @@ describe('SessionDrawer previewing a past conversation', () => {
 });
 
 
-// Project View dropped "Show deleted" on 2026-07-23 (deleted records carry no
-// content — VersionEvent has no content field — so they were tombstones, not a
-// recovery path). The SESSION drawer keeps it: seeing everything Claude did in a
-// session, deletions included, is that view's whole purpose. A cleanup pass that
-// removes the now-"unused" flag would silently break it and drop a synced pref.
+// The session drawer keeps "Show deleted" (Project View does not): seeing everything done in a session is
+// its purpose, so the flag is not unused.
 const read = (p: string) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 describe('showDeletedArtifacts survives the project-view merge', () => {
@@ -684,10 +607,8 @@ describe('showDeletedArtifacts survives the project-view merge', () => {
   });
 });
 
-// Stopping the assistant is never harder with the files panel open (review
-// 2026-09-23, F2). The app opens the panel itself mid-reply; Escape from the
-// chat box must take the panel at most once, then reach the chat's stop
-// handler. Peeling through the panel's layers applies only with focus inside it.
+// Escape from the chat box takes the files panel (which the app opens itself) at most once, then reaches
+// the chat's stop handler. Peeling panel layers applies only with focus inside it.
 describe('SessionDrawer — Escape beside the chat', () => {
   function mount() {
     const artifact: ArtifactRecord = {

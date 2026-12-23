@@ -1,24 +1,13 @@
-// Pins the shared docComments:* projectRoot gate (post-T3 build review,
-// finding F1 — blocker): docs/active/specs/2026-09-26-doc-comments-build-
-// design.md §1.5 assumed `projectRoot` was already a root the app recognized
-// before the store's own containment check ran against it — nothing ever
-// enforced that assumption. `refuseUnknownProjectRoot` is the ONE place that
-// now does: reused identically by desktop (doc-comments/ipc-handlers.ts) and
-// remote (remote-server.ts), so this file exercises it directly rather than
-// through either transport's own plumbing.
-//
-// RED-BEFORE-GREEN: before this fix, `doc-comments-gate.ts` did not exist —
-// every test in this file (and the corresponding new cases in
-// doc-comments-ipc-handlers.test.ts / doc-comments-remote-relay.test.ts)
-// fails to even import against the pre-fix commit (58ee463df).
+// `refuseUnknownProjectRoot` is the ONE place that checks a docComments:* `projectRoot` is a root the app
+// knows (the store's containment check only proves `path` is inside whatever root it is given). Desktop and
+// remote reuse it, so it is tested directly.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// WHY this file has a home folder of its own (2026-11-09): the whole suite shares one throwaway home, and the
-// folder picker saves "Home" into it as a known folder the first time any test lists folders. When such a test ran
-// first, "$HOME is refused" failed here (it passed alone). What the gate knows must not depend on test order.
+// WHY its own home folder: the folder picker saves "Home" into the shared home as a known folder, which would
+// make "$HOME is refused" depend on test order.
 let refuseUnknownProjectRoot: typeof import('../src/main/doc-comments/doc-comments-gate').refuseUnknownProjectRoot;
 let ownHome = '';
 const sharedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };

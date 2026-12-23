@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
+import { spawn } from 'child_process';
+import { setMediaRelayAttachment } from '../src/main/media/claude-code-media-mcp';
 import { SessionManager, resolveShellCommand, shellDisplayName, prepareRunInTerminal } from '../src/main/session-manager';
 import * as sessionManagerModule from '../src/main/session-manager';
 import { createTransferredExitGate } from '../src/main/conversations/handoff-exit';
@@ -85,11 +87,27 @@ describe('launch gate (phone backend opens its door before its start-up chores f
   });
 });
 
+describe('the environment a session starts with', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it('drops the identity and control token of the session the app was started from, and keeps the rest', () => {
+    const inherited = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT', 'YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN'];
+    for (const name of inherited) vi.stubEnv(name, 'outer');
+    vi.stubEnv('SSH_AUTH_SOCK', '/run/agent');
+    const manager = new SessionManager();
+    try {
+      manager.createSession({ cwd: tmpDir, name: 'nested start', skipPermissions: false });
+      const { env } = vi.mocked(spawn).mock.lastCall![2] as { env: NodeJS.ProcessEnv };
+      expect(inherited.filter((name) => name in env)).toEqual([]);
+      expect(env.SSH_AUTH_SOCK).toBe('/run/agent');
+    } finally { manager.destroyAll(); }
+  });
+});
+
 describe('Claude mod version floor', () => {
-  it.each(['2.1.299 (Claude Code)', '2.0.999', '3.0.0', '2.2.0', 'not installed'])('keeps unknown/old family %s on the legacy path', (version) => {
+  it.each(['2.1.299 (Claude Code)', '2.0.999', '1.9.400', 'not installed'])('keeps unknown or too old %s on the legacy path', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(false);
   });
-  it.each(['2.1.300 (Claude Code)', '2.1.302 (Claude Code)'])('recognizes tested-family build %s', (version) => {
+  it.each(['2.1.300 (Claude Code)', '2.1.302 (Claude Code)', '2.2.0 (Claude Code)', '3.0.1'])('accepts %s', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(true);
   });
 });
@@ -179,6 +197,16 @@ describe('Claude direct-control startup', () => {
     receipt(info.id, { kind: 'stop' }, { status: 'accepted', requestId: 'late' });
     expect(targeted).toHaveBeenCalledTimes(1);
     expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after a version check that failed, instead of remembering it for the whole run', async () => {
+    const control = bridge(); control.prepare.mockResolvedValue(null);
+    const detect = vi.fn<() => Promise<boolean>>().mockRejectedValueOnce(new Error('timed out')).mockResolvedValue(true);
+    const manager = new SessionManager({ claudeControls: control, detectClaudeMods: detect }); managers.push(manager);
+    manager.createSession({ name: 'busy boot', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+    const next = manager.createSession({ name: 'later', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(control.prepare).toHaveBeenCalledWith(next.id));
   });
 
   it('leaves an unsupported CLI on the existing path', async () => {
@@ -361,7 +389,7 @@ describe('SessionManager', () => {
     expect(manager.listSessions()).toHaveLength(1);
     // A killed PTY reports a signal code; a deliberate handoff stop is still a clean exit.
     handlers.message({ type: 'exit', exitCode: 129 });
-    expect(exits).toHaveBeenCalledWith(info.id, 0);
+    expect(exits).toHaveBeenCalledWith(info.id, 0, 'claude'); // the provider: the chat is already gone by now
     expect(mockWorker.send).toHaveBeenCalledWith({ type: 'handoff-exit-received' });
     expect(await first).toEqual({ status: 'stopped' });
     expect(stopped).toHaveBeenCalledOnce();
@@ -478,10 +506,8 @@ describe('SessionManager', () => {
     expect(spawnMsg.args).toContain('--dangerously-skip-permissions');
   });
 
-  // Claude Code has no link deliverable of its own; the app attaches one per
-  // session (claude-code-mcp.ts). These two flags are the whole mechanism —
-  // if they stop being passed, the link tile silently never appears in a
-  // Claude Code session and nothing else fails.
+  // Claude Code has no link deliverable, so the app attaches one per session (claude-code-mcp.ts). Losing
+  // these two flags silently removes the link tile.
   it('attaches the SendUserLink MCP server to every Claude Code session', () => {
     manager.createSession({ name: 'mcp', cwd: tmpDir, skipPermissions: false });
     const args: string[] = mockWorker.send.mock.calls[0][0].args;
@@ -500,18 +526,15 @@ describe('SessionManager', () => {
     // Pre-approved, so handing the user a link never raises a permission prompt.
     expect(args).toContain('--allowedTools');
     expect(args[args.indexOf('--allowedTools') + 1]).toBe('mcp__youcoded__SendUserLink');
+    expect(args).toContain('mcp__youcoded__NotifyUser');
+    const told = args[args.indexOf('--append-system-prompt') + 1];
+    expect(told).toContain('NotifyUser');
+    expect(told).not.toMatch(/["'{}]/); // Windows re-joins the command line
   });
 
-  // T9a: the doc-comments MCP server rides the SAME two flags, combined into
-  // one occurrence each rather than a second `--mcp-config`/`--allowedTools`
-  // pair (claude --help documents both as variadic — see
-  // youcoded/docs/cc-dependencies.md's own entry for why repeating either
-  // flag was avoided). Only ReadFileComments is pre-approved; the five
-  // mutation tools are deliberately absent (§5.2a's own permission gate).
-  // The `mcpServers` config KEY is a fresh random id per deployment
-  // (adversarial review 2026-09-27, finding #2 — no fixed, guessable,
-  // checked-into-a-repo-able string), so this test reads it back off the
-  // config file itself rather than asserting a literal.
+  // The doc-comments MCP server rides the SAME two flags, one occurrence each (both are variadic;
+  // youcoded/docs/cc-dependencies.md). The `mcpServers` key is a fresh random id per deployment, so it is
+  // read back from the config file.
   it('attaches the doc-comments MCP server to every Claude Code session, combined into the SAME flags as SendUserLink', () => {
     manager.createSession({ name: 'doc-comments', cwd: tmpDir, skipPermissions: false });
     const args: string[] = mockWorker.send.mock.calls[0][0].args;
@@ -539,13 +562,45 @@ describe('SessionManager', () => {
     const allowedIdx = args.indexOf('--allowedTools');
     const allowedTools = args.slice(allowedIdx + 1);
     expect(allowedTools).toContain('mcp__youcoded__SendUserLink');
-    // No comment tool is pre-approved: main answers each ask itself
-    // (cc-outside-comments.ts for reads and outside files,
-    // permission-auto-approve.ts for in-project changes), which is what lets
-    // a file outside the project ask first.
+    // No comment tool is pre-approved: main answers each ask (cc-outside-comments.ts,
+    // permission-auto-approve.ts), which lets a file outside the project ask first.
     for (const bare of ['ReadFileComments', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment']) {
       expect(allowedTools).not.toContain(`mcp__${serverId}__${bare}`);
     }
+  });
+
+  // Antigravity chats get the same tools through the same method, only worded differently (agy/app-tools.ts).
+  it('attachAppTools sets up the same tools without a Claude Code command line, for a chat in the folder it is given', () => {
+    const attached = vi.fn();
+    manager.on('doc-comments-mcp-attached', attached);
+    const tools = manager.attachAppTools('agy-1', tmpDir, 'node');
+    expect(mockWorker.send).not.toHaveBeenCalled();
+    expect(tools.allowedToolNames[0]).toBe('mcp__youcoded__SendUserLink');
+    expect(attached.mock.calls[0].slice(0, 2)).toEqual(['agy-1', tmpDir]);
+    expect(tools.docCommentsServerId).toBe(attached.mock.calls[0][3]);
+
+    // What Antigravity is given directly is what Claude Code reads from the files.
+    const inFiles = Object.assign({}, ...tools.mcpConfigPaths.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')).mcpServers));
+    expect(tools.servers).toEqual(inFiles);
+    manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
+    const args: string[] = mockWorker.send.mock.calls[0][0].args;
+    const configs = args.slice(args.indexOf('--mcp-config') + 1, args.indexOf('--allowedTools'));
+    expect(configs).toHaveLength(tools.mcpConfigPaths.length);
+    expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--allowedTools') + 1 + tools.allowedToolNames.length)).toEqual(tools.allowedToolNames);
+  });
+
+  // Card 267: media making is offered to Claude Code chats only. The shared set-up must not carry it, or Antigravity would be handed
+  // a tool whose every call is refused.
+  it('media making goes to a Claude Code chat and is not in the set-up Antigravity chats share', () => {
+    setMediaRelayAttachment({ configPath: '/x/media.json', serverId: 'youcoded-media-1', allowedTools: ['mcp__youcoded-media-1__make_picture'], servers: { 'youcoded-media-1': { command: 'node', args: [] } } });
+    try {
+      const shared = manager.attachAppTools('agy-1', tmpDir, 'node');
+      expect(JSON.stringify(shared)).not.toContain('youcoded-media');
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      expect(args).toContain('/x/media.json');
+      expect(args).toContain('mcp__youcoded-media-1__make_picture');
+    } finally { setMediaRelayAttachment(null); }
   });
 
   it('two sessions on the same host get DIFFERENT doc-comments server ids and tokens (finding #2)', () => {
@@ -565,13 +620,8 @@ describe('SessionManager', () => {
       .not.toBe(configB.mcpServers[serverIdB].env[YOUCODED_MCP_TOKEN_ENV]);
   });
 
-  // Adversarial review 2026-09-27, finding #1: the token/server id must
-  // reach the pending-mutation queue and the permission check WITHOUT
-  // riding through the renderer-facing `session-created` broadcast (that
-  // event is sent to the owning window verbatim, over IPC — a renderer-side
-  // script reading it back could otherwise forge a request or impersonate
-  // the server). `doc-comments-mcp-attached` is a SEPARATE, private event
-  // for exactly this.
+  // The token and server id must reach the queue and permission check WITHOUT riding the renderer-facing
+  // `session-created` broadcast, where a renderer script could forge requests; hence a private event.
   it('emits a PRIVATE doc-comments-mcp-attached event carrying the token/server id, never inside session-created', () => {
     const attached = vi.fn();
     const created = vi.fn();
@@ -585,10 +635,7 @@ describe('SessionManager', () => {
     expect(typeof token).toBe('string');
     expect(token.length).toBeGreaterThan(16);
     expect(serverId.startsWith(`${DOC_COMMENTS_MCP_SERVER_PREFIX}-`)).toBe(true);
-    // T9c/T20 adversarial review, finding #3: ipc-handlers.ts's own
-    // session-exit listener needs this to delete the deploy directory —
-    // carries no secret of its own (a plain filesystem path), but still
-    // rides the same PRIVATE event, never session-created.
+    // The deploy directory (deleted on session exit) rides the same private event.
     expect(typeof deployDir).toBe('string');
     expect(deployDir.length).toBeGreaterThan(0);
 
@@ -721,6 +768,17 @@ describe('SessionManager', () => {
     });
   });
 
+  it.each(['exit message', 'worker error'])('has already dropped the session when session-exit is heard (%s)', (route) => {
+    const info = manager.createSession({ name: 'gone', cwd: tmpDir, skipPermissions: false });
+    const seen: unknown[] = [];
+    manager.on('session-exit', (id: string) => seen.push(manager.getSession(id)));
+    const last = (ev: string) => mockWorker.on.mock.calls.slice().reverse().find((c: any) => c[0] === ev)![1];
+    if (route === 'exit message') last('message')({ type: 'exit', exitCode: 0 });
+    else last('error')(new Error('spawn failed'));
+    expect(seen).toEqual([undefined]);
+    expect(manager.getSession(info.id)).toBeUndefined();
+  });
+
   it('does not emit session-exit after explicit destroy', () => {
     manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false });
 
@@ -772,12 +830,9 @@ describe('SessionManager', () => {
     expect(emitted[0].initialInput).toBe('prefill text');
   });
 
-  // --- broadcastReloadPlugins gating (stray-Enter fix) ---
-  //
-  // `/reload-plugins\r` typed into a session whose PTY is showing a live Ink
-  // select menu (permission prompt / AskUserQuestion) presses Enter on the
-  // highlighted option. The broadcast must defer per-session while a
-  // permission request is pending there.
+  // --- broadcastReloadPlugins gating ---
+  // `/reload-plugins\r` typed into a live select menu presses Enter on the highlighted option, so it is
+  // deferred per session while a permission request is pending.
 
   describe('broadcastReloadPlugins gating', () => {
     const reloadSends = () =>
@@ -861,14 +916,9 @@ describe('SessionManager', () => {
   });
 });
 
-// The plain-shell session provider.
-//
-// A shell session is the user's own terminal running inside the app — no AI in
-// it at all. It exists so "Run in terminal" can put a set-up command in front of
-// the user instead of sending them off to find a terminal. Everything pinned
-// here is a way that could go wrong SILENTLY: a command that never arrives, a
-// command that runs itself, a hook pipe that makes a plain shell look like a
-// Claude Code session, or the app typing "/reload-plugins" at someone's prompt.
+// The plain-shell session provider: the user's own terminal, no AI, so "Run in terminal" can put a set-up
+// command in front of them. Each pin is a silent failure: a command that never arrives or runs itself, a
+// shell that looks like Claude Code, or "/reload-plugins" typed at their prompt.
 
 /** The 'spawn' message SessionManager sent to the worker. */
 function spawnMessage() {
@@ -1049,32 +1099,14 @@ describe('shell sessions', () => {
     });
   });
 
-  // THE property this feature rests on. The app deliberately does not APPEND a
-  // carriage return, because pressing Enter is the user's decision — but "we
-  // didn't add one" is not the same as "there isn't one". Measured on real
-  // bash, zsh and fish: a \r ALREADY INSIDE the command runs it with nobody at
-  // the keyboard. The command reaches this validator from a WebSocket frame a
-  // remote browser controls, and (in future) from a prerequisite table that
-  // could be CRLF-shaped on Windows.
-  // The validator only protects what routes through it. This is the assertion
-  // that nothing builds a shell session around it.
-  // WHY the source shapes are not here (Plan B, 2026-09-16): that both entry
-  // points call the validator, that the initial command takes the chunked
-  // channel, that ordinary typing keeps its single write, and that the remote
-  // session:create case refuses a shell provider are ast-grep rules in
-  // youcoded-dev's scripts/ast-grep/rules/ — run-in-terminal-entry-points-validate
-  // (+ -remote), run-in-terminal-chunked-write, pty-worker-passthrough-single-write
-  // and remote-session-create-refuses-shell-provider.
+  // The app appends no carriage return (pressing Enter is the user's call), but a \r ALREADY INSIDE the
+  // command runs it on bash, zsh and fish, and the command can come from a remote browser. Both entry points
+  // must validate; those source shapes are ast-grep rules (run-in-terminal-*, pty-worker-passthrough-*,
+  // remote-session-create-refuses-shell-provider).
   describe('every way to open a shell goes through the validator', () => {
     it('and there is no third way to build one — the gate is the token, not a grep', () => {
-      // This used to be a source scan for the exact string `provider: 'shell',`,
-      // which two evasions walked straight past while staying green: a whole new
-      // file in main/, and a second site in this same file written as
-      // `const SHELL_PROVIDER = 'shell' as const; … provider: SHELL_PROVIDER`.
-      // Different quoting, no trailing comma, a one-line object or a spread
-      // evaded it identically. createSession now DEMANDS a Symbol only
-      // prepareRunInTerminal mints, so however the call is written, a site that
-      // skipped the validator throws instead of opening an unchecked shell.
+      // createSession demands a Symbol only prepareRunInTerminal mints, so a site that skips the validator
+      // throws rather than opening an unchecked shell.
       expect(() => manager.createSession({
         name: 'fish', cwd: tmpDir, skipPermissions: false, provider: 'shell',
         initialCommand: 'echo hi',
@@ -1107,10 +1139,7 @@ describe('shell sessions', () => {
     });
 
     it('refuses a line feed, which submits the line just like a carriage return', () => {
-      // NOT a formatting nicety: GNU readline binds C-j to accept-line exactly
-      // as it binds C-m, so `\n` RUNS the line on bash and zsh (measured on
-      // both). An earlier comment here claimed LF was safe; it is not, and that
-      // claim is precisely what would talk someone into allowing it.
+      // GNU readline binds C-j to accept-line like C-m, so `\n` RUNS the line on bash and zsh.
       expect(() => prepareRunInTerminal('echo a\necho b')).toThrow(/line feed/);
     });
 
@@ -1226,10 +1255,7 @@ describe('shell sessions', () => {
   });
 });
 
-// A session created through session.create without a name used to carry
-// `name: undefined` to every screen, where the header's hint crashed the whole
-// window. The New session button always sends "New Session"; every other door
-// (API callers, remote clients, the Android backend) now gets the same default.
+// A session created without a name gets "New Session", not `name: undefined`, which crashes the header.
 describe('a session created without a name', () => {
   it('gets the normal default name, on both the terminal and the native branch', () => {
     const manager = new SessionManager();
@@ -1278,5 +1304,40 @@ describe('worker pipe errors while quitting', () => {
     onError(new Error('spawn node ENOENT'));
     expect(spy.mock.calls.filter((c) => c[0] === 'ERROR' && c[2] === 'Worker spawn failed').length).toBe(2);
     spy.mockRestore();
+  });
+});
+
+describe('provider launch paths', () => {
+  it('makes an Antigravity session with no PTY worker, so it can never launch claude', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    const created: unknown[] = [];
+    manager.on('session-created', (i) => created.push(i));
+    const info = manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity' });
+    expect(info).toMatchObject({ provider: 'antigravity', cwd: tmpDir, status: 'active' });
+    expect(created).toEqual([info]);
+    expect(mockWorker.send).not.toHaveBeenCalled();
+    expect(manager.getSession(info.id)?.provider).toBe('antigravity');
+  });
+
+  it('resumes an Antigravity chat under its own id with no PTY worker', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    const info = manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity', resumeSessionId: 'old' });
+    expect(info).toMatchObject({ id: 'old', provider: 'antigravity', status: 'active' });
+    expect(mockWorker.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a provider string it has never heard of instead of launching claude for it', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    expect(() => manager.createSession({ cwd: tmpDir, name: 'x', skipPermissions: false, provider: '__test__' as never })).toThrow(/Unknown session provider/);
+    expect(mockWorker.send).not.toHaveBeenCalled();
+  });
+
+  it('still treats an absent provider as Claude Code (legacy callers)', () => {
+    const manager = new SessionManager();
+    try { expect(manager.createSession({ cwd: tmpDir, name: 'legacy', skipPermissions: false }).provider).toBe('claude'); }
+    finally { manager.destroyAll(); }
   });
 });

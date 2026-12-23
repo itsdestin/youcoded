@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-// Fix: this repo defaults vitest to the 'node' environment per-file — jsdom is
-// opt-in via this docblock (must be line 1). Without it `window` doesn't
-// exist and every test here fails before rendering anything.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import ChatsearchFindCard from '../src/renderer/components/tool-views/ChatsearchFindCard';
@@ -53,8 +50,7 @@ describe('ChatsearchFindCard', () => {
     const p = (await screen.findByRole('button', { name: COPY.preview })) as HTMLButtonElement;
     expect(p.disabled).toBe(true); expect(p.getAttribute("data-hint")).toBe(COPY.previewTombstone);
   });
-  // Destin, 2026-08-27 gate (M-states): "should just hide dead." A row naming a
-  // conversation this device has never heard of is an id and nothing else.
+  // A row for a conversation this device doesn't have is just an id, so it is hidden.
   it('hides an id it could not resolve, and counts it so the header stays honest', async () => {
     (window as any).claude.chatsearch.resolve.mockResolvedValue({
       ok: true,

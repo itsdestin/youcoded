@@ -1,6 +1,5 @@
-// relistenIfDeleted (src/main/socket-repair.ts): re-creating a socket file that was
-// deleted while the app runs (2026-10-22: the live app's hook socket vanished from
-// /tmp and every new session sat on "Initializing session…").
+// relistenIfDeleted: re-creating a socket file deleted while the app runs (a vanished /tmp hook socket leaves
+// new sessions "Initializing…").
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as net from 'net';
@@ -81,8 +80,9 @@ describe.skipIf(process.platform === 'win32')('relistenIfDeleted', () => {
 describe('every long-lived socket is re-checked at session start', () => {
   const src = (f: string) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', f), 'utf8');
   it.each([
-    ['main.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
-    ['headless/headless-boot.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
+    ['launch-chores.ts', /on\('session-created',[^\n]*hookRelay\.ensureListening\(\)/],
+    ['main.ts', /startCoreServices\(sessionManager, hookRelay/],
+    ['headless/headless-boot.ts', /startCoreServices\(sessionManager, hookRelay/],
     ['assistant-browser/browser-main.ts', /on\('session-created',[^\n]*server\.ensureListening\(\)/],
     ['harness/admin-password-startup.ts', /onSessionCreated\?\.\([^\n]*server\.ensureListening\(\)/],
     ['create-runtime.ts', /sessionManager\.on\?\.\('session-created', cb\)/],

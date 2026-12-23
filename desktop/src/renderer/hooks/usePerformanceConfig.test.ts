@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// Fix: pin jsdom here because vitest.config.ts only auto-applies jsdom to
-// tests under `tests/**/*.tsx`; this file lives under `src/**/*.test.ts`
-// and would otherwise run in the default `node` env with no `window`.
+// vitest.config.ts applies jsdom only to tests/**/*.tsx, so it is named here.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { usePerformanceConfig } from './usePerformanceConfig';
@@ -14,10 +12,8 @@ beforeEach(() => {
   mockGet.mockReset();
   mockSet.mockReset();
   mockRestart.mockReset();
-  // Fix: use Object.defineProperty to add window.claude to the existing jsdom
-  // window rather than replacing the entire window object. The plan's
-  // `(globalThis).window = { claude: ... }` pattern destroys document.body,
-  // which breaks @testing-library/react's waitFor container checks.
+  // Add window.claude with defineProperty: replacing the whole window destroys document.body and breaks
+  // waitFor.
   Object.defineProperty(window, 'claude', {
     value: {
       performance: { get: mockGet, set: mockSet },

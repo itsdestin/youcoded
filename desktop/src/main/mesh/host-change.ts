@@ -87,14 +87,26 @@ export class HostChange {
     return best;
   }
   /** Which of the holder's copies a takeover takes its point from, with what bounds that point. Waits for a named or sealed head; throws by name when there is nothing to take. */
-  async #copyToTakeFrom(chat: string, mv: { host?: unknown; hostEntry?: string | null }, entries: ParsedEntry[], o: { reason?: string; final?: FinalCopy; finalWaitMs?: number }): Promise<{ copy: Copy; sealed: number | null; handed: number | null }> {
+  async #copyToTakeFrom(chat: string, mv: { host?: unknown; hostRemoved?: string; hostEntry?: string | null; pending?: boolean; candidates?: string[] }, entries: ParsedEntry[], o: { reason?: string; final?: FinalCopy; finalWaitMs?: number }): Promise<{ copy: Copy; sealed: number | null; handed: number | null }> {
     // the takeover point: the last finished reply of the host's copy in THIS device's store
-    const hostHex = typeof mv.host === 'string' ? mv.host : null;
+    // WHY a removed host's copy still counts as the host's (the removal rule): it IS the chat. Without this a "Continue here" after the removal took whichever copy was
+    // listed first, which could be an older one without the last replies.
+    const hostHex = typeof mv.host === 'string' ? mv.host : mv.hostRemoved ?? null;
     const hostBody = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
     // WHY the host's NEWEST (longest) copy, not "the first copy by that device" (run 10) and not "the copy its takeover made" (run 11: a host whose runtime file stopped being a pure extension holds a second, longer version; the
     // takeover's own copy is the shorter, older one, so a point taken from it resumed the chat without the newest turns). A tie goes to the copy the control log's host entry made.
     const all = await this.copies(chat);
     let copy: Copy | undefined; let best = -1;
+    // Unsettled (only a "Continue here" gets this far): no line is "the" line. This device's own if it has one of them (it is what its person was working in),
+    // else the longest held among the lines' devices. The others are all named and kept.
+    if (mv.pending) {
+      const ids = new Set(mv.candidates ?? []);
+      const devs = new Set(entries.filter((e) => ids.has(e.idHex)).map((e) => (e.body?.kind === 'claim' ? e.body.host : e.body?.kind === 'takeover' ? e.body.to : '')));
+      for (const c of all.filter((x) => devs.has(x.writer))) {
+        const n = c.writer === this.#self ? Number.MAX_SAFE_INTEGER : (await this.#d.store.head(c.local)).lines;
+        if (n > best) { best = n; copy = c; }
+      }
+    }
     // WHY exact when the old host named its final transcript (run 11: "the longest copy" is a guess, and a copy still arriving looks shorter): the takeover waits for THAT version, with at least that many lines and the same
     // chain value at that count, and takes its point from it. Never from anything shorter. It never arriving is the move's normal failure ("still checking"), with nothing written.
     // WHY the seal when no copy is named (one writer per chat): a MOVE (reason 'chip') whose answer carried no final copy still has the holder's durable seal in the log; the takeover waits for exactly that head, the same
@@ -145,15 +157,19 @@ export class HostChange {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
     if (!mv || mv.deleted) throw new Error('no-such-chat');
-    // rule 5: a device refuses to take over a chat that cannot settle yet
-    if (mv.pending) throw new Error('checking');
+    // rule 5: a chat that cannot settle yet is not MOVED. A person's "Continue here" may still take it: it names every line, and each line it does not carry on
+    // from is kept in full (releases(), below). WHY (move rebuild step 5): waiting for a comparison that may never come left the chat open nowhere.
+    if (mv.pending && o.reason === 'chip') throw new Error('checking');
     if (mv.host === this.#self) throw new Error('already-host');
     const entries = await this.#d.ctl.entries(chat);
     const hostEntries = entries.filter((e) => (e.body?.kind === 'claim' || e.body?.kind === 'takeover') && d.isReady(e.idHex));
     const named = new Set(hostEntries.flatMap((e) => (e.body?.kind === 'takeover' ? e.body.parent : [])));
     const ownHost = (e: ParsedEntry): boolean => (e.body?.kind === 'claim' ? e.body.host : e.body?.kind === 'takeover' ? e.body.to : '') === this.#self;
     // rule 4: the host entry taken over, and every host entry of this device that is still a tip
-    const parent = [...new Set([...(mv.hostEntry ? [mv.hostEntry] : []), ...hostEntries.filter((e) => ownHost(e) && !named.has(e.idHex)).map((e) => e.idHex)])].sort();
+    // WHY not an own tip that lost to a "Continue here" (the order rule): naming it would fold its line into a mere tail; unnamed it stays a second version, and the
+    // entry written here still beats it.
+    const passed = (e: ParsedEntry): boolean => { const v = d.versions[d.entryVersion[e.idHex]]; return v?.passedOver === true; };
+    const parent = [...new Set([...(mv.hostEntry ? [mv.hostEntry] : []), ...(mv.pending ? mv.candidates ?? [] : []), ...hostEntries.filter((e) => ownHost(e) && !named.has(e.idHex) && !passed(e)).map((e) => e.idHex)])].sort();
     const { copy, sealed, handed } = await this.#copyToTakeFrom(chat, mv, entries, o);
     // the takeover point, a count of lines
     let atLines = 0; let atHash = ZERO;
@@ -237,6 +253,16 @@ export class HostChange {
       let tailLines = 0; let tailHash = ZERO; let lastReplyEnd: number | null = null;
       if (copy) {
         const h = await this.linesOf(copy);
+        // A takeover that names SEVERAL lines (a "Continue here" while unsettled) carried on from one of them. A line that differs from it before the takeover
+        // point is kept from the start: counting only what lies past the point would drop its turns (a shorter diverged line would keep nothing at all).
+        if (!t.loser && E.body?.kind === 'takeover' && E.body.parent.length > 1 && point > 0) {
+          if (h.lines >= point) { if ((await this.#d.store.hashAt(copy.local, 0, point)) !== E.body.atHash) point = 0; }
+          else {
+            const taken = await this.#holding(chat, null, { lines: point, hash: E.body.atHash });
+            if (!taken) continue;   // nothing here to compare with yet: looked at again on the next pass, so that nothing is called "nothing lost" unproven
+            point = (await this.#d.store.hashAt(taken.copy.local, 0, h.lines)) === h.hash ? h.lines : 0;
+          }
+        }
         tailLines = Math.max(0, h.lines - point);
         if (tailLines > 0) {
           tailHash = h.hash;
@@ -264,14 +290,16 @@ export class HostChange {
   private async relations(chat: string): Promise<void> {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
-    if (!mv?.pending || !mv.candidates) return;
+    // `compare`: lines the order rule has already put in order, still compared so that one that adds nothing is not listed twice
+    const open = mv?.pending ? mv.candidates : mv?.compare;
+    if (!open) return;
     const entries = await this.#d.ctl.entries(chat);
     const byId = new Map(entries.map((e) => [e.idHex, e]));
     const headOf = (e: ParsedEntry): { lines: number; hash: string } => (e.body?.kind === 'claim' ? e.body.head : { lines: (e.body as TakeoverBody).atLines, hash: (e.body as TakeoverBody).atHash });
     const hostOf = (e: ParsedEntry): string => (e.body?.kind === 'claim' ? e.body.host : (e.body as TakeoverBody).to);
     const have = new Set(entries.filter((e) => e.body?.kind === 'relation').map((e) => { const b = e.body as RelationBody; return [b.a, b.b].sort().join('|'); }));
     const copies = await this.copies(chat);
-    const cands = [...mv.candidates].sort();
+    const cands = [...open].sort();
     for (let i = 0; i < cands.length; i++) for (let j = i + 1; j < cands.length; j++) {
       const A = byId.get(cands[i]); const B = byId.get(cands[j]);
       if (!A || !B || have.has([cands[i], cands[j]].sort().join('|'))) continue;

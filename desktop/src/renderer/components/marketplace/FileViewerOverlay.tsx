@@ -1,9 +1,5 @@
-// Layer-3 nested overlay for viewing a plugin's SKILL.md / command / agent
-// markdown file in-app. Opened from the "What's inside" peek in the unified
-// MarketplaceDetailOverlay. Content source:
-//   - local FS (installed plugins)
-//   - raw GitHub URL (fallback for non-installed plugins)
-// The main process handler decides; this component just awaits the result.
+// Layer-3 viewer for a plugin's SKILL.md / command / agent file; main reads it from disk or
+// GitHub.
 
 import { useEffect, useState } from "react";
 import { Scrim, OverlayPanel } from "../overlays/Overlay";
@@ -32,18 +28,15 @@ type LoadState =
 
 export default function FileViewerOverlay({ target, onClose }: Props) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
-  // WHY a counter (guide "File viewers" known deviation, 2026-10-13): a failed load had nothing to
-  // press. Try again bumps it, which re-runs exactly the load below for the same file.
+  // Try again bumps it to re-run the load.
   const [attempt, setAttempt] = useState(0);
 
-  // Always mounted when open (parent conditionally renders) — so open=true is correct here.
-  // Replaces the former raw keydown listener; useEscClose integrates with the LIFO stack
-  // so Android back and desktop ESC both dismiss this layer before the parent overlay.
+  // useEscClose puts this layer on the Escape / Android-back stack above its parent.
   useEscClose(true, onClose);
 
   useEffect(() => {
     let cancelled = false;
-    const api = (window as any).claude?.marketplace;
+    const api = window.claude?.marketplace;
     if (!api?.readComponent) {
       setState({ status: "error", error: "File viewer not available on this platform", retryable: false });
       return;
@@ -64,28 +57,18 @@ export default function FileViewerOverlay({ target, onClose }: Props) {
   }, [target.pluginId, target.kind, target.name, attempt]);
 
   const title = fileLabel(target);
-  // WHY: the document body scrolls under a fixed header; fade only edges with
-  // more file text, and clear the bottom fade at the last readable line.
   const scrollRef = useScrollFade<HTMLDivElement>();
 
   return (
     <>
       <Scrim layer={3} onClick={onClose} />
-      {/* Nearly the whole window, so a long file reads comfortably; full-bleed on
-          phones. The detail popup it opened from stays mounted at layer 2 and
-          re-appears when this layer-3 viewer closes (Esc / scrim click). */}
+      {/* Full-bleed on phones; the detail popup stays mounted underneath. */}
       <OverlayPanel
         layer={3}
         className="fixed inset-2 sm:inset-12 md:inset-24 flex flex-col overflow-hidden"
       >
         <header data-file-viewer-header className="flex items-center justify-between gap-2 p-3 sm:p-4">
-          {/* WHY: Destin selected the single-line file identity. Semibold, not medium (guide "File
-              viewers" known deviation, 2026-10-13): decisions "Popup and side-panel titles" made
-              every popup title the shared 16px semibold one — Dialog.tsx's h2. */}
           <h2 className="text-base font-semibold text-fg truncate min-w-0">{title}</h2>
-          {/* WHY the ✕ at every width (decisions B-1; guide "Popups": the close control is
-              always the ✕ — never the words "Esc" or "Close"). Was the words Esc and Close on wide
-              windows and a bordered ✕ only on narrow ones. */}
           <CloseButton onClick={onClose} label="Close file viewer" className="shrink-0" />
         </header>
         <div ref={scrollRef} data-file-viewer-scroll className="scroll-mask flex-1 overflow-y-auto p-3 sm:p-6">
@@ -93,15 +76,9 @@ export default function FileViewerOverlay({ target, onClose }: Props) {
             <LoadingState what="file" />
           )}
           {state.status === "error" && (
-            // WHY this shape (guide "File viewers" known deviation, 2026-10-13): it was a grey
-            // sentence over the handler's raw words, with nothing to press. Now the approved
-            // failure shape of a plugin's detail page (DetailPage.tsx InstallFailed, decisions
-            // "Failed install on a detail page"): one plain sentence in the error box with Try
-            // again, the raw reason one click away under Details. "Not available on this
-            // platform" never changes on a second try, so it gets the box without the button.
+            // "Not available on this platform" never changes on retry, so no button there.
             <div className="max-w-3xl mx-auto space-y-2">
               {state.retryable ? (
-                // popup-cards-8#Q-1: Details sits inside the error box, everywhere.
                 <ErrorState message="Couldn't load this file." onRetry={() => setAttempt((n) => n + 1)} details={state.error} />
               ) : (
                 <Callout tone="danger" details={state.error}>Couldn't load this file.</Callout>

@@ -18,12 +18,8 @@ export async function resolveBetaVersion({ github, context, base = '' }) {
     if (releases.length < 100) break;
   }
   if (!latest) throw new Error('No published official release exists before this build.');
-  // WHY next PATCH (Destin, 2026-11-18, replacing "next MINOR" of 2026-10-22): "the beta should just
-  // always be a smaller .1 increment increase". Every release so far has come from master, so a beta
-  // after 1.3.3 previews 1.3.4; numbering it 1.4.0-beta.N meant a small release from master (1.3.4)
-  // sorted BELOW its own beta and was never offered to beta testers. If an urgent fix ever ships from a
-  // release/X.Y.x lane, testers dip to it only until the next beta (numbered past it). A big release
-  // (1.4.0) still sorts above every 1.3.x beta, so testers are offered it normally.
+  // A beta previews the next PATCH: numbered as the next minor, a small release would sort below its
+  // own beta and never reach beta testers.
   const next = [latest.version[0], latest.version[1], latest.version[2] + 1];
   const nextPrefix = `${next.join('.')}-beta`;
   const prefix = base.trim() || nextPrefix;
@@ -41,18 +37,13 @@ export async function resolveBetaVersion({ github, context, base = '' }) {
   // (1.3.3 → 1.3.4-beta, 1.3.4 → 1.3.5-beta), so each release starts its own count at 1.
   const lineStart = latest;
 
-  // WHY: GitHub cannot reset run_number. Subtract the last run before the
-  // official release instead. Failed/cancelled attempts still reserve a number,
-  // concurrent builds stay distinct, and reruns keep the same number. Do NOT
-  // reset Android versionCode: that separate install counter must stay monotonic.
+  // run_number never resets, so subtract the last run before the official release. versionCode stays
+  // monotonic.
   const { data: history } = await github.rest.actions.listWorkflowRuns({
     ...context.repo, workflow_id: run.workflow_id, created: `<${lineStart.published_at}`, per_page: 1,
   });
-  // WHY: deleting a boundary run shifts the baseline, so a rerun OR a queued
-  // first attempt could take a version already resolved by a later run. Require
-  // intact workflow history for EVERY resolution, never guess. Check after
-  // reading the baseline so deletion between requests cannot silently change
-  // the baseline we use. Artifact/log expiry is fine; do not delete run records.
+  // Deleted runs would shift the baseline and hand out a version twice, so require intact history,
+  // checked after reading the baseline.
   const { data: allRuns } = await github.rest.actions.listWorkflowRuns({
     ...context.repo, workflow_id: run.workflow_id, per_page: 1,
   });

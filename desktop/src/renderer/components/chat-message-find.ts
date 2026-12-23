@@ -16,10 +16,10 @@ const DOM_BLOCK = 'p,pre,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,hr';
 
 export function extractMessageFindRows(timeline: readonly TimelineEntry[], turns: ReadonlyMap<string, AssistantTurn>): MessageFindRow[] {
   const rows: MessageFindRow[] = [];
-  // WHY: Find must reveal the exact folding/DOM key of each visible chunk.
+  // Find must reveal the exact folding/DOM key of each visible chunk.
   const presentation = projectTimeline(timeline, turns);
   for (const entry of presentation.timeline) {
-    // WHY: injected user-role entries are host/tool events, never authored messages.
+    // Injected user-role entries are host events, not authored messages.
     if (entry.kind === 'user' && !entry.injected) rows.push({ id: entry.message.id, bodies: [entry.message.content], markdown: false, attachments: entry.message.attachments });
     if (entry.kind === 'assistant-turn') {
       const turn = presentation.assistantTurns.get(entry.turnId);
@@ -45,8 +45,7 @@ function visiblePaths(text: string): string {
 }
 
 function plainUserText(content: string, attachments: readonly string[] = []): string {
-  // WHY: the picker preserves exact paths containing spaces. Mirror UserMessage's
-  // prefix consumption before regex detection of the remaining typed text.
+  // Mirrors UserMessage's attachment-prefix strip (paths may contain spaces).
   let text = content;
   let prefix = '';
   for (let i = 0; i < attachments.length; i++) {
@@ -56,8 +55,7 @@ function plainUserText(content: string, attachments: readonly string[] = []): st
     prefix += fileBasename(path);
     if (i < attachments.length - 1 || text.length > 0) prefix += ' ';
   }
-  // WHY: sent reference markers become labelled pills before path detection.
-  // Index only their visible label, not hidden quotes/paths or marker syntax.
+  // Reference pills: index only their visible label.
   return prefix + splitComposeRefs(text).map((segment) => {
     if (segment.type === 'ref') return segment.ref.label;
     const prose = segment.value;
@@ -84,8 +82,6 @@ function markdownBlocks(source: string): string[] {
   const visit = (node: MarkdownNode) => {
     if (node.type === 'html') {
       const html = node.value ?? '';
-      // A raw node that contains both tags cannot be paired by
-      // rehypeSafeDisclosures; its fallback strips tags and shows the words.
       if (/<details\b/i.test(html) && /<\/details>/i.test(html)) {
         const readable = html.replace(/<(?:(?:"[^"]*"|'[^']*'|[^'">])*)>/g, '').trim();
         if (readable) blocks.push(readable);
@@ -99,7 +95,6 @@ function markdownBlocks(source: string): string[] {
     }
     if (closedDisclosure) return;
     if (node.type === 'code') {
-      // A conversations fence is replaced by interactive reference cards, not code text.
       if (node.lang !== 'conversations') blocks.push(node.value ?? '');
     } else if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'tableCell') {
       blocks.push(inline(node));
@@ -114,9 +109,7 @@ function markdownBlocks(source: string): string[] {
 function* matchingOffsets(source: string, query: string): Generator<{ start: number; end: number }> {
   if (!query) return;
   const lower = source.toLowerCase();
-  // WHY: Unicode case folding can expand a code point (İ → i + combining dot).
-  // Folded offsets are not DOM UTF-16 offsets. Map whole-character boundaries,
-  // and reject partial expansions consistently in both the count and DOM paths.
+  // Case folding can expand a code point, so folded offsets are not DOM offsets: map whole-character boundaries.
   let boundaries: Map<number, number> | undefined;
   if (lower.length !== source.length) {
     boundaries = new Map([[0, 0]]);
@@ -149,7 +142,7 @@ export interface FindSliceScheduler {
   maxRows?: number;
 }
 const defaultScheduler: FindSliceScheduler = {
-  // A timer (not a microtask) gives the browser a chance to paint between slices.
+  // A timer, not a microtask, lets the browser paint between slices.
   schedule: () => new Promise((done) => setTimeout(done, 0)),
   now: () => performance.now(),
 };
@@ -158,10 +151,7 @@ export class ChatMessageFindIndex {
   private rows: readonly MessageFindRow[] = [];
   private cache = new Map<string, CachedRow>();
   private epoch = 0;
-  // WHY: the measured first query synchronously parsed 1020 loaded rows into a
-  // 900ms long task. Work per slice is bounded by time AND row count; no count
-  // escapes until the complete corpus is prepared. A single giant Markdown body
-  // is still one indivisible parse and is explicitly not covered by this budget.
+  // Work per slice is bounded by time and row count. One giant Markdown body is still one indivisible parse.
   async prepareSearch(rows: readonly MessageFindRow[], query: string, signal: AbortSignal,
     scheduler: FindSliceScheduler = defaultScheduler): Promise<MessageFindHit[] | null> {
     const epoch = ++this.epoch;
@@ -229,17 +219,13 @@ export class ChatMessageFindIndex {
   clear() { this.epoch++; this.rows = []; this.cache.clear(); }
 }
 
-/** Build real ranges across inline spans without joining separate block/message bodies.
- * Accepted text nodes have UTF-16 offsets; CSS Highlights support multi-node Ranges. */
 function domBlocks(root: HTMLElement): { nodes: Text[]; text: string }[] {
   const blocks: { nodes: Text[]; text: string }[] = [];
   const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
       if (!parent || parent.closest('[data-message-find-ignore]')) return NodeFilter.FILTER_REJECT;
-      // Closed details keep their descendants in the DOM but do not show them.
       if (parent.closest('details:not([open])') && !parent.closest('summary')) return NodeFilter.FILTER_REJECT;
-      // ReactMarkdown emits separators between top-level blocks; they aren't visible words.
       if (!node.nodeValue?.trim() && !root.hasAttribute('data-message-find-plain') && !parent.closest(DOM_BLOCK)) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },

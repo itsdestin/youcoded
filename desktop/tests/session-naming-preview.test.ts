@@ -1,8 +1,5 @@
-// Pins the WORKBENCH FAKE (dev/workbench/naming-preview.ts), not the app.
-// It exists so a design review of the naming UI cannot be misled by a fake
-// that quietly succeeds where the real backend would refuse. It is NOT
-// coverage of any contract row — the shipping paths are covered by
-// session-namer.test.ts and session-naming-ownership.test.ts.
+// Pins the WORKBENCH FAKE (naming-preview.ts) so a design review is not misled by one that succeeds where
+// the backend would refuse. Not coverage of the app.
 import { describe, it, expect } from 'vitest';
 import { createNamingPreview } from '../src/renderer/dev/workbench/naming-preview';
 

@@ -2,11 +2,8 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 
-// Pins the 2026-11-18 decision (review item E-4): code size is advised by oxlint
-// WARNINGS, never enforced as a failing per-file line ceiling.
-// WHY: line-budgets.json failed verify on a one-line change and was edited 141 times
-// in a month. If someone turns these warnings into errors (or revives a ceiling file),
-// every ordinary edit to a big file fails again — this test says so before verify does.
+// Code size is advised by oxlint WARNINGS only: as errors or a per-file line ceiling, ordinary edits to a big
+// file would fail verify.
 const ROOT = join(__dirname, '..');
 // .oxlintrc.json allows // comments (JSONC); drop whole-line comments before parsing.
 const config = JSON.parse(

@@ -1,14 +1,5 @@
-// src/renderer/components/tags/TagCloud.tsx
-//
-// The Tags card of the tags-and-note editor: every tag, and everything you can do to one,
-// on one card.
-//
-// WHY this shape (pick-menus-8 … -15, Destin 2026-10-02/04): fifteen review rounds ended
-// on a single page — "move the edit menu ... into the primary tags/note page within the
-// tags card instead of having two separate pages". Every tag is a pill: tinted with × when
-// it is on this session, faint and dashed with + when it isn't, grey when archived.
-// Clicking a pill opens its edit box inside this card; "+ New tag" opens an empty one. The
-// separate Manage tags popup and its "…" menus are gone.
+// The Tags card of the tags-and-note editor: every tag as a pill (× on, + off and dashed, grey
+// archived). Clicking a pill edits it inside this card.
 import { useMemo, useState } from 'react';
 import type { TagRecord } from '../../../shared/tags';
 import { DEFAULT_TAG_COLOR, TAG_COLORS, type TagColor } from '../../../shared/tags';
@@ -28,7 +19,6 @@ export function TagCloud({ registry, appliedIds, onToggle }: {
   const live = useMemo(() => registry.tags.filter((t) => !t.archived), [registry.tags]);
   const archived = useMemo(() => registry.tags.filter((t) => t.archived), [registry.tags]);
   const match = (t: TagRecord) => !q || t.label.toLowerCase().includes(q);
-  // A second tag with the same name would be indistinguishable in every pill.
   const canCreate = q.length > 0 && !registry.tags.some((t) => t.label.toLowerCase() === q && !t.archived);
   const create = async () => {
     const tag = await registry.create(query.trim(), DEFAULT_TAG_COLOR);
@@ -40,8 +30,7 @@ export function TagCloud({ registry, appliedIds, onToggle }: {
   const pill = (t: TagRecord) => {
     const on = appliedIds.has(t.id);
     return (
-      // The pill opens its edit box; its ×/+ (inside TagChip) switches it on or off.
-      // A span, not a button: TagChip's ×/+ are buttons and buttons can't nest.
+      // A span: TagChip's ×/+ are buttons and buttons cannot nest.
       <span key={t.id} role="button" tabIndex={0} aria-pressed={picked === t.id} aria-label={`Edit ${t.label}`}
         onClick={() => toggleOpen(t.id)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleOpen(t.id); } }}
@@ -72,20 +61,16 @@ export function TagCloud({ registry, appliedIds, onToggle }: {
         {registry.error && registry.tags.length === 0 ? (
           <ErrorState variant="inline" message={`Couldn't load your tags: ${registry.error}`} onRetry={registry.reload} />
         ) : (
-          // gap-1: the pills wrap only when the row is really full (PM15-1: "pills wrap to
-          // next line early? big gap on the right").
           <div className="flex flex-wrap items-center gap-1">
             {registry.error && <FieldError className="w-full">Couldn't refresh your tags — showing the last ones loaded.</FieldError>}
             {live.filter(match).map(pill)}
             {archived.filter(match).map(pill)}
-            {/* "+ New tag" in the tags' own shape (PM12-2), dashed so it never reads as a tag. */}
             <button type="button" onClick={() => setPicked((p) => (p === 'new' ? null : 'new'))} aria-pressed={picked === 'new'}
               className={`shrink-0 inline-flex items-center px-2 py-0.5 rounded-full border border-dashed text-2xs leading-none transition-colors ${picked === 'new' ? 'border-accent text-fg' : 'border-edge text-fg-2 hover:text-fg hover:bg-inset'}`}>
               + New tag
             </button>
           </div>
         )}
-        {/* The edit box opens inside the Tags card, nested (guide: Card levels). */}
         {picked === 'new' && (
           <div className={`${CARD_LEVEL_2} p-3 space-y-2`}>
             <div className="text-xs font-medium text-fg">New tag</div>
@@ -103,7 +88,6 @@ export function TagCloud({ registry, appliedIds, onToggle }: {
   );
 }
 
-/** The ten theme-tuned colours, then a picker for any colour (PM12-2, approved PM13-2). */
 function ColourRow({ value, onChange, label }: { value: TagColor; onChange: (c: TagColor) => void; label: string }) {
   const custom = value.startsWith('#');
   return (
@@ -116,7 +100,6 @@ function ColourRow({ value, onChange, label }: { value: TagColor; onChange: (c: 
             className={`w-5 h-5 rounded-full border ${value === c ? 'ring-2 ring-offset-2 ring-offset-inset ring-fg-dim' : ''}`}
             style={{ backgroundColor: `var(--${c})`, borderColor: `var(--${c})` }} />
         ))}
-        {/* Any colour: a rainbow ring around the picked colour (or the rainbow alone). */}
         <Tooltip text="Any colour">
           <label
             className={`relative w-5 h-5 rounded-full cursor-pointer overflow-hidden ${custom ? 'ring-2 ring-offset-2 ring-offset-inset ring-fg-dim' : ''}`}
@@ -131,8 +114,7 @@ function ColourRow({ value, onChange, label }: { value: TagColor; onChange: (c: 
   );
 }
 
-/** One tag's settings: a draft until Save (PM12-2: "a clearer save/confirm button");
- *  red Delete tag far left, asking first (PM13-4). */
+/** A draft until Save. */
 export function TagFields({ tag, registry, onClose }: { tag: TagRecord; registry: TagRegistryApi; onClose: () => void }) {
   const [label, setLabel] = useState(tag.label);
   const [color, setColor] = useState<TagColor>(tag.color);
@@ -161,7 +143,6 @@ export function TagFields({ tag, registry, onClose }: { tag: TagRecord; registry
       <SettingRow header variant="item" title="Archived" description="Stays on its conversations, but isn't offered when tagging"
         control={<Toggle checked={archived} onChange={setArchived} aria-label="Archived" />} />
       {confirm ? (
-        // The guide's destructive confirm: the red button takes the main action's place.
         <div className="flex items-center gap-2">
           <span className="flex-1 text-xs text-fg-2">Delete “{tag.label}” from every conversation?</span>
           <Button variant="secondary" size="sm" onClick={() => setConfirm(false)}>Keep it</Button>
@@ -179,8 +160,7 @@ export function TagFields({ tag, registry, onClose }: { tag: TagRecord; registry
   );
 }
 
-/** A new tag: name and colour; red Cancel left, Create right (PM12-3). Create never greys
- *  out — an empty name answers with the guide's short error line (PM13-3). */
+/** Create never greys out; an empty name answers with an error line. */
 export function NewTagFields({ registry, onDone, onCancel }: { registry: TagRegistryApi; onDone: (id: string | null) => void; onCancel: () => void }) {
   const [name, setName] = useState('');
   const [color, setColor] = useState<TagColor>(DEFAULT_TAG_COLOR);

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// MarketplaceCard — the marketplace's item card (wide and compact), plus the
-// detail overlay, rail and Library surfaces that share its install/update
-// actions. Every section renders inside the real providers.
+// The marketplace item card, detail overlay, rail and Library surfaces that share install/update actions,
+// inside the real providers.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -39,10 +38,7 @@ afterEach(() => {
   __resetStatsCacheForTests();
 });
 
-// Render tests for MarketplaceCard's compact list-row variant. Confirms:
-// - compact=true switches the outer container to flex-row layout
-// - compact=true hides InstallFavoriteCorner (no absolute corner affordance)
-// - compact=true renders the right-column status pill via the status badge
+// The compact list-row variant: flex-row, no corner affordance, status pill on the right.
 describe('MarketplaceCard compact variant', () => {
   // Minimal window.claude stub — MarketplaceProvider calls these on mount, but the
   // compact-layout tests don't need real install/favorite behavior.
@@ -197,10 +193,7 @@ describe('MarketplaceCard compact variant', () => {
   });
 });
 
-// A theme card must show its download count. MarketplaceCard read the
-// count out of stats.plugins only — which holds nothing for a theme — so the
-// number was always 0 and the whole row was hidden. /stats now reports
-// themes[slug].installs; this pins that the card reads it.
+// A theme's download count comes from stats.themes[slug].installs, not stats.plugins.
 describe('MarketplaceCard theme download count', () => {
   function setupWindowClaude() {
     (globalThis as any).window = (globalThis as any).window ?? {};
@@ -319,20 +312,9 @@ describe('MarketplaceCard theme download count', () => {
   });
 });
 
-// Pins that rows the installer physically cannot take never show an Install
-// button.
-//
-// WHY this test exists: the catalog lists things the app cannot install yet —
-// Connections mirrored from the MCP registry (added through MCP settings, not as
-// a plugin) and single-file rows. The installer answers both with "Unknown
-// source type", so a green Install button on those cards was a button that could
-// only ever fail. Showing where the item lives instead is the honest answer.
-//
-// The prompt case is the subtle one. A `type: "prompt"` row installs through the
-// provider's prompt path — which tests/prompt-install-update.test.ts exercises
-// end to end against the real config-store logic — but ONLY when the prompt text
-// travels in the row. 193 mirrored "instructions" rows are prompt-typed pointers
-// with no text; installing one would store an empty prompt.
+// Rows the installer cannot take (MCP-registry connections, single-file rows: "Unknown source type") show
+// where the item lives, never Install. A `type: "prompt"` row installs only when the prompt text travels
+// in it (tests/prompt-install-update.test.ts); pointer rows without text would store an empty prompt.
 describe('rows the installer cannot install', () => {
   function setupWindowClaude() {
     (globalThis as any).window = (globalThis as any).window ?? {};
@@ -420,10 +402,8 @@ describe('rows the installer cannot install', () => {
   });
 
   it('an INSTALLED item keeps Uninstall even though its scanned entry has no sourceType', async () => {
-    // The hazard this guards: an installed plugin is described by the locally
-    // scanned entry, which carries no sourceType at all. Testing installability
-    // before installed-ness would strip Uninstall from every installed item on
-    // the machine — and its favorite star on the card.
+    // A locally scanned installed entry has no sourceType, so installed-ness must be tested before
+    // installability or installed items lose Uninstall and their star.
     const scanned = { ...row('mcp-registry'), catalog: undefined };
     delete (scanned as any).sourceType;
     (globalThis as any).window.claude.skills.listMarketplace.mockResolvedValue([scanned]);
@@ -448,10 +428,8 @@ describe('rows the installer cannot install', () => {
   });
 });
 
-// Three small marketplace fixes that share these files:
-//   1. a theme preview whose image fails to load must not leave a blank box
-//   2. rails must show that there is more to scroll
-//   3. the detail overlay's long description must render markdown, not print it
+// Small fixes: a failed theme preview leaves no blank box, rails show there is more, and the detail
+// description renders markdown.
 describe('marketplace small fixes', () => {
   const LONG_DESC = 'A **bold** claim.\n\n- first\n- second';
 
@@ -597,8 +575,7 @@ describe('marketplace small fixes', () => {
     await renderWithProviders(
       <MarketplaceDetailOverlay target={{ kind: 'skill', id: 'x' }} onClose={() => {}} />,
     );
-    // The page is the shared popup (Dialog), which renders into document.body rather
-    // than inside the test's container (detail redesign, 2026-10-04).
+    // Dialog renders into document.body.
     const page = document.body;
     expect(page.querySelector('strong')?.textContent).toBe('bold');
     expect(page.querySelectorAll('li').length).toBe(2);
@@ -607,15 +584,8 @@ describe('marketplace small fixes', () => {
   });
 });
 
-// Pins the Update action end-to-end.
-//
-// WHY this test exists: the word "Update" was rendered as a plain <span> on
-// every card and nowhere else in the app — no click handler, no button, no
-// route to `mp.update()`. The main process could update a plugin or a theme;
-// a user could not. These tests assert that every surface that SAYS "Update"
-// (marketplace card, detail overlay for skills AND themes, the Library
-// "Updates" tab) actually calls through, and that a failure shows the real
-// message the updater returned instead of a guessed cause.
+// Every surface that says "Update" (card, detail overlay for skills and themes, Library "Updates") calls
+// mp.update(), and a failure shows the updater's real message.
 describe('the Update action is wired to mp.update()', () => {
   // The marketplace row under test: installed at 1.0.0, published at 2.0.0, so
   // the provider's version compare flags it as updatable.

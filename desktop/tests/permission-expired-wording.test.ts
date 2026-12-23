@@ -1,14 +1,7 @@
 /**
- * An expired approval says what happened, in words a person can use.
- *
- * Error inventory 2026-09-10, false message 3. PERMISSION_EXPIRED marked the tool failed
- * with "Permission request expired — socket closed before a response was sent". "Socket"
- * is transport machinery, and "before a response was sent" claimed to know no answer was
- * ever sent — which was also dispatched when an answer merely got no reply. Rejections no
- * longer reach this action (ToolCard.test.tsx); what does reach it —
- * the host saying the request is closed, or the hook relay's own expiry — is a request
- * that closed before any answer reached it.
- */
+* An expired approval says what happened in plain words: no "socket", and no claim that no answer was
+* sent. It means the request closed before any answer reached the host.
+*/
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 

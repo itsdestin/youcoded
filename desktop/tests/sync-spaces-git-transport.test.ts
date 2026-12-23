@@ -5,16 +5,12 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { GitTransport } from '../src/main/sync-spaces/git-transport';
+import { PERSONAL_KEPT_HERE } from '../src/main/sync-spaces/guards';
 import type { SyncSpace } from '../src/main/sync-spaces/types';
 import { describeTransportContract, TransportHarness } from './sync-transport-contract';
 
-// INTEGRATION test, not a unit test: every case spawns real `git` subprocesses,
-// so its wall-clock scales with machine load — and vitest's parallel pool
-// guarantees load. The 5s default (and even 30s) is a fixed-budget bet that
-// loses on a busy machine, which made this file time out nondeterministically
-// and block release builds (`npm test` gates the Build step). A generous ceiling
-// only bounds the FAILURE case; passing tests return as soon as they finish.
-// Applies to the describeTransportContract() cases below too — verified.
+// Real git subprocesses: wall-clock scales with load, so the ceiling is generous (it only
+// bounds failures). Covers the describeTransportContract() cases too.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 // Real git, local bare repo as the "GitHub" remote. Needs git on PATH (CI has it).
@@ -35,10 +31,7 @@ async function makeHarness(): Promise<TransportHarness> {
       await transport.setRemote(space, bare);
       return space;
     },
-    // Windows holds handles briefly after the git subprocesses exit, so a bare
-    // rmSync here threw `EPERM: operation not permitted` under parallel load.
-    // Node retries EPERM/EBUSY/ENOTEMPTY natively with linear backoff — same
-    // pattern sync-spaces-project-discovery.test.ts already uses.
+    // Windows holds handles briefly after git exits (EPERM), so retry.
     async cleanup() { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); },
   };
 }
@@ -57,6 +50,78 @@ describe('GitTransport specifics', () => {
     note({ code: 128, stderr: 'fatal: unable to access: Could not resolve host', tokenUsed: true });   // offline is not a refusal
     note({ code: 0, stderr: 'Authentication failed', tokenUsed: true });
     expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  // A link with nothing behind it at the copy's name is taken: writing there would follow it out of the folder.
+  it.runIf(process.platform !== 'win32')('a conflict copy is never written through a broken link', async () => {
+    const h = await makeHarness();
+    try {
+      const a = await h.makeDeviceSpace(); const b = await h.makeDeviceSpace();
+      const file = (s: SyncSpace) => path.join(s.root, 'plan.md');
+      fs.writeFileSync(file(a), 'base\n'); await h.transport.push(a, 'base'); await h.transport.pull(b);
+      fs.writeFileSync(file(a), 'from A\n'); await h.transport.push(a, 'A');
+      fs.writeFileSync(file(b), 'from B\n');
+      const outside = path.join(path.dirname(b.root), 'outside.md');
+      const name = `plan (from TestDevice, ${new Date().toISOString().slice(0, 10)}).md`;
+      fs.symlinkSync(outside, path.join(b.root, name));
+      const { conflictCopies } = await h.transport.pull(b);
+      expect(fs.existsSync(outside)).toBe(false);
+      expect(conflictCopies).toHaveLength(1);
+      expect(fs.readFileSync(path.join(b.root, conflictCopies[0]), 'utf8')).toBe('from B\n');
+    } finally { await h.cleanup(); }
+  });
+
+  // A file where a folder is coming. A synced one is git's to merge; one git does not manage must not be replaced.
+  describe('a file turned into a folder on another device', () => {
+    const texts = (root: string): string => fs.readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.name !== '.youcoded')
+      .map((e) => e.isDirectory() ? texts(path.join(root, e.name)) : fs.readFileSync(path.join(root, e.name), 'utf8')).join('');
+    async function turned(rel: string) {
+      const h = await makeHarness();
+      const a = await h.makeDeviceSpace(); const b = await h.makeDeviceSpace();
+      const put = (s: SyncSpace, name: string, text: string) => { fs.mkdirSync(path.dirname(path.join(s.root, name)), { recursive: true }); fs.writeFileSync(path.join(s.root, name), text); };
+      put(a, rel, 'first\n'); await h.transport.push(a, 'file'); await h.transport.pull(b);
+      fs.rmSync(path.join(a.root, rel)); put(a, `${rel}/in.md`, 'from A\n'); await h.transport.push(a, 'folder');
+      return { h, a, b, put };
+    }
+
+    it.each([['unchanged', false], ['edited', true]])('a synced file, %s here: sync goes on and nothing typed is lost', async (_n, edit) => {
+      const { h, a, b, put } = await turned('z');
+      try {
+        if (edit) put(b, 'z', 'typed on B\n');
+        await h.transport.pull(b); await h.transport.push(b, 'b'); await h.transport.pull(a);
+        for (const s of [a, b]) {
+          expect(texts(s.root)).toContain('from A');
+          if (edit) expect(texts(s.root)).toContain('typed on B');
+        }
+      } finally { await h.cleanup(); }
+    });
+
+    // Mac and Windows disks find `Notes` under `notes`; elsewhere these are two names and nothing is in the way.
+    it('a synced file whose name differs only in capitals does not stop sync', async () => {
+      const { h, a, b, put } = await turned('Notes');
+      try {
+        fs.rmSync(path.join(a.root, 'Notes'), { recursive: true }); put(a, 'notes/in.md', 'from A\n'); await h.transport.push(a, 'capitals');
+        await h.transport.pull(b);
+        expect(texts(b.root)).toContain('from A');
+      } finally { await h.cleanup(); }
+    });
+
+    it.each([
+      ['an ignored file', 'z', 'project', (b: SyncSpace) => fs.appendFileSync(path.join(b.root, '.youcoded', 'sync.git', 'info', 'exclude'), '/z\n')],
+      ['a file kept on this computer', PERSONAL_KEPT_HERE[0].slice(0, -1), 'personal', () => {}],
+    ] as const)('%s in the way keeps its text', async (_n, rel, kind, arrange) => {
+      const h = await makeHarness();
+      try {
+        const a = await h.makeDeviceSpace(); const b: SyncSpace = { ...(await h.makeDeviceSpace()), kind };
+        const put = (s: SyncSpace, name: string, text: string) => { fs.mkdirSync(path.dirname(path.join(s.root, name)), { recursive: true }); fs.writeFileSync(path.join(s.root, name), text); };
+        put(a, 'other.md', 'other\n'); await h.transport.push(a, 'base'); await h.transport.pull(b);
+        arrange(b); put(b, rel, 'only here\n');
+        put(a, `${rel}/in.md`, 'from A\n'); await h.transport.push(a, 'folder');
+        await expect(h.transport.pull(b)).rejects.toThrow('ENOTDIR');
+        expect(fs.readFileSync(path.join(b.root, rel), 'utf8')).toBe('only here\n');
+      } finally { await h.cleanup(); }
+    });
   });
 
   // WHY: the phone's git has an empty template folder, so `git init` makes no info/ and sync died with ENOENT.
@@ -81,6 +146,153 @@ describe('GitTransport specifics', () => {
       if (before === undefined) delete process.env.GIT_TEMPLATE_DIR; else process.env.GIT_TEMPLATE_DIR = before;
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  // WHY: Antigravity chats stay on their own computer in v1 (PROVIDER_CAPS.syncsTranscript), and so do their records (title, folder, tags,
+  // note): another computer could show nothing for them. Other providers' records go as before.
+  it('the Personal space keeps Antigravity chat records on this computer and sends the others', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-local-'));
+    try {
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const transport = new GitTransport({ deviceName: 'TestDevice' });
+      const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, 'Personal') };
+      for (const provider of ['antigravity', 'claude', 'native']) {
+        for (const folder of ['Conversations', 'ConversationNames']) {
+          fs.mkdirSync(path.join(space.root, folder, provider), { recursive: true });
+          fs.writeFileSync(path.join(space.root, folder, provider, 'a.json'), '{"title":"x"}');
+        }
+      }
+      await transport.init(space);
+      await transport.setRemote(space, bare);
+      await transport.push(space, 'sync');
+      const sent = execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n');
+      // Nothing of an Antigravity chat leaves the computer through sync, names included.
+      expect(sent.sort()).toEqual(['ConversationNames/claude/a.json', 'ConversationNames/native/a.json', 'Conversations/claude/a.json', 'Conversations/native/a.json']);
+      // A project space is not the Personal space: nothing of this applies there.
+      const project: SyncSpace = { id: 'project:p', kind: 'project', root: path.join(tmp, 'Project') };
+      fs.mkdirSync(project.root);
+      await transport.init(project);
+      expect(fs.readFileSync(path.join((transport as any).gitDir(project), 'info', 'exclude'), 'utf8')).not.toContain('antigravity');
+    } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  });
+
+  it('the Personal space still syncs when no provider keeps its chats on this computer', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-nokept-'));
+    // WHY emptied in place: git-transport reads this same list; an empty one is what a build would have if every provider synced its chats.
+    const kept = PERSONAL_KEPT_HERE.splice(0);
+    try {
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const tree = () => execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+      const device = async (name: string) => {
+        const transport = new GitTransport({ deviceName: name });
+        const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, name) };
+        fs.mkdirSync(space.root, { recursive: true });
+        await transport.init(space);
+        await transport.setRemote(space, bare);
+        return { transport, space };
+      };
+      const a = await device('A');
+      fs.mkdirSync(path.join(a.space.root, 'Conversations', 'claude'), { recursive: true });
+      fs.writeFileSync(path.join(a.space.root, 'Conversations', 'claude', 'a.json'), '{"title":"x"}');
+      await a.transport.push(a.space, 'sync');
+      expect(tree()).toEqual(['Conversations/claude/a.json']);
+      const b = await device('B');
+      await b.transport.pull(b.space);
+      expect(fs.readFileSync(path.join(b.space.root, 'Conversations', 'claude', 'a.json'), 'utf8')).toBe('{"title":"x"}');
+      fs.writeFileSync(path.join(b.space.root, 'note.md'), 'hi');
+      await b.transport.push(b.space, 'sync');
+      expect(tree()).toEqual(['Conversations/claude/a.json', 'note.md']);
+    } finally {
+      PERSONAL_KEPT_HERE.push(...kept);
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  // An earlier build sent Antigravity records and names before they were kept here. Ignoring a folder does not take back what git already
+  // tracks, so they are taken out of the sync copy, while every computer keeps its own files on disk.
+  describe('Antigravity leftovers an earlier build already sent', () => {
+    const tree = (bare: string) => execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+    /** A computer on a build from before the records were kept here sends these files: plain git, as that build's sync did. */
+    const oldBuildSends = (transport: GitTransport, space: SyncSpace, rels: string[]) => {
+      const git = (...args: string[]) => execFileSync('git', ['--git-dir', (transport as any).gitDir(space), '--work-tree', space.root, ...args], { encoding: 'utf8' });
+      git('add', '-f', '--', ...rels);
+      git('commit', '-q', '-m', 'old build');
+      git('push', '-q', 'origin', 'main');
+    };
+    const write = (root: string, rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+    const setup = async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-left-'));
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const device = async (name: string) => {
+        const transport = new GitTransport({ deviceName: name });
+        const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, name) };
+        fs.mkdirSync(space.root);
+        await transport.init(space);
+        await transport.setRemote(space, bare);
+        return { transport, space };
+      };
+      return { tmp, bare, device };
+    };
+
+    it('are taken out of the sync copy on the next sync, and stay on this computer', async () => {
+      const { tmp, bare, device } = await setup();
+      try {
+        const a = await device('Laptop');
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'record');
+        write(a.space.root, 'ConversationNames/antigravity/c1.json', 'name');
+        write(a.space.root, 'Conversations/claude/c2.json', 'claude record');
+        oldBuildSends(a.transport, a.space, ['Conversations', 'ConversationNames']);
+        expect(tree(bare)).toContain('Conversations/antigravity/c1.json');
+        await a.transport.push(a.space, 'sync'); // the first sync on the new build
+        expect(tree(bare)).toEqual(['Conversations/claude/c2.json']);
+        expect(fs.readFileSync(path.join(a.space.root, 'Conversations/antigravity/c1.json'), 'utf8')).toBe('record');
+        expect(fs.readFileSync(path.join(a.space.root, 'ConversationNames/antigravity/c1.json'), 'utf8')).toBe('name');
+      } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    });
+
+    it('another computer cleaning them up never deletes the first computer\'s own files', async () => {
+      const { tmp, bare, device } = await setup();
+      try {
+        const a = await device('Laptop');
+        const b = await device('Desktop');
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'laptop record');
+        oldBuildSends(a.transport, a.space, ['Conversations']);
+        await b.transport.pull(b.space); // the desktop got a copy of the laptop's record
+        expect(fs.existsSync(path.join(b.space.root, 'Conversations/antigravity/c1.json'))).toBe(true);
+        // Both are updated; the desktop syncs first and takes the record out of the sync copy.
+        await b.transport.push(b.space, 'sync');
+        expect(tree(bare)).toEqual([]);
+        // The laptop then syncs: its own record is untouched, and nothing comes back.
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'laptop record, renamed');
+        await a.transport.pull(a.space);
+        await a.transport.push(a.space, 'sync');
+        expect(fs.readFileSync(path.join(a.space.root, 'Conversations/antigravity/c1.json'), 'utf8')).toBe('laptop record, renamed');
+        expect(tree(bare)).toEqual([]);
+        expect(fs.readdirSync(path.join(a.space.root, 'Conversations/antigravity'))).toEqual(['c1.json']); // no "(from …)" copy
+      } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    });
+
+    it('a change from a computer still on the old build is not taken back into the sync copy, and keeps this computer\'s copy as it was', async () => {
+      const { tmp, bare, device } = await setup();
+      try {
+        const a = await device('Laptop');
+        const b = await device('Desktop');
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'v1');
+        oldBuildSends(a.transport, a.space, ['Conversations']);
+        await b.transport.pull(b.space); // the desktop (already updated) got v1 and has not sent anything since
+        // The laptop, still on the old build, changes its record and sends it first.
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'v2');
+        oldBuildSends(a.transport, a.space, ['Conversations']);
+        await b.transport.pull(b.space);
+        await b.transport.push(b.space, 'sync');
+        expect(tree(bare)).toEqual([]);
+        expect(fs.readFileSync(path.join(b.space.root, 'Conversations/antigravity/c1.json'), 'utf8')).toBe('v1');
+        expect(fs.readdirSync(path.join(b.space.root, 'Conversations/antigravity'))).toEqual(['c1.json']);
+      } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    });
   });
 
   it('oversize files are excluded from sync and reported', async () => {
@@ -116,10 +328,8 @@ describe('GitTransport specifics', () => {
     await h.cleanup();
   });
 
-  // 2026-09-16 incident: a second app copy syncing the same folder raced the
-  // unstage step, so 50–107 MB transcripts got COMMITTED locally. Every push
-  // then carried a blob GitHub refuses (>100 MiB) and the device stopped
-  // uploading for 9 days. Whatever let a file in, push must never send it.
+  // Push must never send an oversize file, however it got committed: GitHub refuses >100 MiB
+  // and every later upload would fail.
   describe('an oversize file already committed locally never leaves the device', () => {
     const gitIn = (space: SyncSpace, args: string[]) => execFileSync('git', args, {
       cwd: space.root, encoding: 'utf8',
@@ -179,8 +389,7 @@ describe('GitTransport specifics', () => {
       await h.cleanup();
     });
 
-    // Review 2026-09-16 F2/F11: when the over-cap file is the ONLY unpublished
-    // change there is nothing to send — not a "Sync failed (git commit)".
+    // An over-cap file as the only unpublished change is not a "Sync failed".
     it('an over-cap file that is the only unpublished change ends quietly with nothing pushed', async () => {
       const h = await makeHarness();
       const a = await h.makeDeviceSpace();
@@ -335,23 +544,12 @@ describe('GitTransport specifics', () => {
     const git = (...args: string[]) => execFileSync('git', args, { env: gitEnv });
     const packCount = () => { try { return fs.readdirSync(packDir).filter(f => f.endsWith('.pack')).length; } catch { return 0; } };
 
-    // The production command is `git gc --auto`, which decides to run via a
-    // heuristic. `--auto`'s LOOSE-object sampler is unreliable on a tiny repo
-    // (it samples a single fanout bucket), so instead drive the deterministic
-    // TOO-MANY-PACKS trigger: set gc.autoPackLimit=1 and manufacture 2 packs,
-    // so `git gc --auto` MUST run and consolidate them back to 1. That proves
-    // the gc had a real EFFECT rather than the command silently no-op'ing/failing
-    // (both git() and maybeGc swallow failures, so counter-advance alone wouldn't).
+    // `git gc --auto`'s loose-object heuristic is unreliable on a tiny repo, so trigger it by
+    // pack count (gc.autoPackLimit=1, two packs). git() and maybeGc swallow failures, so the
+    // pack count is what proves gc ran.
     git('config', 'gc.autoPackLimit', '1');
-    // gc.autoDetach defaults to TRUE, so `git gc --auto` forks and returns
-    // immediately wherever git can daemonize() — i.e. Linux/macOS but NOT
-    // Windows. The packCount() assertion below then races the background gc and
-    // reads the pre-gc value, which is why this test passed locally on Windows
-    // and failed on every ubuntu/macos CI run from 2026-07-14 (ffd17fe5) on.
-    // Verified on Linux: with autoDetach default the count is still 2 right
-    // after gc and only drops to 1 ~2s later; with it false it's 1 immediately.
-    // Pinned here rather than in maybeGc because BACKGROUND gc is the behavior
-    // we want in production — a sync must never block on repacking.
+    // gc.autoDetach would fork gc and the pack count races it (Linux/macOS). Set here only:
+    // production wants background gc.
     git('config', 'gc.autoDetach', 'false');
     fs.writeFileSync(path.join(a.root, 'f.md'), 'v1');
     await t.push(a, 'c1');
@@ -413,13 +611,8 @@ describe('GitTransport specifics', () => {
     await h.cleanup();
   });
 
-  // New (Task 1C): the async walk must keep the SAME behavior as the sync one
-  // it replaces — sums real files and skips symlinks outright (never
-  // follows). Built directly under a fake .youcoded/sync.git (no real git
-  // needed) so the byte counts are exact and controllable.
-  // Renamed (review round 1): this case never writes anywhere near
-  // SIZE_WALK_MAX_ENTRIES (200_000), so it does not exercise the entry cap —
-  // the old name overclaimed. No test in this file currently reaches the cap.
+  // The async walk sums real files and never follows symlinks. A fake sync.git gives exact
+  // byte counts. The entry cap is not exercised.
   it('gitDirSizeBytes sums files and skips symlinks', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-walk-'));
     try {
@@ -440,9 +633,7 @@ describe('GitTransport specifics', () => {
     }
   });
 
-  // ---- Honest failures (2026-07-30 spec §1). Pins the 2026-07-27 bug: a
-  // crash-truncated loose object made every git op fail while push() returned
-  // {pushed:false} ("nothing to push") — sync dead 3 days, panel green. ----
+  // ---- A truncated loose object must not read as "nothing to push". ----
 
   /** Zero-byte-truncate the loose object HEAD points at — the exact artifact a
    *  power loss leaves (rename landed, content never flushed). */
@@ -497,22 +688,8 @@ describe('GitTransport specifics', () => {
     const a = await h.makeDeviceSpace();
     fs.writeFileSync(path.join(a.root, 'one.md'), 'first');
     await h.transport.push(a, 'seed');
-    // Corruption vs. unexplained-failure discrimination: the PRIOR technique
-    // here — replacing objects/ with a plain file — was verified empirically
-    // to make git print
-    // `fatal: not a git repository: '<path>'`, which IS one of
-    // CORRUPTION_PATTERNS in sync-error-classifier.ts. So this test was
-    // silently exercising throwRepoCorrupt() while its assertion
-    // (`/Sync failed for|needs repair/`) passed for EITHER branch — the "real
-    // stderr, not a guess" half of the contract (the generic, non-coded throw)
-    // was never actually pinned.
-    //
-    // A git pre-commit hook gives us a LOCAL git failure we fully author:
-    // deterministic stderr, guaranteed not to match any CORRUPTION_PATTERNS or
-    // benign predicate (LOCK_CONTENDED / "nothing to commit" / NOTHING_TO_PUSH_YET),
-    // and portable — git invokes a hook with a `#!/bin/sh` shebang via its own
-    // bundled shell on every CI OS this suite runs on (Git for Windows ships
-    // one for exactly this reason).
+    // A pre-commit hook gives a local git failure with stderr we author, matching no corruption
+    // or benign pattern. Git runs `#!/bin/sh` hooks on every CI OS.
     const hooksDir = path.join(a.root, '.youcoded', 'sync.git', 'hooks');
     fs.mkdirSync(hooksDir, { recursive: true });
     const hookPath = path.join(hooksDir, 'pre-commit');
@@ -530,13 +707,8 @@ describe('GitTransport specifics', () => {
   });
 });
 
-// Stale git-lock recovery: a git write killed mid-operation (5-min timeout
-// SIGTERM, app quit, machine sleep, or a second instance racing the same
-// sync.git) leaves an orphaned `*.lock` behind. Git then refuses EVERY
-// subsequent write ("Unable to create index.lock: File exists"), wedging the
-// space forever until the file is deleted by hand. The transport reaps locks
-// older than its stale threshold before each sync so the space self-heals —
-// age-gated so we never yank a lock a genuinely-live writer still holds.
+// A killed git write leaves an orphaned `*.lock` that wedges every later write. The
+// transport reaps locks past a stale age only, never a live writer's.
 describe('GitTransport stale-lock recovery', () => {
   const gitDirOf = (space: SyncSpace) => path.join(space.root, '.youcoded', 'sync.git');
   // Backdate a file's mtime so the age gate treats it as stale. utimes takes seconds.
@@ -618,10 +790,8 @@ describe('GitTransport stale-lock recovery', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Phase 2 (2026-07-22): app-token credentials + auth-failure surfacing.
-// The invocation builder and the classifier are PURE — pinned directly. The
-// throw-wiring in pull()/push() is pinned by overriding the private git()
-// (cast) so no test ever needs a real network/auth failure.
+// App-token credentials and auth failures. The builder and classifier are pure; pull/push
+// wiring is pinned by overriding the private git().
 // ---------------------------------------------------------------------------
 
 import {
@@ -702,10 +872,7 @@ describe('GitTransport auth-failure surfacing', () => {
     return t;
   }
 
-  // 2026-09-16 (sync.md): a repo too damaged for git to open answered the remote
-  // probe with "no remote", so the engine went to provision one — which offline or
-  // signed-out throws before any corruption-guarded op runs — and the network-free
-  // repair never fired. The probe now classifies corruption where it first shows.
+  // A repo too damaged to open must not read as "no remote", or repair never runs offline.
   it('hasRemote(): a corrupt repo THROWS coded repo-corrupt instead of reading as "no remote"', async () => {
     const t = scripted({
       remote: { code: 128, stderr: 'fatal: not a git repository: /nowhere/.youcoded/sync.git' },
@@ -762,15 +929,8 @@ describe('GitTransport auth-failure surfacing', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Benign-allowlist intent pins.
-// LOCK_CONTENDED and NOTHING_TO_PUSH_YET were previously covered only
-// INCIDENTALLY, by tests written before the constants existed (pinning the
-// OLD "swallow every failure" behavior, not the deliberate allowlist). Without
-// a test that names the intent, anyone narrowing these regexes later gets a
-// failure that reads as "stale-lock reaping broke" or "first-push broke",
-// never "you narrowed the benign allowlist". These state the intent directly,
-// via the same scripted-git() technique as the auth-failure block above (no
-// real git subprocess, no real race needed to prove a policy decision).
+// Benign-allowlist intent: LOCK_CONTENDED and NOTHING_TO_PUSH_YET are deliberate, and
+// narrowing them must fail here. Scripted git(), no subprocess.
 // ---------------------------------------------------------------------------
 describe('GitTransport benign-allowlist intent', () => {
   const space: SyncSpace = { id: 'personal', kind: 'personal', root: '/nowhere' };
@@ -805,15 +965,9 @@ describe('GitTransport benign-allowlist intent', () => {
       diff: { code: 0, stdout: 'file.md' }, // something staged, so push() attempts a commit
       commit: { code: 128, stderr: LOCK_STDERR },
     });
-    // Must resolve, not throw — the lock at commit is exactly as benign as at
-    // add. Pin the EXACT shape, not just "resolves": a bare `.toBeDefined()`
-    // passes identically whether the fix's early return runs (real result
-    // {pushed:false, oversize:[]}) or the fix is missing entirely and every
-    // downstream unscripted call falls through to its `{code:0}` default,
-    // producing {pushed:true, commit:'', oversize:[]} — a silently wrong
-    // result that still satisfies `toBeDefined()`.
-    // `contacted: false`: the lock was lost before any push ran, so origin
-    // was never reached and "Last synced" must not move.
+    // A lock at commit is as benign as at add. Pin the exact shape: unscripted calls default
+    // to success, so `toBeDefined()` would pass without the early return. contacted:false
+    // because origin was never reached.
     await expect(t.push(space, 'msg')).resolves.toEqual({ pushed: false, contacted: false, oversize: [] });
   });
 
@@ -835,13 +989,8 @@ describe('GitTransport benign-allowlist intent', () => {
   it('LOCK_CONTENDED on `add` in pull() resolves benignly and never falls through to merge (`add` is the FIRST lock-taking op, so losing the race there leaves the tree state unknown — proceeding to merge would risk running on a dirty tree)', async () => {
     const t = scripted({
       add: { code: 128, stderr: LOCK_STDERR },
-      // Every other call is left unscripted, so it defaults to `{code:0}`.
-      // If the early return after `add` were missing, execution would sail
-      // straight through diff/hasRemote/fetch/rev-parse/rev-list all the way
-      // to `merge`, which would ALSO default to success — silently reporting
-      // `updated: true` for a pull that never actually ran a merge. The
-      // exact-shape assertion below catches that value; the mock-calls check
-      // proves `merge` specifically never ran.
+      // Unscripted calls default to success, so without the early return after `add` this would
+      // report a pull that never merged; hence the exact shape and the merge-not-called check.
     });
     // Lost the lock race BEFORE the fetch: origin was never reached, so this
     // cycle must not stamp "Last synced" either.
@@ -859,25 +1008,16 @@ describe('GitTransport benign-allowlist intent', () => {
       'rev-list': { code: 1, stderr: 'fatal: Invalid revision range' }, // origin/main doesn't exist yet
       push: { code: 1, stderr: 'error: src refspec main does not match any known revisions' },
     });
-    // Exact-shape pin, not a partial match: a bare `pushed: false` partial
-    // match passes for ANY resolution shape, including a false positive where
-    // `commit` ends up truthy (e.g. from a lock-contended commit leaking the
-    // prior HEAD sha) — the field that actually decides whether the "nothing
-    // was pushed" story is honest never gets checked. Pin the full result so
-    // a future regression at any field surfaces here.
-    // `contacted: true` — the recovery pull's fetch DID reach origin; only the
-    // push itself had nothing to send.
+    // Exact shape, not `pushed: false` alone, which passes with a leaked `commit`.
+    // contacted:true: the recovery pull's fetch did reach origin.
     await expect(t.push(space, 'msg')).resolves.toEqual({
       pushed: false, contacted: true, commit: undefined, oversize: [], updated: false, conflictCopies: [],
     });
   });
 
   it('corruption evidence wins over a co-occurring lock line: a stderr carrying BOTH lock contention AND corruption evidence throws repo-corrupt, never gets swallowed as benign', async () => {
-    // The 2026-07-27 incident shape: an orphaned index.lock not yet aged past
-    // lockStaleMs, sitting alongside a truncated loose object in the same
-    // stderr. Corruption must win — assertLocalOk checks corruption evidence
-    // BEFORE the benign allowlist, so this case can't be misclassified as a
-    // simple lock race.
+    // A fresh index.lock beside a truncated object in one stderr: corruption must win over the
+    // benign allowlist.
     const t = scripted({
       add: {
         code: 128,
@@ -889,11 +1029,8 @@ describe('GitTransport benign-allowlist intent', () => {
   });
 });
 
-// REAL-GIT PIN: the credentialed invocation must not disturb actual git ops.
-// A file:// remote never consults credential helpers, so what this validates
-// is that real git (all 3 CI OSes — incl. Git for Windows's sh, which executes
-// the `!`-prefixed inline helper) ACCEPTS the prepended -c flags + env on the
-// full init→push→pull cycle, and that no token ever lands in the repo config.
+// Real git accepts the credential -c flags and env (incl. Git for Windows' sh running the
+// `!` helper), and no token lands in any config.
 describe('GitTransport credentialed against real git', () => {
   it('full sync cycle succeeds with a token provider; token never reaches any git config', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gtc-'));
@@ -923,8 +1060,7 @@ describe('GitTransport credentialed against real git', () => {
   });
 });
 
-// Sync-safety 2026-09-23: files the app must never upload (secrets), and local
-// files a pull must never silently replace. Real git; fake bytes only.
+// Secrets are never uploaded, and a pull never silently replaces a local file.
 describe('GitTransport never-sync files and unmanaged local files', () => {
   const rawGit = (s: SyncSpace, args: string[]) => execFileSync('git', args, {
     cwd: s.root, encoding: 'utf8',

@@ -1,9 +1,5 @@
-// leak-probe.ts — measure what a closed chat leaves behind (R-4 phase 0).
-//
-// WHY: the cleanup plan said "about 100 per-chat lists, not proven which leak". This reads the size of every Map, Set and
-// array held directly on the real owner objects, so a test can open and close many chats and compare before/after.
-// It reads instance fields (including private ones) — closures inside factory functions are invisible to it, which is why
-// those owners (terminal-output-router, cc-outside-comments) are covered by their own tests instead.
+// Measures what a closed chat leaves behind: the size of every Map, Set and array held directly on the real owner
+// objects (private fields too). Closures inside factory functions are invisible; those owners have their own tests.
 export type Sizes = Record<string, number>;
 
 /** Sizes of every Map / Set / array held directly on `obj`, keyed `<label>.<field>`. */
@@ -31,4 +27,18 @@ export function activeResources(): Record<string, number> {
   const out: Record<string, number> = {};
   for (const name of process.getActiveResourcesInfo()) out[name] = (out[name] ?? 0) + 1;
   return out;
+}
+
+/**
+ * Waits until no kind of timer or handle is above `before`, and returns what still is (empty = nothing left).
+ * Not vi.waitFor: it runs a timer of its own, which this would count. setImmediate runs once, so it is left out.
+ */
+export async function settledResources(before: Record<string, number>, budgetMs = 15_000): Promise<Record<string, number>> {
+  const giveUpAt = Date.now() + budgetMs;
+  for (;;) {
+    const { Immediate: _ours, ...now } = activeResources();
+    const left = growth(before, now);
+    if (Object.keys(left).length === 0 || Date.now() > giveUpAt) return left;
+    await new Promise<void>((r) => { setImmediate(r); });
+  }
 }

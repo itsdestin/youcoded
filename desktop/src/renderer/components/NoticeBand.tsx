@@ -1,9 +1,5 @@
-// NoticeBand — the one thin band a notice is drawn in: the words, then Dismiss (outlined, leftmost), then the notice's own buttons
-// (outlined ones first, the filled main one last and rightmost).
-//
-// WHY one component (code-review consolidation): the chat's strip (ChatNoticeStrip) and the notice on the resume / handoff screens
-// (ScreenNotice) drew the same band with the same button order in two near-identical copies, which had started to drift. Both now
-// call this, so the band, the narrow-screen layout and the screen-reader roles can only change in one place.
+// NoticeBand: the one band a notice is drawn in, shared by ChatNoticeStrip and ScreenNotice.
+// Order: words, Dismiss, outlined buttons, filled main button rightmost.
 import type { ReactNode } from 'react';
 import { StatusStrip } from './ui/StatusStrip';
 import { Button } from './ui/Button';
@@ -27,15 +23,14 @@ export function NoticeBand({ tone, text, onDismiss, actions = [], className, mar
   /** Anything drawn inside the wrapper before the band (the screen-picture marker). */
   mark?: ReactNode;
 }) {
-  // WHY (R-phone): on a phone the buttons sit on their own full-width line under the words, as the design guide
-  // says for buttons that cannot share the line; beside the words they squeezed the sentence onto two lines.
+  // Phone: buttons on their own full-width line.
   const narrow = useNarrowViewport();
   const isError = tone === 'error';
   const hasButtons = !!onDismiss || actions.length > 0;
-  // Outlined ones first, the filled main one last, whatever order the caller listed them in.
+  // Filled button last, whatever the caller's order.
   const ordered = [...actions.filter((a) => !a.primary), ...actions.filter((a) => a.primary)];
   return (
-    // Error notices announce themselves to screen readers at once (C1); the rest wait their turn.
+    // Errors announce at once.
     <div className={className} role={isError ? 'alert' : 'status'} aria-live={isError ? 'assertive' : 'polite'}>
       {mark}
       <StatusStrip

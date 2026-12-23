@@ -12,7 +12,6 @@ const OFF = 'ask-about-this reference UX…';       // a chat on a device that i
 const AWAY = 'weekly budget review…';             // a chat only a device that is off holds
 const DOWN = 'sync health primary system…';       // a chat still arriving
 const OWN = 'fix chat scroll stick…';             // a chat on this device
-const RESUME = { do: 'click', target: { role: 'button', label: 'Resume session' } } as const;   // (the list's own title carries the same words)
 const params = (mesh = 'chats') => ({ mesh });
 
 const T = (name: string, extra: Partial<ScreenEntry>): ScreenEntry => ({ name, tags: ['chat', 'mesh', 'dialog'], params: params(), ...extra });

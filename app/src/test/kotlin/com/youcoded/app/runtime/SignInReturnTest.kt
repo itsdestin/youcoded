@@ -4,8 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pins which links open inside YouCoded's own window (so the app can come back) and which go to the plain browser.
- *  WHY (Destin, final review Q-12): every sign-in must return to the app, so each sign-in page has to be on this list. */
+/** Which links open in YouCoded's own window, so sign-in can return: every sign-in page must be listed. */
 class SignInReturnTest {
     @Test fun `claude and chatgpt sign-in pages stay in the app`() {
         assertTrue(SignInReturn.isSignInLink("https://claude.ai/oauth/authorize?code=true&client_id=x"))

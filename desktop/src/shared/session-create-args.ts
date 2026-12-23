@@ -1,34 +1,14 @@
-// ONE shape for "start a conversation", built in one place.
-//
-// WHY THIS FILE EXISTS (2026-09-10). Four surfaces call `session.create`: the
-// welcome form, SessionStrip's form, the Resume Browser (via App's
-// handleResumeSession) and the buddy floater's own form. Each hand-built the
-// argument object, and each had to remember the same four conditionals:
-//
-//   · a native session must NOT carry a Claude alias (the harness uses
-//     binding.modelId; session-manager's native branch ignores `model`), so
-//     sending one makes the payload lie about what will run;
-//   · `skipPermissions` is Claude-Code-only — a native session has no PTY and
-//     no permission flow, so a true here is silently meaningless;
-//   · `binding` is required for a fresh native session and meaningless for a
-//     Claude one;
-//   · `preset` (Assistant | Coder) is stamped at create, native only.
-//
-// The buddy form remembered NONE of them: it hardcoded `provider: 'claude'`,
-// so ChatGPT and local models were unreachable from the floater and a saved
-// non-Claude default was silently replaced with Claude Sonnet. That is the
-// drift this module exists to make impossible — a caller now answers "which
-// runtime, which model" and the conditionals are applied for it.
-//
+// ONE shape for "start a conversation": every screen that calls `session.create` builds it here, so the per-engine
+// rules (which fields a native or Antigravity session may carry) are applied once.
 // Pinned by tests/session-create-args.test.ts.
 
 /** Which engine runs the conversation. Mirrors RuntimeBinding's `Runtime`,
  *  restated here because this module is shared code and must not import from
  *  the renderer's component tree. */
-export type SessionRuntime = 'claude' | 'native';
+export type SessionRuntime = 'claude' | 'native' | 'antigravity';
 
 /** A native provider/model pair. Mirrors RuntimeBinding's `Binding`. */
-export interface SessionBinding {
+interface SessionBinding {
   providerId: string;
   modelId: string;
 }
@@ -52,11 +32,10 @@ export interface SessionCreateRequest {
   preset?: string;
   /** Set to resume a past conversation instead of starting a fresh one. */
   resumeSessionId?: string;
-  /** Text to prefill (not send) in the message box of the new session — how
-   *  Make a page opens a conversation with `/page-builder` ready to go. Main
-   *  already carries it (session-manager.ts → SessionInfo.initialInput →
-   *  InputBar); this is the typed builder catching up (Pages design review F5). */
+  /** Text to prefill (not send) in the new session's message box (Make a page). */
   initialInput?: string;
+  /** Antigravity only: agy's own thinking level (from its list). Dropped for the other engines. */
+  effort?: string;
 }
 
 /** The exact object `window.claude.session.create` expects. */
@@ -71,18 +50,22 @@ export interface SessionCreateArgs {
   preset?: string;
   resumeSessionId?: string;
   initialInput?: string;
+  effort?: string;
 }
 
-export function buildSessionCreateArgs(req: SessionCreateRequest): SessionCreateArgs {
+// Generic so a literal runtime stays literal in `provider` and the handoff types accept it without a cast.
+export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCreateRequest & { runtime: R }): SessionCreateArgs & { provider: R } {
   const native = req.runtime === 'native';
+  // Antigravity has no PTY, Claude alias, skip-permissions flag, binding or preset; its model is agy's own id.
+  const agy = req.runtime === 'antigravity';
   return {
     name: req.name,
     cwd: req.cwd,
     // Native has no PTY permission flow — never send a true it cannot honour.
-    skipPermissions: native ? false : (req.skipPermissions ?? false),
-    provider: req.runtime,
-    // A Claude alias is meaningless for a native session; omit it rather than
-    // letting a value left over from an earlier Claude pick ride along.
+    skipPermissions: native || agy ? false : (req.skipPermissions ?? false),
+    provider: req.runtime as R,
+    // A Claude alias is meaningless for a native session. For Antigravity `model` is agy's OWN family id (missing =
+    // agy's default).
     model: native ? undefined : req.model,
     binding: native ? (req.binding ?? undefined) : undefined,
     preset: native ? req.preset : undefined,
@@ -90,5 +73,7 @@ export function buildSessionCreateArgs(req: SessionCreateRequest): SessionCreate
     // WHY omitted unless true: a default must reach main as "not chosen", so a reopened chat keeps its own mode.
     ...(req.skipPermissionsChosen && !native ? { skipPermissionsChosen: true } : {}),
     ...(req.initialInput !== undefined ? { initialInput: req.initialInput } : {}),
+    // The level picked on an unopened Antigravity chat rides to its resume.
+    ...(agy && req.effort ? { effort: req.effort } : {}),
   };
 }

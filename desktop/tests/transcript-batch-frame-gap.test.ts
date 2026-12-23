@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 //
-// How many times a second a streaming reply redraws the chat must not depend on the display's refresh rate.
-// Perf fix 5 (2026-10-04): the batcher flushed once per animation frame, so a 180 Hz screen redrew ~150x a second
-// for ~150 words a second (the perf rig with its frame limit lifted: 146 redraws/s, main thread 86% busy, against
-// 60/s and ~45% at 60 Hz). The batcher now waits at least MIN_FLUSH_GAP_MS between frame-driven flushes.
-// These tests drive the REAL batcher with a hand-made display: frames at k/Hz seconds, words arriving at 150/s.
+// A streaming reply's redraw rate must not follow the display's refresh rate, so the batcher
+// waits MIN_FLUSH_GAP_MS between frame-driven flushes. Drives the real batcher on a
+// hand-made display.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { installTranscriptBatcher, type TranscriptBatcher } from '../src/renderer/state/transcript-batch';
 import type { ChatAction } from '../src/renderer/state/chat-types';
@@ -24,9 +22,8 @@ afterEach(() => { window.requestAnimationFrame = realRaf; window.cancelAnimation
 const word = (n: number): ChatAction => ({ type: 'TRANSCRIPT_ASSISTANT_TEXT', sessionId: 's1', uuid: `u${n}`, text: `w${n} `, timestamp: n, partId: 'p1' } as ChatAction);
 
 /**
- * Run `seconds` of a screen at `hz` with `perSec` words arriving evenly. `jitter` shifts every frame timestamp by up to
- * +-jitter ms (a fixed pseudo-random sequence). `switchAt` (seconds) changes the refresh rate to `hz2` from then on.
- * Returns the frame time of every flush (ms) and the number of words pushed.
+ * A screen at `hz` for `seconds` with words arriving evenly; `jitter` shifts frame times,
+ * `switchAt` changes to `hz2`. Returns flush times and words pushed.
  */
 function runScreen(batcher: TranscriptBatcher, flushAt: number[], hz: number, perSec: number, seconds: number, opts: { jitter?: number; stopWordsAt?: number; switchAt?: number; hz2?: number } = {}) {
   let pushed = 0, seed = 12345, t = 0;
@@ -53,18 +50,22 @@ function install() {
 const median = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
 const gaps = (a: number[]) => a.slice(1).map((v, i) => v - a[i]);
 
-describe('streamed text redraws about STREAM_REDRAW_TARGET_HZ (60) times a second on any display, never coarser than a 60 Hz frame', () => {
+describe('streamed text redraws about STREAM_REDRAW_TARGET_HZ (30) times a second on any display, never coarser than a 30 Hz step', () => {
   // [refresh rate, the step between redraws the rule must produce, ms]
-  const table: [number, number][] = [[50, 20], [59.94, 16.68], [60, 16.67], [72, 13.89], [75, 13.33], [90, 11.11], [100, 10], [120, 16.67], [144, 13.89], [165, 12.12], [180, 16.67], [240, 16.67], [360, 16.67]];
+  const table: [number, number][] = [[50, 20], [59.94, 33.37], [60, 33.33], [72, 27.78], [75, 26.67], [90, 33.33], [100, 30], [120, 33.33], [144, 27.78], [165, 30.3], [180, 33.33], [240, 33.33], [360, 33.33]];
   for (const jitter of [0, 1.5]) {
     for (const [hz, step] of table) {
       it(`${hz} Hz${jitter ? ' with +-1.5 ms timestamp jitter' : ''}: redraws every ~${step} ms`, () => {
         const { batcher, flushAt } = install();
         const pushed = runScreen(batcher, flushAt, hz, 150, 3, { jitter });
         const g = gaps(flushAt.slice(15)); // after the display's rate has been learned
-        expect(Math.abs(median(g) - step)).toBeLessThan(jitter ? 3.2 : 1.2);
-        // Never coarser than one 60 Hz frame (or one frame of a slower screen) plus the jitter.
-        expect(Math.max(...g)).toBeLessThanOrEqual(Math.max(16.67, 1000 / hz) + jitter * 2 + (jitter ? 1000 / hz : 0) + 0.5);
+        // With jittered timestamps a rate whose frames divide the 30 Hz step exactly (180 Hz: every 6th frame) can be
+        // estimated a hair slow and redraw one frame early (every 5th, 27.8 ms) — more redraws, never fewer, so the
+        // ceiling below still holds. Without jitter the step is exact.
+        expect(median(g)).toBeLessThan(step + (jitter ? 3.2 : 1.2));
+        expect(median(g)).toBeGreaterThan(step - (jitter ? 1000 / hz + 3.2 : 1.2));
+        // Never coarser than one 30 Hz step (or one frame of a slower screen) plus the jitter.
+        expect(Math.max(...g)).toBeLessThanOrEqual(Math.max(33.34, 1000 / hz) + jitter * 2 + (jitter ? 1000 / hz : 0) + 0.5);
         // Nothing lost, nothing reordered.
         expect(got.map((a: any) => a.timestamp)).toEqual(Array.from({ length: pushed }, (_, i) => i + 1));
         batcher.dispose();
@@ -76,13 +77,13 @@ describe('streamed text redraws about STREAM_REDRAW_TARGET_HZ (60) times a secon
     const { batcher, flushAt } = install();
     runScreen(batcher, flushAt, 60, 150, 6, { switchAt: 2, hz2: 180 });
     const at = (from: number, to: number) => gaps(flushAt.filter((t) => t >= from * 1000 && t < to * 1000));
-    expect(median(at(0.5, 2))).toBeCloseTo(16.67, 0);
-    expect(median(at(2.5, 6.1))).toBeCloseTo(16.67, 0); // 180 Hz: every 3rd frame
+    expect(median(at(0.5, 2))).toBeCloseTo(33.33, 0); // 60 Hz: every 2nd frame
+    expect(median(at(2.5, 6.1))).toBeCloseTo(33.33, 0); // 180 Hz: every 6th frame
     batcher.dispose();
     const second = install();
     runScreen(second.batcher, second.flushAt, 180, 150, 6, { switchAt: 2, hz2: 60 });
-    expect(median(gaps(second.flushAt.filter((t) => t >= 2500)))).toBeCloseTo(16.67, 0);
-    expect(Math.max(...gaps(second.flushAt.filter((t) => t >= 2500)))).toBeLessThan(20);
+    expect(median(gaps(second.flushAt.filter((t) => t >= 2500)))).toBeCloseTo(33.33, 0);
+    expect(Math.max(...gaps(second.flushAt.filter((t) => t >= 2500)))).toBeLessThan(36);
     second.batcher.dispose();
   });
 

@@ -1,10 +1,5 @@
-// The integration detail page (Google Workspace, Todoist, iMessage…). Moved out of
-// MarketplaceScreen.tsx in the 2026-10-04 detail redesign: it was a second, hand-copied
-// version of the plugin page that had drifted (its own 18px header, the words Esc and Close,
-// a full-width line under the header, hand-typed button classes, a coloured status
-// pill). It is now built from the same shell as every other detail page
-// (DetailPage.tsx) — only what an integration DOES differs: Install / Connect /
-// Uninstall, and the "finish setup" command after connecting.
+// The integration detail page, on the same shell as the others (DetailPage.tsx). Only what an
+// integration DOES differs: Install / Connect / Uninstall and the "finish setup" command.
 import React, { useState } from "react";
 import type { IntegrationEntry, IntegrationState } from "../../../shared/types";
 import { platformListDisplay } from "../../../shared/platform-display";
@@ -16,10 +11,7 @@ export type IntegrationCardItem = IntegrationEntry & { state: IntegrationState }
 
 export type IntegrationStatus = { text: string; tone: 'ok' | 'warn' | 'err' | 'neutral' | 'locked' };
 
-// WHY the shared tinted pill instead of STATUS_TONE_CLASS: those colour the WORDS
-// (green-400 / amber-400 text), which fails on the pale themes; the guide's status pill
-// keeps the colour in the tint and the words in the normal text colour (guide "Status
-// and notices"; decisions S-1).
+// Pill, not STATUS_TONE_CLASS: coloured words fail on pale themes.
 const PILL_TONE: Record<IntegrationStatus['tone'], PillTone> = {
   ok: 'ok', warn: 'warning', err: 'danger', neutral: 'neutral', locked: 'neutral',
 };
@@ -37,29 +29,21 @@ export function IntegrationDetailOverlay({
   statusBadge: IntegrationStatus;
   iconUrl?: string;
   platformBlocked: boolean;
-  platformBlockedName: string | null;  // e.g. "macOS" when blocked, else null
-  // Shown after install/connect when the integration has a postInstallCommand.
-  // Replaces the old auto-type-into-new-session flow.
+  platformBlockedName: string | null;  // e.g. "macOS"; null = not blocked
+  // Shown when the integration has a postInstallCommand.
   setupHint: { displayName: string; command: string } | null;
   onDismissSetupHint(): void;
   onOpenSetupSession(): void;
 }) {
-  // Which buttons show. Precedence (unchanged): platform-blocked > planned >
-  // deprecated > install-error > install-state — see the 2026-04-22 integration
-  // polish spec §6. WHY no button at all for blocked / planned / deprecated: those
-  // were DISABLED buttons reading "macOS only" / "Coming soon" / "Deprecated" — a
-  // status dressed as a button (guide "Card levels": nothing that isn't a button
-  // looks like one). The same words are the status pill on the top line.
-  // Likewise the disabled "Settings (Coming soon…)" button is gone: it did nothing.
+  // Precedence: platform-blocked > planned > deprecated > install-error > install state. The
+  // first three get no button: the status pill says it.
   const s = item.state;
   const blocked = platformBlocked && !!platformBlockedName;
   const unavailable = blocked || item.status !== 'available';
   let actions: React.ReactNode = null;
   if (!unavailable) {
     if (!s.installed) {
-      // WHY no button while it failed (small-fixes-1, guide "A failed action replaces the
-      // buttons it came from"): the failure notice below carries Try again inside
-      // it — the plugin and theme detail pages' InstallFailed, shared.
+      // While failed, the notice below carries Try again.
       if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }}>Install</Button></DetailActions>;
     } else if (!s.connected) {
       actions = (
@@ -73,9 +57,7 @@ export function IntegrationDetailOverlay({
     }
   }
 
-  // The big tile stays (marketplace-detail-3#M3-2), on one centre line with the name,
-  // description and buttons (marketplace-detail-4#M4-1 "row"). The integration's own icon
-  // image wins over the letter when it has one.
+  // The integration's own icon wins over the letter.
   const icon = (
     <div
       className="w-10 h-10 rounded-lg shrink-0 overflow-hidden bg-inset flex items-center justify-center text-on-accent text-lg font-semibold"
@@ -95,12 +77,7 @@ export function IntegrationDetailOverlay({
       description={item.tagline}
       actions={actions}
     >
-      {/* The error is a notice inside the item's card, words in the normal text colour
-          (guide "Status and notices"), not a red line clipped to 40 characters.
-          WHY InstallFailed (small-fixes-1): this box had no button — a dead end
-          (error-message-standards "Every error state offers an action"). The installer only
-          records an error from install(), so its action is the install again. An installed
-          integration with an error (none today) keeps its own buttons and a plain notice. */}
+      {/* The installer only records errors from install(), so the action is install again. */}
       {s.error && !s.installed && !unavailable && <InstallFailed name={item.displayName} message={s.error} onRetry={() => { void onInstall(); }} />}
       {s.error && (s.installed || unavailable) && <Callout tone="danger">{s.error}</Callout>}
       {setupHint && (
@@ -136,8 +113,6 @@ export function IntegrationDetailOverlay({
       label: 'Setup',
       side: true,
       node: (
-        // Setting rows, not a bulleted list: each is one fact with its own title
-        // (guide "Settings" → rows use the shared setting row).
         <div className="space-y-2">
           {setup.map((f) => <SettingRow key={f.title} variant="item" title={f.title} description={f.detail} />)}
         </div>
@@ -156,8 +131,6 @@ export function IntegrationDetailOverlay({
   );
 }
 
-/** What setting it up involves — derived from setup.type / requiresOAuth /
- *  postInstallCommand / platforms. No new registry fields. */
 function setupFacts(entry: IntegrationCardItem): Array<{ title: string; detail?: string }> {
   const out: Array<{ title: string; detail?: string }> = [];
   if (entry.setup.type === 'api-key' && entry.setup.keyName) out.push({ title: 'Needs an API key', detail: entry.setup.keyName });
@@ -167,12 +140,8 @@ function setupFacts(entry: IntegrationCardItem): Array<{ title: string; detail?:
   return out;
 }
 
-// Post-install / post-connect notice: the slash command the user must run to finish
-// setup, with Copy and a shortcut that creates an empty "Set up <X>" session (the user
-// still runs the command there — auto-typing raced the CLI's boot). WHY the info notice
-// with its buttons inside, at the right (guide "Status and notices"; decisions P-2):
-// it is a message about this one item, and its old accent box with a bare "Dismiss"
-// word was a look of its own.
+// The command the user must run, with Copy and a shortcut to an empty "Set up <X>" session
+// (typing it for them raced the CLI's boot).
 function SetupHint({ command, onDismiss, onOpenSetupSession }: {
   command: string;
   onDismiss(): void;
@@ -180,8 +149,6 @@ function SetupHint({ command, onDismiss, onOpenSetupSession }: {
 }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    // navigator.clipboard exists in Electron renderer; fall through silently if the
-    // API is missing so the user can still read + retype the command.
     try {
       if (navigator?.clipboard?.writeText) {
         void navigator.clipboard.writeText(command).then(() => {
@@ -189,7 +156,7 @@ function SetupHint({ command, onDismiss, onOpenSetupSession }: {
           setTimeout(() => setCopied(false), 2000);
         });
       }
-    } catch { /* ignore — user can still read the command */ }
+    } catch { /* the command stays readable */ }
   };
   return (
     <Callout

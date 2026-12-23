@@ -1,23 +1,15 @@
-// desktop/src/main/transcript-cwd.ts
-// The two transcript-ownership rules from the spec (§5.4). They answer
-// DIFFERENT questions and an earlier draft conflated them — read the spec
-// section before "simplifying" one into the other.
-//   R2 firstCwd(file)   — "which project does this SESSION belong to?"
-//                         First non-foreign cwd; 200-line cap is safe here
-//                         (observed max first-cwd line: 49).
-//   R1 r1CwdForDir(dir) — "which path does this slug DIRECTORY encode?"
-//                         Accept only a cwd that re-slugs to the dirname;
-//                         must scan WHOLE files (the motivating fork's
-//                         matching cwd first appears at line 279).
+// Two transcript-ownership rules that answer DIFFERENT questions; do not merge them.
+//   firstCwd(file): which project this SESSION belongs to (first non-foreign cwd; a 200-line cap is safe).
+//   r1CwdForDir(dir): which path a slug DIRECTORY encodes (only a cwd that re-slugs to the dirname;
+//   scans WHOLE files, since a fork's matching cwd can appear late).
 import fs from 'fs';
 import path from 'path';
 import { ccProjectSlug } from './slug-encoding';
 
-export const R2_SCAN_CAP = 200;
+const R2_SCAN_CAP = 200;
 const HEAD_BYTES = 512 * 1024;
 
-/** A cwd recorded by a PEER platform's device (materialized transcript) —
- *  must never be resolved on this one (spec risk 3: 376/648 files here). */
+/** A cwd recorded by a PEER platform's device (materialized transcript): never resolve it on this one. */
 export function isForeignCwd(cwd: string, platform: NodeJS.Platform = process.platform): boolean {
   if (platform === 'win32') return cwd.startsWith('/');
   return /^[A-Za-z]:[\\/]/.test(cwd);
@@ -31,21 +23,10 @@ function extractCwd(lineText: string): string | null {
   } catch { return null; }
 }
 
-// WHY chunked (2026-09-26): this read a fixed 512 KB head and decoded ALL of it
-// to a string, though the cwd is almost always within the first few lines. The
-// launch-time slug repair calls it for every transcript (~3,300 on a big
-// history): profiled at ~1.1 s of string decoding alone, part of a ~9 s repair.
-// Reading 16 KB at a time and stopping at the first match scans the same lines
-// in the same order — same 512 KB / 200-line bounds — without the waste.
+// Chunked: launch-time slug repair calls this for every transcript, and decoding the whole head is slow.
 const HEAD_CHUNK_BYTES = 16 * 1024;
 
-/** R2 — session origin.
- *  `platform` is a test seam: the foreign-cwd filter is platform-relative
- *  (see `isForeignCwd`), so callers that need to pin a specific platform
- *  (tests running fixtures on any CI OS) can override the default of
- *  `process.platform` here instead of only inside `isForeignCwd` itself —
- *  otherwise a POSIX fixture silently only tests correctly on POSIX runners
- *  (this exact gap turned 4 tests wrong on the Windows CI leg). */
+/** Session origin. `platform` is a test seam: the foreign-cwd filter is platform-relative. */
 export async function firstCwd(filePath: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   return scanFirstCwd(filePath, platform).catch(() => null);
 }
@@ -82,22 +63,17 @@ export async function scanFirstCwd(filePath: string, platform: NodeJS.Platform =
       }
       pending = pending.subarray(start);
     }
-    // The text after the last newline (end of file, or cut off at HEAD_BYTES)
-    // is still a line to the old split('\n') — scan it the same way.
+    // Text after the last newline (end of file, or cut at HEAD_BYTES) is still a line.
     if (lines < R2_SCAN_CAP && pending.length) return accept(pending.toString('utf8'));
     return null;
   }
-  // WHY .catch on close: a rejection thrown inside `finally` REPLACES the
-  // function's return value. An uncaught close failure would turn a successful
-  // read into a throw that climbs firstCwd -> r1CwdForDir -> resolveSlugToPath,
-  // which session-browser.ts awaits outside any try — so the whole Resume
-  // Browser listing would reject and show nothing. A failed close must stay
-  // invisible, never cost the listing.
+  // A rejection inside `finally` REPLACES the return value, and session-browser.ts awaits this outside any try:
+  // a failed close would blank the whole Resume Browser listing.
   finally { await fh?.close().catch(() => {}); }
 }
 
-/** Every cwd in the file — full read; used by R1's exhaustive tier. */
-export async function allCwds(filePath: string, platform: NodeJS.Platform = process.platform): Promise<string[]> {
+/** Every cwd in the file (full read). */
+async function allCwds(filePath: string, platform: NodeJS.Platform = process.platform): Promise<string[]> {
   let raw: string;
   try { raw = await fs.promises.readFile(filePath, 'utf8'); } catch { return []; }
   const out: string[] = [];
@@ -108,9 +84,7 @@ export async function allCwds(filePath: string, platform: NodeJS.Platform = proc
   return out;
 }
 
-/** R1 — directory identity. Tier 1 (cheap): each file's first cwd. Tier 2
- *  (exhaustive): every cwd in every file. Lowercased compare matches
- *  buildSlugToName's Windows case-drift convention (reconciler.ts). */
+/** Directory identity: each file's first cwd, then every cwd. Lowercased compare for Windows case drift. */
 export async function r1CwdForDir(dirPath: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   const dirName = path.basename(dirPath).toLowerCase();
   let files: string[] = [];

@@ -1,7 +1,4 @@
-/**
- * Minimal Electron stub for Vitest — prevents crashes when main-process
- * modules are imported in a Node.js test environment.
- */
+/** Minimal Electron stub so main-process modules import in Node tests. */
 import { vi } from 'vitest';
 
 export const app = {

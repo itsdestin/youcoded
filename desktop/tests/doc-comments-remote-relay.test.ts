@@ -1,9 +1,5 @@
-// Pins T3's remote relay (docs/active/specs/2026-09-26-doc-comments-build-
-// design.md §1.6, review 2 F6): docComments:list/add/watch/unwatch over the
-// WS remote-access surface reach the SAME main-process store desktop windows
-// use, and a WS-connected browser that called docComments:watch gets an
-// UNPROMPTED docComments:changed push when a comment changes elsewhere —
-// remote is explicitly NOT the same gap Android has (design §1.6).
+// docComments over WS remote access (design §1.6): the same main-process store as desktop, and a browser that
+// called docComments:watch gets an unprompted docComments:changed push.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'events';
 import fs from 'node:fs';
@@ -11,10 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { __resetDocCommentsWatcherForTest, initDocCommentsWatcher } from '../src/main/doc-comments/doc-comments-watcher';
 
-// Same three module-scope mocks remote-server.test.ts itself relies on to
-// import remote-server.ts at all (WebSocketServer, the HTTP listener, and
-// Tailscale detection) — copied rather than shared, per this suite's own
-// "a test lives with its feature" convention (test-suite-hygiene.md).
+// Same module mocks remote-server.test.ts needs to import remote-server.ts, copied so a test lives with its
+// feature.
 vi.mock('ws', async () => {
   const { EventEmitter: EE } = await import('events');
   class MockWebSocketServer extends EE {
@@ -54,13 +48,8 @@ vi.mock('http', async () => {
   return { default: { createServer }, createServer };
 });
 
-// F1 fix (post-T3 build review, blocker): remote-server.ts's docComments
-// cases now refuse an unrecognized projectRoot via the SAME gate desktop's
-// ipc-handlers.ts uses, with a live session's cwd (this.sessionRoots(),
-// sourced from sessionManager.listSessions()) counting as "known" — mirrors
-// design §1.4's useActiveProject.ts precedent. `cwds` lets each test register
-// whichever temp dir it uses as `root` so existing "legitimate path" cases
-// keep working under the new gate.
+// The same projectRoot gate as desktop: a live session's cwd counts as "known", so tests register their temp
+// root in `cwds`.
 function mockSessionManager(cwds: string[] = []): any {
   return Object.assign(new EventEmitter(), {
     listSessions: vi.fn(() => cwds.map((cwd) => ({ cwd, status: 'active' }))),
@@ -100,11 +89,7 @@ describe('docComments over remote access', () => {
     expect(sent[1].payload.comments).toHaveLength(1);
   });
 
-  // Code review 2026-09-27, Android F1 (cross-platform parity gap): mirrors
-  // doc-comments-ipc-handlers.test.ts's own new describe block — the remote
-  // WS surface used to pass `payload?.selector` straight through with NO
-  // validation at all (not even a TS cast), so this surface too could
-  // silently persist a comment with no selector where Android refuses.
+  // Desktop parity with Android: a missing selector is refused.
   it('refuses docComments:add over the WS surface when selector is missing (Android parity)', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager([root]), mockHookRelay(), mockRemoteConfig());
@@ -122,8 +107,7 @@ describe('docComments over remote access', () => {
     expect(sent[1].payload.comments ?? []).toHaveLength(0);
   });
 
-  // F4 (T5 implementation review): the renderer mints the comment id and
-  // sends it — the WS surface forwards it through, same as desktop IPC.
+  // The renderer mints the comment id; the WS surface forwards it.
   it('forwards a caller-supplied id straight through over the WS surface (F4, T5 review)', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager([root]), mockHookRelay(), mockRemoteConfig());
@@ -138,10 +122,7 @@ describe('docComments over remote access', () => {
     expect(sent[0].payload).toEqual({ ok: true, id: callerId });
   });
 
-  // Edit/delete build (2026-09-28, design doc §"Edit and delete"): the four
-  // new channels reach the SAME main-process store/dispatch over the WS
-  // surface, mirroring desktop IPC exactly (T3's own dispatch module is
-  // shared by both surfaces, so they can never disagree about this).
+  // Edit/delete share one dispatch module with desktop IPC.
   it('docComments:edit/:edit-reply/:delete/:delete-reply round-trip over the WS surface', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager([root]), mockHookRelay(), mockRemoteConfig());
@@ -188,13 +169,8 @@ describe('docComments over remote access', () => {
     expect(sent[7].payload.comments).toEqual([]);
   });
 
-  // T13 (redesigned 2026-09-27, threaded-comments-only, §4): a .xlsx target's
-  // mutations are real over the remote WS surface too (T3 built BOTH desktop
-  // IPC and this WS surface off the same dispatch module — they must never
-  // disagree about which formats are real). q3.xlsx has two sheets, so the
-  // write-side selector names `sheet` (§4.2). The fixture's own genuine
-  // legacy Notes are never surfaced any more (§4.1) — `list` reads zero until
-  // a real thread is added.
+  // .xlsx mutations are real over WS too. q3.xlsx has two sheets, so the selector names `sheet`; legacy Notes
+  // are never surfaced, so `list` reads zero until a thread is added.
   it('list on a .xlsx target reads the file over the WS surface; add writes for real', async () => {
     const fixturesDir = path.join(__dirname, 'fixtures', 'doc-comments');
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
@@ -268,14 +244,8 @@ describe('docComments over remote access', () => {
     __resetDocCommentsWatcherForTest();
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager([root]), mockHookRelay(), mockRemoteConfig());
-    // In production, ipc-handlers.ts's registerDocCommentsHandlers wires this
-    // SAME module-level watcher's emit callback (once, at app start) to
-    // include `remoteServer?.broadcast` alongside the webContents fan-out —
-    // this test drives only the remote-server half of that already-wired
-    // pipe, since it does not stand up the full ipc-handlers.ts dependency
-    // graph (doc-comments-ipc-handlers.test.ts pins the webContents half).
-    // `projectRoot` forwarded too (F3, T5 review) — mirrors ipc-handlers.ts's
-    // real production wiring, which this hand-rolled stand-in otherwise drifts from.
+    // ipc-handlers.ts wires this watcher's emit to remoteServer.broadcast once at start; this stand-in drives
+    // only that half (keep it matching, `projectRoot` included).
     initDocCommentsWatcher((sourcePath, projectRoot) => server.broadcast({ type: 'docComments:changed', payload: { path: sourcePath, projectRoot } }));
     const sent: any[] = [];
     const ws: any = { readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) };
@@ -382,13 +352,8 @@ describe('docComments over remote access', () => {
       expect(sent[0].payload).toEqual({ ok: false, error: 'path-not-tracked' });
     });
 
-    // Live-refresh review (2026-09-27, finding 1 — high): `docComments:watch`
-    // called `resolveWatchTarget` (the same function `list` uses to resolve
-    // its own target) but skipped Gate 2 entirely — a WS-connected client
-    // (already past password auth) could start a live filesystem watch on an
-    // arbitrary absolute `.docx`/`.xlsx` path with no `projectRoot`, learning
-    // "this file exists" and getting a live change signal for a path `list`
-    // on the SAME path would correctly refuse.
+    // A watch must pass the same gate `list` does, or an authenticated client could watch any absolute
+    // .docx/.xlsx and learn that it exists and when it changes.
     it('refuses to watch an untracked absolute .docx path with no projectRoot over remote', async () => {
       const fixturesDir = path.join(__dirname, 'fixtures', 'doc-comments');
       const loose = path.join(root, 'untracked-watch.docx');

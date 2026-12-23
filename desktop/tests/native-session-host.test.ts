@@ -6,7 +6,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore } from '../src/main/harness/session-store';
-import { NativeSessionHost, SUBAGENT_DISPLAY_TYPES, TRANSCRIPT_UNREADABLE_MESSAGE, mergeChildEvents } from '../src/main/harness/native-session-host';
+import { NativeSessionHost, SUBAGENT_DISPLAY_TYPES, mergeChildEvents } from '../src/main/harness/native-session-host';
+import { TRANSCRIPT_UNREADABLE_MESSAGE } from '../src/main/harness/chat-history';
 import { PermissionStore } from '../src/main/harness/permission-store';
 import { PermissionModeStore } from '../src/main/harness/permission-mode-store';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
@@ -27,47 +28,19 @@ import type { CatalogModel } from '../src/shared/provider-types';
 import { pngHeader, providerFileBytes } from './helpers/image-fixtures';
 import { looseData } from '../src/shared/transcript-event-types';
 
-/** Ceiling for this file's fire-and-forget-write polls, as a tries count at the
- *  10ms interval each loop already uses (1,500 x 10ms = 15s, matching the
- *  vi.waitFor default in tests/setup-waitfor.ts).
- *
- *  These loops DO wait on a real signal — the condition they break on — so the
- *  only thing wrong with them was the ceiling: 50 tries is 500ms, a number that
- *  held on an idle machine and lost on ubuntu CI 2026-08-28
- *  (`expected [] to deep equally contain …` — the permission rule was persisted,
- *  just not within half a second under load). An empty result then reads as
- *  "the feature did not run" rather than "this was slow". */
+/** Tries at 10ms (15s) for polls on fire-and-forget writes: 500ms lost on loaded CI, and an empty result reads as
+ *  "did not run". */
 const POLL_TRIES = 1_500;
 
 
-/** Remove a temp root a live NativeSessionHost was writing into.
- *
- *  `destroyAll()` does not drain the delegation ledger's writes — they are
- *  fire-and-forget by design (native-session-host.ts documents this: a failed
- *  bookkeeping write must never cost the user their session). So a `mutateJson`
- *  can still land inside `<root>/.youcoded/sessions` a tick after teardown
- *  begins, and a plain recursive remove then dies with
- *  `ENOTEMPTY: directory not empty` — a file appeared during its own walk.
- *  `force: true` does NOT cover that; it only swallows ENOENT.
- *
- *  Observed on ubuntu CI 2026-08-28 (a run otherwise fully green), failing a
- *  test that had already passed, because the teardown throws INTO the test.
- *
- *  maxRetries is Node's own answer: fs.rm retries EBUSY/EMFILE/ENFILE/ENOTEMPTY
- *  /EPERM with a linear backoff. Nothing is masked — a root that is genuinely
- *  un-removable still throws after the retries.
- */
+/** Remove a temp root a live NativeSessionHost was writing into. destroyAll() does not drain the fire-and-forget
+ *  ledger writes, so a plain recursive remove can hit ENOTEMPTY (`force` does not cover it): retry. */
 function rmHostRoot(dir: string): void {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
 }
 
-/** destroyAll(), then wait for the ledger writes it starts without waiting.
- *  WHY: tearing down a parent marks each still-running helper 'interrupted' in
- *  the ledger FIRE-AND-FORGET (native-session-host.ts destroyChildrenOf — by
- *  design, so a slow ledger lock never hangs a teardown). A test that recorded
- *  a running helper and then let afterEach delete the folder raced that write:
- *  rmdir hit ENOTEMPTY on '.youcoded/sessions' in CI (youcoded#533, Linux),
- *  even with rmHostRoot's retries. Waiting on the row itself is the signal. */
+/** destroyAll(), then wait for the ledger rows it writes without waiting ('interrupted' helpers), or teardown races
+ *  them (ENOTEMPTY in CI). */
 async function destroyAllAndSettle(h: any, cwd: string, parentId = 'root-1'): Promise<void> {
   const ledger = h.ledger;
   const running = (ledger?.listFor(cwd, parentId) ?? [])
@@ -83,10 +56,7 @@ async function destroyAllAndSettle(h: any, cwd: string, parentId = 'root-1'): Pr
 }
 
 
-// One turn, two steps: step 1 calls the (gated) Write tool; step 2 — after the
-// tool result — stops with text. A FRESH instance per factory call so the
-// per-step counter resets each turn. Write is chosen because it is permission-
-// gated in 'ask' mode but auto-allowed in 'full-auto' (rulesForMode).
+// One turn, two steps: a gated Write ('ask' prompts, 'full-auto' allows), then text. Fresh per factory call.
 const writeThenStop = () => scriptedModel([
   stream(toolCallChunk('c1', 'Write', { file_path: 'note.txt', content: 'hi' }), finishChunk('tool-calls')),
   stream(...textChunks('t', 'done'), finishChunk('stop')),
@@ -101,10 +71,7 @@ function firstAsk(h: NativeSessionHost): Promise<string> {
   });
 }
 
-// Task 8: resolves with the first transcript-event matching `match` — used to
-// catch a delivered host notice (a synthetic user-message with
-// data.injected === 'specialist-report', same shape a background specialist
-// report rides in on) without racing the delivery pass's own async timing.
+// Resolves with the first matching transcript event, e.g. a delivered host notice.
 function waitForEvent(h: NativeSessionHost, match: (e: any) => boolean): Promise<any> {
   return new Promise((res) => {
     const on = (e: any) => { if (match(e)) { h.off('transcript-event', on); res(e); } };
@@ -124,23 +91,12 @@ const CHUNKS = ([
 ] as unknown) as LanguageModelV4StreamPart[];
 const factory = async () => new MockLanguageModelV4({ doStream: async () => ({ stream: simulateReadableStream({ chunks: CHUNKS }) }) }) as any;
 
-// Fix pass 2 (Task 13): the constructor's 3rd param collapsed from a bare
-// contextLengthFor(binding) => Promise<number|null> into ONE closure that
-// also answers the engine's slot count (contextAndSlotsFor). Most fixtures
-// below don't care about either value — this stub answers "no source could
-// tell" for both, matching the old `async () => null`'s intent.
+// contextAndSlotsFor stub answering "no source could tell" for both values.
 const NO_CONTEXT = async () => ({ contextLength: null, totalSlots: null });
 
-// Task 11 inserted a 6th constructor param (pricingFor) right after the vision
-// resolver, so every construction that passes ANYTHING beyond the first five
-// now carries an explicit `undefined` in that slot — otherwise permissionStore
-// and everything after it would silently shift one position left. `undefined`
-// takes the param's own default, which answers "no published price".
+// Constructions passing anything past the fifth argument pass `undefined` for pricingFor (the sixth).
 
-// A ReadableStream that trickles chunks with a per-chunk delay so a turn can be
-// caught mid-stream (for the destroy-while-streaming test). The enqueue loop is
-// guarded so a mid-stream cancel (abort → iterator.return) doesn't surface as an
-// unhandled rejection.
+// Trickles chunks so a turn can be caught mid-stream; the loop tolerates a mid-stream cancel.
 function delayedStream(chunks: any[], delayMs: number): ReadableStream {
   return new ReadableStream({
     async start(controller) {
@@ -156,12 +112,8 @@ function delayedStream(chunks: any[], delayMs: number): ReadableStream {
 }
 const delayedFactory = async () => new MockLanguageModelV4({ doStream: async () => ({ stream: delayedStream(CHUNKS, 15) }) }) as any;
 
-// M1: host.send() is now SYNCHRONOUS (dispatch-only) — it no longer blocks
-// until the turn finishes, so tests that need to know a turn actually
-// completed must wait on the transcript-event stream instead of on send()'s
-// return value. Resolves once N 'turn-complete' events have been observed
-// (attach-after-send is safe: JS won't yield to the async turn until the
-// current synchronous call stack — including the send() call itself — empties).
+// send() only dispatches, so wait on the event stream: resolves at N 'turn-complete' events (attaching after send() is
+// safe).
 function waitForTurnComplete(host: NativeSessionHost, n: number): Promise<void> {
   return new Promise((resolve) => {
     let count = 0;
@@ -175,23 +127,12 @@ function waitForTurnComplete(host: NativeSessionHost, n: number): Promise<void> 
   });
 }
 
-// Resolve once `sessionId`'s turn is genuinely IN FLIGHT — the condition a LIVE
-// steer needs (postSteer delivers to a session mid-turn and parks the steer
-// otherwise). Waiting on the session's own first transcript event replaces a
-// fixed `setTimeout(…, 20)`, which was a guess that the turn had started: on a
-// loaded machine it had not, postSteer missed, the steer PARKED, and the
-// assertions below then failed as though the live-delivery logic were broken
-// (ROADMAP 2026-08-16, "a fixed 20ms delay stands in for a real completion
-// signal"). Attaching after send() is safe for the same reason
-// waitForTurnComplete documents: the async turn cannot run until the current
-// synchronous stack empties.
+// Resolves once the turn is IN FLIGHT (first transcript event), which a live steer needs; a fixed delay fails on a
+// loaded machine.
 function waitForTurnInFlight(host: NativeSessionHost, sessionId: string, timeoutMs = 10_000): Promise<void> {
   return new Promise((resolve, reject) => {
     const onEvent = (e: any) => {
-      // A child's events reach the host's listeners re-stamped under the
-      // PARENT's session id, with `data.agentId` naming the child that spoke
-      // (native-session-host.ts, createChild's transcript subscription) — so
-      // matching on e.sessionId alone never fires for a child.
+      // A child's events arrive under the PARENT's session id with `data.agentId` naming the child.
       if (e?.sessionId !== sessionId && e?.data?.agentId !== sessionId) return;
       clearTimeout(timer);
       host.off('transcript-event', onEvent);
@@ -207,10 +148,7 @@ function waitForTurnInFlight(host: NativeSessionHost, sessionId: string, timeout
   });
 }
 
-// A ModelFactory whose FIRST call throws (HarnessSession.send() catches this
-// inside its try/await and emits session-error, never a rejection) and whose
-// every later call succeeds via the plain `factory` stream — proves a
-// factory-throw turn doesn't strand the M1 send queue.
+// First call throws, later ones succeed: a factory-throw turn must not strand the send queue.
 function throwOnceFactory() {
   let calls = 0;
   return async () => {
@@ -426,11 +364,7 @@ describe('NativeSessionHost', () => {
     // forwards to the broker rather than re-implementing the lookup.
     const emitted: any[] = [];
     host.on('hook-event', (e) => emitted.push(e));
-    // Seed two pending asks straight through the broker — the public
-    // askPermission delegate was deleted (ROADMAP 2026-08-12: zero production
-    // callers; the shipped path is the askUser closure, which also threads
-    // permissionMode). This test only proves pendingAskEventsFor forwards to
-    // the broker, so seeding at the broker is the honest fixture.
+    // Seeded at the broker: only the forwarding by pendingAskEventsFor is under test.
     void (host as any).broker.ask({ sessionId: 's1', toolName: 'Bash', toolInput: { command: 'npm test' }, denyListed: false });
     void (host as any).broker.ask({ sessionId: 's2', toolName: 'Read', toolInput: {}, denyListed: false });
     const events = host.pendingAskEventsFor('s1');
@@ -463,16 +397,15 @@ describe('NativeSessionHost', () => {
     await waitForTurnComplete(host, 1);
     await host.drain('s-1');   // wait for the append chain to settle
     expect(seen.map((e) => e.type)).toContain('turn-complete');
-    const history = host.getHistory('s-1');
+    const history = await host.getHistoryAsync('s-1');
     expect(history).not.toBeNull();
     expect(history!.map((e) => e.type)).toEqual(['user-message', 'assistant-text', 'turn-complete']);
     expect(looseData(history![1]).text).toBe('Hi there');   // coalesced on disk
-    // 2026-09-16 C2: the IPC handlers read through the async twins, which must
-    // answer exactly what the sync forms do; isLive answers the tear-off's
+    // One page holds everything this short chat has, up to the cursor; isLive answers the tear-off's
     // boolean without reading anything.
     expect(await host.getHistoryAsync('s-1')).toEqual(history);
-    expect(await host.getHistoryPageAsync('s-1', null)).toEqual(host.getHistoryPage('s-1', null));
-    expect(await host.getHistoryPageAsync('s-1', 2)).toEqual(host.getHistoryPage('s-1', 2));
+    expect(await host.getHistoryPageAsync('s-1', null)).toEqual({ events: history, nextIndex: null, hasMore: false });
+    expect(await host.getHistoryPageAsync('s-1', 2)).toEqual({ events: history!.slice(0, 2), nextIndex: null, hasMore: false });
     expect(host.isLive('s-1')).toBe(true);
     expect(host.isLive('nope')).toBe(false);
     expect(await host.getHistoryAsync('nope')).toBeNull();
@@ -533,18 +466,16 @@ describe('NativeSessionHost', () => {
     const host2 = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null);
     const resumed = await host2.resume('s-1', root);
     expect(resumed).toBe(true);
-    expect(host2.getHistory('s-1')!.length).toBe(3);
+    expect((await host2.getHistoryAsync('s-1'))!.length).toBe(3);
     host2.send('s-1', 'again');
     await waitForTurnComplete(host2, 1);
     await host2.drain('s-1');
     // Two full turns now on disk: 2 × (user-message, assistant-text, turn-complete).
-    expect(host2.getHistory('s-1')!.length).toBe(6);
+    expect((await host2.getHistoryAsync('s-1'))!.length).toBe(6);
     await host2.destroyAll();
   });
 
-  // 2026-09-27: a transcript that EXISTS but cannot be read (a Windows lock) used
-  // to read as no events, so the session resumed with no model memory, silently,
-  // and its next turn republished that as the checkpoint.
+  // An unreadable (not missing) transcript must refuse resume, or the next turn republishes an empty memory.
   it('resume refuses, with a plain retryable message, when it cannot read the history', async () => {
     await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
     host.send('s-1', 'hello');
@@ -589,7 +520,7 @@ describe('NativeSessionHost', () => {
       expect(await host2.resume('s-1', root)).toBe(true);
       expect(locked).toBeLessThan(0);                     // the lock really was hit
     } finally { asyncSpy.mockRestore(); syncSpy.mockRestore(); syncBuiltinESMExports(); }
-    try { expect(host2.getHistory('s-1')!.length).toBe(3); }   // with its memory, not an empty one
+    try { expect((await host2.getHistoryAsync('s-1'))!.length).toBe(3); }   // with its memory, not an empty one
     finally { await host2.destroyAll(); }
   });
 
@@ -601,13 +532,8 @@ describe('NativeSessionHost', () => {
     expect(await host.getHistoryPageAsync('s-1', null)).not.toBeNull();
   });
 
-  // Task 6: resume() takes an optional bindingOverride — the RESUME-TIME model
-  // selector's pick, which must win over the persisted header binding. Ordering
-  // matters: ipc-handlers.ts reads nativeHost.modelForSession() for the eager
-  // loadModel() call the instant resume() returns, so the override has to be
-  // applied INSIDE resume() (constructing the HarnessSession with it) rather
-  // than via a post-hoc setBinding, which would race that read and load the
-  // header's (possibly-absent) model instead.
+  // The binding override must be applied INSIDE resume(): ipc-handlers reads modelForSession() for loadModel() as soon
+  // as it returns.
   it('resume applies a binding override before anything reads the model', async () => {
     await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'ulid-A', modelId: 'model-A' } });
     await host.destroy('s-1');
@@ -644,7 +570,7 @@ describe('NativeSessionHost', () => {
 
   it('list() surfaces sessions for the Resume Browser with provider tag', async () => {
     await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-    const rows = host.list();
+    const rows = await host.listAsync();
     expect(rows[0]).toMatchObject({ sessionId: 's-1', provider: 'native' });
   });
 
@@ -668,8 +594,8 @@ describe('NativeSessionHost', () => {
     expect(host.isIdle('s-ct')).toBe(true);
   });
 
-  it('getHistory returns null for unknown/non-native sessions (replay falls through to CC)', () => {
-    expect(host.getHistory('nope')).toBeNull();
+  it('getHistory returns null for unknown/non-native sessions (replay falls through to CC)', async () => {
+    expect(await host.getHistoryAsync('nope')).toBeNull();
   });
 
   // M1: send() is now synchronous and returns a NativeSendResult (not a
@@ -678,22 +604,20 @@ describe('NativeSessionHost', () => {
     expect(host.send('ghost', 'x')).toEqual({ status: 'failed', reason: 'not-live' });
   });
 
-  // ── A message typed while the session is still STARTING (2026-09-06) ───────
-  //
-  // Startup is not an ended conversation. The initializing refusal keeps drafts
-  // on the screen rather than acknowledging a non-durable early-send queue.
+    // ── A message typed while the session is still STARTING ───────
+    // Refused and kept as a draft, never acknowledged into a non-durable queue.
 
   it('refuses input during startup and only sends it after a fresh explicit submission', async () => {
     const creating = host.create({ sessionId: 's-warmup', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
     expect(host.send('s-warmup', 'keep as a draft')).toEqual({ status: 'failed', reason: 'initializing' });
     await creating; await host.drain('s-warmup');
     expect(host.queuedMessagesFor('s-warmup')).toEqual([]);
-    expect(host.getHistory('s-warmup')).toEqual([]);
+    expect(await host.getHistoryAsync('s-warmup')).toEqual([]);
     expect(host.send('s-warmup', 'keep as a draft')).toEqual({ status: 'sent' });
     await waitForTurnComplete(host, 1);
     await (host as any).live.get('s-warmup').running;
     await host.drain('s-warmup');
-    const typed = host.getHistory('s-warmup')!.filter(e => e.type === 'user-message');
+    const typed = (await host.getHistoryAsync('s-warmup'))!.filter(e => e.type === 'user-message');
     expect(typed).toHaveLength(1);
     expect(typed[0].data.text).toBe('keep as a draft');
   });
@@ -703,7 +627,7 @@ describe('NativeSessionHost', () => {
     expect(host.send('s-warmup2', 'first').status).toBe('failed');
     expect(host.send('s-warmup2', 'second').status).toBe('failed');
     await creating; await host.drain('s-warmup2');
-    expect(host.getHistory('s-warmup2')).toEqual([]);
+    expect(await host.getHistoryAsync('s-warmup2')).toEqual([]);
     expect(host.queuedMessagesFor('s-warmup2')).toEqual([]);
   });
 
@@ -730,7 +654,7 @@ describe('NativeSessionHost', () => {
     expect(host.removeQueued('s-warmup4', 'unaccepted')).toBe(false);
     expect(host.sendQueuedNow('s-warmup4', 'unaccepted')).toBe(false);
     await creating; await host.drain('s-warmup4');
-    expect(host.getHistory('s-warmup4')!.filter(e => e.type === 'user-message')).toHaveLength(0);
+    expect((await host.getHistoryAsync('s-warmup4'))!.filter(e => e.type === 'user-message')).toHaveLength(0);
     await host.destroy('s-warmup4');
   });
 
@@ -747,10 +671,6 @@ describe('NativeSessionHost', () => {
     await doomed.destroyAll();
   });
 
-  // The old 'overlapping send() does not reject: second resolves false' pin is
-  // superseded by the M1 send queue below ('overlapping send queues FIFO and
-  // both turns complete in order') — an overlapping send is now FIFO'd, not
-  // dropped, so that assertion no longer describes the contract.
 
   it('destroy() while a stream is mid-emit: no throw, coherent prefix persisted', async () => {
     const store = new SessionStore(new NativeHome(root));
@@ -770,15 +690,8 @@ describe('NativeSessionHost', () => {
     await midHost.destroyAll();
   });
 
-  // SINGLE-WRITER GUARD (2026-07-18, investigation Break 4). resume() used to
-  // wire a fresh HarnessSession without touching an existing live one. wire()
-  // overwrites this.live's entry, but the ORPHAN's transcript-event listener
-  // closes over the OLD entry — so it kept appending to the same JSONL, giving
-  // two writers unordered against each other (native-home.ts:5-7 says session
-  // files are single-writer by design, which is why they carry no file lock).
-  //
-  // Asserts on APPEND CALLS, not on map state: the map entry is not what keeps
-  // the orphan alive, so a map-shaped assertion would pass on the broken code.
+  // Single-writer guard: an orphaned session keeps appending through its listener (session files have no lock). Assert
+  // on APPEND CALLS: a map-shaped assertion passes on the broken code.
   it('resume() on an id that is still live destroys the orphan — no second writer', async () => {
     const store = new SessionStore(new NativeHome(root));
     const appends: string[] = [];
@@ -805,10 +718,7 @@ describe('NativeSessionHost', () => {
     const resumed = await orphanHost.resume('s-orphan', root);
     expect(resumed).toBe(true);
 
-    // Everything the old session could still have written must already be done:
-    // resume() awaits destroy(), which aborts the stream, drains the append chain
-    // and flushes the open part. Give the old stream's remaining chunk delays
-    // (15ms each) generous room to fire if the abort did NOT take.
+    // resume() awaited destroy(), so give the old stream's remaining chunk delays time to fire if the abort failed.
     const afterResume = appends.length;
     // settle (negative assertion): the aborted stream must write nothing more.
     await new Promise((r) => setTimeout(r, 120));
@@ -836,7 +746,7 @@ describe('NativeSessionHost', () => {
     await waitForTurnComplete(failHost, 1);
     await failHost.drain('s-f');
     expect(threw).toBe(true);
-    const types = failHost.getHistory('s-f')!.map((e) => e.type);
+    const types = (await failHost.getHistoryAsync('s-f'))!.map((e) => e.type);
     expect(types).toContain('user-message');   // persisted before the failure
     expect(types).toContain('turn-complete');  // chain kept going after the failure
     await failHost.destroyAll();
@@ -877,11 +787,7 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // ---- Task 4: the host tears down the pooled MCP connections at the SAME
-  // app-quit path as its own sessions (destroyAll() is confirmed the real
-  // teardown method — invoked by ipc-handlers.ts cleanup() from main.ts's
-  // window-all-closed handler). Without this, an MCP server subprocess would
-  // outlive the app.
+  // ---- destroyAll() (the app-quit path) must close pooled MCP connections, or server subprocesses outlive the app.
   describe('MCP teardown', () => {
     it('destroyAll() also tears down the pooled MCP connections', async () => {
       const mcpDestroyAll = vi.fn(async () => {});
@@ -982,7 +888,7 @@ describe('NativeSessionHost', () => {
       const marked = new Promise<void>(resolve => { entered = resolve; });
       const realMark = ledger.markInjectionAttempted.bind(ledger);
       const mark = vi.spyOn(ledger, 'markInjectionAttempted').mockImplementation(async (...args) => { await realMark(...args); entered(); await held; });
-      (h as any).queueDelivery('closing-report');
+      (h as any).deliveries.queueDelivery('closing-report');
       await marked;
       const running = (h as any).live.get('closing-report').running;
       const closing = h.destroy('closing-report'); finish(); await Promise.all([closing, running]);
@@ -1018,7 +924,7 @@ describe('NativeSessionHost', () => {
       });
       let outgoing: Promise<void> | undefined;
       try {
-        (h as any).queueDelivery(id); await marked;
+        (h as any).deliveries.queueDelivery(id); await marked;
         outgoing = (h as any).live.get(id).running;
         // Close must not await an optional/outgoing pass. Let the replacement scan
         // the still-stamped record before allowing that old pass to clean it up.
@@ -1027,7 +933,7 @@ describe('NativeSessionHost', () => {
         // WHY: reopen no longer scans by itself; the user's next message is what reaches the report.
         expect(h.send(id, 'continue').status).toBe('sent');
         await (h as any).live.get(id).running;
-        expect((h as any).pendingDeliveryParents.has(id)).toBe(false);
+        expect((h as any).deliveries.pendingDeliveryParents.has(id)).toBe(false);
         expect(ledger.listFor(root, id)[0].injectionAttempted).toBe(true);
         expect(model).toHaveBeenCalledOnce(); // the user's own turn only: the stamped report is not injected yet
         finish(); await outgoing;
@@ -1062,7 +968,7 @@ describe('NativeSessionHost', () => {
       });
       let outgoing: Promise<void> | undefined;
       try {
-        (h as any).queueDelivery(id); await oldReady;
+        (h as any).deliveries.queueDelivery(id); await oldReady;
         outgoing = (h as any).live.get(id).running;
         const oldToken = ledger.listFor(root, id)[0].deliveryClaimId;
         await h.destroy(id); await h.resume(id, root);
@@ -1099,7 +1005,7 @@ describe('NativeSessionHost', () => {
       const realMark = ledger.markInjectionAttempted.bind(ledger);
       vi.spyOn(ledger, 'markInjectionAttempted').mockImplementation(async (...args) => { await realMark(...args); entered(); await held; });
       try {
-        (h as any).queueDelivery(id); await marked;
+        (h as any).deliveries.queueDelivery(id); await marked;
         const outgoing = (h as any).live.get(id).running;
         await h.destroy(id); await h.resume(id, root);
         await (h as any).live.get(id).running;
@@ -1107,14 +1013,11 @@ describe('NativeSessionHost', () => {
         const writes = vi.spyOn(home, 'mutateJson').mockRejectedValueOnce(failed).mockRejectedValueOnce(failed);
         finish(); await outgoing; await (h as any).live.get(id).running;
         expect(writes).toHaveBeenCalledTimes(2); // cancellation + one recovery pass; no busy retry loop
-        expect((h as any).pendingDeliveryParents.has(id)).toBe(true);
+        expect((h as any).deliveries.pendingDeliveryParents.has(id)).toBe(true);
         expect(model).not.toHaveBeenCalled();
         writes.mockRestore();
         expect(h.send(id, 'storage recovered')).toMatchObject({ status: 'sent' });
-        // WHY: wait for the turn itself (entry.running resolves when the whole drain, report
-        // splice + model request, has finished). The old wait on `delivered` + drain() only
-        // flushed the transcript append chain: `delivered` flips BEFORE the model request is
-        // dispatched, so slow storage let the model-call assertion run first (2026-11-14 flake).
+        // Wait on entry.running: `delivered` flips BEFORE the model request is dispatched.
         await (h as any).live.get(id).running;
         await h.drain(id);
         expect(ledger.listFor(root, id)[0].delivered).toBe(true);
@@ -1140,7 +1043,7 @@ describe('NativeSessionHost', () => {
       vi.spyOn(ledger, 'markInjectionAttempted').mockImplementation(async (...args) => { await realMark(...args); entered(); await held; });
       const realMutate = home.mutateJson.bind(home);
       try {
-        (h as any).queueDelivery(id); await marked;
+        (h as any).deliveries.queueDelivery(id); await marked;
         const outgoing = (h as any).live.get(id).running;
         await h.destroy(id);
         // Fail only the cancellation write, leaving subsequent recovery writes healthy.
@@ -1235,17 +1138,8 @@ describe('NativeSessionHost', () => {
       expect(release).toHaveBeenCalledTimes(1);
     });
 
-    // Destroy → resume → destroy across two generations of ONE session id:
-    // each destroy releases exactly one lease, the right one, exactly once.
-    //
-    // WHAT THIS DOES NOT PROVE: it does not discriminate a per-entry lease from
-    // a sessionId-keyed "most recent lease" map — that mutation was run and
-    // this test still passed, because sequentially the most-recent lease IS the
-    // correct one. The generation-discrimination that IS load-bearing lives in
-    // McpManager and is mutation-tested there (mcp-manager.test.ts, "the
-    // outgoing generation of a resumed session..."). What this pins is the
-    // plainer contract: a resume acquires a FRESH lease rather than reusing the
-    // old one, and no generation's lease is ever released twice or skipped.
+    // A resume acquires a FRESH lease and each generation releases its own exactly once. Telling generations apart is
+    // tested in mcp-manager.test.ts; this does not.
     it('each generation of a resumed session releases its own lease exactly once', async () => {
       const releaseA = vi.fn(async () => {});
       const releaseB = vi.fn(async () => {});
@@ -1287,18 +1181,8 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // ---- Task 6 review fix 2: the per-parent slot/writer bookkeeping had zero
-  // host-level tests before this — everything exercising it went through
-  // tools/task.ts's fakes (task-tool.test.ts), which never touch the REAL host
-  // methods. Drives reserveSpecialist/releaseReservation directly, keyed by an
-  // arbitrary parent id (no live session needed — these are pure bookkeeping
-  // over host-owned Maps, enforced independently of whether a parent session
-  // actually exists).
-  //
-  // Task 1 (plan 1b): tryReserveSpecialistSlot/releaseSpecialistSlot are gone
-  // — reserveSpecialist folds the slot check AND the writer-busy check into
-  // ONE synchronous call, so a throw or an await between "checked" and "set"
-  // can no longer let two parallel Task calls both win the same reservation.
+  // ---- Per-parent slot/writer bookkeeping on the REAL host: reserveSpecialist checks and sets in ONE synchronous call,
+  // so two parallel Task calls cannot both win.
   // ----
   describe('specialist slot + writer-lock bookkeeping', () => {
     it('ceiling: HOSTED_MAX_CONCURRENT_SPECIALISTS reserves succeed for one parent, the next is refused', () => {
@@ -1328,10 +1212,7 @@ describe('NativeSessionHost', () => {
       const refilled = host.reserveSpecialist('A', { writer: false });    // one freed → one more fits
       expect(refilled.ok).toBe(true);
       if (refilled.ok) tokens.push(refilled.token);
-      // Release every reservation currently held (back at the ceiling after the
-      // line above) down to zero — the map entry must not linger at 0 forever
-      // (releaseReservation's own header: "so a parent that never delegates
-      // again doesn't linger in the map").
+      // Release everything: the map entry must not linger at 0.
       for (const t of tokens) host.releaseReservation(t);
       expect((host as any).specialistSlots.has('A')).toBe(false);
     });
@@ -1342,15 +1223,7 @@ describe('NativeSessionHost', () => {
     });
 
     it('writer lock: busy only for the parent that holds it, never an unrelated parent; clearing it frees the parent up', () => {
-      // WHY read the map directly rather than through a query method:
-      // isSpecialistWriterBusy was removed as dead production code (nothing
-      // outside tests ever called it — reserveSpecialist inlines the same
-      // check). No public setter exists either — spawnSpecialist/
-      // bindReservation is the only production writer, and it always tears
-      // the lock back down before ever returning. Reaching the Map directly
-      // is how a sibling Task call's in-flight writer lock — read while it is
-      // still IN FLIGHT — actually gets pinned at the host level rather than
-      // only through task-tool.test.ts's fakes.
+      // Reads the Map directly: there is no query method, and the lock only exists while a spawn is in flight.
       expect((host as any).activeWriterChild.has('A')).toBe(false);
       (host as any).activeWriterChild.set('A', 'child-x');
       expect((host as any).activeWriterChild.has('A')).toBe(true);
@@ -1359,14 +1232,7 @@ describe('NativeSessionHost', () => {
       expect((host as any).activeWriterChild.has('A')).toBe(false);
     });
 
-    // ---- Task 1 (plan 1b): the actual fix. 1a's writer-lock gate was a
-    // check-then-set split across an await (tools/task.ts checked
-    // isWriterBusy(), native-session-host.ts's spawnSpecialist set the lock
-    // AFTER await createChild(...)) — safe only because the driver ran one
-    // tool at a time. Two Task calls issued in the SAME parallel tool-call
-    // step interleave at that await, and both could see "not busy" before
-    // either set the lock. reserveSpecialist closes that window by doing the
-    // check AND the set in one synchronous call. ----
+    // ---- Parallel Task calls in one step interleave at an await, so the writer check and set must be one call. ----
     it('reserves slot and writer atomically — two synchronous writer reservations, second refused', () => {
       const a = host.reserveSpecialist('parent-1', { writer: true });
       const b = host.reserveSpecialist('parent-1', { writer: true });
@@ -1387,12 +1253,6 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // ---- Task 13: maxSpecialistsFor now resolves the PARENT'S OWN live
-  // CapabilityProfile snapshot (capability-profile.ts's maxConcurrentSpecialists)
-  // instead of the flat HOSTED_MAX_CONCURRENT_SPECIALISTS constant — a local
-  // session's real ceiling can be smaller than hosted's. The fallback constant
-  // above still applies whenever no live session backs the parent id (the
-  // 'never created' cases in the describe block above). ----
   describe('the assumed window for an unknown custom endpoint', () => {
     const providerTypeFor = async () => 'openai-compatible';
     it('follows whether the context lookup says the address is on this computer', async () => {
@@ -1431,18 +1291,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Fix pass (gap the review found): DiscoveredModel.totalSlots was built and
-    // tested at the capability-profile.ts layer, but nothing threaded a REAL
-    // engine reading into it — every local session silently fell back to the
-    // conservative floor of 1, a regression from the pre-Task-13 flat cap of 4.
-    // This is the closing link: a contextAndSlotsFor closure that answers a
-    // live 2-slot reading for a KNOWN local model (qwen3.6-35b-moe matches
-    // KNOWN_MODELS, 'full' tier, same modelId capability-profile.test.ts
-    // already proves clamps to a live reading) must make the HOST actually
-    // enforce 2, not 1 and not the hosted 4. Fix pass 2 folds the old separate
-    // slotCountFor closure into this same one — see the constructor param's
-    // comment for why that removes the shared-state race this test's sibling
-    // (below, "no cross-talk") now covers directly.
+    // A live 2-slot engine reading for a KNOWN local model must make the HOST enforce 2, not the floor of 1 or the
+    // hosted 4.
     it('a KNOWN local model with a live 2-slot engine reading caps reservations at 2', async () => {
       const localTwoSlots = async (b: any) => ({ contextLength: b.providerId === 'local' ? 8192 : 200_000, totalSlots: b.providerId === 'local' ? 2 : null });
       const h = new NativeSessionHost(
@@ -1455,22 +1305,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Fix pass 2 concurrency regression: the OLD design shared one /props
-    // reading between two closures (contextLengthFor, slotCountFor) through a
-    // variable scoped at the ipc-handlers.ts wiring site — correct only if
-    // every resolveContextAndProfile call awaited both closures back-to-back
-    // with nothing else able to run in between. Two local-engine sessions
-    // starting while the OTHER is still mid-resolution is exactly the
-    // interleaving that variable could not survive. The new design has no
-    // shared state to interleave: this drives two overlapping create() calls
-    // for two DIFFERENT local bindings with two DIFFERENT slot counts and
-    // proves each session's resolved cap is its own — never the other's,
-    // never zeroed by the other landing in between.
-    // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): the engine is asked for a
-    // model's slot count at create/resume/swap, BEFORE the model is loaded —
-    // and engine-manager's status-first read deliberately never loads one, so
-    // the answer is "unknown" and the cap falls to the one-helper floor. The
-    // first turn loads the model; the host now re-reads once after it.
+    // Two overlapping create() calls with different slot counts: each gets its own cap (no shared state).
+    // Also: slot count is asked BEFORE the model loads, so "unknown" floors to one helper until the post-turn re-read.
     it('a local model whose slots were unknown at create re-reads them after its first turn and lifts the cap', async () => {
       let reads = 0;
       const lateSlots = async (b: any) => ({
@@ -1503,22 +1339,14 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Fix 2026-09-16: the post-turn re-read's guard asked about the helper CAP
-    // alone and returned before applying the re-read contextLength. At create the
-    // model is usually not resident, so the window came from the model-less
-    // /props branch — the configured -c, which the server may have clamped down
-    // for VRAM. This refresh is the one chance to replace that guess with the
-    // engine's real n_ctx, and it was skipped whenever the cap happened to match,
-    // leaving the context gauge's DENOMINATOR wrong for the whole session — and
-    // wrong optimistically, so the window looked roomier than it was.
+    // The post-turn re-read must apply a corrected context window even when the helper cap is unchanged, or the gauge's
+    // denominator stays an optimistic guess.
     it('applies a corrected context window after the first turn even when the helper cap is unchanged', async () => {
       let reads = 0;
       const lateWindow = async (b: any) => {
         const first = reads++ === 0;
         return b.providerId === 'local'
-          // Cap: unknown first (→ the one-helper floor), then 1 — the SAME cap,
-          // which is what used to make the whole reading get dropped. Window:
-          // the configured 32k guess first, then the engine's real 8k.
+                    // Unknown cap first (floor 1), then 1: the SAME cap, with a new window.
           ? { contextLength: first ? 32_768 : 8192, totalSlots: first ? null : 1 }
           : { contextLength: 200_000, totalSlots: null };
       };
@@ -1540,9 +1368,7 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Review 2026-09-16: a picker swap that lands WHILE the post-turn re-read
-    // is in the air must win — the stale reading is for the model the user
-    // just left and must not put the session back on it.
+    // A picker swap landing mid re-read must win over the stale reading.
     it('a model swap landing during the post-turn re-read is not reverted by it', async () => {
       let releaseRead: () => void = () => {};
       let reads = 0;
@@ -1582,17 +1408,8 @@ describe('NativeSessionHost', () => {
     it('two overlapping local-engine session starts each resolve their OWN slot count — no cross-talk', async () => {
       let releaseA: () => void;
       const stallA = new Promise<void>((res) => { releaseA = res; });
-      // Both ids must match a KNOWN_MODELS entry — an unknown local model hits
-      // the Layer 3 fallback, which floors to 1 UNCONDITIONALLY regardless of
-      // totalSlots (capability-profile.ts's localFallback), which would mask
-      // the exact cross-talk this test exists to catch. 'model-a' hits the
-      // Qwen 3.6 MoE entry, 'model-b' the Qwen 3.5 9B entry — different
-      // families, so a mix-up between them is unambiguous.
-      //
-      // model-a's read stalls mid-flight (simulating its /props round trip
-      // still being in the air) until the test explicitly releases it —
-      // model-b's read resolves immediately, landing WHILE model-a is still
-      // pending. The old shared-variable design could not tell these apart.
+      // Both ids must match KNOWN_MODELS: an unknown local model floors to 1 and masks cross-talk. model-a's read
+      // stalls until released while model-b's resolves.
       const contextAndSlotsFor = async (b: any) => {
         if (b.modelId === 'model-a-qwen3.6-35b-moe') { await stallA; return { contextLength: 8192, totalSlots: 2 }; }
         return { contextLength: 8192, totalSlots: 4 };
@@ -1602,8 +1419,7 @@ describe('NativeSessionHost', () => {
       );
 
       const createA = h.create({ sessionId: 'race-a', cwd: root, binding: { providerId: 'local', modelId: 'model-a-qwen3.6-35b-moe' } });
-      // Started WHILE createA is still stalled inside its own contextAndSlotsFor
-      // await — the exact overlap the review flagged.
+      // Started while createA is still stalled.
       await h.create({ sessionId: 'race-b', cwd: root, binding: { providerId: 'local', modelId: 'model-b-qwen3.5-9b' } });
       releaseA!();
       await createA;
@@ -1644,14 +1460,7 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Task 6c: the visionSupportFor closure's discovered value must actually
-    // reach the resolved profile — this is the step that turns the catalog
-    // plumbing (CatalogModel.supportsVision, DiscoveredModel.supportsVision,
-    // visionFor()'s precedence) from dead fields into the real fix. A cloud
-    // OpenRouter binding has no VISION_PROVIDERS default (openrouter is a
-    // transport), so `true` from the closure is the ONLY way this profile
-    // could come out true — pinning that a bare provider-default read would
-    // fail this exact assertion.
+    // OpenRouter has no vision default, so only the closure's `true` can make this pass.
     it('a discovered supportsVision:true from visionSupportFor reaches the resolved profile', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
@@ -1662,13 +1471,7 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // T18 / design §E5 — the same wiring, now for a LOCAL model. This is the
-    // whole point of the task: a local model that ships a vision projector must
-    // reach a session with supportsVision: true, exactly as an OpenRouter
-    // vision model does. local-engine is deliberately NOT in VISION_PROVIDERS
-    // (it is a transport — the same engine serves vision and text-only GGUFs),
-    // and 'mystery-3b' matches no KNOWN_MODELS entry, so the closure's `true`
-    // is the ONLY thing in the system that can make this assertion pass.
+    // Same for a LOCAL-ENGINE binding: 'mystery-3b' matches no known model, so only the closure can say true.
     it('a discovered supportsVision:true reaches the profile of a LOCAL-ENGINE binding too', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
@@ -1692,10 +1495,7 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // The other half of the same wiring: a closure that can't answer (null —
-    // "no source could answer", e.g. an OpenRouter cache miss or a non-OpenRouter
-    // provider) must leave the profile EXACTLY as it resolved before this task —
-    // openrouter has no VISION_PROVIDERS default, so this pins supportsVision: false.
+    // null ("no source could answer") leaves the profile as resolved: supportsVision false.
     it('visionSupportFor returning null leaves the profile exactly as it was before this task', async () => {
       const h = new NativeSessionHost(
         new SessionStore(new NativeHome(root)), factory, contextAndSlotsFor as any, providerTypeFor as any,
@@ -1706,11 +1506,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // FIX-3 (whole-branch review): the registry context ceiling is a LOCAL concern.
-    // matchKnownModel keys only on the model-id regex, so a HOSTED model whose id
-    // matches a local family (OpenRouter `qwen/qwen3.5-9b` → the local Qwen 3.5 9B
-    // entry, ceiling 262144) must NOT be clamped — its real cloud window (1M here)
-    // passes through untouched. The identical id on a local-engine binding IS clamped.
+    // The registry context ceiling is for LOCAL bindings only: a hosted model matching a local id regex keeps its real
+    // window.
     const contextOf = (h: NativeSessionHost, id: string) => ((h as any).live.get(id).session as any).opts.contextLength;
 
     it('a NON-local binding matching a registry family is NOT clamped to the registry ceiling', async () => {
@@ -1809,20 +1606,14 @@ describe('NativeSessionHost', () => {
     });
 
     it('stamps the CURRENT permission mode on each ask — a full-auto deny-listed ask carries full-auto', async () => {
-      // A model that calls deny-listed Bash: the ONLY ask full-auto still
-      // raises, and exactly the renderer's safety-stop condition
-      // (permissionMode === 'full-auto' && denyListed). Mode is flipped AFTER
-      // create(), so a wiring-time snapshot would report 'ask' — this pins the
-      // read-at-ask-time behavior.
+      // Deny-listed Bash is the only ask full-auto raises. Mode flips AFTER create(), pinning read-at-ask-time.
       const bashFactory = async () => scriptedModel([
-        stream(toolCallChunk('c1', 'Bash', { command: 'git push origin master' }), finishChunk('tool-calls')),
+        // Spelled on its own line with extra spaces to prove the deny list still catches it.
+        stream(toolCallChunk('c1', 'Bash', { command: 'git add .\ngit   push origin master' }), finishChunk('tool-calls')),
         stream(...textChunks('t', 'done'), finishChunk('stop')),
       ]) as any;
       const p = new NativeSessionHost(
-        // 3rd arg must be NO_CONTEXT (an object-returning stub), not a bare
-        // `async () => null` — the constructor's 3rd param answers BOTH
-        // context length and slot count in one closure (Task 13), so a plain
-        // null return fails the destructure in resolveContextAndProfile.
+        // 3rd arg answers context AND slots, so it must return an object.
         new SessionStore(new NativeHome(root)), bashFactory, NO_CONTEXT, async () => null, async () => null, undefined,
         new PermissionStore(new NativeHome(root)), '9.9.9',
       );
@@ -1905,14 +1696,8 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // ---- M5 2a Task 7: revocation that reaches a LIVE session ----
-  // The whole feature rests on this. buildDecide() unions the on-disk rules with
-  // the per-session `rememberedFor` map on EVERY permission decision, so deleting
-  // a rule from disk alone leaves a running session still granting exactly what
-  // the user just revoked. These tests drive REAL turns (writeFactory builds a
-  // fresh scripted model per turn, so every turn genuinely re-attempts the gated
-  // Write) and assert on whether the session asks again — the only observable
-  // that proves the revoke actually landed.
+  // ---- Revocation must reach a LIVE session: buildDecide unions disk rules with `rememberedFor`. Real turns; the only
+  // proof is that it asks again.
   describe('revokeRule / revokeProject', () => {
     const binding = { providerId: 'openrouter', modelId: 'm' } as const;
 
@@ -1993,11 +1778,7 @@ describe('NativeSessionHost', () => {
       fs.mkdirSync(spacedCwd); fs.mkdirSync(dashedCwd);
       expect(nativeStoreSlug(spacedCwd)).toBe(nativeStoreSlug(dashedCwd));   // the premise
 
-      // A store that never grants and never persists: rulesFor is always [], so
-      // the ONLY thing that can make either session grant is its in-memory copy —
-      // which is precisely what a slug-keyed drop has to clear in BOTH sessions.
-      // (A real store would also mean the first session's disk write silently
-      // pre-granted the second one, so it could never build an in-memory copy.)
+      // rulesFor is always [], so only each session's in-memory copy can grant; a slug-keyed drop must clear both.
       const memoryOnlyStore = {
         rulesFor: async () => [] as any[],
         remember: async () => { /* no-op */ },
@@ -2094,13 +1875,8 @@ describe('NativeSessionHost', () => {
       await p.destroyAll();
     });
 
-    // D2 (2026-08-26) — the cross-project bucket. A grant on a specialist the
-    // user defined in a folder THEY own is promised, on the card and in
-    // Settings, to apply "in every project". It only does if the store files it
-    // under CROSS_PROJECT_SLUG and every project's decide unions that in — and
-    // if revoking reaches every live session, since no session's cwd slugs to a
-    // key containing a space. These drive the REAL buildDecide, so the whole
-    // union (disk bucket + this session's memory) is what answers.
+    // A grant on a user-folder specialist applies "in every project": filed under CROSS_PROJECT_SLUG, unioned by every
+    // decide, and revocation must reach every live session. Drives the REAL buildDecide.
     describe('saved admin approvals', () => {
       it('reads a Full Auto admin grant across projects and stops using it immediately on mode change or revocation', async () => {
         const store = new PermissionStore(new NativeHome(root));
@@ -2317,9 +2093,7 @@ describe('NativeSessionHost', () => {
       await restarted.destroyAll();
     });
 
-    // The chip used to read the mode before create() had set it and keep the
-    // 'ask' fallback; the push is what corrects it, so it must carry the REAL
-    // mode, and every change must be pushed too.
+    // The push must carry the REAL mode, on start, resume and every change: the chip reads before create() sets it.
     it('pushes the real mode when a session starts, resumes, or changes', async () => {
       const h = hostWithHome();
       const pushed: Array<{ sessionId: string; mode: string }> = [];
@@ -2328,6 +2102,8 @@ describe('NativeSessionHost', () => {
       expect(pushed).toEqual([{ sessionId: 'p1', mode: 'auto-edit' }]);
       h.setPermissionMode('p1', 'full-auto');
       expect(pushed.at(-1)).toEqual({ sessionId: 'p1', mode: 'full-auto' });
+      // The mode file is written in the background: wait on it, or the write races afterEach (ENOTEMPTY).
+      await vi.waitFor(() => expect(new PermissionModeStore(new NativeHome(root)).get('p1')).toBe('full-auto'));
       await h.destroy('p1');
       pushed.length = 0;
       expect(await h.resume('p1', root)).toBe(true);
@@ -2338,14 +2114,7 @@ describe('NativeSessionHost', () => {
 
   // ---- M1: per-session FIFO send queue + honest sent/queued/failed result ----
   describe('send queue (M1)', () => {
-    // A fresh host per test, driven by delayedFactory (15ms/chunk) so a turn
-    // stays genuinely in flight across several synchronous send() calls —
-    // that's the window these tests exercise (queueing, the cap, interrupt,
-    // destroy). Note send() itself sets entry.inFlight = true SYNCHRONOUSLY
-    // before returning, so the queueing behavior below would hold even against
-    // the fast `factory`; delayedFactory is used because it's what the brief
-    // that authored these scenarios specifies and it makes the in-flight
-    // window robust against future timing changes.
+    // delayedFactory keeps a turn in flight across several synchronous send() calls (queueing, cap, interrupt, destroy).
     let host: NativeSessionHost;
     let id: string;
 
@@ -2360,8 +2129,8 @@ describe('NativeSessionHost', () => {
       expect(host.send('ghost', 'x')).toEqual({ status: 'failed', reason: 'not-live' });
     });
 
-    // One-core R5-4a: the waiting messages are announced as the host's queue, so every screen (not only the one that sent them) draws and
-    // can cancel the same strip. Each change is ONE announcement carrying the whole queue.
+    // Waiting messages are announced as the host's queue, the whole queue per change, so every screen can draw and
+    // cancel them.
     it('announces the queue on every change: a message waits, is cancelled, is sent next', async () => {
       const seen: Array<Array<{ queueId: string; content: string }>> = [];
       host.on('queue-changed', (e: any) => { expect(e.sessionId).toBe(id); seen.push(e.queue.map((q: any) => ({ queueId: q.queueId, content: q.content }))); });
@@ -2480,7 +2249,7 @@ describe('NativeSessionHost', () => {
         h.on('transcript-event', (e: any) => { if (e.type === 'user-message') events.push(e); });
         const huge = path.join(root, 'huge.png'); fs.writeFileSync(huge, pngHeader(2904, 17528));
         const small = path.join(root, 'small.png'); fs.writeFileSync(small, pngHeader(610, 3686));
-        (h as any).queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
+        (h as any).deliveries.queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
         await started;
         expect(h.send(sid, 'picture', [huge], [small]).status).toBe('queued');
         release();
@@ -2511,7 +2280,7 @@ describe('NativeSessionHost', () => {
         const seen: string[] = [];
         h.on('transcript-event', (e: any) => { if (e.type === 'user-message') seen.push(e.data.text); });
         if (start === 'user turn tail') h.send(sid, 'opening');
-        (h as any).queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
+        (h as any).deliveries.queueHostNotice(sid, 'notice', { kind: 'shell', runs: [] }, 'test');
         await started;
         const receipts = ['one', 'two', 'three'].map((text) => h.send(sid, text));
         expect(receipts.every((r) => r.status === 'queued')).toBe(true);
@@ -2654,7 +2423,7 @@ describe('NativeSessionHost', () => {
       vi.spyOn(entry.session, 'runNotice').mockImplementation(async () => { entered(); await gate; });
       const seen: string[] = [];
       host.on('transcript-event', (e: any) => { if (e.type === 'user-message') seen.push(e.data.text); });
-      (host as any).queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
+      (host as any).deliveries.queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
       await started;
       const head = host.send(id, 'head') as { status: 'queued'; queueId: string };
       const follower = host.send(id, 'follower') as { status: 'queued'; queueId: string };
@@ -2680,13 +2449,13 @@ describe('NativeSessionHost', () => {
       const failing = async () => { entered(); await gate; throw new Error('notice failed'); };
       vi.spyOn(entry.session, 'runNotice').mockImplementation(failing);
       vi.spyOn(entry.session, 'spliceNotice').mockImplementation(failing);
-      (host as any).queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
+      (host as any).deliveries.queueHostNotice(id, 'notice', { kind: 'shell', runs: [] }, 'test');
       await started;
       const sent = host.send(id, 'survivor');
       release();
       expect(sent.status).toBe('queued');
       await waitForTurnComplete(host, 1);
-      expect((host as any).pendingHostNotices.get(id)).toHaveLength(1);
+      expect((host as any).deliveries.pendingHostNotices.get(id)).toHaveLength(1);
       expect(host.removeQueued(id, (sent as { queueId: string }).queueId)).toBe(false);
     });
 
@@ -2745,13 +2514,7 @@ describe('NativeSessionHost', () => {
       host.on('transcript-event', (e) => events.push(e));
       host.send(id, 'long');           // delayedFactory turn
       host.send(id, 'queued-survivor');
-      // M1 ordering fix (2026-07-22): send() now defers the turn dispatch one
-      // macrotask (setImmediate) so the invoke reply beats the transcript
-      // event. Interrupting in the SAME tick as send() would race that gap
-      // and no-op (the abort controller doesn't exist until the deferred turn
-      // actually starts — see the WHY comment on send()); a real user's stop
-      // click is always at least one tick after their send, so wait a
-      // macrotask before interrupting so the turn is genuinely in flight.
+      // send() defers dispatch one macrotask, so an interrupt in the same tick would no-op.
       await new Promise((r) => setImmediate(r));
       host.interrupt(id);
       await waitForTurnComplete(host, 1);    // survivor's turn
@@ -2764,11 +2527,7 @@ describe('NativeSessionHost', () => {
       expect(survivorMsgIdx).toBeGreaterThan(interruptIdx); // the queue only drains AFTER the interrupt settles turn 1
     });
 
-    // 2026-09-09 — Stop means quiet. Before this, a background report that
-    // landed after Stop started a fresh model turn on its own (isIdle() was
-    // true the moment the turn ended, and the delivery pass runs at every
-    // turn's tail). Pinned here as the composition the two older pins never
-    // covered together: "the queue survives Stop" + "delivery is idle-boundary".
+    // Stop means quiet: a background report landing after Stop must not start a turn until the next user message.
     describe('Stop holds background deliveries until the next user message', () => {
       const shellNotice = (n: string) => ({
         text: `[Background command ${n} finished · exit 0 · 1s]\n$ echo ${n}\n${n}\nFull log: /tmp/${n}.txt`,
@@ -2786,7 +2545,7 @@ describe('NativeSessionHost', () => {
         expect(events.map((e) => e.type)).toContain('user-interrupt');
         // The helper finishes while the user is (deliberately) silent.
         const n = shellNotice('sh-after');
-        (host as any).queueHostNotice(id, n.text, n.meta);
+        (host as any).deliveries.queueHostNotice(id, n.text, n.meta);
         await settle();
         expect(host.isIdle(id)).toBe(true);                                         // nothing woke the session
         expect(events.filter((e) => e.data?.injected)).toEqual([]);                  // nothing was delivered
@@ -2815,7 +2574,7 @@ describe('NativeSessionHost', () => {
         host.send(id, 'long');
         await new Promise((r) => setImmediate(r));
         const n = shellNotice('sh-during');
-        (host as any).queueHostNotice(id, n.text, n.meta);   // parent busy: only parked
+        (host as any).deliveries.queueHostNotice(id, n.text, n.meta);   // parent busy: only parked
         host.interrupt(id);
         await (host as any).live.get(id).running;
         await settle();
@@ -2838,7 +2597,7 @@ describe('NativeSessionHost', () => {
         host.send(id, 'queued-survivor');
         await new Promise((r) => setImmediate(r));
         const n = shellNotice('sh-queued');
-        (host as any).queueHostNotice(id, n.text, n.meta);
+        (host as any).deliveries.queueHostNotice(id, n.text, n.meta);
         host.interrupt(id);
         await waitForTurnComplete(host, 1);     // the survivor's turn
         const types = events.map((e) => e.type);
@@ -2852,7 +2611,7 @@ describe('NativeSessionHost', () => {
         // tail's drain and inFlight clearing is parked until the next boundary, as it always was.)
         await (host as any).live.get(id).running;
         const later = shellNotice('sh-later');
-        (host as any).queueHostNotice(id, later.text, later.meta);
+        (host as any).deliveries.queueHostNotice(id, later.text, later.meta);
         await waitForTurnComplete(host, 1);     // counts from here: the notice's own turn
         expect(events.filter((e) => e.type === 'turn-complete')).toHaveLength(2);
       });
@@ -2882,36 +2641,21 @@ describe('NativeSessionHost', () => {
       expect(events.some((e) => e.type === 'user-message' && e.data.text === 'never-sent')).toBe(false);
     });
 
-    // Fix for the ack-vs-transcript ordering race: send() now defers runTurns()
-    // one macrotask (setImmediate) past its synchronous return so the invoke
-    // reply beats the transcript-event. This opens a one-tick gap where a
-    // destroy() landing in the SAME tick as send() (before the setImmediate
-    // callback fires) races the still-scheduled turn: destroy() removes the
-    // session's listeners synchronously, so when runTurns eventually calls
-    // entry.session.send() the turn still runs (see the WHY comment on
-    // send()) but is a zombie — no listener is left to forward or persist
-    // anything. Must not throw and must not emit for the dropped text.
+    // destroy() in the same tick as send() races the deferred turn, which then runs with no listeners: it must not
+    // throw or emit.
     it('destroy in the same tick as send() drops the turn without unhandled rejection', async () => {
       const events: any[] = [];
       host.on('transcript-event', (e) => events.push(e));
       host.send(id, 'same-tick');
       await expect(host.destroy(id)).resolves.toBeUndefined(); // no throw, no unhandled rejection
-      // Give the deferred runTurns (setImmediate) + the now-zombie turn's
-      // delayed stream room to play out in the background — it must stay
-      // silent (destroy() already tore down the session's listeners).
-      // settle (negative assertion): no user message may surface.
+      // settle: give the deferred zombie turn time to play out; it must stay silent.
       await new Promise((r) => setTimeout(r, 150));
       expect(events.some((e) => e.type === 'user-message' && e.data.text === 'same-tick')).toBe(false);
     });
   });
 
-  // ---- Task 9: quiesce (takeover/teardown) ----
-  // quiesce is deliberately STRONGER than interrupt(): interrupt aborts only the
-  // current turn and lets the M1 FIFO queue keep draining (pinned above:
-  // "interrupt aborts the current turn only"). For a takeover that is WRONG — a
-  // queued message would start a NEW turn AFTER the flush and append past it,
-  // corrupting the transcript the requester is about to pull. quiesce guarantees
-  // the opposite: after it resolves, NO further appends happen until a new send.
+  // ---- quiesce is stronger than interrupt(): no queued message may start a turn and append past the takeover's flush.
+  // After it resolves, no appends until a new send.
   describe('quiesce (takeover/teardown)', () => {
     it('quiesce clears the queue, aborts mid-stream, and no appends occur after it resolves', async () => {
       const store = new SessionStore(new NativeHome(root));
@@ -2940,11 +2684,7 @@ describe('NativeSessionHost', () => {
       const appendSpy = vi.spyOn(store, 'append');
       const qHost = new NativeSessionHost(store, delayedFactory, NO_CONTEXT, async () => null, async () => null);
       await qHost.create({ sessionId: 'qz2', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-      // send() and quiesce() in the SAME synchronous tick. send() defers its
-      // runTurns dispatch one macrotask (setImmediate), so an interrupt that ran
-      // in this same tick would MISS the turn (the AbortController doesn't exist
-      // until runTurns actually starts it). quiesce awaits one macrotask FIRST, so
-      // it catches the just-dispatched turn and aborts it.
+      // Same tick: send() has not started the turn yet; quiesce awaits one macrotask first so it catches it.
       qHost.send('qz2', 'same-tick');
       await qHost.quiesce('qz2');
 
@@ -2958,9 +2698,7 @@ describe('NativeSessionHost', () => {
       await qHost.destroyAll();
     });
 
-    // A send arriving WHILE quiesce is winding down (idle session, so it would
-    // dispatch a fresh turn) used to run a whole turn on the old device before
-    // the handoff. It is refused instead, and the renderer keeps the draft.
+    // A send during quiesce is refused (the renderer keeps the draft), or a turn runs on the old device.
     it('a send that arrives while quiesce is in progress, or after it, is refused until the takeover ends', async () => {
       const store = new SessionStore(new NativeHome(root));
       const qHost = new NativeSessionHost(store, delayedFactory, NO_CONTEXT, async () => null, async () => null);
@@ -2980,6 +2718,32 @@ describe('NativeSessionHost', () => {
       await qHost.destroyAll();
     });
 
+    it.each(['a skill turn', 'a manual summary'])('quiesce does not resolve while %s is still running', async (kind) => {
+      const qHost = new NativeSessionHost(new SessionStore(new NativeHome(root)), delayedFactory, NO_CONTEXT, async () => null, async () => null);
+      await qHost.create({ sessionId: 'qz5', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      const entry = (qHost as any).live.get('qz5');
+      let release!: () => void; let entered!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const started = new Promise<void>((r) => { entered = r; });
+      const hold = async () => { entered(); await gate; };
+      if (kind === 'a skill turn') {
+        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
+        vi.spyOn(entry.session, 'runSkill').mockImplementation(hold);
+        expect(await qHost.invokeSkill('qz5', 's')).toEqual({ ok: true });
+      } else {
+        vi.spyOn(entry.session, 'compactNow').mockImplementation(async () => { await hold(); return { ok: false, reason: 'interrupted' }; });
+        void qHost.compact('qz5');
+      }
+      await started;
+      let done = false;
+      const quiesced = qHost.quiesce('qz5').then(() => { done = true; });
+      await new Promise((r) => setTimeout(r, 40)); // settle (negative assertion)
+      expect(done).toBe(false);
+      release();
+      await quiesced;
+      await qHost.destroyAll();
+    });
+
     // The same refusal guards every other way a quiesced session could start
     // work past the takeover's flush: /compact, /clear, a skill, and an idle
     // delivery pass (a finished specialist's report waking the model).
@@ -2994,7 +2758,7 @@ describe('NativeSessionHost', () => {
       expect(await qHost.compact('qz4')).toEqual({ ok: false, reason: 'not-live' });
       expect(qHost.clear('qz4')).toEqual({ ok: false, reason: 'not-live' });
       expect(await qHost.invokeSkill('qz4', 'any-skill')).toEqual({ ok: false, reason: 'not-live' });
-      (qHost as any).kickIdleDeliveryPass('qz4');
+      (qHost as any).deliveries.kickIdle('qz4');
       expect((qHost as any).live.get('qz4').inFlight).toBeFalsy();
 
       // settle (negative assertion): no appends after quiesce.
@@ -3004,9 +2768,8 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // ---- Specialists (plan 1a, Task 5): createChild mints a CHILD session —
-  // an ordinary HarnessSession marked by parentage, cold-started, with a
-  // charter-capped tool + permission surface and no route to a user ask.
+  // ---- Specialists: createChild mints a cold CHILD session with a charter-capped tool and permission surface and no
+  // route to a user ask.
   describe('specialist children', () => {
     const EXPLORER = resolveSpecialist('explorer')!;
     // Boot a host we hold the store handle for (the suite's shared `host`
@@ -3118,12 +2881,7 @@ describe('NativeSessionHost', () => {
       } finally { await h.destroyAll(); }
     });
 
-    // Task 14: opts.binding, when tools/task.ts already resolved an override
-    // (a designated tier or a validated specific id), is what the CHILD
-    // actually launches on — not the parent's own binding. Every field that
-    // reads `binding` downstream (the header, retainModel's ref-count, the
-    // child's own HarnessSession) must agree on the OVERRIDE, not silently
-    // fall back to the parent's.
+    // opts.binding (an override already resolved) is what the CHILD launches on, everywhere `binding` is read.
     it('createChild launches on opts.binding when one is given, not the parent\'s own model', async () => {
       const { store, h } = await withParent();
       const override = { providerId: 'anthropic', modelId: 'claude-opus-5' };
@@ -3189,11 +2947,8 @@ describe('NativeSessionHost', () => {
       const names = toolNames(h, childId);
       expect(names).not.toContain('Skill');                // …the child cannot
       expect(names).not.toContain('Task');                 // depth 1 by toolset omission
-      // Explicit-suppression pin: the child was HANDED an empty catalog rather
-      // than left to fall back to createSkillCatalog(). Both look identical in
-      // this suite (the sandboxed HOME has no skills either), so only reading
-      // back what was injected can tell them apart — and in production that is
-      // the difference between "no skills" and "the user's whole library".
+      // Read back the injected catalog: the sandboxed HOME has no skills either way, but in production the fallback is
+      // the user's whole library.
       const injected = (childSession(h, childId) as any).opts.skillCatalog;
       expect(injected.list()).toEqual([]);
       expect(() => injected.load('journal')).toThrow(/No skill named/);
@@ -3205,7 +2960,7 @@ describe('NativeSessionHost', () => {
     it('children are hidden from the Resume Browser list', async () => {
       const { h } = await withParent();
       await h.createChild('root-1', { specialist: EXPLORER, prompt: 'p', workDir: root, parentToolCallId: 'tc-1' });
-      expect(h.list().map((r) => r.sessionId)).toEqual(['root-1']);
+      expect((await h.listAsync()).map((r) => r.sessionId)).toEqual(['root-1']);
       await h.destroyAll();
     });
 
@@ -3227,10 +2982,7 @@ describe('NativeSessionHost', () => {
     });
 
     it("the child runs inside the launch envelope: a parent 'ask' for an in-charter tool never prompts", async () => {
-      // Worker charter is read-write and lists Write; the parent sits in the
-      // default 'ask' mode, where Write would normally raise a permission ask.
-      // The envelope (the user's approval at spawn) converts that to an allow —
-      // and no ask may reach the broker, because a child has no user.
+      // The spawn approval (envelope) converts Write's ask to allow; no ask may reach the broker.
       const WORKER = resolveSpecialist('worker')!;
       const writeOnce = () => scriptedModel([
         stream(toolCallChunk('c1', 'Write', { file_path: 'child-note.txt', content: 'hi' }), finishChunk('tool-calls')),
@@ -3249,13 +3001,7 @@ describe('NativeSessionHost', () => {
     });
 
     it("the destructive deny-list cuts through the envelope, but now ROUTES to the parent instead of hard-denying", async () => {
-      // Critical review fix (plan 1a): launch consent (the envelope) is consent
-      // for the specialist's CHARTER of work, not for `rm -rf` — spec §5 says no
-      // charter or envelope overrides the destructive deny-list. Worker is
-      // read-write and has Bash, and the parent sits in the default 'ask' mode
-      // where the deny-list layer marks `rm *` denyListed. Plan 1b Task 8 flips
-      // the OUTCOME of that (a real user can now approve it) without touching
-      // the invariant itself (the envelope still never silently overrides it).
+      // The envelope approves the CHARTER of work, never the deny-list (`rm *`); a real user can approve it.
       const WORKER = resolveSpecialist('worker')!;
       fs.writeFileSync(path.join(root, 'marker.txt'), 'do not delete me');
       const rmOnce = () => scriptedModel([
@@ -3311,9 +3057,7 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Ask first, websites (2026-10-31): the helper's launch approval never named any
-    // website, so its first visit to a site reaches the person through the PARENT's
-    // card (naming the helper), and approving it lets the fetch run.
+    // The launch approval names no website: the first visit asks through the PARENT's card.
     it('a helper visiting a new website in Ask first asks the person, even with its launch approved', async () => {
       const RESEARCHER = resolveSpecialist('researcher')!;
       __setWebFetchTestHooks({
@@ -3347,14 +3091,8 @@ describe('NativeSessionHost', () => {
       }
     });
 
-    // ---- Task 11: the dropped-decision finding (previous task's review) ----
-    // A routed child ask's "Always allow" used to vanish: HarnessSession emits
-    // 'remember-rule' on ITSELF regardless of root/child, but createChild
-    // deliberately never wire()s a child (see createChild's own "NOT wire()"
-    // comment) — so nothing was ever listening. The fix routes persistence
-    // through child-ask-router.ts instead, scoped to the specialist's
-    // agentType so the grant can never widen the root session's own
-    // permissions or leak to a different specialist type.
+    // ---- A child's "Always allow" must be persisted (children are never wire()d): child-ask-router.ts stores it scoped
+    // to the specialist's agentType, never widening the root.
     describe('"Always allow" on a routed child ask is persisted, not dropped', () => {
       const rmOnce = () => scriptedModel([
         stream(toolCallChunk('c1', 'Bash', { command: 'rm -rf marker.txt' }), finishChunk('tool-calls')),
@@ -3413,10 +3151,7 @@ describe('NativeSessionHost', () => {
         await sendPromise;
         expect(asks).toHaveLength(1);
 
-        // Same child, same command again — must NOT re-ask: the in-memory
-        // rememberedFor bucket (not just the fire-and-forget disk write) is what
-        // guarantees this sticks for the rest of THIS run, exactly as the root
-        // session's own "Always-allow sticks in-session" test proves.
+        // Must not re-ask: the in-memory rememberedFor bucket, not only the disk write.
         await childSession(h, childId).send('go again');
         await h.drain(childId);
         expect(asks).toHaveLength(1);
@@ -3455,11 +3190,7 @@ describe('NativeSessionHost', () => {
       });
 
       it('never leaks to a DIFFERENT specialist type (buildDecide scope filter, direct)', async () => {
-        // Drives the actual filtering logic buildDecide applies, independent of
-        // any one specialist's tool charter — the built-in roster has only ONE
-        // read-write specialist (worker), so a full end-to-end run with a
-        // second, differently-typed specialist attempting Bash isn't possible;
-        // this is the mechanism the end-to-end tests above rely on, isolated.
+        // Drives buildDecide's specialist filter alone: only one built-in specialist is read-write.
         const store = {
           rulesFor: async () => [{ tool: 'Bash', pattern: 'rm -rf marker.txt', action: 'allow' as const, specialist: 'worker' }],
           remember: async () => { /* no-op */ }, remove: async () => false, removeProject: async () => false,
@@ -3482,26 +3213,12 @@ describe('NativeSessionHost', () => {
       });
 
       it('checklist 9b: an Always-allow remembered for Worker in a folder does not satisfy code-reviewer in the SAME folder — through memory AND through disk', async () => {
-        // The 1c testing checklist's check 9b (the "security-relevant one"):
-        // hire Worker in folder F, click Always allow, then hire a DIFFERENT
-        // read-write helper in the same F — it must be asked again. The test
-        // above drives the scope filter with a pre-keyed fake store; this one
-        // pins the whole LOOKUP the way the app actually writes and reads it:
-        // the real Always-allow write path (rememberRule, the exact call
-        // native-session-host makes with `specialist: agentType`), a real
-        // PermissionStore filed under F, and buildDecide reading back BOTH
-        // sources it unions — the parent session's in-memory copy (what
-        // answers for the rest of this run) and the disk record (what answers
-        // after a restart, checked via a second host with no memory at all).
+        // Security check: Always allow for Worker in folder F must not cover another read-write helper in F. Uses the
+        // real write path and reads both sources: parent memory, and disk (a second host with no memory).
         const F = path.join(root, 'project-f');
         fs.mkdirSync(F, { recursive: true });
         const store = new PermissionStore(new NativeHome(root));
-        // Review fix (2026-09-04, F4): the memory leg used to read the REAL
-        // store too, and rememberRule kicks off the disk persist before the
-        // first ask() — so the "memory" assertions could be satisfied by the
-        // disk record alone. This host now writes through to disk (the disk
-        // leg below still needs the real persist) but is BLIND to it on read:
-        // rulesFor is always empty, so only the in-memory copy can answer.
+        // Writes through to disk but reads nothing back, so only the in-memory copy can answer.
         const memoryOnlyStore = {
           rulesFor: async () => [] as any[],
           remember: (cwd: string, rule: PermissionRule) => store.remember(cwd, rule),
@@ -3541,24 +3258,9 @@ describe('NativeSessionHost', () => {
     });
 
     it("an external-directory Write is declined instantly, factually, by the wired ask router — not the config-error stub (mutation-proof pin for createChild's askUser wiring)", async () => {
-      // Important review fix: the Task 5.5 Step 4 pin (stepCap, below) exercises
-      // askUser only through the max_steps gate, which short-circuits identically
-      // whether `askUser: childAskRouter(...)` is wired or deleted from createChild
-      // — so that pin alone cannot catch the wiring being dropped. This drives a
-      // DIFFERENT askUser call site: the external-directory forced ask
-      // (harness-session.ts checkPathGuard 'external' verdict). The vehicle is a
-      // WRITE, and must stay one: since 2026-09-05 a read outside the workspace
-      // raises no ask at all (READ_ONLY_PATH_TOOLS), so a Read here would pin
-      // nothing — it would pass with the router wired OR deleted. With
-      // the router wired, it denies this instantly (never reaching the broker —
-      // see child-ask-router.ts) with FACTUAL copy naming the real constraint —
-      // Task 8 deliberately dropped the old "user declined" wording here since no
-      // user was ever asked (error-message-standards.md: never blame a user for a
-      // decision they never made). With askUser undefined, harness-session's own
-      // guard answers first with the "No approval handler is wired... configuration
-      // error" copy instead — the two are mutually exclusive, so asserting the
-      // router's copy AND the absence of the config-error copy discriminates
-      // router-wired from router-missing.
+      // Drives the external-directory forced ask (the max_steps gate passes with or without the router). Must be a
+      // WRITE: outside reads never ask. The router denies with factual copy, never "user declined"; assert the absence of
+      // harness-session's "No approval handler" copy too.
       const external = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-external-'));
       const outsideFile = path.join(external, 'planted.txt');
       const writeOutside = () => scriptedModel([
@@ -3592,11 +3294,7 @@ describe('NativeSessionHost', () => {
     ]) as any;
 
     it('a tool the specialist does not have is refused by omission, naming what it DOES have', async () => {
-      // Explorer is read-only and has no Write, so Write is never attached — the
-      // driver's unknown-tool result answers first and the charter cap in
-      // buildChildDecide is never consulted. That IS the contract: the outer
-      // layer already names the available tools, so the model gets a next step
-      // rather than retrying the same call.
+      // Explorer never gets Write attached, so the unknown-tool result (listing tools) answers first.
       const { h } = await withParent(writesOnce('nope.txt'));
       const { childId } = await h.createChild('root-1', {
         specialist: EXPLORER, prompt: 'p', workDir: root, parentToolCallId: 'tc-1',
@@ -3614,11 +3312,8 @@ describe('NativeSessionHost', () => {
     });
 
     it('the read-only charter still refuses a write tool a definition wrongly listed', async () => {
-      // The second cap earns its keep here: a definition that lists Write under a
-      // read-only charter DOES get the tool attached, so the tool filter can no
-      // longer help — decide() is what stops it, with a reason that says why.
-      // (The same layer is what would catch a dynamically-attached tool, since
-      // Skill and MCP tools are attached inside HarnessSession, not from `tools`.)
+      // A definition listing Write under a read-only charter attaches it, so decide() must stop it (also covers
+      // Skill/MCP tools).
       const MISDECLARED = { ...EXPLORER, allowedTools: [...EXPLORER.allowedTools, 'Write'] };
       const { h } = await withParent(writesOnce('charter.txt'));
       const { childId } = await h.createChild('root-1', {
@@ -3635,10 +3330,7 @@ describe('NativeSessionHost', () => {
     });
 
     it("the child's permissions are keyed to the PARENT's project, not its work subdirectory", async () => {
-      // buildDecide looks remembered "Always allow" rules up by cwd. A child
-      // narrowed to a subdirectory must still read the rules the user granted
-      // for the PROJECT — grants follow the project, not the subtree — so the
-      // lookup has to use the parent's cwd even though the child runs in `sub`.
+      // A child in a subdirectory reads the PROJECT's grants: look up by the parent's cwd.
       const rulesFor = vi.fn<(cwd: string) => Promise<PermissionRule[]>>(async () => []);
       const store = new SessionStore(new NativeHome(root));
       const globOnce = async () => scriptedModel([
@@ -3676,14 +3368,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // ---- Task 6 review fix 1 (kept, retargeted at Task 7's real run loop):
-    // spawnSpecialist's finally block once released only the writer lock,
-    // leaving the child createChild() minted (live entry, disk header,
-    // retainModel ref, childrenOf registration) alive forever on EVERY Task
-    // call. Mirrors "destroying the parent destroys its children and releases
-    // their model ref" above, but drives the teardown through spawnSpecialist
-    // directly rather than through destroy(). The FAILED-run half of the same
-    // guard lives in specialist-run.test.ts. --
+    // ---- spawnSpecialist must tear down the child createChild() minted, not just release the writer lock (the
+    // failed-run half is in specialist-run.test.ts). ----
     it('a completed spawnSpecialist run does not leak the minted child (leak guard)', async () => {
       const { store, h } = await withParent();
       const released: string[] = [];
@@ -3694,16 +3380,13 @@ describe('NativeSessionHost', () => {
       // piece and is torn down.
       const { childId, report } = await h.spawnSpecialist('root-1', {
         specialist: EXPLORER, prompt: 'find the config loader', description: 'find the config loader', workDir: root, parentToolCallId: 'tc-1',
-        // Task 1 (plan 1b): spawnSpecialist now binds a caller-supplied
-        // reservation rather than reserving one itself — this test drives the
-        // run loop directly (below tools/task.ts), so it hands a plain reader
-        // token rather than going through reserveSpecialist.
+        // spawnSpecialist binds a caller-supplied reservation; a plain reader token here.
         token: { parentId: 'root-1', writer: false },
       });
       expect(report).toContain('Hi there');
 
       // The persisted record still names it as this parent's child.
-      const childRow = store.list({ includeChildren: true }).find((r) => r.parentSessionId === 'root-1');
+      const childRow = (await store.listAsync({ includeChildren: true })).find((r) => r.parentSessionId === 'root-1');
       expect(childRow?.sessionId).toBe(childId);
 
       // No live child entry survives the run — the leak guard's whole point.
@@ -3712,16 +3395,12 @@ describe('NativeSessionHost', () => {
       // De-registered from the parent's live children set too (destroy() does
       // this; a leaked child would still show up here).
       expect((h as any).childrenOf.get('root-1')?.has(childId)).toBeFalsy();
-      // store.list() still carries the REAL persisted record (the child did
+      // the session list still carries the REAL persisted record (the child did
       // genuinely exist for a moment) but exactly once — no duplicate, no
       // dangling live-only phantom with no matching header.
-      expect(store.list({ includeChildren: true }).filter((r) => r.sessionId === childId)).toHaveLength(1);
+      expect((await store.listAsync({ includeChildren: true })).filter((r) => r.sessionId === childId)).toHaveLength(1);
 
-      // The child's model ref did NOT leak: destroying the parent (its only
-      // remaining user of 'm') now fully releases the model. Before this fix,
-      // the leaked child's retainModel() ref would keep 'm' referenced
-      // forever even after the parent was gone — exactly "a local model could
-      // never unload" from the review finding.
+      // A leaked child's retainModel() would keep 'm' loaded for ever.
       await h.destroy('root-1');
       expect(released).toEqual(['m']);
       await h.destroyAll();
@@ -3735,10 +3414,7 @@ describe('NativeSessionHost', () => {
       const events: any[] = [];
       childSession(h, childId).on('transcript-event', (e: any) => events.push(e));
       const turn = childSession(h, childId).send('go');   // slow (delayedFactory) turn
-      // Wait for the turn to be genuinely in flight instead of guessing 20ms —
-      // the same substitution youcoded#363 made for the steer test in this file.
-      // On a loaded machine 20ms was not enough and the assertion below failed as
-      // though the interrupt/quiesce/steer logic were broken.
+      // Wait for the turn to be in flight, not a fixed delay.
       await waitForTurnInFlight(h, childId);
       h.interrupt('root-1');
       await turn;                                         // settles — no hang
@@ -3747,14 +3423,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Task 2 (plan 1b), Step 4: interrupt(parentId) — the Stop button — must
-    // NOT cascade to a BACKGROUND child (deliberate 1b change from the test
-    // above, which pins the FOREGROUND case). spawnSpecialist itself only
-    // ever records background: false (Task 2's own scope is the foreground
-    // flow; a real background-spawn path is a later task), so this test
-    // reaches the private ledger directly to stamp a background: true record
-    // — same pattern this suite already uses for other private state
-    // ((host as any).live, .childrenOf, etc).
+    // Stop must NOT cascade to a BACKGROUND child. The ledger record is stamped directly (spawnSpecialist only records
+    // foreground here).
     it('interrupt(parentId) does NOT cascade to a BACKGROUND specialist child — it keeps working', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -3795,14 +3465,7 @@ describe('NativeSessionHost', () => {
       expect((h as any).live.has(childId)).toBe(false);
     });
 
-    // Task 15 pin (1a handoff, asked for explicitly): quiesce() is the
-    // takeover/teardown path (native-session-host.ts:3263) — deliberately
-    // STRONGER than interrupt(), and 1b reworked both teardown paths (Task 2
-    // made interrupt(parentId) skip background children on purpose — the
-    // test above). This pins that quiesce was NOT weakened the same way: it
-    // must still cascade-destroy every live specialist child (foreground or
-    // background) and leave an honest 'interrupted' ledger record behind,
-    // never a silently orphaned child or a ledger row still claiming 'running'.
+    // quiesce() (takeover/teardown) still cascade-destroys every child, background too, leaving 'interrupted' records.
     it('quiesce(parentId) destroys running children and their ledger records read interrupted', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -3822,10 +3485,7 @@ describe('NativeSessionHost', () => {
       });
 
       const turn = childSession(h, childId).send('go'); // slow (delayedFactory) turn, genuinely still running
-      // Wait for the turn to be genuinely in flight instead of guessing 20ms —
-      // the same substitution youcoded#363 made for the steer test in this file.
-      // On a loaded machine 20ms was not enough and the assertion below failed as
-      // though the interrupt/quiesce/steer logic were broken.
+      // Wait for the turn to be in flight, not a fixed delay.
       await waitForTurnInFlight(h, childId);
 
       await h.quiesce('root-1'); // NOT interrupt() — the takeover/teardown path this pin guards
@@ -3848,21 +3508,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Fix (Critical 3, final review): destroyChildrenOf's own comment used to
-    // claim "any child still in childrenOf is, by construction, still
-    // 'running' in the ledger" — true for a FOREGROUND child (spawnSpecialist
-    // de-registers it synchronously with its own completion write) but false
-    // for a BACKGROUND one: runDelegation's completion write lands, and the
-    // child is only removed from childrenOf a few microtasks later. A
-    // whole-parent quiesce()/destroy() racing that exact gap fires its own
-    // fire-and-forget `{status:'interrupted'}` write, which — before this fix
-    // — would land AFTER the completion write and silently overwrite it.
-    // Reproduced directly: the ledger record is set to 'completed' (as if
-    // runDelegation's write already landed) while the child is STILL present
-    // in childrenOf (as if its de-registration hasn't happened yet) — exactly
-    // the race window. The outcome that matters: the report survives as
-    // 'completed' and remains claimable, not merely that some field held
-    // steady.
+    // A background child stays in childrenOf briefly after its completion write lands. A racing quiesce()/destroy()
+    // must not overwrite 'completed' with 'interrupted': the report must stay claimable.
     it('quiesce() must not clobber a specialist whose ledger record already reads completed (regression — the teardown-after-completion race)', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -3873,10 +3520,7 @@ describe('NativeSessionHost', () => {
       const { childId } = await h.createChild('root-1', {
         specialist: EXPLORER, prompt: 'p', workDir: root, parentToolCallId: 'tc-1',
       });
-      // The ledger already reflects a genuine, successful completion — as if
-      // runDelegation's own completion write had already landed — while the
-      // child is STILL in childrenOf (createChild alone never removes it),
-      // reproducing the exact gap the finding describes.
+      // Completion recorded while the child is still in childrenOf: the race window.
       await (h as any).ledger.recordStart(root, 'root-1', {
         childId, parentToolCallId: 'tc-1', agentType: EXPLORER.id, title: 'Race the Explorer',
         workDir: root, description: EXPLORER.description, background: true,
@@ -3919,13 +3563,7 @@ describe('NativeSessionHost', () => {
         rawReport: 'the real, already-finished report', delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      // WHY spy on the guarded write: interruptSpecialist and destroyAll both
-      // start it fire-and-forget. Polling the row proved nothing — recordStart
-      // above already wrote it, so the poll passed before the guarded write
-      // had even run (the assertion could pass for the wrong reason), and the
-      // still-running write raced afterEach's folder removal into ENOTEMPTY on
-      // '.youcoded/sessions' (Linux CI, 2026-09-19). Awaiting the write itself
-      // is the signal.
+      // Await the guarded write itself: polling the row recordStart already wrote passes early and races teardown.
       const guarded = vi.spyOn((h as any).ledger, 'updateUnlessCompleted');
       const settleWrites = () => Promise.allSettled(guarded.mock.results.map((r) => r.value));
 
@@ -3944,13 +3582,8 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Task 6 — the task_id management surface's two host-level invariants the
-  // plan calls out explicitly: a specialist header can never re-enter through
-  // the ROOT resume() path, and a steer that misses its window is never
-  // silently lost. steerSpecialist/interruptSpecialist/resumeSpecialist's own
-  // dispatch logic (refusal wording, reservation sizing) is exercised through
-  // the Task tool instead — task-tool.test.ts — since that's the surface a
-  // model actually calls; these two are host-internal invariants.
+  // task_id host invariants: a specialist header never re-enters through root resume(), and a missed steer is never
+  // lost. Dispatch wording is tested in task-tool.test.ts.
   describe('task_id management', () => {
     const EXPLORER = resolveSpecialist('explorer')!;
 
@@ -3989,10 +3622,7 @@ describe('NativeSessionHost', () => {
         delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      // The child is live but has never been sent a turn — postSteer's own
-      // in-flight check (this.abort !== null) is false, so this IS the
-      // "between iterations" miss steerSpecialist is documented to record
-      // rather than lose.
+      // Never sent a turn, so this is the "between iterations" miss that must be recorded.
       const steerResult = h.steerSpecialist('root-1', childId, 'focus on auth.ts instead');
       expect(steerResult.status).toBe('ok');
       // The ledger write is fire-and-forget (steerSpecialist's own WHY —
@@ -4035,23 +3665,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // External review, Important finding: steerSpecialist's miss-write used
-    // to compute its patch (`[...record.missedSteers, text]`) from a ledger
-    // snapshot read OUTSIDE the lock, then fire a fixed-array update(). If the
-    // child's run completed in the same narrow window, runDelegation's own
-    // completion write — its `missedSteers` drained from the CHILD's live
-    // pendingSteers queue, a source the miss above never touched — could land
-    // AFTER and silently overwrite the just-recorded steer with `[]`. This
-    // test forces exactly that ordering (steer write observed landed FIRST,
-    // then the completion write runs), which is the case the finding names:
-    // "If the child's run completes in that narrow window, the completion
-    // write's missedSteers: [] ... can land after and silently erase the
-    // steer just recorded." A test that only fires both writes concurrently
-    // via Promise.all would be flaky (real mkdir-lock scheduling decides the
-    // winner); sequencing it explicitly is what makes this deterministic
-    // while still reproducing the true bug (the completion write's patch is
-    // computed independently of the ledger, so ordering — not concurrency
-    // per se — is what causes the loss).
+    // The completion write computes missedSteers independently of the ledger, so landing after a recorded miss it could
+    // erase it. Sequenced explicitly (Promise.all would be flaky).
     it('a completion write landing after a recorded miss must not clobber it (regression — the clobber race)', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -4068,11 +3683,7 @@ describe('NativeSessionHost', () => {
         delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      // Miss the steer's window exactly like the sibling test above — the
-      // child is live but has never taken a turn, so postSteer's in-flight
-      // check is false and the miss is recorded to the ledger instead. Poll
-      // for the fire-and-forget write to actually land before moving on, so
-      // the ordering below is real, not assumed.
+      // Wait for the miss to land before the completion write, so the order is real.
       const steerResult = h.steerSpecialist('root-1', childId, 'focus on auth.ts instead');
       expect(steerResult.status).toBe('ok');
       let recBefore: any;
@@ -4083,16 +3694,11 @@ describe('NativeSessionHost', () => {
       }
       expect(recBefore.missedSteers).toEqual(['focus on auth.ts instead']);
 
-      // NOW run the child's delegation to completion directly through
-      // runDelegation (the same private method spawnSpecialist/
-      // resumeSpecialist call) — the "child's run completes in that narrow
-      // window" half of the race. Its own `missedSteers` drains the child's
-      // pendingSteers queue, which the miss above never touched (postSteer
-      // returned false, so nothing was ever pushed to it) — so this is
-      // genuinely a [] from an unrelated source landing after a real steer.
+      // Now complete the run: its missedSteers is genuinely [] (postSteer never queued anything) and lands after the
+      // real steer.
       const reservation = h.reserveSpecialist('root-1', { writer: false });
       if (!reservation.ok) throw new Error('unreachable — no capacity/writer conflict in this test');
-      await (h as any).runDelegation('root-1', childId, title, {
+      await (h as any).delegations.runDelegation('root-1', childId, title, {
         specialist: EXPLORER, prompt: 'find the config loader', workDir: root, parentToolCallId: 'tc-1',
         token: reservation.token, description: EXPLORER.description,
       }, reservation.token);
@@ -4106,19 +3712,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // External review, Important finding (fix pass 2): the fix above closed
-    // the clobber race by making the end-of-run ledger write into TWO
-    // separate awaited calls — `update()`/`updateIfRunning()` for status,
-    // then a SEPARATE `appendMissedSteers()` call. That is itself two
-    // independent lock acquisitions: if the first (status) landed and the
-    // second (steers) then threw, the record was durably 'completed' while
-    // this run's own drained steers were silently dropped — log-only, never
-    // retried. This test reproduces exactly that: it lets the FIRST
-    // mutateJson call for this record's completion write succeed, then
-    // forces the SECOND one to throw. Against the two-call shape this is the
-    // real bug (status commits, steers vanish); against a genuinely single
-    // atomic write there is no second call for this to ever hit, so the
-    // whole write lands together or not at all.
+    // Status and steers must be ONE atomic write: if the SECOND call threw, the record would read 'completed' with the
+    // run's steers silently dropped.
     it('a completion write that fails partway must not durably commit status while silently dropping that run\'s own missed steers (regression — the split-write gap)', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -4135,27 +3730,12 @@ describe('NativeSessionHost', () => {
         delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      // Simulate a steer that got queued into the child's own LIVE
-      // pendingSteers queue but never applied before the run ends — the
-      // exact source runDelegation's completion write drains
-      // (drainUnappliedSteers' own doc comment: "posted during a turn's
-      // FINAL step, after the last iteration-boundary check already ran").
-      // Stubbing drainUnappliedSteers() directly, rather than pushing into
-      // the private pendingSteers queue before the run starts — pushing
-      // early would let the turn loop's own iteration-boundary check drain
-      // and genuinely APPLY it as a normal steer (harness-session.ts's own
-      // per-iteration drain), leaving nothing "missed" for runDelegation to
-      // find afterward. This test is about the LEDGER WRITE split, not
-      // about racing the turn loop, so it isolates that half directly.
+      // Stub drainUnappliedSteers: pushing into pendingSteers early would let the turn loop apply it, leaving nothing
+      // missed.
       const liveSession = (h as any).live.get(childId).session;
       vi.spyOn(liveSession, 'drainUnappliedSteers').mockReturnValue(['focus on auth.ts instead']);
 
-      // Force the ledger's underlying NativeHome.mutateJson to fail on the
-      // SECOND call that touches THIS record after this point — reproducing
-      // the exact shape the split-write bug needs: one call for the status
-      // patch, a separate one right after for the steer append. Scoped to
-      // this record's own file so an unrelated write (e.g. a different
-      // parent/child's ledger row) can't accidentally consume the count.
+      // Fail the SECOND mutateJson call for THIS record's file.
       const ledgerHome = (h as any).ledger.home as NativeHome;
       const originalMutateJson = ledgerHome.mutateJson.bind(ledgerHome);
       let call = 0;
@@ -4170,31 +3750,18 @@ describe('NativeSessionHost', () => {
 
       const reservation = h.reserveSpecialist('root-1', { writer: false });
       if (!reservation.ok) throw new Error('unreachable — no capacity/writer conflict in this test');
-      await (h as any).runDelegation('root-1', childId, title, {
+      await (h as any).delegations.runDelegation('root-1', childId, title, {
         specialist: EXPLORER, prompt: 'find the config loader', workDir: root, parentToolCallId: 'tc-1',
         token: reservation.token, description: EXPLORER.description,
       }, reservation.token);
 
       spy.mockRestore();
 
-      // Final-review fix (Finding 5): without this, the `else` branch below
-      // "passes" identically whether the completion write genuinely ran (and
-      // rolled back cleanly) or never ran AT ALL — e.g. a regression that
-      // skips the `if (this.ledger && parentCwd)` gate, or swallows a throw
-      // before it ever reaches mutateJson. Both leave status 'running' and
-      // missedSteers empty, so the old else branch blessed "the completion
-      // write never happened" as an equally valid pass. Proving `call >= 1`
-      // means mutateJson really was invoked for this record — the write was
-      // attempted, whatever the outcome.
+      // Prove the write was attempted, or "never happened" would pass the else branch.
       expect(call).toBeGreaterThanOrEqual(1);
 
       const recAfter = (h as any).ledger.listFor(root, 'root-1').find((r: any) => r.childId === childId);
-      // The forbidden state: status durably flipped to 'completed' while the
-      // steer this run genuinely drained is nowhere on the record — the
-      // exact inconsistent split a two-call write can produce and a
-      // one-call write cannot (either both land, or the record stays
-      // 'running' with nothing appended — log-only failure, same contract
-      // this ledger has always had for a bookkeeping write that fails).
+      // Forbidden: 'completed' while the drained steer is nowhere. Both land, or it stays 'running'.
       if (recAfter.status === 'completed') {
         expect(recAfter.missedSteers).toContain('focus on auth.ts instead');
       } else {
@@ -4205,29 +3772,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // External review, Important finding (fix pass 2) — the reviewer's other
-    // ask: verify the resume-time CLEAR of missedSteers, which wasn't in the
-    // reviewed diff. resumeSpecialist used to read `record.missedSteers`
-    // from a snapshot taken well before wireChildLive() made the child live
-    // again, then LATER fire a blind `missedSteers: []` clear — two
-    // independent operations with an unlocked gap between them. A steer
-    // landing in that gap is silently wiped, never delivered to the resumed
-    // brief and never left on the ledger for a later resume either — genuine
-    // loss, of a steer the user just gave.
-    //
-    // Deterministic sequencing (not a real Promise.all race, same reason the
-    // clobber-race test above avoids one): this hooks the ONE ledger call
-    // resumeSpecialist makes to read-clear-and-flip the record back to
-    // 'running', and injects a genuinely-landed (fully awaited) concurrent
-    // append immediately before letting that read-and-clear proceed.
-    // "Concurrent" here means "landed in the real gap", not "maybe won a
-    // race". Retargeted in fix pass 3: this used to hook
-    // `DelegationLedger.prototype.update` (the status-flip write that used
-    // to be separate from the take) — fix pass 3 folded that write INTO
-    // takeMissedSteers, so the call carrying the 'running' patch is now
-    // takeMissedSteers itself; hooking the old call site would leave
-    // `injected` permanently false and the test would no longer exercise
-    // anything.
+    // takeMissedSteers must read, clear and flip to 'running' atomically, or a steer landing in the gap is wiped and
+    // never delivered. Deterministic: a concurrent append is awaited just before that call proceeds.
     it('a steer appended concurrently with a resume-time clear is neither lost nor delivered twice (regression — the resume-clear race)', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -4342,61 +3888,10 @@ describe('NativeSessionHost', () => {
       }
     });
 
-    // External review, Important finding (fix pass 3) — the split-write gap
-    // survives in the resume path too. Fix pass 2 folded the read-and-clear
-    // of missedSteers into ONE atomic takeMissedSteers() call, but the
-    // status flip that used to follow it stayed a SEPARATE, later
-    // `ledger.update()` — still two lock acquisitions. If the take landed
-    // (steers cleared on disk) and that following write then threw, the
-    // catch tore the freshly-wired child down and rethrew before it ever got
-    // a turn: the resumed brief carrying those steers was never delivered,
-    // and the steers were already wiped from the ledger by the take. Lost,
-    // with no retry.
-    //
-    // Final-review fix (Finding 5): the previous version of this test made
-    // `DelegationLedger.prototype.update`/`takeMissedSteers` THROW directly
-    // for matching args, instead of exercising the real methods at all. That
-    // proves nothing about takeMissedSteers' own atomicity — the mock
-    // intercepts the call before any disk I/O runs, so "the steer survives"
-    // held simply because NEITHER method ever got a chance to touch disk;
-    // re-splitting takeMissedSteers back into two separate writes (patch,
-    // then a second clear) would still pass, since the mock would keep
-    // intercepting the whole method either way, before either write ran.
-    //
-    // Retargeted to the SAME technique the split-write-gap test above uses:
-    // hook the ledger's underlying NativeHome.mutateJson (the ONE primitive
-    // every ledger write bottoms out in) and fail the SECOND call this hook
-    // sees against this record, exactly as that test does — not the first.
-    // Failing the first call can't distinguish "one atomic write failed"
-    // from "the first of two writes never even ran"; failing the SECOND is
-    // what actually exercises the partial-commit shape a re-split would
-    // introduce. By the time this hook is installed (right before resume),
-    // recordStart and steerSpecialist's appendMissedSteers have already
-    // landed via the real, unhooked mutateJson, so THIS hook's own call
-    // count starts fresh at resume. Today takeMissedSteers makes exactly ONE
-    // call for this record (call === 1) — but "call === 2" is NOT dead: this
-    // resume is FOREGROUND (background: false below), so resumeSpecialist
-    // itself awaits runDelegation to completion before returning, and
-    // runDelegation's own completion write (`ledger.update(...status:
-    // 'completed'...)`, native-session-host.ts) is the SECOND lock-guarded
-    // write this hook sees against this record. That write IS the one being
-    // sabotaged here, and it does throw — but runDelegation wraps it in its
-    // own log-only try/catch (a bookkeeping failure must never fail the run
-    // or discard the report), so the throw never reaches resumeSpecialist:
-    // resumeError stays null and the record on disk is left exactly as
-    // takeMissedSteers' own patch (call 1) wrote it — status 'running',
-    // missedSteers cleared — because the completion write that would have
-    // changed either never landed. That is why the dual-branch assertion
-    // below lands in its ELSE branch today: the verdict ("resume completes
-    // normally, steer folded in and cleared") is right, it just isn't
-    // because takeMissedSteers' own write was never split — it's because a
-    // DIFFERENT write got sabotaged and was swallowed where it stood. If
-    // takeMissedSteers were ever re-split into two mutateJson calls, THIS
-    // hook's "call === 2" would fire on the second HALF OF THAT WRITE instead
-    // (shifting the already-sabotaged completion write to call 3, which this
-    // hook lets through untouched) — forcing the exact partial-commit shape
-    // (first write's half landed, second one didn't) the comment above
-    // describes, which the assertion below rejects.
+    // The take and the status flip are one write, or a failed second write leaves the steers wiped and undelivered.
+    // Fails the SECOND mutateJson call for this record (mocking the ledger methods would prove nothing about
+    // atomicity). Today takeMissedSteers makes one call and the second is runDelegation's completion write, whose
+    // failure is swallowed, so the ELSE branch below runs. A re-split would move "call 2" into the take and be rejected.
     it('a taken steer must not be lost when the resume\'s own status-flip write fails (regression — the resume split-write gap)', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -4413,13 +3908,7 @@ describe('NativeSessionHost', () => {
         delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      // Real ledger path, not the live pendingSteers queue — same reason the
-      // sibling tests above stub drainUnappliedSteers directly instead of
-      // pushing into the queue: the child hasn't taken a turn yet, so
-      // postSteer's in-flight check is false and the miss is recorded via
-      // steerSpecialist's own ledger write, exactly what a real between-
-      // iterations steer would produce. Poll for it to land before moving on
-      // so the ordering below is real, not assumed.
+      // Recorded through the real ledger write (the child has not taken a turn); wait for it to land.
       const steerResult = h.steerSpecialist('root-1', childId, 'focus on auth.ts instead');
       expect(steerResult.status).toBe('ok');
       let recBefore: any;
@@ -4458,17 +3947,7 @@ describe('NativeSessionHost', () => {
       spy.mockRestore();
 
       const recAfter = (h as any).ledger.listFor(root, 'root-1').find((r: any) => r.childId === childId);
-      // Same dual-branch shape as the split-write-gap test above, and for
-      // the identical reason: today's atomic single-call takeMissedSteers
-      // never reaches "call === 2" for this record, so the real write
-      // succeeds and resume completes normally (steer folded into the
-      // resumed brief and cleared from the ledger). The forbidden state — a
-      // re-split write leaves the steer gone from the ledger WHILE the
-      // resume itself also failed, meaning it was never delivered (no turn
-      // ever read it) and never recoverable (wiped from the ledger too) — is
-      // what the else branch rejects; a real two-call split hits exactly
-      // that branch, and the injected failure at "call === 2" is what would
-      // put it there.
+      // Forbidden (a re-split write): the steer gone from the ledger AND the resume failed, so it is lost.
       if (resumeError) {
         expect(recAfter.missedSteers).toEqual(['focus on auth.ts instead']);
         expect(recAfter.status).toBe('running');
@@ -4480,23 +3959,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // Fix (Critical 2, final review): resumeSpecialist's takeMissedSteers patch
-    // reset status/startedAt/endedAt/failureText/delivered/background but left
-    // injectionAttempted (and reportPath/rawReport/steps) at whatever RUN 1
-    // left behind. Run 1 in the background delivers successfully — which
-    // durably stamps injectionAttempted: true on this childId's ONE ledger
-    // row (fix pass 5's marker; there is only ever one row per childId).
-    // Resuming the SAME child for a second background run reused that row: if
-    // the stale injectionAttempted survives the resume, claimUndelivered's
-    // `!d.injectionAttempted` bar (delegation-ledger.ts) can never pass again
-    // for this childId, so run 2's real report is claimed by nobody, forever
-    // — not the ledger lane, not the in-memory fallback (which was never
-    // stashed, since run 2's completion write succeeds), not reconcile, not a
-    // restart. This drives BOTH runs through the real background chain
-    // (spawnSpecialistBackground, then resumeSpecialist with background:true)
-    // and asserts the OUTCOME: run 2's own report text actually reaches the
-    // parent's conversation as a second injected notice, not that a field was
-    // merely set.
+    // A resume must reset injectionAttempted (one ledger row per childId), or claimUndelivered never claims run 2's
+    // report. Both runs go through the real background chain; assert the report reaches the parent.
     it('a resumed interrupted task delivers its report before it disappears from the task list', async () => {
       const home = new NativeHome(root);
       const store = new SessionStore(home);
@@ -4557,10 +4021,7 @@ describe('NativeSessionHost', () => {
       });
       expect(outcome.status).toBe('ok-background');
 
-      // While the resumed model is held open, the Task list must reflect the
-      // live run. The transcript event is emitted before runNotice starts its
-      // model request; keep that request gated to test the report-pending state
-      // until the turn has actually completed.
+      // The model request is gated to observe the report-pending state.
       await reportStarted;
       expect((await listTasks()).text).toContain('Resumed Explorer (explorer): running');
       releaseReport();
@@ -4620,12 +4081,7 @@ describe('NativeSessionHost', () => {
         expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(1);
       });
       expect(events.find((e) => e.data?.injected === 'specialist-report')!.data.text).toContain('FIRST REPORT');
-      // `delivered` is flipped by a LATER, separate async disk write
-      // (DelegationLedger.confirmDelivered -> a real mkdir-based file lock)
-      // that the transcript event above is deliberately fired BEFORE, not
-      // gated on. Poll for it instead of reading it once right after the
-      // event resolves, or this races under machine load (see
-      // ci-race-fix-report.md for the reproduction).
+      // `delivered` is written after the transcript event fires: poll for it.
       await vi.waitFor(() => {
         const rec = (h as any).ledger.listFor(root, 'root-1').find((r: any) => r.childId === childId);
         expect(rec.delivered).toBe(true);
@@ -4664,10 +4120,7 @@ describe('NativeSessionHost', () => {
       expect(recAfterRun2.rawReport).toContain('SECOND REPORT');
       expect(recAfterRun2.runNumber).toBe(2); // the row keeps its original card id; the run number says which run
 
-      // WHY await the parent's delivery pass first: injecting run 2's report
-      // runs a turn that still appends to the session file under
-      // .youcoded/sessions after the transcript event fires; ending the test
-      // mid-pass raced afterEach's folder removal (ENOTEMPTY, Linux CI).
+      // Await the parent's delivery pass: it still appends to the session file (ENOTEMPTY otherwise).
       await (h as any).live.get('root-1')?.running;
       await h.destroyAll();
     });
@@ -4688,11 +4141,11 @@ describe('NativeSessionHost', () => {
       h.on('transcript-event', (event) => events.push(event));
       try {
         await (h as any).ledger.recordStart(root, 'root-1', { ...record, [marker]: true });
-        (h as any).stashFallbackIfParentAlive('root-1', record.childId, record);
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.stashFallbackIfParentAlive('root-1', record.childId, record);
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running;
         expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(0);
-        expect((h as any).inMemoryFallback.has(record.childId)).toBe(false);
+        expect((h as any).deliveries.inMemoryFallback.has(record.childId)).toBe(false);
       } finally { await h.destroyAll(); }
     });
 
@@ -4743,7 +4196,7 @@ describe('NativeSessionHost', () => {
         return originalList(...args);
       });
       // Hold the idle pass until the detached outcome handler has settled.
-      const queued = vi.spyOn(h as any, 'queueDelivery').mockImplementation(() => {});
+      const queued = vi.spyOn((h as any).deliveries, 'queueDelivery').mockImplementation(() => {});
       const events: any[] = [];
       h.on('transcript-event', (event) => events.push(event));
       try {
@@ -4755,22 +4208,22 @@ describe('NativeSessionHost', () => {
         });
         await vi.waitFor(() => expect(queued).toHaveBeenCalled());
         expect(unreadable).toBe(true);
-        expect((h as any).inMemoryFallback.has(childId)).toBe(true);
+        expect((h as any).deliveries.inMemoryFallback.has(childId)).toBe(true);
         queued.mockRestore();
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running;
         expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(0);
-        expect((h as any).inMemoryFallback.has(childId)).toBe(true);
+        expect((h as any).deliveries.inMemoryFallback.has(childId)).toBe(true);
         unreadable = false;
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running;
         const notices = events.filter((e) => e.data?.injected === 'specialist-report');
         expect(notices).toHaveLength(1);
         expect(notices[0].data.text).toContain(failed ? 'ACTUAL CHILD FAILURE' : 'ACTUAL CHILD REPORT');
-        (h as any).queueDelivery('root-1');
+        (h as any).deliveries.queueDelivery('root-1');
         await (h as any).live.get('root-1').running; // settle a second idle pass: no duplicate
         expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(1);
-        expect((h as any).inMemoryFallback.has(childId)).toBe(false);
+        expect((h as any).deliveries.inMemoryFallback.has(childId)).toBe(false);
       } finally {
         unreadable = false;
         queued.mockRestore();
@@ -4779,18 +4232,7 @@ describe('NativeSessionHost', () => {
       }
     });
 
-    // Fix pass, Finding 2 (final review): `rg "Background specialist failed"
-    // tests` returned NOTHING before this test — every existing status-block
-    // test synthesizes a 'failed' ledger row directly via recordStart and
-    // only asserts the status-line WORDING (see "specialist status block"
-    // below), never driving a real child through death and confirming the
-    // typed failure notice actually reaches the parent's conversation as an
-    // injected turn. This drives the real chain end to end: a model factory
-    // that throws on the child's own turn -> runDelegation's catch writes
-    // 'failed' to the ledger -> runBackgroundDelegation's .finally calls
-    // queueDelivery -> claimUndelivered (widened, per Important 4, to also
-    // claim 'failed' records) -> formatDelivery's failed branch -> runNotice
-    // injects "[Background specialist failed] ..." as a real parent turn.
+    // End to end: a child that dies must deliver a typed "[Background specialist failed]" turn to the parent.
     it('a background specialist that dies delivers a typed "[Background specialist failed]" notice to the parent', async () => {
       const home = new NativeHome(root);
       const store = new SessionStore(home);
@@ -4839,20 +4281,8 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // ---- D2 (2026-08-26, review Critical): a resume rebuilds the child from
-    // the definition file AS IT IS NOW (buildSpecialistSession reads
-    // specialist.allowedTools / charter / systemPrompt), while the consent the
-    // user gave was for the file as it was at the hire. A task_id call carries
-    // no work_dir, so it has no permission subject, so no consent card can
-    // render for it — under auto-edit the pattern-less Task allow answers
-    // first. Without the fingerprint check, editing a read-only helper to add
-    // Bash and then resuming it ran write-capable with no consent at all.
-    //
-    // The comparison is deliberately narrow: only two fingerprints that are
-    // BOTH present and DIFFERENT refuse. Either side absent means "no claim to
-    // check" — built-ins have nothing on disk, and rows written before this
-    // field existed have nothing recorded — and refusing those would make
-    // every pre-existing hire unresumable. All four combinations are pinned. ----
+    // ---- A resume rebuilds from the definition file AS IT IS NOW, with no consent card (task_id has no subject), so a
+    // changed fingerprint refuses. Only both present and DIFFERENT refuses: built-ins and older rows have none. ----
     describe('resume refuses a definition file that changed since the hire (D2)', () => {
       let projectDir: string;
       beforeEach(() => { projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-resume-fp-')); });
@@ -4912,11 +4342,7 @@ describe('NativeSessionHost', () => {
           .some((e: any) => e.type === 'user-message' && String(e.data?.text ?? '').includes('continue the investigation'));
       }
 
-      // The other half of the fix, and the one that makes the rest reachable at
-      // all: the HIRE has to record which version of the file was consented to.
-      // Without this write every record's fingerprint is absent, which the
-      // comparison correctly reads as "no claim to check" — so no resume could
-      // ever be refused, and the four cases below would all pass vacuously.
+      // The HIRE must record the fingerprint, or the four cases below pass vacuously.
       it('the hire records WHICH version of the definition file was consented to', async () => {
         writeHelperFile();
         const catalog = new SpecialistCatalog({ claudeUserDir: null });
@@ -4982,15 +4408,8 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Task 5 (plan 1c) — the ledger's own change listener (wired once at
-  // construction, native-session-host.ts) turning every ledger write into a
-  // 'specialists-event' the renderer will eventually consume (Task 10), plus
-  // the user-facing note/stop surface (steerFromUser/interruptFromUser) and
-  // the spawn-time model landing on the record. Deliberately does NOT
-  // re-test steerSpecialist's own miss/deliver dispatch logic (task_id
-  // management (Task 6) above already covers postSteer's in-flight branch) —
-  // these tests are about the NOTE recording and the EVENT feed layered on
-  // top of it.
+  // Ledger writes become 'specialists-event', plus the user's note/stop surface and the spawn-time model. Steer dispatch
+  // itself is covered by task_id management above.
   describe('user-facing steer/stop + specialists-event feed', () => {
     const EXPLORER = resolveSpecialist('explorer')!;
 
@@ -5060,12 +4479,7 @@ describe('NativeSessionHost', () => {
       const liveResult = h.steerSpecialist('root-1', liveChildId, 'focus on auth.ts instead', 'user');
       expect(liveResult.status).toBe('ok');
 
-      // The ledger write is fire-and-forget — poll for it to land. Wait for
-      // the EVENT as well as the record: they come from the same mutateJson
-      // call but reach us by different routes (a direct read vs. an emitter),
-      // so polling only the record could exit while the event was still in
-      // flight, and the "exactly one event" assertion below then read an empty
-      // array. Green on Linux for months; ubuntu CI lost the race 2026-08-28.
+      // Wait for the EVENT as well as the record: they arrive by different routes.
       let liveRec: any;
       for (let i = 0; i < POLL_TRIES; i++) {
         liveRec = (h as any).ledger.listFor(root, 'root-1').find((r: any) => r.childId === liveChildId);
@@ -5145,14 +4559,7 @@ describe('NativeSessionHost', () => {
       await destroyAllAndSettle(h, root);
     });
 
-    // Review finding fix (plan 1c, Task 5): SPECIALIST_NOTE_MAX_CHARS was only
-    // enforced in steerFromUser (the human's send-a-note box). The model's own
-    // task_id steer reaches steerSpecialist directly with no cap at all, and
-    // every accepted steer is now a PERMANENT ledger entry (read-modify-write
-    // WHOLE on every access) — so an unbounded model-written note grows that
-    // file without limit, the same cost class RAW_REPORT_CAP_CHARS already
-    // guards against on the report side. The cap now lives INSIDE
-    // steerSpecialist so it holds no matter which path reaches it.
+    // The note cap lives in steerSpecialist: every accepted steer is a permanent ledger entry, whichever path sent it.
     it('an over-cap ASSISTANT steer is delivered to the helper in full, but the note recorded on the ledger is clamped and says so', async () => {
       const { h } = bootHostWithLedger(delayedFactory);
       await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
@@ -5170,10 +4577,7 @@ describe('NativeSessionHost', () => {
       const session = childSession(h, childId);
       const postSteerSpy = vi.spyOn(session, 'postSteer');
       const turn = session.send('go');
-      // Wait for the turn to be genuinely in flight instead of guessing 20ms —
-      // the same substitution youcoded#363 made for the steer test in this file.
-      // On a loaded machine 20ms was not enough and the assertion below failed as
-      // though the interrupt/quiesce/steer logic were broken.
+      // Wait for the turn to be in flight, not a fixed delay.
       await waitForTurnInFlight(h, childId);
 
       const longText = 'x'.repeat(SPECIALIST_NOTE_MAX_CHARS + 500);
@@ -5222,10 +4626,7 @@ describe('NativeSessionHost', () => {
         status: 'running', startedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
       });
       const turn = childSession(h, childId).send('go');
-      // Wait for the turn to be genuinely in flight instead of guessing 20ms —
-      // the same substitution youcoded#363 made for the steer test in this file.
-      // On a loaded machine 20ms was not enough and the assertion below failed as
-      // though the interrupt/quiesce/steer logic were broken.
+      // Wait for the turn to be in flight, not a fixed delay.
       await waitForTurnInFlight(h, childId);
 
       const shortText = 'focus on auth.ts instead';
@@ -5323,18 +4724,8 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Fix (Important 5, final review): the internalReadRoots exemption used to
-  // cover the ENTIRE sessions/<slug>/ directory — every conversation's own
-  // transcript .jsonl AND the delegation ledger sidecars, not just the
-  // specialist-report spill files it exists for. Narrowed to a dedicated
-  // sessions/<slug>/specialist-reports/ subdirectory both writeSessionArtifact
-  // writes into and toolWiring exempts.
-  //
-  // These cases assert checkPathGuard's VERDICT, which 2026-09-05 did not
-  // change. What changed is the price of an 'external' verdict: for Read/Grep/
-  // Glob it is now zero (READ_ONLY_PATH_TOOLS in harness-session.ts), so the
-  // scoping below no longer keeps another conversation's transcript unreadable
-  // — it keeps the exemption honest, and keeps a write-shaped tool fenced.
+  // internalReadRoots exempts only sessions/<slug>/specialist-reports/, not every transcript and ledger beside it.
+  // Outside reads cost no card anyway; the scope keeps write-shaped tools fenced.
   describe('specialist report spill scoping (Important 5, final review)', () => {
     it('the wired internalReadRoots is the specialist-reports subdirectory, not the whole per-project sessions dir', async () => {
       const home = new NativeHome(root);
@@ -5379,12 +4770,7 @@ describe('NativeSessionHost', () => {
     });
 
     it('a SIBLING file in the same per-project sessions directory (another conversation transcript, or the ledger sidecar) is NOT covered by the exemption', async () => {
-      // A SEPARATE home dir from the project cwd — matching production
-      // reality, where ~/.youcoded is never nested inside a project
-      // directory. (The other two tests above reuse `root` for both, purely
-      // for convenience; here the distinction is the whole point — a sibling
-      // path only proves anything about the EXEMPTION, not about "is it under
-      // cwd anyway", if it genuinely sits outside the project cwd.)
+      // Home must be outside the project cwd, or a sibling path proves nothing about the exemption.
       const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-home-'));
       const home = new NativeHome(homeDir);
       const store = new SessionStore(home);
@@ -5395,11 +4781,7 @@ describe('NativeSessionHost', () => {
       await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
 
       const slug = nativeStoreSlug(root);
-      // A DIFFERENT conversation's own transcript, living in the SAME
-      // per-project sessions/<slug>/ directory the old (too-wide) exemption
-      // covered — this must still come back 'external', i.e. outside the jail
-      // and never silently exempt. (A Read of it no longer costs a card; a
-      // write-shaped tool still does. See the describe comment above.)
+      // Another conversation's transcript in the same sessions/<slug>/ must stay 'external'.
       const otherTranscript = path.join(home.root, 'sessions', slug, 'some-other-session-id.jsonl');
       const { checkPathGuard } = await import('../src/main/harness/tools/guards');
       const session = (h as any).live.get('root-1').session;
@@ -5412,11 +4794,7 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Task 5 (plan 1b), retired to on-demand on 2026-09-09: buildSpecialistStatus
-  // now answers the Task tool's `list: true` (toolServices.listStatus) instead of
-  // a per-turn block; this suite pins what it reports given a stamped ledger, reaching the private ledger
-  // directly (same pattern the Task 2 tests above use) rather than driving a
-  // real specialist run end-to-end.
+  // buildSpecialistStatus answers the Task tool's `list: true`; pinned against a stamped ledger.
   describe('specialist status text (on demand)', () => {
     it('the host status block lists running and undelivered-finished specialists and omits delivered ones', async () => {
       const store = new SessionStore(new NativeHome(root));
@@ -5442,7 +4820,7 @@ describe('NativeSessionHost', () => {
         status: 'completed', startedAt: Date.now(), endedAt: Date.now(), delivered: true, owner: OWNER, missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toBeTruthy();
       expect(status).toContain('Nadia');
@@ -5463,17 +4841,12 @@ describe('NativeSessionHost', () => {
       );
       await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
 
-      expect((h as any).buildSpecialistStatus('root-1', root)).toBeNull();
+      expect((h as any).delegations.buildSpecialistStatus('root-1', root)).toBeNull();
 
       await destroyAllAndSettle(h, root);
     });
 
-    // Fix pass, Finding 1: DelegationRecord.steps is only ever written AT
-    // COMPLETION (spawnSpecialist's success-path patch) — recordStart never
-    // sets it, so a RUNNING record's `steps` is always undefined. The old
-    // `r.steps ?? 0` rendered a permanently-wrong "step 0" for the entire
-    // life of every running child. Pin that the running line never claims a
-    // step count it doesn't have.
+    // `steps` is written only at completion, so a running line must not claim "step 0".
     it('a running specialist with no live step count omits the step clause instead of claiming "step 0"', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -5488,7 +4861,7 @@ describe('NativeSessionHost', () => {
         status: 'running', startedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toBeTruthy();
       expect(status).not.toContain('step 0');
@@ -5497,11 +4870,7 @@ describe('NativeSessionHost', () => {
       await destroyAllAndSettle(h, root);
     });
 
-    // Fix pass, Finding 2: `stale` only ever means "at least SPECIALIST_IDLE_
-    // STALE_MS has elapsed" (setStale in this file never fires sooner) — the
-    // real elapsed time can be far larger (e.g. the 5m in-tool threshold, or
-    // just more wall-clock time). The old wording ("no activity for 2m") read
-    // as an exact measurement. Pin that the floor is now stated as a floor.
+    // `stale` means "at least" the threshold: say it as a floor, not a measurement.
     it('a stale running specialist reports the idle threshold as an "at least" floor, not a measurement', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -5516,29 +4885,15 @@ describe('NativeSessionHost', () => {
         status: 'running', startedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [], stale: true,
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toContain('no activity for at least 2m');
 
       await destroyAllAndSettle(h, root);
     });
 
-    // Fix pass, Finding 3 (original): 'interrupted' records never get
-    // delivered (a parent teardown killed the child — nothing is left to
-    // claim them), so they keep their own honest "no report will arrive"
-    // line, distinct from the running-record's "finished — report delivery
-    // pending" wording.
-    //
-    // Final-review fix (Finding 1): 'failed' is NOT like 'interrupted' — the
-    // ledger's own claimUndelivered() eligibility was later widened
-    // (Important 4) to claim 'completed' OR 'failed' records, so a background
-    // child's death DOES eventually deliver a typed
-    // "[Background specialist failed] ..." notice (see the end-to-end test
-    // above). "no report will arrive" for 'failed' was therefore a stale
-    // claim once that widening landed. 'failed' now gets the SAME "delivery
-    // pending" framing as 'completed', naming the real failureText inline
-    // (never a guessed cause — error-message-standards.md); only
-    // 'interrupted' keeps "no report will arrive".
+    // 'failed' records are claimed and delivered like 'completed' (naming the real failureText); only 'interrupted'
+    // says "no report will arrive".
     it('failed specialists get an honest "delivery pending" line (they DO get claimed); interrupted specialists still say no report will arrive', async () => {
       const store = new SessionStore(new NativeHome(root));
       const h = new NativeSessionHost(
@@ -5560,7 +4915,7 @@ describe('NativeSessionHost', () => {
         missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
       const lines = (status ?? '').split('\n');
 
       const failedLine = lines.find((l) => l.startsWith('Fiona'));
@@ -5575,15 +4930,7 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Fix pass, Finding 1: toolWiring() used to hardcode `catalog: async () =>
-  // null` unconditionally, so ModelSearch and a per-hire specific-model-id
-  // override could NEVER see a real catalog even when one was available —
-  // every specific id was refused regardless of whether it existed. This
-  // proves the fix: when the constructor's `toolServices` param carries a
-  // `modelCatalog` closure (exactly how ipc-handlers.ts wires it — see its
-  // own construction site), the session's assembled services.models.catalog()
-  // resolves to REAL rows, and ModelSearch reports actual matches instead of
-  // the "catalog not loaded" fallback.
+  // With a `modelCatalog` closure (as ipc-handlers wires it), services.models.catalog() must reach real rows.
   describe('a real catalog reaches services.models.catalog()', () => {
     const CATALOG: CatalogModel[] = [
       { id: 'anthropic/claude-opus-5', providerId: 'openrouter', label: 'Claude Opus 5', pricing: { in: 15, out: 75 }, contextLength: 200_000 },
@@ -5642,12 +4989,8 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Task 8 (plan 1c) — Settings' two model-tier rows, via the SAME
-  // toolServices.modelCatalog wiring the describe block just above proved
-  // reaches the session. setDelegatedModel must refuse (and never write) a
-  // binding the live catalog doesn't recognize — a stale/unconfirmed model
-  // would let a helper spawn on something that no longer exists with nothing
-  // on screen explaining why.
+  // Settings' two model-tier rows: setDelegatedModel must refuse, and never write, a binding the live catalog does not
+  // know.
   describe('getDelegatedModels / setDelegatedModel', () => {
     const CATALOG: CatalogModel[] = [
       { id: 'claude-opus-5', providerId: 'anthropic', label: 'Claude Opus 5' },
@@ -5709,10 +5052,7 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Task 9 (plan 1c) — run replay on attach. A DIFFERENT "Task 9" from the
-  // "restart recovery + subagent-card replay (Task 9, plan 1b)" describe
-  // just below (that comment already flags the reused number; same reason
-  // applies here — not renamed to avoid an unrelated diff).
+  // Run replay on attach.
   describe('specialistRunsFor (run replay on attach)', () => {
     it('returns toRunView of every ledger record for the live parent, and [] for an unknown session', async () => {
       const store = new SessionStore(new NativeHome(root));
@@ -5775,15 +5115,7 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // Task 9 (plan 1b) — restart recovery + subagent-card replay. Unrelated to
-  // the "Task 9" label on the `quiesce` describe above (Phase 1 Plan A used
-  // its own numbering) — both names are pinned in their own commit history,
-  // not renamed here to avoid an unrelated diff.
-  //
-  // Reconcile needs a REAL ledger (a NativeHome pointed at the test's tmp
-  // root), same as the Task 4 background-delivery suite in
-  // specialist-run.test.ts — the delivery loop and reconcile both read/write
-  // it directly, so a fake would just be reimplementing the real thing.
+  // Restart recovery and subagent-card replay, over a REAL ledger.
   describe('restart recovery + subagent-card replay', () => {
     const EXPLORER = resolveSpecialist('explorer')!;
 
@@ -5878,15 +5210,7 @@ describe('NativeSessionHost', () => {
       await h2.destroyAll();
     });
 
-    // Fix (Important 4, final review): claimUndelivered's own eligibility
-    // (delegation-ledger.ts) covers 'completed' OR 'failed' — a dead
-    // background child still owes the parent a typed failure notice. Before
-    // this fix, reconcileDelegations' own "has undelivered" flag only fired
-    // for 'completed', so a parent whose ONLY undelivered record was 'failed'
-    // never got queued for delivery after a restart — the failure notice
-    // never arrived, even though claimUndelivered was willing to hand it
-    // over. Same shape as the sibling test above, but the pre-restart record
-    // is 'failed', not 'completed'.
+    // A parent whose only undelivered record is 'failed' must still be queued after a restart.
     it('an undelivered FAILURE notice from before the restart is also delivered at the first idle boundary', async () => {
       const home = new NativeHome(root);
       const store = new SessionStore(home);
@@ -5930,31 +5254,15 @@ describe('NativeSessionHost', () => {
       await h2.destroyAll();
     });
 
-    // The finding this test pins (external review 2026-08-13): a FOREGROUND
-    // specialist's failure already reached the model as the Task tool's own
-    // `isError` result (tools/task.ts) the instant spawnSpecialist rejected —
-    // spawnSpecialist only ever calls confirmDelivered on the SUCCESS path
-    // (native-session-host.ts, spawnSpecialist), so a foreground failure's
-    // ledger row is stuck 'failed'/delivered:false forever, identically to a
-    // genuine undelivered background failure. Before this fix,
-    // reconcileDelegations' hasUndelivered check (and claimUndelivered's own
-    // eligibility filter) had no `background` gate, so reopening this
-    // conversation queued this already-seen failure for delivery and injected
-    // it a SECOND time, mislabeled "[Background specialist failed]" even
-    // though it never ran in the background. Sibling test above
-    // ("an undelivered FAILURE notice...") pins that a GENUINE background
-    // failure still gets exactly one delivery through this same restart path.
+    // A FOREGROUND failure already reached the model as the Task tool's isError result but stays undelivered in the
+    // ledger: it must not be injected again as "[Background specialist failed]" (the `background` gate).
     it('a foreground specialist\'s failure is never re-delivered as a "[Background specialist failed]" notice after the conversation is reopened', async () => {
       const home = new NativeHome(root);
       const store = new SessionStore(home);
       const h = bootHost(home, store);
       await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
 
-      // The exact shape spawnSpecialist's own throw path leaves behind: a
-      // FOREGROUND ('background: false') record, terminal 'failed', and
-      // still undelivered — because confirmDelivered is only ever reached on
-      // the success branch, and the failure already went back to the model
-      // inline as the tool result (tools/task.ts's catch).
+      // What spawnSpecialist's throw path leaves: foreground, 'failed', undelivered.
       await (h as any).ledger.recordStart(root, 'root-1', {
         childId: 'child-fg-failed', parentToolCallId: 'tc-1', agentType: 'explorer', title: 'Nadia',
         workDir: root, description: 'find the config loader', background: false,
@@ -5969,10 +5277,7 @@ describe('NativeSessionHost', () => {
       const resumed = await h2.resume('root-1', root);
       expect(resumed).toBe(true);
 
-      // No positive event to wait for here — the whole point is that nothing
-      // fires. Wait past the delivery pass's own async hops (same margin the
-      // rest of this file's negative-assertion tests use, e.g. the send-queue
-      // survivor check above) rather than asserting immediately after resume.
+      // Nothing should fire: wait past the delivery pass's async hops.
       await new Promise((r) => setTimeout(r, 150));
       expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(0);
 
@@ -6049,7 +5354,7 @@ describe('NativeSessionHost', () => {
           status: 'completed', startedAt: Date.now(), endedAt: Date.now(), steps: 1,
           rawReport: 'REPORT-LIVE-TOKEN', delivered: false, owner: OWNER, missedSteers: [],
         });
-        (h2 as any).queueDelivery('root-1'); // what a finishing background helper calls
+        (h2 as any).deliveries.queueDelivery('root-1'); // what a finishing background helper calls
         await vi.waitFor(() => expect(prompts.length).toBeGreaterThan(0));
         await (h2 as any).live.get('root-1').running;
         await vi.waitFor(() => {
@@ -6069,7 +5374,7 @@ describe('NativeSessionHost', () => {
           status: 'completed', startedAt: Date.now(), endedAt: Date.now(), steps: 1,
           rawReport: 'REPORT-LIVE-TOKEN', delivered: false, owner: OWNER, missedSteers: [],
         });
-        (h2 as any).queueDelivery('root-1');
+        (h2 as any).deliveries.queueDelivery('root-1');
         await new Promise((r) => setTimeout(r, 150));
         expect(prompts).toHaveLength(0);
         await h2.destroyAll();
@@ -6110,11 +5415,7 @@ describe('NativeSessionHost', () => {
       await new Promise((r) => setTimeout(r, 30));
       expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(1);
 
-      // `delivered` is set by a later, separate async disk write
-      // (confirmDelivered's mkdir-based file lock) that the transcript event
-      // above is deliberately not gated on — poll instead of racing it. (The
-      // 30ms settle above is a separate concern: giving a possible duplicate
-      // delivery time to show up as a second event.)
+      // `delivered` is written after the transcript event: poll. (The settle above gives a duplicate time to show.)
       await vi.waitFor(() => {
         const rec = (h2 as any).ledger.listFor(root, 'root-1').find((r: any) => r.childId === 'child-claimed');
         expect(rec?.delivered).toBe(true);
@@ -6129,12 +5430,7 @@ describe('NativeSessionHost', () => {
       const h = bootHost(home, store);
       await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
 
-      // What a real turn produces when the model calls Task (task.ts): a
-      // tool-use event on the PARENT's own transcript, then a tool-result once
-      // the specialist's report comes back. Appended directly rather than
-      // driven through a scripted Task tool-call — the Task tool's own
-      // execute() path is exercised in task-tool.test.ts; this test only needs
-      // the parent-side shape getHistory splices against.
+      // The parent-side shape a real Task call leaves (tool-use, then tool-result), appended directly.
       await store.append(root, {
         type: 'tool-use', sessionId: 'root-1', uuid: 'u-tool-use', timestamp: Date.now(),
         data: { toolUseId: 'tc-1', toolName: 'Task', toolInput: { agent: 'explorer' } },
@@ -6157,21 +5453,13 @@ describe('NativeSessionHost', () => {
       const resumed = await h2.resume('root-1', root);
       expect(resumed).toBe(true);
 
-      const events = h2.getHistory('root-1')!;
+      const events = (await h2.getHistoryAsync('root-1'))!;
       const taskIdx = events.findIndex((e) => e.type === 'tool-use' && e.data.toolName === 'Task');
       expect(taskIdx).toBeGreaterThanOrEqual(0);
       // Immediately after — not just "somewhere after".
       expect(looseData(events[taskIdx + 1]).agentId).toBe(childId);
       expect(looseData(events[taskIdx + 1]).parentAgentToolUseId).toBe(looseData(events[taskIdx]).toolUseId);
-      // Every stamped (agentId-bearing) event is display-safe — nothing else
-      // rode along under the parent's id.
-      //
-      // 'subagent-usage' is excluded because it is NOT a stamped copy of a
-      // child event: it is the PARENT's own bookkeeping event (the finished
-      // specialist's total spend), emitted on the parent's stream and written
-      // to the parent's own file. It carries agentId only to name which child
-      // the money belongs to. Its own coverage is in
-      // tests/subagent-usage-event.test.ts.
+      // 'subagent-usage' is excluded: it is the PARENT's own event, carrying agentId only to name the child.
       const stamped = events.filter((e) => looseData(e).agentId && e.type !== 'subagent-usage');
       expect(stamped.length).toBeGreaterThan(0);
       expect(stamped.every((e) => SUBAGENT_DISPLAY_TYPES.has(e.type))).toBe(true);
@@ -6199,7 +5487,7 @@ describe('NativeSessionHost', () => {
 
       // The child's own persisted assistant-text event, straight off disk —
       // this is the source of truth the replay must match, not a guess.
-      const childHeader = store.list({ includeChildren: true }).find((r) => r.parentSessionId === 'root-1')!;
+      const childHeader = (await store.listAsync({ includeChildren: true })).find((r) => r.parentSessionId === 'root-1')!;
       const childOwnEvents = store.readEvents(childHeader.sessionId, root);
       const originalText = childOwnEvents.find((e) => e.type === 'assistant-text')!;
       expect(originalText.data.partId).toBeTruthy(); // sanity: the fixture really does carry one
@@ -6209,7 +5497,7 @@ describe('NativeSessionHost', () => {
       const h2 = bootHost(home, store);
       await h2.resume('root-1', root);
 
-      const events = h2.getHistory('root-1')!;
+      const events = (await h2.getHistoryAsync('root-1'))!;
       const replayedText = events.find((e) => e.type === 'assistant-text' && e.data.agentId === childHeader.sessionId)!;
       expect(looseData(replayedText).partId).toBe(looseData(originalText).partId);
 
@@ -6217,8 +5505,7 @@ describe('NativeSessionHost', () => {
     });
   });
 
-  // mergeChildEvents (Task 9, plan 1b) — the pure splice function, tested
-  // directly per the brief rather than only through getHistory() above.
+  // mergeChildEvents, the pure splice.
   describe('mergeChildEvents (pure function)', () => {
     const rec = (over: Partial<DelegationRecord> = {}): DelegationRecord => ({
       childId: 'child-1', parentToolCallId: 'tc-1', agentType: 'explorer', title: 'Nadia',
@@ -6282,16 +5569,8 @@ describe('NativeSessionHost', () => {
       ]);
     });
 
-    // Task 7 (plan 1c): replay must match the live-copy guard's widened
-    // predicate exactly — a text-bearing assistant-thinking event splices in
-    // stamped (same as any other display-safe type), while the three
-    // NON-text-bearing shapes (heartbeat/stallWarning/toolPreparing) never do.
-    // Asserted against an in-memory events array rather than round-tripping
-    // through SessionStore: the store already drops payload-less thinking
-    // events before they ever reach disk (session-store.ts), so a disk
-    // round-trip would pass this test for the wrong reason — it wouldn't
-    // prove the FILTER excludes them, only that the store never persisted
-    // them in the first place.
+    // Text-bearing thinking is spliced; heartbeat/stallWarning/toolPreparing never. In memory, because the store drops
+    // those before disk and would pass this for the wrong reason.
     it('mergeChildEvents replays text-bearing thinking, never heartbeats', () => {
       const parentEvents = [ev('tool-use', { sessionId: 'root-1', data: { toolUseId: 'tc-1' } })];
       const childEvents = [
@@ -6311,9 +5590,8 @@ describe('NativeSessionHost', () => {
   });
 
   // ---------------------------------------------------------------------
-  // Task 4 (plan 1c) — the catalog is loaded before the Task tool exists,
-  // re-read at the start of every root turn when a file changed, and the
-  // Task tool is rebuilt from the in-memory roster every turn (never once).
+  // The catalog loads before the Task tool exists, is re-read each root turn when a file changed, and the tool is
+  // rebuilt every turn.
   // ---------------------------------------------------------------------
   describe('specialist catalog wiring', () => {
     let projectDir: string;
@@ -6330,14 +5608,8 @@ describe('NativeSessionHost', () => {
         undefined, undefined, undefined, undefined, undefined, undefined, undefined, catalog,
       );
     }
-    // waitForTurnComplete alone isn't enough between TWO sends on the SAME
-    // host: 'turn-complete' fires inside HarnessSession's own driver, before
-    // runTurns' drainDeliveries + its finally clears entry.inFlight — so a
-    // send() issued the instant waitForTurnComplete resolves can race that
-    // window and get QUEUED (drained inside the SAME runTurns pass) instead
-    // of dispatched as its own pass, silently skipping that turn's own
-    // ensureFresh() call. Awaiting entry.running (settles only once runTurns
-    // itself has fully returned) closes that window.
+    // 'turn-complete' fires before runTurns clears inFlight, so an immediate send() is queued into the same pass and
+    // skips ensureFresh(). Await entry.running.
     async function sendAndSettle(h: NativeSessionHost, sessionId: string, text: string): Promise<void> {
       h.send(sessionId, text);
       await waitForTurnComplete(h, 1);
@@ -6364,12 +5636,7 @@ describe('NativeSessionHost', () => {
       await h.destroyAll();
     });
 
-    // D2 (2026-08-26, review Major) — the WIRING half of "work_dir resolves
-    // against the session folder": task.ts can only do it if harness-session.ts
-    // actually hands createTaskTool the session's cwd. Driven through a real
-    // session so a dropped argument fails HERE, rather than silently in
-    // production, where the remembered rule would name the Electron process's
-    // own directory — a folder the user was never in.
+    // harness-session must hand createTaskTool the session's cwd, or a remembered rule names Electron's directory.
     it("the Task tool's permission subject resolves work_dir against the SESSION's folder, never process.cwd()", async () => {
       const catalog = new SpecialistCatalog({ claudeUserDir: null });
       const h = bootWithCatalog(catalog);
@@ -6380,8 +5647,6 @@ describe('NativeSessionHost', () => {
       const posix = projectDir.replace(/\\/g, '/');
       expect(taskTool.permissionSubject({ agent: 'explorer', work_dir: '.' })).toBe(`read-only:${posix}`);
       expect(taskTool.permissionSubject({ agent: 'explorer', work_dir: 'sub' })).toBe(`read-only:${posix}/sub`);
-      // The bug this pins: the subject used to be built from the Electron
-      // process's own directory, which has nothing to do with this session.
       expect(taskTool.permissionSubject({ agent: 'explorer', work_dir: '.' }))
         .not.toContain(process.cwd().replace(/\\/g, '/'));
       await h.destroyAll();
@@ -6455,13 +5720,8 @@ describe('NativeSessionHost', () => {
   });
 });
 
-// Task 11 — the price a turn ran at, stamped in main.
-//
-// WHY main and not the renderer: only main knows which provider a binding
-// belongs to, so only main can tell "runs free on your own machine" from
-// "metered, but nobody published a rate". Those two produce very different
-// sentences in the status bar, and the renderer has no way to tell them apart
-// on its own (SessionInfo carries no provider type).
+// The price is stamped in main: only main knows the provider, so only it can tell "free on your machine" from "no
+// published rate".
 describe('NativeSessionHost per-turn pricing', () => {
   let root: string;
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-host-price-')); });
@@ -6515,15 +5775,7 @@ describe('NativeSessionHost per-turn pricing', () => {
     expect(usage.costUsd).toBeNull();
   });
 
-  // Task 22 item 1. `free` and `costUsd` are computed from two independent
-  // sources — the provider TYPE and the rate card — so nothing stopped them
-  // contradicting each other. A local-engine binding whose price resolver
-  // happens to answer with a rate (the resolver keys on the model id and has
-  // no idea where the model runs) produced {"costUsd":7,"free":true}: a turn
-  // billed $7 and simultaneously declared free. The status bar has to trust
-  // one of those. Production only avoided it because the wiring short-circuits
-  // local-engine before the catalog is asked — the invariant belonged where
-  // the number is stamped, not in the wiring.
+  // `free` (provider type) and `costUsd` (rate card) come from separate sources and must not contradict.
   it('never stamps a positive cost on a turn it also reports as free', async () => {
     const usage = await firstTurnUsage({
       providerType: 'local-engine', pricing: { in: 1_000_000, out: 2_000_000 },
@@ -6532,11 +5784,7 @@ describe('NativeSessionHost per-turn pricing', () => {
     expect(usage.costUsd).toBeNull();
   });
 
-  // Task 22 item 2. Spec 5: "a price is attached to each turn as it completes
-  // ... never applied retroactively to already-counted work." Deleting
-  // setBinding's pricing re-apply left the whole suite green, because every
-  // pricing test until now ran exactly one turn on one model. Two turns across
-  // a mid-session swap is the smallest shape that can tell the two apart.
+  // A price is never applied retroactively: two turns across a mid-session model swap.
   it('prices each turn at the model that ran it, across a mid-session model swap', async () => {
     // The scripted stream is 3 input + 2 output tokens either way, so the ONLY
     // thing that can move the figure is which rate card was in force.
@@ -6566,43 +5814,15 @@ describe('NativeSessionHost per-turn pricing', () => {
     // Turn 2 ran on the expensive model and must be billed at it — without the
     // re-apply this is still $7, priced at a model that had already been left.
     expect(turns[1].data.usage.costUsd).toBeCloseTo(70, 10);
-    // Turn 1 keeps the price it ran at. Task 24 — be exact about what this
-    // half pins and what it does not. turn-complete builds `data.usage` as a
-    // fresh object at emit time and hands it straight to the listeners, so once
-    // a turn has been reported there is nothing left in-process that could
-    // rewrite it: this assertion is close to tautological and stands as a
-    // regression floor, NOT as proof of spec 5's "never applied retroactively".
-    //
-    // The shape that genuinely is at risk is a swap that lands while a turn is
-    // still STREAMING — setBinding writes opts immediately, so the in-flight
-    // turn gets stamped with the new model's name and billed at the new model's
-    // rate although the old model generated every token. Measured 2026-08-27
-    // on the delayedFactory rig: a turn generated on m-cheap came back
-    // {model: 'm-dear', costUsd: 70}. That is a separate defect whose fix is a
-    // production change (snapshot the price card at turn START), so it is left
-    // unpinned here on purpose rather than frozen at its current wrong answer.
+    // Turn 1 keeps its price (a floor only: the emitted object cannot be rewritten). A swap while a turn is still
+    // STREAMING bills it at the new model's rate: left unpinned.
     expect(turns[0].data.usage.costUsd).toBeCloseTo(7, 10);
     expect(turns[0].data.model).toBe('m-cheap');
     expect(turns[1].data.model).toBe('m-dear');
   });
 
-  // Task 24. The line directly BELOW the one the test above pins —
-  // `if (free !== undefined) this.opts.free = free;` in HarnessSession.setBinding —
-  // was itself unguarded: with that line deleted the ENTIRE suite stays green
-  // EXCEPT this one test — measured 2026-08-27 across the whole desktop suite,
-  // in a copy of this branch at HEAD outside the worktree: 1 failed / 6,250
-  // passed, against a 0 failed / 6,251 passed baseline. (Task 28 item 1 — the
-  // earlier wording here, "deleting it left 151 tests green", named a count no
-  // scope reproduces; a bare test count depends on which files you ran, so it
-  // rots. The claim above does not.) Nothing else catches it because every
-  // other pricing test runs all of its turns on ONE side of the free/metered
-  // line. It stopped being cosmetic when costUsd became
-  // `this.opts.free ? null : costForUsage(...)` (Task 22 item 1): a STALE
-  // `free` no longer merely mislabels a turn, it suppresses the bill outright.
-  // What the user would see: swap mid-session from a local model to an
-  // OpenRouter one and the Cost chip reports the session as free forever
-  // after, while OpenRouter bills every turn. Mutation-proved — with that line
-  // deleted turn 2 comes back {costUsd: null, free: true}.
+  // setBinding must re-read `free`: a stale one suppresses the bill (costUsd is null when free), and the chip shows
+  // free for ever after a local to metered swap.
   it('re-reads whether the new model is free, across a local-engine to metered swap', async () => {
     const h = new NativeSessionHost(
       new SessionStore(new NativeHome(root)), factory, NO_CONTEXT,
@@ -6645,7 +5865,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
   // A parent whose every turn is one plain text step — the notice turn included.
   const chatty = async () => scriptedModel([stream(...textChunks('t', 'ok'), finishChunk('stop'))]) as any;
   const binding = { providerId: 'openrouter', modelId: 'm' };
-  function reg(id: string) { return (host as any).shellRegistries.get(id); }
+  function reg(id: string) { return (host as any).shells.registries.get(id); }
   function startIn(id: string, command: string, toolUseId = 'tu') {
     const r = reg(id).start({ toolUseId, command, cwd: root, ...BASH, env: { ...process.env } });
     if (!r.ok) throw new Error('start failed');
@@ -6660,8 +5880,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
   });
   afterEach(async () => { await host.destroyAll(); rmHostRoot(root); });
 
-  // 2026-09-09: the on-demand list (Task list: true) covers background
-  // commands as well as specialists — one answer to "what am I waiting on?".
+  // Task `list: true` covers background commands as well as specialists.
   it.skipIf(!posix)('listStatus names background commands alongside specialists, and is null when nothing is running', async () => {
     const listStatus = (host as any).live.get('p1').session.opts.toolServices.specialists.listStatus as (id: string) => string | null;
     expect(listStatus('p1')).toBeNull();
@@ -6681,9 +5900,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     expect((host as any).live.get('p1').session.opts.shells).toBe(reg('p1'));
   });
 
-  // 2026-09-16: the still-running mark (LONG_RUN_NOTICE_MS) rides the same
-  // idle-boundary lane as a finished notice, but as a PLAIN note — never a
-  // completion, so the run stays unreported and its Bash card stays running.
+  // The still-running mark is a PLAIN note, never a completion.
   it.skipIf(!posix)('a still-running mark is injected as a shell-running note, not a completion', async () => {
     const run = startIn('p1', 'sleep 5', 'tu-long');
     const notice = waitForEvent(host, (e) => e.type === 'user-message' && e.data.injected === 'shell-running');
@@ -6697,10 +5914,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     await reg('p1').kill(run.shellId, 'assistant');
   });
 
-  // Review 2026-09-16: a mark queued while the parent was busy, whose run then
-  // finished before the parent went idle, must be DROPPED at delivery — the
-  // finished notice behind it tells the truth; announcing "still running"
-  // above an exited card would be false and cost a wasted turn.
+  // A queued mark whose run finished meanwhile is dropped at delivery, or it says "still running" under an exited card.
   it.skipIf(!posix)('a mark whose run finished while it waited is dropped at delivery; the finished notice still goes out', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });
@@ -6723,7 +5937,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     const run = startIn('p3', 'echo a', 'ta');
     reg('p3').emit('long-running', run, 5 * 60_000);          // mark queued behind the busy turn
     await run.exited;                                         // ...then the run finishes (completion queued after it)
-    await vi.waitFor(() => expect(((host as any).pendingHostNotices.get('p3') ?? []).map((n: any) => n.meta?.kind)).toEqual(['shell-running', 'shell']));
+    await vi.waitFor(() => expect(((host as any).deliveries.pendingHostNotices.get('p3') ?? []).map((n: any) => n.meta?.kind)).toEqual(['shell-running', 'shell']));
     release();
     await waitForEvent(host, (e) => e.type === 'user-message' && e.data.injected === 'shell-complete');
     await host.drain('p3');
@@ -6748,7 +5962,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     const run = startIn('p1', 'echo x', 'tu-done');
     await run.exited;
     reg('p1').emit('long-running', run, 5 * 60_000);
-    const pending = ((host as any).pendingHostNotices.get('p1') ?? []) as Array<{ meta?: { kind?: string } }>;
+    const pending = ((host as any).deliveries.pendingHostNotices.get('p1') ?? []) as Array<{ meta?: { kind?: string } }>;
     expect(pending.filter((n) => n.meta?.kind === 'shell-running')).toEqual([]);
   });
 
@@ -6833,17 +6047,14 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
   });
 
   it.skipIf(!posix)('a conversation closed seconds before app quit still has its command killed', async () => {
-    // destroy() escalates SIGTERM->SIGKILL after 2 s and drops the registry from
-    // the live map at once; without the draining set, quitting inside that
-    // window left a SIGTERM-ignoring process with nothing able to reach it.
-    // The group gets SIGTERM, which kills each transient `sleep` — but bash
-    // ignores it and loops, so the run is still alive when the app quits.
+    // Without the draining set, quitting within destroy()'s 2 s SIGTERM->SIGKILL window strands a process that ignores
+    // SIGTERM (bash loops here).
     const a = startIn('p1', "trap '' TERM; while true; do sleep 0.2; done", 'ta');
     await host.destroy('p1');
     expect(a.stopReason).toBe('conversation-closed');   // reason recorded at once
     expect(a.status).toBe('running');                   // but the process is still up
-    expect((host as any).shellRegistries.has('p1')).toBe(false);
-    expect((host as any).drainingShellRegistries.size).toBe(1);   // still reachable
+    expect((host as any).shells.registries.has('p1')).toBe(false);
+    expect((host as any).shells.draining.size).toBe(1);   // still reachable
     await host.destroyAll();
     await a.exited;                                     // SIGKILL from the quit sweep
     expect(a.status).toBe('stopped');
@@ -6864,8 +6075,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     const a = startIn('p1', 'sleep 0.3', 'ta');
     await host.destroy('p1', { keepShells: true });
     await a.exited;
-    // WHY a signal, not a 50 ms sleep (final review F55): the note is written after the exit is
-    // handled, a moment that stretches on a busy machine; wait for the line itself.
+    // Wait for the line itself, not a fixed delay.
     const written = () => spy.mock.calls.map((c) => String(c[1]));
     await vi.waitFor(() => expect(written().some((l) => l.includes('a background command finished after its conversation was closed'))).toBe(true));
     expect(written().some((l) => l.includes('late permission answer'))).toBe(false);
@@ -6883,12 +6093,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
   });
 
   it.skipIf(!posix)('END TO END: the model starts a background command and gets its finished notice on the right card', async () => {
-    // The one test that crosses every seam at once. Every other test here
-    // builds one layer's input by hand — this one lets the real Bash tool mint
-    // the run, so the chain nothing else covers is exercised: ctx.toolCallId ->
-    // run.toolUseId -> the toolUseId the card is keyed by, and the
-    // ShellRunView the renderer receives. A break anywhere in it means the card
-    // silently never updates, which no unit test would notice.
+    // The only test letting the real Bash tool mint the run: ctx.toolCallId -> run.toolUseId -> the card's key.
     await host.destroyAll();
     const bashThenStop = async () => scriptedModel([
       stream(toolCallChunk('c1', 'Bash', { command: 'echo hello-e2e; exit 5', run_in_background: true }), finishChunk('tool-calls')),
@@ -6939,10 +6144,10 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix)('a command that finished before the app closed keeps its real exit code when the conversation is reopened', async () => {
     host = boot();
     await host.create({ sessionId: 's1', cwd: root, binding });
-    const reg = (host as any).shellRegistries.get('s1');
+    const reg = (host as any).shells.registries.get('s1');
     const started = reg.start({ toolUseId: 'tu-1', command: 'echo built; exit 4', description: 'build', cwd: root, ...BASH, env: { ...process.env } });
     await started.run.exited;
-    await (host as any).shellSidecars.get('s1').flush();
+    await (host as any).shells.sidecars.get('s1').flush();
 
     // "Restart": a brand-new host over the same home.
     await host.destroyAll();
@@ -6956,9 +6161,9 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix)('a conversation this host is not running still serves its saved commands (D4)', async () => {
     host = boot();
     await host.create({ sessionId: 's2', cwd: root, binding });
-    const started = (host as any).shellRegistries.get('s2').start({ toolUseId: 'tu-2', command: 'exit 0', cwd: root, ...BASH, env: { ...process.env } });
+    const started = (host as any).shells.registries.get('s2').start({ toolUseId: 'tu-2', command: 'exit 0', cwd: root, ...BASH, env: { ...process.env } });
     await started.run.exited;
-    await (host as any).shellSidecars.get('s2').flush();
+    await (host as any).shells.sidecars.get('s2').flush();
     await host.destroyAll();
     host = boot(); // s2 is NOT live here
     expect(host.shellRunsFor('s2')).toEqual([]); // the live-only view is still empty...
@@ -6969,11 +6174,11 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix || process.platform !== 'linux')('after a crash, a command whose process is still alive is reported running and Stop ends it (D3)', async () => {
     host = boot();
     await host.create({ sessionId: 's3', cwd: root, binding });
-    const reg = (host as any).shellRegistries.get('s3');
+    const reg = (host as any).shells.registries.get('s3');
     const started = reg.start({ toolUseId: 'tu-3', command: 'sleep 60', cwd: root, ...BASH, env: { ...process.env } });
     const pid = started.run.child.pid as number;
     await vi.waitFor(() => expect(started.run.procStart).toBeTruthy());
-    await (host as any).shellSidecars.get('s3').flush();
+    await (host as any).shells.sidecars.get('s3').flush();
     // Crash: the file claims "running" from an owner that no longer exists; the process lives on.
     const file = path.join(root, '.youcoded', 'sessions');
     const sidecar = fs.readdirSync(file, { recursive: true, encoding: 'utf8' }).map(String).find((f) => f.endsWith('s3.shells.json'))!;

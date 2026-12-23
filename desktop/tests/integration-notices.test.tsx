@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Card #134 round 4: the Connect-your-stuff notices on the marketplace screen:
-// "Couldn't connect <name>." and "Couldn't open a setup session." Real MarketplaceScreen + detail page,
-// mocked window.claude. Each has a real-failure test and a no-false-alarm test.
+// The marketplace's "Couldn't connect <name>." and "Couldn't open a setup session." notices: each has a real-failure and
+// a no-false-alarm test.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';

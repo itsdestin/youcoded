@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { ThemePRLookup } from '../src/main/theme-pr-lookup';
 
-// Phase 3 (2026-07-22): ThemePRLookup runs on the GitHub SEARCH API (was a
-// `gh pr list` wrapper). Fakes inject fetch + token source — no gh, no network.
+// ThemePRLookup uses the GitHub search API; fetch and token are injected.
 
 describe('ThemePRLookup', () => {
   let calls: string[];

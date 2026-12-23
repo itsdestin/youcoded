@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { checkPathGuard, canonicalize, toPosix, workspaceMatchFor, lunaFixturePathAllowed } from '../src/main/harness/tools/guards';
+import { checkPathGuard, canonicalize, toPosix, workspaceMatchFor } from '../src/main/harness/tools/guards';
 import { spillDirFor, spillRoot } from '../src/main/harness/tools/spill-paths';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -7,24 +7,6 @@ import * as path from 'path';
 
 const CWD = path.join(os.tmpdir(), 'guard-test-workspace');
 
-describe('Luna fixture path restriction', () => {
-  it('allows only real paths inside fixture, including not-yet-created descendants', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'luna-root-'));
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'luna-out-'));
-    const link = path.join(root, 'link');
-    try {
-      fs.symlinkSync(outside, link, 'dir');
-      expect(lunaFixturePathAllowed(path.join(root, 'new', 'file'), root)).toBe(true);
-      expect(lunaFixturePathAllowed(path.join(outside, 'secret'), root)).toBe(false);
-      expect(lunaFixturePathAllowed(path.join(link, 'secret'), root)).toBe(false);
-      expect(lunaFixturePathAllowed(path.join(root, 'missing', 'ancestor', 'x'), root)).toBe(true);
-      expect(lunaFixturePathAllowed(path.join(root, 'anything'), '')).toBe(false);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-      fs.rmSync(outside, { recursive: true, force: true });
-    }
-  });
-});
 const HOME = os.homedir();
 const isWin = process.platform === 'win32';
 
@@ -61,9 +43,8 @@ describe('checkPathGuard — threat model table', () => {
     });
   }
 
-  // 2026-08-11 review round 8: Bash tells the model to Read its spill file, and
-  // the guard used to force an approval ask for it — advice the harness itself
-  // then blocked. These pin the exemption AND its limits.
+  // Bash tells the model to Read its spill file, so the guard must allow it,
+  // within limits.
   describe('Bash spill files', () => {
     it('a spill file is readable without an external_directory ask', () => {
       const spill = path.join(spillDirFor('session-1'), 'bash-123-abc.txt');
@@ -78,23 +59,15 @@ describe('checkPathGuard — threat model table', () => {
     });
 
     it('cannot be used to reach a credential file by climbing out of the spill root', () => {
-      // The credential denies run BEFORE the exemption, so a path carrying a
-      // `.ssh` segment is denied even though it is spelled as a spill path.
-      // This is the ordering the exemption's placement depends on. Built from
-      // segments rather than from HOME so the drive layout can't change the
-      // result on Windows.
+      // Credential denies run BEFORE the spill exemption. Built from segments so
+      // the Windows drive layout cannot change the result.
       const escape = path.join(spillRoot(), '..', 'somewhere', '.ssh', 'id_rsa');
       expect(checkPathGuard(escape, CWD).kind).toBe('deny');
     });
   });
 
-  // Task 10 (plan 1b): a specialist report too big for the parent's headroom
-  // is spilled to sessions/<slug>/<childId>.report.md, and the footer tells
-  // the model to Read it. That advice is only honest if the guard actually
-  // lets the READ through — the parent's own internalReadRoots (wired by
-  // NativeSessionHost, per-session) is the mechanism, mirroring the spillRoot
-  // exemption above but scoped to whatever roots the CALLER passes in rather
-  // than one hardcoded global root.
+  // A spilled specialist report must be readable: internalReadRoots exempts the
+  // roots the caller passes, per session.
   describe('internalReadRoots (per-session spill dir exemption)', () => {
     const internalRoot = path.join(os.tmpdir(), 'yc-internal-root', 'proj-slug');
 
@@ -149,24 +122,16 @@ describe('toPosix', () => {
     expect(toPosix('C:\\Users\\Dev\\a.ts')).toBe('C:/Users/Dev/a.ts');
   });
 
-  // Regression pin (2026-08-11): toPosix is NOT canonicalize(). canonicalize()
-  // ALSO resolves against a cwd, collapses `..`, and lowercases the whole path
-  // on win32 — correct for the sensitive-path comparison sets it feeds, and
-  // silently destructive for anything a user or model reads back. Anyone
-  // reaching for "the path normalizer" must land on the right one.
+  // toPosix is not canonicalize(), which resolves, collapses `..` and lowercases
+  // on win32: destructive for text anyone reads back.
   it('does not resolve, absolutize, or case-fold — it is not canonicalize()', () => {
     expect(toPosix('SRC/README.md')).toBe('SRC/README.md');
     expect(toPosix('a\\..\\b')).toBe('a/../b');
   });
 });
 
-// 2026-08-16: a local model answered "read the roadmap" by Globbing (which
-// returns WORKSPACE-RELATIVE paths — "ROADMAP.md") and then inventing an
-// absolute path from the project NAME: "/youcoded-dev/ROADMAP.md". That is
-// outside the workspace, so checkPathGuard forced an external_directory ask
-// for a path that does not exist anywhere — and the turn hung on it. This
-// helper is the narrow escape: the ask is skipped ONLY when the outside path
-// is fictional AND the real file is confirmed inside the workspace.
+// Skips the outside-workspace ask only when the path is invented AND the real
+// file is confirmed inside the workspace.
 describe('workspaceMatchFor — an outside path the model meant to write as a workspace path', () => {
   let root: string;
   const realExists = (p: string) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -220,12 +185,8 @@ describe('workspaceMatchFor — an outside path the model meant to write as a wo
     expect(workspaceMatchFor('/a/../../etc/passwd', root, realExists)).toBeNull();
   });
 
-  // The isUnderRoot re-check inside the loop is load-bearing on win32 ONLY:
-  // there the canonical path's first segment is a DRIVE (`c:`), and
-  // path.resolve(cwd, 'c:/windows/...') re-absolutizes rather than nesting, so
-  // a suffix can leave the jail. On POSIX every suffix is jail-relative by
-  // construction and the check never fires. Pinned so a future "this branch is
-  // unreachable" cleanup doesn't delete a real win32 guard.
+  // win32 only: a drive segment (`c:`) makes path.resolve re-absolutize, so a
+  // suffix can leave the jail. The isUnderRoot re-check is not dead code.
   (process.platform === 'win32' ? it : it.skip)('a drive-qualified suffix cannot leave the workspace', () => {
     const hosts = 'C:/Windows/System32/drivers/etc/hosts';
     expect(workspaceMatchFor(hosts, root, realExists)).toBeNull();

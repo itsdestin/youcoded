@@ -1,7 +1,4 @@
-// Pure helpers used by ThemeEffects to mask the particle canvas around
-// glassmorphism chrome panels (header bar, status bar, input bar). Kept
-// pure + free of React/DOM imports so the unit tests can run under jsdom
-// without any browser stubs.
+// Masks ThemeEffects' particle canvas around the glass chrome panels. No React/DOM imports.
 
 export interface ChromeRect {
   left: number;
@@ -10,9 +7,7 @@ export interface ChromeRect {
   height: number;
 }
 
-/** Builds a CSS `clip-path: path(evenodd, ...)` value that includes the
- *  whole viewport with rectangular holes punched out for each chrome rect.
- *  Even-odd fill rule means the inner subpaths subtract from the outer. */
+/** A `clip-path: path(evenodd, …)` covering the viewport with a hole per chrome rect. */
 export function buildChromeClipPath(
   viewport: { width: number; height: number },
   rects: ChromeRect[],
@@ -28,13 +23,8 @@ export function buildChromeClipPath(
   return `path(evenodd, '${outer} ${holes}')`;
 }
 
-/** Returns an opacity multiplier in [0, 1] for a particle at (x, y) based
- *  on its distance to the nearest chrome rect.
- *  - 1.0 when the particle is at least `fadeDistance` pixels away from every rect
- *  - 0.0 when the particle is on or inside any rect
- *  - linear ramp between 0 and 1 inside the fade band
- *  Used to soften the edge of the canvas clip so particles don't pop at
- *  the masked-rect boundary. */
+/** Particle opacity by distance to the nearest chrome rect: 0 on a rect, 1 beyond
+ *  `fadeDistance`, linear between. */
 export function chromeEdgeFalloff(
   x: number,
   y: number,
@@ -46,8 +36,6 @@ export function chromeEdgeFalloff(
   for (const r of rects) {
     const right = r.left + r.width;
     const bottom = r.top + r.height;
-    // Component distances from the point to the rect — 0 if the point is
-    // inside the corresponding axis range, positive if outside.
     const dx = Math.max(r.left - x, 0, x - right);
     const dy = Math.max(r.top - y, 0, y - bottom);
     const outside = Math.sqrt(dx * dx + dy * dy);

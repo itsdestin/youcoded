@@ -1,34 +1,10 @@
-// DeliverablesCard — the in-bubble card for files the assistant hands to the user
-// via the SendUserFile tool (Claude Code's built-in, mirrored by the native
-// harness under the same name — spec 2026-08-25), and links the assistant hands
-// to the user via the SendUserLink tool (spec 2026-09-02 — a link tile opens in
-// the system browser, never the artifact viewer, because a URL has no artifact
-// to preview).
-//
-// Layout decisions (Destin, 2026-08-25 — workbench compare rounds 1–2, pick
-// "D + scroll-aware fades + collapsible"):
-//   - ONE "Deliverables" card per bubble, LAST in the bubble after the tool
-//     cards. Named "Deliverables", NOT "Files" (Destin 2026-08-25): other files
-//     show up in chat as pills and tool cards without being deliverables, and
-//     a card called "Files" would blur that line. It
-//     is the deliverable, not a log line, so it must stay visually distinct
-//     from a collapsed tool group: lifted bg-well card, a "Deliverables · N" header
-//     with the caption, and previews instead of a status line. The
-//     SendUserFile calls are pulled out of their tool groups the same way
-//     Skill cards are (see AssistantTurnBubble → ToolGroupInline).
-//   - Body is a FILMSTRIP: one row of fixed-width preview tiles that scrolls
-//     sideways. A fade on the right says "more this way" only while there IS
-//     more; a fade on the left appears once a tile has slid under that edge.
-//     Same strip on narrow screens (a sideways swipe is natural on a phone).
-//   - Collapsible like a tool card (chevron; Ctrl+O expand/collapse-all
-//     applies), CLOSED by default like the tool cards around it (Destin,
-//     2026-08-25, after seeing it open on a real screen).
-//   - Every tile opens the artifact viewer through useOpenFilepath, the same
-//     path a filepath pill takes — so untracked files (a scratchpad report)
-//     still open, and "Open" never lies.
-//   - Preview is ArtifactThumbnail: ONE preview mechanism app-wide (image /
-//     first lines of text / scaled HTML page / letter glyph). Nothing here
-//     re-implements a thumbnail.
+// DeliverablesCard — the in-bubble card for files (SendUserFile) and links
+// (SendUserLink) the assistant hands over. A link opens in the system browser,
+// never the artifact viewer.
+//  - ONE card per bubble, last, named "Deliverables" (other files appear in chat
+//    without being deliverables), visually distinct from a tool group.
+//  - A sideways filmstrip with fades; collapsible, closed by default.
+//  - Tiles open through useOpenFilepath, so untracked files still open.
 import { announceFailed } from '../utils/announce';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCompactSurface } from '../state/compact-surface-context';
@@ -52,18 +28,15 @@ export function isSentFilesTool(tool: ToolCallState | undefined): tool is ToolCa
   return !!tool && tool.toolName === SENT_FILES_TOOL;
 }
 
-/** Link deliveries arrive under TWO names — `SendUserLink` from YouCoded's own
- *  harness, `mcp__youcoded__SendUserLink` from the per-session MCP server the
- *  app attaches to Claude Code sessions (main/claude-code-mcp.ts). Both draw
- *  the same tile; isSendUserLinkToolName is the single matcher (and matches
- *  exactly, never a wildcard — see shared/send-user-link.ts). */
+/** Two names: `SendUserLink` from YouCoded's harness and `mcp__youcoded__SendUserLink`
+ *  for Claude Code sessions. isSendUserLinkToolName matches exactly, no wildcard. */
 export function isSentLinksTool(tool: ToolCallState | undefined): tool is ToolCallState {
   return !!tool && isSendUserLinkToolName(tool.toolName);
 }
 
 /** The `files` argument, tolerant of the model sending a single string. Tool
  *  inputs are untyped JSON — never trust the shape (see utils/tool-input). */
-export function sentFilePaths(input: Record<string, unknown>): string[] {
+function sentFilePaths(input: Record<string, unknown>): string[] {
   const raw = input.files;
   if (Array.isArray(raw)) return raw.filter((f): f is string => typeof f === 'string' && f.length > 0);
   const single = asString(raw) || asString(input.file) || asString(input.file_path);
@@ -95,9 +68,7 @@ export function sentLinks(input: Record<string, unknown>): SentLink[] {
   return out;
 }
 
-/** Open a URL in the system browser (Electron: shell.openExternal; the
- *  remote/Android shims map it the same way). Only called on a user click —
- *  the model never triggers navigation itself. */
+/** Open a URL in the system browser. Only on a user click, never by the model. */
 export function openExternalUrl(url: string): void {
   void Promise.resolve(window.claude?.shell?.openExternal?.(url)).catch((e) => announceFailed('open the link', e));
 }
@@ -111,8 +82,7 @@ function parentDir(fp: string): string {
   const norm = fp.replace(/\\/g, '/');
   const parts = norm.split('/').filter(Boolean);
   const dir = parts.slice(0, -1).join('/');
-  // Keep the leading slash on absolute paths: "/tmp/scratch/" is a location,
-  // "tmp/scratch/" reads as a folder inside the project — which it isn't.
+  // Keep the leading slash: "tmp/scratch/" would read as a folder in the project.
   return norm.startsWith('/') && dir ? '/' + dir : dir;
 }
 
@@ -128,10 +98,7 @@ function resolveAbsolute(p: string, cwd?: string): string {
   return cwd.replace(/[\\/]+$/, '') + '/' + norm.replace(/^\.\//, '');
 }
 
-/** A throwaway ArtifactRecord for a file the session hasn't tracked (yet).
- *  Images still preview (ArtifactThumbnail reads by absolutePath); text/html
- *  fall back to the letter glyph until the tracker records the file. Never
- *  persisted — it exists only to feed the thumbnail. */
+/** A throwaway ArtifactRecord for an untracked file, only to feed the thumbnail. Never persisted. */
 function standInRecord(absPath: string): ArtifactRecord {
   return {
     id: absPath,
@@ -146,14 +113,11 @@ function standInRecord(absPath: string): ArtifactRecord {
   };
 }
 
-export interface SentFileTileProps {
+interface SentFileTileProps {
   path: string;
   sessionId: string;
   status: ToolCallState['status'];
-  /** The tool's own error text when status is 'failed'. Shown verbatim (first
-   *  line under the strip, full text as the tooltip) — never a guessed reason:
-   *  a folder, a missing file and an unreadable file all fail differently and
-   *  the user has to be able to tell which (docs/error-message-standards.md). */
+  /** The tool's own error text when 'failed', shown verbatim: never guess a reason. */
   error?: string;
   narrow: boolean;
   /** Tile background utility. Default bg-well lifts a tile off the bubble;
@@ -165,11 +129,10 @@ export interface SentFileTileProps {
   compact?: boolean;
 }
 
-export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-well', compact = false }: SentFileTileProps) {
+function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-well', compact = false }: SentFileTileProps) {
   const open = useOpenFilepath(sessionId);
   const watched = useIsWatchedChat(sessionId);
-  // WHY narrow selectors (perf, 2026-09-23): this tile redraws only when its
-  // own session's cwd or file list changes, not when any session writes a file.
+  // Narrow selectors: redraw only for this session's cwd or file list.
   const cwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId]);
   const abs = resolveAbsolute(path, cwd);
@@ -195,14 +158,8 @@ export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 
     <button
       type="button"
       onClick={() => { void open(path); }}
-      // A failed tile names the TOOL's reason when it has one and stops there when
-      // it does not — `error || 'could not be sent'` asserted a cause nobody
-      // verified, which is the shape the ast-grep rule `no-hardcoded-error-fallback` bans
-      // (docs/error-message-standards.md). The "Couldn't send" overlay already
-      // tells the user it failed; the tooltip must not invent WHY.
-      // data-file-path (absolute) lets the chat right-click menu recover the
-      // real path for View in folder / Copy as path — left-click opens the
-      // in-app artifact viewer.
+      // A failed tile gives the tool's reason or none; never invent one.
+      // Lets the right-click menu recover the real path.
       data-file-path={abs || undefined}
       data-testid="sent-file-tile"
       className={`group flex flex-col w-full min-w-0 text-left rounded-lg ${tileBg} border border-edge hover:border-fg-muted overflow-hidden transition-colors ${failed ? 'opacity-70' : ''}`}
@@ -216,14 +173,12 @@ export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 
           skipRead={watched}
         />
         {sending && (
-          // Tool still running: the file isn't confirmed yet. Dim the preview
-          // and say so, rather than showing a finished-looking card that may
-          // turn into an error a second later.
+          // Not confirmed yet: don't look finished.
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/70 text-2xs font-medium text-fg-muted animate-pulse">
             Sending…
           </div>
         )}
-        {/* FieldError, not coloured body text (design guide) */}
+        {/* FieldError, not coloured body text */}
         {failed && (
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/80">
             <FieldError as="span" size="2xs">Couldn’t send</FieldError>
@@ -259,11 +214,8 @@ function LinkGlyph({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   );
 }
 
-/** A tile in the Deliverables card for a URL the assistant handed the user.
- *  Unlike a file tile there is no artifact to preview: the whole tile is the
- *  click target and opens the URL in the system browser. Opened ONLY on a user
- *  click — the model never triggers navigation itself. */
-export function SentLinkTile({ link, status, error, narrow, compact = false }: {
+/** A tile for a URL: the whole tile opens it in the system browser, only on a user click. */
+function SentLinkTile({ link, status, error, narrow, compact = false }: {
   link: SentLink;
   status: ToolCallState['status'];
   error?: string;
@@ -271,11 +223,8 @@ export function SentLinkTile({ link, status, error, narrow, compact = false }: {
   compact?: boolean;
 }) {
   const failed = status === 'failed';
-  // Two lines, never the same text twice. With a label: label over the full
-  // URL. Without one: the host over the path, and no second line at all when
-  // there is no path (a bare `http://localhost:5173` reads as one clean line).
-  // An unparseable URL can still be shown — the tool refuses to send those, so
-  // the tile only ever sees one while the call is still in flight.
+  // With a label: label over URL. Without: host over path. An unparseable URL only
+  // appears while the call is still in flight.
   let title = link.label ?? link.url;
   let sub = link.label ? link.url : '';
   if (!link.label) {
@@ -297,7 +246,7 @@ export function SentLinkTile({ link, status, error, narrow, compact = false }: {
     >
       <div className={`relative w-full ${narrow ? 'h-16' : 'h-28'} border-b border-edge bg-canvas flex items-center justify-center text-fg-dim`}>
         <LinkGlyph className={narrow ? 'w-7 h-7' : 'w-10 h-10'} />
-        {/* FieldError, not coloured body text (design guide) */}
+        {/* FieldError, not coloured body text */}
         {failed && (
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/80">
             <FieldError as="span" size="2xs">Couldn’t send</FieldError>
@@ -343,63 +292,22 @@ interface Props {
 export function DeliverablesCard({ tools, sessionId }: Props) {
   const narrow = useNarrowViewport();
   const slim = useCompactSurface()?.tools === 'slim';
-  // Closed by default (Destin, 2026-08-25 — asked for this after seeing the
-  // card open on a real screen): it now matches the tool cards around it
-  // instead of dominating the bubble. getInitialExpanded still seeds from an
-  // ACTIVE Ctrl+O expand/collapse-all first, so a card that mounts mid
-  // expand-all still comes up open, and mid collapse-all still comes up
-  // closed — only the plain-mount default changed, from true to false.
-  //
-  // WHY this tracks WHICH calls have failed, not merely WHETHER any has:
-  // one card merges every SendUserFile call in the bubble
-  // (AssistantTurnBubble → collectBubbleSentFiles), so a card routinely holds
-  // 2+ concurrent deliveries. Both the per-tile "Couldn't send" overlay and
-  // the failures paragraph only render while `open` is true, and the
-  // header's count treats a failed call identically to a sent one — so a
-  // card that stayed collapsed could fail outright and look like an
-  // ordinary one-liner. A delivery failure is an error the user must see
-  // without clicking anything (docs/error-message-standards.md); it must
-  // never be able to hide behind a collapsed card — including a SECOND
-  // failure arriving after the user has already read the first one and
-  // collapsed the card. An aggregate `tools.some(failed)` boolean can only
-  // transition false→true ONCE per card's lifetime, so it goes stale the
-  // moment a second call fails while the first failure is still recorded —
-  // that was attempt #2's gap. Tracking failed call IDs individually lets a
-  // second (third, ...) newly-failed id reopen the card even though
-  // "something has failed" was already true.
+  // Closed by default; getInitialExpanded follows an active Ctrl+O expand/collapse-all.
+  // Track WHICH calls failed, not whether any did: the card merges many calls and
+  // a failure must never hide in a collapsed card, including a second one after
+  // the user collapsed it.
   const failedIds = useMemo(
     () => tools.filter((t) => t.status === 'failed').map((t) => t.toolUseId),
     [tools],
   );
   const hasFailure = failedIds.length > 0;
   const [open, setOpen] = useState(() => getInitialExpanded(hasFailure));
-  // IDs already accounted for — seeded from the mount state above (whatever
-  // `open` came out to, not necessarily open: a Ctrl+O collapse-all forces
-  // `getInitialExpanded` to false even with a failure already present, so
-  // the card can mount CLOSED with these ids marked surfaced — that's
-  // intentional, collapse-all is an explicit global instruction, see the
-  // effect below for the live case) or by the effect below (live: it
-  // already opened the card for them once). A ref, not state: updating it
-  // must not itself trigger a render, only recording what the effect has
-  // already reacted to.
+  // Ids already surfaced, so an explicit collapse sticks. A ref: recording them
+  // must not re-render.
   const surfacedFailedIds = useRef<Set<string>>(new Set(failedIds));
-  // A derived STRING key, not `failedIds` itself: an array is a new
-  // reference every render even when its contents are identical (tools is
-  // rebuilt upstream on every chat-reducer action), so using the array as
-  // the effect's dependency would re-run — and by extension re-diff and
-  // re-assign the ref — on every unrelated render. It would not infinite
-  // loop (setOpen(true) is a no-op once open is already true, and the ref
-  // write triggers no render at all), but it would burn a diff every render
-  // for nothing. The string can also change VALUE for reasons besides a
-  // call's failed-ness actually changing — a failed call entering or
-  // leaving `tools`, or the order of failed calls shifting — but the ref
-  // gate below is what makes those inert regardless: it only opens the
-  // card for an id it hasn't already seen, so a key change with no new id
-  // in it is a no-op. That's what keeps an explicit user collapse stuck.
+  // A string key: `failedIds` is a new array every render.
   const failedIdsKey = failedIds.join(',');
   useEffect(() => {
-    // failedIds here is the value captured at the moment failedIdsKey
-    // last changed, i.e. it always matches the key that triggered this run.
     const hasNewFailure = failedIds.some((id) => !surfacedFailedIds.current.has(id));
     if (hasNewFailure) setOpen(true);
     surfacedFailedIds.current = new Set(failedIds);
@@ -407,13 +315,8 @@ export function DeliverablesCard({ tools, sessionId }: Props) {
   }, [failedIdsKey]);
   useExpandAllToggle(() => setOpen(true), () => setOpen(false));
 
-  // Two entry kinds: file tiles (path) and link tiles (link). Both derive from
-  // the same tools array — sentFilePaths for SendUserFile, sentLinks for
-  // SendUserLink — and merge into ONE strip in CALL order: one pass over the
-  // tools, not files-then-links, or a link sent before a file would still be
-  // drawn after it.
-  // The index rides in the key because the same path/URL can legitimately be
-  // sent twice in one call, and two identical React keys silently drop a tile.
+  // Files and links merge into ONE strip in CALL order. The index is in the key
+  // because one call can send the same path twice.
   const entries = useMemo(
     () => tools.flatMap((tool) => [
       ...sentFilePaths(tool.input).map((path, i) => ({ kind: 'file' as const, path, status: tool.status, error: tool.error, key: `${tool.toolUseId}:f${i}:${path}` })),
@@ -421,8 +324,7 @@ export function DeliverablesCard({ tools, sessionId }: Props) {
     ]),
     [tools],
   );
-  // Failed calls list their reason under the strip, in the tool's own words —
-  // one line per failed call (a multi-path error names every bad path).
+  // Failures list the tool's own words, one line per call.
   const failures = useMemo(
     () => tools.filter((t) => t.status === 'failed' && t.error).map((t) => ({ key: t.toolUseId, text: t.error as string })),
     [tools],
@@ -439,8 +341,7 @@ export function DeliverablesCard({ tools, sessionId }: Props) {
   const footCaptions = captions.length > 1 ? captions : [];
 
   return (
-    // slim: the buddy's small window draws the card's closed row as one borderless line, like its slim tool line
-    // (state/compact-surface-context.ts; buddy-rebuild-review#B-1). Opened, the tiles are the same.
+    // slim: the buddy window draws the closed card as one borderless line.
     <div className={slim ? 'mt-1 overflow-hidden' : 'mt-2 rounded-lg border border-edge bg-well overflow-hidden'} data-testid="deliverables-card">
       <button
         type="button"
@@ -458,10 +359,7 @@ export function DeliverablesCard({ tools, sessionId }: Props) {
       {open && (
         <>
           <div className="relative">
-            {/* WHY .scroll-mask-x (2026-10-15, the one-fade pass): the strip used to paint two
-                --well-coloured gradient boxes over its ends, measured by a scroll listener and a
-                ResizeObserver in every reply that sent files. The app's one fade is CSS-only and
-                fades the tiles themselves, only on a side with more to see. */}
+            {/* The app's one CSS-only scroll fade. */}
             <div className="scroll-mask-x flex gap-2 overflow-x-auto px-2 pb-2" data-testid="deliverables-strip">
               {entries.map((e) => (
                 <div key={e.key} className={`${narrow ? 'w-44' : 'w-56'} shrink-0`}>
@@ -477,7 +375,7 @@ export function DeliverablesCard({ tools, sessionId }: Props) {
           {footCaptions.map((c, i) => (
             <p key={i} className="px-3 pb-2 -mt-0.5 text-2xs text-fg-muted">{c}</p>
           ))}
-          {/* FieldError, not coloured body text (design guide) */}
+          {/* FieldError, not coloured body text */}
           {failures.map((f) => (
             <div key={f.key} className="px-3 pb-2 -mt-0.5">
               <FieldError as="p" size="2xs" className="whitespace-pre-line">{f.text}</FieldError>

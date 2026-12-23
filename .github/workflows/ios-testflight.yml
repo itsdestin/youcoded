@@ -1,0 +1,180 @@
+name: iOS TestFlight
+
+# Builds the public iPhone app, signs it and uploads to TestFlight, on every v* tag or by hand.
+# Its own workflow so a failed iPhone build never holds up the other releases. Outside testers:
+# ios-beta.yml.
+# Needs, outside this repo: the com.youcoded.app record in App Store Connect; an Admin-role API key
+# (APPLE_IOS_API_KEY_ID, APPLE_IOS_API_KEY_BASE64) in `macos-signing`, separate from the Mac key.
+# Keep this file's name: the build number is its run counter and must keep rising.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read # the beta-version action counts earlier betas
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Build, sign and upload to TestFlight
+    runs-on: macos-15
+    timeout-minutes: 60
+    # WHY outputs: the `source` job below publishes the open-source code of THIS build under its version and build number.
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
+    # The same protected environment as the Mac app's signing: the Apple API key lives there and nowhere else.
+    environment: macos-signing
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      YOUCODED_IOS_TOOLS: '0' # the public copy, always (see above)
+      # Apple requires every upload of one version to carry a higher build number than the last.
+      YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_API_KEY_ID: ${{ vars.APPLE_IOS_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            ios/runtime/package-lock.json
+      # Apple refuses builds from tools older than iOS 26 and raises the floor every April.
+      - name: Use the Xcode Apple accepts uploads from
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$XCODE" ] || { echo "No Xcode 26 on this machine; installed:" >&2; ls /Applications | grep -i xcode >&2; exit 1; }
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - uses: ./.github/actions/beta-version
+        if: github.event_name == 'workflow_dispatch'
+        id: beta
+      # WHY the ending is cut: Apple only takes a version of plain numbers (1.4.0), never "1.4.0-beta.2". Two builds of
+      # one version are told apart by the build number above.
+      - name: Stamp version
+        id: stamp
+        env:
+          BETA_VERSION: ${{ steps.beta.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then NAME="${GITHUB_REF#refs/tags/v}"; else NAME="$BETA_VERSION"; fi
+          NAME="${NAME%%-*}"
+          [[ "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "\"$NAME\" is not a version Apple accepts" >&2; exit 1; }
+          node -e "var p='desktop/package.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" "$NAME"
+          echo "iPhone version $NAME, build $YOUCODED_IOS_BUILD_NUMBER"
+          echo "version=$NAME" >> "$GITHUB_OUTPUT"
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build the page, the backend bundle and the Xcode project
+        run: bash ios/build-resources.sh
+      - name: Archive, sign and upload
+        env:
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_IOS_API_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          for k in APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID; do
+            [ -n "${!k:-}" ] || { echo "$k is missing from the macos-signing environment (the iPhone key is stored as APPLE_IOS_API_KEY_ID and APPLE_IOS_API_KEY_BASE64)" >&2; exit 1; }
+          done
+          # WHY a file, removed when the step ends: Xcode reads the key from a path. It is written with a private
+          # mode into the runner's own temp folder, and never echoed.
+          KEY="$RUNNER_TEMP/youcoded-apple-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p8"
+          trap 'rm -f "$KEY"' EXIT
+          (umask 077 && printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$KEY")
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
+
+          xcodebuild archive \
+            -project ios/YouCoded.xcodeproj -scheme YouCoded -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/YouCoded.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO | tail -40
+          # Archived unsigned: signing here needs a development profile, which needs a registered device.
+          # Export does the signing. Safe only while the app has no entitlements file.
+          if grep -rq 'CODE_SIGN_ENTITLEMENTS\|entitlements:' ios/project.yml; then
+            echo "ios/project.yml now declares entitlements; an unsigned archive would lose them. Sign the archive instead." >&2; exit 1
+          fi
+
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          sed -i '' 's/^          //' "$RUNNER_TEMP/export.plist"
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/YouCoded.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" | tail -40
+          echo "Uploaded build $YOUCODED_IOS_BUILD_NUMBER. It appears in TestFlight after Apple finishes processing it (usually 10-30 minutes)."
+
+  # Publishes the GPL/MPL source matching this build, which every distributed build requires. A
+  # separate job so a fetch failure never blocks the upload. A prerelease, never "latest", so the
+  # updater and site ignore it.
+  source:
+    name: Publish the open-source code of this build
+    needs: upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # create the release and upload its files
+    env:
+      VERSION: ${{ needs.upload.outputs.version }}
+      BUILD: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+      # Lets the script read the package list out of the Alpine image itself. Required: the script is run with
+      # --require-image, so a list that was never checked against the real image fails the job instead of going out green.
+      - name: Install erofs-utils
+        run: sudo apt-get update && sudo apt-get install -y erofs-utils
+      - name: Gather the source
+        run: |
+          set -euo pipefail
+          [ -n "$VERSION" ] || { echo "the upload job gave no version" >&2; exit 1; }
+          node ios/source-bundle/build.mjs --out "$RUNNER_TEMP/source" --version "$VERSION" --build "$BUILD" --require-image --repo-sha "$GITHUB_SHA" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+      # Draft until the end: release-watch.mjs alarms on files changed on a published release.
+      - name: Attach it to the release ios-source-<version>-<build>
+        run: |
+          set -euo pipefail
+          TAG="ios-source-$VERSION-$BUILD"
+          cd "$RUNNER_TEMP/source"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "false" ]; then
+              echo "$TAG is already published; nothing to do."; exit 0
+            fi
+            gh release upload "$TAG" ./* --clobber
+          else
+            gh release create "$TAG" ./* --draft --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "iPhone $VERSION (build $BUILD): source for the open-source parts" --notes-file README.md
+          fi
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          echo "Source bundle: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Say loudly that the source is missing
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          MSG="iPhone build $VERSION ($BUILD) is on TestFlight but its open-source code was NOT published. Re-run the failed job in this run."
+          echo "::error::$MSG"
+          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          [ -z "${NTFY_TOPIC:-}" ] || curl -fsS -H "Title: YouCoded licence duty" -H "Priority: high" -d "$MSG" "https://ntfy.sh/$NTFY_TOPIC" || true

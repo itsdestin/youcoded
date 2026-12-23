@@ -37,6 +37,11 @@ const first = async () => {
 };
 /** The person pressing "Add this device": ONE call, naming the pairing and the number the screen showed. */
 const yes = async (host: { ui: MeshDevicesUi }) => { const h = (await host.ui.state()).hosting!; return host.ui.addDecide(true, { id: h.id!, number: h.number! }); };
+/** The person at the new device: compares the number and says it matches. */
+async function confirmOnNew(joiner: { ui: MeshDevicesUi }): Promise<void> {
+  await until(async () => ['confirm', 'combine'].includes((await joiner.ui.state()).joining?.stage ?? ''), 'the new device is asked');
+  expect(joiner.ui.joinDecide(true, (await joiner.ui.state()).joining!.number)).toEqual({ ok: true });
+}
 /** Pair `joiner` into `host`'s set through the screens' own calls (the person's tap on Add this device is one call). */
 async function pair(host: Awaited<ReturnType<typeof mk>>, joiner: Awaited<ReturnType<typeof mk>>): Promise<void> {
   expect((await host.ui.addOpen()).ok).toBe(true);
@@ -44,6 +49,7 @@ async function pair(host: Awaited<ReturnType<typeof mk>>, joiner: Awaited<Return
   expect((await joiner.ui.join(code)).ok).toBe(true);
   await until(async () => (await host.ui.state()).hosting?.stage === 'asking', 'the question on the host');
   expect((await yes(host)).ok).toBe(true);
+  await confirmOnNew(joiner);
   await until(async () => (await joiner.ui.state()).joining?.stage === 'done', 'the joiner done');
   joiner.ui.joinCancel();
   host.ui.addClose();
@@ -195,7 +201,7 @@ describe('joining', () => {
     const B = await mk('Bravo');
     await B.svc.createSet(); await B.svc.openRelay();
     const C = await mk('Charlie');
-    await pair(B, C); // Bravo's set is two devices, so a real person is asked (a set of one is not asked)
+    await pair(B, C); // Bravo's set is two devices
     await until(async () => (await B.ui.state()).devices!.length === 2, 'Bravo has two devices');
     await A.ui.addOpen();
     await B.ui.join((await A.ui.state()).hosting!.code);
@@ -203,7 +209,7 @@ describe('joining', () => {
     const h = (await A.ui.state()).hosting!;
     expect(h.combine!.together.map((d) => d.name).sort()).toEqual(['Bravo', 'Charlie']);
     await yes(A); // the combine screen's one confirm
-    await until(async () => (await B.ui.state()).joining?.stage === 'combine', 'the joiner is asked');
+    await until(async () => (await B.ui.state()).joining?.stage === 'confirm', 'the joiner is asked');
     const j = (await B.ui.state()).joining!;
     expect(j.combine!.together.map((d) => d.name)).toContain('Alpha');
     expect(j.number).toBe(h.number);
@@ -507,24 +513,27 @@ describe('failure words', () => {
   it('every word the engine reports while joining maps to a named reason, and an unknown word is a plain error (no guessed cause)', () => {
     const cases: Array<[string, string]> = [
       ['declined-here', 'declined-here'], ['declined', 'declined'], ['rejected', 'wrong-code'], ['closed', 'code-closed'], ['busy', 'busy'],
-      ['meeting-ended', 'meeting-ended'], ['refused:too-many-devices', 'too-many-devices'], ['refused:device-known', 'device-known'], ['refused:same-set', 'same-set'],
-      ['join-refused:set-receiving', 'set-receiving'], ['join-refused:removed-device', 'removed-device'], ['pairing-error', 'error'], ['merge-error', 'error'], ['whatever', 'error'],
+      ['meeting-ended', 'meeting-ended'], ['refused:too-many-devices', 'too-many-devices'], ['refused:same-set', 'same-set'],
+      ['join-refused:removed-device', 'removed-device'], ['pairing-error', 'error'], ['merge-error', 'error'], ['whatever', 'error'],
     ];
     for (const [word, reason] of cases) expect(failureFromJoin(word).reason, word).toBe(reason);
   });
 });
 
 describe('one tap each: no device unlock anywhere', () => {
-  it('a lone device joins with nothing but the typed code and the matching number: no confirmation call exists, and the host\'s one yes finishes it', async () => {
+  it('a lone device is asked to confirm the number too: the host\'s yes alone adds nothing', async () => {
     const A = await first();
     const B = await mk('Bravo');
     await A.ui.addOpen();
     expect((await B.ui.join((await A.ui.state()).hosting!.code)).ok).toBe(true);
     await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'the question');
     expect((await yes(A)).ok).toBe(true);
+    await until(async () => (await B.ui.state()).joining?.stage === 'confirm', 'the new device is asked');
+    expect((await A.ui.state()).devices).toHaveLength(1);
+    await confirmOnNew(B);
     await until(async () => (await B.ui.state()).joining?.stage === 'done', 'the joiner done');
   });
-  it('a join-yes with no combine question pending is refused and the engine is not told', async () => {
+  it('a join-yes with no question pending is refused and the engine is not told', async () => {
     const A = await first();
     expect(A.ui.joinDecide(true, '12 34')).toEqual({ ok: false, failure: { reason: 'error' } });
     expect(A.ui.joinDecide(true)).toEqual({ ok: false, failure: { reason: 'error' } });
@@ -540,11 +549,11 @@ describe('one tap each: no device unlock anywhere', () => {
     await B.ui.join((await A.ui.state()).hosting!.code);
     await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
     await yes(A);
-    await until(async () => (await B.ui.state()).joining?.stage === 'combine', 'the joiner is asked');
+    await until(async () => (await B.ui.state()).joining?.stage === 'confirm', 'the joiner is asked');
     const shown = (await B.ui.state()).joining!.number!;
     expect(B.ui.joinDecide(true)).toEqual({ ok: false, failure: { reason: 'question-changed' } });
     expect(B.ui.joinDecide(true, '00 00')).toEqual({ ok: false, failure: { reason: 'question-changed' } });
-    expect((await B.ui.state()).joining!.stage).toBe('combine'); // nothing was decided
+    expect((await B.ui.state()).joining!.stage).toBe('confirm'); // nothing was decided
     expect(B.ui.joinDecide(true, shown).ok).toBe(true); // the one confirm
     await until(async () => (await B.ui.state()).joining?.stage === 'done', 'the joiner is done', 10_000);
   });

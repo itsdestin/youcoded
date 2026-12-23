@@ -1,14 +1,6 @@
 // @vitest-environment jsdom
-/**
- * Task 10 — the per-cwd roster cache's four states (loading/ready/failed/
- * unavailable), and the exact 'not-implemented-on-mobile' string that flips a
- * response into 'unavailable' rather than the retryable 'failed'. Pinned
- * separately from specialist-envelope.test.tsx because these are cache-shape
- * facts, not component-rendering ones — see NOT_IMPLEMENTED_ON_MOBILE's own
- * WHY in hooks/useSpecialists.ts for why the distinction matters (a 'failed'
- * roster shows a Retry button that would never work against a host that
- * genuinely does not have this feature yet).
- */
+// The per-cwd roster cache states. 'failed' offers Retry; 'unavailable' means the host
+// does not have the feature, so it must not.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import {
@@ -37,10 +29,8 @@ describe('roster cache states', () => {
     expect(result.current).toEqual({ status: 'ready', result: READY });
   });
 
-  // The exact shape SessionService.kt (Android) and an un-upgraded remote
-  // peer answer with — RESOLVES (never rejects), `ok: false`, and this exact
-  // error string. tests/ipc-channels.test.ts pins the Kotlin side; this pins
-  // that the renderer reads it as 'unavailable', not 'failed'.
+  // Android and an older remote peer RESOLVE with `ok: false` and this exact string.
+  // tests/ipc-channels.test.ts pins the Kotlin side.
   it('reads the not-implemented-on-mobile shape as unavailable, not failed', async () => {
     mockList(async () => ({ ok: false, error: NOT_IMPLEMENTED_ON_MOBILE }));
     const { result } = renderHook(() => useSpecialistRoster('cwd-mobile'));
@@ -73,8 +63,7 @@ describe('roster cache states', () => {
   });
 });
 
-// A roster whose read failed (a phone's connection dropping mid-read) used to stay failed
-// until Settings forced a refresh.
+// A read that failed (dropped connection) must be retried without a forced refresh.
 describe('a failed roster is asked again', () => {
   it('by the next screen that needs it', async () => {
     mockList(vi.fn().mockRejectedValueOnce(new Error('lost')).mockResolvedValue(READY) as any);

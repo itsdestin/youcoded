@@ -2,17 +2,12 @@
 // the All Sessions menu: "Claude Code · Sonnet", "YouCoded Coder · DeepSeek R1",
 // "YouCoded Assistant · Grok 3".
 //
-// WHY it lives here and not on the pill: the pill used to carry a
-// "YouCoded · Coder" badge beside the name. It cost ~96px of a strip that has
-// none to spare, and it opened AFTER the name on every switch — a second
-// motion the eye had to wait for. Destin, 2026-09-02: "eliminate the
-// 'youcoded - coder' tags in session names entirely. they still cause a bit of
-// visual jank." The menu row has room and is read at rest, so the runtime and
-// the model both go there, with the same brand icon the status bar's model
-// chip uses — one vocabulary for "which model" across the app.
-import { resolveModelBrand, type ProviderIconKey } from '../provider-brand';
+// It is not on the pill: the strip has no room for it, and it opened after the
+// name. Same brand icon and colour as the status bar's model chip.
+import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { nativeModelLabel } from '../native-model-label';
 import { claudeAliasForModelId, type ClaudeAlias } from '../../../shared/model-ids';
+import { isClaudeCode } from '../../../shared/session-capabilities';
 
 export interface SessionRuntimeLabel {
   /** "Claude Code" | "YouCoded Coder" | "YouCoded Assistant" | "Terminal". */
@@ -70,6 +65,14 @@ export function sessionRuntimeLabel(s: {
       icon: brand?.icon,
       color: brand?.color ?? UNBRANDED,
     };
+  }
+  // Antigravity has no model line: its model picker does not exist, so none is invented.
+  if (s.provider === 'antigravity') {
+    return { runtime: 'Antigravity', model: null, text: 'Antigravity', icon: ANTIGRAVITY_BRAND.icon, color: ANTIGRAVITY_BRAND.color };
+  }
+  // Only Claude Code, or a legacy row naming no provider, is labelled Claude Code.
+  if (!isClaudeCode(s.provider)) {
+    return { runtime: s.provider ?? '', model: null, text: s.provider ?? '', color: UNBRANDED };
   }
   // Claude Code. The model is an alias ('sonnet', 'claude-opus-5', …); an id
   // no alias matches shows nothing rather than a guess — the status bar's

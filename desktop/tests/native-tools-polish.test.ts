@@ -1,7 +1,5 @@
-// Ledger items from docs/archive/investigations/2026-08-26-native-tools-vs-other-harnesses.md
-// (batches A + B). Each `describe` names the ledger id it pins. Wording pins
-// assert the NEW sentence is present and the OLD one absent — the description
-// is the only place a model learns a tool's rules before it trips one.
+// Wording pins assert the new sentence is present and the old one absent: the description is the
+// only place a model learns a tool's rules before it trips one.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -14,10 +12,8 @@ import { WebFetchTool } from '../src/main/harness/tools/web-fetch';
 import type { ToolContext } from '../src/main/harness/tools/types';
 import { canonicalize } from '../src/main/harness/tools/guards';
 
-// WHY the registry is read through canonicalize(): the tools key it by the
-// canonical form (forward slashes, lower-case on Windows), so looking it up by
-// the raw path.join() result found nothing on Windows and these fingerprint
-// assertions compared undefined with undefined.
+// The tools key the registry by canonical path (forward slashes, lower-case on Windows), so a raw
+// path.join() lookup finds nothing there and the fingerprint assertions compare undefined.
 const registryKey = (p: string, cwd: string) => canonicalize(p, cwd);
 
 let dir: string;
@@ -63,10 +59,8 @@ describe('D-1: Bash no longer tells the model to re-run through head/tail/grep',
 });
 
 describe('D-4: the read-gate refusal names a session resume as a cause', () => {
-  // WHY: readRegistry resets on resume (types.ts), so the first Edit after
-  // resuming is always refused with "not Read in this session" — true, but the
-  // model's own memory says it DID read the file, so without this clause it
-  // argues instead of re-reading.
+  // The read registry resets on resume, so the first Edit is refused "not Read in this session"; the
+  // message must explain that, or the model argues it did read the file.
   it('Edit says so', async () => {
     fs.writeFileSync(path.join(dir, 'a.txt'), 'hello\n');
     const r = await EditTool.execute({ file_path: 'a.txt', old_string: 'hello', new_string: 'bye' }, ctx);

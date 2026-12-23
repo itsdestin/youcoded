@@ -47,14 +47,8 @@ describe('ModelCatalog', () => {
     expect(models).toHaveLength(0);
   });
 
-  // The COST property, pinned in both directions. Nothing guarded it before,
-  // which is how a local-only session start silently acquired two internet
-  // fetches when the vision resolver started reading the catalog for local
-  // models (T18): ensureFresh() runs before get() looks at WHICH providers it
-  // was handed, so a call that cannot consume either source still paid for
-  // both. MEASURED 2026-09-05 on a network that accepts and never answers:
-  // 4 fetches, 15.1 s per get(), and no memoization, so it repeated on every
-  // create / resume / model swap.
+  // ensureFresh() runs before get() looks at its providers: a list no source can serve must not fetch (on a hanging
+  // network: 15 s per create, resume or model swap).
   describe('does not touch the network for a provider list no catalog source can serve', () => {
     const LOCAL = { id: 'local', type: 'local-engine', label: 'Local models', enabled: true, builtIn: true, hasKey: false, ready: true };
     const CUSTOM = { id: 'ollama', type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true, builtIn: false, hasKey: false, ready: true };
@@ -120,10 +114,7 @@ describe('ModelCatalog', () => {
   });
 
   it('serves repeat calls from the in-memory memo — no disk or network after a fresh fetch', async () => {
-    // Session start calls contextLengthFor + get back-to-back; before the memo
-    // each call re-read and re-parsed the whole cache file synchronously on
-    // the main process. Deleting the file between calls proves the second
-    // call was served from memory: without the memo it would refetch.
+    // Session start calls contextLengthFor then get: the second must come from memory, proven by deleting the cache file.
     const providers = [{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true }] as any;
     await cat.get(providers);                       // fetches, writes cache, sets memo
     const fetchCallsAfterPrime = fetchMock.mock.calls.length;
@@ -397,7 +388,7 @@ describe('ModelCatalog', () => {
       const cat = new ModelCatalog(dir, fetchMock, { chatgptModels: async () => rows });
       const models = await cat.get([CHATGPT_ROW]);
       expect(models).toEqual(rows);
-      // The plan is not per-token: absent means absent, never $0.
+      // The plan is not per-token: absent, never $0.
       expect(models.every((m) => m.pricing === undefined)).toBe(true);
       expect(await cat.contextLengthFor({ providerId: 'chatgpt', modelId: 'gpt-5.5' }, [CHATGPT_ROW])).toBe(272000);
     });
@@ -408,14 +399,8 @@ describe('ModelCatalog', () => {
       expect(models).toEqual([]);
     });
 
-    // §4.6: when OpenAI blocks the account the registry keeps the row listed
-    // (ready: false) so the card can still show who is signed in and offer Sign
-    // out — but the models must leave the catalog. ChatGptAuth deliberately
-    // keeps its cached list through a block, so `enabled` alone would still
-    // hand them out. The two pickers filter on ready themselves; the app's own
-    // ModelSearch tool reads the catalog raw, so without this gate the
-    // assistant would be offered plan models it cannot use and the user would
-    // get "Codex is disabled for this workspace." instead of an answer.
+    // A blocked plan stays listed (ready: false) but its models leave the catalog: ChatGptAuth keeps its cache and
+    // ModelSearch reads the catalog raw.
     it('get(): a BLOCKED plan (ready:false) contributes no models even though the cache still holds them', async () => {
       const cat = new ModelCatalog(dir, fetchMock, {
         chatgptModels: async () => [{ id: 'gpt-5.5', providerId: 'chatgpt', label: 'GPT-5.5' }],
@@ -436,9 +421,7 @@ describe('ModelCatalog', () => {
 });
 
 // ── Catalog pricing ──────────────────────────────────────────────────────────
-// The app's copy of the price list used to drop the cache rates, which forced
-// the session-cost chip to over-report and apologise for it in a tooltip. The
-// rates are in the payload; carry them (spec §5).
+// Cache rates are carried, or the session-cost chip over-reports.
 describe('catalog pricing', () => {
   it('maps OpenRouter per-token strings to per-1M, cache rates included', () => {
     const rows = (ModelCatalog as any).prototype.openrouterModels.call({}, {
@@ -467,10 +450,7 @@ describe('catalog pricing', () => {
     expect(rows[0].pricing).toEqual({ in: 3, out: 15, cacheRead: 0.3, cacheWrite: 3.75 });
   });
 
-  // A field of pure whitespace ('  ', '\t') is a published-nothing, same as ''.
-  // Number('  ') is 0 and '  ' !== '', so a bare non-empty-string gate turns a
-  // padded field into a REAL rate of zero — cached reads billed at $0, or the
-  // whole model priced free. These pin the trim.
+  // Whitespace-only is "not published": Number('  ') is 0 and would price as free.
   it('treats a whitespace-only cache rate as "not published", never as free', () => {
     const rows = (ModelCatalog as any).prototype.openrouterModels.call({}, {
       data: [{
@@ -491,10 +471,7 @@ describe('catalog pricing', () => {
     expect(rows[0].pricing).toBeUndefined();
   });
 
-  // models.dev half of the never-guess rule (the OpenRouter half is pinned
-  // above). cost.cache_read/cache_write must be NUMBERS to be carried; absent,
-  // null, or string-shaped means the source published no cache rate, and the
-  // cost chip must fall back to the full input rate rather than bill $0.
+  // models.dev rates must be NUMBERS to be carried; otherwise bill the full input rate, never $0.
   it('omits models.dev cache rates that are absent, null, or non-numeric', () => {
     const call = (models: any) => (ModelCatalog as any).prototype.modelsdevModels.call(
       {}, { anthropic: { models } }, 'anthropic', 'anthropic');

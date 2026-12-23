@@ -1,26 +1,15 @@
-// The app-side READER of the meta index the app writes.
-//
-// Until now the only consumer was the standalone chatsearch CLI, which parses
-// this JSON in its own process. The session-reference cards need the same
-// lookup in-process, keyed by the short id PREFIXES the CLI prints in its
-// table — the renderer only ever sees those four-or-so characters, so this is
-// where they become whole conversations again.
-//
-// Nothing here touches a transcript. It answers "which conversation is this,
-// and could you resume it from this device?" and stops.
+// App-side reader of the meta index: resolves the short id PREFIXES the CLI prints into conversations.
+// It never touches a transcript.
 import fs from 'node:fs';
 import { metaPath } from './index-store';
 import type { ChatsearchMetaEntry, ChatsearchMetaFile } from './index-format';
 import type { ResolvedConversation, ChatsearchProvider } from '../../shared/chatsearch-refs';
 
-const PROVIDERS: ChatsearchProvider[] = ['claude', 'native'];
-// An id and nothing else. The CLI prints hex prefixes, so anything carrying a
-// slash, a dot or a letter past `f` is not a short id and must not be used to
-// go looking through a directory.
+const PROVIDERS: ChatsearchProvider[] = ['claude', 'native', 'antigravity'];
+// Hex and dashes only: anything else must never be used to search a directory.
 const QUERY_RE = /^[0-9a-f-]{4,36}$/;
 
-/** The shape check both readers apply — refs-service keeps a cached async copy
- *  of this same file, and the two must agree on what counts as an index. */
+/** Shared shape check: refs-service keeps a cached async reader of the same file. */
 export function asMetaFile(parsed: unknown): ChatsearchMetaFile | null {
   const p = parsed as ChatsearchMetaFile;
   return p && typeof p === 'object' && p.conversations && typeof p.conversations === 'object' ? p : null;
@@ -30,9 +19,7 @@ export function readMetaFile(dir: string, provider: string): ChatsearchMetaFile 
   try {
     return asMetaFile(JSON.parse(fs.readFileSync(metaPath(dir, provider), 'utf8')));
   } catch {
-    // No index yet, or a refresh caught mid-write. Both are ordinary states,
-    // and the caller reports every query as "unknown" rather than failing the
-    // whole card.
+    // No index yet, or unreadable: every query reports "unknown".
     return null;
   }
 }
@@ -52,20 +39,15 @@ export async function resolveShortIds(queries: string[], deps: ResolveDeps): Pro
   for (const provider of PROVIDERS) {
     const file = readMetaFile(deps.dir, provider);
     if (!file) continue;
-    // The key is authoritative when the record's own id is missing — a
-    // half-written entry must not resolve to the empty string and then match
-    // every prefix query.
+    // The map key covers a missing id, which would otherwise match every prefix.
     for (const [id, entry] of Object.entries(file.conversations)) {
       all.push({ provider, entry: { ...entry, id: String(entry.id || id) } });
     }
   }
-  // WHY Promise.all over map: resolving a card's folder and checking its transcript are async now
-  // (2026-10-22 freeze hunt); results stay in query order.
+  // Results stay in query order.
   return Promise.all(queries.map(async (q): Promise<ResolvedConversation> => {
     if (!QUERY_RE.test(q)) return { status: 'unknown', query: q };
-    // Same rule as the CLI: an exact id wins outright, otherwise a prefix has
-    // to be unique. Without the exact-first pass, a full id that happens to
-    // prefix a longer one would come back ambiguous.
+    // Same rule as the CLI: an exact id wins, else a prefix must be unique.
     const exact = all.filter((c) => c.entry.id === q);
     const hits = exact.length ? exact : all.filter((c) => c.entry.id.startsWith(q));
     if (hits.length === 0) return { status: 'unknown', query: q };
@@ -87,9 +69,7 @@ export async function resolveShortIds(queries: string[], deps: ResolveDeps): Pro
       tombstone: !!entry.tombstone,
       projectSlug: localPath ? deps.slugFor(provider, localPath) : '',
       projectPath: localPath ?? '',
-      // Two DISTINCT blocked states, worded by the renderer exactly as the
-      // Resume Browser words them: the project folder is not on this device at
-      // all, versus the folder is here but this conversation has not arrived.
+      // Two distinct blocked states, as in the Resume Browser.
       missingProject: !localPath,
       notSyncedYet: !!localPath && !here,
     };

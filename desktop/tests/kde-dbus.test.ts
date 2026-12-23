@@ -1,17 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { qdbusStdoutFailure, parseSupportInformation } from '../src/main/kde-dbus';
 
-// Pure halves only — the subprocess half (qdbusPath/kdeCall/execQdbus) follows
-// this codebase's untested-side-effect pattern for child_process call sites.
-// The two things that CAN silently break are both here: deciding that a
-// zero-exit run actually failed, and reading KWin's version out of a block that
-// contains a decoy.
+// Pure halves only. The two silent failures: a zero-exit run that actually failed, and KWin's version among decoys.
 
 describe('qdbusStdoutFailure', () => {
   it('flags the struct complaint qdbus6 writes to STDOUT at exit 0', () => {
-    // Measured 2026-09-04, verbatim. A wrapper that trusts the exit code hands
-    // this sentence to a number parser and quietly places the buddy on top of
-    // the user's taskbar.
+    // qdbus exits 0 with this message; trusting the exit code hands the sentence to a number parser.
     const stdout = "qdbus: I don't know how to display an argument of type '(iiii)', run with --literal.\n";
     expect(qdbusStdoutFailure(stdout)).toBe(
       "qdbus: I don't know how to display an argument of type '(iiii)', run with --literal.",
@@ -38,9 +32,7 @@ describe('qdbusStdoutFailure', () => {
   });
 });
 
-// Trimmed from the real org.kde.KWin.supportInformation() output on KWin 6.7.3
-// (captured 2026-09-04). The "Version / =======" header two lines above the
-// real field is the decoy R3-F10 is about — it is kept here on purpose.
+// Trimmed from real KWin supportInformation() output. The "Version / =======" header is a deliberate decoy.
 const SUPPORT_INFO = [
   'KWin Support Information:',
   'The following information should be used when requesting support.',

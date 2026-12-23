@@ -1,25 +1,19 @@
 // @vitest-environment jsdom
-// Pins the artifact-viewer branch of the right-click menu: "Ask about this"
-// must cite SOURCE LINE NUMBERS for raw text/code views and fall back to a
-// quote for rendered markdown (whose DOM doesn't map back to source lines).
-// Round 2 (Destin): the menu no longer builds a scaffold STRING, nor a
-// {quote, sourceLabel} chip (round 1) — it attaches a ComposeRef PILL via
-// youcoded:compose-insert, ported from session/comments-mock-c (compose-ref.ts).
+// The artifact-viewer branch of the right-click menu: "Ask about this" cites SOURCE LINE NUMBERS for raw
+// text/code and quotes rendered markdown (its DOM does not map to source lines). It attaches a ComposeRef
+// pill via youcoded:compose-insert.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { buildContextMenu } from './build-menu';
 import type { ComposeRef } from './compose-ref';
 
-// Builds the DOM shape MarkdownView emits for raw text (txt) and rendered md.
-// CODE files no longer use this shape — CodeMirror replaced CodeView, and its
-// contract is pinned by build-menu-cm6.test.tsx, which mounts the REAL
-// component (a synthetic shape here would stay green while production broke).
+// The DOM shape MarkdownView emits for raw text and rendered md. Code files use CodeMirror instead,
+// pinned on the real component by build-menu-cm6.test.tsx.
 function mountViewer(opts: { path: string; source: 'raw' | 'rendered'; body: string; projectRoot?: string }) {
   const container = document.createElement('div');
   container.setAttribute('data-artifact-viewer', 'true');
   container.setAttribute('data-doc-path', opts.path);
   container.setAttribute('data-artifact-source', opts.source);
-  // F3 (T5 implementation review): CommentableDocument stamps this too — see
-  // that component's own WHY for why "Add comment" needs it.
+  // CommentableDocument stamps this too; "Add comment" needs it.
   container.setAttribute('data-project-root', opts.projectRoot ?? '');
   const pre = document.createElement('pre');
   pre.textContent = opts.body;
@@ -237,13 +231,8 @@ describe('artifact viewer context menu', () => {
     expect(after[after.length - 1]).toMatchObject({ quote: 'bravo', sourceLabel: 'line 2 · notes.txt', resolved: false });
   });
 
-  // F1 (T5 implementation review, blocker): before this fix every "Add
-  // comment" stored prefix: '' / suffix: '' / occurrence: 0 regardless of
-  // which copy of a repeated phrase was selected — a choice `resolveSelector`
-  // can never retroactively recover. This selects the THIRD "marker" (each
-  // copy has distinct surrounding context) and proves the stored selector
-  // both records the right occurrence index AND, fed back into
-  // `resolveSelector`, actually resolves to that third copy's real position.
+  // A comment on a repeated phrase must store which copy was selected (prefix/suffix/occurrence):
+  // resolveSelector cannot recover it later.
   it('a comment on the 3rd copy of a repeated phrase stores distinguishing prefix/suffix and resolveSelector finds the 3rd copy (F1)', async () => {
     const body = 'alpha marker one\nbeta marker two\ngamma marker three';
     const needle = 'marker';
@@ -277,11 +266,7 @@ describe('artifact viewer context menu', () => {
     expect(resolved).toEqual({ start: third, end: third + needle.length });
   });
 
-  // F3 (T5 implementation review): before this fix "Add comment" had no way
-  // to know WHICH project a right-clicked file belonged to, so two projects
-  // sharing a relative path (both a README.md) always merged into the
-  // per-machine loose-file store. `data-project-root` (read off the SAME
-  // container `data-doc-path` already comes from) fixes that.
+  // "Add comment" reads data-project-root, or two projects' same-named files merge into the loose-file store.
   it('"Add comment" sends the container\'s own data-project-root, keeping two projects\' same-named files separate', async () => {
     const a = mountViewer({ path: 'README.md', source: 'raw', body: FILE, projectRoot: '/proj-a' });
     selectWithin(a.pre, 6, 11); // "bravo"
@@ -323,11 +308,8 @@ describe('artifact viewer context menu', () => {
     expect(ids).toEqual(['cut', 'copy', 'paste', 'select-all']);
   });
 
-  // F6 (T14 review): a ChatImage placeholder's interaction-state text
-  // ("Image from … · Show", marked data-anchor-skip) must never enter a
-  // comment's captured prefix/suffix/exact — it isn't the document's real
-  // content and changes independently of any edit to the file (it vanishes
-  // once the image is shown).
+  // A ChatImage placeholder ("Image from … · Show", data-anchor-skip) must not enter a comment's captured
+  // text: it is not document content and vanishes once the image is shown.
   it('"Add comment" never captures an interaction-state placeholder\'s text as context (F6)', async () => {
     const container = document.createElement('div');
     container.setAttribute('data-artifact-viewer', 'true');
@@ -369,13 +351,9 @@ describe('artifact viewer context menu', () => {
   });
 });
 
-// A3 (2026-08-26 preview-header spec): a previewed past conversation
-// (SessionPreviewPane) marks its scroll container
-// with data-conversation-id/-title instead of .chat-scroll — see the WHY
-// comment on the guard in build-menu.ts. This mirrors that DOM shape by hand
-// (the way mountViewer() above mirrors the artifact viewer's), rather than
-// mounting the real component tree, to keep the guard's contract pinned
-// independent of SessionPreviewPane's own markup.
+// A previewed past conversation (SessionPreviewPane) marks its scroll container with
+// data-conversation-id/-title instead of .chat-scroll (see the guard in build-menu.ts).
+// Mirrored by hand so the guard is pinned independent of the pane's markup.
 function mountBubble(opts: {
   // 'chat-scroll' = live chat's real marker. 'preview' = the transcript's
   // data-attribute marker. 'none' = neither — the positive control.
@@ -438,11 +416,8 @@ describe('previewed-conversation right-click (spec §A3)', () => {
   });
 });
 
-// Destin, 2026-09-10: tool card titles, chips and other app chrome must not be
-// highlightable OR copyable from the right-click menu. CSS makes them
-// unselectable (globals.css — every <button>; `select-none` on chrome areas);
-// these pin the menu half, which CSS cannot reach: `bubble.textContent` reads
-// unselectable text just the same.
+// Tool titles, chips and other chrome must not be copied from the right-click menu. CSS makes them
+// unselectable, but `bubble.textContent` reads them just the same.
 describe('app chrome is not copy material', () => {
   // An assistant message holding prose, a tool-group title (a <button>), an
   // unselectable label, and a clickable file name (a <button> opted back in

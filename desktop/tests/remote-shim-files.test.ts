@@ -1,18 +1,15 @@
 // @vitest-environment jsdom
-// The remote shim (src/renderer/remote-shim.ts) — files over remote: downloads open through an
-// <a download> link, and the file lists and watchers come back after a reconnect.
-// WHY a separate file: these cases need jsdom (anchors, React hooks); remote-shim.test.ts runs in node.
+// Files over remote: downloads through an <a download> link, and file lists and watchers coming back
+// after a reconnect. Needs jsdom (remote-shim.test.ts runs in node).
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import React from 'react';
 import { render } from '@testing-library/react';
 import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
 import { useProjectWatch } from '../src/renderer/hooks/useProjectWatch';
+import { encodeBinaryFrame } from '../src/shared/binary-frame';
 
-// WHY each section starts with isolateGlobals(): every section below was its own file, so each
-// began with a clean global object and a fresh module graph. The sections install fakes on
-// globalThis (WebSocket, window, location, localStorage, document…) and not all of them remove
-// every one; putting the globals back after each section, and dropping the loaded shim, keeps
-// one section's fakes from leaking into the next.
+// Each section starts with isolateGlobals(): they install fakes on globalThis and do not all remove
+// them, so globals are restored and the loaded shim dropped after each.
 const ISOLATED_GLOBALS = ['WebSocket', 'window', 'location', 'localStorage', 'document', 'addEventListener', 'removeEventListener', 'dispatchEvent', 'claude'];
 function isolateGlobals() {
   let saved: [string, PropertyDescriptor | undefined][] = [];
@@ -26,12 +23,8 @@ function isolateGlobals() {
   });
 }
 
-// Remote access batch 3, design §10 — the phone's half of Download: the shim
-// asks the host for a link, makes it ABSOLUTE (the paired target's origin when
-// one is stored, else the page's own), and opens it through an `<a download>`
-// click so the browser's own download UI shows progress and the finished file
-// (contract R9, R18). A download is saved, never displayed (R20): the anchor
-// carries `download`, and the host's headers do the rest.
+// The phone's half of Download: ask for a link, make it ABSOLUTE (paired target's origin, else the
+// page's), and click an `<a download>` so the browser saves rather than displays it.
 describe('remote-shim — downloads', () => {
   isolateGlobals();
 
@@ -42,7 +35,8 @@ describe('remote-shim — downloads', () => {
     readyState = FakeWebSocket.CONNECTING;
     sent: string[] = [];
     onopen: (() => void) | null = null;
-    onmessage: ((e: { data: string }) => void) | null = null;
+    onmessage: ((e: { data: string | ArrayBuffer }) => void) | null = null;
+    binaryType = 'blob';
     onclose: ((e: { code: number; reason: string }) => void) | null = null;
     onerror: (() => void) | null = null;
     constructor(public url: string) { FakeWebSocket.instances.push(this); }
@@ -50,13 +44,14 @@ describe('remote-shim — downloads', () => {
     close() { this.readyState = 3; }
     open() { this.readyState = FakeWebSocket.OPEN; this.onopen?.(); }
     receive(msg: any) { this.onmessage?.({ data: JSON.stringify(msg) }); }
+    receiveBinary(frame: Uint8Array) { this.onmessage?.({ data: frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer }); }
     frames(): any[] { return this.sent.map((s) => JSON.parse(s)); }
   }
 
   let shim: typeof import('../src/renderer/remote-shim');
   let clicks: { href: string; download: string }[];
 
-  async function loadShim(storedTarget: string | null) {
+  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}) {
     vi.resetModules();
     FakeWebSocket.instances = [];
     (globalThis as any).WebSocket = FakeWebSocket;
@@ -83,7 +78,7 @@ describe('remote-shim — downloads', () => {
     const p = shim.connect('dev-1:secret', true);
     const ws = FakeWebSocket.instances[0];
     ws.open();
-    ws.receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop' });
+    ws.receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop', ...authExtras });
     await p;
     return ws;
   }
@@ -127,6 +122,77 @@ describe('remote-shim — downloads', () => {
       ws.receive({ type: 'artifacts:download:response', id: req.id, payload: { ok: false, error: 'busy' } });
       await expect(pending).resolves.toEqual({ ok: false, error: 'busy' });
       expect(clicks).toEqual([]);
+    });
+  });
+
+  // File bytes as a binary frame, with a base64 fallback for an older computer.
+  describe('window.claude.artifacts.readBinary raw over remote', () => {
+    it('says it reads binary frames at sign-in, and reads its answers as ArrayBuffers', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      expect(ws.frames().find((f) => f.type === 'auth').binary).toBe(true);
+      expect(ws.binaryType).toBe('arraybuffer');
+    });
+
+    it('asks for raw when the host said it can, and hands back {ok, bytes, mtimeMs, size} from the binary frame', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      const pending = (window as any).claude.artifacts.readBinary('/p/pic.png', { raw: true });
+      const req = ws.frames().find((f) => f.type === 'artifacts:read-binary');
+      expect(req.payload).toEqual({ absolutePath: '/p/pic.png', raw: true });
+      ws.receiveBinary(encodeBinaryFrame({ type: 'artifacts:read-binary:response', id: req.id, payload: { ok: true, mtimeMs: 5, size: 4 } }, new Uint8Array([137, 80, 78, 71])));
+      const res = await pending;
+      expect(res).toMatchObject({ ok: true, mtimeMs: 5, size: 4 });
+      expect(Array.from(res.bytes)).toEqual([137, 80, 78, 71]);
+      expect(res.base64).toBeUndefined();
+    });
+
+    it('does NOT ask for raw from a host that never said it can (an older computer), and takes its base64 as it always did', async () => {
+      const ws = await loadShim(null);
+      const pending = (window as any).claude.artifacts.readBinary('/p/pic.png', { raw: true });
+      const req = ws.frames().find((f) => f.type === 'artifacts:read-binary');
+      expect(req.payload).toEqual({ absolutePath: '/p/pic.png' });
+      ws.receive({ type: 'artifacts:read-binary:response', id: req.id, payload: { ok: true, base64: 'iVBORw==', mtimeMs: 5, size: 4 } });
+      await expect(pending).resolves.toEqual({ ok: true, base64: 'iVBORw==', mtimeMs: 5, size: 4 });
+    });
+
+    it('without {raw:true} never asks for raw, even from a host that can', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      void (window as any).claude.artifacts.readBinary('/p/pic.png');
+      expect(ws.frames().find((f) => f.type === 'artifacts:read-binary').payload).toEqual({ absolutePath: '/p/pic.png' });
+    });
+
+    it('a refusal comes back as JSON data even when raw was asked for', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      const pending = (window as any).claude.artifacts.readBinary('/p/.env', { raw: true });
+      const req = ws.frames().find((f) => f.type === 'artifacts:read-binary');
+      ws.receive({ type: 'artifacts:read-binary:response', id: req.id, payload: { ok: false, error: 'not-allowed' } });
+      await expect(pending).resolves.toEqual({ ok: false, error: 'not-allowed' });
+    });
+  });
+
+  describe('phone uploads', () => {
+    it('refuses a file over the cap BEFORE reading or encoding it, with the computer\'s own sentence, and sends nothing', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const huge = new File([new Uint8Array(1)], 'movie.mov');
+      Object.defineProperty(huge, 'size', { value: 25 * 1024 * 1024 + 1 });
+      const read = vi.spyOn(huge, 'arrayBuffer');
+      const toast = vi.fn();
+      window.addEventListener('youcoded:notice', toast as any);
+      await expect((window as any).claude.dialog.saveClipboardImage(huge)).resolves.toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+      expect(toast.mock.calls[0][0].detail.message).toMatch(/over 25 MB/);
+      window.removeEventListener('youcoded:notice', toast as any);
+      expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(false);
+    });
+
+    it('encodes a large file correctly without a per-character loop', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 31) & 255);
+      const pending = (window as any).claude.dialog.saveClipboardImage(new File([bytes], 'big.png', { type: 'image/png' }));
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      expect(Buffer.from(req.payload.data, 'base64').equals(Buffer.from(bytes))).toBe(true);
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/u/big.png' } });
+      await pending;
     });
   });
 
@@ -183,14 +249,8 @@ describe('remote-shim — downloads', () => {
   });
 });
 
-// Remote access batch 3, design test 8 (the phone's half) — after a reconnect a watcher
-// event still reaches the phone, the page is told, and the Files screen's watcher hook
-// re-subscribes and reloads its own list (technical design 2026-09-10 §8 "Live refresh";
-// contract row R12).
-//
-// WHY the shim itself re-asks nothing: it used to re-send the file lists (and skills,
-// / commands, the remote settings) on every reconnect, but those answers settled no caller
-// and reached no screen, while the screens' own reconnect listeners asked again anyway.
+// After a reconnect a watcher event still reaches the phone, the page is told, and the Files hook
+// re-subscribes and reloads. The shim itself re-asks nothing: the screens' listeners do.
 describe('remote-shim — files after a reconnect', () => {
   isolateGlobals();
 

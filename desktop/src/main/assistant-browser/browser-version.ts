@@ -1,12 +1,5 @@
-// The real version of the browser we are about to launch, so a background
-// (headless) browser can present an ordinary Chrome user agent.
-//
-// WHY: headless Chrome announces itself as "HeadlessChrome/<v>" in both the
-// User-Agent header and navigator.userAgent, and many sites (search engines,
-// shops, banks) answer that with a captcha or a block page. Playwright can set
-// a user agent for the whole context — including popups and workers — but only
-// at launch, so the version must be known BEFORE launching. Reading it after a
-// launch would cost a second launch.
+// The browser's version, read BEFORE launch: headless Chrome calls itself "HeadlessChrome", which many
+// sites block, and a user agent can only be set at launch.
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -16,9 +9,7 @@ const VERSION_RE = /(\d+)\.(\d+)\.(\d+)\.(\d+)/;
 /** Async, bounded: never blocks main (performance rule 1). null when unknown. */
 export async function readBrowserVersion(executablePath: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   if (platform === 'win32') {
-    // WHY not `chrome.exe --version` on Windows: it prints nothing there (it
-    // opens a window instead). Chrome, Edge and Brave all install beside a
-    // folder named after their exact version.
+    // Windows' `chrome.exe --version` opens a window instead; the version is the folder name beside it.
     try {
       const dir = path.dirname(executablePath);
       const versions = (await fs.promises.readdir(dir)).filter((d) => /^\d+\.\d+\.\d+\.\d+$/.test(d));

@@ -29,26 +29,9 @@ describe('runCase inputs', () => {
     expect(run.events.find((e) => e.type === 'user-message')?.data.text).toBe(BATTERY_PROMPT);
   });
 
-  // WHY this shape and not `tools: []` + `toolsUsed`: the old version scripted
-  // no tool call at all, so `toolsUsed` was `[]` regardless of whether
-  // `opts.tools` was wired up, ignored, or never added — it discriminated
-  // nothing (Fix pass 1, Finding 1). `toolsUsed` also can't discriminate even
-  // with a real call: harness-session.ts emits the 'tool-use' event (which
-  // feeds toolsUsed) for the toolName the MODEL asked for, before checking
-  // whether that name is registered at all (harness-session.ts ~1370 vs
-  // ~1778's `toolByName.get`) — so the event fires identically whether the
-  // session's actual tool set came from `opts.tools` or a hardcoded
-  // CORE_TOOLS. What DOES differ is which tool actually executed and what it
-  // returned: this test hands runCase a single fake 'Read' tool (same name as
-  // the real one in CORE_TOOLS, built with the existing fakeTool helper) that
-  // returns a fixed marker instead of touching the filesystem, and scripts a
-  // call to 'Read' with a path that doesn't exist. If `opts.tools` reaches the
-  // session, the fake runs and the marker comes back. If the wiring regresses
-  // to a hardcoded CORE_TOOLS, the model's call instead reaches the REAL Read
-  // tool, which stats the missing path and returns an ENOENT failure message
-  // — a different, verifiably-absent string. See the Task 2 report's Fix pass
-  // 1 for the mutation run that confirms this actually fails under that
-  // regression.
+  // toolsUsed cannot discriminate (the event fires for whatever name the model asked), so a fake 'Read' returns
+  // a marker for a missing path: with `opts.tools` wired the marker comes back, and with CORE_TOOLS the real
+  // Read reports ENOENT.
   it('attaches the tools it was given, not the CORE_TOOLS default', async () => {
     const fakeRead = fakeTool('Read', { onExecute: () => ({ text: 'FAKE_READ_MARKER' }) });
     const model = scriptModel([
@@ -99,10 +82,7 @@ describe('system prompt assembly', () => {
   });
 });
 
-// WHY both assertions in one test: a version that only checked the custom
-// floor would pass even if the default silently broke (e.g. a required
-// second argument, or a default of 0). The default-still-applies line is the
-// one that actually distinguishes "per-task floor" from "floor ignored".
+// Both assertions together: only the default-still-applies line separates "per-task floor" from "floor ignored".
 describe('collectRunFacts per-task floor', () => {
   it('uses the per-task floor when one is given', () => {
     const run = { review: '', metrics: { toolCalls: 3, toolsUsed: [] }, outcome: 'complete' } as any;
@@ -111,12 +91,7 @@ describe('collectRunFacts per-task floor', () => {
   });
 });
 
-// WHY this test exists separately from run-facts's own describe blocks: the
-// warning text quotes the floor number, and renderRunFacts now reads it off
-// facts.minToolCalls instead of taking its own parameter — this pins that
-// the rendered number always matches whatever floor is recorded on facts,
-// custom or default, with no second argument through which the two could
-// ever disagree (Fix pass 1, Fix 1).
+// The warning quotes the floor, which renderRunFacts reads from facts.minToolCalls so the two cannot disagree.
 describe('renderRunFacts per-task floor', () => {
   const factsWithFloor = (minToolCalls: number) => ({
     review: '', metrics: { toolCalls: 3, toolsUsed: [], asks: 0, stepGates: 0, thinkingEvents: 0, outputTokens: 0, wallClockMs: 0 },

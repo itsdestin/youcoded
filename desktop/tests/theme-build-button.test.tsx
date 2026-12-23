@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// ThemeScreen's "Build new theme with Claude" — the M3 handoff calls this "the
-// single most visible instance of the gap M3 closes" (§2.3).
-//
-// It called onSendInput, which App wired straight to guardedPtySend, which
-// REFUSES for native sessions — and whose return value was discarded. The button
-// did nothing whatsoever: no toast, no message, no session. Routing a COMMAND
-// instead reaches the slash dispatcher, which knows how to drive a harness.
-//
-// Per Q5 (Destin, 2026-07-28) it runs in the CURRENT session, not a new one.
+// "Build new theme with Claude" runs in the current session as a routed COMMAND, so the
+// slash dispatcher drives native sessions too (guardedPtySend refuses them silently).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import React from 'react';
@@ -73,9 +66,3 @@ describe('ThemeScreen build button', () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
-
-// The particle-dropdown tests that lived here (roadmap themes, bug 5: an unlisted
-// preset showed as unset and was lost on the next pick) went with the per-theme editor
-// (appearance-questions AQ-1, 2026-10-01). Particles are now an every-theme choice that
-// never writes the theme file, so a theme's own preset can't be lost; the override's
-// rules are pinned in look-overrides.test.ts.

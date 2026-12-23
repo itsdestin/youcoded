@@ -1,7 +1,6 @@
-// Insert → Picture (finish plan Task 1): the editor asks its own office://<token> origin to copy a
-// picture the person chose (copy-to-media/<handle>) or to fetch one from the web
-// (download-to-media/<url>) into the document's media folder, and answers with the bare name it
-// got there — the name the document then references and x2t packs on save.
+// Insert → Picture: the editor asks its own office://<token> origin to copy a chosen picture
+// (copy-to-media/<handle>) or fetch a web one (download-to-media/<url>) into the document's media
+// folder, and gets back the bare name the document references and x2t packs.
 import path from 'node:path';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -341,9 +340,8 @@ describe('pictures into a document', () => {
         ['::127.0.0.1', 'loopback'], ['::10.0.0.1', 'private'], ['::a00:1', 'private'], ['::93.184.216.34', null],
       ];
       for (const [ip, why] of wrapped) expect(nonPublicReason(ip), ip).toBe(why);
-      // WHY (card #35): a Teredo address hides an IPv4 address in scrambled form — this one is
-      // 127.0.0.1 — and used to pass as public. The whole Teredo range is refused; its
-      // neighbours (2001:1::, and ordinary 2001:4860:: style addresses) stay public.
+      // A Teredo address hides an IPv4 address in scrambled form (this one is 127.0.0.1), so the whole
+      // range is refused while its neighbours stay public.
       expect(nonPublicReason('2001:0:4136:e378:8000:63bf:80ff:fffe')).toBe('Teredo tunnel');
       expect(nonPublicReason('2001::1')).toBe('Teredo tunnel');
       expect(nonPublicReason('2001:1::1')).toBeNull();
@@ -434,7 +432,7 @@ describe('pictures into a document', () => {
     });
 
     it('stops the request when the answer is refused without reading its body', async () => {
-      // WHY: a 200 text/html answer with a huge body used to keep downloading unseen.
+      // A text/html answer with a huge body must not keep downloading.
       const s = await sessions.open('/docs/report.docx', 1);
       const { made, request } = fakeNet();
       const p = downloadToMedia(s, 'https://example.com/a.png', { request: pictureRequestVia(request), resolve: async () => ['93.184.216.34'] });

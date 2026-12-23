@@ -8,7 +8,7 @@ const SWIPE_MIN_PX = 24;
 export function swipeDirection(dx: number, dy: number): Direction | null {
   const ax = Math.abs(dx), ay = Math.abs(dy);
   if (Math.max(ax, ay) < SWIPE_MIN_PX) return null;
-  // WHY 1.2x: a 45-degree drag is ambiguous; ignoring it beats sliding the wrong way.
+  // A near-45° drag is ambiguous.
   if (ax > ay * 1.2) return dx > 0 ? 'right' : 'left';
   if (ay > ax * 1.2) return dy > 0 ? 'down' : 'up';
   return null;

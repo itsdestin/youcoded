@@ -1,40 +1,42 @@
-// YouCoded Pages — the store behind `window.claude.pages` (Phase 1).
-// Design: youcoded-dev/docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
+// The store behind `window.claude.pages`. A page is a folder (page.html, page.json, optional data.json)
+// in the Personal space's or a project's Pages/; plain files, so sync needs nothing page-specific. Ids
+// are `personal:<slug>` / `project:<name>:<slug>`, so they match across devices.
 //
-// A page is a folder: page.html (the document), page.json (name, description,
-// icon) and an optional data.json ({ savedAt, data }) the app writes for the
-// page. Two homes: the Personal sync space's Pages/ and a project's visible
-// Pages/. Everything here is plain files so sync carries pages with nothing
-// Pages-specific in sync; ids are `personal:<slug>` / `project:<name>:<slug>`
-// so they match across devices and a synced pin file means the same thing
-// everywhere (review F3).
-//
-// Conflict copies ("<base> (from <device>, <date>).<ext>") are OURS, written
-// after THEIRS was checked out, so mtime says nothing about which save was
-// later (review F2). data.json and page.json carry a stamp inside and fold by
-// it; page.html has none, so a differing html copy is NEVER dropped: it becomes
-// a page of its own, "<name> (from <device>)" (splitHtmlConflicts). All folding and writing goes through
-// mutateFileUnderLock, like the naming store.
+// Sync conflict copies are OUR version, written after theirs was checked out, so mtime cannot order
+// them: JSON files fold by their inner stamp. All folding and writing is under mutateFileUnderLock.
+// page.html has no stamp, so a differing html copy is NEVER dropped: it becomes a page of its own, "<name> (from <device>)" (splitHtmlConflicts).
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { reportFailure } from '../report-failure';
+import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../store-file';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { hashProgramFileCached } from './page-program';
 import { parsePageCustomIcon } from '../../shared/page-custom-icon';
 import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
-  PageLoadFailure, PageRefreshState, PageSummary,
+  PageEdit, PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
 } from '../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
+import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
 
 export const PAGES_DIR = 'Pages';
+const SAVE_ATTEMPTS = 3;
+const isDataEnvelope = (v: unknown): v is Record<string, unknown> => isRecord(v) && 'data' in v;
+const anyShape = () => true;
+/** A file is from a device whose clock may run fast: a stamp this far ahead is not believed. */
+const CLOCK_SLACK_MS = 60_000;
+
+/** Is what is on disk later than `time`? Data written without a `savedAt` is dated by the file. */
+async function newerThan(file: string, savedAt: unknown, time: number): Promise<boolean> {
+  let stamp = typeof savedAt === 'string' ? Date.parse(savedAt) : NaN;
+  if (Number.isNaN(stamp)) stamp = (await fs.stat(file)).mtimeMs;
+  return stamp > time && stamp <= Date.now() + CLOCK_SLACK_MS;
+}
 const PINS_DIR = '.pins';
 const ICONS: ReadonlySet<string> = new Set(['page', 'timer', 'notes', 'paint', 'chart', 'calendar', 'list', 'game', 'money']);
-// "<base> (from <device>, <date>).<ext>" — the transport's conflict-copy shape
-// (sync-spaces/guards.ts), matched for .json AND .html; store-core's matcher is
-// .json-only.
+// The sync transport's conflict-copy name, for .json and .html.
 const CONFLICT_RE = /^(.+?) \(from [^,()]+, [^()]+\)\.(json|html)$/;
 
 export interface PagesStoreDeps {
@@ -48,17 +50,14 @@ export interface PagesStoreDeps {
   localFallbackDir: () => string;
   /** project-watcher.noteOwnWrite, so our own data/pin writes are not echoed as external changes. */
   noteOwnWrite?: (absPath: string) => void;
-  /** Approvals and saved keys (Phase 2). Absent on a host without one, where
-   *  every connection then reads as unapproved — the safe answer. */
+  /** Approvals and saved keys. Absent on a host without them, where every connection reads as
+   *  unapproved (the safe answer). */
   connections?: PageConnectionsStore;
   /** Per-page freshness, kept in memory by the service and never on disk
    *  (design §3: approvals must not share a 60-a-minute write path). */
   refreshState?: (pageId: string) => PageRefreshState | undefined;
-  /** Whether the built-in Office page is listed: the add-on is installed (officeAvailable).
-   *  WHY here: the Office page opens and pins like any page, and PageHost closes a
-   *  page the list does not carry — so without this row the Office page could not be opened
-   *  outside the workbench. Remote clients get the row too; their renderer hides it, because
-   *  they cannot run Office (office-availability.ts). Absent: never listed. */
+  /** Whether the built-in Office page is listed (add-on installed). PageHost closes a page the list does
+   *  not carry. Remote clients get the row and hide it. */
   officeListed?: () => Promise<boolean>;
 }
 
@@ -83,10 +82,8 @@ export class PagesStore {
   private byId = new Map<string, Located>();
   constructor(private readonly deps: PagesStoreDeps) {}
 
-  /** WHY: true when the latest list() may have left out a page that is really
-   *  there (a half-written page.json, a missing page.html, an unreadable
-   *  folder). Callers that delete records for "pages that are gone" must not
-   *  act on such a listing. */
+  /** The last list() may have missed a real page (half-written, unreadable). Do not delete records for
+   *  "gone" pages on such a listing. */
   lastListPossiblyIncomplete = false;
 
   // ── Listing ──────────────────────────────────────────────────────────────
@@ -102,9 +99,7 @@ export class PagesStore {
     const builtins: PageSummary[] = (await this.deps.officeListed?.().catch(() => false))
       ? [{ ...OFFICE_PAGE_SUMMARY, pinned: pinned.has(OFFICE_PAGE_ID) }]
       : [];
-    // ONE read of the approvals file per listing, not one per page. An
-    // unreadable one (a newer version's file) reads as "nothing is approved",
-    // which pauses every connected page rather than guessing at a grant.
+    // An unreadable file reads as "nothing approved".
     let saved: ConnectionsSnapshot = { pages: {}, keys: {} };
     try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {} }; }
     const out: PageSummary[] = [...builtins];
@@ -113,8 +108,7 @@ export class PagesStore {
     for (const h of homes) {
       let entries: import('node:fs').Dirent[] = [];
       try { entries = await fs.readdir(h.root, { withFileTypes: true }); } catch (e) {
-        // WHY: no Pages folder inside a folder that exists is normal (no pages yet);
-        // any other failure (unmounted drive, missing project folder, permissions) means pages we cannot see.
+        // A missing Pages/ is normal; other failures mean pages we cannot see.
         const missing = (e as NodeJS.ErrnoException)?.code === 'ENOENT'
           && await pathExists(path.dirname(h.root));
         if (!missing) incomplete = true;
@@ -125,8 +119,7 @@ export class PagesStore {
       let split = false;
       for (const e of entries) if (e.isDirectory() && safeSlug(e.name) && !e.name.startsWith('.')) split = (await this.splitHtmlConflicts(path.join(h.root, e.name))) || split;
       if (split) { try { entries = await fs.readdir(h.root, { withFileTypes: true }); } catch { incomplete = true; continue; /* benign: the next listing reads it again; flagged incomplete so nothing is deleted on this one */ } }
-      // Case-insensitive uniqueness within a home (review F11): the first
-      // wins in directory order; a colliding twin is skipped, not merged.
+      // Slugs are unique ignoring case; the first wins.
       const seen = new Set<string>();
       for (const e of entries) {
         if (!e.isDirectory() || !safeSlug(e.name) || e.name.startsWith('.')) continue;
@@ -147,9 +140,7 @@ export class PagesStore {
         const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
         next.set(id, { id, dir, slug: e.name, home: h.home });
         const approvals = saved.pages[approvalKey(h.home, e.name)] ?? {};
-        // WHY a program line is approved only while its FILE still hashes to what was allowed (spec
-        // 2026-10-16, program card: "If the file changes, the page asks again"). A missing file is not
-        // approved either. Read once per program line per listing, and the file itself only when it moved.
+        // A program line is approved only while its file still hashes to what was allowed.
         const isApproved = new Map<string, boolean>();
         for (const m of manifest.connections) {
           let ok = approvals[m.id]?.fingerprint === fingerprint(m);
@@ -160,15 +151,13 @@ export class PagesStore {
           isApproved.set(m.id, ok);
         }
         const allApproved = manifest.connections.length > 0 && manifest.connections.every((c) => isApproved.get(c.id));
-        // Session and program lines say nothing about the page's code (their approval follows the
-        // declaration / the program file), so they stay out of the "code changed" comparison.
+        // Session and program lines are not about the page's code.
         const notCodeIds = new Set(manifest.connections.filter((c) => c.kind === 'session' || c.kind === 'program').map((c) => c.id));
         // Session, chats and program lines fetch nothing, so they alone give the page no "last updated" band.
         const reachesNetwork = manifest.connections.some((c) => c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program');
         const connections: PageConnectionStatus[] = manifest.connections.map((m) => {
           const approved = isApproved.get(m.id) === true;
-          // An approved device is shown at the address the person allowed; one
-          // still waiting shows the page's suggestion, for the card to edit.
+          // An approved device shows the allowed address; a waiting one the suggestion.
           const c = approved ? withApprovedAddress(m, approvals[m.id]?.address) : m;
           return {
             ...c,
@@ -187,18 +176,11 @@ export class PagesStore {
           updatedAt: new Date(updated).toISOString(),
           htmlStamp: Math.round(htmlStat.mtimeMs),
           ...(connections.length ? { connections } : {}),
-          // The band only appears once the page can actually reach something:
-          // a time beside a paused page would be a time for nothing.
-          // WHY a network line too: a page whose only line opens a new
-          // conversation (spec 2026-10-14) fetches nothing, so a permanent
-          // "Not updated yet" beside its name would be a time for nothing.
+          // No "last updated" band until the page can actually reach something over the network.
           ...(allApproved && reachesNetwork
             ? { refresh: this.deps.refreshState?.(id) ?? { at: null, failed: false } }
             : {}),
-          // Only once everything is approved: a page still waiting for a yes
-          // is already showing its approval card, which says more. A session
-          // line's approval is not about the code (spec 2026-10-14, §3), so it
-          // is left out of the comparison even if a record carries a hash.
+          // Only once all is approved (a waiting page already shows its card).
           ...(allApproved && await this.codeMovedSince(dir, htmlStat.mtimeMs, Object.entries(approvals).filter(([cid]) => !notCodeIds.has(cid)).map(([, a]) => a.htmlHash))
             ? { codeChanged: true }
             : {}),
@@ -245,14 +227,12 @@ export class PagesStore {
     const icon = (typeof o.icon === 'string' && ICONS.has(o.icon) ? o.icon : 'page') as PageIcon;
     // WHY: tolerate missing/future/malformed icon metadata so it cannot make an otherwise readable page disappear.
     const customIcon = parsePageCustomIcon(o.customIcon);
-    // Phase 2 (§2): additive, and strict — parseConnections drops what it
-    // cannot vouch for and drops the whole list when it contradicts itself, so
-    // an old page.json with no `connections` still reads as a page.
+    // Additive and strict: parseConnections drops what it cannot vouch for, and the whole list when it
+    // contradicts itself, so a page.json with no `connections` still reads as a page.
     return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections: parseConnections(o.connections) };
   }
 
-  /** Where a page's approvals are filed. Project pages use the project's
-   *  canonical path, never its display name (design review 1, finding 5). */
+  /** Where a page's approvals are filed. Project pages use the project's canonical path, never its display name. */
   async approvalKeyFor(id: string): Promise<string | null> {
     const loc = await this.locate(id);
     return loc ? approvalKey(loc.home, loc.slug) : null;
@@ -291,7 +271,10 @@ export class PagesStore {
     const summaries = await this.list();
     const summary = summaries.find((s) => s.id === id);
     if (!summary) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
-    const data = await this.readData(loc.dir);
+    let data: unknown;
+    // Not "no data": a page given nothing would save over what is there.
+    try { data = await this.readData(loc.dir); }
+    catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page’s saved data could not be read.' } }; }
     return { ok: true, page: { ...summary, html, data } };
   }
 
@@ -304,27 +287,61 @@ export class PagesStore {
 
   private async readData(dir: string): Promise<unknown | null> {
     await this.foldJsonCopies(dir, 'data.json', 'savedAt');
+    const file = path.join(dir, 'data.json');
     let raw: string;
-    try { raw = await fs.readFile(path.join(dir, 'data.json'), 'utf8'); } catch { return null; }
-    try {
-      const env = JSON.parse(raw) as { savedAt?: unknown; data?: unknown };
-      return env && typeof env === 'object' && 'data' in env ? env.data ?? null : null;
-    } catch { return null; }
+    try { raw = await fs.readFile(file, 'utf8'); }
+    catch (e) { if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw e; }
+    const value = this.parsePageFile(file, raw, anyShape);
+    return isDataEnvelope(value) ? value.data ?? null : null;
   }
 
-  async setData(id: string, data: unknown): Promise<{ ok: true } | { ok: false; message: string }> {
-    const loc = await this.locate(id);
-    if (!loc) return { ok: false, message: 'This page is no longer in your library.' };
+  /** Copies of damaged page files stay out of Pages/, which is synced and may be a project's repository. */
+  private parsePageFile(file: string, raw: string | null, isShape?: (v: unknown) => boolean): any {
+    return parseStoreText(file, raw, isShape, this.copyDir(file));
+  }
+
+  private copyDir(file: string): string {
+    const where = createHash('sha256').update(path.dirname(file)).digest('hex').slice(0, 16);
+    return path.join(this.deps.localFallbackDir(), 'damaged-page-data', where);
+  }
+
+  /** data.json about to be replaced: anything but the app's own envelope is copied first. */
+  private replacingData(file: string, raw: string | null): any {
+    const value = this.parsePageFile(file, raw, anyShape);
+    if (value !== undefined && !isDataEnvelope(value)) keepDamagedCopy(file, raw!, this.copyDir(file));
+    return value;
+  }
+
+  async setData(id: string, data: unknown, edit?: PageEdit): Promise<PageSaveResult> {
+    // Not final: a page being rewritten can be briefly unlisted.
+    const gone: PageSaveResult = { ok: false, message: 'This page is no longer in your library.', gone: true };
+    const savedAt = new Date(Date.now() - Math.max(0, edit?.ageMs ?? 0)).toISOString();
     let body: string;
-    try { body = JSON.stringify({ savedAt: new Date().toISOString(), data }); }
-    catch { return { ok: false, message: 'The page tried to save something that is not plain data.' }; }
-    if (Buffer.byteLength(body, 'utf8') > MAX_PAGE_DATA_BYTES) {
-      return { ok: false, message: 'The page tried to save more than 1 MB; that is more than a page may keep.' };
+    try { body = JSON.stringify({ savedAt, data }); }
+    catch { return { ok: false, message: 'The page tried to save something that is not plain data.', final: true }; }
+    if (Buffer.byteLength(body, 'utf8') > MAX_PAGE_DATA_BYTES) return { ok: false, message: PAGE_DATA_TOO_BIG, final: true };
+    try {
+      const loc = await this.locate(id);
+      // The second check keeps a save from re-creating the folder of a deleted page.
+      if (!loc || !await pathExists(path.join(loc.dir, 'page.html'))) return gone;
+      const target = path.join(loc.dir, 'data.json');
+      // Retried here too: this outlives a window that closes mid-save.
+      for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+        this.deps.noteOwnWrite?.(target);
+        let superseded = false;
+        const ok = await mutateFileUnderLock(target, async (onDisk) => {
+          const disk = this.replacingData(target, onDisk);
+          superseded = !!edit && disk !== undefined && !(edit.after && disk?.savedAt === edit.after)
+            && await newerThan(target, disk?.savedAt, Date.parse(savedAt));
+          return superseded ? null : body;
+        });
+        if (superseded) return { ok: false, superseded: true, message: 'This page was changed somewhere else since this edit.' };
+        if (ok) return { ok: true, savedAt };
+      }
+      return { ok: false, message: 'The page data file is busy.' };
+    } catch (e) {
+      return { ok: false, message: `The page data file could not be written (${(e as NodeJS.ErrnoException)?.code ?? 'unknown error'}).` };
     }
-    const target = path.join(loc.dir, 'data.json');
-    this.deps.noteOwnWrite?.(target);
-    const ok = await mutateFileUnderLock(target, () => body);
-    return ok ? { ok: true } : { ok: false, message: 'The page data file is busy; try again in a moment.' };
   }
 
   // ── Pins (per device) ────────────────────────────────────────────────────
@@ -351,8 +368,8 @@ export class PagesStore {
       const target = this.pinsPath();
       this.deps.noteOwnWrite?.(target);
       await mutateFileUnderLock(target, (onDisk) => {
-        let cur: string[] = [];
-        try { const j = onDisk ? JSON.parse(onDisk) as { pinned?: unknown } : {}; cur = Array.isArray(j.pinned) ? j.pinned.filter((x): x is string => typeof x === 'string') : []; } catch { cur = []; }
+        const saved = this.parsePageFile(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
+        const cur: string[] = saved?.pinned.filter((x: unknown): x is string => typeof x === 'string') ?? [];
         const set = new Set(cur);
         if (pinned) {
           if (set.has(id)) return null;
@@ -376,6 +393,7 @@ export class PagesStore {
     const copies = await this.conflictCopies(dir, base);
     if (copies.length === 0) return;
     const canonical = path.join(dir, base);
+    let unknown = false;
     const folded = await mutateFileUnderLock(canonical, (onDisk) => {
       let best: { text: string; stamp: number; file: string | null } = { text: onDisk ?? '', stamp: stampOf(onDisk, stampField), file: null };
       for (const c of copies) {
@@ -383,13 +401,24 @@ export class PagesStore {
         const s = stampOf(text, stampField);
         if (s > best.stamp) best = { text, stamp: s, file: c.file };
       }
+      if (onDisk !== null) {
+        // A canonical file about to lose to a copy is kept first if it is not the app's own; a
+        // manifest of an unknown shape is left alone.
+        try {
+          if (base !== 'data.json') this.parsePageFile(canonical, onDisk);
+          else if (best.file === null) return null;
+          else this.replacingData(canonical, onDisk);
+        }
+        catch (e) { if (e instanceof StoreShapeError) { unknown = true; return null; } throw e; }
+      }
       // Return null when the canonical file already holds the winner.
       return best.file === null ? null : best.text;
     });
     // WHY: false means the lock timed out and nothing was written, so a copy with
     // the newer save has not been folded in yet. Keep the copies and retry next read.
-    if (!folded) return;
-    for (const c of copies) await fs.rm(c.file, { force: true }).catch(() => {});
+    if (!folded || unknown) return;
+    // A damaged conflict copy is left where it is.
+    for (const c of copies) if (stampOf(c.text, stampField) >= 0) await fs.rm(c.file, { force: true }).catch(() => {});
   }
 
   /**

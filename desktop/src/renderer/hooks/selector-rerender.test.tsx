@@ -1,19 +1,7 @@
 // @vitest-environment jsdom
-//
-// Perf characterization + guard for the 2026-07-17 AppInner tranche.
-//
-// This is the rigorous before/after the dev-instance profiler approximates: it
-// mounts, under ONE ChatProvider, a probe using the OLD whole-map subscription
-// (useChatStateMap — what AppInner used to do) alongside a probe using the NEW
-// cached selector (useSessionAttention — what it does now), then fires reducer
-// dispatches that do NOT change any session's dot triple and counts commits.
-//
-// The old pattern re-renders on EVERY dispatch; the new one re-renders only
-// when a derived value actually changes. That gap is the whole point of the
-// tranche — during streaming, most transcript dispatches change a session's
-// timeline but not its (status, attentionState, awaitingApproval) triple, so
-// the new pattern skips them. If this test's gap ever collapses, the perf win
-// regressed.
+// Perf guard: under one ChatProvider, a whole-map subscription (useChatStateMap) sits beside the cached
+// selector (useSessionAttention), and dispatches that leave each session's (status, attentionState,
+// awaitingApproval) triple unchanged are counted. The first re-renders on every one; the second must not.
 import { useEffect } from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, act } from '@testing-library/react';
@@ -31,7 +19,7 @@ function OldPatternProbe({ counter }: { counter: { commits: number } }) {
   return null;
 }
 function NewPatternProbe({ counter }: { counter: { commits: number } }) {
-  useSessionAttention(SESSIONS, new Set<string>(), 's1');   // new: cached selector
+  useSessionAttention(SESSIONS, null);   // new: cached selector
   useEffect(() => { counter.commits += 1; });
   return null;
 }
@@ -65,11 +53,8 @@ describe('chat-state re-render: old whole-map subscription vs new cached selecto
     const oldBaseline = oldC.commits;
     const newBaseline = newC.commits;
 
-    // Now fire 5 dispatches that each change s1's chat state (new session object,
-    // growing timeline) but NOT its dot triple: another user prompt while it's
-    // already thinking. isThinking stays true → status stays green, attention
-    // stays ok, no tools awaiting → the (status, attentionState, awaitingApproval)
-    // triple is identical, so the selector returns the SAME Map reference.
+    // Five more prompts while s1 is already thinking change its state but not its dot triple, so the
+    // selector returns the SAME Map reference.
     const NOOP_TRIPLE_DISPATCHES = 5;
     for (let i = 0; i < NOOP_TRIPLE_DISPATCHES; i++) {
       act(() => { dispatch({ type: 'USER_PROMPT', sessionId: 's1', content: `again ${i}`, timestamp: 10 + i }); });

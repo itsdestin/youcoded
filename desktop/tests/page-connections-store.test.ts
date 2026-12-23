@@ -1,9 +1,5 @@
-// The approvals and saved keys behind YouCoded Pages Phase 2.
-//
-// These pin the promises the approval screen makes on the person's behalf: a
-// grant belongs to ONE page (and one project clone), a key is never a loose
-// blob nobody can name, and a file this build does not understand is refused
-// whole rather than half-read.
+// The approvals and saved keys behind Pages: a grant belongs to ONE page (and project clone), no key
+// is a nameless blob, and a file this build does not understand is refused whole.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

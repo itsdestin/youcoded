@@ -1,33 +1,19 @@
-// Sign in with OpenRouter (connection-trust design §3.5, docs/active/specs/
-// 2026-08-31-openrouter-connection-trust-design.md).
-//
-// OpenRouter's PKCE sign-in: open openrouter.ai/auth in the user's browser
-// with a callback on THIS computer, wait for OpenRouter to send the browser
-// back with a one-time code, trade the code for an API key, check the key, and
-// save it. The user copies nothing. What comes back is an ordinary API key, so
-// everything after the exchange is the paste-a-key path (§3.1–3.2).
-//
-// WHY a separate, smaller machine than ChatGptAuth rather than a shared
-// extraction (the design's first plan): ChatGPT's round needs a FIXED port
-// OpenAI registered, a `state` check and token refresh; OpenRouter needs none of
-// those (any port, no state parameter exists, a key never expires on its own).
-// Reusing only the PKCE maths keeps the shipped ChatGPT sign-in untouched.
-//
-// Free of Electron: the caller passes openExternal, fetch and the key handler.
+// Sign in with OpenRouter (PKCE): browser, loopback callback, trade the code for an ordinary API key,
+// then check and save it like a pasted one. Separate from ChatGptAuth, which needs a fixed port, `state`
+// and token refresh. Free of Electron.
 import { callbackPage, type CallbackTone } from './callback-page';
-import http from 'node:http';
+import { listenLoopback } from './loopback-listener';
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
 import { generatePkce, type RandomBytesFn } from './chatgpt-oauth';
 import type { OpenRouterSignInStatus } from '../../shared/provider-types';
-import { backendDeviceNoun } from '../device-noun'; // WHY: the phone runs this backend too, so "this computer" must say "phone" there
+import { backendDeviceNoun } from '../device-noun';
 
 const OPENROUTER_AUTH_URL = 'https://openrouter.ai/auth';
 const OPENROUTER_EXCHANGE_URL = 'https://openrouter.ai/api/v1/auth/keys';
 /** What the new key is called on OpenRouter's Keys page. Without it a
  *  localhost app's key is named after its random port. */
 const OPENROUTER_KEY_LABEL = 'YouCoded';
-/** Under OpenRouter's 10-minute code life, and the same window ChatGPT's
- *  first-run sign-in uses. */
+/** Under OpenRouter's 10-minute code life. */
 const OPENROUTER_SIGN_IN_TIMEOUT_MS = 5 * 60_000;
 const EXCHANGE_TIMEOUT_MS = 30_000;
 
@@ -51,9 +37,7 @@ export interface OpenRouterSignInDeps {
    *  'rejected' key must NOT have been saved. `stillWanted` turns false once the
    *  person cancelled or the sign-in timed out; the key must not be saved then. */
   acceptKey: (key: string, stillWanted: () => boolean) => Promise<{ verdict?: 'verified' | 'rejected' | 'unchecked'; message: string }>;
-  /** Called once when the browser's trip ends (signed in, or it failed and the page says to look in the app).
-   *  WHY (Destin, final review Q-12): on the phone this brings YouCoded back in front of the browser. Never called
-   *  for Cancel or a timeout, because then the person is already in the app or has walked away. */
+  /** Called once when the browser's trip ends (brings the phone app forward); never for Cancel or timeout. */
   onBrowserDone?: () => void;
   fetch?: typeof fetch;
   listen?: ListenFn;
@@ -62,27 +46,19 @@ export interface OpenRouterSignInDeps {
   clearTimeout?: (t: unknown) => void;
 }
 
-const defaultListen: ListenFn = (handler) => new Promise((resolve, reject) => {
-  const server = http.createServer((req, res) => handler(req, res));
-  server.once('error', reject);
-  // Port 0: the system picks a free one, so a busy port can never block the
-  // sign-in (OpenRouter accepts a localhost callback on any port).
-  server.listen(0, '127.0.0.1', () => {
-    server.off('error', reject);
-    server.on('error', () => { /* a post-bind error must not take down main */ });
-    const addr = server.address();
-    resolve({
-      port: typeof addr === 'object' && addr ? addr.port : 0,
-      // Stop accepting now; drop lingering sockets a moment later, so the
-      // "you can close this tab" page finishes reaching the browser first.
-      close: () => { server.close(); setTimeout(() => server.closeAllConnections?.(), 1000).unref?.(); },
-    });
-  });
-});
+// Port 0, so a busy port never blocks sign-in. listenLoopback can reopen after iOS suspends the app.
+const defaultListen: ListenFn = async (handler) => {
+  const listener = await listenLoopback(0, (req, res) => handler(req, res));
+  const address = listener.address();
+  return {
+    port: typeof address === 'object' && address ? address.port : 0,
+    // Stop accepting now; drop lingering sockets a moment later, so the
+    // "you can close this tab" page finishes reaching the browser first.
+    close: () => { listener.close(); setTimeout(() => listener.closeAllConnections(), 1000).unref?.(); },
+  };
+};
 
-/** The page the browser shows after coming back (brand page, callback-page.ts). Every
- *  response closes its connection so a keep-alive socket can't hold the listener open.
- *  A failure keeps its full sentence as the line under "Sign-in didn't finish". */
+/** The browser's return page. Closes each connection so keep-alive can't hold the listener open. */
 function reply(res: CallbackResponse, status: number, text: string, tone: CallbackTone = 'failed', title = "Sign-in didn't finish"): void {
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', connection: 'close' });
   res.end(callbackPage(tone, title, text));
@@ -134,9 +110,7 @@ export class OpenRouterSignIn {
 
   private async start(opts: { timeoutMs?: number }): Promise<boolean> {
     const { verifier, challenge } = generatePkce(this.randomBytes);
-    // A random path stands in for the `state` parameter OpenRouter doesn't
-    // have: a stray request from another local page hits a 404 and cannot end
-    // the round. (PKCE already makes a stolen code useless.)
+    // A random path stands in for the missing `state`: stray local requests get a 404.
     const path = `/or-callback/${Buffer.from(this.randomBytes(16)).toString('hex')}`;
     let listener: ListenerLike;
     try {
@@ -201,9 +175,7 @@ export class OpenRouterSignIn {
     if (outcome === 'signed-in') {
       reply(res, 200, 'You can close this tab and go back to YouCoded.', 'done', "You're signed in to OpenRouter");
     } else {
-      // WHY a fixed sentence (final review F59; guide "Status and notices": machine words never
-      // in the sentence): the outcome can carry a server's or the key check's own words. YouCoded
-      // shows the reason where Try again is; this page only says where to look.
+      // Fixed sentence: the outcome can carry a server's own words, which the app shows by Try again.
       reply(res, 200, "The sign-in didn't finish. Go back to YouCoded to see why and try again. You can close this tab.");
     }
     this.finish(round, outcome);
@@ -231,16 +203,14 @@ export class OpenRouterSignIn {
       let said = '';
       try { said = String((await res.json())?.error?.message ?? ''); } catch { /* no body */ }
       if (/expired/i.test(said)) return { error: 'The sign-in took too long to finish. Try again.' };
-      // Live OpenRouter (2026-09-18) answers a bad code with 400 "Invalid
-      // code"; its docs say 403. Match either.
+      // Live OpenRouter answers a bad code with 400 "Invalid code"; its docs say 403.
       if (res.status === 403 || /invalid code|code_verifier/i.test(said)) return { error: "OpenRouter didn't accept the sign-in. Try again." };
       return { error: `OpenRouter couldn't finish the sign-in (HTTP ${res.status}). Try again.` };
     }
     let key: unknown;
     try { key = (await res.json())?.key; } catch { /* handled below */ }
     if (typeof key !== 'string' || !key.trim()) return { error: "OpenRouter finished the sign-in but sent no key. Try again." };
-    // WHY: Cancel or the timeout may have ended the round while the key was on the wire.
-    // A cancelled sign-in must not quietly connect the provider afterwards.
+    // Cancel or timeout may have ended the round while the key was on the wire.
     if (this.round !== round) return 'cancelled';
     try {
       const check = await this.deps.acceptKey(key.trim(), () => this.round === round);

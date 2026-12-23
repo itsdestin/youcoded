@@ -2,10 +2,8 @@ import { useEffect } from 'react';
 import { useSkills } from '../state/skill-context';
 import { announcePluginTurnedOff } from '../utils/plugin-off-notice';
 
-// Renders nothing. Raises the heads-up toast once per newly turned-off plugin.
-// WHY localStorage: "once" must survive a relaunch, or the toast would repeat every start.
-// WHY not in the photo-only build: the practice installed list always holds a turned-off
-// plugin, so every picture of every screen would carry the toast (ToastPractice shows it on purpose).
+// Toasts once per newly turned-off plugin ("once" survives relaunch). Not in the photo-only build, whose practice
+// list always has one.
 declare const __SHOOT__: boolean;
 const KEY = 'youcoded-plugin-off-notified';
 

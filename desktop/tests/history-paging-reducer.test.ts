@@ -67,9 +67,7 @@ describe('history paging reducer', () => {
     expect(st.get('s')!.activeTurnToolIds.has('live')).toBe(true);
   });
 
-  // 2026-09-27 review: a page read to EOF (a rebuilt renderer's toEnd, a
-  // transfer) overlaps what already arrived live. A tool already on screen must
-  // not come back as a second card — tool cards dedup by toolUseId, not uuid.
+  // Tool cards dedup by toolUseId, not uuid: a page overlapping the live stream must not add a second card.
   it('a page overlapping the live stream does not duplicate a tool card already on screen', () => {
     const liveTool: TranscriptEvent = {
       type: 'tool-use', sessionId: 's', uuid: 'use-1', timestamp: 3,
@@ -165,10 +163,7 @@ describe('history paging reducer', () => {
   });
 
   it('never re-renders an entry that is already on screen', () => {
-    // The transcript a page is read from contains what the live stream ALREADY
-    // delivered. Without the live session's seenUuids seeded into the replay,
-    // a just-sent prompt comes back as a second identical bubble — the perf
-    // rig's native-chat screenshot caught exactly that.
+    // The page holds what was already delivered live; without the live seenUuids seeded, the prompt doubles.
     let st = withSession('s');
     st = chatReducer(st, {
       type: 'TRANSCRIPT_USER_MESSAGE', sessionId: 's', uuid: 'u1', text: 'Once upon a time', timestamp: 1,
@@ -187,10 +182,7 @@ describe('history paging reducer', () => {
   });
 
   it('folds the page\'s usage totals into the session', () => {
-    // session-totals' contract is "rebuilt for free when a resumed session
-    // replays its record" — true while resume replayed the WHOLE transcript.
-    // Paging replays onto a scratch state, so the page's totals have to be
-    // folded in explicitly or a resumed session counts nothing at all.
+    // Paging replays onto scratch state, so the page's totals must be folded in or a resumed session counts nothing.
     let st = withSession('s');
     const turn = (uuid: string, out: number): TranscriptEvent => ({
       type: 'turn-complete', sessionId: 's', uuid, timestamp: 3,
@@ -244,11 +236,7 @@ describe('history paging reducer', () => {
     expect(chatReducer(st, { type: 'HISTORY_PAGE_REQUESTED', sessionId: 'nope' })).toBe(st);
   });
 
-  // A LOADED page for a session with no chat state yet is KEPT, not dropped: a
-  // resumed session's first page can land before its SESSION_INIT, and
-  // dropping it opened resumed sessions empty (2026-09-24; pinned in
-  // chat-reducer.test.ts → "HISTORY_PAGE_LOADED for a session with no chat
-  // state yet"). Still never a crash, and other sessions are untouched.
+  // A page can land before SESSION_INIT; dropping it would open a resumed session empty.
   it('a page loaded for a not-yet-initialized session creates its state and leaves others alone', () => {
     const st = withSession('s');
     const out = chatReducer(st, {
@@ -259,10 +247,7 @@ describe('history paging reducer', () => {
   });
 });
 
-// A retry's discarded part (`assistant-thinking` carrying `dropPart`) is a saved
-// marker. The live stream honours it; history pages used to skip it, so a reopened
-// conversation showed the discarded half-answer glued in front of the real one
-// (found 2026-10-01, one-core R5-0). These pin the page path to the live one.
+// A retry's `dropPart` marker is saved; history pages must honour it like the live stream does.
 describe('history page honours saved dropPart markers', () => {
   const text = (uuid: string, t: string, partId: string): TranscriptEvent =>
     ({ type: 'assistant-text', sessionId: 's', uuid, timestamp: 2, data: { text: t, partId } });
@@ -290,10 +275,7 @@ describe('history page honours saved dropPart markers', () => {
   });
 
   it('a marker whose target is on an OLDER page (page cut mid-turn) is a harmless no-op', () => {
-    // Pages cut only at a user message, and a retry marker lives inside one turn, so
-    // this should not happen; the one exception is a single turn over the 2 MB page
-    // cap. The newer page then starts mid-turn with no open turn: the marker finds
-    // nothing to drop and must not throw or erase anything.
+    // A turn over the page cap can leave a marker with nothing to drop: no throw, nothing erased.
     const st = load([drop('d1', ['text-0']), text('a2', 'REPLACEMENT', 'text-0'), done('t1')]);
     expect(texts(st)).toEqual(['REPLACEMENT']);
   });

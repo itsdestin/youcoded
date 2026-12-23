@@ -1,9 +1,6 @@
 import React from 'react';
 
-// Icon set for the chat context menu. Same visual language as the app's other
-// inline icons (24×24 viewBox, stroke: currentColor, stroke-width 2, round
-// caps/joins) so they inherit theme color from the menu row. The sparkle for
-// "Ask about this" was Destin's pick (2026-07-17 icon review).
+// Context-menu icons, in the app's inline-icon style (24×24, currentColor).
 
 export type MenuIconName =
   | 'rename'
@@ -18,23 +15,25 @@ export type MenuIconName =
   | 'link'
   | 'folder'
   | 'path'
-  // Card #143 a: the picture menu's "Save image as".
   | 'save'
-  // The Browser panel's "Stop for this chat" (2026-10-13).
-  | 'stop'
-  // Office Home's "Remove from Recent": takes a row off a list, never deletes a file — so a
-  // minus in a circle, not the bin (design guide: a bin means the thing itself goes).
+  | 'speak'
+  // Takes a row off a list and never deletes, so not a bin (a bin means the thing goes).
   | 'remove';
 
 const PATHS: Record<MenuIconName, React.ReactNode> = {
-  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+  speak: (
+    <>
+      <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+    </>
+  ),
   remove: (
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M8 12h8" />
     </>
   ),
-  // WHY: renaming needs its own pencil, not the unrelated move-window icon.
+  // Its own pencil, not the move-window icon.
   rename: <path d="m16 3 5 5-12 12-6 1 1-6L16 3Zm-2 2 5 5M4 15l5 5" />,
   copy: (
     <>
@@ -67,9 +66,7 @@ const PATHS: Record<MenuIconName, React.ReactNode> = {
       <path d="M18.5 14.5l.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6z" />
     </>
   ),
-  // WHY its own glyph, distinct from the "ask" sparkle: a comment stays in the
-  // margin (Docs-style markup), an ask goes straight to the assistant — the
-  // two rows next to each other on a selection need visibly different icons.
+  // Distinct from the "ask" sparkle: the two rows sit together.
   comment: <path d="M4 5h16v11H9l-5 4V5Z" />,
   code: <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 6l-2 12" />,
   open: <path d="M14 4h6v6M20 4l-9 9M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />,
@@ -90,10 +87,6 @@ const PATHS: Record<MenuIconName, React.ReactNode> = {
   ),
 };
 
-// className replaces the old fixed width="14" height="14" (same rendered
-// size via the default) — round 3 (doc-comments polish) reuses this icon set
-// for TokenPill's small message/file glyph, which needs a SMALLER size than
-// a menu row's; a fixed pixel attribute couldn't be overridden by a caller.
 export function MenuIcon({ name, className = 'w-3.5 h-3.5' }: { name: MenuIconName; className?: string }) {
   return (
     <svg

@@ -31,10 +31,8 @@ describe('repoNameForSpace', () => {
   });
 });
 
-// Phase 2 (2026-07-22): provisioning goes through the shared github-client
-// (REST) — no gh CLI. The already-exists recovery + plain-language error
-// mapping live INSIDE createPrivateRepo (pinned in github-client.test.ts);
-// this seam only pins the delegation + the no-client wiring-regression path.
+// Already-exists recovery and error wording live inside createPrivateRepo
+// (github-client.test.ts); this pins only the delegation and the no-client path.
 describe('provisionGithubRemote (injected github-client)', () => {
   it('delegates to createPrivateRepo and returns its clone URL', async () => {
     const client = { createPrivateRepo: vi.fn(async () => 'https://github.com/u/youcoded-sync-personal.git') };
@@ -159,10 +157,8 @@ describe('SpaceManager state', () => {
   });
 });
 
-// main-blocking-calls B6 (2026-09-24): this state file used to be read with
-// readFileSync on every status query and rewritten synchronously after EVERY
-// successful sync of EVERY space — on the main thread every window shares.
-// Reads now come from memory; writes are queued to one async writer per file.
+// The state file is read from memory and written by one async writer per file, off the
+// main thread.
 describe('SpaceManager — non-blocking reads and writes', () => {
   let tmp: string;
   let stateFile: string;
@@ -197,9 +193,7 @@ describe('SpaceManager — non-blocking reads and writes', () => {
     let maxInFlight = 0;
     let writes = 0;
     vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (...args: any[]) => {
-      // WHY only this manager's file (2026-10-30, CI saw "expected 2 to be 1" once): fs.promises is shared by the whole
-      // test process, so any other write landing during the slow-disk window counted as a second writer. Only writes
-      // to this state file's temp name are the manager's.
+      // Count only writes to this state file's temp name: fs.promises is shared by the process.
       if (!String(args[0]).startsWith(stateFile)) return (realWrite as any)(...args);
       inFlight++; writes++;
       maxInFlight = Math.max(maxInFlight, inFlight);
@@ -265,8 +259,7 @@ describe('SpaceManager — non-blocking reads and writes', () => {
     m.setEnabled(true); // a change lands and is fully written meanwhile
     await m.flush();
     expect(readDisk().enabled).toBe(true);
-    // WHY captured (final review F55): what follows is "nothing changed", so it compares with
-    // the value before the stale result, the guard's honest settle shape.
+    // Compare with the value before the stale result.
     const before = m.isEnabled();
     expect(before).toBe(true);
     release(); // now the stale refresh result arrives

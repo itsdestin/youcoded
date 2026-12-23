@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Where the project picker's list opens: never wider than its window, and upward when there is no room below — the
 // buddy's 320px chat put the 320px list 8px off its left edge, running off the bottom (buddy-rebuild-tryit#T-8).
-import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FolderSwitcher from '../src/renderer/components/FolderSwitcher';

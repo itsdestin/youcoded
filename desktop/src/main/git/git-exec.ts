@@ -19,32 +19,22 @@ export interface GitExecResult {
 
 export async function execGit(cwd: string, args: string[]): Promise<GitExecResult> {
   try {
-    // WHY: an app launched from a shell/hook that exports GIT_DIR, GIT_WORK_TREE
-    // or GIT_INDEX_FILE would have every git call below silently retarget at
-    // whatever repo/index those point to, instead of `cwd`. Strip them so this
-    // runner always operates on the repo it was actually asked about.
-    // WHY: every path we pass is one real filename, never a pattern. Without
-    // GIT_LITERAL_PATHSPECS, a file whose name has square brackets (like a
-    // Next.js `[id]` page) is read as a pattern that also matches other files, so Discard/Stage/Unstage would silently hit that other
-    // file and lose its edits.
+    // Strip inherited GIT_DIR etc.: they silently retarget every call away from `cwd`.
+    // GIT_LITERAL_PATHSPECS: a name like `[id]` would otherwise match as a pattern, and
+    // Discard/Stage would hit (and lose edits in) another file.
     const env: NodeJS.ProcessEnv = scrubAppOnlyEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' });
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.GIT_INDEX_FILE;
     const { stdout, stderr } = await execFileP('git', [
-      // WHY: with the default core.quotepath=true, git C-quotes any filename
-      // with non-ASCII bytes in porcelain/numstat/log output (e.g. "café.md"
-      // becomes "caf\303\251.md"). That never matches the plain `rel` string
-      // this service compares paths against, so accented filenames silently
-      // fall out of status/diff/stage matching. Force it off on every call.
+      // Git otherwise C-quotes non-ASCII names, which then match no path we compare.
       '-c', 'core.quotepath=false',
       ...args,
     ], {
       cwd,
       timeout: GIT_TIMEOUT_MS,
       maxBuffer: MAX_BUFFER,
-      // Never let git prompt — a hung credential prompt would wedge the handler.
-      // MVP operations are all local, so no credentials are ever needed.
+      // Never let git prompt: a hung credential prompt would wedge the handler.
       env,
     });
     return { code: 0, stdout: String(stdout), stderr: String(stderr) };
@@ -59,9 +49,7 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
   }
 }
 
-// dir -> repo toplevel (or null). Cached: the footer asks on every artifact
-// switch and status refresh; rev-parse per keystroke would be wasteful.
-// Invalidated wholesale on git:changed — repos appear/vanish rarely.
+// dir -> repo toplevel. Cached because the footer asks often; cleared wholesale on git:changed.
 const rootCache = new Map<string, string | null>();
 
 export async function resolveRepoRoot(dir: string): Promise<string | null> {
@@ -69,10 +57,8 @@ export async function resolveRepoRoot(dir: string): Promise<string | null> {
   if (hit !== undefined) return hit;
   const r = await execGit(dir, ['rev-parse', '--show-toplevel']);
   const root = r.code === 0 ? r.stdout.trim() : null;
-  // WHY: never remember "not a repo". A folder that is not a repo today can
-  // become one (git init), and a failed/timed-out/missing-folder lookup is not
-  // a real answer. Nothing could ever clear a cached null, since no watcher
-  // exists for an unresolved folder, so the git panel would stay stuck.
+  // Never cache "not a repo": git init or a failed lookup would leave the git panel
+  // stuck, since no watcher exists to clear it.
   if (root !== null) rootCache.set(dir, root);
   return root;
 }

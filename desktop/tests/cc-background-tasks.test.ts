@@ -1,8 +1,5 @@
-// Claude Code background helpers and commands (2026-09-24, Destin: "background
-// agents often get immediately marked as complete"). Every CC Agent call now
-// runs in the background: its tool result is only a launch receipt, and the
-// real end arrives later as a <task-notification>. Line shapes below are
-// copied from real transcripts (trimmed), not invented.
+// Claude Code background helpers and commands: every Agent call runs in the background, its tool result is a
+// launch receipt and the end arrives later as a <task-notification>. Line shapes are from real transcripts.
 import { describe, it, expect } from 'vitest';
 import { parseTranscriptLine } from '../src/main/transcript-watcher';
 import { SubagentIndex } from '../src/main/subagent-index';
@@ -203,7 +200,7 @@ describe('chatReducer — Claude Code background runs', () => {
   });
 });
 
-// ── 2026-10-22 audit: A5 / A6 / C1 / C2 / C5 — shapes copied from real transcripts (trimmed) ──
+// ── Shapes copied from real transcripts (trimmed) ──
 const monitorReceipt = JSON.stringify({
   type: 'user', uuid: 'm1', timestamp: '2026-08-12T10:48:15.064Z',
   message: { role: 'user', content: [{ tool_use_id: 'toolu_M', type: 'tool_result', content: 'Monitor started (task bt5jyr3nj, timeout 1800000ms). You will be notified on each event.' }] },

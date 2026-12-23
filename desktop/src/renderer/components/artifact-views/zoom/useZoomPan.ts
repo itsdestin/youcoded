@@ -6,16 +6,11 @@ import {
 
 /** A press only becomes a pan after this much travel, so a slightly shaky click
  *  is still a click and never nudges the picture. */
-export const DRAG_THRESHOLD_PX = 4;
+const DRAG_THRESHOLD_PX = 4;
 
 /**
- * Zoom + pan state for a picture-like artifact. Knows nothing about images or
- * PDFs: it is handed the container and content sizes and returns a scale, an
- * offset, and the handlers to bind.
- *
- * Scale is stored as `null` while the view is FITTED. That is what lets a pane
- * resize re-fit automatically — storing the resolved number instead would strand
- * the picture at whatever fit meant before the drawer was dragged.
+ * Zoom + pan state for a picture-like artifact, from container and content sizes. Scale is
+ * `null` while fitted, so a pane resize re-fits.
  */
 export function useZoomPan(sizes: Sizes) {
   const fit = fitScale(sizes);
@@ -23,24 +18,19 @@ export function useZoomPan(sizes: Sizes) {
   const [offset, setOffset] = useState<Offset>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
 
-  // Clamped to fit at READ time, not only when set: widening the pane raises the
-  // fit scale, and a scale stored before that can end up BELOW it — leaving the
-  // picture smaller than fitted with "zoom out" still offered.
+  // Clamped at read time: widening the pane raises the fit above a stored scale.
   const current = Math.max(fit, scale ?? fit);
   const rungs = useMemo(() => ladderFor(fit), [fit]);
   const ceiling = rungs.length ? rungs[rungs.length - 1] : fit;
 
   const drag = useRef<{ id: number; startX: number; startY: number; base: Offset; live: boolean } | null>(null);
-  // Two-pointer pinch. Android disables WebView zoom (AppWebView.kt) and
-  // renderer/index.html ships user-scalable=no, so there is no native pinch to
-  // conflict with — this is the only pinch a phone gets.
+  // Two-pointer pinch: WebView zoom is disabled, so this is a phone's only pinch.
   const pinch = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStart = useRef<{ dist: number; scale: number } | null>(null);
 
   const applyScale = useCallback((next: number, anchor?: { x: number; y: number }) => {
     const clamped = Math.max(fit, Math.min(ceiling, next));
-    // Storing null at fit keeps "fitted" a state rather than a coincidence of
-    // numbers, so a later resize re-fits instead of holding a stale scale.
+    // Store null at fit, so a later resize re-fits.
     const store = clamped <= fit + 1e-6 ? null : clamped;
     if (!anchor) {
       setScale(store);
@@ -65,12 +55,8 @@ export function useZoomPan(sizes: Sizes) {
       return;
     }
     if (current <= fit + 1e-6) return;   // nothing to pan while fitted
-    // A press that STARTS on a control is not a drag. Without this the pan
-    // capture below swallowed the button's own click: pressing "+" bubbled to
-    // this handler, the container captured the pointer, and the button never saw
-    // the pointerup — so zoom worked exactly once and then every button in the
-    // pill was dead (reported 2026-08-27: "goes from 12 to 50 and then freezes").
-    // Only reachable above fit, which is why the FIRST click always worked.
+    // A press starting on a control is not a drag: capturing the pointer would swallow the
+    // button's click.
     if ((e.target as Element | null)?.closest?.('[data-loupe-block], button, input, a')) return;
     drag.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, base: offset, live: false };
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -101,8 +87,7 @@ export function useZoomPan(sizes: Sizes) {
   }, [applyScale, current, sizes]);
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
-    // Hand the pointer back explicitly rather than relying on the implicit
-    // release, so nothing downstream is left waiting on a captured pointer.
+    // Release explicitly so nothing waits on a captured pointer.
     (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
     pinch.current.delete(e.pointerId);
     if (pinch.current.size < 2) pinchStart.current = null;
@@ -112,10 +97,7 @@ export function useZoomPan(sizes: Sizes) {
 
   const onWheel = useCallback((e: React.WheelEvent) => {
     if (!e.ctrlKey) return;   // plain wheel belongs to the viewer (pan or scroll)
-    // The app-wide pinch handler bails out inside [data-zoomable]
-    // (hooks/useZoomControls.ts), so this is the only zoom that runs over a
-    // picture. Without that guard both would fire and one gesture would resize
-    // the app and the image together.
+    // hooks/useZoomControls.ts skips [data-zoomable], so only this zoom runs over a picture.
     const rect = (e.currentTarget as Element).getBoundingClientRect();
     applyScale(current * Math.exp(-e.deltaY / 300), {
       x: e.clientX - rect.left,

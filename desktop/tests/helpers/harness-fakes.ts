@@ -1,8 +1,4 @@
-// Shared HarnessSession test scaffolding — extracted from
-// harness-session-loop.test.ts (which now re-imports HARNESS/makeOpts/fakeTool)
-// so the profile-driven driver test (Task 5) and later tasks build a REAL
-// HarnessSession over a scripted model without duplicating this setup. Kept
-// deliberately minimal; later tasks extend it.
+// Shared HarnessSession scaffolding: a REAL session over a scripted model.
 import { z } from 'zod';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { HarnessSession, type HarnessSessionOpts } from '../../src/main/harness/harness-session';
@@ -14,11 +10,7 @@ import { resolveProfile, type CapabilityProfile } from '../../src/main/harness/c
 import type { ReadyServer } from '../../src/main/harness/mcp/mcp-manager';
 import { textChunks, toolCallChunk, finishChunk, stream } from './scripted-model';
 
-/** The cwd every faked session runs in. Exported because tests must resolve
- *  their expected paths against THIS base, not against process.cwd(): a test
- *  that resolves `/etc/x` on its own gets the *runner's* drive on Windows
- *  (`D:/etc/x`) while the session resolves it against `C:/x` and produces
- *  `C:/etc/x`. Duplicating the literal is what made that mismatch invisible. */
+/** The cwd every faked session runs in. Resolve expected paths against THIS, not process.cwd(): Windows would attach the runner's drive. */
 export const FAKE_SESSION_CWD = 'C:/x';
 
 
@@ -49,16 +41,8 @@ export function fakeTool(name: string, over: Partial<NativeTool> & { schema?: z.
   return t;
 }
 
-/** An installed-skill source that finds nothing.
- *
- *  DEFAULT for every test session, because without it `syncSkillTool` falls back
- *  to `createSkillCatalog()` — which scans the REAL `~/.claude`. That makes the
- *  attached tool set depend on the machine running the suite: it passed locally
- *  and on macOS/Windows CI (where the scan found nothing) and failed on Ubuntu CI
- *  with "expected 10 tools, got 11" (2026-07-29). A test that reaches the
- *  developer's home directory is not a test of the code.
- *
- *  Tests that care about skills pass their own catalog and override this. */
+/** An installed-skill source that finds nothing: the default, or `syncSkillTool`
+ *  scans the real `~/.claude` and the tool set depends on the machine. */
 export const EMPTY_SKILL_CATALOG = {
   list: () => [],
   load: (id: string) => { throw new Error(`no skills installed (test catalog): ${id}`); },
@@ -77,11 +61,8 @@ export function makeOpts(over: Partial<HarnessSessionOpts>): HarnessSessionOpts 
   } as HarnessSessionOpts;
 }
 
-// One scripted step: optional leading text, zero+ tool calls, optional usage.
-// scriptModel turns each into ONE streamText consumption (a driver step).
-// `throwError` makes that consumption's stream surface an error part (which the
-// driver throws) — used to test the compaction fail-safe (a summary model call
-// that explodes must NOT brick the turn). A throwError step ignores text/tools.
+// One scripted step, one streamText consumption. `throwError` surfaces an error
+// part instead (text/tools ignored).
 export interface ScriptStep {
   text?: string;
   toolCalls?: { name: string; input: unknown }[];
@@ -89,16 +70,11 @@ export interface ScriptStep {
   throwError?: string;
 }
 
-// Build a fake model whose Nth doStream call replays the Nth scripted step. Once
-// the turn OUTRUNS the scripted steps (e.g. the driver loops once more after a
-// doom-loop denial), it emits a natural STOP instead of repeating the last —
-// possibly tool-calling — step forever, so higher-level tests can't wedge.
+// The Nth doStream call replays the Nth step. Past the script it STOPs rather
+// than repeating a tool-calling step for ever.
 export function scriptModel(steps: ScriptStep[]) {
   const scripts = steps.map((s, i) => {
-    // An error step: emit a single error part (same shape the retry test uses).
-    // streamText surfaces it on fullStream AND textStream, so both the driver's
-    // consumeStep and generateSummary see the throw. doStream itself still
-    // RESOLVES cleanly, so the SDK does not retry it (the error is mid-stream).
+    // An error part: doStream still resolves, so the SDK does not retry.
     if (s.throwError !== undefined) return stream({ type: 'error', error: new Error(s.throwError) });
     const chunks: any[] = [];
     if (s.text) chunks.push(...textChunks(`t${i}`, s.text));
@@ -118,11 +94,8 @@ export function scriptModel(steps: ScriptStep[]) {
   });
 }
 
-// A model whose FIRST doStream call HANGS forever — its stream never emits and
-// never closes, simulating a stalled local model (the exact case the summary
-// abort-race + timeout must survive). `onFirstCall` fires once the hang begins so
-// a test can then interrupt(). Every later call stops cleanly, so the turn can
-// still unwind after the interrupt without wedging on a repeated hang.
+// The FIRST doStream call hangs for ever (a stalled local model); `onFirstCall`
+// fires so a test can interrupt(). Later calls stop cleanly.
 export function hangingFirstCallModel(onFirstCall: () => void) {
   let call = 0;
   return new MockLanguageModelV4({
@@ -138,36 +111,17 @@ export function hangingFirstCallModel(onFirstCall: () => void) {
   });
 }
 
-// A ModelFactory (not a doStream fake) that RECORDS the system prompt it was
-// actually handed by the AI SDK, then behaves exactly like scriptModel(steps).
-//
-// WHY this can't be a wrapped modelFactory that reads HarnessSessionOpts:
-// systemPrompt is consumed inside HarnessSession (systemText getter) and only
-// surfaces again when streamText hands it to the model as `system`, which the
-// SDK folds into the FIRST message of doStream's `options.prompt` array
-// (`{ role: 'system', content: string }` — LanguageModelV4Prompt, verified
-// against tests/harness-session.test.ts's own `req.prompt` capture). Reading
-// it there is a genuine integration assertion: it proves the text reached the
-// model, not merely that some function was called with some options object.
-// scriptModel's own doStream (above) discards its `options` argument entirely,
-// so it can't be reused directly — this wraps a real scriptModel instance and
-// intercepts the SAME options object on the way to it, forwarding the call
-// unchanged so behavior (text/tool-calls/finish reason) is identical.
+// A ModelFactory that records the system prompt the SDK actually handed the model
+// (the first message of doStream's `options.prompt`), then behaves like
+// scriptModel(steps).
 export function capturingFactory(sink: string[], steps: ScriptStep[] = [{ text: 'done' }]) {
   const inner = scriptModel(steps);
   return async () => new MockLanguageModelV4({
     doStream: async (options: any) => {
       const systemMessage = (options.prompt as any[] | undefined)
         ?.find((m) => m.role === 'system');
-      // Fix 3 (Task 3 review): a `: ''` fallback here would MASK a shape change
-      // instead of catching one. If the AI SDK ever stops representing system
-      // content as a plain string (or stops sending a system message at all),
-      // the old fallback silently recorded '' — and every negative assertion
-      // built on this sink (e.g. "the assembled prompt has no
-      // <project-instructions> block") would then pass VACUOUSLY, because an
-      // empty string trivially contains none of the text being checked for.
-      // Throwing, naming what was actually received, turns that into a loud
-      // failure on the next run instead of a test that can never fail again.
+      // Throw, never fall back to '': every "prompt does not contain X" assertion
+      // would then pass vacuously.
       if (typeof systemMessage?.content !== 'string') {
         throw new Error(
           `capturingFactory: expected the system message's content to be a string, got: ${JSON.stringify(systemMessage)}`,
@@ -185,33 +139,22 @@ export interface MakeSessionOver {
   model?: any;                       // a scriptModel()/scriptedModel() fake
   contextLength?: number | null;
   tools?: NativeTool[];
-  // Appended onto the default tool set (Glob+Read) WITHOUT replacing it — for
-  // tests that need one extra tool (e.g. an MCP-shaped tool with
-  // rawInputSchema) alongside the usual fakes, instead of hand-rolling the
-  // whole set via `tools`.
+  // Added to the default tool set (Glob+Read), not replacing it.
   extraTools?: NativeTool[];
   decide?: (tool: string, subject: string | undefined) => Promise<PermissionDecision>;
   systemPrompt?: string;
   // Subscribe to the session's transcript-event stream (each emitted event is
   // forwarded here) — lets a test assert on the frozen emit surface directly.
   onEvent?: (e: any) => void;
-  // Pre-fill history with ~this-many tokens of large user/assistant messages
-  // (alternating roles). The bulk is PROTECTED non-tool content, so pruning
-  // frees almost nothing — this is how a compaction test forces the SUMMARIZE
-  // branch (pruning insufficient) instead of the cheap prune-only path.
+  // Pre-fills protected (non-tool) history so pruning frees little, forcing the SUMMARIZE branch of compaction.
   seedBulkHistoryTokens?: number;
-  // MCP servers this session may use (Task 6). Defaults to EMPTY in the shared
-  // factory — same reason as EMPTY_SKILL_CATALOG above: a test factory that
-  // silently reached some real/ambient server list would make the attached
-  // tool set depend on more than what the test itself passed in.
+  // Defaults to EMPTY, as EMPTY_SKILL_CATALOG: nothing ambient may change the tool set.
   mcpServers?: ReadyServer[];
   // Shorthand for the one profile field the tool-less-model test needs,
   // without hand-building a whole CapabilityProfile object via `profile`.
   supportsTools?: boolean;
-  // The manifest, for tests whose subject is window arithmetic: HARNESS's
-  // 256-token output reserve makes the compaction trigger and the trim budget
-  // coincide with the pre-2026-09-10 numbers, so a test of "compaction fires
-  // before trimming" needs the production 16,000 reserve to reproduce the bug.
+  // HARNESS's tiny output reserve makes compaction trigger and trim budget coincide;
+  // pass the production reserve to test "compaction before trimming".
   harness?: HarnessManifest;
 }
 
@@ -225,19 +168,14 @@ export function makeSession(over: MakeSessionOver = {}): HarnessSession {
     fakeTool('Read'),
     ...(over.extraTools ?? []),
   ];
-  // Resolve through the REAL three-layer function (rather than defaulting
-  // straight to CLOUD_DEFAULT) whenever the caller doesn't hand-build a
-  // profile, so `contextLength` actually drives window-sized fields (Task 6's
-  // mcpToolBudgetTokens) the same way NativeSessionHost.resolveContextAndProfile
-  // does in production. This is a no-op for every OTHER field when the binding
-  // stays 'openrouter' (a FRONTIER provider — see capability-profile.ts):
-  // maxToolPresentation/promptVariant/doomLoopThreshold/etc. all still resolve
-  // identically to CLOUD_DEFAULT regardless of contextLength, so no existing
-  // contextLength-only test (which never asserted on profile fields) changes
-  // behavior. `supportsTools` layers a plain override on top, for the one test
-  // that needs a tool-less model without hand-building a whole profile.
+  // Resolve through the real function so `contextLength` drives window-sized fields
+  // (mcpToolBudgetTokens) as production does; other fields still match CLOUD_DEFAULT
+  // for a frontier provider.
   const profile: CapabilityProfile = over.profile ?? {
     ...resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: over.contextLength ?? null }),
+    // WHY: the tools are exactly the ones the test lists. A resolved cloud profile also adds NotifyUser, whose few hundred tokens tip the tests
+    // that fill a tiny window to the brim (tests/notify-user.test.tsx covers who gets it).
+    runsHere: undefined,
     ...(over.supportsTools !== undefined ? { supportsTools: over.supportsTools } : {}),
   };
   const opts: HarnessSessionOpts = {
@@ -282,13 +220,12 @@ export async function drainTurn(session: HarnessSession, text: string): Promise<
   await session.send(text);
 }
 
-/** A believable compaction summary. WHY: the app now refuses junk summaries (empty, tool-call markup,
- *  or implausibly short for what they replace — compaction.ts isJunkSummary), so a fixture summary
- *  like "SUMMARY." no longer stands in for a real one. ~700 characters of plain prose. */
-export const FAKE_SUMMARY = '## Goal\nThe user is working through a task and asked the assistant for help.\n## Progress\n'
+/** A believable compaction summary: junk or implausibly short ones are refused (compaction.ts isJunkSummary), and
+ *  one without the template's headings is asked for again (hasSummaryHeadings). */
+export const FAKE_SUMMARY = '## Objective\nThe user is working through a task and asked the assistant for help.\n## Work State\n'
   + 'The assistant read the relevant files, ran the requested searches and reported what it found. '.repeat(6)
-  + '\n## Next\nContinue from the most recent user request.';
+  + '\n## Next Move\nContinue from the most recent user request.';
 /** The same idea for small windows, where a 700-character summary would not fit. */
-export const SHORT_FAKE_SUMMARY = '## Goal\nThe user asked for help with a task.\n## Progress\nThe assistant gathered what it needed and reported back to the user.\n## Next\nContinue from the latest request, keeping answers short.';
+export const SHORT_FAKE_SUMMARY = '## Objective\nThe user asked for help with a task.\n## Work State\nThe assistant gathered what it needed and reported back to the user.\n## Next Move\nContinue from the latest request, keeping answers short.';
 /** For histories of a few words, where any longer summary would be bigger than what it replaces. */
-export const TINY_FAKE_SUMMARY = 'Earlier: the user and assistant chatted ok.';
+export const TINY_FAKE_SUMMARY = '## Objective\nEarlier: chatted ok.';

@@ -1,19 +1,13 @@
 // sheet-window — the arithmetic behind drawing only the part of a big spreadsheet that is on screen.
 //
-// WHY (2026-10-04, docs/archive/investigations/2026-10-04-performance-gap-review.md 4c/4d): CsvView and XlsxView drew
-// EVERY cell (a 2,000 x 100 sheet = 200,000 cells = 205,030 page elements): 10 s to open with a 7 s freeze, 0.5 s
-// per cell click, a 7 s freeze to close. Rows and columns that cannot be seen are now blank spacer space instead
-// (renderer-lists.md: "draw only what can be seen").
-//
-// Pure functions only, so the bound can be pinned by a test without drawing anything. Everything here is 0-based.
+// Cells out of view are blank spacer space: drawing every cell of a big sheet freezes the
+// window. Pure functions, 0-based, so the bound can be tested without drawing.
 
 export const ROW_H = 24;          // a normal row, px. Fixed on purpose: the spacers need exact heights.
 export const GUTTER_W = 38;       // the row-number column, px
 export const HEADER_H = 24;       // the column-letter strip, px (the same height as a normal row)
 
-// How far past the visible edge to draw, and how coarsely the drawn window moves. Overscan keeps a fast scroll
-// from showing blank space before the next draw lands; the step makes the window change once per few rows
-// instead of once per pixel, so scrolling does not redraw on every scroll event.
+// How far past the edge to draw, and how coarsely the window moves (no redraw per pixel).
 const ROW_OVERSCAN = 20;
 const ROW_STEP = 10;
 const COL_OVERSCAN = 4;
@@ -52,8 +46,7 @@ export function windowFor(
   scrollTop: number, scrollLeft: number, viewH: number, viewW: number,
 ): Win {
   const nRows = rowOffsets.length - 1, nCols = colOffsets.length - 1;
-  // The column-letter strip and the number gutter sit INSIDE the scroller, so the first data row starts HEADER_H
-  // below the scroll origin and the first data column GUTTER_W to its right.
+  // Header strip and gutter sit INSIDE the scroller, offsetting the first data row and column.
   const rFirst = indexAt(rowOffsets, scrollTop - HEADER_H);
   const rLast = indexAt(rowOffsets, scrollTop + viewH - HEADER_H);
   const cFirst = indexAt(colOffsets, scrollLeft - GUTTER_W);
@@ -68,19 +61,15 @@ export function windowFor(
 
 export const sameWin = (a: Win, b: Win) => a.r0 === b.r0 && a.r1 === b.r1 && a.c0 === b.c0 && a.c1 === b.c1;
 
-/**
- * Grow the window until it holds every merged range it touches in full. WHY: a merged cell is ONE element that
- * spans several rows/columns; drawing half of one (its top-left corner without the rows/columns it covers)
- * would make the table lay out wrongly. Iterates because enlarging for one merge can reach another.
- */
+/** Grow the window to hold every merge it touches: half a merged cell lays the table out
+ *  wrong. Iterates because one merge can reach another. */
 export function expandForMerges(win: Win, merges: MergeBox[]): Win {
   if (!merges.length) return win;
   let { r0, r1, c0, c1 } = win;
   for (let changed = true; changed;) {
     changed = false;
     for (const m of merges) {
-      // A merge too big to draw whole (a sheet-wide one) is not grown to: its cell is drawn clipped to what is
-      // drawn (see planGrid) instead of forcing the whole sheet into the page.
+      // A huge merge is drawn clipped (planGrid), not grown to.
       if ((m.r1 - m.r0 + 1) * (m.c1 - m.c0 + 1) > MAX_CLOSURE_AREA) continue;
       if (m.r1 < r0 || m.r0 > r1 || m.c1 < c0 || m.c0 > c1) continue; // does not touch the window
       if (m.r0 < r0) { r0 = m.r0; changed = true; }
@@ -133,12 +122,8 @@ export function indexMerges(merges: MergeBox[]): MergeIndex {
 interface Reserved { spans: Map<number, { rs: number; cs: number; from?: readonly [number, number] }>; covered: Set<number> }
 
 /**
- * Decide, for every merged cell whose top-left is drawn, how much of it is drawn: as many consecutive drawn
- * rows and columns as are really there (all of it when the window holds the whole merge, which is the usual
- * case; a clipped part for a pinned row far from the window or a sheet-wide merge). WHY (review fix 1,
- * 2026-10-04): a covered cell used to be skipped whenever its merge existed, so when the merge's top-left was
- * NOT drawn (a pinned row below it) nothing held its slot and every later cell in the row slid one column left
- * under the wrong letter. Now a slot is skipped only when a DRAWN merged cell really reserves it.
+ * Decide how much of each drawn merged cell is drawn. A slot is skipped only when a DRAWN
+ * merged cell reserves it, or later cells slide left under the wrong column letter.
  */
 function reserveMerges(rowCols: Map<number, number[]>, idx: MergeIndex): Reserved {
   const spans = new Map<number, { rs: number; cs: number; from?: readonly [number, number] }>();
@@ -152,9 +137,7 @@ function reserveMerges(rowCols: Map<number, number[]>, idx: MergeIndex): Reserve
       let box = idx.masters.get(keyOf(r, c));
       let from: readonly [number, number] | undefined;
       if (!box) {
-        // A cell under a merge whose top-left is not drawn (a merge too big to draw whole, scrolled so only its
-        // middle shows): the first drawn cell of it stands in for the merged cell and shows ITS text — otherwise
-        // the merge's value would be visible nowhere (review round 2, item 1).
+        // Top-left not drawn: the first drawn cell of the merge stands in and shows its text.
         const b = idx.boxOf.get(keyOf(r, c));
         if (!b || anchored.has(b) || setOf(b.r0).has(b.c0) && rowCols.has(b.r0)) continue;
         box = b; from = [b.r0, b.c0]; anchored.add(b);
@@ -194,10 +177,8 @@ function rowItems(r: number, cols: number[], colCount: number, res: Reserved): R
 }
 
 /**
- * What to draw: the window's rows and columns, PLUS any `pins` (cells that must exist in the page even when
- * scrolled far away — a spreadsheet cell with a comment or a Find match, because the highlighter finds its cell
- * by looking in the page). Everything else is blank space of the right size, so the scrollbar and every drawn
- * cell stay exactly where a fully drawn sheet would have put them.
+ * What to draw: the window PLUS `pins`, cells that must exist off screen (commented or matched
+ * cells, found by looking in the page). The rest is blank space of the right size.
  */
 export function planGrid(args: {
   win: Win; rowCount: number; colCount: number; rowOffsets: number[];

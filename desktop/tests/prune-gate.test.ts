@@ -3,7 +3,6 @@
 // rewrite the tool result the model already saw.
 import { describe, it, expect } from 'vitest';
 import { FAKE_SUMMARY, makeSession, scriptModel } from './helpers/harness-fakes';
-import { pruneToolOutputs, type CompactionConfig } from '../src/main/harness/compaction';
 import type { ModelMessage } from 'ai';
 
 const toolResult = (value: string): ModelMessage => ({ role: 'tool', content: [{
@@ -39,11 +38,4 @@ describe('prune is not a routine compaction operation', () => {
     expect((session as any).history.at(-1)).toBe(original.at(-1));
   });
 
-  it('keeps the legacy prune transform for decoding older snapshots', () => {
-    const config: CompactionConfig = { contextLength: 8192, triggerTokens: 6000,
-      protectedTokens: 0, minPruneSavings: 1, pruneToChars: 2000 };
-    const result = pruneToolOutputs(history(), config);
-    expect((result[2] as any).content[0].output.value).toContain('[pruned');
-    expect((history()[2] as any).content[0].output.value).toHaveLength(20_000);
-  });
 });

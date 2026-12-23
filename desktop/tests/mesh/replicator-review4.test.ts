@@ -324,18 +324,6 @@ describe('lower findings', () => {
 
 // ------------------------------------------------------------------ the guards the mutation run found nothing depending on
 describe('guards of the resolution', () => {
-  async function newerHolder(): Promise<{ world: World; V: Buffer; peers: string[] }> {
-    const world = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000 }); w = world; const V = wireId(`r4-s3-${Math.random()}`);
-    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
-    const bkA = nodePath.join(world.dirs.A, '..', 'bk-s3A'); const bkC = nodePath.join(world.dirs.C, '..', 'bk-s3C'); snap(world, 'A', bkA); snap(world, 'C', bkC);
-    await world.append('A', V, lineSet(5, 'mid', 5)); await world.settle(); const peers = await textOf(world, 'B', V);
-    for (const n of ['A', 'C']) await down(world, n);
-    restore(world, 'A', bkA); restore(world, 'C', bkC); world.devs.B.carrier.setOnline(false);
-    await world.restart('A'); await world.restart('C'); await world.elapse(8_000, 1_000, true);
-    expect((await world.append('A', V, lineSet(3, 'NEW', 5))).result).toBe('saved'); await world.elapse(20_000, 5_000, true);
-    expect((await world.readAll('C', V)).length).toBe(8);
-    return { world, V, peers };
-  }
   /** A REAL second history: B holds common(3)+yy, the writer A signed common(3)+xx on its own, and they have met one-way (A's push reached B, nothing from B reaches A), so B is faulted and A never finds out. */
   async function realFault(): Promise<{ world: World; V: Buffer; common: Buffer[]; yy: string[] }> {
     const world = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); w = world; const V = wireId(`r4-real-${Math.random()}`);

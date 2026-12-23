@@ -1,8 +1,4 @@
-// Pins the content-search module: the rg --json parser contract and a REAL
-// end-to-end search over a temp directory using the bundled ripgrep binary —
-// the same binary ships in the app, so if this passes, the packaged feature
-// has no parsing surprises left (spawn-path pitfalls are grep.ts's
-// resolveRgPath, reused verbatim).
+// The rg --json parser contract and a real search with the bundled ripgrep binary the app ships.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -49,10 +45,8 @@ describe('searchProjectContent (real ripgrep)', () => {
     await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
-  // The same private paths every other read hides. `--hidden` walks
-  // dot-directories, so without the sensitive globs a search for "BEGIN"
-  // printed the matching lines of .ssh/id_rsa and .env — and over remote
-  // access a phone can search (2026-09-10 review of batch 3 T6, finding 1).
+  // `--hidden` walks dot-directories, so without the sensitive globs a search prints .ssh and .env lines,
+  // which a phone over remote access could run.
   it('never returns a hit from a sensitive path, even inside the root', async () => {
     await fs.promises.mkdir(path.join(root, '.ssh'), { recursive: true });
     await fs.promises.writeFile(path.join(root, '.ssh/id_rsa'), 'SECRET-MARKER-9\n');

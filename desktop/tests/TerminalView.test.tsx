@@ -1,17 +1,11 @@
 // @vitest-environment jsdom
-// TerminalView — the xterm pane, mounted with xterm, its addons and the IPC
-// hooks faked.
-// WHY a second file: TerminalView-pty-reset.test.tsx drives the REAL useIpc /
-// usePtyRawBytes hooks through window.claude.on, which this file replaces with a
-// file-wide vi.mock; a vi.mock cannot be scoped to part of a file.
-import React from 'react';
+// The xterm pane with xterm, addons and IPC hooks faked (TerminalView-pty-reset.test.tsx drives the real
+// hooks, which this file mocks file-wide).
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 
-// One fake xterm for every section, each field a superset of what the sections
-// used on their own: the constructor options are captured (touch mode,
-// workbench), onData / write / clearTextureAtlas are shared spies (touch mode,
-// workbench, glyph-atlas heal), and the grid size is set per section.
+// One fake xterm for every section: constructor options captured, onData/write/clearTextureAtlas shared
+// spies, grid size set per section.
 const terminalCtorArgs: any[] = [];
 const onDataSpy = vi.fn();
 const writeSpy = vi.fn();
@@ -28,10 +22,7 @@ let termGrid: { cols?: number; rows: number } = { rows: 24 };
 // keeps it exact (WebglRenderer / DomRenderer _updateDimensions), so the two differ.
 let fakeCells: { webgl: { width: number; height: number }; dom: { width: number; height: number }; char: { width: number; height: number } } | null = null;
 
-// Mock factories use `function` (not arrow) so they're invokable as
-// constructors with `new` — vitest's `vi.fn().mockImplementation(() => ...)`
-// returns an arrow function which throws "not a constructor" when called
-// with `new`.
+// Mock factories use `function`: an arrow throws "not a constructor" under `new`.
 vi.mock('@xterm/xterm', () => {
   return {
     Terminal: vi.fn(function (this: any, opts: any) {
@@ -67,10 +58,8 @@ vi.mock('@xterm/xterm', () => {
         this._disposed = true;
         for (const addon of this._addons) addon.dispose?.();
       });
-      // Lives on the CORE Terminal (not the addon), which is why TerminalView
-      // can call it unguarded even on the DOM renderer. Every render-path
-      // terminal must expose it: TerminalView calls it on hidden → visible and
-      // on the debounced resize to heal a corrupt WebGL glyph atlas.
+      // On the CORE Terminal, so TerminalView calls it unguarded even on the DOM renderer (hidden → visible and
+      // debounced resize heal a corrupt WebGL glyph atlas).
       this.clearTextureAtlas = clearTextureAtlasSpy;
       this.hasSelection = vi.fn().mockReturnValue(false);
       this.getSelection = vi.fn().mockReturnValue('');
@@ -136,24 +125,18 @@ vi.mock('../src/renderer/platform', () => ({
   isAndroid: vi.fn().mockReturnValue(false),
   isRemoteMode: vi.fn().mockReturnValue(false),
   getPlatform: vi.fn().mockReturnValue('electron'),
-  // The terminal reads which stream the host sends from the screen's capabilities (R4-1), not from the platform name.
-  getCapabilities: vi.fn().mockReturnValue({ terminalTransport: 'text' }),
+  // The terminal reads which stream the host sends from the screen's capabilities, not the platform name.
+  getCapabilities: vi.fn().mockReturnValue({}),
 }));
 
-// Avoid pulling theme context — the component reads CSS vars from
-// document.documentElement; jsdom returns empty strings, the component falls
-// back to its defaults. Mutable so the shipped-surface block can switch between
-// a flat theme (null — the four built-ins declare no `background`) and
-// wallpaper/gradient themes without re-mocking the module.
+// Theme context is faked (jsdom's CSS vars are empty, so the component uses defaults). Mutable so a block
+// can switch between a flat theme (null) and wallpaper ones.
 let mockActiveTheme: any = null;
 vi.mock('../src/renderer/state/theme-context', () => ({
   useTheme: () => ({ activeTheme: mockActiveTheme, reducedEffects: false }),
 }));
 
-// The REAL atlas counter (noteAtlasClear / getAtlasClears) is kept — only the
-// terminal bookkeeping is stubbed — so the glyph-atlas tests prove the counter
-// the perf rig reads moves in step with every clearTextureAtlas() call, not a
-// mock of it.
+// The real atlas counter is kept (noteAtlasClear / getAtlasClears); only terminal bookkeeping is stubbed.
 vi.mock('../src/renderer/hooks/terminal-registry', async () => ({
   ...(await vi.importActual<typeof import('../src/renderer/hooks/terminal-registry')>('../src/renderer/hooks/terminal-registry')),
   registerTerminal: vi.fn(),
@@ -165,20 +148,13 @@ vi.mock('../src/renderer/hooks/useIpc', () => ({
   usePtyOutput: vi.fn(),
 }));
 
-vi.mock('../src/renderer/hooks/usePtyRawBytes', () => ({
-  usePtyRawBytes: vi.fn(),
-}));
-
 import { join } from 'node:path';
 import { readSource } from './helpers/guard-scope';
-// The UNMEMOISED component: this file's useTheme mock is a plain getter, and
-// the theme tests deliver a "new theme" by re-rendering with identical props —
-// exactly what memo exists to skip. In the app the theme arrives through
-// context, which memo never blocks (same arrangement as UnmemoizedChatView).
+// The UNMEMOISED component: these tests deliver a new theme by re-rendering with identical props, which
+// memo would skip (in the app the theme arrives by context).
 import { UnmemoizedTerminalView as TerminalView } from '../src/renderer/components/TerminalView';
 import * as platform from '../src/renderer/platform';
 import { usePtyOutput } from '../src/renderer/hooks/useIpc';
-import { usePtyRawBytes } from '../src/renderer/hooks/usePtyRawBytes';
 import { getAtlasClears } from '../src/renderer/hooks/terminal-registry';
 import { webglLayerCount, WEBGL_LAYER_LIMIT } from '../src/renderer/components/terminal-webgl';
 import { renderTerminalScreen } from '../src/renderer/dev/workbench/fixtures/terminal-screen';
@@ -207,23 +183,13 @@ beforeEach(() => {
   mockActiveTheme = null;
   webglUnavailable = false;
   fakeCells = null;
-  // WHY getPlatform (2026-11-10): the terminal asks device.ts phoneTerminalLayout(), which reads the device kind.
+  // The terminal asks device.ts phoneTerminalLayout(), which reads the device kind.
   vi.mocked(platform.getPlatform).mockReturnValue('electron');
 });
 
-// Pins the WebGL glyph-atlas heal in TerminalView.
-//
-// The webgl addon shares one rasterized atlas across all terminals but uploads
-// it into each WebGL context's own GPU texture. When a single context's texture
-// goes bad, that session renders every glyph as a solid black box and xterm
-// fires NO context-loss event — so the onContextLoss recovery never runs and
-// the corruption persists for the terminal's whole lifetime. The only remedy is
-// calling clearTextureAtlas(), and nothing else in the app calls it.
-//
-// That makes this an invisible coupling: TerminalView heals because `visible`
-// happens to transition, not because anything declares it must. Without these
-// tests a refactor of the toggle or the resize debounce would silently remove
-// the healing and nobody would notice until glyphs started rotting again.
+// The webgl addon shares one atlas across terminals but uploads it per context; a bad texture draws black
+// boxes with NO context-loss event. Only clearTextureAtlas() heals it, and only TerminalView calls it, on
+// a `visible` transition and on resize.
 describe('glyph-atlas heal', () => {
   // jsdom reports clientWidth/clientHeight as 0 for every element, and
   // fitAndSync early-returns on a 0x0 container (the hidden-terminal guard). The
@@ -283,10 +249,8 @@ describe('glyph-atlas heal', () => {
       expect(clearTextureAtlasSpy).not.toHaveBeenCalled();
     });
 
-    // A newly-opened session joins the atlas shared with every already-open
-    // terminal, and clearing bumps each page's version — so healing on mount
-    // would force every other terminal to re-rasterize. A fresh terminal has
-    // nothing to heal, so the heal is gated on a real hidden → shown transition.
+    // No heal on mount: clearing bumps the shared atlas version and re-rasterizes every other terminal. Only a
+    // real hidden → shown transition heals.
     it('does not clear the texture atlas on mount when already visible', () => {
       render(<TerminalView sessionId="s1" visible={true} />);
       expect(clearTextureAtlasSpy).not.toHaveBeenCalled();
@@ -357,11 +321,8 @@ describe('glyph-atlas heal', () => {
     });
   });
 
-  // The perf rig (youcoded-dev scripts/perf-lab/scenario-terminal.mjs) counts atlas
-  // clears per session switch by reading window.__terminalRegistry.atlasClears. If a
-  // heal site clears the atlas without counting, the rig under-reports the cost; if
-  // the counter moves without a clear, it over-reports. Both sites are pinned to move
-  // in lockstep with the clearTextureAtlas spy.
+  // The perf rig (scripts/perf-lab/scenario-terminal.mjs) reads window.__terminalRegistry.atlasClears, so
+  // the counter must move in lockstep with each clearTextureAtlas call.
   describe('TerminalView glyph-atlas heal — rig counter', () => {
     it('counts every visibility heal, one for one with clearTextureAtlas', () => {
       const { rerender } = render(<TerminalView sessionId="s1" visible={false} />);
@@ -422,7 +383,6 @@ describe('mount logic', () => {
     terminalCtorArgs.length = 0;
     onDataSpy.mockReset();
     vi.mocked(usePtyOutput).mockReset();
-    vi.mocked(usePtyRawBytes).mockReset();
     // Stub session.signalReady to no-op (it's called on mount).
     (globalThis as any).window.claude = {
       session: {
@@ -458,43 +418,22 @@ describe('mount logic', () => {
       expect(terminalCtorArgs[0]).toMatchObject({ fontSize: 12 });
     });
 
-    // Implementation calls BOTH hooks every render (rules-of-hooks: stable hook
-    // order). On touch, the raw-bytes hook gets the real sessionId and the
-    // string hook gets null (early-returns inside the hook). Asserting which
-    // hook got the real sessionId is the meaningful check, not which got called.
-    it('passes sessionId to usePtyRawBytes and null to usePtyOutput on the Android app', () => {
-      vi.mocked(platform.getCapabilities).mockReturnValue({ terminalTransport: 'raw-bytes' } as any);
-      try {
-        render(<TerminalView sessionId="s1" visible={true} />);
-        expect(usePtyRawBytes).toHaveBeenCalledWith('s1', expect.any(Function));
-        expect(usePtyOutput).toHaveBeenCalledWith(null, expect.any(Function));
-      } finally {
-        vi.mocked(platform.getCapabilities).mockReturnValue({ terminalTransport: 'text' } as any);
-      }
-    });
-
-    // The Android app PAIRED to a computer still reports 'android', but the computer says it sends the
-    // terminal as text — waiting for raw bytes there drew a blank terminal.
+    // The Android app paired to a computer still reports 'android' and must draw the computer's stream.
     it('the Android app paired to a computer draws the text stream the computer sends', () => {
       vi.mocked(platform.isAndroid).mockReturnValue(true);
       vi.mocked(platform.isRemoteMode).mockReturnValue(true);
       try {
         render(<TerminalView sessionId="s1" visible={true} />);
         expect(usePtyOutput).toHaveBeenCalledWith('s1', expect.any(Function));
-        expect(usePtyRawBytes).toHaveBeenCalledWith(null, expect.any(Function));
       } finally {
         vi.mocked(platform.isAndroid).mockReturnValue(false);
         vi.mocked(platform.isRemoteMode).mockReturnValue(false);
       }
     });
 
-    // A phone BROWSER is a touch device too, but the computer it talks to sends the
-    // terminal as text and never as raw bytes — only the Android app's own runtime
-    // does. Listening for raw bytes there would draw a blank terminal.
     it('a phone browser draws the text stream the computer sends', () => {
       render(<TerminalView sessionId="s1" visible={true} />);
       expect(usePtyOutput).toHaveBeenCalledWith('s1', expect.any(Function));
-      expect(usePtyRawBytes).toHaveBeenCalledWith(null, expect.any(Function));
     });
   });
 
@@ -503,7 +442,7 @@ describe('mount logic', () => {
       vi.mocked(platform.getPlatform).mockReturnValue('electron');
     });
 
-    // Destin, 2026-11-10: a mouse laptop on remote access ('desktop') gets the computer terminal, typed into directly.
+    // A mouse laptop on remote access ('desktop') gets the computer terminal, typed into directly.
     it('a mouse laptop\'s browser takes typing and the computer font size', () => {
       vi.mocked(platform.getPlatform).mockReturnValue('desktop' as any);
       render(<TerminalView sessionId="s1" visible={true} />);
@@ -528,8 +467,8 @@ describe('mount logic', () => {
       expect(terminalCtorArgs[0]).toMatchObject({ fontSize: 14 });
     });
 
-    // The terminal library listens for paste even while its terminal is hidden, so a paste into the chat's message
-    // box used to reach Claude Code a second time, raw. Only the terminal on screen may send.
+    // The terminal library hears paste even while hidden; only the terminal on screen may send, or a chat
+    // paste reaches Claude Code twice.
     it('sends what is typed or pasted only while the terminal is the one on screen', () => {
       const { rerender } = render(<TerminalView sessionId="s1" visible={false} />);
       const typed = onDataSpy.mock.calls[0][0] as (data: string) => void;
@@ -542,29 +481,18 @@ describe('mount logic', () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
-    it('passes sessionId to usePtyOutput and null to usePtyRawBytes', () => {
+    it('passes sessionId to usePtyOutput', () => {
       render(<TerminalView sessionId="s1" visible={true} />);
       expect(usePtyOutput).toHaveBeenCalledWith('s1', expect.any(Function));
-      expect(usePtyRawBytes).toHaveBeenCalledWith(null, expect.any(Function));
     });
   });
 });
 
-// UI Workbench terminal mock-ups (ledger P-20.1 / P-20.2, 2026-08-27):
-//   1. under `?mode=workbench` TerminalView writes the canned Claude Code screen
-//      (there is no PTY, so the pane used to be blank);
-//   2. `?termBacking=solid90` switches xterm to an opaque --panel background at
-//      grid opacity 0.9; `today` (or no param) applies no override — it is the
-//      theme engine's shipped surface;
-//   3. outside workbench mode — the app — NOTHING is written and no variant is
-//      applied, whatever the URL says.
-//
-// The SHIPPED surface (P-20.2, decided 2026-08-27), pinned in the last block:
-//   - wallpaper / gradient theme → xterm paints --panel, the grid container is
-//     filled with var(--panel) at var(--terminal-xterm-opacity), which the
-//     engine floors at 0.8 (a pack's 0.4 becomes 0.8; its 0.9 is honoured);
-//   - flat theme → byte-identical to before: --canvas, opacity 1 (or the
-//     theme's own value when it only declares panels-blur).
+// Workbench terminal mock-ups and the shipped surface:
+//   - `?mode=workbench` writes a canned screen (no PTY); `?termBacking=solid90` is an opaque variant.
+//   - Outside workbench mode nothing is written and no variant applies, whatever the URL says.
+//   - Wallpaper/gradient theme: xterm paints --panel over var(--panel) at --terminal-xterm-opacity
+//     (floored at 0.8). Flat theme: --canvas, opacity 1 (or the theme's value with only panels-blur).
 describe('workbench screen and terminal surface', () => {
   beforeEach(() => {
     termGrid = { cols: 100, rows: 30 };
@@ -596,10 +524,8 @@ describe('workbench screen and terminal surface', () => {
     window.history.replaceState({}, '', `/${search}`);
   }
 
-  // jsdom lays nothing out, so every element is 0×0 and TerminalView's fit
-  // guard ("skip when collapsed") would never run a fit — and the canned screen
-  // is written on the first fit that runs. Give the grid container a size so the
-  // mount-timer fit goes through, exactly as it does once the pane is visible.
+  // jsdom elements are 0×0, so the fit guard would skip the first fit (which writes the canned screen):
+  // give the grid a size.
   const layoutDescriptors = (['clientWidth', 'clientHeight'] as const).map((p) => [p, Object.getOwnPropertyDescriptor(HTMLElement.prototype, p)] as const);
   beforeAll(() => {
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return 1200; } });
@@ -668,10 +594,8 @@ describe('workbench screen and terminal surface', () => {
       }
     });
 
-    // jsdom's getComputedStyle returns '' for every CSS variable, so xterm's
-    // theme falls back to getXtermTheme's literal defaults: '#0A0A0A' for the
-    // canvas token, '#191919' for the panel token. Asserting those tells the two
-    // tokens apart without a real stylesheet.
+    // jsdom returns '' for CSS variables, so xterm gets getXtermTheme's literal fallbacks; asserting them
+    // tells the canvas and panel tokens apart.
     const CANVAS_FALLBACK = '#0A0A0A';
     const PANEL_FALLBACK = '#191919';
 
@@ -772,11 +696,8 @@ describe('workbench screen and terminal surface', () => {
   describe('the shipped terminal surface (P-20.2 guarantee, app mode)', () => {
     const root = () => document.documentElement;
 
-    // applyThemeToDom writes the theme's tokens as inline custom properties on
-    // <html>, and jsdom's getComputedStyle DOES return those — so here xterm
-    // receives the theme's actual --panel / --canvas colour (from makeTheme's
-    // tokens), not getXtermTheme's literal fallbacks. That is the real contract:
-    // xterm paints the theme's panel token under a wallpaper.
+    // applyThemeToDom sets tokens inline on <html>, which jsdom does return, so here xterm gets the theme's
+    // real --panel / --canvas.
     const THEME_PANEL = '#141726';
     const THEME_CANVAS = '#0D0F1A';
 
@@ -866,11 +787,8 @@ describe('workbench screen and terminal surface', () => {
     });
 
     it('the .xterm-viewport strip follows --terminal-backing (falling back to --canvas)', () => {
-      // xterm.css ships `background-color: #000` on the viewport; globals.css
-      // overrides it. Under a wallpaper that strip must be panel-coloured or a
-      // canvas line shows under the last cell row.
-      // WHY still a text read (Plan B, 2026-09-16): a stylesheet declaration, and CSS is not an
-      // ast-grep language in this rule set; readSource strips \r so a CRLF checkout matches too.
+      // xterm.css paints the viewport #000 and globals.css overrides it, or a canvas line shows under the last
+      // row on wallpaper. A text read: CSS is not an ast-grep language here.
       const css = readSource(join(__dirname, '../src/renderer/styles/globals.css'));
       const rule = css.slice(css.indexOf('.xterm-viewport {'));
       expect(rule).toMatch(/background-color:\s*var\(--terminal-backing,\s*var\(--canvas\)\)\s*!important/);
@@ -878,10 +796,8 @@ describe('workbench screen and terminal surface', () => {
   });
 });
 
-// Perf batch 2026-09-23. B1: a hidden terminal's DRAWING pauses (xterm's own
-// off-screen switch) while its buffer keeps receiving every write — the prompt
-// detector reads hidden sessions' buffers. E5: a theme switch that changes the
-// terminal backing recolours the open terminal instead of rebuilding it.
+// A hidden terminal stops DRAWING but its buffer keeps every write (the prompt detector reads it), and a
+// theme switch recolours the open terminal instead of rebuilding it.
 describe('hidden terminals and theme switches', () => {
   beforeEach(() => {
     terminalInstances.length = 0;
@@ -976,10 +892,9 @@ describe('hidden terminals and theme switches', () => {
   });
 });
 
-// Claude Code redraws its screen on every new size, and when its conversation is taller than the screen the redraw
-// prints lines twice or loses them (measured with the phone's Claude Code 2.1.300; terminal-size-lock.ts). On a touch
-// screen the terminal's box shrinks whenever the message box floating over it grows a line — that must NOT resize the
-// program; only a change of the window or of the column count may. Desktop (Electron) keeps fitting every change.
+// Claude Code redraws on every new size and can duplicate or lose lines. On touch screens the box shrinks
+// as the message box grows: that must not resize the program (only window or column changes may).
+// Electron fits every change.
 describe('program size when the chrome over the terminal changes', () => {
   let boxHeight = 600;
   let restores: Array<() => void> = [];
@@ -1055,10 +970,8 @@ describe('program size when the chrome over the terminal changes', () => {
 });
 
 
-// The browser allows a page 16 WebGL contexts and kills the oldest past that. The window's
-// terminals share a pool of 16 layers (terminal-webgl.ts — why): below the limit nothing
-// changes; at the limit a terminal being shown takes the layer of the hidden terminal shown
-// least recently. The xterm and its buffer are never rebuilt: only the drawing layer moves.
+// A page gets 16 WebGL contexts. Terminals share a pool of 16 layers (terminal-webgl.ts): at the limit a
+// shown terminal takes the least recently shown hidden one's layer; xterm and buffer are never rebuilt.
 describe('the WebGL layer pool', () => {
   beforeEach(() => {
     webglInstances.length = 0;
@@ -1201,11 +1114,9 @@ describe('the WebGL layer pool', () => {
   });
 });
 
-// A phone (or a remote browser) sizes its HIDDEN terminals too, so their program is already at the size it will have
-// when shown (terminal-hidden-size.ts — the doubled banner of 2026-11-03). Past 16 chats a hidden terminal can be left
-// without a WebGL layer, and plain DOM drawing measures a character cell slightly wider than the WebGL layer does. A
-// terminal without a layer must still propose exactly the size it would with one, or its program is resized while
-// hidden and again when shown — and Claude Code prints its screen twice.
+// Phones size HIDDEN terminals too (terminal-hidden-size.ts), and past 16 chats one may lack a WebGL layer.
+// DOM drawing measures cells slightly wider, so it must still propose the same size, or the program resizes
+// twice and Claude Code prints its screen twice.
 describe('hidden phone terminals without a WebGL layer', () => {
   let restores: Array<() => void> = [];
   const resizeCalls = (id: string) => vi.mocked(window.claude.session.resize).mock.calls.filter((c) => c[0] === id).map((c) => [c[1], c[2]]);

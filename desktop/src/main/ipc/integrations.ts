@@ -1,11 +1,8 @@
 // integrations.ts — integrations:list / status / install / uninstall / configure / connect (Settings and the Marketplace's
 // integrations tab). The computer's own installer only.
 //
-// WHY (2026-10-01 one-core R3-8): six ipcMain handlers in ipc-handlers.ts. An integration installs software and signs in on
-// THIS computer, and none of it was ever bridged to a phone, so the table refuses all six for a phone from the entries with
-// the "not available over remote access" answer the old default gave. The installer is built in ipc-handlers.ts (it needs
-// the skill provider) and handed over. Marketplace redesign Phase 3: list and status are real; install, uninstall and
-// configure are manifest-driven, with the actual sign-in running through the integration's own setup.
+// An integration installs software and signs in on THIS computer, so phones are refused. The installer is built
+// in ipc-handlers.ts and bound here.
 import { IPC } from '../../shared/backend-contract';
 import { listWithState, type IntegrationInstaller } from '../integration-installer';
 import { defineChannel, type MainChannelDef } from './channel-def';

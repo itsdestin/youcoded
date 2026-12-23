@@ -29,24 +29,27 @@ function base64ToBytes(b64: string): Uint8Array {
 // remote (routed to the host over WS), and Android (Kotlin base64 read).
 export function useArtifactBytes(absolutePath: string): ArtifactBytesResult {
   const [state, setState] = useState<ArtifactBytesState>({ bytes: null, loading: true, error: null });
-  // WHY a counter (file viewer known deviations, 2026-10-13): a failed read had nothing to press
-  // (guide "Status and notices": a recoverable failure is ErrorState with Try again). Bumping it
-  // re-runs exactly the read below for the same path; nothing else about the read changes.
+  // Retry: bumping this re-runs the read for the same path.
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
     let cancelled = false;
     setState({ bytes: null, loading: true, error: null });
-    const readBinary = (window.claude as any)?.artifacts?.readBinary;
+    const readBinary = window.claude?.artifacts?.readBinary;
     if (typeof readBinary !== 'function') {
       setState({ bytes: null, loading: false, error: 'unavailable' });
       return;
     }
-    readBinary(absolutePath)
+    // raw: a computer window gets bytes directly (no base64 work); a phone's bridge ignores it.
+    readBinary(absolutePath, { raw: true })
       .then((res: any) => {
         if (cancelled) return;
-        if (res?.ok && typeof res.base64 === 'string') {
+        if (res?.ok && res.bytes instanceof Uint8Array) {
+          // Viewers read `bytes.buffer` whole, so copy a view into a larger buffer.
+          const b: Uint8Array = res.bytes;
+          setState({ bytes: b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b : b.slice(), loading: false, error: null });
+        } else if (res?.ok && typeof res.base64 === 'string') {
           setState({ bytes: base64ToBytes(res.base64), loading: false, error: null });
         } else {
           setState({ bytes: null, loading: false, error: res?.error ?? 'read-failed', sizeBytes: res?.sizeBytes });

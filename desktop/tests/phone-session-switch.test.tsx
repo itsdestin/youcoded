@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Switching to a conversation a phone is not watching: its content arrives through a fill, and no frame in between draws it as an empty
-// conversation (one-core R5-3). Component level: the real ChatView and the real useRemoteWatch, with a stand-in for the computer.
-import React from 'react';
+// Switching to a conversation a phone is not watching: a fill brings the content, and no frame draws it
+// as empty. Real ChatView and useRemoteWatch with a stand-in computer.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, renderHook, act, cleanup } from '@testing-library/react';
 
@@ -26,8 +25,6 @@ if (typeof (globalThis as any).IntersectionObserver === 'undefined') {
 }
 
 vi.mock('../src/renderer/utils/sounds', () => ({ playSound: vi.fn() }));
-import { playSound } from '../src/renderer/utils/sounds';
-import { useSessionSummaries } from '../src/renderer/hooks/useSessionSummaries';
 import ChatView from '../src/renderer/components/ChatView';
 import { ConnectionStrip } from '../src/renderer/components/ConnectionStrip';
 
@@ -166,40 +163,5 @@ describe('useRemoteWatch on a phone', () => {
     rerender({ ids: ['a', 'b'], activeId: 'a' });     // the id comes back
     await act(async () => { finish(); });
     expect((loader.watch as any).mock.calls.map((c: any[]) => c[0])).toEqual(['a', 'b', 'a']);
-  });
-});
-
-describe('useSessionSummaries on a phone: the finished chime and the viewed reset', () => {
-  const base = { awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, permissionMode: null, model: null };
-  let push: (p: unknown) => void = () => {};
-  beforeEach(() => {
-    (playSound as any).mockClear();
-    (window as any).claude = { on: { sessionSummary: (cb: (p: unknown) => void) => { push = cb; return () => {}; } } };
-  });
-  afterEach(() => { delete (window as any).claude; });
-
-  it('chimes once when a conversation stops working, not when it appears idle or starts', () => {
-    renderHook(() => useSessionSummaries(true));
-    act(() => push({ summaries: { a: { ...base, working: false } } }));
-    act(() => push({ summaries: { a: { ...base, working: true } } }));
-    expect(playSound).not.toHaveBeenCalled();
-    act(() => push({ summaries: { a: { ...base, working: false } } }));
-    expect(playSound).toHaveBeenCalledTimes(1);
-    expect(playSound).toHaveBeenCalledWith('ready');
-  });
-
-  it('a conversation that starts working is dropped from the viewed set', () => {
-    let viewed = new Set(['a', 'b']);
-    const setViewed = (u: (p: Set<string>) => Set<string>) => { viewed = u(viewed); };
-    renderHook(() => useSessionSummaries(true, setViewed));
-    act(() => push({ summaries: { a: { ...base, working: true }, b: { ...base, working: false } } }));
-    expect([...viewed]).toEqual(['b']);
-  });
-
-  it('does nothing on the computer', () => {
-    renderHook(() => useSessionSummaries(false));
-    act(() => push({ summaries: { a: { ...base, working: true } } }));
-    act(() => push({ summaries: { a: { ...base, working: false } } }));
-    expect(playSound).not.toHaveBeenCalled();
   });
 });

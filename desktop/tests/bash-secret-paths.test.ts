@@ -3,10 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { secretPathIn, secretPathVerdict } from '../src/main/harness/tools/bash-secret-paths';
 
-// Destin, 2026-09-23 (option B): a Bash command that names a file the file
-// tools refuse gets an approval card every time. The decision is the file
-// tools' own list (guards.ts checkPathGuard) — these cases pin that it fires on
-// real path references and NOT on commands that merely contain a similar word.
+// A Bash command naming a file the file tools refuse (guards.ts checkPathGuard) always gets an approval
+// card: it fires on real path references, not on similar words.
 const project = path.join(os.tmpdir(), 'yc-secret-floor-project');
 const ctx = { cwd: project };
 
@@ -54,7 +52,7 @@ describe('secret-path floor: commands that only look similar are left alone', ()
     'grep -r API_KEY src',
     'curl https://example.com/.env.example',
     'ssh-keygen --help',
-    // Only WRITING a secret file exposes nothing (decided 2026-09-23).
+    // Only WRITING a secret file exposes nothing.
     'cp .env.example .env',
     'echo KEY=1 > .env',
     'printf "x" >> .env',
@@ -77,8 +75,7 @@ describe('secret-path floor: commands that only look similar are left alone', ()
   });
 });
 
-// A command that only checks a secret file exists, or shows its name, size or
-// counts, reads nothing — so it stays quiet (Destin via coordinator, 2026-09-23).
+// Checking existence, name, size or counts reads nothing, so stays quiet.
 describe('secret-path floor: existence and metadata checks stay quiet', () => {
   it.each([
     'ls .env',
@@ -112,9 +109,7 @@ describe('secret-path floor: existence and metadata checks stay quiet', () => {
   });
 });
 
-// A command that RUNS another command — find -exec, xargs/parallel on piped
-// names, sh -c — used to be an easy route around the check: the wrapped
-// command is now judged like a top-level one (2026-09-23).
+// A command run by find -exec, xargs/parallel or sh -c is judged like a top-level one.
 describe('secret-path floor: commands run by find, xargs and sh -c', () => {
   it.each([
     'find . -name .env -exec cat {} \;',
@@ -157,7 +152,7 @@ describe('secret-path floor: commands run by find, xargs and sh -c', () => {
   });
 });
 
-// Re-review (2026-09-23): routes around the check, and false alarms.
+// Indirect reads and look-alikes.
 describe('secret-path floor: indirect reads (scripts, curl @file, git rev:path, globs) and look-alikes', () => {
   it.each([
     // N1 — scripts run by a shell or eval.
@@ -200,12 +195,11 @@ describe('secret-path floor: indirect reads (scripts, curl @file, git rev:path, 
   it.each(['cat .env*', 'cat .e?v', 'cat .en[v]'])('%s asks (could match a secret)', (cmd) => {
     expect(secretPathVerdict(cmd, ctx)?.kind).toBe('secret-maybe');
   });
-  // Since 2026-10-30 a private-key NAME (id_rsa...) is a secret wherever it sits, so a glob that still
-  // spells the key's name is a sure hit, not just a "could".
+  // A private-key NAME is a secret wherever it sits, so a glob spelling it is a sure hit.
   it('cat ~/.ss*/id_rsa asks (names a private key)', () => {
     expect(secretPathVerdict('cat ~/.ss*/id_rsa', ctx)?.kind).toBe('secret-path');
   });
-  // Changed 2026-10-30 (security hardening): .git-credentials, .npmrc, .pypirc are secrets in ANY folder.
+  // .git-credentials, .npmrc and .pypirc are secrets in any folder.
   it.each(['cat .git-credentials', 'cat .npmrc', 'cat deploy/id_ed25519'])('%s asks (secret wherever it sits)', (cmd) => {
     expect(secretPathVerdict(cmd, ctx)?.kind).toBe('secret-path');
   });
@@ -233,8 +227,7 @@ describe('secret-path floor: indirect reads (scripts, curl @file, git rev:path, 
     expect(secretPathVerdict('find . -type f -exec cat {} +', ctx)?.kind).toBe('secret-maybe');
   });
 
-  // Mutation gaps the re-review found: each of these checks could be deleted
-  // with every test still green.
+  // Each of these checks could otherwise be deleted with every test green.
   it('a find that STARTS in a secret folder asks even when its name filter matches no sample', () => {
     expect(secretPathIn("find ~/.ssh -name '*.pub' -exec cat {} +", ctx)).toBe('~/.ssh');
   });
@@ -251,8 +244,7 @@ describe('secret-path floor: a bracket the regex engine cannot compile never thr
     'ls [z-a]*',
     'cat ~/[z-a]/id_rsa',
   ])('%s', (command) => {
-    // An out-of-order range used to throw "Range out of order" out of the
-    // permission check, ending the turn with the tool call unanswered.
+    // An out-of-order bracket range must not throw from the permission check (that leaves the call unanswered).
     expect(() => secretPathVerdict(command, ctx)).not.toThrow();
   });
   it('a valid bracket class still reaches a secret file', () => {

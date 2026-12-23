@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// T14 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §2.2/§2.3): CodeCommentsRail's line ranges now come from
-// `resolveSelector` run against the LIVE CodeMirror document, not the stale
-// creation-time `startLine`/`endLine` — this pins that an edit ABOVE a
-// comment's line shifts its reported line, and that text removed entirely
-// resolves to detached (and is left out of the resolved-lines map, so no
-// stale highlight/jump target survives).
+// Code comment line ranges are resolved against the LIVE CodeMirror document: edits above
+// shift them, removed text detaches.
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
@@ -19,10 +14,7 @@ import { MAX_ANCHOR_TEXT_CHARS } from '../src/renderer/components/comments/use-q
 const PATH = 'src/example.ts';
 
 beforeAll(() => {
-  // jsdom never lays out real geometry — ref-line-highlight.ts's own
-  // `visibleEditorFor` (reused here) picks the VISIBLE copy of an editor via
-  // `getClientRects().length > 0`, which every element fails under jsdom.
-  // Same precedent as compose-ref-chat-highlight.test.ts.
+  // `visibleEditorFor` needs getClientRects().length > 0, which jsdom never gives.
   Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
 });
 
@@ -81,10 +73,7 @@ describe('useCodeCommentAnchors', () => {
     }
   });
 
-  // F1/F2 (T14 review): before this fix, `resolveOne` called
-  // `view.state.doc.toString()` itself, once PER COMMENT — an
-  // O(document-length) copy each time. This pins that a pass now hoists ONE
-  // `toString()` call regardless of how many comments are anchored against it.
+  // One `doc.toString()` per pass, not per comment (it copies the whole document).
   it('calls view.state.doc.toString() exactly once per pass, not once per comment', async () => {
     const doc = 'ONE\nTWO\nTHREE\nFOUR';
     for (const word of ['ONE', 'TWO', 'THREE', 'FOUR']) {
@@ -103,10 +92,7 @@ describe('useCodeCommentAnchors', () => {
     }
   });
 
-  // F3 (T14 review): past MAX_ANCHOR_TEXT_CHARS the file is too large to
-  // check AT ALL — comments are marked 'unchecked' (honest: the text might
-  // still be there), never left with the ambiguous unset status, and never
-  // the false claim 'detached' would make.
+  // Past MAX_ANCHOR_TEXT_CHARS comments are 'unchecked', never the false claim 'detached'.
   it('marks every comment "unchecked" (not "detached") once the live document is past the size bound', async () => {
     addComment(PATH, 'anything', 'label', { prefix: '', suffix: '', occurrence: 0 });
     const oversized = 'x'.repeat(MAX_ANCHOR_TEXT_CHARS + 1);
@@ -120,15 +106,8 @@ describe('useCodeCommentAnchors', () => {
     }
   });
 
-  // F5 (T14 review): a settle/fixed-point pin — the class of bug T14's own
-  // commit fixed once already (CodeCommentsRail's unmemoized `visible` fed a
-  // fresh array into this hook's effect deps every render, including one its
-  // own `setResolved` caused, producing "Maximum update depth exceeded").
-  // Simulates the store handing down a FRESH array reference each render
-  // (exactly what CommentsMargin/CodeCommentsRail's own `visible` useMemo
-  // does whenever ANY other field on the comment changes, e.g. typing in an
-  // unrelated comment's note) — the hook must land on a stable result and
-  // never grow or oscillate.
+  // A FRESH comments array every render (as the callers' useMemo does) must reach a fixed
+  // point, not "Maximum update depth exceeded".
   it('reaches a fixed point instead of re-resolving on every settle pass', async () => {
     const original = 'STABLE LINE\nsecond\nthird';
     const start = original.indexOf('STABLE LINE');
@@ -159,10 +138,7 @@ describe('useCodeCommentAnchors', () => {
   });
 });
 
-// F4 (T14 review, performance.md rule 5): typing in a comment's own note/
-// reply must not re-run this hook's whole-file anchoring pass — it changes
-// `text`/`replies`, never the comment's id/quote/selector/cell/sheet/resolved,
-// so `anchorSignature` stays the same and the effect below should not re-run.
+// Typing in a note or reply leaves anchorSignature unchanged: no re-anchoring.
 describe('useCodeCommentAnchors — typing in a comment does not re-anchor (F4)', () => {
   it('a keystroke in setCommentText does not call view.state.doc.toString() again', async () => {
     const original = 'TARGET LINE\nsecond\nthird';

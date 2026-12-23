@@ -1,5 +1,5 @@
-// Card #134 round 4: an integration's uninstall that tried to delete the plugin folder and left it must not clear the manifest
-// and look done; a refused id or an already-missing folder still clears it, as before.
+// An uninstall that could not delete the plugin folder must not clear the manifest and look done; a refused id or a
+// missing folder still clears it.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';

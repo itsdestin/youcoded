@@ -1,20 +1,7 @@
-// ---------------------------------------------------------------------------
-// INVARIANT: which mechanism carries a session pill OUT of its window is chosen
-// from FACTS about the host, and the session id rides in the drag's own
-// payload under a private MIME type — which is also how "is this drag ours" is
-// answered mid-drag, when the value itself is still withheld.
-//
-// Why this is pinned: the cross-window half of session detach reads screen
-// coordinates, and on Linux/Wayland every one of those is zero (see
-// session-drag-model.ts for the measurements). The fork below is what keeps
-// that half working there. An earlier attempt at this fix disabled the POINTER
-// path on Wayland too, which would have thrown away the strip's in-strip motion
-// to fix a cross-window problem — hence the test that says what is NOT chosen.
-// ---------------------------------------------------------------------------
-//
-// WHY no preload source-scan cases here any more (Plan B, 2026-09-16): "preload
-// reports facts, not a verdict" is the ast-grep rule preload-no-drag-model-decision
-// in the workspace's scripts/ast-grep/rules/.
+// Which mechanism drags a session pill out of its window is chosen from host facts, and the session id
+// rides in the payload under a private MIME type (how "is this drag ours" is answered mid-drag). On
+// Linux/Wayland screen coordinates are all zero, but the in-strip pointer path must stay. That preload
+// reports facts only is the ast-grep rule preload-no-drag-model-decision.
 import { describe, it, expect } from 'vitest';
 import {
   chooseTearOffModel,

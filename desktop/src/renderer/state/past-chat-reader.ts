@@ -1,24 +1,16 @@
-// A past chat opened on the phone, continued only by sending (phone layout; youcoded-dev
-// docs/archive/design/2026-11-04-narrow-screens/phone-menu.json D-3, and Destin on U-6: "i wouldn't want a
-// session to actually count as 'resumed' until a user sends a new message in that chat").
+// A past chat opened on the phone is not resumed until a message is sent. It is a tab
+// `past:<conversation id>` in the real chat screen, kept out of session lists; the first Send
+// draws its bubble, restarts the chat, and the new session takes over the timeline
+// (SESSION_STATE_MOVE), reusing the send id so the bubble is drawn once.
 //
-// WHY a tab on the real chat screen (Destin, 2026-12-07, replacing the separate reader page: "the resume
-// preview is bad and does not feel like a real chat. the transition from resumable to active should feel
-// pretty much seamless"): App opens the past chat as a tab of its own, `past:<conversation id>`, drawn by
-// the same ChatView, header, message box and status bar as any chat, but kept out of the session lists. The
-// first Send draws its bubble at once and restarts the chat behind it; the new session takes over that
-// tab's timeline in place (SESSION_STATE_MOVE), and the bubble's send id is reused by the real send, so the
-// bubble is never drawn twice.
-//
-// Two small stores, outside React state so the session list (inside the memoised header) can ask for a past
-// chat without a prop threaded through App → HeaderBar → SessionStrip:
-//   1. which past chat was asked for (App turns it into the tab);
-//   2. the first message, waiting for the restarted chat's own message box to send it.
+// Stores outside React state, so the memoised header can ask without a prop through App:
+// which past chat was asked for, and the first message waiting for the restarted chat.
 import { useSyncExternalStore } from 'react';
 import type { PastSession } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
+import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft, recoveryDraftIds, writeRecoveryDraft } from './draft-recovery';
 
-// lastUsedModel: the status bar shows it before the chat is continued (Destin, 2026-12-07: "model unknown" should
-// "be pre-filled with hte known last model").
+// lastUsedModel is shown on the status bar before the chat is continued.
 export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider' | 'lastUsedModel'>;
 
 const PAST_PREFIX = 'past:';
@@ -31,12 +23,11 @@ const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
-// Counts openings, so the session list (which owns the phone menu) closes the menu: the tab opens under it.
+// Counts openings, so the phone menu closes and shows the tab.
 let opened = 0;
-/** The menu's "previous chats" row was tapped. */
-/** keepMenu: the app opened it by itself (the phone's open-on-last-chat), so the menu is left as it is. */
+/** The "previous chats" row was tapped. keepMenu: the app opened it itself. */
 export function openPastChat(chat: PastChat, opts?: { keepMenu?: boolean }): void { asked = chat; if (!opts?.keepMenu) opened += 1; emit(); }
-/** App has opened (or dropped) the tab for the chat asked for. */
+/** App has opened or dropped the requested tab. */
 export function clearPastChatRequest(): void { if (asked) { asked = null; emit(); } }
 export function usePastChatRequest(): PastChat | null {
   return useSyncExternalStore(subscribe, () => asked, () => null);
@@ -45,47 +36,111 @@ export function usePastChatContinued(): number {
   return useSyncExternalStore(subscribe, () => opened, () => 0);
 }
 
-/** The first message: its words, attached files, and the id of the bubble already drawn for it. */
+/** The first message, with the id of the bubble already drawn. */
 export interface HeldMessage { words: string; paths: string[]; sendId: string }
 
-// Conversation id → message, until the restart names its tab; then tab id → message, until that tab's box
-// sends it. One entry each: a newer send for the same conversation replaces an older one that never got out.
+// The past chat owns the words until the computer says the chat is open (not merely
+// announced: a start can still fail). Opened: App.adoptPast moves them. Failed:
+// App.giveBackPastMessage returns them to the box. Nothing sends itself later.
+
+// Keyed by conversation id until the restart names its tab, then by tab id.
 const byConversation = new Map<string, HeldMessage>();
-const byTab = new Map<string, HeldMessage>();
+const byTab = new Map<string, HeldMessage & { conversationId: string }>();
+// Also saved: a reload (a phone browser does that to background tabs) would lose the message.
+const SAVED = 'waiting:';
 const tabListeners = new Set<() => void>();
 
 /** The past tab's Send: hold the message for the chat about to be restarted. */
-export function holdFirstMessage(conversationId: string, message: HeldMessage): void { byConversation.set(conversationId, message); }
+export function holdFirstMessage(conversationId: string, message: HeldMessage): void {
+  byConversation.set(conversationId, message);
+  writeRecoveryDraft(`${SAVED}${conversationId}`, { text: message.words, attachments: message.paths });
+  flushRecoveryDrafts(); // now: the window may go at any moment
+}
 
-/** The continue did not happen (declined takeover, failed restart, cancelled model picker): give the message
- *  back, so the caller can put it back in the box, and nothing stale is sent by a LATER restart (code review F2). */
+/** After a reload: waiting messages, each read once, as unsent text. */
+export function takeSavedMessages(): Array<{ conversationId: string; words: string; paths: string[] }> {
+  const live = new Set([...byConversation.keys(), ...[...byTab.values()].map((m) => m.conversationId)]);
+  return recoveryDraftIds(SAVED).filter((id) => !live.has(id)).flatMap((conversationId) => {
+    const saved = readRecoveryDraft(`${SAVED}${conversationId}`);
+    clearRecoveryDraft(`${SAVED}${conversationId}`);
+    return saved ? [{ conversationId, words: saved.text, paths: saved.attachments ?? [] }] : [];
+  });
+}
+
+/** Is a message already waiting for this conversation to open? */
+export const hasFirstMessage = (conversationId: string): boolean => byConversation.has(conversationId);
+
+/** The continue did not happen: give the message back so no later restart sends it. */
 export function releaseFirstMessage(conversationId: string): HeldMessage | undefined {
   const m = byConversation.get(conversationId);
   byConversation.delete(conversationId);
+  if (m) clearRecoveryDraft(`${SAVED}${conversationId}`);
   return m;
 }
 
-/** The restart named its tab (App.handleResumeSession). Moves any held message onto that tab. */
+/** The restart named its tab: move the held message onto it. */
 export function claimFirstMessage(conversationId: string, tabId: string): void {
   const m = byConversation.get(conversationId);
   if (m === undefined) return;
   byConversation.delete(conversationId);
-  byTab.set(tabId, m);
+  byTab.set(tabId, { ...m, conversationId });
   tabListeners.forEach((l) => l());
 }
 
-/** The tab's message box, once ready: takes the message (once) to send it. */
+/** The tab's message box takes the message, once. */
 export function takeFirstMessage(tabId: string): HeldMessage | undefined {
   const m = byTab.get(tabId);
-  if (m !== undefined) byTab.delete(tabId);
+  if (m !== undefined) { byTab.delete(tabId); clearRecoveryDraft(`${SAVED}${m.conversationId}`); }
   return m;
 }
 
-/** Re-render a message box when a message arrives for its tab after it mounted (the restart is async). */
+/** The message waiting for this tab, left where it is. */
+export const peekFirstMessage = (tabId: string): HeldMessage | undefined => byTab.get(tabId);
+/** Tabs with a message waiting (ids joined, so the value is stable). */
+export function useTabsWithWaitingMessage(): string {
+  return useSyncExternalStore((l) => { tabListeners.add(l); return () => { tabListeners.delete(l); }; }, () => [...byTab.keys()].join('\n'), () => '');
+}
+
+/** Re-renders a message box when a message arrives after it mounted. */
 export function useFirstMessagePending(tabId: string): boolean {
   return useSyncExternalStore(
     (l) => { tabListeners.add(l); return () => { tabListeners.delete(l); }; },
     () => byTab.has(tabId),
     () => false,
   );
+}
+
+/** Tests only: a window reload. */
+export function resetHeldMessages(): void { byConversation.clear(); byTab.clear(); }
+
+/** A model picked on an inactive chat's chip (ModelPicker's shape). */
+export type PastModelPick = { runtime: 'claude'; alias: string } | { runtime: 'native'; providerId: string; modelId: string } | { runtime: 'antigravity'; modelId?: string };
+
+/** A pick must belong to the chat's own engine: a chat cannot move between engines. */
+export function pastPickFits(provider: string | undefined, pick: PastModelPick): boolean {
+  switch (pick.runtime) {
+    case 'native': return provider === 'native';
+    case 'antigravity': return provider === 'antigravity';
+    case 'claude': return isClaudeCode(provider);
+  }
+}
+
+/**
+ * The model an inactive chat continues on: the chip's pick, else its last model. `ask` only
+ * when a native chat's model is not set up on this device.
+ */
+export function pastResumeModel(
+  provider: string | undefined, pick: PastModelPick | null, resolved: { providerId: string; modelId: string } | null, agyEffort?: string,
+): { resumeModel?: string; binding?: { providerId: string; modelId: string; effort?: string }; ask: boolean } {
+  if (provider === 'native') {
+    const binding = pick?.runtime === 'native' ? { providerId: pick.providerId, modelId: pick.modelId } : resolved ?? undefined;
+    return { binding, ask: !binding };
+  }
+  // Antigravity's family and effort ride in the binding slot (the alias slot carries the Resume
+  // list's Claude model). No pick = keep the saved family (modelId '').
+  if (provider === 'antigravity') {
+    const modelId = pick?.runtime === 'antigravity' && pick.modelId ? pick.modelId : '';
+    return { ...(modelId || agyEffort ? { binding: { providerId: 'antigravity', modelId, ...(agyEffort ? { effort: agyEffort } : {}) } } : {}), ask: false };
+  }
+  return { resumeModel: pick?.runtime === 'claude' ? pick.alias : undefined, ask: false };
 }

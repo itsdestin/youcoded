@@ -62,7 +62,7 @@ export interface MeshFailure {
     | 'meeting-ended'     // the other device ended the pairing before it finished
     | 'cannot-reach'      // the relay could not be reached to start
     | 'too-many-devices'  // the sets together would exceed the most one set can hold
-    | 'device-known' | 'same-set' | 'set-receiving' | 'set-leaving' | 'refused-other'
+    | 'same-set' | 'refused-other'
     | 'question-changed'  // the yes was for a question that is no longer the current one (another device came, or the number differs)
     | 'not-an-active-device'
     | 'not-in-preview'    // the devices to remove are not the ones the preview listed for that device
@@ -123,8 +123,8 @@ export interface MeshHosting {
 
 /** This device while it joins another set (it typed or scanned a code). */
 export interface MeshJoining {
-  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `combine` = both sides hold chats and this person is asked; `adding` = finishing; `done`; `failed`. */
-  stage: 'connecting' | 'number' | 'combine' | 'adding' | 'done' | 'failed';
+  /** `connecting` = reaching the other device; `number` = the matching number is up, waiting for the other device's person; `confirm` = this person compares the number and says it matches; `combine` = the same, with both device lists shown; `adding` = finishing; `done`; `failed`. */
+  stage: 'connecting' | 'number' | 'confirm' | 'combine' | 'adding' | 'done' | 'failed';
   number?: string;
   combine?: { together: Array<{ name: string }>; theirs: MeshHoldings | null; mine: MeshHoldings | null };
   failure?: MeshFailure;
@@ -274,7 +274,7 @@ export interface MeshFetchFailure { reason: MeshFetchReason; /** the other devic
  * `at` when it was noted. Memory only on the engine side: a restart forgets it and the engine notes it again if it is still true.
  */
 /** `device` (first 8 hex digits of another device's id) is set for entries about a device and is never a file name. */
-export interface MeshSyncAttention { reason: string; path?: string; device?: string; at: number }
+interface MeshSyncAttention { reason: string; path?: string; device?: string; at: number }
 /** `chatIds`: the chats that belong to this project (exact chat ids, as `MeshChatFact.chatId`), so a row from another device can be marked by id and never by name. */
 export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[]; chatIds: string[] }
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */

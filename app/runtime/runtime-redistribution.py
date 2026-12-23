@@ -75,10 +75,8 @@ def install(cache, destination, evidence, branch, roots):
     indexes = {repo: digest(cache / f'{repo}.idx') for repo in ('main', 'community')}
     if old and (old['indexes'] != indexes or old['roots'] != roots):
         raise ValueError('Cached input lock differs; use a fresh YOUCODED_RUNTIME_CACHE, do not overwrite release evidence')
-    # WHY: reproducible builds. Alpine's index only lists the newest build of each package, so an
-    # unlocked build silently drifts (Node went 24.18 -> 24.22 between two phone tests). When the
-    # build points at the committed lock (alpine-lock.json), any version or file-hash difference stops
-    # the build and names the fix: run app/runtime/update-pins.py, then test on a phone.
+    # Alpine's index lists only the newest build, so builds are locked to alpine-lock.json. To move on:
+    # app/runtime/update-pins.py, then test on a phone.
     lock_file = os.environ.get('YOUCODED_ALPINE_LOCK')
     locked = json.loads(Path(lock_file).read_text()) if lock_file else None
     if locked:
@@ -233,7 +231,8 @@ def finalize(output, cache, musl_archive, claude_archive):
         + ('Exact aports recipe/source checks passed; collection is NOT complete corresponding source.\n'
            + '\n'.join(manifest['residual']) + '\n' if ready else
            'DEVELOPMENT BUILD: automated source collection not run; redistribution incomplete.\n'))
-    version_match = re.search(r'versionName\s*=\s*"([^"]+)"', (repo / 'app/build.gradle.kts').read_text())
+    # WHY package.json: it is the one place the app's version lives (app/build.gradle.kts reads it too).
+    version_match = re.search(r'"version"\s*:\s*"([^"]+)"', (repo / 'desktop/package.json').read_text())
     if not version_match:
         raise ValueError('Cannot identify release-specific source asset name')
     (legal / 'SOURCE-CODE.txt').write_text(

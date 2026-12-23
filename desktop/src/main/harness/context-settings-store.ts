@@ -7,7 +7,7 @@ function record(value: unknown): Record<string, unknown> {
 function normalize(value: unknown): ContextPreferences {
   const context = record(value);
   return {
-    // WHY: keep explicit older choices; only absent/invalid values take the new default.
+    // Keep explicit older choices.
     openrouter: context.openrouter === 'standard' || context.openrouter === 'medium' || context.openrouter === 'long' ? context.openrouter : DEFAULT_CONTEXT_PREFERENCES.openrouter,
     chatgpt: context.chatgpt === 'standard' || context.chatgpt === 'medium' || context.chatgpt === 'long' ? context.chatgpt : DEFAULT_CONTEXT_PREFERENCES.chatgpt,
   };
@@ -21,8 +21,7 @@ export class ContextSettingsStore {
   }
 
   async update(patch: unknown): Promise<ContextPreferences> {
-    // WHY validate and copy before awaiting the lock: invalid IPC input must not
-    // mutate config, and callers cannot change a queued patch after validation.
+    // Validate and copy before the lock: bad IPC input must not mutate config.
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new TypeError('Context preferences must be an object');
     const validated: Partial<ContextPreferences> = {};
     for (const [key, value] of Object.entries(patch)) {
@@ -35,8 +34,7 @@ export class ContextSettingsStore {
     await this.home.mutateJson('config.json', current => {
       const config = record(current);
       const native = record(config.native);
-      // WHY merge inside NativeHome's lock, not from read(): concurrent provider
-      // patches must compose. Saving defaults never touches an active session.
+      // Merge inside the lock so concurrent patches compose. Never touches an active session.
       committed = { ...normalize(native.context), ...validated };
       return { ...config, native: { ...native, context: committed } };
     });

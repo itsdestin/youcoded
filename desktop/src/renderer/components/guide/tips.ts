@@ -1,15 +1,5 @@
-// src/renderer/components/guide/tips.ts
-//
-// Tips after the tour: each one has a MOMENT (decided 2026-09-10, deck Q-6:
-// the moment it is relevant, not the calendar). A component that reaches the
-// moment calls `triggerTip(id)`; this store decides whether it shows — armed,
-// not yet read, nothing else showing, and at most ONE per sitting so a burst of
-// firsts in one afternoon does not become a burst of bubbles. The host
-// (GuideTipHost) renders whichever tip is active.
-//
-// A tiny external store rather than context: the triggers live in components
-// that have no common ancestor short of App, and a useSyncExternalStore is how
-// this renderer already shares that kind of state (rules: react-renderer).
+// Tips after the tour, each at its moment: `triggerTip(id)` shows it if armed, unread, nothing
+// else showing, at most ONE per sitting. An external store: triggers share no parent.
 import { useSyncExternalStore } from 'react';
 import { deviceNoun, getCapabilities } from '../../platform';
 import { markTipSeen, setTipsArmed, tipSeen, tipsArmed } from './guide-state';
@@ -35,10 +25,9 @@ let shownThisSitting = false;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
-/** Ask for a tip at its moment. Returns whether it will show. */
 export function triggerTip(id: string): boolean {
   if (active || shownThisSitting || !tipsArmed() || tipSeen(id)) return false;
-  // WHY: a phone can't run local models or float a buddy, so those tips would point at things it doesn't have (2026-11-01 test).
+  // A phone cannot run local models or float a buddy.
   if ((id === 'local-models' && deviceNoun() === 'phone') || (id === 'floater' && !getCapabilities().buddy)) return false;
   const tip = TIPS.find((t) => t.id === id);
   if (!tip) return false;
@@ -67,5 +56,4 @@ export function useActiveTip(): GuideTip | null {
   return useSyncExternalStore(subscribe, () => active, () => null);
 }
 
-/** Tests and the workbench: forget the one-per-sitting cap and any active tip. */
 export function resetTipsForSitting(): void { active = null; shownThisSitting = false; emit(); }

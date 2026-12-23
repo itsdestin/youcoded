@@ -8,8 +8,7 @@ import type { SyncSpace } from './types';
 
 export type CreateResult = { ok: true; path: string } | { ok: false; error: string };
 
-/** Owns ~/YouCoded/{Projects,Personal}. baseDir is injectable for tests;
- *  production passes os.homedir(). */
+/** Owns ~/YouCoded/{Projects,Personal}. baseDir is injectable for tests. */
 export class ManagedRoots {
   readonly youcodedRoot: string;
   readonly projectsRoot: string;
@@ -44,7 +43,7 @@ export class ManagedRoots {
     return { ok: true, path: dir };
   }
 
-  /** Spec §4: one personal space + one space per managed project. */
+  /** One personal space + one per managed project. */
   spaces(): SyncSpace[] {
     return [
       { id: 'personal', kind: 'personal' as const, root: this.personalRoot },

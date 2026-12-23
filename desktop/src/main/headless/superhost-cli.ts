@@ -291,7 +291,7 @@ async function endOurs(c: CliEnv, io: PairIo, sock: string, ours: Started | null
 }
 
 async function setup(c: CliEnv, io: PairIo): Promise<number> {
-  const p = superHostPaths(c); const platform = c.platform ?? process.platform;
+  const platform = c.platform ?? process.platform;
   if (platform !== 'linux') { io.print('Setup only works on Linux for now.'); return 1; }
   // WHY refused up front: there is no ARM AppImage yet (the Raspberry Pi build comes later), and the Intel one would download and then not run
   if ((c.arch ?? process.arch) !== 'x64') { for (const l of downloadFailureLines(new AppImageDownloadError('unsupported-arch'))) io.print(l); return 1; }

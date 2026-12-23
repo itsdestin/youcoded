@@ -205,7 +205,7 @@ describe('standalone Claude control mod', () => {
     })
   })
   it('keeps controls alive when session.end gives any other reason and Claude Code carries on', async () => {
-    // It used to switch the helper off for good, so every later send in the chat said "Queue identity is not ready".
+    // Switching the helper off would make every later send fail with "Queue identity is not ready".
     const h = harness([op('end', { kind: 'command', command: 'compact' }), op('after', { kind: 'send-text', text: 'still here', sendId: 'after' })])
     h.$.command.run.mockImplementationOnce(async () => { await h.event('session.end', { reason: 'other' }); return { text: '' } })
     await h.start()

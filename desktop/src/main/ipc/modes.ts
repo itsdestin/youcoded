@@ -1,13 +1,13 @@
 // modes.ts — fast mode + effort level (~/.claude/youcoded-model-modes.json).
 //
-// WHY (2026-09-30 one-core R3-1): identical bodies on both doors except sync vs async file
-// calls; one body now, async (a phone's call must not freeze the computer's windows). These are not verified from transcripts (Claude Code does not
-// record them there): local state is trusted, and the ModelPickerPopup is the source of truth.
+// Claude Code does not record these in transcripts, so local state is trusted (ModelPickerPopup is the source
+// of truth).
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { atomicWrite } from '../atomic-write';
+import { readStoreFileAsync } from '../store-file';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { chatModesOf, deviceModes as readDevice, setChatModes, type ChatModes } from '../chat-modes';
 import { chatKeysFor, meshMoveHold } from './session';
@@ -18,9 +18,7 @@ const DEFAULT_MODES = { fast: false, effort: 'auto' };   // (the same pair chat-
 // Resolved per call (not at load): the home folder is a test's to redirect.
 const modesPath = () => path.join(os.homedir(), '.claude', 'youcoded-model-modes.json');
 
-// WHY: the fast-mode toggle and the effort picker each save without waiting, so two saves can overlap. Each reads the
-// file, merges and writes; side by side they both read the OLD file and the later write erased the earlier change. The
-// read-merge-write now runs one at a time, and the write is temp-file-and-rename so a reader never sees half a file.
+// Saves overlap, so read-merge-write is queued (or one erases the other) and the write is atomic.
 let modesQueue: Promise<unknown> = Promise.resolve();
 function updateModesFile<T>(job: () => Promise<T>): Promise<T> {
   const next = modesQueue.then(job, job);
@@ -56,14 +54,11 @@ export const modesChannels: MainChannelDef[] = [
     name: IPC.MODES_SET, kind: 'handle',
     handler: async (payload) => {
       return updateModesFile(async () => { try {
-        let current = { ...DEFAULT_MODES };
-        try { current = { ...current, ...JSON.parse(await fs.promises.readFile(modesPath(), 'utf-8')) }; } catch { /* no file yet */ }
         // WHY the tab id is taken out first: it names the chat the change was made in; the device file keeps only the values (the "last choice" a new chat starts from).
         const { sessionId, ...values } = (payload ?? {}) as { sessionId?: unknown } & ChatModes;
         // WHY refused while the chat is moving (rebuild step 3): effort and Fast mode go with it; null is this channel's existing "not saved"
         if (typeof sessionId === 'string' && (values.effort !== undefined || values.fast !== undefined) && meshMoveHold(sessionId)) return null;
-        const merged = { ...current, ...values };
-        await fs.promises.mkdir(path.dirname(modesPath()), { recursive: true });
+        const merged = { ...DEFAULT_MODES, ...await readStoreFileAsync(modesPath()), ...values };
         await atomicWrite(modesPath(), JSON.stringify(merged));
         // and the chat's own copy (and, through the Mesh bridge, the other devices'). A chat this window only watches is never written here: its device owns the value.
         if (typeof sessionId === 'string' && sessionId && (values.effort !== undefined || values.fast !== undefined)) {

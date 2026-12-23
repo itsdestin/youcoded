@@ -1,22 +1,7 @@
 // @vitest-environment jsdom
-// anchor-tip-touch-and-bounds.test.tsx — the two acceptance failures a fresh
-// grader found by running the real app against the signed contract (T24).
-//
-// R20 "hover OR TAP opens the small table". Tapping never opened it: after a
-// touch the browser replays the whole mouse sequence, and the trailing
-// `mouseleave` shut the bubble in the same frame it opened. Polled every 60 ms
-// for 1.5 s after a real tap, it was never once on screen. Destin drives this
-// machine by touchscreen and has no mouse, so the breakdown was unreachable.
-//
-// R21 "the size breakdown stays inside the dialog". It was clamped to the
-// WINDOW, not to the Model Providers panel, so a bubble opened from a row low
-// in the list hung 51 px below the panel, over the page behind it.
-//
-// WHY THESE GUARDS ARE SHAPED LIKE THIS. jsdom has no layout, so every number
-// below comes from a stubbed getBoundingClientRect — which means the guard can
-// only prove the ARITHMETIC in AnchorTip.measure(), not what a browser paints.
-// Both rows were therefore ALSO verified in the real Electron app; this file is
-// what stops them regressing silently.
+// AnchorTip on touch and in bounds. After a tap the browser replays the mouse sequence, so a trailing
+// `mouseleave` must not shut the bubble; and it is clamped to the Model Providers panel, not the window.
+// jsdom has no layout, so rects are stubbed: only measure()'s arithmetic is proved, not what paints.
 import React from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen } from '@testing-library/react';

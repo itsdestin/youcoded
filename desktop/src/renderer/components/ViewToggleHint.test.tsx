@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-//
-// Pins the two things that make this coach mark useful rather than decorative:
-// it lands under the real toggle, and it stays on screen when the toggle sits
-// near a window edge (which is where it actually sits on Windows/Linux — the
-// bubble is wider than the toggle's own left offset, so an unclamped centre
-// puts half of it past x=0).
+// The coach mark lands under the real toggle and stays on screen near a window edge (unclamped, half of
+// it would sit past x=0).
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ViewToggleHint from './ViewToggleHint';

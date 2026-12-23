@@ -6,7 +6,7 @@ const reported: string[] = [];
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: (r: { what: string; cause?: unknown }) => { reported.push(r.cause instanceof Error ? r.cause.message : r.what); } }));
 import { FilesWorld } from './world';
 import { sweepHolding } from '../../../src/main/mesh/files/trash';
-import { jobRig, A_HEX, B_HEX, CHAT } from './fetch-rig';
+import { jobRig, B_HEX, CHAT } from './fetch-rig';
 const hidden = (w: FilesWorld, n: string): string => path.join(w.devs.get(n)!.root, '.youcoded');
 const mk = async (): Promise<FilesWorld> => { const w = new FilesWorld(['A', 'B'], { extra: { tidyMinBytes: 0 } } as never); await w.all(); return w; };
 const settle = async (w: FilesWorld): Promise<void> => { expect(await w.quiesce({ cap: 400 })).not.toBeNull(); };

@@ -36,4 +36,17 @@ object Notifier {
             .setContentTitle(title).setContentText(url).setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentIntent(open).setAutoCancel(true).build())
     }
+
+    /** A file that could not open off screen. Private: the lock screen says only "A file is ready". */
+    fun showFile(context: Context, view: Intent) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Assistant updates", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(context, nextId, view, PendingIntent.FLAG_IMMUTABLE)
+        val publicVersion = Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle("A file is ready").setSmallIcon(android.R.drawable.stat_notify_chat).build()
+        nm.notify(nextId++, Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle("Open file").setContentText("Tap to open what YouCoded made.").setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion)
+            .setContentIntent(open).setAutoCancel(true).build())
+    }
 }

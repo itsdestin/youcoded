@@ -1,6 +1,5 @@
-// Pins the setup staircase's "sent a message" step on EVERY Claude Code send path.
-// WHY (2026-11-25): Claude Code chat sends moved to the host queue in 1.3.1, but the milestone stayed on the
-// raw `session:input` channel, so the owner dashboard read "Sent a message: 0" for nearly every Claude Code user.
+// Pins the setup staircase's "sent a message" step on EVERY Claude Code send path, the host queue as well as
+// raw `session:input`.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 

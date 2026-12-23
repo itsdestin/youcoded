@@ -1,11 +1,9 @@
 import { promises as fs } from 'fs';
-import { existsSync } from 'fs';
-import { join, basename } from 'path';
+import { basename } from 'path';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { newProjectId } from '../../shared/artifacts/ulid';
 import { readSidecarShared } from './artifact-store';
 import { ensureYoucodedExcluded } from '../mesh/files/git-exclude';
-import { sweepStaleTmp } from './cas-write';
 import { readIndex, upsertProject } from './central-index';
 import { CentralIndexProject } from '../../shared/artifacts/types';
 
@@ -30,16 +28,14 @@ export async function ensureProject(
     return { project: updated, created: false };
   }
 
-  // Check sidecar for auto-recovery
   const sidecar = await readSidecarShared(projectRoot);
   let projectId: string;
   let name: string;
   if (sidecar && 'projectId' in sidecar) {
     projectId = sidecar.projectId;
     name = sidecar.name;
-    // WHY: a folder copied together with its hidden .youcoded folder carries the
-    // original's id. If the original's indexed path still exists, this is a copy,
-    // not a move — give it a fresh id so it doesn't take over the original's entry.
+    // A folder copied with its .youcoded carries the original's id. If the original still exists this is a copy, so it
+    // gets a fresh id.
     const owner = idx.projects.find((p) => p.id === projectId);
     if (owner && owner.path !== canonicalRoot) {
       const ownerStillThere = await fs.access(owner.path).then(() => true, () => false);
@@ -64,22 +60,8 @@ export async function ensureProject(
 }
 
 /**
- * Coalesced twins of ensureProject / applyGitTreatment for the hot path.
- *
- * WHY (2026-08-15, same incident as the append queue in artifact-store.ts):
- * the artifact tracker calls APPEND_VERSION once per Write/Edit/Read it sees,
- * and a replayed conversation delivers ~1,000 of those at once. Both helpers
- * are idempotent, but they are not free — ensureProject reads AND rewrites the
- * central projects index under the mkdir lock (LOCK_MAX_WAIT_MS = 3 s, so a
- * thousand waiters mostly time out), applyGitTreatment reads .gitignore. Doing
- * that a thousand times per open is pure waste: the answer for a given
- * (project, session) does not change from one tool call to the next.
- *
- * Concurrent callers share ONE in-flight promise; later callers within TTL
- * reuse the settled answer. A rejection is not cached (the next caller retries).
- * The TTLs are short — this is a burst absorber, not a cache the rest of the
- * app can rely on: `lastSession`/`lastIndexed` in the index may lag by up to
- * ENSURE_PROJECT_TTL_MS, which nothing user-facing reads at that granularity.
+ * Coalesced forms for the APPEND_VERSION hot path: a replayed transcript calls ~1,000 times at once and both helpers
+ * take locks or read files. lastSession/lastIndexed may lag by the TTL.
  */
 const ENSURE_PROJECT_TTL_MS = 30_000;
 const GIT_TREATMENT_TTL_MS = 60_000;
@@ -99,7 +81,7 @@ function memoized<T>(
   const value = compute();
   const entry: Memo<T> = { at: now, value };
   cache.set(key, entry);
-  // A failure must not poison the window — drop it so the next caller retries.
+  // A rejection is not cached.
   value.catch(() => { if (cache.get(key) === entry) cache.delete(key); });
   return value;
 }
@@ -123,7 +105,7 @@ export function applyGitTreatmentCoalesced(projectRoot: string, now: number = Da
   return memoized(gitTreatmentMemo, projectRoot, GIT_TREATMENT_TTL_MS, now, () => applyGitTreatment(projectRoot));
 }
 
-/** Tests only — forget every memoized answer. */
+/** Test only. */
 export function resetProjectMemosForTests(): void {
   ensureProjectMemo.clear();
   gitTreatmentMemo.clear();
@@ -134,8 +116,3 @@ export async function applyGitTreatment(projectRoot: string): Promise<void> {
   // as "untracked" in `git status` and that an assistant might commit. `.git/info/exclude` is not synced, not shown and not committed; it does nothing when `.youcoded` is already ignored some other way.
   await ensureYoucodedExcluded(projectRoot);
 }
-
-// NOTE: detectOrphan / rebuildIndex were removed in the 2026-07-10 dead-code
-// sweep — no production caller ever invoked them (orphan detection happens
-// live in the drawer/badge via checkExistence, and the sidebar count is
-// computed live in LIST_PROJECTS_INDEX).

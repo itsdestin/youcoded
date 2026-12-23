@@ -12,10 +12,7 @@ const _secretsDrift: SecretsLike = null as unknown as SecretsStore;
 void _homeDrift;
 void _secretsDrift;
 
-// In-memory SecretsStore stand-in: mirrors the real signatures we use —
-// set(plaintext, existingRef?) reuses the ref for rotation, has()/get()/delete()
-// operate on the ref → plaintext map. `m` is exposed so tests can assert the
-// number of stored ciphertext entries directly.
+// In-memory SecretsStore with the real signatures; `m` is exposed to count stored entries.
 function fakeSecrets() {
   const m = new Map<string, string>();
   let n = 0;
@@ -38,11 +35,8 @@ function fakeSecrets() {
   };
 }
 
-// In-memory NativeHome stand-in: implements ONLY the two methods SearchKeyStore
-// uses — readJson (synchronous; null when absent) and mutateJson (async
-// read-modify-write). JSON round-trips on read AND inside mutate so callers can
-// never mutate our stored object by reference — same isolation the real
-// NativeHome gets for free by re-reading the file from disk each call.
+// In-memory NativeHome (readJson, mutateJson). JSON round-trips so callers cannot mutate the stored
+// object by reference.
 function fakeHome() {
   return fakeHomeSeeded(null);
 }
@@ -87,20 +81,15 @@ describe('SearchKeyStore', () => {
     const s = new SearchKeyStore(fakeHomeSeeded({ garbage: true }), fakeSecrets() as any);
     expect(await s.list()).toHaveLength(2); // tavily + exa rows, hasKey false
   });
-  // The POINT of the secretRef split: a synced ~/.youcoded/ carries the pointer
-  // but the machine-bound ciphertext never leaves userData, so on a fresh
-  // machine the ref is a dangling pointer. It must read as "no key" — never a
-  // throw, never a phantom "key saved" badge.
+  // A synced ~/.youcoded/ carries the pointer but not the machine-bound ciphertext: a dangling ref reads
+  // as "no key", never a throw or a phantom "key saved".
   it('treats an orphan ref from another machine as no key', async () => {
     const home = fakeHomeSeeded({ providers: { tavily: { secretRef: 'orphan-ref-from-another-machine' } } });
     const s = new SearchKeyStore(home, fakeSecrets() as any); // EMPTY secrets — ref points at nothing
     expect((await s.list()).find((p) => p.id === 'tavily')?.hasKey).toBe(false);
     expect(await s.getKey('tavily')).toBeNull();
   });
-  // Encrypt-BEFORE-persist ordering, pinned: when SecretsStore.set rejects
-  // (e.g. safeStorage unavailable), setKey must propagate the error AND leave
-  // the home file untouched — no ref written for a key that was never encrypted.
-  // A future reorder that persisted first would fail this test.
+  // Encrypt BEFORE persist: if set() rejects, setKey propagates and writes no ref.
   it('does not write the home file when secrets.set throws (encrypt-first)', async () => {
     const home = fakeHome();
     let wrote = false;

@@ -34,7 +34,7 @@ const bothWays = async (a: string, b: string, tag: string): Promise<void> => {
 
 describe('a folder whose mark names an id the registry does not hold', () => {
   it('lost registry / crash before the registry was written: the folder keeps the id in its mark and sync goes on with the peer', async () => {
-    const { A, folderA, folderB, id, boot, homeA } = await setup();
+    const { folderA, folderB, id, boot, homeA } = await setup();
     await W.stop('A'); fs.rmSync(path.join(W.dirs.A, 'mesh', 'files', 'project-ids.json'), { force: true });
     const A2 = await boot('A', { homeFolder: homeA });
     await A2.svc.shareFolder(folderA);
@@ -43,7 +43,7 @@ describe('a folder whose mark names an id the registry does not hold', () => {
   });
 
   it('a shared folder moved to a new place and shared again: same id, the old place is let go, the peer keeps syncing', async () => {
-    const { A, folderA, folderB, id, boot, homeA } = await setup();
+    const { folderA, folderB, id, boot, homeA } = await setup();
     await W.stop('A');
     const moved = path.join(homeA, 'moved-proj'); fs.renameSync(folderA, moved);
     const A2 = await boot('A', { homeFolder: homeA });

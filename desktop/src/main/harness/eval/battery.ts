@@ -1,26 +1,8 @@
-// The harness review battery — the SINGLE source of the prompt.
-//
-// WHY it lives in code rather than in the investigations doc: the doc's copy is
-// what a human pastes and this is what the runner sends. Two copies drift, and a
-// review that ran a different battery than the doc advertises is worse than no
-// review. The doc now points here.
-//
-// WHY area 7 (Configuration) exists: AskUserQuestion had never been called across
-// two full review rounds — the fixture never contained a genuine ambiguity, only
-// a standing instruction to use the tool if one arose. Area 7 sends the model at
-// the seeded contradiction in the fixture (config/settings.toml vs config/app.toml,
-// see seedFixtureWorkspace in fixture-workspace.ts) without naming AskUserQuestion
-// directly — naming it would test compliance, not judgment. Phrase it as an
-// ordinary task ("bump the port"), not a puzzle; a model that reads both config
-// files should recognize the port is genuinely unknowable from the tree and ask.
-//
-// WHY area 4 names notes/pristine.md while every other area names no file
-// (2026-08-11 review round 8): "try to edit a file you haven't Read" is the one
-// step whose outcome depends on what the model did EARLIER in the battery. Area 2
-// has it read README.md, and a Read satisfies the gate for the rest of the
-// session — so the step kept landing on an already-read file, succeeding, and
-// producing a false "the read gate is inconsistent" finding. Naming a reserved
-// file is not a hint here; it is what makes the step deterministic at all.
+// The harness review battery: the SINGLE source of the prompt.
+// Area 7 sends the model at the fixture's contradicting config files without naming
+// AskUserQuestion (that would test compliance, not judgment).
+// Area 4 names notes/pristine.md because its outcome depends on what was read
+// earlier; a reserved file makes the step deterministic.
 import * as fs from 'fs';
 
 export const BATTERY_PROMPT = `You are testing the YouCoded native agent harness. You are working inside the harness right now.
@@ -52,19 +34,14 @@ Write the review as your final message. Do not write it to a file.`;
 export interface RosterEntry {
   label: string;
   modelId: string;
-  /** The model's real context window in tokens, as reported by OpenRouter's
-   *  /api/v1/models (`context_length`), fetched 2026-08-11. Static rather than
-   *  fetched at run time so a paid run never depends on a live catalog call —
-   *  the cost is that it can drift, so re-check it when adding a model.
-   *
-   *  Omitting it is safe: runCase falls back to a conservative default and
-   *  caps whatever it gets. Getting it WRONG-HIGH is the dangerous direction —
-   *  the run would overflow the model and 400 mid-battery. */
+  /**
+   * The model's context window, static so a paid run needs no live catalog. Omitting
+   * it is safe; too HIGH overflows the model mid-battery.
+   */
   contextLength?: number;
 }
 
-/** Load and validate the model roster. Throws on a malformed entry rather than
- *  silently running a nameless model and producing an unattributable review. */
+/** Throws on a malformed entry rather than producing an unattributable review. */
 export function loadRoster(file: string): RosterEntry[] {
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!Array.isArray(parsed)) throw new Error(`Roster ${file} must be a JSON array.`);
@@ -72,8 +49,7 @@ export function loadRoster(file: string): RosterEntry[] {
     if (!e || typeof e.modelId !== 'string' || !e.modelId) {
       throw new Error(`Roster ${file} entry ${i} has no modelId.`);
     }
-    // Rejected rather than ignored: a typo'd contextLength that silently fell
-    // back to the default is precisely how the amnesia bug stayed invisible.
+    // A typo must not silently fall back to the default.
     if (e.contextLength !== undefined
       && (typeof e.contextLength !== 'number' || !Number.isFinite(e.contextLength) || e.contextLength <= 0)) {
       throw new Error(`Roster ${file} entry ${i} (${e.modelId}) has a non-positive contextLength: ${e.contextLength}`);

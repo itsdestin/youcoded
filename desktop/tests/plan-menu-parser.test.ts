@@ -1,8 +1,5 @@
-// The plan-approval card reads Claude Code's REAL menu (plan-menu-parser.ts).
-// These tests replay real captures from Claude Code 2.1.281 — every variant we
-// could trigger — through a headless xterm and the app's own screen serializer,
-// then check the parser reads exactly what Claude Code drew, and that a menu it
-// cannot be sure of comes back 'unreadable' instead of a guess.
+// Replays real captures of Claude Code's plan menu through a headless xterm and the app's screen
+// serializer: the parser reads exactly what was drawn, and returns 'unreadable' rather than guess.
 import { describe, it, expect, afterEach } from 'vitest';
 import { parsePlanMenu, PLAN_FEEDBACK_PLACEHOLDER, type PlanMenuRead } from '../src/renderer/parser/plan-menu-parser';
 import fs from 'fs';
@@ -26,8 +23,7 @@ function ready(read: PlanMenuRead) {
 
 const FB = { kind: 'feedback', label: PLAN_FEEDBACK_PLACEHOLDER } as const;
 
-/** Replaying every capture chunk by chunk: measured 4.4s for 18 captures on
- *  Linux (2026-09-23); the Windows runner is several times slower. */
+/** Replaying every capture chunk by chunk takes seconds; Windows runners are several times slower. */
 const REPLAY_ALL_BUDGET_MS = 60_000;
 
 // What Claude Code 2.1.281 actually drew in each captured variant.
@@ -154,7 +150,7 @@ describe('parsePlanMenu on real Claude Code 2.1.281 captures', () => {
     for (const file of listPlanFixtures()) {
       const fx = loadPlanFixture(file);
       const settledMark = fx.marks.find((m) => m.label === 'menu-settled');
-      // Captures of other prompts (the pass-through recordings) have no plan menu.
+      // Pass-through recordings of other prompts have no plan menu.
       if (!settledMark || fx.flags.noPlan) continue;
       const t = new FixtureTerminal(fx);
       open.push(t);
@@ -187,11 +183,8 @@ describe('parsePlanMenu on a screen read from the running app', () => {
   });
 });
 
-// Shapes we could not trigger on this machine, written from Claude Code
-// 2.1.281's own source for the plan dialog (the options builder pushes: an
-// optional "Yes, clear context…" row, a keep-context row, "Yes, manually approve
-// edits", an optional "No, refine with Ultraplan in a cloud session" row, and
-// last the text-input row) — plus the malformed screens the parser must refuse.
+// Shapes not reproducible here, written from Claude Code 2.1.281's plan dialog source (optional
+// "clear context" and "Ultraplan" rows, text-input row last), plus screens the parser must refuse.
 describe('parsePlanMenu on shapes that must be read or refused', () => {
   const Q = '   Claude has written up a plan and is ready to execute. Would you like to proceed?';
 

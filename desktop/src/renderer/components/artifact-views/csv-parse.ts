@@ -1,6 +1,4 @@
-// Pure CSV/TSV parsing for CsvView — quote-aware (RFC 4180-ish: quoted fields
-// may contain the delimiter, newlines, and "" escapes). No I/O, no React, so
-// it stays unit-testable.
+// Quote-aware CSV/TSV parsing for CsvView (quoted fields may hold delimiters, newlines, "").
 
 /** Pick the delimiter by which appears more OUTSIDE quotes on the first line. */
 export function detectDelimiter(text: string, ext?: string): string {
@@ -22,8 +20,7 @@ export function detectDelimiter(text: string, ext?: string): string {
 }
 
 export function parseDelimited(text: string, delim: string): string[][] {
-  // WHY: Excel's "CSV UTF-8" files start with an invisible byte-order mark. Left in,
-  // it sits in the first field so a quoted first header is no longer seen as quoted.
+  // Excel's "CSV UTF-8" starts with a byte-order mark, which would hide a first quoted header.
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   const rows: string[][] = [];
   let row: string[] = [];
