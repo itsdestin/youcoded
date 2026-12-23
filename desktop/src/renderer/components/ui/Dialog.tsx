@@ -191,7 +191,8 @@ export function Dialog({
               </div>
               <div className="flex items-center gap-1">
                 {headerActions}
-                <CloseButton onClick={close} disabled={busy} label={title.startsWith('Close') ? 'Close' : `Close ${title}`} />
+                {/* A "Close …?" question has its own Close button, so the X needs a different spoken name. */}
+                <CloseButton onClick={close} disabled={busy} label={title.startsWith('Close') ? 'Close dialog' : `Close ${title}`} />
               </div>
             </div>
           )}
