@@ -44,6 +44,7 @@ import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shape
 import { folderRulesFor, isFileEditTool, permissionToolName } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
+import { EXIT_PLAN_TOOL, PLAN_ALREADY_OFF, planOutcome } from './tools/exit-plan';
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { judgeCommand } from './tools/command-judgement';
@@ -130,7 +131,7 @@ import { parseToolArgs } from './tool-args';
 import { PermissionCallbackFailure, permissionCallback, finalizeRemainingCalls, unexpectedToolThrowResult } from './tool-group-finalization';
 import { appendUserHistory, claimBusyMessage, supersedeToolGroup, userMessageData, type UserPart, type ModelAttachment } from './busy-message-boundary';
 import type { AskRequest, AskDecision } from './permission-broker';
-import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
+import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits, toolOutputScale } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
 import { StepStreams, STALL_RETRY, validParallelToolCall } from './step-stream';
@@ -182,6 +183,8 @@ export interface HarnessSessionOpts {
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
   decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
+  /** Plan mode, for a root chat: whether it is on, and leaving it when the person approves the plan. */
+  plan?: { active: () => boolean; approve: () => void };
   /** Set ONLY for an automation's run (main/automations): its `decide` compares every file's real location
    *  against the folders that automation was given, so a change outside the work folder is NOT turned
    *  into a forced question first. Credential and secret paths are still refused above that point, and
@@ -1440,7 +1443,8 @@ export class HarnessSession extends EventEmitter {
         this.continuationBinding = modelContinuationBinding;
       }
       this.dropForeignThinking(modelContinuationBinding, openAIContinuationBinding(model) !== undefined);
-      const aiTools = this.buildAiTools();       // {} when no tools → v0 chat path
+      let aiTools = this.buildAiTools();         // {} when no tools → v0 chat path
+      let toolsPlanning = !!this.opts.plan?.active();
 
       // Real input tokens drive the next compaction check.
       let lastInputTokens = 0;
@@ -1463,6 +1467,12 @@ export class HarnessSession extends EventEmitter {
             this.modelHistory.append({ role: 'user', content: `<steer>\n${s}\n</steer>` }, null);
             this.capture.mutated();   // history-only, exactly like an injection
           }
+        }
+        // Plan mode switched mid-reply: the plan tool comes or goes with the next request.
+        if (!!this.opts.plan?.active() !== toolsPlanning) {
+          toolsPlanning = !toolsPlanning;
+          aiTools = this.buildAiTools();
+          this.prefixMoved = true;
         }
         await this.maybeCompact(model, aiTools);
         // This request pays for any prefix move.
@@ -2123,8 +2133,15 @@ export class HarnessSession extends EventEmitter {
     //     three times IS a doom loop and should still trip.
     if (tool.interactive) {
       if (!this.opts.askUser) return { text: `No user-interaction handler is wired for this session; ${call.toolName} cannot run. This is a configuration error.`, isError: true };
+      const isPlan = call.toolName === EXIT_PLAN_TOOL;
+      // Switched off by hand since the tool was offered: nothing left to approve.
+      if (isPlan && !this.opts.plan?.active()) return { text: PLAN_ALREADY_OFF };
       const d = await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: call.toolName, toolInput: call.input as any, denyListed: false }));
       if (d.behavior === 'canceled') return 'interrupted';
+      if (isPlan) {
+        const out = planOutcome(d, () => this.opts.plan?.approve());
+        return out.endTurn ? { kind: 'end-turn', payload: out.payload } : out.payload;
+      }
       // A HUMAN dismissal ENDS THE TURN: closing the card is the user taking the
       // turn back, not permission to guess. Still a real tool result so
       // call/result pairing holds — the loop stops right after recording it.
@@ -2202,9 +2219,12 @@ export class HarnessSession extends EventEmitter {
     }
     const isAdmin = adminVerdict?.kind === 'admin';
     // 4. Re-read configured rules (including mode-scoped admin consent) on every call.
-    const decidedBase: PermissionDecision = externalAsk
+    // A path outside the folder is always asked about, so rules are not read for it, except while
+    // planning: there the answer is a refusal, not a question.
+    const ruled: PermissionDecision = externalAsk && !this.opts.plan?.active()
       ? { action: 'ask', denyListed: false }
       : await permissionCallback(() => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0, work: judged?.work }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false }));
+    const decidedBase: PermissionDecision = externalAsk && ruled.action !== 'deny' ? { action: 'ask', denyListed: false } : ruled;
     // Ask first, websites: a site already approved in this chat (here, or by the parent
     // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
     // softened: a deny rule the person set for the site still denies.
@@ -2350,6 +2370,7 @@ export class HarnessSession extends EventEmitter {
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),
       todos: this.todos,
       supportsVision: this.profile.supportsVision,
+      outputScale: toolOutputScale(this.opts.contextLength ?? this.profile.assumedContextWindow),
       // WHY: Read prepares an over-limit picture against the SAME limits the
       // driver gates with, so its derivative is never refused downstream.
       imageLimits: this.imageLimits,

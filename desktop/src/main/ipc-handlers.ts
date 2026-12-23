@@ -48,6 +48,7 @@ import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
 import { AgyCreateError, shouldTearDownAfterFailedStart } from './agy/manager';
 import { formatAgyError } from '../shared/agy-errors';
 import { bindSessionOps } from './ipc/session';
+import { wireLimitResume } from './limit-resume-wiring';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
@@ -269,7 +270,14 @@ export function registerIpcHandlers(
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
   claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
-  runtime.records.onScreenNeedChange((id) => screens.refresh(id));
+  // "Continue when my limit resets": the computer's one timer, for every screen.
+  const limitResume = wireLimitResume({
+    userData: app.getPath('userData'), publish, records: runtime.records, sessions: sessionManager, claudeIds: sessionIdMap, screens,
+    claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
+    nativeContinue: (id) => runtime.nativeHost.continueTurn(id),
+    chatgptStatus: () => runtime.chatgptAuth?.status() ?? null,
+  });
+  runtime.records.onScreenNeedChange((id) => { screens.refresh(id); limitResume.refresh(id); });
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
 
@@ -304,7 +312,7 @@ export function registerIpcHandlers(
 
   // The shared config store: theme installs are recorded for update tracking.
   const themeMarketplace = new ThemeMarketplaceProvider(skillProvider.configStore);
-  bindSkillsDeps({ skillProvider, sessionManager });
+  bindSkillsDeps({ skillProvider, sessionManager, themeUpdates: () => themeMarketplace.listUpdates() });
   bindThemeMarketplace(themeMarketplace);
   // Integrations install as plugins, so it needs the marketplace lookup.
   const integrationInstaller = new IntegrationInstaller({
@@ -741,6 +749,7 @@ export function registerIpcHandlers(
     if (exitCode !== 0) crashedChats.add(sessionId);
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
+    limitResume.forget(sessionId); // a closed chat cancels its wait
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');
     mediaSupport.chatKeys.forget(sessionId);
@@ -988,6 +997,7 @@ export function registerIpcHandlers(
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     if (event.type === 'background-task') runningWork.noteEnded(event.sessionId, event.data.backgroundTask?.taskIds ?? [], event.data.backgroundTask?.status);
     liveFacts.noteTranscript(event.sessionId, event); // a refused /model, a card Claude Code has moved past (R5-4a)
+    limitResume.noteTranscript(event);
     // Live events only (history is paged), so an old "login expired" line never marks today's login refused.
     noteAuthFailureFromEvent(claudeAccount, event);
     // The store is keyed by CLAUDE id. Skipped until a hook event maps it; the reconciler backfills.
@@ -1029,6 +1039,7 @@ export function registerIpcHandlers(
   // consumes an identical event shape regardless of runtime.
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    limitResume.noteTranscript(event);
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
     noteAutomationProposal(event);
     // The turn resets on every screen; the divider itself comes only from the record's own `clear` line.
@@ -1432,6 +1443,7 @@ export function registerIpcHandlers(
     catch { return false; }
   };
   const cleanup = function cleanup(): Promise<void> {
+    limitResume.stop(); // first: chats closing on quit must not erase a saved wait
     stopClaudeControlReceipts();
     stopThemeWatcher();
     statusFeed.stop();
@@ -1452,7 +1464,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
     naming,
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).

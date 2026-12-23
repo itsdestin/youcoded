@@ -34,8 +34,9 @@ export interface OfficeStatus {
   /** False when this build carries no Office add-on (e.g. a platform without a bundle yet). */
   available: boolean;
   recent: OfficeFile[];
-  /** Office files in the project of the focused conversation. */
-  project: { name: string; files: OfficeFile[] } | null;
+  /** Office files in the project of the focused conversation. partial: the list is not all of them — still being
+   *  read (ask again), or cut because the project is too large. */
+  project: { name: string; files: OfficeFile[]; partial?: 'reading' | 'capped' } | null;
 }
 
 export interface OfficeBridge {
@@ -60,9 +61,10 @@ export interface OfficeBridge {
   versions(path: string): Promise<OfficeVersion[]>;
   /** Replace the file with a kept copy; the current file is kept first. */
   restore(path: string, versionId: string): Promise<{ ok: true } | { ok: false; message: string }>;
-  /** Main replaced a document this window has open (a restore): the editor holding `token` must
-   *  reopen the file — main refuses its saves until it does. Optional: only hosts that restore send it. */
-  onChanged?(cb: (p: { path: string; token: string }) => void): () => void;
+  /** A document this window has open was replaced. A restore: the editor holding `token` must reopen the file, and
+   *  main refuses its saves until it does. `outside`: another program or the assistant wrote it; reload only an
+   *  untouched document. Optional: only hosts with Office send it. */
+  onChanged?(cb: (p: { path: string; token: string; outside?: boolean }) => void): () => void;
   /** "Save a copy…" after a failed save: `check` (can it succeed), `save` (asks where, never touches the original), `again`
    *  (rewrite that copy if the bytes changed), 'release' (the editor kept after a restore was let go). */
   saveCopy(token: string, mode: 'check' | 'save' | 'again' | 'release', editorBin?: string | Uint8Array | ArrayBuffer): Promise<OfficeSaveCopyResult>;

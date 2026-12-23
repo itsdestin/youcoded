@@ -1,5 +1,6 @@
 import type { SessionProvider } from '../../shared/types';
 import { KeepGoingRow } from './KeepGoingRow';
+import { LimitResumeRow } from './LimitResumeRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
@@ -1013,6 +1014,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               }
               return null;
             })()}
+            {/* A plan limit stopped this chat: offer to continue at the reset (outside the block above, so it
+                sits under the limit's own error card too). */}
+            <LimitResumeRow sessionId={sessionId} visible={visible} />
             {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
                 "needs you", download). Reads only this conversation's slice. */}
             {browserSupported() ? <BrowserAskCard sessionId={sessionId} />

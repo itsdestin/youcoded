@@ -17,6 +17,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import com.youcoded.app.BuildConfig
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.bridge.ShareInbox
 import com.youcoded.app.runtime.PairedDeviceStore
 import java.io.File
 
@@ -85,6 +86,7 @@ object AppWebView {
             val assetLoader = WebViewAssetLoader.Builder()
                 .setDomain(PAGE_HOST)
                 .addPathHandler("/assets/", PageAssetsHandler(WebViewAssetLoader.AssetsPathHandler(context)))
+                .addPathHandler("/shared/") { id -> sharedFile(id) }
                 .build()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) { LegacyStorageMigration.onPageLoaded(context) }
@@ -148,6 +150,15 @@ object AppWebView {
             if (type != null) response.mimeType = type
             return response
         }
+    }
+
+    /** A file another app shared, for a page connected to a computer to upload. Only ids the app just handed out. */
+    private fun sharedFile(id: String): WebResourceResponse {
+        val file = ShareInbox.fileFor(id)
+        val stream = file?.let { runCatching { it.inputStream() }.getOrNull() }
+            ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, "Not Found".byteInputStream())
+        val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+        return WebResourceResponse(type ?: "application/octet-stream", null, stream)
     }
 
     private fun themeAsset(themesDir: File, uri: Uri): WebResourceResponse {

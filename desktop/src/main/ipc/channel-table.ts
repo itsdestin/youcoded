@@ -37,6 +37,7 @@ import { openrouterChannels } from './openrouter';
 import { antigravityChannels } from './antigravity';
 import { claudeCodeChannels } from './claude-code';
 import { searchChannels } from './search';
+import { mcpChannels } from './mcp';
 import { engineChannels } from './engine';
 import { modelsChannels } from './models';
 import { artifactsChannels } from './artifacts';
@@ -102,6 +103,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...antigravityChannels,
   ...claudeCodeChannels,
   ...searchChannels,
+  ...mcpChannels,
   ...engineChannels,
   ...modelsChannels,
   ...artifactsChannels,
