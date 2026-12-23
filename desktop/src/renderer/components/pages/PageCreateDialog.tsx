@@ -5,7 +5,6 @@ import { Dialog } from '../ui/Dialog';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { SectionLabel } from '../ui/SectionLabel';
 import { BuddyNewSessionForm } from '../buddy/BuddyNewSessionForm';
-import { markCaretAtStart } from './page-prompt-caret';
 
 export interface PageCreateRequest {
   initialInput: string;
@@ -33,7 +32,7 @@ export const THEME_NEW_CHAT: PageCreateRequest = {
 
 /** Handed to App after PageHost checked the frame, approval and message. */
 export interface PageStartSessionRequest {
-  /** Never sent until the person presses Enter. */
+  /** Never sent until the person sends it. */
   prompt: string;
   /** Undefined = saved default. */
   cwd?: string;
@@ -54,8 +53,6 @@ export function usePageCreate() {
   const set = useCallback((r: PageCreateRequest | null) => { openRef.current = r !== null; setRequest(r); }, []);
   const offerFromPage = useCallback((r: PageStartSessionRequest): boolean => {
     if (openRef.current) return false;
-    // The chat's caret starts at the top of the message.
-    markCaretAtStart(r.prompt);
     set(startSessionRequest(r));
     return true;
   }, [set]);
@@ -73,7 +70,7 @@ export function PageCreateDialog({ request, onCreated, onCancel, onManageProject
     // Layer 3: the library may be under it. `screen` is photo-only.
     <Dialog screen={request.screen ?? (request.title.startsWith('Edit ') ? 'pages/library/edit' : 'pages/create')} open onClose={onCancel} layer={3} size="panel" title={request.title} subtitle={request.subtitle ?? (request.initialInput === '/page-builder '
       // A new page's chat opens with only the command in the box; say what goes after it.
-      ? 'Pick a folder and a model. Then describe your page in the message box and press Enter.'
+      ? 'Pick a folder and a model. Then describe your page in the message box and send it.'
       : 'Pick where the conversation starts and which model builds it.')}>
       <div className={`${CARD_LEVEL_1} p-3`}>
         {request.fromPage !== undefined && <PageMessagePreview text={request.initialInput} pageName={request.fromPage} />}
@@ -109,7 +106,7 @@ function PageMessagePreview({ text, pageName }: { text: string; pageName: string
           className="scroll-mask max-h-40 overflow-y-auto px-3 py-2 text-xs text-fg-2 whitespace-pre-wrap break-words select-text focus:outline-none"
         >{text}</div>
       </div>
-      <p className="text-2xs text-fg-muted mt-1 mb-0">It waits in the message box until you press Enter.</p>
+      <p className="text-2xs text-fg-muted mt-1 mb-0">It waits in the message box until you send it.</p>
     </div>
   );
 }
