@@ -179,6 +179,16 @@ describe('MarketplaceScreen', () => {
     expect(screen.getByRole('button', { name: 'Show everything (1 more)' })).toBeTruthy();
   });
 
+  // Its only coding matches are below the bar: no number to promise, but still a way to them.
+  it('keeps Include coding, without a number, when every hidden coding item is below the bar', async () => {
+    (window as any).claude.skills.listMarketplace.mockResolvedValue([...entries.slice(0, 3),
+      { ...entries[0], id: 'code-0', displayName: 'Code 0', audience: 'developer', description: 'short' }]);
+    await renderScreen();
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /^Plugins/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Include coding' })); });
+    expect(screen.getByRole('button', { name: 'Show everything (1 more)' })).toBeTruthy();
+  });
+
   // Built-in themes alone are not a catalog: "All 6 / Themes 6" above an empty page is a count of nothing.
   it('shows no counts above an offline page that has nothing to list', async () => {
     vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);

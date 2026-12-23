@@ -359,7 +359,8 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
     return () => ro.disconnect();
   }, [footerEl]);
   // A bar over the foot of the file (Large file, View only) takes the buttons' spot: stand above it.
-  const floatBottom = Math.max(36, footerHeight) + (editState.banner ? 68 : 0);
+  const floatBottom = Math.max(36, footerHeight);
+  const bannerLift = editState.banner ? 68 : 0;
   // Entering Comments mode folds the file list away however it was entered
   // (the Comments button, clicking a highlight, a sent pill) — the floating
   // comment actions share Edit's hide-while-the-list-is-open rule, so with the
@@ -1225,7 +1226,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   the cards' inset). Shown only while the full column is on screen, not over the collapsed rail. */}
               {active && commentsState.paneVisible && (
                 // Lined up with the cards' measured edges (ActiveArtifactView), with or without a scrollbar.
-                <div className="absolute z-20 pointer-events-none" style={{ right: commentsState.actionsRight, width: commentsState.actionsWidth, bottom: commentsState.actionsBottom }}>
+                <div className="absolute z-20 pointer-events-none" style={{ right: commentsState.actionsRight, width: commentsState.actionsWidth, bottom: commentsState.actionsBottom + bannerLift }}>
                   {/* After sending, leave Comments mode so the chat and the sent message are in view; in an expanded
                       pane the send happens out of sight and the button seems dead. */}
                   {/* Same comment location as the open file's own panel (comment-target.ts). */}
@@ -1237,7 +1238,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   inert={!(editState.editing || !showList)}
                   // WHY bottom in style: the iPhone keyboard covered Save/Cancel while editing (it reports its height as
                   // --kb-offset); lift the row by it.
-                  style={{ bottom: `calc(${floatBottom}px + var(--kb-offset, 0px))` }}
+                  style={{ bottom: `calc(${floatBottom + bannerLift}px + var(--kb-offset, 0px))` }}
                   className={`absolute inset-x-0 z-20 pointer-events-none origin-bottom-right transition-all duration-200 ${
                     editState.editing || !showList ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
                   }`}
@@ -1253,7 +1254,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                     // actions' measured bottom, so the two rows line up.
                     style={{
                       right: commentsState.paneVisible ? commentsState.paneLeft + 16 : 16,
-                      bottom: commentsState.paneVisible ? Math.max(0, commentsState.actionsBottom - floatBottom) : 0,
+                      bottom: commentsState.paneVisible ? commentsState.actionsBottom - floatBottom : 0,
                     }}
                   >
                   {commentsState.available && !editState.editing && (
