@@ -22,6 +22,7 @@ import { ChooseHowPowered, openModelSettings } from './model/ChooseHowPowered';
 import { useAvailabilityData, useClaudeStatus, unavailableReason, type CatalogRow, type ProviderRow } from './model/availability';
 import { useDownloadingModels } from './model/useDownloadingModels';
 import { useAgySetUp } from '../hooks/useAgySetUp';
+import { useEscStackDepth } from '../hooks/use-esc-close';
 
 /** The saved defaults a form opens on. */
 export interface NewSessionStart {
@@ -219,7 +220,8 @@ export type NewSessionFormState = ReturnType<typeof useNewSessionForm>;
 
 /** Claude Code is missing: where no other model can answer either, the way in replaces "install it or pick another". */
 function NoClaudeCode({ children, onManageModels }: { children: React.ReactNode; onManageModels?: (page?: 'local') => void }) {
-  const avail = useAvailabilityData();
+  // Read again when a popup opens or closes: a model connected in Settings, over this form, must count.
+  const avail = useAvailabilityData(useEscStackDepth());
   const downloading = useDownloadingModels(true);
   const agySetUp = useAgySetUp({ fresh: false });
   const ready = avail.providers.filter((p) => p.ready).some((p) => (p.type === 'openai-compatible' && !avail.catalog.some((m) => m.providerId === p.id))
