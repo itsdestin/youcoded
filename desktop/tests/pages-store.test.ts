@@ -1,7 +1,7 @@
 // The store behind window.claude.pages: ids match across devices, conflict copies fold (data by
 // savedAt, html remote-wins), main enforces the pin and data caps, a folder without a document is
 // not a page.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,6 +34,35 @@ beforeEach(() => {
   });
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
+
+// Opening a page used to list the whole library (every page's files) to build one summary.
+describe('the cost of a page', () => {
+  it('opening one page reads no other page', async () => {
+    await writePage(personal, 'one');
+    await writePage(personal, 'two');
+    await writePage(project, 'three');
+    await store.list();
+    const read = vi.spyOn(fs, 'readFile');
+    const loaded = await store.get('personal:one');
+    const touched = read.mock.calls.map((c) => String(c[0])).filter((f) => /[\\/]Pages[\\/](two|three)[\\/]/.test(f));
+    read.mockRestore();
+    expect(loaded.ok && loaded.page.name).toBe('one');
+    expect(touched).toEqual([]);
+  });
+
+  it('reading only the saved data does not read the page itself', async () => {
+    await writePage(personal, 'one', { html: '<p>a large page</p>' });
+    await store.list();
+    await store.setData('personal:one', { n: 1 });
+    const read = vi.spyOn(fs, 'readFile');
+    const answer = await store.getData('personal:one');
+    const touched = read.mock.calls.map((c) => String(c[0])).filter((f) => f.endsWith('page.html') || f.endsWith('page.json'));
+    read.mockRestore();
+    expect(answer).toEqual({ ok: true, page: { data: { n: 1 } } });
+    expect(touched).toEqual([]);
+    expect(await store.getData('personal:gone')).toMatchObject({ ok: false, failure: { kind: 'missing' } });
+  });
+});
 
 describe('listing', () => {
   it('carries only validated custom icon geometry through summaries and documents', async () => {

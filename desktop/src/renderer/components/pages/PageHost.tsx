@@ -561,7 +561,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     const bridge = pagesBridge();
     if (!bridge) return;
     let cancelled = false;
-    bridge.get(pageId).then((r) => {
+    // WHY dataOnly: this runs on every list change, and a large page was read and sent again each time.
+    bridge.get(pageId, { dataOnly: true }).then((r) => {
       if (cancelled || !r.ok || unsavedPageData(pageId)) return;
       let json = '';
       try { json = JSON.stringify(r.page.data ?? null); } catch { return; }
