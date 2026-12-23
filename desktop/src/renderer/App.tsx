@@ -37,9 +37,10 @@ import WallpaperBackdrop from './components/WallpaperBackdrop';
 import { PhoneFirstSessionFrame, phoneNoChatYet } from './components/header/phone-first-session';
 import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer } from './state/chat-notice-store';
-import { raiseNotice, raiseCommandNotHere } from './state/raise-notice';
+import { raiseCommandNotHere } from './state/raise-notice';
 import { commandRunsByName } from './utils/drawer-availability';
-import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
+import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE } from './utils/notice-words';
+import { sayPickRefused } from './state/refused-pick';
 import { sendClaudeCommand } from './state/claude-control';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
@@ -1150,8 +1151,7 @@ function AppInner() {
 
       // Guarded send first: a bubble added for a refused send would stay pending forever.
       if (!guardedPtySend(sessionId, `${entry.name}\r`)) {
-        // guardedPtySend says nothing for a native chat, so say it here.
-        commandNotHere(sessionId, entry.name);
+        sayPickRefused('command', sessionId, registry.find(sessionId)?.provider, (id) => chatStore.getState().get(id), () => commandNotHere(sessionId, entry.name));
         return;
       }
       dispatch({
@@ -1183,8 +1183,7 @@ function AppInner() {
       // Send first, guarded (pending-prompt gate) — dispatching the bubble for
       // a refused send would leave a stale pending entry in the timeline.
       if (!guardedPtySend(sessionId, outgoing.ptyText + '\r')) {
-        // A native chat has no terminal and nothing yet runs a skill's plain-language prompt: say so.
-        raiseNotice(sessionId, 'warn', 'skill-cant-start-native', SKILL_CANT_START_NATIVE);
+        sayPickRefused('skill', sessionId, registry.find(sessionId)?.provider, (id) => chatStore.getState().get(id), () => commandNotHere(sessionId, skill.prompt.trim()));
         return;
       }
       dispatch({
