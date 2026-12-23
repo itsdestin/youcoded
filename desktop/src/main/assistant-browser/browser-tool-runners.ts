@@ -823,6 +823,8 @@ export function personLoadError(err: unknown): string | null {
   if (/ERR_(CONNECTION_)?TIMED_OUT/.test(m)) return 'The site took too long to answer. Try again.';
   if (/ERR_(CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE)/.test(m)) return 'The connection to the site was cut off. Try again.';
   if (/ERR_TOO_MANY_REDIRECTS/.test(m)) return 'The site kept redirecting in a loop, so it never loaded.';
+  // The browser's own sign-in box (routers, home servers): a hidden page has nowhere to draw it.
+  if (/ERR_INVALID_AUTH_CREDENTIALS/.test(m)) return 'This page asks for a username and password, which this panel can\'t take. Open it in your own web browser.';
   return 'That page couldn\'t be opened.';
 }
 

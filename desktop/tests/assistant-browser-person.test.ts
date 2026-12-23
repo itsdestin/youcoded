@@ -245,6 +245,7 @@ describe('an address the person typed that did not load', () => {
     ['net::ERR_CONNECTION_RESET', 'The connection to the site was cut off. Try again.'],
     ['net::ERR_EMPTY_RESPONSE', 'The connection to the site was cut off. Try again.'],
     ['net::ERR_TOO_MANY_REDIRECTS', 'The site kept redirecting in a loop, so it never loaded.'],
+    ['net::ERR_INVALID_AUTH_CREDENTIALS', 'This page asks for a username and password, which this panel can\'t take. Open it in your own web browser.'],
     ['net::ERR_SOMETHING_NEW', 'That page couldn\'t be opened.'],
   ])('%s is said in plain words and the tab stops spinning', async (error, words) => {
     const { result, loading } = await open(error);
