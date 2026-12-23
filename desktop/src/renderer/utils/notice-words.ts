@@ -102,6 +102,15 @@ export const SEND_HELD_BACK = {
   'card-waiting': 'Antigravity is waiting for your answer on a card. Answer it first, then send your message.',
   'signed-out': `Antigravity says you are not signed in. ${MESSAGE_NOT_SENT}`,
 } as const;
+/** The queue's reasons for refusing a send (QueueRefusalReason). */
+// Not MESSAGE_NOT_SENT: the words may be back in the box or kept as a message, so neither is claimed.
+export const QUEUE_REFUSED: Partial<Record<string, string>> = {
+  'too-many-files': "Too many files at once (32 at most). Your message wasn't sent.",
+  'file-too-large': "A file is too large to send (32 MB at most). Your message wasn't sent.",
+  'file-unreadable': "A file couldn't be read. Your message wasn't sent.",
+};
+/** Cancel or Send now pressed on a queued message that had already left the queue. */
+export const QUEUE_TOO_LATE = { cancel: 'Already sending — too late to cancel.', send: 'Already sending.' } as const;
 /** Names the picture to remove. A replacer function, so `$` in a file name is literal. */
 export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue not ready (retryable): nothing was sent. */
