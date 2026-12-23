@@ -850,7 +850,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && ownPages.length > 0 && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 select-none">
               <div className="text-sm font-medium text-fg-2">No page selected</div>
-              <div className="text-xs text-fg-muted">Pick one from the list, or create a page.</div>
+              <div className="text-xs text-fg-muted">Pick one from the list, or add a page.</div>
             </div>
           )}
           {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
