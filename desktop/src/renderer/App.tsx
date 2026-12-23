@@ -1153,11 +1153,14 @@ function AppInner() {
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStore.getState().get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
   // One way to run a slash command from outside the message box (drawer, skill, Settings). True = consumed here.
-  const runSlash = (sid: string, raw: string): boolean => runSlashResult(sid, dispatchSlashCommand({
-    raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
-    // Native /clear is durable-first — see deferUiEffectsToRuntime.
-    deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
-  }));
+  const runSlash = (sid: string, raw: string): boolean => {
+    noteThemeBuild(raw);
+    return runSlashResult(sid, dispatchSlashCommand({
+      raw, sessionId: sid, view: viewModes.get(sid) || 'chat', files: [], dispatch, timeline: [], callbacks: slashCallbacks,
+      // Native /clear is durable-first — see deferUiEffectsToRuntime.
+      deferUiEffectsToRuntime: registry.find(sid)?.provider === 'native',
+    }));
+  };
 
   const handleSelectCommand = useCallback(
     (entry: CommandEntry) => {
@@ -2716,7 +2719,6 @@ function AppInner() {
         onRunCommand={(command) => {
           // The command runs in the chat, which Settings would cover.
           closeSettings();
-          noteThemeBuild(command);
           if (!sessionId) {
             // With no chat open, the theme builder opens the new-chat dialog with the command waiting.
             if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }

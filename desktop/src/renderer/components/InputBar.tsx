@@ -855,6 +855,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // 'keep-files': one of the app's own commands ran. None takes attachments, so only the words clear.
   const sendMessage = useCallback(
     (message: string, files: Attachment[] = [], force = false): boolean | 'keep-files' => {
+      noteThemeBuild(message); // first: a continued past chat returns below
       // A past chat on the phone: nothing is running, so no gate or slash command applies. The bubble goes up
       // now, with a send id the restarted chat's real send reuses (submit-outgoing `sendId`); App starts the chat.
       if (onSendInstead) {
@@ -921,8 +922,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return false;
       }
-
-      noteThemeBuild(message);
 
       // Route slash commands through the central dispatcher BEFORE attachment
       // merging so the intercept sees the pristine command text (not "file.txt /clear").

@@ -118,7 +118,8 @@ const PREVIEW_DISMISSED_KEY = 'youcoded-preview-dismissed';
 const BUILDING_HERE_KEY = 'youcoded-theme-build-here';
 /** Call with any command or message this screen sends. */
 export function noteThemeBuild(sent: string): void {
-  if (!sent.startsWith('/theme-builder')) return;
+  // The command drawer and chips send the plugin-qualified name.
+  if (!/^\s*\/(?:[\w-]+:)?theme-builder(?![\w-])/i.test(sent)) return;
   try { sessionStorage.setItem(BUILDING_HERE_KEY, '1'); } catch { /* benign: this screen just keeps its own theme */ }
 }
 function previewShowsHere(): boolean {

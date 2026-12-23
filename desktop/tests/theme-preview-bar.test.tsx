@@ -69,6 +69,17 @@ it('a phone the theme is being built from still shows the preview', async () => 
   expect(view.result.current.theme).toBe('_preview');
 });
 
+it('a build started from the command list (the full skill name) counts too', async () => {
+  setConnectionMode('remote');
+  const view = await mount();
+  noteThemeBuild('/theme-builder-notes');
+  await pushReload('_preview');
+  expect(view.result.current.theme).toBe('mine');
+  noteThemeBuild('/wecoded-themes-plugin:theme-builder');
+  await pushReload('_preview');
+  expect(view.result.current.theme).toBe('_preview');
+});
+
 it('the preview folder is not listed as an installed theme of yours', () => {
   const entries = synthesizeLocalThemeEntries([], [{ slug: '_preview', manifest: {}, hasPreview: false }, { slug: 'mine', manifest: {}, hasPreview: false }]);
   expect(entries.map((e) => e.slug)).toEqual(['mine']);
