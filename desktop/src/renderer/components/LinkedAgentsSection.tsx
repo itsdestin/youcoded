@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { LinkedAgentView, LinkedAgentsWriteResult } from '../../shared/linked-agents';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { KNOWN_LINKED_AGENTS, type LinkedAgentView, type LinkedAgentsWriteResult } from '../../shared/linked-agents';
 import { Button, CARD_LEVEL_1, ErrorState, FieldError, LoadingState, SectionLabel, SettingRow, TextInput, Toggle } from './ui';
 import { getCapabilities } from '../platform';
+import { takeOtherAgentsRequest } from './linked-agents-nav';
 
 // Settings → Specialists → Other agents: the outside agents on this computer, each OFF until switched on, plus a
 // command of the person's own. Nothing here installs anything. The computer's own window only: a phone sees the
@@ -28,6 +29,23 @@ export default function LinkedAgentsSection() {
     }
   }, []);
   useEffect(() => { if (here) void load(); }, [here, load]);
+  // Sent here from the model list: the block sits under the specialists, so bring it into view.
+  const ref = useRef<HTMLElement>(null);
+  const sought = useRef(false);
+  const loaded = !!agents;
+  useEffect(() => {
+    const el = ref.current;
+    if (takeOtherAgentsRequest()) sought.current = true;
+    if (!sought.current || !loaded || !el?.parentElement) return;
+    const show = () => el.scrollIntoView?.({ block: 'start' });
+    show();
+    if (typeof ResizeObserver === 'undefined') return;
+    // The specialists above load after this block and push it down, so follow for a moment.
+    const observer = new ResizeObserver(show);
+    observer.observe(el.parentElement);
+    const done = setTimeout(() => { sought.current = false; observer.disconnect(); }, 1500);
+    return () => { observer.disconnect(); clearTimeout(done); };
+  }, [loaded]);
 
   const write = async (change: () => Promise<LinkedAgentsWriteResult>): Promise<boolean> => {
     setWriteError(null);
@@ -50,9 +68,12 @@ export default function LinkedAgentsSection() {
   };
 
   if (!here) return null;
+  // Codex and Pi need a separate adapter program, so it is named beside them.
+  const notInstalled = KNOWN_LINKED_AGENTS.filter((k) => !agents?.some((a) => a.id === k.id))
+    .map((k) => (k.command === k.id ? k.name : k.id === 'gemini' ? k.name : `${k.name} (${k.command})`));
 
   return (
-    <section data-testid="linked-agents">
+    <section ref={ref} data-testid="linked-agents">
       <SectionLabel className="mb-2">Other agents</SectionLabel>
       <p className="mb-2 text-2xs text-fg-dim leading-relaxed">
         In chats with the built-in assistant (not Claude Code), you can ask it to hand a task to another agent on this computer. Each one follows its own safety rules, not YouCoded’s, and may read, change or run things without asking you.
@@ -87,6 +108,9 @@ export default function LinkedAgentsSection() {
                 )}
               />
             ))}
+            {agents.length > 0 && notInstalled.length > 0 && (
+              <p className="px-1 text-2xs text-fg-muted">Also works with {notInstalled.join(', ')} once installed.</p>
+            )}
             {adding ? (
               <form className="space-y-2 px-1" onSubmit={(e) => { e.preventDefault(); void add(); }}>
                 <TextInput aria-label="Name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />

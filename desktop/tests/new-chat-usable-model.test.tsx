@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+// A new chat must not open preselected on a model that cannot start while another one can.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { renderHook, cleanup, waitFor, act } from '@testing-library/react';
+import { useNewSessionForm } from '../src/renderer/components/NewSessionForm';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+
+beforeEach(() => { Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: queueBrowserStorage() }); });
+afterEach(() => { cleanup(); delete (window as any).claude; });
+
+function bridge(state: string) {
+  (window as any).claude = {
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
+    claudeCode: { status: vi.fn().mockResolvedValue({ state }) },
+    providers: {
+      list: vi.fn().mockResolvedValue([{ id: 'mine', type: 'openai-compatible', label: 'Mine', ready: true }]),
+      catalog: vi.fn().mockResolvedValue([{ id: 'small', providerId: 'mine', label: 'Small' }]),
+    },
+    models: { onDownloadProgress: () => () => {} },
+  };
+}
+
+const form = () => renderHook(() => useNewSessionForm({ active: true }));
+
+describe('the preselected model on a new chat', () => {
+  it('moves off a signed-out Claude Code to a provider that is ready', async () => {
+    bridge('signed-out');
+    const { result } = form();
+    act(() => result.current.load({ cwd: '/w', model: 'sonnet' }));
+    await waitFor(() => expect(result.current.modelChoice).toEqual({ runtime: 'native', providerId: 'mine', modelId: 'small' }));
+  });
+
+  it('keeps Claude Code when it is signed in', async () => {
+    bridge('signed-in');
+    const { result } = form();
+    act(() => result.current.load({ cwd: '/w', model: 'sonnet' }));
+    await new Promise((r) => setTimeout(r, 30)); // settle (negative assertion): nothing may swap it
+    expect(result.current.modelChoice).toEqual({ runtime: 'claude', alias: 'sonnet' });
+  });
+
+  it('never swaps a model the person saved as their default', async () => {
+    bridge('signed-out');
+    const { result } = form();
+    act(() => result.current.load({ cwd: '/w', startModel: { runtime: 'claude', alias: 'opus[1m]' } }));
+    await new Promise((r) => setTimeout(r, 30)); // settle (negative assertion): nothing may swap it
+    expect(result.current.modelChoice).toEqual({ runtime: 'claude', alias: 'opus[1m]' });
+  });
+});

@@ -1,6 +1,6 @@
 // Owns a new-chat form: choices, model → create, fields. Hosts keep their buttons and what
 // follows Create.
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { TerminalStartWith } from './TerminalStartWith';
 import FolderSwitcher from './FolderSwitcher';
@@ -10,6 +10,8 @@ import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
 import { useFirstTimeGate, type FirstTimeGateOptions } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { useClaudeStatus, type CatalogRow, type ProviderRow } from './model/availability';
+import { claudeUnavailableReason } from '../../shared/claude-account-types';
 import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type PresetId, type Runtime,
@@ -33,6 +35,35 @@ export interface NewSessionPick {
   model: string | undefined;
 }
 
+/** With nothing chosen the form opens on Claude Code. Where that cannot start (signed out, not installed) and
+ *  another provider can, open on the other one instead: a preselection that cannot be used is a dead end. */
+function useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding }: {
+  active: boolean;
+  runtime: Runtime;
+  chosen: React.RefObject<boolean>;
+  setRuntime: (r: Runtime) => void;
+  setBinding: (b: Binding) => void;
+}) {
+  const { status } = useClaudeStatus();
+  const claudeUnusable = !!claudeUnavailableReason(status);
+  useEffect(() => {
+    if (!active || !claudeUnusable || runtime !== 'claude' || chosen.current || !getCapabilities().nativeSessions) return;
+    let cancelled = false;
+    void Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).then(([list, cat]) => {
+      if (cancelled || chosen.current || !Array.isArray(list) || !Array.isArray(cat)) return;
+      const ready = new Set((list as ProviderRow[]).filter((p) => p.ready).map((p) => p.id));
+      const usable = (cat as CatalogRow[]).filter((m) => ready.has(m.providerId));
+      const last = loadLastBinding();
+      const model = usable.find((m) => m.providerId === last?.providerId && m.id === last?.modelId) ?? usable[0];
+      if (!model) return;
+      setBinding({ providerId: model.providerId, modelId: model.id });
+      setRuntime('native');
+      // benign: Claude Code stays selected, and the picker says why it cannot start
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [active, claudeUnusable, runtime, chosen, setRuntime, setBinding]);
+}
+
 export function useNewSessionForm({ active, warning }: { active: boolean; warning?: FirstTimeGateOptions }) {
   const [cwd, setCwd] = useState('');
   const [skipSwitch, setDangerous] = useState(false);
@@ -47,6 +78,9 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   const [runtime, setRuntime] = useState<Runtime>(() => defaultRuntime());
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
   const nb = useNativeBinding({ active, runtime, binding, setBinding });
+  // Set once a person (or their saved default) has named a model: from then on it is never swapped.
+  const chosen = useRef(false);
+  useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding });
   const { preset, setPreset } = usePreset({ active, cwd });
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
   const { gate: gateSmallModel, dialog: smallModelDialog } = useFirstTimeGate('small-model', warning);
@@ -65,6 +99,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
 
   // Stable: only setters.
   const applyModelChoice = useCallback((c: ModelChoice) => {
+    chosen.current = true;
     if (c.runtime === 'claude') {
       setRuntime('claude');
       setModel(c.alias);
@@ -84,6 +119,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     setDangerous(false);
     setStartWith('');
     setModel(start.model || 'sonnet');
+    chosen.current = false;
     if (start.startModel) applyModelChoice(start.startModel);
   }, [applyModelChoice]);
 
