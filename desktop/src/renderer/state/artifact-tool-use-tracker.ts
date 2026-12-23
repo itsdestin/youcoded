@@ -38,6 +38,8 @@ export interface ArtifactToolUseTracker {
 
 const DEFAULT_REFRESH_DELAY_MS = 250;
 const TRACKED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'Read', 'SendUserFile', 'MakeDocument'];
+// What Write answers when the file was already there: the own engine's words, then Claude Code's.
+const REPLACED = /^(?:Overwrote |The file [\s\S]* has been (?:updated|overwritten))/;
 // Calls waiting for their answer: one can be refused by the person or fail (missing path, bad content), and
 // must then leave no trace. Capped so sessions dying mid-call cannot grow it.
 const PENDING_CALLS_CAP = 200;
@@ -49,18 +51,28 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
   let disposed = false;
 
   type Held = 'delivered' | 'create' | 'edit' | 'read';
-  const pendingCalls = new Map<string, { sessionId: string; files: string[]; type: Held; comment?: true }>();
+  const pendingCalls = new Map<string, { sessionId: string; files: string[]; type: Held; comment?: true; write?: boolean }>();
+  // Commands waiting for their answer: one can delete or move a listed file, which no file event reports.
+  const pendingCommands = new Map<string, string>();
 
-  const holdCall = (sessionId: string, toolUseId: string | undefined, raw: unknown[], type: Held, comment?: true) => {
+  const holdCall = (sessionId: string, toolUseId: string | undefined, raw: unknown[], type: Held, comment?: true, write?: boolean) => {
     if (!toolUseId) return;
     const files = raw.filter((f): f is string => typeof f === 'string' && f.length > 0);
     if (!files.length) return;
     if (pendingCalls.size >= PENDING_CALLS_CAP) pendingCalls.delete(pendingCalls.keys().next().value as string);
-    pendingCalls.set(toolUseId, { sessionId, files, type, comment });
+    pendingCalls.set(toolUseId, { sessionId, files, type, comment, write });
   };
 
-  const settleCall = (toolUseId: string | undefined, isError: boolean) => {
+  const settleCall = (toolUseId: string | undefined, isError: boolean, result: unknown) => {
     if (!toolUseId) return;
+    const commandSession = pendingCommands.get(toolUseId);
+    if (commandSession) {
+      // A failed command can still have removed something.
+      pendingCommands.delete(toolUseId);
+      const cwd = deps.getSessions()?.find?.((s) => s.id === commandSession)?.cwd;
+      if (cwd) scheduleRefresh(commandSession, cwd);
+      return;
+    }
     const pending = pendingCalls.get(toolUseId);
     if (!pending) return;
     pendingCalls.delete(toolUseId);
@@ -73,7 +85,8 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
       const resolved = resolveTrackedPath(file, projectRoot);
       const args: TrackerAppendArgs = {
         path: resolved.path, kind: resolved.kind, absolutePath: resolved.absolutePath,
-        type: pending.type, author: 'agent', toolUseId, ...(pending.comment ? { comment: true } : {}),
+        // A Write over a file that was already there is a change to it, not its creation.
+        type: pending.write && REPLACED.test(String(result ?? '')) ? 'edit' : pending.type, author: 'agent', toolUseId, ...(pending.comment ? { comment: true } : {}),
       };
       return Promise.resolve(deps.appendVersion(projectRoot, pending.sessionId, args))
         .catch((e) => log('[artifact-tracker] appendVersion (on result) failed', e));
@@ -104,7 +117,7 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
   const handle = (event: TranscriptEvent) => {
     if (disposed) return;
     if (!event?.type || !event?.sessionId) return;
-    if (event.type === 'tool-result') { settleCall(event.data?.toolUseId, event.data?.isError === true); return; }
+    if (event.type === 'tool-result') { settleCall(event.data?.toolUseId, event.data?.isError === true, event.data?.toolResult); return; }
     if (event.type !== 'tool-use') return;
     const toolName: string = event.data?.toolName ?? '';
     const isRead = toolName === 'Read';
@@ -116,12 +129,21 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
       if (comment.bare !== 'ReadFileComments') holdCall(event.sessionId, event.data?.toolUseId, [input.path], inside ? 'edit' : 'read', inside || undefined);
       return;
     }
+    if ((toolName === 'Bash' || toolName === 'PowerShell') && event.data?.toolUseId) {
+      if (pendingCommands.size >= PENDING_CALLS_CAP) pendingCommands.delete(pendingCommands.keys().next().value as string);
+      pendingCommands.set(event.data.toolUseId, event.sessionId);
+      return;
+    }
     if (!TRACKED_TOOLS.includes(toolName)) return;
     if (toolName === 'SendUserFile') { holdCall(event.sessionId, event.data?.toolUseId, Array.isArray(input.files) ? input.files : [], 'delivered'); return; }
     if (toolName === 'MakeDocument') { holdCall(event.sessionId, event.data?.toolUseId, [input.file_path], 'create'); return; }
     const targetPath = (typeof input.file_path === 'string' && input.file_path) || (typeof input.path === 'string' && input.path) || '';
     if (!targetPath) return;
-    if (!isRead) { holdCall(event.sessionId, event.data?.toolUseId, [targetPath], toolName === 'Write' ? 'create' : 'edit'); return; }
+    if (!isRead) {
+      const write = toolName === 'Write';
+      holdCall(event.sessionId, event.data?.toolUseId, [targetPath], write ? 'create' : 'edit', undefined, write);
+      return;
+    }
 
     // Reads are tracked for documents only; code and config reads would flood the drawer.
     if (categorizeArtifact(targetPath) !== 'document') return;
@@ -166,6 +188,7 @@ export function createArtifactToolUseTracker(deps: ArtifactToolUseTrackerDeps): 
     for (const { timer } of pendingRefresh.values()) clearTimeout(timer);
     pendingRefresh.clear();
     pendingCalls.clear();
+    pendingCommands.clear();
   };
 
   return { handle, dispose };
