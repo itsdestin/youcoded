@@ -502,6 +502,8 @@ export class ChatStore {
         const st = await this.state(version);
         if (!Number.isSafeInteger(n) || n < 0 || n > st.count) return null;
         if (n === 0) return hex(st.seeds.raw);
+        // WHY from memory: the value at the head is what every list from another device is compared with, a disk read per chat per list otherwise
+        if (n === st.count) return hex(st.h);
         const f = await this.fs.open(this.ixPath(st.dir), { create: false });
         try { return hex(this.mustRec(await f.read(recPos(n - 1), REC)).h); } finally { await f.close(); }
       });
