@@ -1,15 +1,13 @@
 // The integration detail page, on the same shell as the others (DetailPage.tsx). Only what an
-// integration DOES differs: Install / Connect / Uninstall and the "finish setup" command.
+// integration DOES differs: Install / Finish setup / Connect / Uninstall.
 import { isRemoteMode } from '../../platform';
-import React, { useState } from "react";
+import React from "react";
 import type { IntegrationEntry, IntegrationState } from "../../../shared/types";
 import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
 import type { PillTone } from "../ui/Pill";
 import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
 import { useOfflineInstall } from './InstallFavoriteCorner';
-import { copyText } from '../context-menu/clipboard';
-import { announceFailed } from '../../utils/announce';
 
 export type IntegrationCardItem = IntegrationEntry & { state: IntegrationState };
 
@@ -23,7 +21,6 @@ const PILL_TONE: Record<IntegrationStatus['tone'], PillTone> = {
 export function IntegrationDetailOverlay({
   item, onClose, onInstall, onConnect, onUninstall,
   statusBadge, iconUrl, platformBlocked, platformBlockedName,
-  setupHint, onDismissSetupHint, onOpenSetupSession,
 }: {
   item: IntegrationCardItem;
   onClose(): void;
@@ -34,10 +31,6 @@ export function IntegrationDetailOverlay({
   iconUrl?: string;
   platformBlocked: boolean;
   platformBlockedName: string | null;  // e.g. "macOS"; null = not blocked
-  // Shown when the integration has a postInstallCommand.
-  setupHint: { displayName: string; command: string } | null;
-  onDismissSetupHint(): void;
-  onOpenSetupSession(): void;
 }) {
   // Precedence: platform-blocked > planned > deprecated > install-error > install state. The
   // first three get no button: the status pill says it.
@@ -46,6 +39,8 @@ export function IntegrationDetailOverlay({
   const blocked = platformBlocked && !!platformBlockedName;
   const unavailable = blocked || item.status !== 'available';
   let actions: React.ReactNode = null;
+  // A setup command is run by the assistant in a chat; without one, Connect is the whole step.
+  const finishes = !!item.setup.postInstallCommand;
   if (!unavailable) {
     if (!s.installed) {
       // While failed, the notice below carries Try again.
@@ -54,7 +49,7 @@ export function IntegrationDetailOverlay({
       actions = (
         <DetailActions>
           <Button variant="secondary" size="lg" onClick={() => { void onUninstall(); }}>Uninstall</Button>
-          <Button size="lg" onClick={() => { void onConnect(); }}>Connect</Button>
+          <Button size="lg" onClick={() => { void onConnect(); }}>{finishes ? 'Finish setup' : 'Connect'}</Button>
         </DetailActions>
       );
     } else {
@@ -85,8 +80,11 @@ export function IntegrationDetailOverlay({
       {/* The installer only records errors from install(), so the action is install again. */}
       {s.error && !s.installed && !unavailable && <InstallFailed name={item.displayName} message={s.error} onRetry={() => { void onInstall(); }} />}
       {s.error && (s.installed || unavailable) && <Callout tone="danger">{s.error}</Callout>}
-      {setupHint && (
-        <SetupHint command={setupHint.command} onDismiss={onDismissSetupHint} onOpenSetupSession={onOpenSetupSession} />
+      {finishes && s.installed && !s.connected && !unavailable && (
+        <Callout tone="info" title="Installed — one step left">
+          Finish setup opens a chat where your assistant does the rest with you.
+          {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
+        </Callout>
       )}
     </DetailIdentity>
   );
@@ -143,40 +141,6 @@ function setupFacts(entry: IntegrationCardItem): Array<{ title: string; detail?:
   // The registry writes the company in lower case.
   if (entry.setup.requiresOAuth) out.push({ title: `Signs in with ${provider ? provider[0].toUpperCase() + provider.slice(1) : 'your account'}` });
   if (entry.platforms && entry.platforms.length > 0) out.push({ title: `Works on ${platformListDisplay(entry.platforms)}` });
-  if (entry.setup.postInstallCommand) out.push({ title: 'Finishes setup in a chat', detail: `Runs ${entry.setup.postInstallCommand}` });
+  if (entry.setup.postInstallCommand) out.push({ title: 'Your assistant finishes setup in a chat' });
   return out;
-}
-
-// The command the user must run, with Copy and a shortcut to a new "Set up <X>" chat that has it waiting
-// in the message box (typing it into a starting terminal raced the CLI's boot).
-function SetupHint({ command, onDismiss, onOpenSetupSession }: {
-  command: string;
-  onDismiss(): void;
-  onOpenSetupSession(): void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void copyText(command).then((ok) => {
-      if (!ok) { announceFailed('copy'); return; }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  };
-  return (
-    <Callout
-      tone="info"
-      title="Installed — one step left"
-      actionsPlacement="below"
-      actions={
-        <>
-          <Button variant="secondary" size="sm" onClick={onDismiss}>Dismiss</Button>
-          <Button variant="secondary" size="sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>
-          <Button size="sm" onClick={onOpenSetupSession}>Open new setup session</Button>
-        </>
-      }
-    >
-      To finish setup, run <code className="px-1 py-0.5 rounded bg-inset text-fg font-mono">{command}</code> in any chat.
-      {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
-    </Callout>
-  );
 }

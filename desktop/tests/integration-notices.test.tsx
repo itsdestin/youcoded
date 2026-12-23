@@ -28,13 +28,13 @@ const unsupported = Object.assign(new Error('remote-unsupported: integrations:co
 // settle: for negative assertions, let any late toast arrive first.
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
-const gmail = (state: Record<string, unknown>) => ({
+const gmail = (state: Record<string, unknown>, setup: Record<string, unknown> = {}) => ({
   slug: 'gmail', displayName: 'Gmail', tagline: 'Your mail', description: 'Mail', status: 'available', iconUrl: '', platforms: [],
-  setup: {}, state,
+  setup, state,
 });
 
-function claude(over: { connect?: any; install?: any; create?: any; state?: Record<string, unknown> } = {}) {
-  const list = vi.fn().mockResolvedValue([gmail(over.state ?? { installed: true, connected: false })]);
+function claude(over: { connect?: any; install?: any; create?: any; state?: Record<string, unknown>; setup?: Record<string, unknown> } = {}) {
+  const list = vi.fn().mockResolvedValue([gmail(over.state ?? { installed: true, connected: false }, over.setup)]);
   (window as any).claude = {
     skills: {
       listMarketplace: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
@@ -118,26 +118,25 @@ describe('finishing an integration\'s setup', () => {
   // The command goes into the ordinary new-chat dialog, unsent: the person's own model, never a fixed one.
   // "send it", not "press Enter": on a phone Enter does not send.
   const setup = expect.objectContaining({ title: 'Set up Gmail', initialInput: '/setup-gmail', subtitle: 'Pick which model runs the setup. The command waits in the message box until you send it.' });
-  it('"Open new setup session" after an install asks for that chat and creates none itself', async () => {
+  const chatSetup = { postInstallCommand: '/setup-gmail' };
+  it('after an install there is one "Finish setup", which asks for that chat and creates none itself', async () => {
     const create = vi.fn();
-    claude({ state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }), create });
+    const connect = vi.fn().mockResolvedValue(chatSetup);
+    const list = claude({ setup: chatSetup, state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue(chatSetup), connect, create });
     await openGmail();
+    list.mockResolvedValue([gmail({ installed: true, connected: false }, chatSetup)]);
     fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open new setup session' }));
-    expect(ask).toHaveBeenCalledWith(setup);
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish setup' }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
+    for (const gone of ['Open new setup session', 'Connect', 'Copy', 'Dismiss']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
     expect(create).not.toHaveBeenCalled();
   });
-  it('Connect opens the same chat rather than only showing the hint again', async () => {
-    claude({ connect: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }) });
-    await openGmail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
-    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
-  });
   // The new-chat box can be closed without using it.
-  it('Connect leaves the command on the page as well as in the new chat', async () => {
-    claude({ connect: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }) });
+  it('the button stays after the chat was asked for', async () => {
+    claude({ setup: chatSetup, connect: vi.fn().mockResolvedValue(chatSetup) });
     await openGmail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
-    expect(await screen.findByRole('button', { name: 'Open new setup session' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish setup' }));
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledWith(setup));
+    expect(screen.getByRole('button', { name: 'Finish setup' })).toBeInTheDocument();
   });
 });
