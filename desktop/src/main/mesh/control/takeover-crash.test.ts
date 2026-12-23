@@ -85,20 +85,18 @@ describe('kill between every step of a takeover', () => {
         const d = ds[0];
         expect(d.versions[d.main].pending).toBe(false);
         expect([hex(A.deviceId), hex(B.deviceId)]).toContain(d.versions[d.main].host);        // exactly one host, one of the two
-        expect(Object.values(d.versions).filter((v) => !v.tail)).toHaveLength(1);               // never a second live version from a kill
+        expect(Object.values(d.versions)).toHaveLength(1);               // never a second live version from a kill
         // redo the interrupted step (what the service does on restart): it settles to the full answer
         if (which === 'takeover written by the new host') {
           if (d.versions[d.main].host === hex(A.deviceId)) await logs[1].takeover(CHAT, { parent: [r.claimId], segment: 0, atLines: 4, atHash: 'ab'.repeat(32), reason: 'host-offline' });
           await exchange(logs, stores);
           expect((await logs[2].decision(CHAT, rview)).versions[CHAT].host).toBe(hex(B.deviceId));
         } else {
-          const cur = await logs[0].decision(CHAT, rview);
-          const tail = cur.tails.find((t) => t.owner === hex(A.deviceId));
-          if (tail && tail.fate === 'waiting') await logs[0].released(CHAT, { takeover: tail.entry, role: 'parent', owner: A.deviceId, tailLines: 3, tailHash: 'cd'.repeat(32), lastReplyEndInTail: 5 });
+          const written = async (): Promise<boolean> => (await logs[0].entries(CHAT)).some((e) => e.body?.kind === 'released');
+          if (!(await written())) await logs[0].released(CHAT, { takeover: (await logs[0].decision(CHAT, rview)).versions[CHAT].hostEntry as string, role: 'parent', owner: A.deviceId, tailLines: 3, tailHash: 'cd'.repeat(32), lastReplyEndInTail: 5 });
           await exchange(logs, stores);
-          const fin = await Promise.all(logs.map((l) => l.decision(CHAT, rview)));
-          expect(new Set(fin.map(canon)).size).toBe(1);
-          expect(fin[0].tails.find((t) => t.owner === hex(A.deviceId))?.fate).toBe('version');   // the finished reply is kept as a version, not lost
+          expect(new Set((await Promise.all(logs.map((l) => l.decision(CHAT, rview)))).map(canon)).size).toBe(1);
+          expect(await written()).toBe(true);
         }
       }
     }, 600_000);

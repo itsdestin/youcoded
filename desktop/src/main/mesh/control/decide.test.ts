@@ -79,11 +79,10 @@ describe('who hosts the chat', () => {
     const l = new Log(); l.mk(A, claim(A)); const d = run(l);
     expect(mainOf(d)).toMatchObject({ host: id(A), pending: false }); expect(d.takeover).toBe('none'); expect(d.control.host).toBe(id(A));
   });
-  it('a chip takeover (parent named): the new device hosts, no tail, settled', () => {
+  it('a chip takeover (parent named): the new device hosts, settled', () => {
     const l = new Log(); const c = l.mk(A, claim(A)); l.mk(B, takeover(B, [c], 4, 'chip'));
     const d = run(l);
     expect(mainOf(d).host).toBe(id(B)); expect(d.takeover).toBe('settled');
-    expect(d.tails.find((t) => t.owner === id(A))).toMatchObject({ fate: 'none' });
   });
   it('a takeover never leaves two hosts: a second concurrent takeover with no relation is PENDING, with the last known host', () => {
     const l = new Log(); const c = l.mk(A, claim(A));
@@ -98,7 +97,7 @@ describe('who hosts the chat', () => {
     const t1 = l.mk(B, takeover(B, [c], 4), [c]); const t2 = l.mk(C, takeover(C, [c], 6), [c]);
     l.mk(C, relation(t1, t2, true), [t1, t2]);
     const d = run(l);
-    expect(mainOf(d).host).toBe(id(C)); expect(Object.values(d.versions).filter((v) => !v.tail)).toHaveLength(1);
+    expect(mainOf(d).host).toBe(id(C)); expect(Object.values(d.versions)).toHaveLength(1);
     expect(d.status[t1.idHex]).toBe('loser');
   });
   it('relation "differ" makes two versions: the lower root keeps the chat id; the other has a root-named id and an alias', () => {
@@ -106,7 +105,7 @@ describe('who hosts the chat', () => {
     const t1 = l.mk(B, takeover(B, [c], 4), [c]); const t2 = l.mk(C, takeover(C, [c], 4), [c]);
     l.mk(C, relation(t1, t2, false), [t1, t2]);
     const d = run(l);
-    const live = Object.values(d.versions).filter((v) => !v.tail); expect(live).toHaveLength(2);
+    const live = Object.values(d.versions); expect(live).toHaveLength(2);
     expect(d.main).toBe(CHAT); expect(Object.keys(d.aliases).length).toBeGreaterThan(0);
     expect(noticesFor(d, { self: id(A), hostOnline: true, localLines: 4 }).some((n) => n.row === 'two-versions')).toBe(true);
   });
@@ -127,41 +126,6 @@ describe('who hosts the chat', () => {
   });
 });
 
-describe('tails: a finished reply is never thrown away', () => {
-  const setup = (): { l: Log; c: ParsedEntry; t: ParsedEntry } => { const l = new Log(); const c = l.mk(A, claim(A)); const t = l.mk(B, takeover(B, [c], 2)); return { l, c, t }; };
-  it('waiting until the old host speaks', () => { const { l } = setup(); expect(run(l).tails.find((t) => t.owner === id(A))?.fate).toBe('waiting'); });
-  it('an unfinished reply only is set aside (no version)', () => {
-    const { l, t } = setup(); l.mk(A, released(A, t, 'parent', A, 2, null));
-    const d = run(l); expect(d.tails.find((x) => x.owner === id(A))).toMatchObject({ fate: 'unfinished', version: null });
-    expect(noticesFor(d, { self: id(A), hostOnline: true, localLines: 4 })).toContainEqual({ row: 'continued-elsewhere', by: id(B), discardedUnfinished: true });
-  });
-  it('a finished reply becomes a second version', () => {
-    const { l, t } = setup(); l.mk(A, released(A, t, 'parent', A, 3, 5));
-    const d = run(l); const tail = d.tails.find((x) => x.owner === id(A))!;
-    expect(tail.fate).toBe('version'); expect(d.versions[tail.version as string]).toMatchObject({ tail: true, upTo: 5 });
-  });
-  it('a takeover marked `knowing` makes a deliberate version: no "two versions" prompt', () => {
-    const l = new Log(); const c = l.mk(A, claim(A)); const t = l.mk(B, takeover(B, [c], 2, 'host-offline', true)); l.mk(A, released(A, t, 'parent', A, 3, 5));
-    const d = run(l); expect(Object.values(d.versions).some((v) => v.tail && v.deliberate)).toBe(true);
-    expect(noticesFor(d, { self: id(C), hostOnline: true, localLines: 4 }).some((n) => n.row === 'two-versions')).toBe(false);
-  });
-  it('the longest release for one (takeover, owner, role) wins; a release by a device that is not the owner (and owner not removed) is ignored', () => {
-    const { l, t } = setup(); l.mk(A, released(A, t, 'parent', A, 1, null)); l.mk(A, released(A, t, 'parent', A, 3, 5)); l.mk(C, released(C, t, 'parent', A, 9, 9));
-    expect(run(l).tails.find((x) => x.owner === id(A))).toMatchObject({ fate: 'version' });
-  });
-  it('a release for the wrong role does not count', () => {
-    const { l, t } = setup(); l.mk(A, released(A, t, 'self', A, 3, 5));
-    expect(run(l).tails.find((x) => x.owner === id(A))?.fate).toBe('waiting');
-  });
-  it('the author of a takeover that lost owes its own tail ("self"), and the loser row says someone just took over', () => {
-    const l = new Log(); const c = l.mk(A, claim(A));
-    const t1 = l.mk(B, takeover(B, [c], 4), [c]); const t2 = l.mk(C, takeover(C, [c], 6), [c]); l.mk(C, relation(t1, t2, true), [t1, t2]);
-    const d = run(l);
-    expect(d.tails.find((x) => x.owner === id(B) && x.loser)).toMatchObject({ fate: 'waiting', kind: 'takeover' });
-    expect(noticesFor(d, { self: id(B), hostOnline: true, localLines: 4 })).toContainEqual({ row: 'lost-race', winner: id(C), by: id(B) });
-  });
-});
-
 describe('delete and restore', () => {
   it('deleted; restored (having seen it) undoes it; a delete concurrent with a restore stays', () => {
     const l = new Log(); const c = l.mk(A, claim(A));
@@ -177,10 +141,9 @@ describe('delete and restore', () => {
     expect(mainOf(run(l)).deleted).toBe(true);
     expect(readFileSync(new URL('./decide.ts', import.meta.url), 'utf8')).not.toMatch(/\.at\b|Date\.now|new Date/);   // the answer cannot depend on a clock
   });
-  it('a deleted chat: the notice rows are empty, and tails go with it', () => {
-    const l = new Log(); const c = l.mk(A, claim(A)); const t = l.mk(B, takeover(B, [c], 2)); l.mk(A, released(A, t, 'parent', A, 3, 5)); l.mk(A, { kind: 'deleted' });
-    const d = run(l);
-    expect(d.tails.find((x) => x.owner === id(A))?.fate).toBe('removed-with-version'); expect(noticesFor(d, { self: id(A), hostOnline: false, localLines: 1 })).toEqual([]);
+  it('a deleted chat: the notice rows are empty', () => {
+    const l = new Log(); const c = l.mk(A, claim(A)); l.mk(B, takeover(B, [c], 2)); l.mk(A, { kind: 'deleted' });
+    expect(noticesFor(run(l), { self: id(A), hostOnline: false, localLines: 1 })).toEqual([]);
   });
   it('round 15 C-10: a delete leaves alone a version whose host entry its author never saw, and says so', () => {
     const l = new Log(); const c = l.mk(A, claim(A));
@@ -195,7 +158,7 @@ describe('delete and restore', () => {
     l.mk(A, { kind: 'deleted' }, [c]);
     const t1 = l.mk(B, takeover(B, [c], 4), [c]); const t2 = l.mk(C, takeover(C, [c], 4), [c]); l.mk(C, relation(t1, t2, false), [t1, t2]);
     const d = run(l);
-    expect(Object.values(d.versions).filter((v) => !v.tail).every((v) => v.deleted)).toBe(true);
+    expect(Object.values(d.versions).every((v) => v.deleted)).toBe(true);
   });
 });
 
@@ -237,11 +200,11 @@ describe('order, duplication, the roster', () => {
     const gone = roster([A, B, C], [{ by: A, target: B }]).view;
     const d = decide(CHAT, l.all, gone);
     expect(d.takeover).toBe('settled');
-    expect(Object.values(d.versions).filter((v) => !v.tail).map((v) => v.hostEntry).sort()).toEqual([t1.idHex, t2.idHex].sort());
+    expect(Object.values(d.versions).map((v) => v.hostEntry).sort()).toEqual([t1.idHex, t2.idHex].sort());
     // a relation written later (the longer side's host compared the lines) still merges them
     l.mk(C, relation(t1, t2, true), [t1, t2]);
     const merged = decide(CHAT, l.all, gone);
-    expect(Object.values(merged.versions).filter((v) => !v.tail).map((v) => v.hostEntry)).toEqual([t2.idHex]);
+    expect(Object.values(merged.versions).map((v) => v.hostEntry)).toEqual([t2.idHex]);
   });
   it('mutual removal is the roster\'s answer (first-admitted stays); decide just follows it', () => {
     const l = new Log(); l.mk(A, claim(A));
@@ -286,7 +249,7 @@ describe('independent-test defects (review 2026-12-04), each from the tester\'s 
     const tb = l.mk(B, takeover(B, [c], 4), [c]); const tc = l.mk(C, takeover(C, [c], 4), [c]); const td = l.mk(D, takeover(D, [c], 4), [c]);
     l.mk(B, relation(tb, tc, false), [tb, tc]); l.mk(B, relation(tb, td, false), [tb, td]); l.mk(C, relation(tc, td, false), [tc, td]);
     const d = decide(CHAT, l.all, roster([A, B, C, D]).view);
-    const live = Object.values(d.versions).filter((v) => !v.tail);
+    const live = Object.values(d.versions);
     expect(live).toHaveLength(3); expect(new Set(live.map((v) => v.id)).size).toBe(3);
     expect(new Set(live.map((v) => v.host)).size).toBe(3);
     expect(new Set([tb, tc, td].map((t) => d.entryVersion[t.idHex])).size).toBe(3);
@@ -328,22 +291,13 @@ describe('independent-test defects (review 2026-12-04), each from the tester\'s 
     l.mk(B, takeover(B, [c], 4, 'chip')); l.mk(A, { kind: 'deleted', version: sid });
     expect(decide(CHAT, l.all, roster([A, B]).view).versions[CHAT].deleted).toBe(true);
   });
-  it('F3a: the old host is not told "continued on X" about a takeover that lost', () => {
-    const l = new Log(); const c = l.mk(A, claim(A));
-    const tc = l.mk(C, takeover(C, [c], 7, 'chip'), [c]); const td = l.mk(D, takeover(D, [c], 0, 'host-offline'), [c]);
-    l.mk(D, relation(tc, td, true), [tc, td]);
-    const d = decide(CHAT, l.all, roster([A, B, C, D]).view);
-    expect(noticesFor(d, { self: id(A), hostOnline: true, localLines: 4 }).some((n) => n.row === 'continued-elsewhere' && n.by === id(D) && d.status[td.idHex] === 'loser')).toBe(false);
-  });
-  it('F3b: a device that is the current host is never shown "X just took over" about itself', () => {
+  it('F3b: a device whose takeover is an older one on the winning line is the host', () => {
     const l = new Log(); const c = l.mk(A, claim(A));
     const tb = l.mk(B, takeover(B, [c], 4, 'chip'), [c]); const td = l.mk(C, takeover(C, [tb], 4, 'chip'), [tb]);
     const tb2 = l.mk(B, takeover(B, [td], 4, 'chip'), [td]); l.mk(B, relation(tb, tb2, true), [tb2]);
     const r = roster([A, B, C], [{ by: A, target: C }]);
     const d = decide(CHAT, l.all, r.view);
     expect(d.versions[CHAT].host).toBe(id(B));
-    expect(noticesFor(d, { self: id(B), hostOnline: true, localLines: 4 }).map((n) => n.row)).not.toContain('lost-race');
-    expect(d.tails.filter((t) => t.owner === id(B) && t.loser)).toHaveLength(0);   // B's older takeover is on the winner's own line: nothing owed
   });
   it('F4: a chain of 6,000 takeovers does not overflow the stack, and decides in time', () => {
     const l = new Log(); let prev = l.mk(A, claim(A)); const who = [A, B];
@@ -355,15 +309,6 @@ describe('independent-test defects (review 2026-12-04), each from the tester\'s 
   }, 120_000);
 });
 
-describe('independent-test defects: a finished reply is never lost to a disagreeing longer release', () => {
-  it('two releases for one key disagree: a shorter one with a finished reply beats a longer one that says none finished', () => {
-    const l = new Log(); const c = l.mk(A, claim(A)); const t = l.mk(B, takeover(B, [c], 2));
-    l.mk(A, released(A, t, 'parent', A, 2, 2)); l.mk(A, released(A, t, 'parent', A, 3, null));
-    const d = decide(CHAT, l.all, roster([A, B, C]).view);
-    expect(d.tails.find((x) => x.owner === id(A))).toMatchObject({ fate: 'version' });
-  });
-});
-
 describe('the order rule: a person\'s "Continue here" wins over a line that has none since the split (move rebuild step 5)', () => {
   // the split: A moved to B, B wrote a lot and the chat went on by moves; C, which knew only A's claim, pressed Continue here at 4 lines
   const split = (mine: 'host-offline' | 'chip' = 'host-offline'): { l: Log; theirs: ParsedEntry; here: ParsedEntry; c: ParsedEntry } => {
@@ -372,7 +317,7 @@ describe('the order rule: a person\'s "Continue here" wins over a line that has 
     const here = l.mk(C, takeover(C, [c], 4, mine), [c]);
     return { l, theirs, here, c };
   };
-  const live = (d: Decision) => Object.values(d.versions).filter((v) => !v.tail);
+  const live = (d: Decision) => Object.values(d.versions);
   it('it is the chat at once, without any comparison, and the longer line stays a second version', () => {
     const { l, theirs, here } = split(); const d = run(l);
     expect(mainOf(d)).toMatchObject({ host: id(C), hostEntry: here.idHex, pending: false, compare: [theirs.idHex, here.idHex].sort() });

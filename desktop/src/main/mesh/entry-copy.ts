@@ -1,0 +1,134 @@
+// "Which stored copy does this mean?", answered in ONE place (move rebuild, after step 5). A device can hold several copies of a chat written by the same device (a
+// line that lost, then the line it carried on with), so "the longest" or "the first one by that writer" picks the wrong one. A control entry names its line by a
+// count of lines and the chain value there; only a copy that has them is that line.
+import { countsForCombine, scanCombine, scanPrefix, type LineSource } from './control/combine-chain';
+import type { ParsedEntry } from './control/fold';
+import type { ChatStore } from './store';
+
+export interface StoredCopy {
+  /** Version id, hex. */
+  id: string;
+  writer: string;
+  /** `<device>:<takeover entry>` for the copy a takeover made; null for the copy a device's own chat file is read into. */
+  token: string | null;
+  /** 0, or which rewrite of the writer's chat file this copy is (chat-feed.ts `feedGeneration`). */
+  generation: number;
+  local: Buffer;
+  lines: number;
+  /** The raw chain value at `lines`. */
+  hash: string;
+}
+type Store = Pick<ChatStore, 'head' | 'hashAt' | 'read'>;
+
+/** Longest first; a tie by id, so every device orders the same copies the same way. */
+export const byLength = (a: { lines: number; id: string }, b: { lines: number; id: string }): number => b.lines - a.lines || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** Remembered per store, so a big chat is not read again on every list: an answer stands while the part of `w` that was compared is unchanged. */
+interface Memo { scans: Map<string, { hash: string; counted: number; value: string }>; pairs: Map<string, { x: string; rawLines: number; at: string; ok: boolean }> }
+const memos = new WeakMap<object, Memo>();
+const seen = new WeakMap<object, Map<string, { at: string; lines: number }>>();
+const values = new WeakMap<object, Map<string, string>>();
+
+/** The chain value of a copy at `n` lines. Remembered while the copy's head is unchanged: the chat list asks the same questions every time it is drawn. */
+async function valueAt(store: Store, c: { local: Buffer; lines: number; hash: string }, n: number): Promise<string | null> {
+  if (n === c.lines && c.hash) return c.hash;
+  const m = values.get(store) ?? (values.set(store, new Map()), values.get(store) as Map<string, string>);
+  const key = `${c.local.toString('hex')}|${c.hash}|${n}`;
+  const have = m.get(key);
+  if (have !== undefined) return have;
+  const v = await store.hashAt(c.local, 0, n);
+  if (v !== null) m.set(key, v);
+  return v;
+}
+
+/** Lines a program leaves behind when it closes: a copy that differs only in these has nothing a person would look for. WHY so narrow: showing an extra version is acceptable, hiding one is not. */
+function leftOver(line: Buffer): boolean {
+  if (!countsForCombine(line)) return true;
+  try {
+    const o = JSON.parse(line.toString('utf8')) as { type?: unknown; attachment?: { type?: unknown } };
+    return o.type === 'custom-title' || (o.type === 'attachment' && o.attachment?.type !== 'queued_command');   // (queued_command is a message typed while the assistant was busy)
+  } catch { return false; /* benign: a line that cannot be read counts */ }
+}
+/** How many lines of `x` there are up to its last one that matters. */
+async function toLastThatMatters(store: Store, x: StoredCopy): Promise<number> {
+  const byCopy = seen.get(store) ?? (seen.set(store, new Map()), seen.get(store) as Map<string, { at: string; lines: number }>);
+  const key = x.local.toString('hex');
+  const have = byCopy.get(key);
+  if (have && have.at === x.hash) return have.lines;
+  let n = x.lines;
+  while (n > 0) {
+    const from = Math.max(0, n - 32);
+    const batch = await store.read(x.local, 0, from, n);
+    if (batch === 'evicted') return x.lines;
+    let i = batch.length;
+    while (i > 0 && leftOver(batch[i - 1])) i--;
+    n = from + i;
+    if (i > 0) break;
+  }
+  byCopy.set(key, { at: x.hash, lines: n });
+  return n;
+}
+const sourceOf = (store: Store, local: Buffer): LineSource => ({ lines: async () => (await store.head(local)).lines, read: (a, b) => store.read(local, 0, a, b) });
+
+/** Does copy `w` hold every line of copy `x` that matters (in order, from the start)? Judged only from lines THIS device holds: nothing another device SAYS can make it true. Unknown (bodies not here) is false. */
+export async function containedIn(store: Store, chatId: string, x: StoredCopy, w: StoredCopy): Promise<boolean> {
+  if (x.local.equals(w.local)) return false;
+  const lines = await toLastThatMatters(store, x);
+  if (lines < x.lines) x = { ...x, lines, hash: (await valueAt(store, x, lines)) ?? '' };
+  if (w.lines >= x.lines && (x.lines === 0 || (await valueAt(store, w, x.lines)) === x.hash)) return true;
+  // the raw lines differ; the conversation may still be the same (the assistant writes its own bookkeeping lines differently on each device)
+  const m = memos.get(store) ?? (memos.set(store, { scans: new Map(), pairs: new Map() }), memos.get(store) as Memo);
+  const xKey = x.local.toString('hex');
+  let sc = m.scans.get(xKey);
+  if (!sc || sc.hash !== x.hash) {
+    const part = x.lines;
+    const scan = await scanCombine(chatId, { lines: async () => part, read: (a, b) => store.read(x.local, 0, a, b) });
+    if (!scan) return false;
+    sc = { hash: x.hash, counted: scan.lines, value: scan.hash };
+    m.scans.set(xKey, sc);
+  }
+  if (sc.counted === 0) return false;   // bookkeeping only, and not the same bytes: nothing shows the other copy has it
+  const pk = `${xKey}|${w.local.toString('hex')}`;
+  const have = m.pairs.get(pk);
+  if (have && have.x === x.hash && (await valueAt(store, w, have.rawLines)) === have.at) return have.ok;
+  const got = await scanPrefix(chatId, sourceOf(store, w.local), sc.counted);
+  if (!got) return false;
+  const ok = got.value === sc.value;
+  const at = await store.hashAt(w.local, 0, got.rawLines);
+  if (at !== null) m.pairs.set(pk, { x: x.hash, rawLines: got.rawLines, at, ok });
+  return ok;
+}
+
+/**
+ * The stored copy that IS the line a claim or takeover entry names, or undefined when no copy here has that line. In order: the copy the takeover itself made; the
+ * named device's own copy that has the line (it kept its file and carried on in it); the copy of an entry it took over from; any device's copy that has it.
+ */
+export async function copyFor(store: Store, chatId: string, entryId: string, entries: ReadonlyMap<string, ParsedEntry>, copies: readonly StoredCopy[]): Promise<StoredCopy | undefined> {
+  const body = entries.get(entryId)?.body;
+  if (!body || (body.kind !== 'claim' && body.kind !== 'takeover')) return undefined;
+  const host = body.kind === 'claim' ? body.host : body.to;
+  const point = body.kind === 'claim' ? body.head : { lines: body.atLines, hash: body.atHash };
+  const has = async (c: StoredCopy): Promise<boolean> => c.lines >= point.lines && (point.lines === 0 || (await valueAt(store, c, point.lines)) === point.hash);
+  const holders: StoredCopy[] = [];
+  for (const c of [...copies].sort(byLength)) if (await has(c)) holders.push(c);
+  const token = `${host}:${entryId}`;
+  let found = holders.find((c) => c.token === token);
+  // WHY the device's own-file copy is taken instead when it holds all of the takeover's copy and more: it kept its file and carried on in it
+  if (found) for (const c of holders) { if (c.writer === host && c.token === null && c.lines > found.lines && (await containedIn(store, chatId, found, c))) { found = c; break; } }
+  found ??= holders.find((c) => c.writer === host);
+  for (const p of !found && body.kind === 'takeover' ? [...body.parent].sort() : []) {
+    const c = await copyFor(store, chatId, p, entries, copies);
+    if (c && holders.includes(c)) { found = c; break; }
+  }
+  found ??= holders[0];
+  // WHY a later rewrite of the device's chat file wins although it may not have the entry's line: the feed reads a rewritten file into a new copy and writes there
+  // from then on (two-computer run 11: the takeover's own copy was the shorter, older one and the chat resumed without the newest turns)
+  const rewrite = copies.filter((c) => c.writer === host && c.generation > 0).sort((a, b) => b.generation - a.generation)[0];
+  return rewrite && (!found || rewrite.lines > found.lines) ? rewrite : found;
+}
+
+/** For a chat whose device was removed: the longest copy that holds all of `from`. WHY: the removed device can hand over nothing more, so a copy that carries its lines on (the same device paired again) IS the chat. */
+export async function carriedForward(store: Store, chatId: string, from: StoredCopy, copies: readonly StoredCopy[]): Promise<StoredCopy> {
+  for (const c of [...copies].sort(byLength)) if (c.lines > from.lines && (await containedIn(store, chatId, from, c))) return c;
+  return from;
+}

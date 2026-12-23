@@ -20,7 +20,7 @@ describe('the chat list never hides what a device holds', () => {
     const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: (d) => d === hex(A.deviceId), isRemoved: () => false };
     const dec = decide(CHAT, [claim, takeover], roster);
     expect(dec.parked).toEqual([takeover.idHex]);                              // held, never applied
-    expect(Object.values(dec.versions).filter((v) => v.tail).length).toBe(0);  // and it has no version row of its own
+    expect(Object.values(dec.versions)).toHaveLength(1);         // and it has no version row of its own
 
     // this device holds 6 lines of the chat (A's copy)
     const wire = Buffer.alloc(16, 7); const local = Buffer.alloc(16, 8);

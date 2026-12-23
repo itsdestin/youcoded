@@ -24,6 +24,10 @@ const KEPT: Array<[string, Sequence]> = [
   ['two offline "Continue here"s keep both lines', seq(3, [step('offline', 2, false), step('offline', 1, false), step('continue', 1, false), step('continue', 2, false), step('say', 1, false), step('say', 2, false), step('online', 1, false), step('online', 2)])],
   ['a device that comes back with an old session does not go on running it', seq(3, [step('offline', 0, false), step('continue', 2, false), step('say', 2, false), step('online', 0), move(-1, 0), step('say')])],
   ['a chat is not moved away from under a waiting message', seq(2, [step('queue'), move(-1, 1), step('say')])],
+  // several presses of "Continue here", by the same and by different devices cut off from each other, then with one of them off or removed (review of move rebuild step 5)
+  ['a second press by the device that lost never brings its lost line back', seq(3, [step('say'), step('offline', 1), step('offline', 2), step('continue', 1), step('say', 1), step('continue', 2), step('say', 2), step('online', 1), step('online', 2), step('continue', 1), step('say', 1), step('continue', 2), step('say', 2), step('offline', 1), step('continue', 0)])],
+  ['the same with the losing device removed before the last press', seq(4, [step('say'), step('offline', 1), step('offline', 2), step('continue', 1), step('say', 1), step('continue', 2), step('say', 2), step('say', 2), step('online', 1), step('online', 2), step('continue', 1), step('remove', 1), step('continue', 0)])],
+  ['three presses in a row by two devices, neither hearing the other', seq(3, [step('say'), step('offline', 1), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('continue', 2), step('online', 1), step('continue', 1), step('say', 1), step('remove', 2), step('continue', 0)])],
 ];
 const KNOWN: Array<[string, Sequence]> = [
   ['failed-move-left-on-target', seq(4, [{ k: 'move', by: 3, to: 1, fault: null, settle: false }, { k: 'kill', d: 1, after: 12, settle: true }, move(1, 0, 'start')])],

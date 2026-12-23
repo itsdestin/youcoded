@@ -2475,8 +2475,6 @@ export class MeshService {
   }
   // ---------------------------------------------------------------- host changes (design 5.4, 2.1, 2.6, 2.7): engine actions, no screen yet
   private get hostChange(): HostChange { if (!this.#hostChange) throw new Error('the control log is not running'); return this.#hostChange; }
-  /** Write what this device owes for the chat now (the old host speaking for the tail it holds). Done by itself when the device learns of a takeover. */
-  releaseChat(chat: string): Promise<string[]> { return this.hostChange.releaseChat(chat); }
   /** Delete one version of a chat everywhere. The version is ALWAYS named by its stableId (chats()[i].logicalVersions[].stableId), the one being looked at. */
   deleteChat(chat: string, stableId: string): Promise<string> { return this.hostChange.deleteChat(chat, stableId); }
   /** Bring a deleted version back. */

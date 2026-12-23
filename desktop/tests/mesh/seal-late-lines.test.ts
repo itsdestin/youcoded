@@ -57,8 +57,7 @@ describe('lines the old holder writes after its seal', () => {
       await settle(A, B);
       for (const d of [A, B]) {
         const r = (await rowOf(d))!;
-        expect(r.logicalVersions, `${d.name} lists one version`).toHaveLength(1);
-        expect(r.notices.filter((n) => n.row === 'continued-elsewhere' && (n as { discardedUnfinished?: boolean }).discardedUnfinished), `${d.name} says nothing was discarded`).toEqual([]);
+        expect(r.versions, `${d.name} lists no second version`).toHaveLength(1);
       }
     }, 300_000);
   }
@@ -68,10 +67,10 @@ describe('lines the old holder writes after its seal', () => {
       const sealed = [...done(1), ...done(2)];
       const { A, B } = await movedTwo(sealed, done(3), when);
       await settle(A, B);
-      await W.until(async () => (await rowOf(A))?.logicalVersions.length === 2 && (await rowOf(B))?.logicalVersions.length === 2, 'both list the old holder\'s late reply as a second version', 90_000, 250);
+      await W.until(async () => (await rowOf(A))?.versions.length === 2 && (await rowOf(B))?.versions.length === 2, 'both list the old holder\'s late reply as a second version', 90_000, 250);
       for (const d of [A, B]) {
         const r = (await rowOf(d))!;
-        expect(r.logicalVersions, `${d.name}: the main chat and the old holder's late reply`).toHaveLength(2);
+        expect(r.versions, `${d.name}: the main chat and the old holder's late reply`).toHaveLength(2);
         await mainIsTheSealedHead(d, sealed);
         expect((await d.svc.chats()).filter((x) => x.chatId !== CHAT && x.chatId.includes(SESSION.slice(0, 8))), `${d.name}: no other chat appeared`).toEqual([]);
       }
@@ -104,20 +103,20 @@ describe('lines the old holder writes after its seal', () => {
       const sealed = [...done(1), ...done(2)];
       const { A, B } = await movedTwo(sealed, stopped, when);
       await settle(A, B);
-      await W.until(async () => (await rowOf(A))?.logicalVersions.length === 2 && (await rowOf(B))?.logicalVersions.length === 2, 'both list the late stopped prompt as a second version', 90_000, 250);
+      await W.until(async () => (await rowOf(A))?.versions.length === 2 && (await rowOf(B))?.versions.length === 2, 'both list the late stopped prompt as a second version', 90_000, 250);
       for (const d of [A, B]) await mainIsTheSealedHead(d, sealed);
     }, 300_000);
   }
 
   // review round 2: the first late reply made the side version, and a second one written afterwards stayed outside it
-  it('a SECOND finished late reply, written after the first was already kept, is kept in the same side version (every finished late reply ends up in it)', async () => {
+  it('a SECOND finished late reply, written after the first was already kept, is in the same second version (every late reply ends up in it)', async () => {
     const { A, B } = await movedTwo([...done(1), ...done(2)], done(3), 'after-takeover');
     await settle(A, B);
-    const upTo = async (d: Dev): Promise<number> => { const dec = await (d.svc as unknown as { hostChange: { decision: (c: string) => Promise<{ versions: Record<string, { tail?: boolean; upTo?: number }> }> } }).hostChange.decision(CHAT); return Math.max(0, ...Object.values(dec.versions).filter((v) => v.tail).map((v) => v.upTo ?? 0)); };
-    await W.until(async () => (await upTo(A)) > 0 && (await upTo(B)) > 0, 'both list the first late reply as a side version', 90_000, 250);
-    const first = await upTo(A);
+    /** The second version's words on a device, '' while it lists none. */
+    const side = async (d: Dev): Promise<string> => { const r = await rowOf(d); const v = r?.versions.find((x) => x.version !== r.mainVersion); return v ? Buffer.concat(await d.svc.chatLines(v.version, 0, v.lines)).toString('utf8') : ''; };
+    await W.until(async () => (await side(A)).includes('h3') && (await side(B)).includes('h3'), 'both list the first late reply as a second version', 90_000, 250);
     fs.appendFileSync(fileOf(A), Buffer.concat(done(4))); await A.svc.chatFeedPoke();             // the old holder finishes ANOTHER reply
-    await W.until(async () => (await upTo(A)) > first && (await upTo(B)) > first, 'the side version grows to hold the second late reply on both devices', 90_000, 250);
-    for (const d of [A, B]) expect((await rowOf(d))!.logicalVersions, `${d.name}: still the chat and ONE side version`).toHaveLength(2);
+    await W.until(async () => (await side(A)).includes('h4') && (await side(B)).includes('h4'), 'the second version grows to hold the second late reply on both devices', 90_000, 250);
+    for (const d of [A, B]) expect((await rowOf(d))!.versions, `${d.name}: still the chat and ONE second version`).toHaveLength(2);
   }, 400_000);
 });

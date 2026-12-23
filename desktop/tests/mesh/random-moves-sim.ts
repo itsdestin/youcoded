@@ -256,7 +256,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     return true;
   };
   const check = async (quietNow: boolean): Promise<void> => {
-    const mains: string[] = [];
+    const mains: string[] = []; const lists: string[] = [];
     for (const d of live()) {
       const { rows, host, copies } = await view(d);
       if (!quietNow && rows === 0) continue;
@@ -268,7 +268,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (claim && host === claim.on) claim.aware.add(d);
       if (!quietNow) continue;
       const main = new Set(copies.find((c) => c.main)?.marks ?? []); const all = new Set(copies.flatMap((c) => c.marks));
-      mains.push([...main].join(''));
+      mains.push([...main].join('')); lists.push(copies.map((c) => c.marks.join('')).sort().join(' / '));
       const shown = `${d} main=${[...main].join('')} others=${copies.filter((c) => !c.main).map((c) => c.marks.join('')).join('|')}`;
       for (const m of written) if (!exempt.has(m.id) && !all.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'late-write-lost' : m.id[1] === 'p' ? 'message-lost' : 'reply-lost', `${m.id} (written on ${m.on}) is on no screen of ${shown}`);
       // (a reply with no "turn took" line after it cannot be told from one still being written: once a device is cut off it may move to the second version, never out of sight)
@@ -283,6 +283,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     }
     if (!quietNow) return;
     if (new Set(mains).size > 1) breaksNow('disagree', `the main chat differs between devices: ${mains.join(' / ')}`);
+    // once everyone has heard everything, every device lists the same versions
+    if (live().every(online) && new Set(lists).size > 1) breaksNow('lists-differ', `the versions differ between devices: ${lists.join('  |  ')}`);
     for (const m of marksOf(mains[0] ?? '')) inMain.add(m);
     const open = live().filter((d) => app[d].open && app[d].fault !== 'old-stuck');
     if (open.length > 1) breaksNow('two-running', `${open.join(' and ')} both run the chat`);
@@ -385,7 +387,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       case 'continue': {
         // (the screens offer it only for a chat on another device, or on none)
         if ((await hostOf(d)) === d) return step({ k: 'open', d: s.d, settle: s.settle });
-        const wasOpen = app[d].open; const owner = await hostOf(d);
+        const wasOpen = app[d].open; const owner = await hostOf(d); const saw = new Set(marksOf(await mainOf(d)));
         const r = await drive(d, `Continue here on ${d}`, async () => {
           const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT });
           // the window then resumes the chat where the answer says
@@ -396,6 +398,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
         // two "Continue here"s by devices that did not know of each other: either may win
         if (ok) claim = !claim || claim.aware.has(d) ? { on: d, aware: new Set([d]) } : null;
+        // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
+        if (ok) for (const m of inMain) if (!saw.has(m)) inMain.delete(m);
         told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner };
         return;
       }

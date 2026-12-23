@@ -182,6 +182,7 @@ const S1 = '0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b7f10';
 const S2 = '7d2c91aa-3b4e-4c55-8a10-5f6e7d8c9b01';
 const exchange = (n: number, sessionId: string) => [cc.user(`question ${n}`, { sessionId }), cc.block(`m${n}a`, 'end_turn', 'text', { sessionId }), cc.turnDuration()];
 const chatPath = (claudeDir: string, id: string): string => { const d = path.join(claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true }); return path.join(d, `${id}.jsonl`); };
+const dbg = async (n: string): Promise<unknown> => { const out = []; for (const c of await W.get(n).chats()) for (const v of c.versions) out.push([c.chatId.slice(-6), v.version.slice(0, 4), v.writerName, v.lines, c.mainVersion === v.version, v.state, (await W.get(n).chatLines(v.version, 0, v.lines)).map((l) => `${JSON.parse(l.toString()).type}:${l.length}`).join(' ')]); return out; };
 const rows = async (n: string): Promise<string[]> => (await W.get(n).chats()).map((c) => `${c.chatId.slice(-6)}:${c.versions.length}:${c.versions.map((v) => v.lines).join('/')}`).sort();
 
 async function removedWorld() {
@@ -226,7 +227,8 @@ describe('a removed device is paired again (more cases)', () => {
     await W.get('C').chatFeedPoke();
     await W.pair('A', 'C');
     await W.settle(['A', 'B', 'C']);
-    for (const n of ['A', 'B', 'C']) await until(async () => (await rows(n)).includes('8c9b01:1:6'), `${n} lists the grown chat once with all six lines`, 60_000);
+    try { for (const n of ['A', 'B', 'C']) await until(async () => (await rows(n)).includes('8c9b01:1:6'), `${n} lists the grown chat once with all six lines`, 60_000); }
+    catch (e) { console.log(JSON.stringify([await dbg('A'), await dbg('C')])); throw e; }
   }, 240_000);
 
   it('into a DIFFERENT set: it joins as a new member there, its companions of the old set are not dragged along, and the old set still lists it as removed', async () => {

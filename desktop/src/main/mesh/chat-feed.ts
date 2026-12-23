@@ -124,6 +124,12 @@ export interface FeedStatus { chats: number; copied: number; faults: Array<{ cha
 
 /** Two copies of one chat larger than this are not compared line by line (reported as unknown, never read whole on the main thread). */
 const UNIQUE_ROWS_MAX_BYTES = 256 * 1024 * 1024;
+/** Which rewrite of a chat file a copy with this nonce is (1 and up), 0 for anything else. The same on every device: the nonce travels with the copy's announcement. */
+export function feedGeneration(chatId: string, nonce: Buffer | null | undefined): number {
+  if (nonce) for (let gen = 1; gen < 16; gen++) if (nonce.equals(createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update(`\0${gen}`).digest().subarray(0, 16))) return gen;
+  return 0;
+}
+
 export class ChatFeed {
   readonly #o: ChatFeedOptions;
   readonly #clock: Clock;

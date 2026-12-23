@@ -82,7 +82,7 @@ const key = (b: Buffer): string => b.toString('hex');
 /** Lines held by an absorbed copy that no shown copy holds, except the deny-listed plumbing: what a person could lose sight of. */
 function hiddenLines(dec: ReturnType<typeof decide>, byClaim: Map<string, Dev>): Buffer[] {
   const out: Buffer[] = [];
-  const shownHosts = new Set(Object.values(dec.versions).filter((v) => !v.tail).map((v) => v.hostEntry));
+  const shownHosts = new Set(Object.values(dec.versions).map((v) => v.hostEntry));
   const shownLines = new Set([...shownHosts].flatMap((h) => (byClaim.get(h as string)?.lines ?? []).map(key)));
   for (const loser of Object.keys(dec.relVoid)) for (const b of byClaim.get(loser)?.lines ?? []) if (countsForCombine(b) && !shownLines.has(key(b))) out.push(b);
   return out;
@@ -93,7 +93,7 @@ async function scenario(aLines: Buffer[], bLines: Buffer[], o: { ranB?: boolean;
   const ca = await claim(l, a); const cb = await claim(l, b, o.ranB);
   await settle(l, [a, b]);
   const dec = decide(CHAT, l.all, R);
-  return { dec, hidden: hiddenLines(dec, new Map([[ca.idHex, a], [cb.idHex, b]])), versions: Object.values(dec.versions).filter((v) => !v.tail).length, pending: Object.values(dec.versions).some((v) => v.pending) };
+  return { dec, hidden: hiddenLines(dec, new Map([[ca.idHex, a], [cb.idHex, b]])), versions: Object.values(dec.versions).length, pending: Object.values(dec.versions).some((v) => v.pending) };
 }
 
 describe('F1: nothing a person sees is ever hidden by absorbing a copy (the review reproductions R1..R7, turned round)', () => {
@@ -123,7 +123,7 @@ describe('F1: nothing a person sees is ever hidden by absorbing a copy (the revi
     // two empty, byte-identical copies DO combine
     const l = new Log(); const a = await device(A, [L.lastPrompt()]); const b = await device(B, [L.lastPrompt()]);
     await claim(l, a); await claim(l, b); await settle(l, [a, b]);
-    const d = decide(CHAT, l.all, R); expect(Object.values(d.versions).filter((v) => !v.tail)).toHaveLength(1); expect(Object.values(d.versions).some((v) => v.pending)).toBe(false);
+    const d = decide(CHAT, l.all, R); expect(Object.values(d.versions)).toHaveLength(1); expect(Object.values(d.versions).some((v) => v.pending)).toBe(false);
   });
   it('control: a copy that differs in a conversation line is never absorbed', async () => { expect((await scenario([u1, L.assistantText('A reply')], [u1, L.assistantText('B reply')])).versions).toBe(2); });
   it('an unknown NEW line type counts: it can only make a false "two versions", never a hidden line', async () => {
@@ -201,7 +201,7 @@ describe('F2: only the host of the LONGER claim can make a relation count', () =
     }
     expect(won).toBe(true);   // a forgery with the lowest id exists in the log ...
     const d = decide(CHAT, l.all, R);
-    expect(d.status[cb.idHex]).toBe('host'); expect(Object.values(d.versions).filter((v) => !v.tail)).toHaveLength(2);   // ... and counts for nothing
+    expect(d.status[cb.idHex]).toBe('host'); expect(Object.values(d.versions)).toHaveLength(2);   // ... and counts for nothing
   });
   it('a relation saying "identical" about copies whose heads differ (equal counts, different hashes) is impossible on its face: ignored', () => {
     const l = new Log(); const a = sym(A, ['x', 'y']); const b = sym(B, ['x', 'q']);

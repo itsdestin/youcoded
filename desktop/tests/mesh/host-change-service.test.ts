@@ -1,5 +1,5 @@
 // Host changes through the REAL services (three devices, in-memory relay, virtual clock): a takeover while the host is offline, the old host learning of it and
-// speaking for its tail, two devices taking over at once, deleting and restoring a named version, a restart in the middle, and the chat list showing everything.
+// its unsent lines staying readable, two devices taking over at once, deleting and restoring a named version, a restart in the middle, and the chat list showing everything.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -18,7 +18,7 @@ const fileOf = (d: Dev): string => { const dir = path.join(d.claudeDir, '-synthe
 const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
 const hexOf = (d: Dev): string => d.svc.status().deviceId;
 /** What a device shows for the chat, reduced to what must be the same everywhere. */
-const shown = async (d: Dev) => { const r = (await rowOf(d))!; return JSON.stringify({ host: r.hostDevice, state: r.state, deleted: r.deleted, versions: r.logicalVersions.map((v) => ({ id: v.id, stableId: v.stableId, host: v.host, tail: v.tail, deleted: v.deleted })) }); };
+const shown = async (d: Dev) => { const r = (await rowOf(d))!; return JSON.stringify({ host: r.hostDevice, state: r.state, deleted: r.deleted, versions: r.logicalVersions.map((v) => ({ id: v.id, stableId: v.stableId, host: v.host, deleted: v.deleted })), copies: r.versions.map((v) => [v.version, v.lines]).sort() }); };
 
 /** The words of the chat a person opens from the list: the lines of its main copy, read on that device. '' = there is no main copy to open. */
 const opened = async (d: Dev): Promise<string> => {
@@ -26,6 +26,10 @@ const opened = async (d: Dev): Promise<string> => {
   const head = (await d.svc.repHeads()).find((h) => h.version === v); if (!head) return '';
   return (await d.svc.chatLines(v, 0, head.lines)).map((l) => l.toString('utf8')).join('\n');
 };
+const textOf = async (d: Dev, v: { version: string; lines: number }): Promise<string> => (await d.svc.chatLines(v.version, 0, v.lines)).map((l) => l.toString('utf8')).join('\n');
+/** The second versions the list names on this device, as their words. */
+const seconds = async (d: Dev): Promise<string[]> => { const r = await rowOf(d); return Promise.all((r?.versions ?? []).filter((v) => v.version !== r!.mainVersion && v.state !== 'not-copied-yet').map((v) => textOf(d, v))); };
+const readable = async (d: Dev): Promise<string> => [await opened(d), ...(await seconds(d))].join('\n');
 /** The chat's device was removed. What a person must see on every device that is left: the chat opens with every line, and it says who had it. */
 const seesRemovedHost = async (devs: Dev[], removed: string, words: string[]): Promise<void> => {
   await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r?.notices.some((n) => n.row === 'host-removed' && n.host === removed)) return false; const text = await opened(d); if (!words.every((w) => text.includes(w))) return false; } return true; },
@@ -34,10 +38,11 @@ const seesRemovedHost = async (devs: Dev[], removed: string, words: string[]): P
 };
 
 /** A, B and C in one set; A hosts a chat with two finished exchanges and an unfinished reply, and B and C hold it. */
-async function three(history: Buffer[], opts: { noSessionOnB?: boolean } = {}) {
+async function three(history: Buffer[], opts: { noSessionOnB?: boolean; noSessions?: boolean } = {}) {
   W = serviceWorld(['A', 'B', 'C']);
   // (the test world has no app attached, and without one the service assumes a session may be open and will not replace a chat file: noSessionOnB says none is)
-  const A = await W.boot('A'); const B = await W.boot('B', opts.noSessionOnB ? { chatInUse: () => false } : {}); const C = await W.boot('C');
+  const off = { chatInUse: () => false };
+  const A = await W.boot('A', opts.noSessions ? off : {}); const B = await W.boot('B', opts.noSessions || opts.noSessionOnB ? off : {}); const C = await W.boot('C', opts.noSessions ? off : {});
   await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
   await W.until(() => [A, B, C].every((d) => d.svc.status().rosterCount >= 4), 'everyone knows everyone', 90_000);
   fs.writeFileSync(fileOf(A), Buffer.concat(history));
@@ -48,7 +53,7 @@ async function three(history: Buffer[], opts: { noSessionOnB?: boolean } = {}) {
 const sameEverywhere = async (devs: Dev[], limit = 30_000): Promise<void> => { await W.until(async () => new Set(await Promise.all(devs.map(shown))).size === 1, 'every device shows the same thing', limit, 250); };
 
 describe('host changes, through real services', () => {
-  it('B takes over while A is offline; A returns, learns it and speaks for its tail; all three show the same host and A is told by name', async () => {
+  it('B takes over while A is offline; A returns and learns it; all three show the same host, and what A had not finished is a second version', async () => {
     const { A, B, C } = await three([...done(1), ...done(2), ...unfinished(3)]);
     A.carrier.setOnline(false);
     const entry = await B.svc.takeOver(CHAT, { reason: 'host-offline' });
@@ -59,11 +64,8 @@ describe('host changes, through real services', () => {
     await W.until(async () => (await rowOf(A))?.hostDevice === hexOf(B), 'A learns B took over', 30_000);
     await sameEverywhere([A, B, C]);
     for (const d of [A, B, C]) expect((await rowOf(d))!.hostDeviceName).toBe('B');
-    // A is told, by name, that its unfinished reply was discarded; A wrote the release for the tail it held
-    await W.until(async () => (await rowOf(A))!.notices.some((n) => n.row === 'continued-elsewhere'), 'A gets the continued-elsewhere notice', 30_000);
-    const notice = (await rowOf(A))!.notices.find((n) => n.row === 'continued-elsewhere') as { by: string; discardedUnfinished: boolean };
-    expect(notice).toMatchObject({ by: hexOf(B), discardedUnfinished: true });
-    expect((await rowOf(B))!.notices.some((n) => n.row === 'continued-elsewhere')).toBe(false);
+    // the reply A had not finished is not thrown away: it stays in A's copy, listed as a second version on every device
+    for (const d of [A, B, C]) await W.until(async () => (await seconds(d)).some((t) => t.includes('half 3')), 'the unfinished reply is listed', 30_000, 250);
     // taking over a chat you already host is refused by name
     await expect(B.svc.takeOver(CHAT)).rejects.toThrow('already-host');
   }, 300_000);
@@ -79,14 +81,14 @@ describe('host changes, through real services', () => {
     await C.svc.takeOver(CHAT, { reason: 'no-connection' });
     expect((await rowOf(B))!.hostDevice).toBe(hexOf(B));
     B.carrier.setOnline(true); C.carrier.setOnline(true);
-    await W.until(async () => { const b = await rowOf(B); return !!b && b.state === 'ok' && b.logicalVersions.length === 2; }, 'B settled with a second version', 60_000, 250);
+    await W.until(async () => { const b = await rowOf(B); return !!b && b.state === 'ok' && b.versions.length === 2; }, 'B settled with a second version', 60_000, 250);
     A.carrier.setOnline(true);
     await sameEverywhere([A, B, C], 90_000);
     const rows = await Promise.all([A, B, C].map(rowOf));
     expect(new Set(rows.map((r) => r!.hostDevice)).size).toBe(1);
     expect([hexOf(B), hexOf(C)]).toContain(rows[0]!.hostDevice);
-    expect(rows[0]!.logicalVersions.length).toBe(2);
-    expect(rows[0]!.logicalVersions.filter((v) => v.main).length).toBe(1);
+    // the chat and the one line that lost, both readable, on every device
+    for (const d of [A, B, C]) await W.until(async () => { const words = [await opened(d), ...(await seconds(d))]; return words.length === 2 && ['h10', 'h20'].every((w) => words.some((t) => t.includes(w))); }, 'both lines are listed', 60_000, 250);
     expect(rows[0]!.state).toBe('ok');
   }, 400_000);
 
@@ -114,14 +116,38 @@ describe('host changes, through real services', () => {
     expect((await rowOf(A))!).toMatchObject({ state: 'ok', hostDevice: hexOf(A) });
     B = await W.boot('B');
     // C's line is shorter than the point A carried on from and differs from it: it is kept as a second version, whole, on every device, not counted as nothing lost
-    const keptOfC = async (d: Dev): Promise<boolean> => {
-      const dec = await (d.svc as any).hostChange.decision(CHAT);
-      const tail = dec.tails.find((x: { by: string; owner: string; fate: string }) => x.by === hexOf(A) && x.owner === hexOf(C) && x.fate === 'version');
-      return !!tail && dec.versions[tail.version].atLines === 0;
-    };
-    await W.until(async () => (await keptOfC(A)) && (await keptOfC(B)) && (await keptOfC(C)), 'the other line is a version', 120_000, 500);
+    const keptOfC = async (d: Dev): Promise<boolean> => (await seconds(d)).some((t) => ['h1', 'h2', 'h20'].every((w) => t.includes(w)));
+    await W.until(async () => (await keptOfC(A)) && (await keptOfC(B)) && (await keptOfC(C)), 'the other line is a second version', 120_000, 500);
     await sameEverywhere([A, B, C], 90_000);
     expect((await rowOf(B))!.hostDevice).toBe(hexOf(A));
+  }, 400_000);
+
+  it('a later "Continue here" never brings back the line that lost, and every line that lost can still be read', async () => {
+    const hist = [...done(1), ...done(2)];
+    const { A, B, C } = await three(hist, { noSessions: true });
+    A.carrier.setOnline(false); B.carrier.setOnline(false); C.carrier.setOnline(false);
+    const mineOf = new Map<Dev, Buffer[]>([[B, [...hist, ...done(10)]], [C, [...hist, ...done(20)]]]);
+    for (const d of [B, C]) { fs.writeFileSync(fileOf(d), Buffer.concat(mineOf.get(d)!)); await d.svc.chatFeedPoke(); await d.svc.takeOver(CHAT, { reason: 'host-offline', knowing: true }); }
+    for (const d of [A, B, C]) d.carrier.setOnline(true);
+    await W.until(async () => (await Promise.all([A, B, C].map(rowOf))).every((r) => r?.state === 'ok' && [hexOf(B), hexOf(C)].includes(r.hostDevice)), 'the two presses are settled', 90_000, 250);
+    await sameEverywhere([A, B, C], 90_000);
+    const [win, lose] = (await rowOf(A))!.hostDevice === hexOf(B) ? [B, C] : [C, B];
+    const winWord = win === B ? 'h10' : 'h20'; const loseWord = lose === B ? 'h10' : 'h20';
+    // the losing device's program was still running: it writes one more exchange before it closes, so its old line is now the longest
+    fs.writeFileSync(fileOf(lose), Buffer.concat([...mineOf.get(lose)!, ...done(40)])); await lose.svc.chatFeedPoke();
+    await W.until(async () => (await readable(A)).includes('h40'), 'A can read the closing lines', 30_000, 250);
+    // the loser presses again and carries on from the winner's line
+    await lose.svc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
+    await W.until(async () => (await rowOf(A))?.hostDevice === hexOf(lose) && (await opened(A)).includes(winWord), 'A shows the winner\'s words under the device that pressed again', 60_000, 250);
+    await W.until(async () => (await opened(lose)).includes(winWord), 'that device holds the line it carries on', 60_000, 250);
+    await W.stop(lose === B ? 'B' : 'C');
+    await A.svc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
+    await W.until(async () => (await rowOf(A))?.hostDevice === hexOf(A), 'A has the chat', 30_000, 250);
+    await W.until(async () => (await opened(A)).includes(winWord), 'A opens the line that was last shown', 30_000, 250);
+    expect(await opened(A)).not.toContain(loseWord);
+    expect(await opened(A)).not.toContain('h40');
+    // every line that lost is in a second version the list names, whole, on both devices that are left
+    for (const d of [A, win]) await W.until(async () => (await seconds(d)).some((t) => [loseWord, 'h40', 'h1', 'h2'].every((w) => t.includes(w))), 'the abandoned line is a second version', 60_000, 250);
   }, 400_000);
 
   it('a delete naming a version reaches the others, a device that was away obeys it on return, and restore brings it back', async () => {
@@ -210,7 +236,7 @@ describe('host changes, through real services', () => {
     fs.writeFileSync(fileOf(A), Buffer.concat([...hist, ...done(3)])); await A.svc.chatFeedPoke();      // the old host, away, finished a reply the taker never saw
     A.carrier.setOnline(true);
     await sameEverywhere([A, B, C], 90_000);
-    await W.until(async () => { const r = await rowOf(C); return !!r && r.state === 'ok' && r.logicalVersions.length === 2; }, 'C lists the host version and the old host\'s reply as a second version', 90_000, 250);
+    await W.until(async () => { const r = await rowOf(C); return !!r && r.state === 'ok' && r.versions.length === 2; }, 'C lists the host version and the old host\'s reply as a second version', 90_000, 250);
     // read every version of the chat on C: which finished replies does each hold, and whose copy is it
     const found: Array<{ writer: string; text: string }> = [];
     for (const h of await C.svc.repHeads()) {
@@ -232,7 +258,7 @@ describe('host changes, through real services', () => {
     fs.writeFileSync(fileOf(A), Buffer.concat([...hist, ...done(3)])); await A.svc.chatFeedPoke();      // the old host finishes a reply the taker never saw
     A.carrier.setOnline(true);
     await W.until(async () => (await rowOf(A))?.hostDevice === hexOf(B), 'A learns B took over', 30_000);
-    await W.until(async () => (await (C.svc as any).hostChange.decision(CHAT)).tails.some((t: { fate: string }) => t.fate === 'version'), 'A\'s own release of its tail is in', 60_000, 250);
+    await W.until(async () => (await readable(C)).includes('h3'), 'C holds the reply the taker never saw', 60_000, 250);
     await A.svc.takeOver(CHAT, { reason: 'host-offline' });                                              // A takes the chat back, then writes a reply of the new era
     await W.until(async () => (await rowOf(C))?.hostDevice === hexOf(A), 'C sees A retook', 30_000);
     fs.appendFileSync(fileOf(A), Buffer.concat(done(4))); await A.svc.chatFeedPoke();
@@ -255,7 +281,7 @@ describe('host changes, through real services', () => {
     A.carrier.setOnline(true);
     await sameEverywhere([A, B, C], 90_000);
     for (const d of [A, B, C]) expect((await rowOf(d))!.hostDevice).toBe(hexOf(B));
-    // and the old host stops in the middle of speaking for its tail
+    // and the old host restarts
     await W.stop('A'); A = await W.boot('A');
     await sameEverywhere([A, B, C], 90_000);
     for (const d of [A, B, C]) expect((await rowOf(d))!.hostDevice).toBe(hexOf(B));
