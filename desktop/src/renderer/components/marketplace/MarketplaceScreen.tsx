@@ -209,7 +209,7 @@ export default function MarketplaceScreen({
   // message box. A session created here opened a Claude Code chat they may have no sign-in for, with nothing typed.
   const openSetupChat = (displayName: string, command: string) => onAskAssistant?.({
     title: `Set up ${displayName}`,
-    subtitle: 'Pick which model runs the setup. The command waits in the message box until you press Enter.',
+    subtitle: 'Pick which model runs the setup. The command waits in the message box until you send it.',
     initialInput: command,
   });
 
@@ -661,7 +661,7 @@ export default function MarketplaceScreen({
                   <div className="flex justify-center">
                     <Button variant="secondary" size="sm" onClick={() => onAskAssistant({
                       title: 'Ask your assistant',
-                      subtitle: 'Pick which model to ask. Your request waits in the message box until you press Enter.',
+                      subtitle: 'Pick which model to ask. Your request waits in the message box until you send it.',
                       initialInput: `I searched the Marketplace for "${filter.query.trim()}" and found nothing. Can you help me with it yourself?`,
                     })}>Ask your assistant instead</Button>
                   </div>

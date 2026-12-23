@@ -116,7 +116,8 @@ describe('Connect on an integration page', () => {
 
 describe('finishing an integration\'s setup', () => {
   // The command goes into the ordinary new-chat dialog, unsent: the person's own model, never a fixed one.
-  const setup = expect.objectContaining({ title: 'Set up Gmail', initialInput: '/setup-gmail' });
+  // "send it", not "press Enter": on a phone Enter does not send.
+  const setup = expect.objectContaining({ title: 'Set up Gmail', initialInput: '/setup-gmail', subtitle: 'Pick which model runs the setup. The command waits in the message box until you send it.' });
   it('"Open new setup session" after an install asks for that chat and creates none itself', async () => {
     const create = vi.fn();
     claude({ state: { installed: false, connected: false }, install: vi.fn().mockResolvedValue({ postInstallCommand: '/setup-gmail' }), create });
