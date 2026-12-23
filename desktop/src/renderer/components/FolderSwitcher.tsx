@@ -64,18 +64,20 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
       if (!Array.isArray(list)) throw new Error('folders.list did not answer a list');
       setFolders(list);
       setLoadFailed(false);
-      // Auto-select the first folder (home) when no value is set. Never a missing one: a new chat there is refused.
-      const first = list.find((f: SavedFolder) => f.exists !== false);
-      if (autoSelect && !value && first) {
-        onChange(first.path);
-      }
     } catch {
       // Keep any list shown, and say it failed: an empty picker looks like no projects.
       setLoadFailed(true);
     }
-  }, [value, onChange, autoSelect]);
+  }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Auto-select the first folder (home) when no value is set. Never a missing one: a new chat there is refused.
+  // WHY an effect, not inside load: a form's own "no saved folder" can be applied in the same pass and undo the pick.
+  useEffect(() => {
+    const first = folders.find((f) => f.exists !== false);
+    if (autoSelect && !value && first) onChange(first.path);
+  }, [folders, value, onChange, autoSelect]);
 
   // Ask again on each open and after a remote reconnect: one request lost while a
   // phone slept left the picker empty. Through a ref, so a new `load` identity
