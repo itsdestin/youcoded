@@ -61,7 +61,7 @@ const onCloud = () => screen.getByRole('button', { name: 'Cloud providers' }).ge
 describe('a link to Cloud providers from a page with a half-typed form', () => {
   it('asks before losing a new assistant, and Keep editing keeps it', async () => {
     await openPage('Your assistants');
-    fireEvent.click(await screen.findByRole('button', { name: '+ New assistant' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
     type('Instructions', 'Quiz me.');
     followLink();
     expect(question()).not.toBeNull();
@@ -74,7 +74,7 @@ describe('a link to Cloud providers from a page with a half-typed form', () => {
 
   it('goes to Cloud providers on Discard', async () => {
     await openPage('Your assistants');
-    fireEvent.click(await screen.findByRole('button', { name: '+ New assistant' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
     type('Instructions', 'Quiz me.');
     followLink();
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
@@ -84,7 +84,7 @@ describe('a link to Cloud providers from a page with a half-typed form', () => {
 
   it('switches at once when the form is untouched', async () => {
     await openPage('Your assistants');
-    fireEvent.click(await screen.findByRole('button', { name: '+ New assistant' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New assistant' }));
     followLink();
     expect(question()).toBeNull();
     expect(onCloud()).toBe(true);
