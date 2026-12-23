@@ -13,6 +13,7 @@ let pagesOn = true;
 vi.mock('./pages/pages-offered', () => ({ pagesOffered: () => pagesOn }));
 let waitingTotal = 0;
 vi.mock('./automations/use-automations', () => ({ useAutomationsWaiting: () => ({ total: waitingTotal, pages: new Set<string>() }) }));
+vi.mock('../state/updates-store', () => ({ useUpdates: () => [{ id: 'a' }, { id: 'b' }] }));
 
 function renderTiles(props: Partial<React.ComponentProps<typeof ScreenMenuFooter>> = {}, dispatch = vi.fn()) {
   // sessionArtifacts / drawerOpenBySession are read by the shared list of places.
@@ -60,10 +61,18 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     pagesOn = false;
     renderTiles();
     const tabs = within(screen.getByRole('group', { name: 'Places' })).getAllByRole('button').map((b) => b.textContent ?? '');
-    expect(tabs).toEqual(['Sessions', 'Projects', 'Marketplace', 'Settings']);
+    expect(tabs).toEqual(['Sessions', 'Projects', '2Marketplace', 'Settings']);
     expect(screen.queryByRole('button', { name: /^Pages/ })).toBeNull();
-    fireEvent.click(tile(/^Marketplace/));
+    fireEvent.click(tile(/Marketplace/));
     expect(sent).toEqual(['marketplace']);
+  });
+
+  // The computer's Marketplace buttons count waiting updates; the phone's tab says the same number.
+  it('counts waiting updates on the Marketplace tab', () => {
+    pagesOn = false;
+    renderTiles();
+    expect(tile(/Marketplace/).textContent).toContain('2');
+    expect(within(tile(/Marketplace/)).getByLabelText('2 items need your attention')).toBeTruthy();
   });
 
   it('reaches the game panel from the drawer — the toggle that had no other way in on a phone', () => {
