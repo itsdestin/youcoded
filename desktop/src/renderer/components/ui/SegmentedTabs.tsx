@@ -122,7 +122,7 @@ export function SegmentedTabs({
 }
 
 // Icon + label + count for the pill switcher; count styling mirrors ProjectView's.
-export function SegmentedTabLabel({ icon, text, count, active }: { icon: React.ReactNode; text: string; count: number; active: boolean }) {
+export function SegmentedTabLabel({ icon, text, count, active }: { icon: React.ReactNode; text: string; count: number | null; active: boolean }) {
   return (
     <>
       <span className="shrink-0 inline-flex" aria-hidden>{icon}</span>
