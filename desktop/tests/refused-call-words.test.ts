@@ -12,6 +12,7 @@ describe('a call that never ran does not read as if it ran', () => {
     'Unknown tool Bash. Available: Read.',
     'The user declined this action. Ask what they would like instead, or try a different approach.',
     'The Bash call was blocked by a permission rule.',
+    'Invalid arguments for Bash: missing required parameter "command" (expected string). Fix the arguments and call again.',
   ])('%s', (error) => {
     expect(friendlyToolDisplay(call('Bash', error)).label).toBe("Didn't run a command");
     expect(buildToolGroupHeadline([call('Bash', error), call('Bash', error)])).toBe("Didn't run 2 commands");
@@ -20,6 +21,19 @@ describe('a call that never ran does not read as if it ran', () => {
   it('a command that ran and failed still says it ran', () => {
     expect(friendlyToolDisplay(call('Bash', 'exit 1: no such file')).label).toBe('Ran a command');
     expect(buildToolGroupHeadline([call('Bash', 'exit 1'), call('Bash', 'Unknown tool Bash. Available: Read.')])).toBe('Ran a command');
+  });
+
+  it('a hire refused for its brief says nothing was hired', () => {
+    for (const error of [
+      'That prompt is too short to be a self-contained brief (needs at least 40 characters).',
+      'That prompt looks like an unexpanded placeholder. Write the actual self-contained brief.',
+      'Unknown specialist "wizard". Available specialists: explorer.',
+      'Starting a new specialist needs "agent", "work_dir", "description", and "prompt".',
+    ]) expect(friendlyToolDisplay(call('Task', error)).label).toBe("Didn't bring in a specialist");
+  });
+
+  it('a tool server that says so about itself, after running, is left alone', () => {
+    expect(friendlyToolDisplay(call('Bash', 'exit 1: Invalid arguments for make')).label).toBe('Ran a command');
   });
 
   // "Didn't run · Tidy the notes" did not say what had been refused.
