@@ -97,7 +97,7 @@
     {"file": "plugin-installer.ts", "fn": "sweepStaleUpgradeDirs", "call": "fs.existsSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
     {"file": "plugin-installer.ts", "fn": "sweepStaleUpgradeDirs", "call": "fs.renameSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
     {"file": "plugin-installer.ts", "fn": "installPlugin", "call": "fs.renameSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"},
-    {"file": "theme-marketplace-provider.ts", "fn": "ThemeMarketplaceProvider.installTheme", "call": "fs.existsSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"}
+    {"file": "theme-marketplace-provider.ts", "fn": "ThemeMarketplaceProvider.downloadTheme", "call": "fs.existsSync", "count": 1, "reason": "part of installing or updating one plugin, on the person’s click"}
   ],
   "unreviewed-hot-path-candidate": [
     {"file": "analytics-service.ts", "fn": "readState", "call": "fs.readFileSync", "count": 1},
