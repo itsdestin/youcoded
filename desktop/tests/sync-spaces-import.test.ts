@@ -137,7 +137,7 @@ describe('checkImport', () => {
   it('says the check took too long, not that there are too many files, when a slow drive runs out the clock', async () => {
     const c = ctx();
     let now = 0;
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 20_000));
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 60_000));
     try {
       const refusal = await checkImport(c);
       expect(refusal).toMatch(/took too long/);
