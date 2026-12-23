@@ -577,7 +577,7 @@ export async function sweepStaleUpgradeDirs(): Promise<void> {
     return; // no folder yet
   }
   for (const child of children) {
-    const m = /^\.(old|upgrade)-(.+?)(?:~\d+)?-(\d+)$/.exec(child.name);
+    const m = /^\.(old|upgrade|own)-(.+?)(?:~\d+)?-(\d+)$/.exec(child.name);
     if (!child.isDirectory() || !m) continue;
     const [, kind, id, pid] = m;
     if (Number(pid) !== process.pid && processAlive(Number(pid))) continue;

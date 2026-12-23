@@ -120,6 +120,7 @@ describe('plugin-installer upgrade primitives', () => {
     w(path.join(pluginsDir(), 'test-plugin', 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
     w(path.join(pluginsDir(), '.old-test-plugin-4242', 'plugin.json'), '{"name":"test-plugin","version":"0.1.0"}');
     w(path.join(pluginsDir(), '.upgrade-test-plugin-4242', 'plugin.json'), '{"name":"test-plugin","version":"0.2.0"}');
+    w(path.join(pluginsDir(), '.own-my-copy-4242', 'plugin.json'), '{"name":"my-copy"}');
     // A real plugin legitimately named "old-fashioned-plugin" — no leading
     // dot, so name-PREFIX matching on ".old-" must not touch it.
     w(path.join(pluginsDir(), 'old-fashioned-plugin', 'plugin.json'), '{"name":"old-fashioned-plugin","version":"1.0.0"}');
