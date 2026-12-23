@@ -24,6 +24,8 @@ export interface AskRequest {
    * skip it, so none is offered or remembered. Separate from `external`, which specialists get
    * refused outright. */
   floorStop?: FloorStop;
+  /** Why the automatic check is asking, as one sentence for the card. Sent with denyListed: true. */
+  checkNote?: string;
   /** Mode at ask time; Full-auto + denyListed shows the safety-stop footer. On a plan ask
    *  (ExitPlanMode): the mode Approve goes back to. */
   permissionMode?: NativePermissionMode;
@@ -133,6 +135,7 @@ export class PermissionBroker extends EventEmitter {
           external: req.external === true,
           // Spread so it is absent unless the floor fired.
           ...(req.floorStop ? { floorStop: req.floorStop } : {}),
+          ...(req.checkNote ? { checkNote: req.checkNote } : {}),
           ...(req.specialist ? { specialist: req.specialist } : {}),
           // Spread so the CC-path payload stays byte-identical.
           ...(req.permissionMode ? { permissionMode: req.permissionMode } : {}),
