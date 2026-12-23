@@ -175,7 +175,7 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
       {panel && format && (
         // Shrinks by whatever keyboard is still up, so swapping the two never moves the page.
         <div className="overflow-hidden bg-panel border-t border-edge-dim" style={{ height: `calc(${height}px - var(--kb-offset, 0px))` }}>
-          <div className="flex flex-col justify-between gap-2 px-3.5 pt-3 overflow-y-auto" style={{ height, paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>
+          <div className="scroll-mask flex flex-col justify-between gap-2 px-3.5 pt-3 overflow-y-auto" style={{ height, paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>
             {cell ? (
               <SegmentedTabs variant="contained" aria-label="Number format" value={String(format.number ?? '')} onChange={(n) => send('number', NUMBERS.find((x) => String(x[1]) === n)?.[2])}
                 tabs={NUMBERS.map(([label, id]) => ({ id: String(id), label }))} />

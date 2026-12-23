@@ -82,7 +82,9 @@ async function sendOverPhone(send: () => Promise<unknown>, cmd: string, onLost: 
   }
 }
 /** An asked-for save with no save_file by now failed: the editor can give up without telling us. */
-const REQUESTED_SAVE_LIMIT_MS = 150_000;
+const REQUESTED_SAVE_LIMIT_MS = 60_000;
+/** Longer on a phone: a save there may have to ride out a dropped connection (PHONE_SAVE_WAIT_MS). */
+const PHONE_REQUESTED_SAVE_LIMIT_MS = 150_000;
 /** A failed save retries after these pauses, then STOPS and tells the person: a read-only file or
  *  full disk fails every time, each try is a whole save, and a quiet loop hides unsaved work. */
 export const SAVE_RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
@@ -303,7 +305,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     s.requestSeq += 1;
     s.askedAt = Date.now();
     if (s.requestTimer) clearTimeout(s.requestTimer);
-    s.requestTimer = setTimeout(() => { s.requestTimer = 0; failRequested("Office didn't finish saving this file."); }, REQUESTED_SAVE_LIMIT_MS);
+    s.requestTimer = setTimeout(() => { s.requestTimer = 0; failRequested("Office didn't finish saving this file."); }, isRemoteMode() ? PHONE_REQUESTED_SAVE_LIMIT_MS : REQUESTED_SAVE_LIMIT_MS);
     post({ type: 'yc:office-save' });
   };
   const armAutosave = () => {
