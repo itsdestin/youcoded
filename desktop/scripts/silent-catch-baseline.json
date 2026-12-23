@@ -1353,7 +1353,7 @@
   },
   "renderer/components/project-view/ProjectView.tsx": {
     "runProjectRemove": 1,
-    "ProjectView": 6
+    "ProjectView": 5
   },
   "renderer/components/project-view/hidden-files.ts": {
     "storeShowHidden": 1
@@ -1436,9 +1436,6 @@
   },
   "renderer/hooks/useSessionTasks.ts": {
     "writeInactive": 1
-  },
-  "renderer/hooks/useSpecialists.ts": {
-    "useDelegatedModels": 1
   },
   "renderer/hooks/useVoiceInput.ts": {
     "useVoiceInput": 3,

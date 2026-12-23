@@ -4,8 +4,10 @@ import { useScrollFade } from '../../hooks/useScrollFade';
 import SettingsExplainer, { InfoIconButton } from '../SettingsExplainer';
 import { AnchorTip, Button, Dialog, SettingRow } from '../ui';
 import { UnsavedTextContext } from './unsaved-text';
+import { forgetSpecialistForm } from '../SpecialistsSection';
 import { PAGES, type AssistantDefaults, type DefaultsUpdate, type PageDef, type PageId } from './pages';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useEscClose } from '../../hooks/use-esc-close';
 import { browserSupported } from '../../state/browser-store';
 import { deviceNoun } from '../../platform';
 import { Tooltip } from '../ui';
@@ -167,6 +169,8 @@ export default function AssistantSettingsRow({
   // The back arrow appears only after navigating within the dialog.
   const title = showInfo ? `About ${current.label}` : narrow && !showingList ? current.label : 'Assistant settings';
   const onBack = showInfo ? () => setShowInfo(false) : narrow && !showingList ? () => goTo('list') : undefined;
+  // Escape and Android Back step back one level too; only at the top level do they close the window.
+  useEscClose(open && !!onBack, () => onBack?.());
 
   return (
     <>
@@ -226,7 +230,7 @@ export default function AssistantSettingsRow({
           footer={(
             <div className="flex justify-end gap-2">
               <Button variant="secondary" size="md" onClick={() => setHeld(null)}>Keep editing</Button>
-              <Button variant="danger" size="md" onClick={() => { move(held); setHeld(null); }}>Discard</Button>
+              <Button variant="danger" size="md" onClick={() => { if (current.id === 'specialists') forgetSpecialistForm(); move(held); setHeld(null); }}>Discard</Button>
             </div>
           )}>
           <p className="text-xs text-fg-2">What you typed here has not been saved.</p>

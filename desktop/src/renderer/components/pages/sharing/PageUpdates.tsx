@@ -46,7 +46,14 @@ function usePageHasUpdate(pageId: string): boolean {
 }
 
 /** The banner for the open page, its popup and what pressing each button does. Returns null when there is nothing to say. */
-export function PageUpdateBanner({ pageId, name, onKeepChanges }: { pageId: string; name: string; onKeepChanges: (message: string) => void }) {
+export function PageUpdateBanner(props: BannerProps) {
+  // WHY keyed: an open popup, a running press and its error belong to one page, never the next one shown.
+  return <Banner key={props.pageId} {...props} />;
+}
+
+type BannerProps = { pageId: string; name: string; onKeepChanges: (message: string) => void };
+
+function Banner({ pageId, name, onKeepChanges }: BannerProps) {
   const entry = useUpdateList().find((u) => u.pageId === pageId);
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -106,7 +113,8 @@ export function useKeepPending(pageId: string | null, bump: number): [boolean, (
   useEffect(() => {
     let live = true;
     const b = pageShareBridge();
-    if (!pageId || !b) { setPending(false); return; }
+    setPending(false);
+    if (!pageId || !b) return;
     // benign: no answer means no controls; main's own refusal at the next press still protects the person's files
     b.keepChanges(pageId, 'pending').then((a) => { if (live) setPending(a.ok && !!a.pending); }).catch(() => {});
     return () => { live = false; };
