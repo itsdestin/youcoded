@@ -12,6 +12,7 @@ import { isSmallModel } from './first-time-warnings';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import { useClaudeStatus, type CatalogRow, type ProviderRow } from './model/availability';
 import { claudeUnavailableReason } from '../../shared/claude-account-types';
+import { RECOMMENDED_OPENROUTER_MODELS, chatgptPlanFamily } from '../../shared/recommended-models';
 import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type PresetId, type Runtime,
@@ -35,6 +36,18 @@ export interface NewSessionPick {
   model: string | undefined;
 }
 
+/** A model to open on when the person has named none. Never just the catalog's first row, which can be a costly one:
+ *  the last one used, then one with no per-use charge (ChatGPT plan, this computer), then the curated picks. */
+export function startingModel(providers: ProviderRow[], catalog: CatalogRow[], last: Binding | null): CatalogRow | undefined {
+  const type = new Map(providers.filter((p) => p.ready).map((p) => [p.id, p.type]));
+  const usable = catalog.filter((m) => type.has(m.providerId));
+  return usable.find((m) => m.providerId === last?.providerId && m.id === last?.modelId)
+    ?? usable.find((m) => type.get(m.providerId) === 'chatgpt' && chatgptPlanFamily(m.id))
+    ?? usable.find((m) => type.get(m.providerId) === 'local-engine')
+    ?? RECOMMENDED_OPENROUTER_MODELS.map((id) => usable.find((m) => m.id === id && type.get(m.providerId) === 'openrouter')).find(Boolean)
+    ?? usable[0];
+}
+
 /** With nothing chosen the form opens on Claude Code. Where that cannot start (signed out, not installed) and
  *  another provider can, open on the other one instead: a preselection that cannot be used is a dead end. */
 function useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding }: {
@@ -51,10 +64,7 @@ function useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding }
     let cancelled = false;
     void Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).then(([list, cat]) => {
       if (cancelled || chosen.current || !Array.isArray(list) || !Array.isArray(cat)) return;
-      const ready = new Set((list as ProviderRow[]).filter((p) => p.ready).map((p) => p.id));
-      const usable = (cat as CatalogRow[]).filter((m) => ready.has(m.providerId));
-      const last = loadLastBinding();
-      const model = usable.find((m) => m.providerId === last?.providerId && m.id === last?.modelId) ?? usable[0];
+      const model = startingModel(list as ProviderRow[], cat as CatalogRow[], loadLastBinding());
       if (!model) return;
       setBinding({ providerId: model.providerId, modelId: model.id });
       setRuntime('native');

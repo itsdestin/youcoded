@@ -223,7 +223,7 @@ export default function AssistantSettingsRow({
           footer={(
             <div className="flex justify-end gap-2">
               <Button variant="secondary" size="md" onClick={() => setHeld(null)}>Keep editing</Button>
-              <Button variant="danger" size="md" onClick={() => { forgetSpecialistForm(); goTo(held); setHeld(null); }}>Discard</Button>
+              <Button variant="danger" size="md" onClick={() => { if (current.id === 'specialists') forgetSpecialistForm(); goTo(held); setHeld(null); }}>Discard</Button>
             </div>
           )}>
           <p className="text-xs text-fg-2">What you typed here has not been saved.</p>

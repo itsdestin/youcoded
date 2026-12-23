@@ -758,6 +758,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         s.dirty = true;
         // Typing again: any Save As is over, and "not modified" is the editor's own again.
         s.saveAsUntil = 0;
+        // Their own typing now: the news that it was reloaded has been seen.
+        if (saveStateFor(file.path).note === UPDATED_OUTSIDE) clearNote(file.path);
         // The editor re-marks "modified" after its own failed save; counting that as typing
         // would retry a read-only file every 3 s. While failed, only Retry or a flush tries.
         if (!s.failed) {

@@ -2,7 +2,7 @@
 // A new chat must not open preselected on a model that cannot start while another one can.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, cleanup, waitFor, act } from '@testing-library/react';
-import { useNewSessionForm } from '../src/renderer/components/NewSessionForm';
+import { useNewSessionForm, startingModel } from '../src/renderer/components/NewSessionForm';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
@@ -45,5 +45,28 @@ describe('the preselected model on a new chat', () => {
     act(() => result.current.load({ cwd: '/w', startModel: { runtime: 'claude', alias: 'opus[1m]' } }));
     await new Promise((r) => setTimeout(r, 30)); // settle (negative assertion): nothing may swap it
     expect(result.current.modelChoice).toEqual({ runtime: 'claude', alias: 'opus[1m]' });
+  });
+});
+
+describe('which model the form opens on when none was named', () => {
+  const providers = [
+    { id: 'or', type: 'openrouter', label: 'OpenRouter', ready: true },
+    { id: 'gpt', type: 'chatgpt', label: 'ChatGPT Plan', ready: true },
+    { id: 'here', type: 'local-engine', label: 'Local Models', ready: true },
+  ];
+  const dear = { id: 'vendor/most-expensive', providerId: 'or', label: 'Dear' };
+  const curated = { id: '~deepseek/deepseek-flash-latest', providerId: 'or', label: 'Curated' };
+  const plan = { id: 'gpt-5.6-terra', providerId: 'gpt', label: 'Terra' };
+  const local = { id: 'llama', providerId: 'here', label: 'Llama' };
+
+  it('takes one with no per-use charge over the first row of the catalog', () => {
+    expect(startingModel(providers, [dear, local, curated, plan], null)).toBe(plan);
+    expect(startingModel(providers, [dear, local, curated], null)).toBe(local);
+  });
+  it('takes a curated pick over the first row when every ready model is paid', () => {
+    expect(startingModel(providers, [dear, curated], null)).toBe(curated);
+  });
+  it('takes the last one used over all of those', () => {
+    expect(startingModel(providers, [dear, plan], { providerId: 'or', modelId: dear.id })).toBe(dear);
   });
 });

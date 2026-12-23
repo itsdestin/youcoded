@@ -105,6 +105,10 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
   // Same order as the harness (resolveRequestedModel): the call's model, else the file's, else Budget.
   const requested = asString(input.model) || (definition ? definition.modelPreference ?? 'budget' : '');
 
+  // An unset tier with nothing to fall back on for this provider.
+  const willNotStart = (requested === 'budget' || requested === 'frontier')
+    && !!tiers && !tiers[requested] && !!automaticModels && !automaticModels[requested];
+
   // Amber: instructions YouCoded didn't write. Built-ins get none.
   const trust = !definition || definition.source === 'builtin'
     ? null
@@ -122,8 +126,10 @@ export function SpecialistEnvelope({ input, definition, targetTitle, targetRunni
       <div className="text-fg-dim">{lead}</div>
       <ul className="list-disc pl-4 space-y-0.5 text-fg-dim">
         {capability && <li>{capability}</li>}
-        {requested && <li><ModelLine requested={requested} tiers={tiers} automaticModels={automaticModels} /></li>}
+        {requested && !willNotStart && <li><ModelLine requested={requested} tiers={tiers} automaticModels={automaticModels} /></li>}
       </ul>
+      {/* A warning is a box of its own, not a bullet. */}
+      {willNotStart && <ModelLine requested={requested} tiers={tiers} automaticModels={automaticModels} />}
       {/* Run caveat as a warning notice. */}
       {trust && <Callout tone="warning" compact>{trust}</Callout>}
       <div className="text-fg-muted">{footer}</div>

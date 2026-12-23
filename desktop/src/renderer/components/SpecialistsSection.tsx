@@ -118,6 +118,8 @@ export default function SpecialistsSection({ cwd }: {
       // A read or save that lands after its form was closed must not touch the one open now.
       onDraft={(draft) => setEditor((e) => e && e.target === editor.target ? { ...e, draft, start: e.start ?? draft } : e)}
       onSaved={(id) => {
+        // Directly too: the window can be closed while Saving, and a saved form must not come back as unsaved.
+        keptForm = null;
         if (editor.target.kind !== 'edit') setAdded(id);
         setEditor((e) => e?.target === editor.target ? null : e);
       }}
