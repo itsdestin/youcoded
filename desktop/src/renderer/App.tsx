@@ -2091,6 +2091,9 @@ function AppInner() {
   // A buddy button whose screen is here (hooks/useBuddyShow.ts; its effect must follow the picker's reset on a chat switch).
   const showForBuddy = useBuddyShow({ sessionId, has: (id) => registry.has(id), openResume: openResumeBrowser, openModelPicker });
 
+  // Any chat opening (resumed, another window's, a phone's) is the person moving on: the old error must not return when it closes.
+  const hasSessions = sessions.length > 0;
+  useEffect(() => { if (hasSessions) { setStartFailed(null); startArgsRef.current = null; } }, [hasSessions]);
   // "Try again" runs the start that failed once more.
   const retryStart = () => {
     const args = startArgsRef.current;
