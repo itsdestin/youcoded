@@ -82,6 +82,8 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
           </div>
         </div>
         <div className="text-xs text-fg-2 leading-relaxed">{draft.instruction}</div>
+        {/* Said before Turn on, so a reminder is not expected to ring (notifications are not built yet). */}
+        <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. What each run did is listed under Automations.</p>
       </div>
 
       <section className="flex flex-col gap-2">
