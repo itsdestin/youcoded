@@ -198,7 +198,7 @@ describe('themes and appearance', () => {
 
   it('favourite themes: a phone reads them, only the computer sets one', async () => {
     const set = vi.fn();
-    bindAppearance({ getThemeFavorites: () => ['a'], setThemeFavorite: set });
+    bindAppearance({ getThemeFavorites: () => ['a'], setThemeFavorite: set, offeredThemes: () => new Set<string>(), starThemesOnce: () => false });
     expect(await phone('appearance:get-favorite-themes', undefined)).toEqual({ reply: true, payload: ['a'] });
     expect(await phone('appearance:favorite-theme', { slug: 'a', favorited: true })).toEqual({ reply: true, payload: unsupported('appearance:favorite-theme') });
     expect(set).not.toHaveBeenCalled();

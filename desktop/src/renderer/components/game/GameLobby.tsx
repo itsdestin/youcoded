@@ -26,6 +26,7 @@ interface Props {
   /** "Add a friend" from an empty lobby: back to the Games list, where adding
    *  friends lives now (backlog row 11). */
   onAddFriend?: () => void;
+  challengeNotice?: React.ReactNode;
 }
 
 // Classify the lobby error so the hint matches the cause. Tone: no jargon or error codes in the hint, no
@@ -62,7 +63,6 @@ function splitPartyError(msg: string | null): { words: string; detail: string | 
 
 function ErrorScreen({ connection }: { connection: GameConnection }) {
   const state = useGameState();
-  const dispatch = useGameDispatch();
   const { hint } = classifyPartyError(state.partyError);
   const { words, detail } = splitPartyError(state.partyError);
   // Track retries so we can offer a harder reload after repeated failures —
@@ -81,11 +81,9 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
   };
 
   // An error is the one notice box (design guide) in place of the whole pane: connection error then hint, Retry
-  // filled and last; "Reload app" only after two retries.
-  const more = [
-    ...(retryCount >= 2 ? [{ label: 'Reload app', onClick: () => reloadAfterOfficeSave() }] : []),
-    { label: 'Dismiss', onClick: () => dispatch({ type: 'CLEAR_CHALLENGE' }) },
-  ];
+  // filled and last; "Reload app" only after two retries. No Dismiss: there is no lobby to go back to
+  // while disconnected, so it left a bare spinner.
+  const more = retryCount >= 2 ? [{ label: 'Reload app', onClick: () => reloadAfterOfficeSave() }] : [];
   return (
     <div className="flex-1 flex flex-col justify-center px-4 py-8 space-y-2">
       <ErrorState
@@ -102,16 +100,16 @@ function ErrorScreen({ connection }: { connection: GameConnection }) {
 
 // The lobby: what you came to a game for (an incoming challenge; each friend with live state, your record at THIS
 // game, Challenge). Everything social lives in the friends panel on the Games list (FriendsPanel.tsx).
-function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFriend }: Props) {
+function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFriend, challengeNotice }: Props) {
   const state = useGameState();
   const dispatch = useGameDispatch();
   const f = useFriends();
-  /** Head-to-head records for THIS game, keyed by opponent (§6.2). Empty until
-   *  the fetch lands, and empty forever if it fails — a row simply shows no
-   *  number, which is the honest state. */
-  const [records, setRecords] = useState<Map<string, HeadToHead>>(new Map());
+  /** Head-to-head records for THIS game, keyed by opponent (§6.2). Null until a read succeeds, and
+   *  null forever if it fails: a row then shows no line, never "Not played yet" to someone who has. */
+  const [records, setRecords] = useState<Map<string, HeadToHead> | null>(null);
   useEffect(() => {
     let live = true;
+    setRecords(null);
     const arcade = (window.claude as { arcade?: { records?: (g?: string) => Promise<ApiResult<HeadToHead[]>> } }).arcade;
     // Narrowed to this game: winning at Connect 4 says nothing about who is
     // better at chess, so one number per (person, game) and never a total.
@@ -123,52 +121,8 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
 
   return (
     <div className="flex flex-col gap-4 p-3">
-      {/* Incoming challenge — challengeFrom is account identity: .id is the
-          stable key passed to respondToChallenge, .name the visible tag. Room
-          codes still exist INTERNALLY as the capability token for game rooms
-          — accepting joins by the received code below. */}
-      {state.challengeFrom && (
-        // WHY a Callout (quick-fix batch): the guide's one notice box. Buttons
-        // stay under the words, each half-width — the pane can be narrow.
-        <Callout>
-          <p className="text-sm text-fg mb-2">
-            {/* WHY text-fg, not text-link (guide principle 2; decisions "Status colours out of
-                words"): the name is not a link, and colour never goes in words. */}
-            <span className="font-medium text-fg">{state.challengeFrom.name}</span>
-            {state.challengeFrom.handle && (
-              <span className="text-fg-muted text-xs ml-1">@{state.challengeFrom.handle}</span>
-            )}
-            <span> wants to play!</span>
-          </p>
-          {/* WHY Decline first, Accept last (decisions "Button arrangement by width": side by
-              side, the filled button on the right, the outlined one directly left of it; the
-              friend request rows' "Accept (filled) on the right of Decline", decisions "Games:
-              friend rows and list"). Accept was the filled button on the left. */}
-          <div className="flex gap-2" data-parts-agree="challenge buttons">
-            <Button
-              variant="secondary"
-              size="md"
-              onClick={() => { connection.respondToChallenge(state.challengeFrom!.id, false); dispatch({ type: 'CLEAR_CHALLENGE' }); }}
-              className="flex-1"
-            >
-              Decline
-            </Button>
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => {
-                connection.respondToChallenge(state.challengeFrom!.id, true);
-                // Join the game you were actually challenged to (§3.1 item 3).
-                connection.joinGame(state.challengeCode!, state.challengeGame ?? gameId);
-                dispatch({ type: 'CLEAR_CHALLENGE' });
-              }}
-              className="flex-1"
-            >
-              Accept
-            </Button>
-          </div>
-        </Callout>
-      )}
+      {/* An incoming challenge, drawn by the shell (ChallengeNotice). */}
+      {challengeNotice}
 
       {/* Challenge declined — the same notice box, Dismiss inside it. */}
       {state.challengeDeclinedBy && (
@@ -200,14 +154,14 @@ function LobbyScreen({ connection, incognito, onToggleIncognito, gameId, onAddFr
           // Settings-style boxed rows: name with status pill (no @handle), your record beneath, Challenge right.
           <div className="flex flex-col gap-2">
             {f.merged.map((row) => {
-              const rec = records.get(row.id);
+              const rec = records?.get(row.id);
               return (
                 <SettingRow
                   key={row.id}
                   variant="nav"
                   // Presence is real while incognito (hidden connection), but a challenge would reveal you.
                   title={<NameWithPill name={row.name} pill={state.connected ? <PresencePill row={row} /> : undefined} />}
-                  description={rec ? recordSentence(rec, row.name) : 'Not played yet'}
+                  description={records ? (rec ? recordSentence(rec, row.name) : 'Not played yet') : undefined}
                   control={row.online && !incognito ? <ChallengeButton onClick={() => connection.challengePlayer(row.id, gameId)} /> : undefined}
                 />
               );
@@ -329,7 +283,7 @@ function SignInScreen() {
   );
 }
 
-export default function GameLobby({ connection, incognito, onToggleIncognito, gameId, onAddFriend }: Props) {
+export default function GameLobby({ connection, incognito, onToggleIncognito, gameId, onAddFriend, challengeNotice }: Props) {
   const state = useGameState();
   const { signedIn } = useAccount();
 
@@ -365,5 +319,5 @@ export default function GameLobby({ connection, incognito, onToggleIncognito, ga
       </div>
     );
   }
-  return <LobbyScreen connection={connection} incognito={incognito} onToggleIncognito={onToggleIncognito} gameId={gameId} onAddFriend={onAddFriend} />;
+  return <LobbyScreen connection={connection} incognito={incognito} onToggleIncognito={onToggleIncognito} gameId={gameId} onAddFriend={onAddFriend} challengeNotice={challengeNotice} />;
 }
