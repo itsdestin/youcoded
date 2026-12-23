@@ -1,38 +1,12 @@
 // Joining two groups, the harder shapes: chains, two joins at once, super-hosts, and history. Real services over the stand-in relay (or the real Worker: join-world.ts init).
-import fs from 'node:fs';
-import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { tagKey } from '../../src/main/mesh/control/settings';
-import { cc } from './support/store/fixtures';
+import { hasAll, makeChat } from './join-chats';
 import { JoinWorld, sameRoster, sleep, until } from './join-world';
 import { rosterGate } from './roster-gate';
 
 let W: JoinWorld;
 afterEach(async () => { await W?.close(); });
 
-const sid = (i: number): string => `0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b7f${String(10 + i)}`;
-/** A chat started on `n`, with a name and a tag given there. */
-async function makeChat(n: string, i: number): Promise<void> {
-  const id = sid(i); const chat = `claude-code:${id}`;
-  const d = path.join(W.devs.get(n)!.claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true });
-  fs.writeFileSync(path.join(d, `${id}.jsonl`), Buffer.concat([cc.user(`q ${n}`, { sessionId: id }), cc.block('m1', 'end_turn', 'text', { sessionId: id }), cc.turnDuration()]));
-  await W.get(n).chatFeedPoke();
-  await until(async () => (await W.get(n).chats()).some((c) => c.chatId === chat), `${n} lists its chat`);
-  await W.get(n).renameChat(chat, `name from ${n}`);
-  await W.get(n).setSetting(tagKey(`tag${i}`), 'label', `tag from ${n}`);
-}
-/** Every device lists every one of those chats with its name and lines, and every tag. */
-async function hasAll(devices: string[], made: Array<[string, number]>): Promise<boolean> {
-  for (const d of devices) {
-    const rows = await W.get(d).chats();
-    for (const [n, i] of made) {
-      const r = rows.find((c) => c.chatId === `claude-code:${sid(i)}`);
-      if (!r || r.title !== `name from ${n}` || !r.versions.some((v) => v.lines > 0)) return false;
-      if ((await W.get(d).settingsOf(tagKey(`tag${i}`))).label !== `tag from ${n}`) return false;
-    }
-  }
-  return true;
-}
 const oneSet = async (names: string[], set: string): Promise<boolean> => { for (const n of names) if ((await W.setIdOf(n)) !== set || W.get(n).status().activeDevices.length !== names.length || W.get(n).status().relay !== 'ready') return false; return true; };
 const whereNow = async (names: string[]): Promise<string> => (await Promise.all(names.map(async (n) => `${n}:${(await W.setIdOf(n)).slice(0, 4)}/${W.get(n).status().activeDevices.length}`))).join(' ');
 async function merged(names: string[], set: string, ms = 90_000): Promise<void> {
@@ -45,7 +19,7 @@ describe('a chain of joins', () => {
     for (const n of ['A', 'A2', 'B', 'B2', 'C']) await W.boot(n);
     await W.makeSet('A', 'A2'); await W.makeSet('B', 'B2'); await W.makeSet('C');
     const made: Array<[string, number]> = [['A2', 1], ['B2', 2], ['C', 3]];
-    for (const [n, i] of made) await makeChat(n, i);
+    for (const [n, i] of made) await makeChat(W, n, i);
     await sleep(1500);
     await W.stop('A2');
     await W.pair('B', 'A');
@@ -56,7 +30,7 @@ describe('a chain of joins', () => {
     const all = ['A', 'A2', 'B', 'B2', 'C'];
     await merged(all, await W.setIdOf('C'));
     await sameRoster(W, all);
-    await until(() => hasAll(all, made), 'every chat, name and tag everywhere', 90_000);
+    await until(() => hasAll(W, all, made), 'every chat, name and tag everywhere', 90_000);
   }, 300_000);
 });
 
