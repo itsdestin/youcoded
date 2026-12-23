@@ -45,8 +45,9 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
   useEscClose(open && !contributing, onClose);
   // Closing or going back must not discard the draft.
   const [kind, setKind] = useState<'bug' | 'feature'>('bug');
-  // A browser or paired phone is refused sending, logs and rewording: there the ticket is finished in GitHub.
-  const here = featureWorks('report-a-bug');
+  // A paired screen of an older computer is refused sending, logs and rewording: there the ticket is finished in GitHub.
+  // A current computer says it accepts changes from a paired screen, and then sends the ticket itself.
+  const here = featureWorks('report-a-bug') && (!isRemoteMode() || getCapabilities().projectWrites);
   // "Diagnose" opens on review for its AI help; where that is refused, review would be empty, so: the draft.
   const toReview = !!context?.diagnose && here;
   const [phase, setPhase] = useState<Phase>(toReview ? 'review' : 'draft');
@@ -76,7 +77,7 @@ function BugReportPopupImpl({ open, onClose, context, onChatStarted }: {
   // An effect, not only useState's first value: callers keep this popup mounted and open it by handing
   // it a context, after the initial values have run.
   useEffect(() => {
-    if (context?.diagnose && featureWorks('report-a-bug')) { setPhase('review'); setAiInfo(true); }
+    if (context?.diagnose && here) { setPhase('review'); setAiInfo(true); }
   }, [context]);
 
   // Callers keep this mounted, so closing has to put it back itself: a finished ticket starts over, an unsent

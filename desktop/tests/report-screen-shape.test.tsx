@@ -163,6 +163,8 @@ describe('the review step shows the ticket as it will be sent', () => {
 describe('a ticket finished in GitHub', () => {
   it.each(['local', 'remote'] as const)('%s: says it opened only where it did; a phone opens it from the button', async (mode) => {
     setConnectionMode(mode);
+    // A current computer says it accepts changes from a paired screen, so it sends the ticket itself.
+    (window.claude as any).capabilities = { projectWrites: true };
     (window.claude.dev.submitIssue as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, needsBrowser: true, truncated: false, fallbackUrl: 'https://github.com/x' });
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
