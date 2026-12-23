@@ -523,6 +523,7 @@ export type CommentsWatchTarget =
 export async function resolveWatchTarget(args: {
   path: string;
   projectRoot?: string;
+  sessionFolders?: readonly string[];
 }): Promise<{ ok: true; target: CommentsWatchTarget } | Refusal> {
   // Native first, decided the same way as every other entry point (on the resolved path).
   if (await resolveNativeFormat(args.path, args.projectRoot)) {
@@ -531,7 +532,7 @@ export async function resolveWatchTarget(args: {
     // Security: a watch with no projectRoot passes the same gate as a read, or any caller could learn
     // that an arbitrary file exists and when it changes.
     if (!args.projectRoot) {
-      const auth = await authorizeBytesRead(resolved.absolutePath);
+      const auth = await authorizeBytesRead(resolved.absolutePath, args.sessionFolders);
       if (!auth.ok) return { ok: false, error: 'path-not-tracked' };
     }
     return {
