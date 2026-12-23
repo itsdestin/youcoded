@@ -390,6 +390,8 @@ export default function MarketplaceScreen({
     resetKey: filterKey,
     rootRef: scrollRef,
     active: mode === "discovery",
+    // This grid sits under the featured rows: 50 cards nobody could see were built on every open.
+    firstChunk: 8,
   });
   const searchReveal = useChunkedReveal(filtered.list, {
     resetKey: filterKey,

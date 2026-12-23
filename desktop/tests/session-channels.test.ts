@@ -34,14 +34,15 @@ describe('session channels: what is in the table and who may call it', () => {
     // 22 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse
     //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
-    expect(names.length).toBe(30); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    // +1: terminal-programs (the new-chat form's Terminal).
+    expect(names.length).toBe(31); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
   it('a phone may use exactly what it could before plus set-flag; the window-only ones stay computer-only', () => {
     const entries = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && !NOT_YET.has(d.name));
     const refused = entries.filter((d) => d.desktopOnly || d.remoteAllowed === false).map((d) => d.name).sort();
-    expect(refused).toEqual(['session:forget-reopen', 'session:reopen-list', 'session:selected', 'session:terminal-ack', 'session:terminal-ready', 'session:terminal-repaint']);
+    expect(refused).toEqual(['session:forget-reopen', 'session:reopen-list', 'session:selected', 'session:terminal-ack', 'session:terminal-programs', 'session:terminal-ready', 'session:terminal-repaint']);
   });
 
   it('a phone asking for the refused ones gets what it always got: an empty answer, silence, or the standard refusal', async () => {
@@ -53,6 +54,15 @@ describe('session channels: what is in the table and who may call it', () => {
     // Flow control is the desktop window's alone: a phone's copy is dropped before any handler runs, so a slow phone can never brake the desktop's program.
     expect(await answer('session:terminal-ack')).toEqual({ reply: false });
     expect(await answer('session:terminal-repaint')).toEqual({ reply: false });
+  });
+
+  it('a phone is never offered a terminal, and cannot open one', async () => {
+    const createSession = vi.fn();
+    bindSessionOps({ createSession } as any);
+    expect(await serveRemoteChannel(findChannel('session:terminal-programs')!, {}, phoneCtx)).toEqual({ reply: true, payload: [] });
+    const out: any = await serveRemoteChannel(findChannel('session:create')!, { provider: 'shell', startWith: 'codex', cwd: '/p', name: 'x', skipPermissions: false }, phoneCtx);
+    expect(out.payload).toEqual({ ok: false, error: 'A terminal session can only be opened from the app itself.' });
+    expect(createSession).not.toHaveBeenCalled();
   });
 
   it('a phone may set a session flag: the old refusal is gone and the handler runs', async () => {

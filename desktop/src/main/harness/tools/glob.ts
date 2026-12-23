@@ -66,7 +66,7 @@ export const GlobTool = defineTool({
     path: z.string().optional().describe('The directory to search in (relative to the working directory). Defaults to the current directory.'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped
   // timeoutMs: a walk into a huge tree or network mount must end with an answer.
-  caps: { maxChars: 30_000, timeoutMs: SEARCH_TIMEOUT_MS },
+  caps: { maxChars: 30_000, timeoutMs: SEARCH_TIMEOUT_MS, fitsWindow: true },
   // Long paths can exceed maxChars with no `bounds` set. Same string as `bounds.moreHint` below.
   moreHint: 'narrow the glob pattern or pass a more specific path',
   permissionSubject: (a) => a.path ?? '.',
@@ -157,7 +157,7 @@ export const GlobTool = defineTool({
     const hits = dated.filter((h) => h !== undefined);
     // Sort the whole walk BEFORE capping, so "newest first" is true of a capped list.
     hits.sort((a, b) => b.mtime - a.mtime);
-    const shown = hits.slice(0, RESULT_LIMIT);
+    const shown = hits.slice(0, Math.round(RESULT_LIMIT * (ctx.outputScale ?? 1)));
     // Re-base onto the workspace root so Glob and Grep print the same paths.
     const base = path.relative(ctx.cwd, root);
     const rebase = (r: string) => {
