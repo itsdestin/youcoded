@@ -127,7 +127,10 @@ describe('moving plugins into the app folder', () => {
   it('copies across disks, and leaves no copy behind', async () => {
     const old = seedOldHome();
     failing('renameSync', (a, b) => a === oldRoot() && b === newRoot(), 'EXDEV');
+    const copy = vi.spyOn(fs, 'cpSync');
     (await registry()).moveToAppHome();
+    // Without a filter Node copies natively, which crashes on Windows for this home's "ñ".
+    expect(copy.mock.calls.map((c) => typeof c[2]?.filter)).toEqual(['function']);
     expect(isLink(oldRoot())).toBe(true);
     intact(old);
     expect(fs.readdirSync(path.dirname(oldRoot()))).toEqual(['youcoded']);

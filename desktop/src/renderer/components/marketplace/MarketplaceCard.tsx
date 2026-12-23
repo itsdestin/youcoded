@@ -337,7 +337,7 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
                   role="tooltip"
                   className="pointer-events-none absolute top-full left-0 mt-1 w-64 z-20 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity layer-surface p-3 text-xs text-fg-2 leading-relaxed"
                 >
-                  Local only. Built by you with Claude — not in the marketplace, so it can't be shared or re-downloaded. Deleting it removes the files permanently. You can publish it later from the theme detail view.
+                  Only on this device until you publish it from the theme's detail view. Deleting it removes the files permanently.
                 </div>
               </div>
             )}

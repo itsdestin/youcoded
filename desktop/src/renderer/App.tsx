@@ -2905,7 +2905,7 @@ function AppInnerProfiler({ children }: { children: React.ReactNode }) {
 }
 
 // The launch path for the buddy, extracted from the effect below so it is testable.
-export async function bootBuddyOnLaunch(): Promise<void> {
+export async function bootBuddyOnLaunch(triesLeft = 3): Promise<void> {
   if (buddyMode) return;
   // Gated on window.claude.window: the remote shim's buddy.show() throws (optional chaining does not help), and getPlatform()
   // is not one value on remote screens.
@@ -2918,7 +2918,11 @@ export async function bootBuddyOnLaunch(): Promise<void> {
     if ((await window.claude.buddy?.getStatus?.())?.dismissed) return;
     // Floating mascot or taskbar icon — whichever Settings last saved.
     const res = await window.claude.buddy?.show?.(readBuddyStyle());
-    if (res && res.ok === false) localStorage.setItem('youcoded-buddy-enabled', '0');
+    if (res && res.ok === false) {
+      // KDE not answering (slow just after login) is no verdict: keep it on and ask again shortly.
+      if (!res.unanswered) localStorage.setItem('youcoded-buddy-enabled', '0');
+      else if (triesLeft > 0) setTimeout(() => void bootBuddyOnLaunch(triesLeft - 1), 8000);
+    }
   } catch { /* a throwing bridge is not a refusal — leave the preference alone */ }
 }
 

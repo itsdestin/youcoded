@@ -220,6 +220,15 @@ describe('the board says what state the game is in', () => {
     }
   });
 
+  it('says it is reconnecting and takes no move while our own connection is down', () => {
+    setState({ roomDown: true });
+    const c = conn();
+    render(<ChessBoard connection={c} />);
+    expect(screen.getByText('Reconnecting…')).toBeInTheDocument();
+    fireEvent.click(square('e2'));
+    expect(square('e3')).not.toHaveAccessibleName(/legal move/);
+  });
+
   it('warns when the opponent has dropped out', () => {
     setState({ opponentDisconnected: true });
     render(<ChessBoard connection={conn()} />);
