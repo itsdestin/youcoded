@@ -549,9 +549,9 @@ function bindWindowPlumbing() {
   bindWindow({ answerClose: (answer) => closeRequests.answer(answer.requestId, { close: answer.close, reopen: answer.reopen }) });
   // The restart questions have their own request key, never sharing a slot with a window's close prompt.
   const allSessionIds = () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id));
-  const askToRestart = (reason: 'update' | 'restart') => async (count: number) => {
+  const askToRestart = (reason: 'update' | 'restart') => async (count: number, from?: unknown) => {
     // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
-    const win = pickLiveWindow(null, mainWindow);
+    const win = pickLiveWindow(from, mainWindow);
     if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
     updatePromptTracker.shownIn(win.webContents.id);
     return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason });
@@ -776,7 +776,9 @@ wireBrowserSessionCleanup(sessionManager);
 // A quit beats any close prompt still waiting: settle them as "keep tracked" synchronously, before any await.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
-    const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
+    // The restart prompts are not keyed by their window; the tracker knows which one is showing them.
+    const shown = windowId === UPDATE_REQUEST_KEY ? updatePromptTracker.where() : windowId;
+    const win = (shown === null ? null : windowFromWcId(shown)) ?? (windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : null);
     if (win && !win.isDestroyed()) sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST_CANCELLED, [{ requestId }]);
   });
 }

@@ -19,7 +19,7 @@ interface AppDeps {
   /** A window says a session's attention classifier changed; phones hear it without waiting for the status timer. */
   attentionChanged(payload: { sessionId: string; state: string }): void;
   /** Ask about open chats, then restart (update-restart.ts createRestartNow). */
-  restartNow(): Promise<void>;
+  restartNow(from?: unknown): Promise<void>;
 }
 // main.ts and ipc-handlers.ts each bind their own part.
 const deps: Partial<AppDeps> = {};
@@ -28,7 +28,7 @@ const need = <K extends keyof AppDeps>(key: K): AppDeps[K] => { const fn = deps[
 
 export const appChannels: MainChannelDef[] = [
   // Restarting ends every chat, so main asks first.
-  defineChannel({ name: IPC.APP_RESTART, kind: 'handle', desktopOnly: true, handler: () => need('restartNow')() }),
+  defineChannel({ name: IPC.APP_RESTART, kind: 'handle', desktopOnly: true, handler: (_payload, ctx) => need('restartNow')(ctx?.sender) }),
 
   // The GPU switch is applied at module load in main.ts, so set-config only persists it; the renderer prompts a restart.
   defineChannel({

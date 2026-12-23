@@ -19,17 +19,19 @@ export interface RestartDeps {
 }
 
 /** "Restart now" after a setting that needs one: the same question about open chats, then an ordinary restart. */
-export function createRestartNow(deps: Pick<RestartDeps, 'allSessionIds' | 'ask' | 'shuttingDown'> & {
+export function createRestartNow(deps: Pick<RestartDeps, 'allSessionIds' | 'shuttingDown'> & {
+  /** `from` is the window that pressed it, so the question appears there. */
+  ask: (sessions: number, from?: unknown) => Promise<{ close: boolean; reopen?: boolean }>;
   restart: (untrack: string[]) => void;
-}): () => Promise<void> {
+}): (from?: unknown) => Promise<void> {
   let running: Promise<void> | null = null;
 
-  async function run(): Promise<void> {
+  async function run(from?: unknown): Promise<void> {
     if (deps.shuttingDown()) return;
     const count = deps.allSessionIds().length;
     let reopen = true;
     if (count > 0) {
-      const answer = await deps.ask(count);
+      const answer = await deps.ask(count, from);
       if (!answer.close) return;
       reopen = !!answer.reopen;
     }
@@ -38,8 +40,8 @@ export function createRestartNow(deps: Pick<RestartDeps, 'allSessionIds' | 'ask'
     deps.restart(reopen ? [] : deps.allSessionIds());
   }
 
-  return () => {
-    if (!running) running = run().finally(() => { running = null; });
+  return (from) => {
+    if (!running) running = run(from).finally(() => { running = null; });
     return running;
   };
 }

@@ -153,8 +153,15 @@ describe('Restart now', () => {
   it('asks while chats are open, and Cancel restarts nothing', async () => {
     const t = run({ sessions: ['a', 'b'], answer: { close: false } });
     await t.restartNow();
-    expect(t.deps.ask).toHaveBeenCalledWith(2);
+    expect(t.deps.ask).toHaveBeenCalledWith(2, undefined);
     expect(t.deps.restart).not.toHaveBeenCalled();
+  });
+
+  it('asks in the window that pressed it', async () => {
+    const t = run({ sessions: ['a'] });
+    const pressed = { id: 7 };
+    await t.restartNow(pressed);
+    expect(t.deps.ask).toHaveBeenCalledWith(1, pressed);
   });
 
   it('honours the answer about resuming them next launch', async () => {
