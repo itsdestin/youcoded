@@ -92,6 +92,8 @@ export function MarkdownView({
     return (
       <div className="flex flex-col h-full">
         <textarea
+          // Edit means "I want to type": without focus the next keys go nowhere.
+          autoFocus
           value={draft}
           onChange={(e) => onDraftChange?.(e.target.value)}
           // build-menu.ts finds this class to offer a right-click menu (Electron has none by default).

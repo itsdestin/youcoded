@@ -5,6 +5,8 @@ import { useChatDispatch } from '../state/chat-context';
 import { createArtifactToolUseTracker } from '../state/artifact-tool-use-tracker';
 import { createDeliverableAutoOpen } from '../state/deliverable-auto-open';
 import { openFilepath } from './useOpenFilepath';
+import { refreshMissingArtifacts, checkableArtifactIds } from './useMissingArtifacts';
+import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { getPlatform } from '../platform';
 import { NARROW_VIEWPORT_QUERY } from './use-narrow-viewport';
 import type { SessionRegistry } from './useSessionRegistry';
@@ -31,8 +33,12 @@ export function useArtifactFeeds({ registry, artifactState, dispatchArtifact, fo
         window.claude.artifacts?.appendVersion?.(projectRoot, sessionId, args) ?? Promise.resolve(),
       listSession: (sessionId, projectRoot) =>
         window.claude.artifacts?.listSession?.(sessionId, projectRoot) ?? Promise.resolve(undefined),
-      onSessionArtifacts: (sessionId, artifacts) =>
-        dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: artifacts as any }),
+      onSessionArtifacts: (sessionId, artifacts) => {
+        dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: artifacts as any });
+        // Asked again here: a command that deleted a file raises no event, and the answer is cached.
+        const cwd = registry.get().sessions.find((s) => s.id === sessionId)?.cwd;
+        if (cwd) void refreshMissingArtifacts(cwd, checkableArtifactIds(artifacts as ArtifactRecord[]));
+      },
     });
     const artifactToolUseHandler = window.claude.on.transcriptEvent?.((event) => {
       artifactTracker.handle(event);

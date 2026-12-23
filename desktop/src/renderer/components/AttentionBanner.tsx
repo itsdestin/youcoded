@@ -8,7 +8,7 @@ import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL, isChatGptAppLimitMessag
 import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { deviceNoun } from '../platform';
-import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
+import { errorCardCopy, billingUrl, providerName, type ErrorCardAction } from './error-card-copy';
 import { BugReportPopup } from './development/BugReportPopup';
 import { EndedReport } from './MovedGate';
 import { ChatNoticeBubble, ChatNoticeShell, NOTICE_RING } from './ChatNoticeBubble';
@@ -90,18 +90,20 @@ function isProviderConfigError(message: string | null | undefined): boolean {
 
 const openPage = (url: string) => () => { void window.claude.shell.openExternal(url); };
 
-const COPY: Record<Props['state'], string> = {
+const COPY: Record<Exclude<Props['state'], 'stalled'>, string> = {
   'stuck': 'Still waiting on your assistant — check Terminal view if this persists.',
   'session-died': 'Session ended unexpectedly.',
   // 'error' is native-runtime only; the provider's detailed message rides the 'session-error' event, so this
   // copy stays generic.
   'error': 'The model provider returned an error, so this reply stopped.',
-  // Deliberately non-committal: a hung upstream and a dead socket are
-  // indistinguishable from inside the app and always will be, so the copy
-  // states the observation and pairs it with two actions rather than guessing
-  // a cause (docs/error-message-standards.md).
-  'stalled': 'The model provider may have stopped responding',
 };
+
+// Deliberately non-committal: a hung upstream and a dead socket are indistinguishable from inside the app, so the
+// copy states the observation and pairs it with two actions rather than guessing a cause
+// (docs/error-message-standards.md).
+function stalledLine(providerType: string | null | undefined): string {
+  return `${providerName(providerType)} may have stopped responding`;
+}
 
 // A native session has no Terminal view, so the Claude Code pointer above would be wrong. No button: a
 // native 'stuck' always moves on by itself within ~15s (harness-session.ts armWatchdog).
@@ -180,8 +182,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // field comment above for the serialization/skew note.
   const line = state === 'error' && errorMessage
     ? errorMessage
-    : state === 'stalled' && stalledSince != null
-      ? `${COPY.stalled} — no response for ${elapsedLabel(now - stalledSince)}`
+    : state === 'stalled'
+      ? stalledLine(providerType) + (stalledSince != null ? ` — no response for ${elapsedLabel(now - stalledSince)}` : '')
       : state === 'stuck' && provider === 'native'
         ? NATIVE_STUCK_COPY
         : COPY[state];

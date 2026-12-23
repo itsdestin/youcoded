@@ -46,6 +46,7 @@ import { Tooltip } from './ui';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
 import { useContentSearch } from './resume-browser/use-content-search';
 import { SearchSnippet } from './resume-browser/SearchSnippet';
+import { useHoldGuide } from './guide/guide-hold';
 
 // ── The conversation preview panel ──────────────────────────────────────────
 // The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
@@ -333,6 +334,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
 
 function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
   const wb = welcomeBack;
+  useHoldGuide(open && !!welcomeBack, 'tips'); // a buddy tip would sit over the window
   // Welcome back: which rows are ticked, and which already launched from this
   // screen (they leave the list — they are open tabs now).
   const [ticked, setTicked] = useState<Set<string>>(new Set());

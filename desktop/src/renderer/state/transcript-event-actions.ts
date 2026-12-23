@@ -152,6 +152,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         // Native watchdog: countdown, parked, or (plain heartbeat) clear.
         stallWarning: ev.data.stallWarning,
         stalled: ev.data.stalled,
+        silentMs: ev.data.silentMs,
         promptProcessing: ev.data.promptProcessing,
       } as ChatAction);
       return out;

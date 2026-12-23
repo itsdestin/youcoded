@@ -113,7 +113,7 @@ export function createFileVersions(
     const entries = await Promise.all(names.filter((n) => n.endsWith('.json') && ID_RE.test(n.slice(0, -5))).map(async (name) => {
       try {
         const e = JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8')) as Entry;
-        const sound = typeof e?.at === 'number' && typeof e.bytes === 'number' && (e.reason === 'assistant' || e.reason === 'before-restore');
+        const sound = typeof e?.at === 'number' && typeof e.bytes === 'number' && (e.reason === 'assistant' || e.reason === 'before-restore' || e.reason === 'deleted');
         return sound ? { ...e, id: name.slice(0, -5) } : null;
       } catch (e) {
         log('WARN', 'FileVersions', 'an earlier-version record could not be read', { code: (e as NodeJS.ErrnoException).code ?? null });
@@ -155,19 +155,26 @@ export function createFileVersions(
   // One operation per folder at a time: two chats can change one file through different spellings of its path.
   const locked = <T>(dir: string, run: () => Promise<T>) => withPathLock(`file-versions:${dir}`, run);
 
-  /** Keeps `before`, the content about to be replaced. Never rejects: the assistant's write must go ahead. */
-  async function keep(filePath: string, before: Buffer, chatId: string): Promise<void> {
+  /**
+   * Keeps `before`, the content about to be replaced or deleted. Never rejects: the assistant's change must
+   * go ahead. True only when a copy that can be put back was written.
+   */
+  async function keep(filePath: string, before: Buffer, chatId: string, reason: 'assistant' | 'deleted' = 'assistant'): Promise<boolean> {
     try {
       const real = await realPathOf(filePath);
-      if (neverKept(filePath) || neverKept(real)) return;
+      if (neverKept(filePath) || neverKept(real)) return false;
       const dir = dirFor(real);
-      await locked(dir, () => add(dir, before, { reason: 'assistant', chatId }));
+      await locked(dir, () => add(dir, before, { reason, chatId }));
       opts.onKept?.();
+      const restorable = before.length <= limits.maxFileBytes;
+      if (reason === 'deleted') return restorable;
       // Office documents have no button for the copy above: the person opens Office's own Versions list.
       // (Ignores other file types itself; Office's next autosave tidies its total size.)
       await keepOfficeVersion(userData, real, 'assistant', before);
+      return restorable;
     } catch (e) {
       log('WARN', 'FileVersions', 'could not keep a copy before a change', { code: (e as NodeJS.ErrnoException).code ?? null, error: String((e as Error).message) });
+      return false;
     }
   }
 
