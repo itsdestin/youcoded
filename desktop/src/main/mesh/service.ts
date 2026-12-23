@@ -1857,7 +1857,7 @@ export class MeshService {
     await this.#files!.large.refresh(at.o.projectId);
     const rows = this.#files!.large.rows(at.o.projectId);
     return Promise.all(rows.map(async (r) => {
-      const from = r.state === 'cant-now' ? await this.#offHolder(at, r.path) : null;
+      const from = r.state === 'cant-now' && !r.refused ? await this.#offHolder(at, r.path) : null;
       return from ? { ...r, from } : r;
     }));
   }

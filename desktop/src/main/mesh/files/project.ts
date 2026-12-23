@@ -631,23 +631,62 @@ export class MeshProject {
     for (const [rel, n] of await this.headNotes()) if (n.note.sha === sha && this.state.held?.[rel] === undefined) return true;
     return false;
   }
-  /** The bytes missing on a second drive for a name there that waits for `sha`; null when there is room (names on the project's own disk are checked with the download). */
+  /** The bytes missing on a second drive, when every name waiting for `sha` is on one without room; null when at least one can take it (names on the project's own disk are checked with the download). */
   largeRoomShort(sha: string): Promise<{ need: number; free: number } | null> {
     return this.serial(async () => {
-      await this.loadState();
-      for (const [rel, n] of await this.headNotes()) {
-        if (n.note.sha !== sha || this.state.held?.[rel]?.why !== 'arriving' || await this.cannotTouch(rel)) continue;
-        const short = await this.otherDiskShort(this.root, path.join(this.root, rel), n.note.size);
-        if (short) return short;
+      let least: { need: number; free: number } | null = null;
+      for (const [rel, size] of await this.namesWaiting(sha)) {
+        const short = await this.otherDiskShort(this.root, path.join(this.root, rel), size).catch((e: NodeJS.ErrnoException) => { if (!e.code) throw e; return null; /* benign: a drive that cannot be asked says so at the copy */ });
+        if (!short) return null;
+        if (!least || short.need < least.need) least = short;
       }
-      return null;
+      return least;
     });
   }
+  private async namesWaiting(sha: string): Promise<Array<[string, number]>> {
+    await this.loadState();
+    const out: Array<[string, number]> = [];
+    for (const [rel, n] of await this.headNotes()) if (n.note.sha === sha && this.state.held?.[rel]?.why === 'arriving' && !(await this.cannotTouch(rel))) out.push([rel, n.note.size]);
+    return out;
+  }
+  // ---- a drive that refuses a file: remembered, so it is not copied whole again every round -----------------------------------------------
+  private readonly refusals = new Map<string, { sha: string; dev: number; free: number; wait: number; until: number }>();
+  private async driveOf(rel: string): Promise<{ dev: number; free: number }> {
+    try {
+      let dir = path.dirname(path.join(this.root, rel));
+      while (dir !== this.root && !(await this.lstatOrNull(dir))) dir = path.dirname(dir);
+      return { dev: await this.devOf(dir), free: await (this.o.freeBytes ?? freeBytesNear)(dir) };
+    } catch (e) { if (!(e as NodeJS.ErrnoException).code) throw e; return { dev: -1, free: 0 }; /* benign: a drive that cannot be asked waits out its time */ }
+  }
+  /** WHY these: another version, another drive or room freed on it may well be taken; otherwise only time says (a drive switched back from read-only shows no other sign). */
+  private async stillRefused(rel: string, sha: string): Promise<boolean> {
+    const r = this.refusals.get(rel);
+    if (!r || r.sha !== sha || this.now() >= r.until) return false;
+    const at = await this.driveOf(rel);
+    return at.dev === r.dev && at.free < r.free + OTHER_DISK_SPARE;
+  }
+  private async refuse(rel: string, sha: string, cause: unknown): Promise<void> {
+    if (!(cause as NodeJS.ErrnoException).code) throw cause;
+    const had = this.refusals.get(rel);
+    const wait = had?.sha === sha ? Math.min(had.wait * 2, 3_600_000) : 30_000;
+    this.refusals.set(rel, { sha, ...await this.driveOf(rel), wait, until: this.now() + wait });
+    if (had?.sha !== sha) reportFailure({ what: 'put a large project file in its place (it is tried again; the rest of the project goes on)', cause, where: 'mesh.files', scope: this.o.projectId });
+  }
+  /** Every name waiting for `sha` was refused and none is due another try. */
+  largeRefused(sha: string): Promise<boolean> {
+    return this.serial(async () => {
+      const names = await this.namesWaiting(sha);
+      for (const [rel] of names) if (!(await this.stillRefused(rel, sha))) return false;
+      return names.length > 0;
+    });
+  }
+  /** A person asked: try now. */
+  forgetRefusals(sha: string): void { for (const [rel, r] of this.refusals) if (r.sha === sha) this.refusals.delete(rel); }
+  private devOf(folder: string): Promise<number> { return this.o.devOf ? this.o.devOf(folder) : fs.promises.stat(folder).then((s) => s.dev); }
   private async otherDiskShort(fromDir: string, to: string, size: number): Promise<{ need: number; free: number } | null> {
-    const devOf = this.o.devOf ?? (async (d: string) => (await fs.promises.stat(d)).dev);
     let dir = path.dirname(to);
     while (dir !== this.root && !(await this.lstatOrNull(dir))) dir = path.dirname(dir);
-    if ((await devOf(dir)) === (await devOf(fromDir))) return null;
+    if ((await this.devOf(dir)) === (await this.devOf(fromDir))) return null;
     const free = await (this.o.freeBytes ?? freeBytesNear)(dir).catch(() => Number.POSITIVE_INFINITY /* benign: cannot be read; a full disk says so at the copy */);
     const need = size + OTHER_DISK_SPARE - free;
     return need > 0 ? { need, free } : null;
@@ -668,28 +707,32 @@ export class MeshProject {
       const busy = await this.beingWritten();
       for (const [rel, h] of Object.entries(held)) {
         if (h.why !== 'arriving' || notes.get(rel)?.note.sha !== sha) continue;
-        if (await this.cannotTouch(rel)) continue;
+        if (await this.cannotTouch(rel) || await this.stillRefused(rel, sha)) continue;
         const full = path.join(this.root, rel);
-        await ensureDir(path.dirname(full));
-        const had = await this.lstatOrNull(full);
-        if (had?.isDirectory()) continue;
-        if (had?.isFile() && (await this.large.fingerprintOf(rel, had)) === sha) { delete held[rel]; continue; }
-        const old = !!had && !!h.base && await this.fileIs(rel, h.base);
-        // WHY left alone while it is being written: a program that opens it by name again would start a second file, and each would be set aside in turn
-        if (had && !old && busy.has(rel)) continue;
-        // the slow part first: the bytes ready on the same disk as their name
-        const onSameDisk = from === part && (await fs.promises.stat(part)).dev === (await fs.promises.stat(path.dirname(full))).dev;
-        const ready = onSameDisk ? part : `${full}${LARGE_TEMP}${process.pid}`;
-        if (!onSameDisk && !(await this.copyWhole(from, full, ready))) continue;
-        // then look at the real name again and act at once
-        const now = await this.lstatOrNull(full);
-        if (now) {
-          // what was last written here leaves through the trash; anything else, or anything that changed just now, is the person's own and stays under a copy name
-          if (old && had && now.size === had.size && now.mtimeMs === had.mtimeMs && now.ctimeMs === had.ctimeMs && now.ino === had.ino) { if ((await this.removeFile(rel)) === 'left') { if (!onSameDisk) await fs.promises.rm(ready, { force: true }); continue; } }
-          else copies.push(await this.moveAside(rel));
-        }
-        await fs.promises.rename(ready, full);
-        from = full;
+        // WHY one try round the whole of it: whatever a drive answers (full, over its file size limit, read-only, failing) concerns this one file, never the round
+        try {
+          await ensureDir(path.dirname(full));
+          const had = await this.lstatOrNull(full);
+          if (had?.isDirectory()) continue;
+          if (had?.isFile() && (await this.large.fingerprintOf(rel, had)) === sha) { delete held[rel]; this.refusals.delete(rel); continue; }
+          const old = !!had && !!h.base && await this.fileIs(rel, h.base);
+          // WHY left alone while it is being written: a program that opens it by name again would start a second file, and each would be set aside in turn
+          if (had && !old && busy.has(rel)) continue;
+          if (await this.otherDiskShort(path.dirname(from), full, notes.get(rel)!.note.size)) continue;
+          // the slow part first: the bytes ready on the same disk as their name
+          const onSameDisk = from === part && (await this.devOf(path.dirname(part))) === (await this.devOf(path.dirname(full)));
+          const ready = onSameDisk ? part : `${full}${LARGE_TEMP}${process.pid}`;
+          if (!onSameDisk) await this.copyWhole(from, full, ready);
+          // then look at the real name again and act at once
+          const now = await this.lstatOrNull(full);
+          if (now) {
+            // what was last written here leaves through the trash; anything else, or anything that changed just now, is the person's own and stays under a copy name
+            if (old && had && now.size === had.size && now.mtimeMs === had.mtimeMs && now.ctimeMs === had.ctimeMs && now.ino === had.ino) { if ((await this.removeFile(rel)) === 'left') { if (!onSameDisk) await fs.promises.rm(ready, { force: true }); continue; } }
+            else copies.push(await this.moveAside(rel));
+          }
+          await fs.promises.rename(ready, full);
+        } catch (e) { await this.refuse(rel, sha, e); continue; }
+        from = full; this.refusals.delete(rel);
         this.o.crash?.('large:after-place');
         await syncDir(path.dirname(full));
         await this.large.know(rel, sha); await this.here.see([rel]);
@@ -700,43 +743,56 @@ export class MeshProject {
       if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
     });
   }
-  /** The same note is leaving one name and arriving at another: the file itself is moved. The new name; `full`: it is for a drive with no room, so the file stays; null: not moved. */
-  private async moveLarge(from: string, oid: string, to: string[]): Promise<string | 'full' | null> {
+  /** The same note is leaving one name and arriving at another: the file itself is moved. The new name; `stays`: no drive it is for can take it now, so it is where it was; null: not moved. */
+  private async moveLarge(from: string, oid: string, to: string[]): Promise<string | 'stays' | null> {
     if (!to.length || !(await this.fileIs(from, oid))) return null;
-    const size = (await this.hist.notes.of(oid))!.size; let full = false;
+    const { sha, size } = (await this.hist.notes.of(oid))!; let stays = false;
     for (const rel of to) {
-      if (await this.cannotTouch(rel) || await this.lstatOrNull(path.join(this.root, rel))) continue;
-      if (await this.otherDiskShort(path.dirname(path.join(this.root, from)), path.join(this.root, rel), size)) { full = true; continue; }
-      await ensureDir(path.dirname(path.join(this.root, rel)));
-      await this.here.forget(from);
-      const moved = await this.moveFile(from, rel);
-      if (moved !== true) { await this.here.see([from]); return moved; }
+      if (await this.cannotTouch(rel)) continue;
+      try {
+        if (await this.lstatOrNull(path.join(this.root, rel))) continue;
+        if (await this.stillRefused(rel, sha) || await this.otherDiskShort(path.dirname(path.join(this.root, from)), path.join(this.root, rel), size)) { stays = true; continue; }
+        await ensureDir(path.dirname(path.join(this.root, rel)));
+        await this.here.forget(from);
+        if (!(await this.moveFile(from, rel))) { await this.here.see([from]); return null; }
+      } catch (e) { await this.refuse(rel, sha, e); await this.here.see([from]); stays = true; continue; }
+      this.refusals.delete(rel);
       await this.here.see([rel]);
       await this.pruneEmptyDirs(path.dirname(path.join(this.root, from)));
       return rel;
     }
-    return full ? 'full' : null;
+    return stays ? 'stays' : null;
   }
-  /** Copy to a temporary file beside `to`, on its disk, and force it there. False: no room. */
-  private async copyWhole(from: string, to: string, temp: string): Promise<boolean> {
+  /** The file cannot go to its new name yet and a new one takes the old name: kept as the finished download of itself, so it is placed once the drive takes it. */
+  private async keepForLater(rel: string, oid: string): Promise<void> {
+    const { sha } = (await this.hist.notes.of(oid))!;
+    try {
+      await fs.promises.mkdir(this.largeDir, { recursive: true });
+      await this.here.forget(rel);
+      await fs.promises.rename(path.join(this.root, rel), path.join(this.largeDir, `${sha}.part`));
+    } catch (e) { if (!(e as NodeJS.ErrnoException).code) throw e; /* benign: from another disk; it leaves through the trash and is fetched again */ }
+  }
+  /** Copy to a temporary file beside `to`, on its disk, and force it there. */
+  private async copyWhole(from: string, to: string, temp: string): Promise<void> {
     await clearTemps(to);
-    try { await fs.promises.copyFile(from, temp); await syncFile(temp); return true; }
-    catch (e) { await fs.promises.rm(temp, { force: true }); if ((e as NodeJS.ErrnoException).code !== 'ENOSPC') throw e; return false; }
+    try { await fs.promises.copyFile(from, temp); await syncFile(temp); }
+    catch (e) { await fs.promises.rm(temp, { force: true }).catch(() => undefined /* benign: cleared at the next look */); throw e; }
   }
   /** A rename, or across two disks (a drive inside the project): copied, forced to disk, and only then removed from where it was. A file saved under the new name meanwhile is kept under a copy name.
-   *  `full`: no room there; null: the file changed meanwhile. Either way it stays where it was. */
-  private async moveFile(fromRel: string, toRel: string): Promise<true | 'full' | null> {
+   *  False: the file changed meanwhile and stays. */
+  private async moveFile(fromRel: string, toRel: string): Promise<boolean> {
     const from = path.join(this.root, fromRel); const to = path.join(this.root, toRel);
     try { await fs.promises.rename(from, to); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e; }
     const before = await fs.promises.lstat(from);
     const temp = `${to}${LARGE_TEMP}${process.pid}`;
-    if (!(await this.copyWhole(from, to, temp))) return 'full';
+    await this.copyWhole(from, to, temp);
     const now = await fs.promises.lstat(from);
-    if (now.size !== before.size || now.mtimeMs !== before.mtimeMs || now.ino !== before.ino) { await fs.promises.rm(temp, { force: true }); return null; }
+    if (now.size !== before.size || now.mtimeMs !== before.mtimeMs || now.ino !== before.ino) { await fs.promises.rm(temp, { force: true }); return false; }
     // looked at right before the rename: the copy can take minutes
     if (await this.lstatOrNull(to)) this.emit({ type: 'merged', project: this.o.projectId, copies: [await this.moveAside(toRel)] });
     await fs.promises.rename(temp, to); await syncDir(path.dirname(to));
-    await fs.promises.rm(from, { force: true });
+    // (a drive that will not give the old one up: the caller keeps it out of the next save)
+    await fs.promises.rm(from, { force: true }).catch((cause) => reportFailure({ what: 'remove a large file from where it was moved from', cause, where: 'mesh.files', scope: this.o.projectId }));
     return true;
   }
   private tellArriving(): void { if (Object.values(this.state.held ?? {}).some((h) => h.why === 'arriving')) this.o.onArriving?.(this.o.projectId); }
@@ -881,11 +937,11 @@ export class MeshProject {
     for (const [rel, oid] of waiting) {
       if (await this.here.away(rel)) continue;   // it goes when its disk is back
       if ((await this.stillIs(rel, oid)) && !(await this.blocked(rel))) {
-        // a large file kept because its new name is on a drive that was full: moved now if there is room
+        // a large file kept because the drive of its new name could not take it: moved now if it can
         const to = await this.hist.notes.of(oid) ? await this.waitingFor(oid) : [];
         const moved = to.length ? await this.moveLarge(rel, oid, to) : null;
-        if (moved === 'full') continue;
-        if (moved) { const held = { ...this.state.held }; delete held[moved]; await this.saveHeld(held); delete this.state.toTrash![rel]; continue; }
+        if (moved === 'stays') continue;
+        if (moved) { const held = { ...this.state.held }; delete held[moved]; await this.saveHeld(held); if (!(await this.lstatOrNull(path.join(this.root, rel)))) delete this.state.toTrash![rel]; continue; }
         if ((await this.removeFile(rel)) === 'left') continue;
         await this.pruneEmptyDirs(path.dirname(path.join(this.root, rel)));
       }
@@ -1274,16 +1330,15 @@ export class MeshProject {
       const was = held[c.path]?.base || c.base;
       // a large file whose note went to another name (moved, or both devices changed it and this one's version got a copy name) is moved there: nothing else holds those bytes
       const movedTo = was && c.next?.oid !== was && await this.hist.notes.of(was) ? changes.filter((n) => n !== c && n.next?.oid === was).map((n) => n.path) : [];
-      if (c.next !== null) { if (movedTo.length && !(await this.cannotTouch(c.path))) await this.moveLarge(c.path, was!, movedTo); continue; }
+      if (c.next !== null) { if (movedTo.length && !(await this.cannotTouch(c.path)) && await this.moveLarge(c.path, was!, movedTo) === 'stays') await this.keepForLater(c.path, was!); continue; }
       delete held[c.path];
       const full = path.join(this.root, c.path);
       try {
         if (await this.here.away(c.path)) { if (was) toTrash[c.path] = was; continue; }
         if (await this.blocked(c.path)) continue;
         const moved = movedTo.length ? await this.moveLarge(c.path, was!, movedTo) : null;
-        // no room on the drive it goes to: it stays under the old name until there is (retryTrash moves it)
-        if (moved === 'full') toTrash[c.path] = was!;
-        if (moved) continue;
+        // still under the old name (the drive it goes to cannot take it): it stays until it can (retryTrash moves it), and is never saved as a new file
+        if (moved) { if (await this.lstatOrNull(full)) toTrash[c.path] = was!; continue; }
         const st = await this.lstatOrNull(full);
         if (await isUnreadable(full)) { keptLocal.push(c.path); continue; }
         // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
