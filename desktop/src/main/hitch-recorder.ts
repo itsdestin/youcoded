@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { monitorEventLoopDelay, createHistogram, type Histogram, type RecordableHistogram } from 'node:perf_hooks';
 import { RotatingJsonlWriter } from './hitch-log-writer';
 import { validateBatch, appName, type CleanBatch } from './hitch-validate';
-import { createStallProfiler, STALL_PROFILE_MIN_MS } from './stall-profiler';
+import { createStallProfiler, STALL_PROFILE_MIN_MS, SHORT_STALL_PROFILE_MS } from './stall-profiler';
 import { readSystem, type SysSample } from './hitch-system';
 
 export const HITCH_CHANNEL = 'perf:hitch-batch';
@@ -35,9 +35,10 @@ const SLEEP_GAP_MS = 60_000;
 const SLEEP_MARGIN_MS = 10_000;
 /** How often the whole-computer reading (hitch-system.ts) is refreshed; a severe hitch carries the latest one. */
 const SYS_EVERY_TICKS = 5;
-// Profiler.start blocks the main thread ~0.1 s, so it waits until the window has loaded and settled.
+// Profiler.start blocks the main thread (up to ~0.5 s once all the app's code is loaded), so it runs only in a
+// launch that has already stalled after settling: a healthy launch never pays. That first stall has no profile.
 const PROFILER_AFTER_LOAD_MS = 5_000;
-/** Ticks (seconds) after which it starts anyway, for a window that never loads. */
+/** Ticks (seconds) that count as settled, for a window that never loads. */
 const PROFILER_FALLBACK_TICKS = 60;
 const PER_WINDOW_PER_MIN = 30;
 // A few extra >=1 s entries so small ones cannot use up the budget before a long freeze.
@@ -321,13 +322,13 @@ export class HitchRecorder {
         if (maxMs >= STALL_PROFILE_MIN_MS) void this.d.stallProfiler?.onStall(nowMs, maxMs).catch(() => {});
         // Shorter ones are sampled (see SHORT_STALL_PROFILE_MS).
         else this.d.stallProfiler?.onShortStall?.(nowMs, maxMs);
+        if (maxMs >= SHORT_STALL_PROFILE_MS) this.startProfilerOnceSettled(nowMs);
       }
-      this.startProfilerWhenSettled(nowMs);
       if (++this.tick % 60 === 0) this.onMinute();
     } catch { /* ignore */ }
   }
 
-  private startProfilerWhenSettled(nowMs: number): void {
+  private startProfilerOnceSettled(nowMs: number): void {
     if (this.profilerAsked) return;
     const settled = this.mainLoadedAt ? nowMs - this.mainLoadedAt >= PROFILER_AFTER_LOAD_MS : this.tick >= PROFILER_FALLBACK_TICKS;
     if (!settled) return;

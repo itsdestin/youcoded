@@ -270,26 +270,40 @@ describe('startup line', () => {
 describe('stall profiler start', () => {
   const fakeProfiler = () => ({ start: vi.fn(() => true), onStall: vi.fn(async () => {}), stop: async () => {} });
 
-  it('starts once, 5 s after the window loaded, never during launch', () => {
+  // Profiler.start freezes the main process for up to half a second: a launch with no stall must never call it.
+  it('never starts in a launch that does not stall', () => {
+    const p = fakeProfiler();
+    const { rec, advance, hist } = setup({ stallProfiler: p });
+    rec.noteMainWindowLoaded();
+    for (let i = 0; i < 700; i++) { hist.set(30); advance(1000); rec.onSecond(); }
+    expect(p.start).not.toHaveBeenCalled();
+  });
+
+  it('starts once, at the first stall after the window has settled; launch stalls do not count', () => {
     const p = fakeProfiler();
     const { rec, advance, lines, hist } = setup({ stallProfiler: p });
     rec.noteMainWindowLoaded();
-    for (let i = 0; i < 4; i++) { advance(1000); rec.onSecond(); }
+    for (let i = 0; i < 4; i++) { hist.set(400); advance(1000); rec.onSecond(); }
     expect(p.start).not.toHaveBeenCalled();
     advance(1000); rec.onSecond();
+    expect(p.start).not.toHaveBeenCalled();
+    hist.set(300); advance(1000); rec.onSecond();
     expect(p.start).toHaveBeenCalledTimes(1);
+    const before = lines.filter((l) => l.kind === 'main-stall').length;
     // The next second holds the profiler's own blocking start: not logged as the app stalling.
     hist.set(150); advance(1000); rec.onSecond();
-    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(0);
+    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(before);
     hist.set(150); advance(1000); rec.onSecond();
-    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(1);
+    expect(lines.filter((l) => l.kind === 'main-stall')).toHaveLength(before + 1);
     expect(p.start).toHaveBeenCalledTimes(1);
   });
 
-  it('still starts when no window ever loads', () => {
+  it('still starts on a stall when no window ever loads', () => {
     const p = fakeProfiler();
-    const { rec, advance } = setup({ stallProfiler: p });
+    const { rec, advance, hist } = setup({ stallProfiler: p });
     for (let i = 0; i < 70; i++) { advance(1000); rec.onSecond(); }
+    expect(p.start).not.toHaveBeenCalled();
+    hist.set(300); advance(1000); rec.onSecond();
     expect(p.start).toHaveBeenCalledTimes(1);
   });
 });

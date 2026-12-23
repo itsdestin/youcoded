@@ -10,7 +10,7 @@ import { join } from 'node:path';
 export const STALL_PROFILE_MIN_MS = 2000;
 /** Short stalls (timer-driven, ~140-350 ms) are sampled too: one per SHORT_EVERY_MS, saved at the next
  *  scheduled rotation so no extra restart. 120 ms is just above the recorder's 100 ms floor. */
-const SHORT_STALL_PROFILE_MS = 120;
+export const SHORT_STALL_PROFILE_MS = 120;
 /** The profiler's own restart blocks 50-170 ms; a stall ending this soon after a rotation is likely that. */
 const AFTER_ROTATE_IGNORE_MS = 2000;
 const SHORT_EVERY_MS = 10 * 60_000;
@@ -252,7 +252,7 @@ export class StallProfiler {
   }
 }
 
-/** Not started: the recorder starts it after launch (Profiler.start blocks the main thread). */
+/** Not started: the recorder starts it after a launch's first stall (Profiler.start blocks the main thread). */
 export function createStallProfiler(opts: StallProfilerOptions, env: NodeJS.ProcessEnv = process.env): StallProfiler | null {
   return stallProfilerDisabled(env) ? null : new StallProfiler(opts);
 }
