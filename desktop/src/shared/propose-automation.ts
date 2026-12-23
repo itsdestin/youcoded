@@ -97,24 +97,27 @@ function startOf(raw: unknown): AutomationStart | string {
   return { kind: 'schedule', every, at };
 }
 
+// A permission is refused when over-long, never cut: a shortened one names something else.
 function toolOf(raw: unknown, n: number): AutomationTool | string {
   const p = (raw ?? {}) as Record<string, unknown>;
   const mode = p.mode === 'allow' ? 'allow' as const : 'ask' as const; // anything unclear asks
   const id = `t-${n}`;
   if (p.kind === 'folder') {
-    const folder = text(p.folder, 400);
+    const folder = text(p.folder, 401);
     if (!folder) return 'A folder permission needs `folder`.';
+    if (folder.length > 400) return 'A `folder` is at most 400 characters.';
     const change = p.change === true;
     return { id, kind: 'folder', label: change ? 'Change the files in a folder' : 'See the files in a folder', source: 'Your computer', exact: folder, mode, ...(change ? { change: true } : {}) };
   }
   if (p.kind === 'command') {
-    const command = text(p.command, 600);
+    const command = text(p.command, 601);
     if (!command) return 'A command permission needs `command`.';
+    if (command.length > 600) return 'A `command` is at most 600 characters.';
     return { id, kind: 'command', label: text(p.label, 60) || 'Run a command', source: 'Your computer', exact: command, mode };
   }
   if (p.kind === 'site') {
-    const site = text(p.site, 200).replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-    if (!site.includes('.')) return 'A site permission needs `site` as a website such as "bestbuy.com".';
+    const site = text(p.site, Infinity).replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (site.length > 200 || !site.includes('.')) return 'A site permission needs `site` as a website such as "bestbuy.com".';
     return { id, kind: 'site', label: 'Visit a website', source: 'Internet', exact: site, mode };
   }
   if (p.kind === 'page-read') return { id, kind: 'page-read', label: 'Read this page’s information', source: 'This page', mode };
