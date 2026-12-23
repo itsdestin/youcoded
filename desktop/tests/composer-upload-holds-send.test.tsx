@@ -74,6 +74,22 @@ describe('sending a file up from a phone or browser', () => {
     expect(send()).toBeEnabled();
   });
 
+  it('a picture pasted from the right-click or long-press menu does the same', async () => {
+    let done!: (p: string) => void;
+    dialog.saveClipboardImage = vi.fn((_file?: File, onUploading?: () => void) => { onUploading?.(); return new Promise<string>((r) => { done = r; }); });
+    const view = render(composer('menu-a'));
+    type('from the menu');
+    await act(async () => { window.dispatchEvent(new CustomEvent('youcoded:composer-paste-image')); });
+    expect(screen.getByRole('status')).toHaveTextContent('Adding file…');
+    expect(send()).toBeDisabled();
+    view.rerender(composer('menu-b'));
+    await act(async () => { done('/u/4-menu.png'); });
+    expect(screen.queryByText('4-menu.png')).toBeNull();
+    view.rerender(composer('menu-a'));
+    expect(screen.getByText('4-menu.png')).toBeInTheDocument();
+    expect(send()).toBeEnabled();
+  });
+
   it('a dropped file holds Send too', async () => {
     let done!: (p: string) => void;
     dialog.uploadFile = vi.fn(() => new Promise<string>((r) => { done = r; }));

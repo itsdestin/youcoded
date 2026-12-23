@@ -647,15 +647,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = () => {
       // WHY: the context menu identifies a composer-only image paste, while this
       // component keeps ownership of both clipboard serialization and attachments.
-      void window.claude.dialog.saveClipboardImage().then((saved) => {
-        if (saved) addFiles([saved]);
+      // Same hold as Ctrl+V: a phone or browser has to upload this picture, and the chat on screen may change meanwhile.
+      let uploaded: (() => void) | undefined;
+      void window.claude.dialog.saveClipboardImage(undefined, () => { uploaded = uploads.start(sessionId); }).then((saved) => {
+        if (saved) addFilesTo(sessionId, [saved]);
         // WHY silent on null/undefined: the menu fires this whenever the clipboard has no words, not knowing a picture is there,
         // so null is usually "nothing to paste"; undefined = a phone cannot paste a picture. Only a call that breaks is announced.
-      }, (err) => announceFailed('attach the pasted image', err));
+      }, (err) => announceFailed('attach the pasted image', err)).finally(() => uploaded?.());
     };
     window.addEventListener('youcoded:composer-paste-image', listener);
     return () => window.removeEventListener('youcoded:composer-paste-image', listener);
-  }, [addFiles]);
+  }, [addFilesTo, sessionId, uploads.start]);
 
   // External "insert a reference token into the composer" entry point ('youcoded:compose-insert', e.g. "Ask
   // about this"). Appended at the END of the draft, never prepended.
