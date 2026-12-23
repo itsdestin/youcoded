@@ -145,6 +145,18 @@ describe('polling', () => {
     expect(jobs.factsFor(CHAT)).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it('a saved key that cannot be read for a moment is asked again later, not given up', async () => {
+    let reads = 0;
+    jobs.dispose();
+    jobs = new MediaJobs(makeDeps({ keyForRow: async () => { if (++reads <= 2) throw new Error('keychain unavailable'); return 'key'; } }));
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }];
+    await jobs.start(row());
+    await advance(6_000);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    await advance(120_000);
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
+  });
   it('a deleted account row means unconfirmed, not a guess', async () => {
     await jobs.start(row({ account: 'gone' }));
     await advance(6_000);

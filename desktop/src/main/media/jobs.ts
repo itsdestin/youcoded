@@ -33,6 +33,7 @@ export interface VideoFileExtras { durationSec?: number; jobState?: 'failed' | '
 
 export interface MediaJobsDeps {
   ledger: Pick<MediaLedger, 'putJob' | 'removeJob' | 'adoptOrphanJobs' | 'settle' | 'markUnconfirmed' | 'recordFile' | 'view'>;
+  /** undefined = the account or its key is gone; a key that could not be read throws, and is asked for again. */
   keyForRow(id: string): Promise<string | undefined>;
   video: { pollVideo(job: VideoJob, o: VideoPollOptions): Promise<VideoPollResult>; downloadVideo(job: VideoJob, dest: string, o: VideoPollOptions): Promise<{ bytes: number }> };
   writeLabel: (file: string, kind: LabelKind, info: { maker: string; madeAt: string }) => Promise<LabelResult>;
@@ -221,19 +222,21 @@ export class MediaJobs {
       if (j.saved) return await this.finishSaved(j);
       // No job id: the app ended before the service answered.
       if (!row.jobId) return await this.finish(j, 'lost');
-      const key = await this.d.keyForRow(row.account);
-      // The paying account is gone, so nothing can ask.
-      if (!key) return await this.finish(j, 'lost');
+      let key: string | undefined;
       let r: VideoPollResult;
       try {
-        const got = await this.inService_(j, POLL_TIMEOUT_MS, (signal) => this.d.video.pollVideo(this.jobOf(row), { key, signal }));
+        const saved = await this.d.keyForRow(row.account);
+        // The paying account is gone, so nothing can ask.
+        if (!saved) return await this.finish(j, 'lost');
+        key = saved;
+        const got = await this.inService_(j, POLL_TIMEOUT_MS, (signal) => this.d.video.pollVideo(this.jobOf(row), { key: saved, signal }));
         if (!got.ok) { if (j.stopped || this.disposed) return; r = { state: 'unknown', error: 'no answer in time' }; } else r = got.value;
       } catch (e) {
         r = { state: 'unknown', error: String((e as Error)?.message ?? e) }; // a throw we did not expect is "could not ask", never a verdict
       }
       if (j.stopped) return;
       switch (r.state) {
-        case 'completed': return await this.download(j, r);
+        case 'completed': return await this.download(j, r, key!);
         case 'failed': case 'cancelled': case 'expired': return await this.finish(j, r.state, r.error);
       }
       // Finished already: nothing but a refusal or the retry window may end it.
@@ -271,10 +274,8 @@ export class MediaJobs {
   }
 
   /** True when the file is saved (`j.saved` says what is left). */
-  private async download(j: Live, r: VideoPollResult): Promise<void> {
+  private async download(j: Live, r: VideoPollResult, key: string): Promise<void> {
     const { row } = j;
-    const key = await this.d.keyForRow(row.account);
-    if (!key) return await this.finish(j, 'lost');
     if (!row.done) {
       row.done = { costUsd: r.costUsd ?? row.estimate, costComputed: r.costComputed ?? false };
       await this.d.ledger.putJob(row.chatKey, row as unknown as Omit<Job, 'owner'>).catch((e) => this.log('WARN', 'media: could not note that a video is finished', { error: String(e) }));
