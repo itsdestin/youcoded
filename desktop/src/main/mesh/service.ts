@@ -550,6 +550,7 @@ export class MeshService {
   /** What this device does when a chat it ran has moved to another device (move-follow.ts). */
   #handOver: HandOver | null = null;
   /** Chats this device's own window is moving away itself right now (its window ends them, not the hand-over). */
+  readonly #owedTabs = new Map<string, { windowId: number | null; sessionId: string }>();
   readonly #initiated = new Map<string, string>();   // chat -> the device this window is moving it to
   /** The provider each assistant chat runs on, kept in a file per chat so an on-demand start still works after this device restarts (chat-provider-record.ts). */
   readonly #providers: ChatProviderRecords;
@@ -1584,7 +1585,7 @@ export class MeshService {
     // WHY the port is wrapped (Destin, move follow-ups): a chat that is this device's by the control log but has no live session here (it was just moved here, or its session ended) must START when another of the person's
     // devices opens it or types into it, instead of answering "no longer has this chat open". The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.
     // WHY `hosted` says nothing when the app has bound no way to start sessions (headless, tests): with nothing to start WITH, a chat with no live session must be answered "not hosted" exactly as before on-demand start existed.
-    const port = withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c) => this.startChatHere(c) });
+    const port = withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c) => this.startChatHere(c), failed: (c) => this.#startFailed.has(c) });
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     this.#watching = startWatching({
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
@@ -1714,7 +1715,10 @@ export class MeshService {
       reopen: async (chat) => { await this.startChatHere(chat); },
       gone: (chat, to, windowId, sessionId, askedHere) => {
         this.bg('forget what belonged to a chat that moved away', Promise.all([this.#providers.clear(chat), this.#modelChoices.clear(chat)]).then(() => { this.#providerNoted.delete(chat); }));
-        if (!askedHere && sessionId !== undefined) this.bg('show a moved chat where it runs now', this.#watchOpens!.open(chat, windowId, sessionId));
+        if (sessionId === undefined) return;
+        // WHY later for a move asked here: asked now, the other device would be told to start the chat before it answered whether it can
+        if (askedHere) this.#owedTabs.set(chat, { windowId, sessionId });
+        else this.bg('show a moved chat where it runs now', this.#watchOpens!.open(chat, windowId, sessionId));
       },
       ready: async (chat, fin, wish) => {
         const row = (await this.chats()).find((r) => r.chatId === chat);
@@ -2066,7 +2070,13 @@ export class MeshService {
       // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
       const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}) });
       if (!check) this.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;
-    } finally { if (!check) this.#initiated.delete(chat); }
+    } finally { if (!check) { this.#initiated.delete(chat); this.#showOwed(chat); } }
+  }
+  /** WHY here and not only in the window that asked: it gives up after a few seconds (the other device dropped, or could not start the chat), and its old tab must still become the chat where it runs once that is possible. */
+  #showOwed(chat: string): void {
+    const owed = this.#owedTabs.get(chat);
+    this.#owedTabs.delete(chat);
+    if (owed && this.#watchOpens) this.bg('show a moved chat where it runs now', this.#watchOpens.open(chat, owed.windowId, owed.sessionId));
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */
   /** Large files of the synced project at `folder` that are not on this device. Null: that folder is not a synced project. */
