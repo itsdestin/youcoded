@@ -327,7 +327,7 @@ export class AutomationRunner {
     if (allow && fromNowOn && w.toolId) {
       const job = await this.opts.store.get(jobId);
       if (job) {
-        // benign: the store reports a failed write; the change holds in memory and the step must still be answered.
+        // benign: the store reports a failed write; only "from now on" is lost, and the step must still be answered.
         await this.opts.store.save({ ...job, tools: job.tools.map((t) => (t.id === w.toolId ? { ...t, mode: 'allow' as const } : t)) }).catch(() => {});
         await this.refresh(jobId);
       }

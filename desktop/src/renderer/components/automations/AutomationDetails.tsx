@@ -404,7 +404,8 @@ function useRuns(job: AutomationSummary | null): { runs: AutomationRun[] | null;
     const b = automationsBridge();
     void (b ? b.runs(id) : Promise.resolve([])).then(
       (runs) => { if (live) setRead({ id, runs }); },
-      (e) => { console.warn('[automations] runs not read:', e); if (live) setRead({ id, runs: null }); },
+      // A failed re-read keeps the runs already shown.
+      (e) => { console.warn('[automations] runs not read:', e); if (live) setRead((was) => (was?.id === id && was.runs ? was : { id, runs: null })); },
     );
     return () => { live = false; };
   }, [id, stamp, asked]);

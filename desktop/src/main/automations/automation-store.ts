@@ -143,9 +143,14 @@ export class AutomationStore {
   /** Delete an automation with its settings, its counts and its saved runs (review deck S-delete). */
   async remove(id: string): Promise<void> {
     await this.load();
+    const gone = this.jobs!.find((j) => j.id === id);
     this.jobs = this.jobs!.filter((j) => j.id !== id);
+    // Its history goes only once the automation itself is off the disk, or it would return without it.
+    try { await this.saveJobs(); } catch (e) {
+      if (gone) this.jobs!.push(gone);
+      throw e;
+    }
     delete this.usage[id];
-    void this.saveJobs();
     this.saveUsage();
     if (safeId(id)) {
       void this.queue(async () => {

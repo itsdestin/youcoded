@@ -160,4 +160,17 @@ describe('automation store when the disk lets it down', () => {
     writeFileSync(dir(), 'a file where the folder should be');
     await expect(a.save(job('one'))).rejects.toThrow();
   });
+
+  it('keeps an automation and its runs when deleting it cannot be written', async () => {
+    const a = new AutomationStore(dir);
+    await a.save(job('one'));
+    await a.startRun('one', run('r1', noon));
+    await a.whenSaved();
+    // A folder where jobs.json is to be written: only that file cannot be replaced.
+    rmSync(path.join(dir(), 'jobs.json'));
+    mkdirSync(path.join(dir(), 'jobs.json', 'x'), { recursive: true });
+    await expect(a.remove('one')).rejects.toThrow();
+    expect((await a.list()).map((j) => j.id)).toEqual(['one']);
+    expect((await a.runs('one')).map((r) => r.id)).toEqual(['r1']);
+  });
 });
