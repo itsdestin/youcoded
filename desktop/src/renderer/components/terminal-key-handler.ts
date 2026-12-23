@@ -1,12 +1,15 @@
+// Clipboard keys for the terminal view. tests/terminal-key-handler.test.ts.
 import { copyText } from './context-menu/clipboard';
 import { announceFailed } from '../utils/announce';
-// Clipboard keys for the terminal view. tests/terminal-key-handler.test.ts.
+import { isRemoteMode } from '../platform';
 
 // The slice of xterm's Terminal used here, so tests can fake it.
 export interface ClipboardTerminal {
   hasSelection(): boolean;
   getSelection(): string;
+  clearSelection(): void;
   paste(text: string): void;
+  input(data: string): void;
 }
 
 /**
@@ -20,7 +23,8 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
     if (!mod || e.shiftKey || e.altKey) return true;
     const key = e.key.toLowerCase();
     if (key === 'c' && terminal.hasSelection()) {
-      void copyText(terminal.getSelection()).then((ok) => { if (!ok) announceFailed('copy'); });
+      // Highlight gone once copied, so the next Ctrl+C stops the program instead of copying again. A failed copy keeps it.
+      void copyText(terminal.getSelection()).then((ok) => { if (ok) terminal.clearSelection(); else announceFailed('copy'); });
       return false;
     }
     if (key === 'v') {
@@ -28,8 +32,13 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
       // paste, so every Ctrl+V would paste twice. This path must stay (macOS has
       // no paste shortcut without an Edit menu).
       e.preventDefault();
-      navigator.clipboard.readText().then((text) => {
-        if (text) terminal.paste(text);
+      navigator.clipboard.readText().then(async (text) => {
+        if (text) { terminal.paste(text); return; }
+        // Only a picture: press Claude Code's own paste-image key, so it reads the clipboard itself. That is Alt+V on
+        // Windows, Ctrl+V elsewhere. Not from a remote browser: it would read the computer's clipboard, not this one.
+        if (isRemoteMode()) return;
+        const items = await navigator.clipboard.read();
+        if (items.some((i) => i.types.some((t) => t.startsWith('image/')))) terminal.input(navigator.platform?.startsWith('Win') ? '\x1bv' : '\x16');
       }).catch(() => {});
       return false;
     }

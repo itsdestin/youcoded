@@ -32,13 +32,12 @@ export const modesChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.MODES_SET, kind: 'handle',
     handler: async (payload) => {
-      return updateModesFile(async () => { try {
+      // A failed write rejects: the screen then puts its switch back and says so.
+      return updateModesFile(async () => {
         const merged = { ...DEFAULT_MODES, ...await readStoreFileAsync(modesPath()), ...payload };
         await atomicWrite(modesPath(), JSON.stringify(merged));
         return merged;
-      } catch {
-        return null;
-      } });
+      });
     },
   }),
 ];

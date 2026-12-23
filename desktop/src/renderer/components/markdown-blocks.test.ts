@@ -164,7 +164,8 @@ describe('splitMarkdownBlocks while a reply streams', { timeout: CPU_BOUND_WALL_
   });
 });
 
-describe('advanceStream: the groups a growing message is drawn as', () => {
+describe('advanceStream: the groups a growing message is drawn as', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  budgetCpuPerTest();
   const run = (prefixes: string[], first = prefixes[0]) => {
     let view: StreamView = startStream(first);
     const views: StreamView[] = [];
@@ -262,7 +263,10 @@ describe('advanceStream: the groups a growing message is drawn as', () => {
 // An open fence must be found however streamed words line up: its code start is recorded only once the
 // opening line has its ending, and missing it means every word re-colours the whole fence. A matrix of
 // preface x characters per update x fence shape.
-describe('an open code fence is found however the words arrive', () => {
+// CPU-budgeted like the first group: each case is ~0.25 s of CPU, but took 8 s of wall time at load 64
+// and passed 30 s on a busier machine.
+describe('an open code fence is found however the words arrive', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  budgetCpuPerTest();
   const body = (n: number) => Array.from({ length: n }, (_, i) => `  const value${i} = compute(${i}, "row-${i}");`).join('\n');
   const prefaces: Record<string, string> = {
     'after a blank line': 'Here is the whole file:\n\n',

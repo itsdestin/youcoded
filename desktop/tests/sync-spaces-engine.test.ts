@@ -219,9 +219,10 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     // The folder is deleted (so git stops listing it): still no rebuild, and a new one of that name is watched.
     ignored = [];
     fs.rmSync(path.join(tmp, '.venv-rocm'), { recursive: true });
-    const asked = t.ignoredDirs.mock.calls.length;
     fs.mkdirSync(path.join(tmp, 'trigger2'));
-    await vi.waitFor(() => expect(t.ignoredDirs.mock.calls.length).toBeGreaterThan(asked), { timeout: WAIT_MS });
+    // WHY the engine's own list, not the mock's call count: it applies the answer after a disk check, and a folder
+    // recreated during that check counts as one that stopped being ignored (a rebuild, not what is tested here).
+    await vi.waitFor(() => expect((engine as any).states.get('project:x').ignoredDirs.size).toBe(0), { timeout: WAIT_MS });
     fs.mkdirSync(path.join(tmp, '.venv-rocm'));
     fs.writeFileSync(path.join(tmp, '.venv-rocm', 'now-synced.md'), 'x');
     await vi.waitFor(() => expect(seen).toContain(path.join('.venv-rocm', 'now-synced.md')), { timeout: WAIT_MS });

@@ -185,3 +185,10 @@ describe('AttachmentChip after a failed read', () => {
     expect(readHead).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a picture whose name or folder has # or ?', () => {
+  it('asks for the whole file, not the part before the sign', () => {
+    const { container } = render(<AttachmentChip path="/home/u/Project #1/Screenshot #2?.png" name="Screenshot #2?.png" onRemove={() => {}} />);
+    expect(container.querySelector('img')!.getAttribute('src')).toBe('file:///home/u/Project%20%231/Screenshot%20%232%3F.png');
+  });
+});

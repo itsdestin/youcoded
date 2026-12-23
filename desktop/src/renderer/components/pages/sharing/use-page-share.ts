@@ -21,6 +21,15 @@ const listeners = new Set<(pageId: string) => void>();
 /** Tell every open Sharing row that this page's share record changed (call after a publish). */
 export function pageShareChanged(pageId: string): void { listeners.forEach((l) => l(pageId)); }
 
+/** Run `again` whenever `pageShareChanged` names this page. */
+export function usePageShareSignal(pageId: string | null, again: () => void): void {
+  useEffect(() => {
+    const on = (id: string) => { if (id === pageId) again(); };
+    listeners.add(on);
+    return () => { listeners.delete(on); };
+  }, [pageId, again]);
+}
+
 function toView(a: ShareStateAnswer): ShareView {
   if (!a.ok) return { kind: 'failed', message: a.message };
   if (a.mode === 'none') return a.notYours ? { kind: 'none', notYours: true } : { kind: 'none' };
@@ -42,11 +51,8 @@ export function usePageShare(pageId: string | null): { view: ShareView; retry: (
     b.state(pageId).then((a) => { if (live) setView(toView(a)); }).catch(() => { if (live) setView({ kind: 'failed', message: 'Could not read this page’s sharing.' }); });
     return () => { live = false; };
   }, [pageId, tick]);
-  useEffect(() => {
-    const on = (id: string) => { if (id === pageId) setTick((t) => t + 1); };
-    listeners.add(on);
-    return () => { listeners.delete(on); };
-  }, [pageId]);
+  const again = useCallback(() => setTick((t) => t + 1), []);
+  usePageShareSignal(pageId, again);
   return { view, retry };
 }
 

@@ -259,6 +259,12 @@ buddy.show#1 | invoke buddy:show {"style":"s0"} | = | = | =
 buddy.show#2 | invoke buddy:show {"style":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 buddy.toggleChat | invoke buddy:toggle-chat  | = | = | =
 buddy.toggleChatSize | invoke buddy:toggle-chat-size  | = | = | =
+chatImport.cancel | invoke chat-import:cancel  | = | = | =
+chatImport.pick | invoke chat-import:pick  | = | = | =
+chatImport.progress | invoke chat-import:progress  | = | = | =
+chatImport.run#0 | invoke chat-import:run {"filePath":"<undefined>","dryRun":"<undefined>"} | = | = | =
+chatImport.run#1 | invoke chat-import:run {"filePath":"s0","dryRun":"s1"} | = | = | =
+chatImport.run#2 | invoke chat-import:run {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"dryRun":{"raw":true}} | = | = | =
 chatgpt.cancelSignIn | invoke chatgpt:cancel-sign-in  | = | = | =
 chatgpt.signIn | invoke chatgpt:sign-in  | = | = | =
 chatgpt.signOut | invoke chatgpt:sign-out  | = | = | =
@@ -269,6 +275,9 @@ chatsearch.read#2 | invoke chatsearch:read {"sessionId":"s","id":"i","toEnd":tru
 chatsearch.resolve#0 | invoke chatsearch:resolve {"shortIds":"<undefined>"} | = | = | =
 chatsearch.resolve#1 | invoke chatsearch:resolve {"shortIds":"s0"} | = | = | =
 chatsearch.resolve#2 | invoke chatsearch:resolve {"shortIds":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+chatsearch.search#0 | invoke chatsearch:search {"query":"<undefined>"} | = | = | =
+chatsearch.search#1 | invoke chatsearch:search {"query":"s0"} | = | = | =
+chatsearch.search#2 | invoke chatsearch:search {"query":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 claudeCode.cancelSignIn | invoke claude-code:cancel-sign-in  | = | = | =
 claudeCode.install | invoke claude-code:install  | = | = | =
 claudeCode.signIn | invoke claude-code:sign-in  | = | = | =
@@ -794,6 +803,9 @@ openrouter.status | invoke openrouter:sign-in-status  | = | = | =
 pageShare.add#0 | invoke pageshare:add {"inspectId":"<undefined>","mode":"<undefined>"} | = | = | =
 pageShare.add#1 | invoke pageshare:add {"0":"s","1":"2","inspectId":"s0","mode":"s1"} | = | = | =
 pageShare.add#2 | invoke pageshare:add {"inspectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} | = | = | =
+pageShare.answerNotes#0 | invoke pageshare:answer-notes {"pageId":"<undefined>","allow":"<undefined>","hash":"<undefined>"} | = | = | =
+pageShare.answerNotes#1 | invoke pageshare:answer-notes {"pageId":"s0","allow":"s1","hash":"s2"} | = | = | =
+pageShare.answerNotes#2 | invoke pageshare:answer-notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"hash":3} | = | = | =
 pageShare.browse | invoke pageshare:browse  | = | = | =
 pageShare.chooseFile | invoke pageshare:choose-file  | = | = | =
 pageShare.discard#0 | invoke pageshare:discard {"prepId":"<undefined>"} | = | = | =
@@ -808,6 +820,9 @@ pageShare.keepChanges#2 | invoke pageshare:keep-changes {"pageId":{"sessionId":"
 pageShare.listing#0 | invoke pageshare:listing {"pageId":"<undefined>"} | = | = | =
 pageShare.listing#1 | invoke pageshare:listing {"pageId":"s0"} | = | = | =
 pageShare.listing#2 | invoke pageshare:listing {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+pageShare.notes#0 | invoke pageshare:notes {"pageId":"<undefined>"} | = | = | =
+pageShare.notes#1 | invoke pageshare:notes {"pageId":"s0"} | = | = | =
+pageShare.notes#2 | invoke pageshare:notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 pageShare.onUpdateChanged |  | fn | fn | fn
 pageShare.packageBytes#0 | invoke pageshare:package-bytes {"prepId":"<undefined>"} | = | = | =
 pageShare.packageBytes#1 | invoke pageshare:package-bytes {"prepId":"s0"} | = | = | =
@@ -1400,6 +1415,8 @@ update.setAutoInstall#2 | invoke update:set-auto-install {"enabled":{"sessionId"
 update.setBetaChannel#0 | invoke update:set-beta-channel {"enabled":"<undefined>"} | = | = | =
 update.setBetaChannel#1 | invoke update:set-beta-channel {"enabled":"s0"} | = | = | =
 update.setBetaChannel#2 | invoke update:set-beta-channel {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+usage.accounts | invoke usage:accounts  | = | = | =
+usage.history | invoke usage:history  | = | = | =
 voice.cancel | invoke voice:cancel  | = | = | =
 voice.download | invoke voice:download  | = | = | =
 voice.micAccess | invoke voice:mic-access  | = | = | =

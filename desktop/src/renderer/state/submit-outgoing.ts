@@ -20,7 +20,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX, attachmentGone } from '../utils/notice-words';
+import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX, QUEUE_REFUSED, attachmentGone } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
@@ -111,13 +111,16 @@ const inFlightQueueSends = new Set<string>();
 async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> {
   let allowLegacyFallback=false; let activeSendId: string | undefined; let drawnSendId: string | undefined;
   let saved=false; // whether a copy of this send is stored for the later check
+  // For the bubble kept when nothing is saved: the id the computer may know the message by, and whether an earlier,
+  // unanswered attempt could have arrived.
+  let keptSendId=sendId; let earlier=false;
   // The instant bubble comes down whenever this send ends up NOT in the queue (refused, fallen back, unknown).
   const undraw=()=>{if(drawnSendId){o.dispatch({type:'SEND_DISCARD',sessionId:o.sessionId,sendId:drawnSendId});drawnSendId=undefined;}};
   try {
     // The same draft resumes its saved send (same sendId: the queue cannot take it twice). A different draft is never held
     // back by an older unconfirmed one; that one is settled by asking the queue once this send is on its way.
     let request=pendingQueueSend(o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends);
-    const earlier=!!request; // a saved send whose answer never came: the queue may already hold it
+    earlier=!!request; // a saved send whose answer never came: the queue may already hold it
     // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
     // 'queue' transport keeps the terminal's retry Enter away from it. Confirmed by identity (QUEUE_SYNCED `bound`).
@@ -137,22 +140,23 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
      }
      request={kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:o.originalText??o.ptyText,attachments:[...o.paths],displayContent:o.content}};
      savePendingQueueSend(o.sessionId,request);
-    }
-    saved=true;
+     }
+     saved=true; keptSendId=request.payload.sendId;
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
+    // A refused FIRST attempt never queued it: forget the request, or every later press reuses its stale id and epoch and
+    // is refused again. A refused retry says nothing about the first attempt: while the refusal may pass (or names a
+    // missing file) the saved id stays, or the next try goes out under a new id and arrives twice. A lasting one would be
+    // refused forever, so that goes too.
+    if (result.status === 'rejected' && (!earlier || (!result.retryable && !result.missingFile))) { clearPendingQueueSend(o.sessionId,request); saved=false; }
     if (result.status === 'queued') {clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
     if (result.status === 'unavailable') throw new QueueSendNotice(MESSAGE_UNSURE, true);
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
-    // other answer may have, so the person checks before sending again rather than risking a double.
+    // other answer, or an earlier unanswered attempt, may have, so the person checks before sending again.
     console.warn('[queue] send not accepted:', result);
-    // A refused FIRST attempt never queued it, so there is nothing to check later: the box or the bubble below holds the
-    // words. A refused retry says nothing about the first attempt, so its saved id stays: dropping it would let the
-    // next try go out under a new id and arrive twice.
     const refused = result.status === 'rejected' && (!earlier || !!result.missingFile);
-    if (result.status === 'rejected' && !earlier) { clearPendingQueueSend(o.sessionId,request); saved=false; }
     throw result.status === 'rejected' && refused
-      ? new QueueSendNotice(result.missingFile ? attachmentGone(result.missingFile.split(/[\\/]/).pop()!) : CHAT_COULDNT_TAKE_MESSAGE, false)
+      ? new QueueSendNotice(result.missingFile ? attachmentGone(result.missingFile.split(/[\\/]/).pop()!) : (result.reason && QUEUE_REFUSED[result.reason]) || CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
     // A settled failure is already a recovery candidate, even while the notice module loads.
@@ -172,9 +176,9 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     }
     const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths] };
     window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
-    // The box takes them only when this chat is on screen and empty. With no saved copy either, keep a not-sent bubble
-    // (Send again / Discard) or the words would be nowhere.
-    if (!detail.restored && !saved) retainFailedOutgoing(o, { status: 'failed', result: { status: 'failed', reason: 'refused' }, sendId });
+    // The box takes them only when this chat is on screen and empty. With no saved copy either, keep a bubble
+    // (Send again) or the words would be nowhere. After an earlier attempt it may have arrived, so it says "not sure".
+    if (!detail.restored && !saved) retainFailedOutgoing(o, { status: 'failed', result: earlier ? undefined : { status: 'failed', reason: 'refused' }, sendId: keptSendId });
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
@@ -434,10 +438,10 @@ export function discardUnsent(args: {
   attachments: readonly string[] | undefined;
   dispatch: (action: ChatAction) => void;
 }): void {
-  const { ptyText } = splitSentContent(args.content, args.attachments);
-  // WHY before the dispatch: nothing the person typed may vanish without a trace; the composer keeps it unless it already holds a draft.
-  if (typeof window !== 'undefined' && ptyText.trim()) {
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: args.sessionId, text: ptyText } }));
+  const { ptyText, paths } = splitSentContent(args.content, args.attachments);
+  // WHY before the dispatch: nothing the person typed or attached may vanish without a trace; the composer keeps it unless it already holds a draft.
+  if (typeof window !== 'undefined' && (ptyText.trim() || paths.length)) {
+    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: args.sessionId, text: ptyText, paths } }));
   }
   args.dispatch({ type: 'SEND_DISCARD', sessionId: args.sessionId, sendId: args.sendId });
 }

@@ -395,8 +395,9 @@ function officePush<A extends unknown[]>(channel: string, cb: (...args: A) => vo
 
 function unwrapInvokeError<T>(p: Promise<T>): Promise<T> {
   return p.catch((e: unknown) => {
-    if (e instanceof Error && INVOKE_ERROR_PREFIX.test(e.message)) {
-      throw new Error(e.message.replace(INVOKE_ERROR_PREFIX, ''));
+    const message = (e as { message?: unknown } | null)?.message;
+    if (typeof message === 'string' && INVOKE_ERROR_PREFIX.test(message)) {
+      throw new Error(message.replace(INVOKE_ERROR_PREFIX, ''));
     }
     throw e;
   });
@@ -444,7 +445,7 @@ contextBridge.exposeInMainWorld('claude', {
     // begin returns a pending token at once; wait is a separate bounded call.
     handoff: shared.session.handoff,
     create: (opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string }) =>
-      ipcRenderer.invoke(IPC.SESSION_CREATE, opts),
+      unwrapInvokeError(ipcRenderer.invoke(IPC.SESSION_CREATE, opts)),
     // The ONE way a conversation is filled (main/session-open.ts). Apply the answer, then `play` its pushes; main
     // holds live pushes until then, so there is no overlap or gap.
     open: (req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }) =>
@@ -497,10 +498,10 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // focusSessionId only comes from the remote shim.
-    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null) => void) => {
+    // focusSessionId only comes from the remote shim; `resume` (a crashed chat's ids) only from this app.
+    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void) => {
       // exitCode tells a clean exit from 'session-died'.
-      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0) => cb(id, exitCode);
+      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => cb(id, exitCode, undefined, resume);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
       return handler;
     },
@@ -780,8 +781,8 @@ contextBridge.exposeInMainWorld('claude', {
     },
     getId: (): Promise<number> => ipcRenderer.invoke(IPC.WINDOW_GET_ID),
     // In-app close warning when the window owns sessions. Electron only.
-    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' }) => void) => {
-      const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' }) => cb(req);
+    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => void) => {
+      const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => cb(req);
       ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST, wrapped);
       return () => ipcRenderer.removeListener(IPC.WINDOW_CLOSE_REQUEST, wrapped);
     },
@@ -925,14 +926,14 @@ contextBridge.exposeInMainWorld('claude', {
     captureDesktop: (): Promise<string | null> =>
       ipcRenderer.invoke(IPC.BUDDY_CAPTURE_DESKTOP),
     // Paths to attach (screenshots).
-    onAttachFile: (cb: (filePath: string) => void) => {
-      const listener = (_: unknown, filePath: string) => cb(filePath);
+    onAttachFile: (cb: (filePath: string | null) => void) => {
+      const listener = (_: unknown, filePath: string | null) => cb(filePath);
       ipcRenderer.on(IPC.BUDDY_ATTACH_FILE, listener);
       return () => ipcRenderer.removeListener(IPC.BUDDY_ATTACH_FILE, listener);
     },
     dragEnded: () => ipcRenderer.send(IPC.BUDDY_DRAG_ENDED),
     mascotHit: (over: boolean) => ipcRenderer.send(IPC.BUDDY_MASCOT_HIT, { over }),
-    openMain: (request?: { resume: string }): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
+    openMain: (request?: import('../shared/types').BuddyOpenMainRequest): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
     dismiss: (): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_DISMISS),
     getStatus: (): Promise<{ dismissed: boolean; visible: boolean }> =>
       ipcRenderer.invoke(IPC.BUDDY_GET_STATUS),
@@ -1071,6 +1072,12 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_SIGN_OUT)),
   },
+  // What was used, by day, provider and model (usage view). The computer's window only.
+  usage: {
+    supported: true,
+    history: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_HISTORY)),
+    accounts: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_ACCOUNTS)),
+  },
   // Like `chatgpt`; follows the native runtime. The key never crosses to the renderer.
   openrouter: {
     supported: process.env.YOUCODED_NATIVE !== '0',
@@ -1197,7 +1204,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Shape: shared/pages-types.ts PagesBridge.
   pages: {
     list: () => ipcRenderer.invoke(IPC.PAGES_LIST),
-    get: (id: string) => ipcRenderer.invoke(IPC.PAGES_GET, { id }),
+    get: (id: string, opts?: { dataOnly?: boolean }) => ipcRenderer.invoke(IPC.PAGES_GET, { id, ...(opts?.dataOnly ? { dataOnly: true } : {}) }),
     setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke(IPC.PAGES_SET_PINNED, { id, pinned }),
     setData: (id: string, data: unknown, edit?: unknown) => ipcRenderer.invoke(IPC.PAGES_SET_DATA, { id, data, edit }),
     onChanged: (cb: (pages: any[]) => void) => {
@@ -1253,6 +1260,8 @@ contextBridge.exposeInMainWorld('claude', {
     browse: () => ipcRenderer.invoke(IPC.PAGESHARE_BROWSE),
     updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
     keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
+    notes: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_NOTES, { pageId }),
+    answerNotes: (pageId: string, allow: boolean, hash: string) => ipcRenderer.invoke(IPC.PAGESHARE_ANSWER_NOTES, { pageId, allow, hash }),
     onUpdateChanged: (cb: (list: any[]) => void) => {
       const handler = (_e: any, list: any[]) => cb(list);
       ipcRenderer.on(IPC.PAGESHARE_UPDATE_CHANGED, handler);
@@ -1302,6 +1311,7 @@ contextBridge.exposeInMainWorld('claude', {
     commentsChanged: (token: string) => ipcRenderer.send(IPC.OFFICE_COMMENTS_CHANGED, { token }),
   },
   project: shared.project,
+  chatImport: shared.chatImport,
   chatsearch: shared.chatsearch,
   // `satisfies` (erased at build) keeps this shape in step with remote-shim.ts.
 } satisfies PreloadBridge);

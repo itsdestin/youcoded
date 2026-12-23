@@ -55,8 +55,8 @@
   "renderer/components/ResumeModelDialog.tsx": 1,
   "renderer/hooks/useChatFeeds.ts": 1,
   "main/automations/native-engine.ts": 1,
-  "main/pages/page-assistant-session.ts": 4,
+  "main/pages/page-assistant-session.ts": 2,
   "renderer/components/pages/PageChatPane.tsx": 1,
-  "renderer/components/pages/use-page-assistant.ts": 2,
+  "renderer/components/pages/use-page-assistant.ts": 4,
   "renderer/hooks/usePermissionCycles.ts": 1
 }

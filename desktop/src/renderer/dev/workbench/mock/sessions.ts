@@ -56,6 +56,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
   const { agyAccount } = accounts;
   const { chatsearch } = files;
   // This one review ask needs a mock response, or Submit reports it expired.
+  let made = 0;
   let visualNativeAskOpen = typeof location !== 'undefined'
     && new URLSearchParams(location.search).get('seed') === 'bubbles-questions-native';
   // A typed message gets a scripted answer, for both send channels (session.sendInput and native.send).
@@ -162,7 +163,9 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'signed-out') throw new Error(formatAgyError('auth-required', 'Antigravity says you need to sign in.'));
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'not-installed') throw new Error(formatAgyError('not-installed', 'Antigravity (agy) is not installed on this computer.'));
       // No Date.now(): ids stay stable across reloads.
-      const id = `wb-new-${store.getState().sessions.length + 1}`;
+      // Never an id already handed out: a closed chat's number stays taken.
+      made = Math.max(made, store.getState().sessions.length) + 1;
+      const id = `wb-new-${made}`;
       // A resume is created as "Resuming..." and main renames it on the first hook. With no main, take the Resume
       // row's title and send that hook, or the pill and "Initializing session..." stick. Ids from the chatsearch
       // index need it too.
@@ -345,7 +348,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
   const windowNs = {
     getId: async () => WORKBENCH_WINDOW_ID,
     // `?quit=ask` plays the close button being pressed; the answer is only logged.
-    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' }) => void) => {
+    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => void) => {
       // Restart to update raises the same prompt.
       restartAsk.listener = cb;
       if (typeof location === 'undefined' || new URLSearchParams(location.search).get('quit') !== 'ask') return () => {};

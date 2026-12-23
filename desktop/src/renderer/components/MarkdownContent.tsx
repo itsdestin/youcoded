@@ -210,6 +210,7 @@ function CopyButton({ text }: { text: string }) {
   useEffect(() => () => { if (resetTimer.current) clearTimeout(resetTimer.current); }, []);
 
   const handleCopy = async () => {
+    // copyText, not navigator.clipboard: that does not exist in a phone browser over plain http.
     if (!(await copyText(text))) { announceFailed('copy'); return; }
     setCopied(true);
     if (resetTimer.current) clearTimeout(resetTimer.current);

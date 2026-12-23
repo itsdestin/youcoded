@@ -136,6 +136,8 @@ export interface InstalledLocalModel {
   folder?: { path: string; name: string; connected: boolean };
   /** Added-folder models: every file a delete removes, from the same scan that found the model. */
   files?: { name: string; sizeBytes: number }[];
+  /** The download running for it now: a screen opened mid-download gets no push until bytes arrive. */
+  download?: DownloadProgress;
 }
 
 /** One folder for the "Model folders" card: the app's own (`builtIn`) first, then added ones in order. */
