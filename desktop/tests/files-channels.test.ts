@@ -134,8 +134,8 @@ describe('which of these a phone may call: exactly what it could before', () => 
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
-  it('the table holds all 70 channels of the group', () => {
-    expect(entries).toHaveLength(70); // 21 artifacts + 5 project + 2 chatsearch + 9 git + 31 pages (12 + 4 socket + 3 video + plaid + 2 program + 5 files + 3 assistant + delete) + 2 singles
+  it('the table holds all 72 channels of the group', () => {
+    expect(entries).toHaveLength(72); // 23 artifacts + 5 project + 2 chatsearch + 9 git + 31 pages (12 + 4 socket + 3 video + plaid + 2 program + 5 files + 3 assistant + delete) + 2 singles
   });
 
   it('exactly these are open to a phone; everything else is refused', () => {
@@ -158,7 +158,7 @@ describe('which of these a phone may call: exactly what it could before', () => 
     const refused = entries.filter((d) => !phoneOpen(d)).map((d) => d.name).sort();
     expect(refused).toEqual([
       'artifacts:append-version', 'artifacts:delete-project', 'artifacts:exclude', 'artifacts:import-file', 'artifacts:include-external',
-      'artifacts:remove-record', 'artifacts:rename', 'artifacts:save',
+      'artifacts:remove-record', 'artifacts:rename', 'artifacts:restore-version', 'artifacts:save', 'artifacts:versions',
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       // Choosing a page's folder shows the computer's Choose folder window (pages-finish step 2).
       'pages:choose-folder',

@@ -102,6 +102,22 @@ export class SkillConfigStore {
     this.save();
   }
 
+  getLists(): Record<string, string[]> {
+    return this.load().lists ?? {};
+  }
+
+  /** `ids` null removes the list. */
+  setList(name: string, ids: string[] | null): Record<string, string[]> {
+    const config = this.load();
+    const clean = name.trim().slice(0, 40);
+    if (!clean || clean === '__proto__') return config.lists ?? {};
+    const lists = { ...config.lists };
+    if (ids === null) delete lists[clean]; else lists[clean] = [...new Set(ids.filter((i) => typeof i === 'string'))];
+    config.lists = lists;
+    this.save();
+    return lists;
+  }
+
   getThemeFavorites(): string[] {
     const config = this.load();
     // Seed only when the key is missing (empty = user unstarred all), and persist at once.
@@ -204,9 +220,17 @@ export class SkillConfigStore {
     this.save();
   }
 
+  setPackageParts(id: string, parts: string[] | undefined): void {
+    const config = this.load();
+    const pkg = config.packages?.[id];
+    if (!pkg) return;
+    if (parts) pkg.parts = parts; else delete pkg.parts;
+    this.save();
+  }
+
   // Pass `commit` ONLY when files were actually replaced, or the update badge clears on old code.
   // Omitting it keeps the stored one.
-  updatePackageVersion(id: string, newVersion: string, commit?: string, stamps: { tree?: string; filesHash?: string } = {}): void {
+  updatePackageVersion(id: string, newVersion: string, commit?: string, stamps: { tree?: string; filesHash?: string; abilities?: string[] } = {}): void {
     const config = this.load();
     const pkg = config.packages?.[id];
     if (!pkg) return;
@@ -214,6 +238,7 @@ export class SkillConfigStore {
     if (commit) pkg.commit = commit;
     if (stamps.tree) pkg.tree = stamps.tree;
     if (stamps.filesHash) pkg.filesHash = stamps.filesHash;
+    if (stamps.abilities) pkg.abilities = stamps.abilities;
     this.save();
   }
 

@@ -5,7 +5,9 @@ import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
 import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, isCodeEditorViewer, isCommentableBinaryViewer } from './RendererRegistry';
 import { PartialFileBanner } from './PartialFileBanner';
-import { canEditArtifact, draftFileStatus, absoluteArtifactPath } from './edit-permission';
+import { canEditArtifact, confirmMessage, draftFileStatus, absoluteArtifactPath } from './edit-permission';
+import { FileVersionsDialog } from './FileVersionsDialog';
+import { getCapabilities } from '../../platform';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { editTier, EDIT_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
@@ -40,18 +42,6 @@ import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { formatBytes } from '../../../shared/format-bytes';
 // Office files edit in the Office editor; lazy, so its code loads only on Edit.
 const OfficeInlineEditor = lazy(() => import('../office/OfficeInlineEditor').then((m) => ({ default: m.OfficeInlineEditor })));
-
-// Names what the file does for its path family, never a vague "are you sure".
-function confirmMessage(canonPath: string): string {
-  const base = canonPath.split('/').pop() ?? canonPath;
-  if (base === '.envrc') {
-    return 'direnv runs this file as shell commands when you enter the folder.\n\nEdit it anyway?';
-  }
-  if (base === '.env' || base.startsWith('.env.')) {
-    return 'This file usually contains secrets like API keys and passwords.\n\nEdit it anyway?';
-  }
-  return 'This file configures Claude — settings and hooks here can run commands on your machine.\n\nEdit it anyway?';
-}
 
 // The real save failure: specific when the cause is known, the raw error string when not.
 function saveErrorMessage(res: any): string {
@@ -124,6 +114,8 @@ export interface ActiveArtifactHandle {
   revealLine(line: number): void;
   /** Switch between Reading and Comments mode; paired with onCommentsStateChange. */
   toggleComments(): void;
+  /** The "Earlier versions" list; offered only when onEditStateChange says `versions`. */
+  openVersions(): void;
 }
 
 /** What the host header needs to draw the Comments button. */
@@ -191,7 +183,7 @@ export interface ActiveArtifactViewProps {
   sessionId: string;
   onContentChange: (content: string | null) => void;
   // Fires whenever editability / edit-mode changes so the host header can update.
-  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean }) => void;
+  onEditStateChange?: (s: { isEditable: boolean; editing: boolean; autosaves?: boolean; versions?: boolean }) => void;
   /** Fires when the Comments button's state changes; the host draws the
    *  button (and the floating actions, unless commentsActionsInPane). */
   onCommentsStateChange?: (s: CommentsHeaderState) => void;
@@ -223,6 +215,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const officeAvailable = useOfficeAvailable();
   const office = isOfficeEditable(artifact.path) && officeAvailable;
   const isEditable = office ? tier !== 'denied' : canEditArtifact(contentInfo, content, tier);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  useEffect(() => { setVersionsOpen(false); }, [artifact.id, projectRoot]);
 
   // Edit state is owned here so the conflict banner can read and reset it.
   const [editing, setEditing] = useState(false);
@@ -590,6 +584,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       tryReveal();
     },
     toggleComments: () => setCommentsMode((m) => (m === 'comments' ? 'reading' : 'comments')),
+    openVersions: () => setVersionsOpen(true),
   }), [isEditable, editing, dirty, office, handleStartEdit, handleSave, handleCancel]);
 
   // Guard app quit / window close while dirty. Also held in unsaved-editors, so a quit refuses
@@ -604,9 +599,12 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   }, [dirty]);
 
   // Tells the host header so it can swap pencil and save/cancel.
+  // Text files only: a picture or PDF never has a copy. Office files have their own history, and during
+  // an edit a restore would fight the draft.
+  const textFile = !office && !rendersFromBytesOnly(artifact.path) && !contentInfo?.binary;
   useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office });
-  }, [isEditable, editing, office, onEditStateChange]);
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: textFile && !editing && getCapabilities().projectWrites });
+  }, [isEditable, editing, office, textFile, onEditStateChange]);
 
   // Read mode routes by file type (heavy viewers are lazy). Edit mode always routes to an
   // editor: most read viewers have no edit UI.
@@ -737,6 +735,31 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     && typeof contentInfo.sizeBytes === 'number'
     && isTextContentViewer(ViewerComponent);
 
+  // A missing file offers its earlier versions only when there is one to bring back.
+  const [canRecreate, setCanRecreate] = useState(false);
+  const missing = !editing && readState.phase === 'missing';
+  useEffect(() => {
+    setCanRecreate(false);
+    if (!missing || office || !getCapabilities().projectWrites) return;
+    let current = true;
+    Promise.resolve(window.claude.artifacts?.versions?.(projectRoot, artifact.id))
+      .then((r) => { if (current && r?.ok) setCanRecreate(r.versions.some((v) => !v.tooLarge)); })
+      // benign: without the list the pane still says the file is gone, and the header button still opens it.
+      .catch(() => {});
+    return () => { current = false; };
+  }, [missing, office, projectRoot, artifact.id]);
+  const versionsDialog = (
+    <FileVersionsDialog
+      open={versionsOpen}
+      onClose={() => setVersionsOpen(false)}
+      projectRoot={projectRoot}
+      artifactId={artifact.id}
+      fileName={artifact.path.split(/[\\/]/).pop() || artifact.path}
+      // Read again here: the change event reaches this computer's windows only, not the phone app.
+      onRestored={() => onRetryRead?.()}
+    />
+  );
+
   // Read states are rendered here once for every viewer. A live editor stays on screen.
   if (!editing && readState.phase === 'loading') {
     // Local reads take milliseconds, so this is usually one frame.
@@ -751,7 +774,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (onRetryRead) {
       return (
         <div className="p-4">
-          <ErrorState message="This file is no longer on disk." onRetry={onRetryRead} />
+          <ErrorState message="This file is no longer on disk." onRetry={onRetryRead}
+            moreActions={canRecreate ? [{ label: 'Earlier versions', onClick: () => setVersionsOpen(true) }] : undefined} />
+          {versionsDialog}
         </div>
       );
     }
@@ -777,6 +802,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     <CommentsActionsInPaneContext.Provider value={commentsActionsInPane ?? null}>
     <CommentsCloseContext.Provider value={closeCommentsPane}>
     <div ref={rootRef} className="h-full flex flex-col relative">
+      {versionsDialog}
       {/* The file changed on disk under unsaved edits. */}
       {conflict && (
         <DiskConflictNotice disk={conflict.disk} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={resolveKeepMine} />

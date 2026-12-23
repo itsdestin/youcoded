@@ -13,6 +13,7 @@ import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
 import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
+import type { LimitResume } from '../limit-resume';
 import { openSession, openPtyOnly, type NativeLive } from '../session-open';
 import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types';
 import { autoCompactSizes } from '../claude-auto-compact';
@@ -67,6 +68,7 @@ export interface SessionOps {
   liveFacts?: SessionLiveFacts;
   /** The computer's own copy of each Claude Code terminal: told what is typed and the terminal's size. */
   screens?: SessionScreens;
+  limitResume?: LimitResume;
   /** Give one window the last status payload (plan limits, updates, announcements): its page has just loaded. */
   handStatusTo?(windowId: number): void;
   naming: {
@@ -252,6 +254,7 @@ const sessionEntries: MainChannelDef[] = [
       if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
+      if (request.kind === 'send-text') o.limitResume?.noteTyped(sessionId);
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);
       let result: ClaudeControlResult;
       try { result = await o.sessionManager.control(sessionId, request); }
@@ -276,6 +279,7 @@ const sessionEntries: MainChannelDef[] = [
         // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
         if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
         o.screens?.noteInput(sessionId, text);
+        o.limitResume?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
       }
@@ -546,6 +550,11 @@ const sessionEntries: MainChannelDef[] = [
         menuAnswerLock.release(id, holder);
       }
     },
+  }),
+  // "Continue when my limit resets". The computer holds the timer, so a phone presses and cancels the same one.
+  defineChannel({
+    name: IPC.SESSION_LIMIT_RESUME, kind: 'handle',
+    handler: async ({ sessionId, action }) => (await ops().limitResume?.action(String(sessionId ?? ''), action)) ?? { ok: false },
   }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
 
