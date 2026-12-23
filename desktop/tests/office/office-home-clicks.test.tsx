@@ -10,6 +10,16 @@ import type { EditorFrameHandle } from '../../src/renderer/components/office/Edi
 import { holdInline, officeDocFor, openDoc, registerFlush, registerInlineReveal, resetOfficeStoreForTests } from '../../src/renderer/components/office/office-store';
 import { resetOfficeAvailabilityForTests } from '../../src/renderer/components/office/office-availability';
 import type { OfficeBridge, OfficeFile, OfficeStatus } from '../../src/shared/office-types';
+import { PageHost } from '../../src/renderer/components/pages/PageHost';
+import { ArtifactProvider } from '../../src/renderer/state/ArtifactContext';
+import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
+import { OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../src/shared/pages-types';
+
+vi.mock('../../src/renderer/components/pages/use-pages', () => ({
+  usePages: () => ({ pages: [OFFICE_PAGE_SUMMARY], loaded: true, failed: false }),
+  refreshPages: vi.fn().mockResolvedValue(undefined),
+  setPagePinned: vi.fn(),
+}));
 
 const FILE: OfficeFile = { path: '/home/you/plan.docx', name: 'plan.docx', kind: 'document', folder: 'you', at: '2026-09-28T00:00:00Z' };
 const READY: OfficeStatus = { available: true, recent: [], project: null };
@@ -71,5 +81,33 @@ describe('Office Home and the file panel do not ignore or misreport a click', ()
     await copy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(screen.getByText('Second failure.')).toBeInTheDocument();
+  });
+
+  function officePage(canAsk: boolean, dispatch = vi.fn()) {
+    withOffice({ status: vi.fn(async () => ({ ...READY, recent: [FILE] })) });
+    render(
+      <ArtifactProvider value={{ state: { ...initialArtifactState, pageViewOpen: true, openPageId: OFFICE_PAGE_ID }, dispatch }}>
+        <PageHost settingsOpen={false} onToggleSettings={() => {}} onCreatePage={() => {}} canAskAboutFiles={canAsk} />
+      </ArtifactProvider>,
+    );
+    return dispatch;
+  }
+
+  it('Ask about this puts the file in the chat box and brings the chat to the front', async () => {
+    const inserted = vi.fn();
+    window.addEventListener('youcoded:compose-insert', inserted);
+    const dispatch = officePage(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask about this' }));
+    window.removeEventListener('youcoded:compose-insert', inserted);
+    expect(inserted).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith({ type: 'PAGE_VIEW_CLOSED' });
+  });
+
+  it('offers no Ask about this when there is no conversation to ask in', async () => {
+    officePage(false);
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'plan.docx' }));
+    expect(await screen.findByRole('menuitem', { name: /Rename/ })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Ask about this/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ask about this' })).toBeNull();
   });
 });

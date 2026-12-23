@@ -111,6 +111,8 @@ interface PageHostProps {
   onCreatePage: () => void;
   /** Current project folder, for Office's "In <project>" list and new files. */
   projectRoot?: string | null;
+  /** The chat behind has a message box, so Office can offer "Ask about this". */
+  canAskAboutFiles?: boolean;
   /** App opens the new-session window; false = already open. Absent = refused. */
   onStartSession?: (req: PageStartSessionRequest) => boolean;
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
@@ -139,7 +141,7 @@ const PAGE_CHAT_FLOAT_WIDTH = 340;
 /** How long a page's further "Open this website?" asks are ignored after a Cancel. */
 const OPEN_QUIET_MS = 30_000;
 
-export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission }: PageHostProps) {
+export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission, canAskAboutFiles = false }: PageHostProps) {
   const dispatch = useArtifactDispatch();
   const open = useArtifactSelector((s) => s.pageViewOpen);
   const pageId = useArtifactSelector((s) => s.openPageId);
@@ -829,7 +831,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* First, so its place in the tree never changes (see officeKept). */}
           {(isOffice || officeKept) && (
             <div className={`absolute inset-0 ${open && isOffice ? '' : 'invisible pointer-events-none'}`} aria-hidden={open && isOffice ? undefined : true} inert={!(open && isOffice)}>
-              <OfficeView projectRoot={projectRoot} visible={open && isOffice} />
+              <OfficeView projectRoot={projectRoot} visible={open && isOffice} onAsked={canAskAboutFiles ? backToChat : undefined} />
             </div>
           )}
           {open && isAutomations && (

@@ -17,12 +17,14 @@ export interface OfficeRowActions {
   /** Resolves to null when renamed, or the reason it could not be (shown under the name). */
   rename(f: OfficeFile, newName: string): Promise<string | null>;
   duplicate(f: OfficeFile): void;
+  /** "Ask about this". Absent when there is no conversation with a message box to ask in. */
+  ask?(f: OfficeFile): void;
   /** Only on Recent rows. */
   forget?(f: OfficeFile): void;
 }
 
 /** "Ask about this": the file goes into the chat box as a pill, as a quote does. */
-function askAbout(f: OfficeFile): void {
+export function askAbout(f: OfficeFile): void {
   window.dispatchEvent(new CustomEvent('youcoded:compose-insert', {
     detail: { ref: { id: genRefId(), kind: 'doc', path: f.path, fileName: f.name, label: f.name } },
   }));
@@ -46,7 +48,7 @@ function menuFor(f: OfficeFile, actions: OfficeRowActions, startRename: () => vo
   const inOs = getCapabilities().openInOs;
   return [
     { type: 'item', id: 'open', label: 'Open', icon: 'open', primary: true, run: () => actions.open(f) },
-    { type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', run: () => askAbout(f) },
+    ...(actions.ask ? [{ type: 'item' as const, id: 'ask', label: 'Ask about this', icon: 'ask' as const, run: () => actions.ask!(f) }] : []),
     { type: 'sep' },
     { type: 'item', id: 'rename', label: 'Rename', icon: 'rename', run: startRename },
     { type: 'item', id: 'copy', label: 'Make a copy', icon: 'copy', run: () => actions.duplicate(f) },
@@ -168,7 +170,7 @@ export const OfficeFileRow = memo(function OfficeFileRow({ f, verb, when, action
           {/* Says WHICH time it is: Recent shows opened, the project list shows changed. */}
           <span className={`${TIME_CLASS} ${pointed ? '!opacity-0' : ''}`}>{verb} {when}</span>
           <div className={`${BUTTONS_CLASS} ${pointed ? '!opacity-100 !translate-x-0' : ''}`}>
-            <RowButton label="Ask about this" onClick={() => askAbout(f)}><MenuIcon name="ask" /></RowButton>
+            {actions.ask && <RowButton label="Ask about this" onClick={() => actions.ask!(f)}><MenuIcon name="ask" /></RowButton>}
             {inOs && <RowButton label="View in folder" onClick={() => viewInFolder(f)}><MenuIcon name="folder" /></RowButton>}
             <RowButton label="More" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openMenuAt(r.left, r.bottom + 4); }}><MoreGlyph /></RowButton>
           </div>

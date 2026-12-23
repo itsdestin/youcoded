@@ -2532,6 +2532,7 @@ function AppInner() {
         onToggleSettings={() => setSettingsOpen(prev => !prev)}
         settingsBadge={settingsBadge}
         settingsDangerBadge={settingsDangerBadge} projectRoot={currentSession?.cwd ?? null}
+        canAskAboutFiles={!!currentSession && !isShellSession}
         onCreatePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
         // A page's button opens the same dialog with its message waiting; nothing is sent until Start. Refused while it is open.
         onStartSession={offerPageSession}

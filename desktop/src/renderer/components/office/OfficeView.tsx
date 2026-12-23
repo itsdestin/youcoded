@@ -3,7 +3,7 @@
 // tab's editor. Idle tabs sleep to save memory; saving is automatic, with kept versions.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, DocumentTabs, EmptyState, ErrorState, LoadingState, SearchFilterPill, SectionLabel } from '../ui';
-import { OfficeFileRow, type OfficeRowActions } from './OfficeFileList';
+import { OfficeFileRow, askAbout, type OfficeRowActions } from './OfficeFileList';
 import { MenuIcon } from '../context-menu/menu-icons';
 import { isWorkbenchDocument } from '../../workbench-mode';
 import type { DocumentTab } from '../ui';
@@ -33,7 +33,11 @@ const ASK_AGAIN_MS = 3_000;
 /** projectRoot: the focused conversation's folder (PageHost passes it), for "In <project>". */
 /** visible: false while the page view is closed or elsewhere — this stays mounted, invisible but
  *  laid out, so no editor is torn down with unsaved changes or laid out at zero size. */
-export function OfficeView({ projectRoot = null, visible = true }: { projectRoot?: string | null; visible?: boolean }) {
+export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
+  projectRoot?: string | null; visible?: boolean;
+  /** "Ask about this" put a file in the chat box: bring the chat to the front. Absent: not offered. */
+  onAsked?: () => void;
+}) {
   const { docs, active, versionsFor } = useOfficeTabs();
   const [load, setLoad] = useState<StatusLoad>({ state: 'loading' });
   // The project list, with the folder it belongs to — shown only while that is still the
@@ -183,6 +187,7 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
             onPick={pick}
             onOpen={openDoc}
             onChanged={reloadStatus}
+            onAsked={onAsked}
             actionError={actionError && (
               actionError.general
                 ? <ErrorState
@@ -240,11 +245,12 @@ export function saveLabel(s: OfficeSaveState): string {
   return s.copiedTo ? `Saved a copy to ${s.copiedTo} — now editing the copy.` : 'Saved';
 }
 
-function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onOpen, onChanged }: {
+function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onOpen, onChanged, onAsked }: {
   load: StatusLoad; project: OfficeStatus['project']; actionError: React.ReactNode;
   onRetry: () => void; onCreate: (k: OfficeKind) => void; onPick: () => void; onOpen: (f: OfficeFile) => void;
   /** A row's action changed the lists (renamed, copied, removed from Recent): ask main again. */
   onChanged: () => void;
+  onAsked?: () => void;
 }) {
   // Photo-only states (shoot's office/home#search, #all, #rename): the workbench opens them by URL.
   const preview = isWorkbenchDocument() ? new URLSearchParams(location.search).get('officeHome') : null;
@@ -253,7 +259,7 @@ function OfficeHome({ load, project, actionError, onRetry, onCreate, onPick, onO
   const [showAll, setShowAll] = useState(false);
   // What the last row action failed with (rename's own refusals show under the name instead).
   const [rowError, setRowError] = useState<{ message: string; retry: () => void } | null>(null);
-  const actions = useRowActions(onOpen, onChanged, setRowError);
+  const actions = useRowActions(onOpen, onChanged, setRowError, onAsked);
   const recentActions = useMemo<OfficeRowActions>(() => ({ ...actions, forget: (f) => void forgetRecent(f, onChanged, setRowError) }), [actions, onChanged]);
 
   if (load.state === 'failed') return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Office could not be started." onRetry={onRetry} /></div>;
@@ -337,7 +343,11 @@ const PROJECT_FIRST = 12;
 
 /** The row actions, one stable object (memoised rows). Through main: the renderer touches no disk. */
 type SetRowError = (e: { message: string; retry: () => void } | null) => void;
-function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, setError: SetRowError): OfficeRowActions {
+function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, setError: SetRowError, onAsked?: () => void): OfficeRowActions {
+  // A ref: the host's callback is new each render, and the rows are memoised.
+  const asked = useRef(onAsked);
+  asked.current = onAsked;
+  const canAsk = !!onAsked;
   const rename = useCallback(async (f: OfficeFile, newName: string): Promise<string | null> => {
     try {
       // Main refuses to rename a file Office has open: save, close, wait until gone, rename, then
@@ -373,7 +383,8 @@ function useRowActions(onOpen: (f: OfficeFile) => void, onChanged: () => void, s
       () => failed("Office couldn't make a copy of this file."),
     );
   }, [onChanged, setError]);
-  return useMemo(() => ({ open: onOpen, rename, duplicate }), [onOpen, rename, duplicate]);
+  const ask = useMemo(() => (canAsk ? (f: OfficeFile) => { askAbout(f); asked.current?.(); } : undefined), [canAsk]);
+  return useMemo(() => ({ open: onOpen, rename, duplicate, ask }), [onOpen, rename, duplicate, ask]);
 }
 
 async function forgetRecent(f: OfficeFile, onChanged: () => void, setError: SetRowError): Promise<void> {
