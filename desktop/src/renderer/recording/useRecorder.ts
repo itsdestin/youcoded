@@ -102,19 +102,22 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   const [unsavedJobs, setUnsavedJobs] = useState<Record<string, Job>>({});
   const forget = useCallback((where: string) => setUnsavedJobs(({ [where]: _gone, ...rest }) => rest), []);
 
+  // Finished while another chat was on screen: held for the chat it belongs to.
+  const [waiting, setWaiting] = useState<Record<string, SavedRecording[]>>({});
+
   /** Save, write out, attach. A save that fails (answered or thrown) keeps the job. */
   const persist = useCallback(async (job: Job) => {
     const { where, wav, auto } = job;
     let taken = job.taken;
     const mine = epoch.current;
-    const { onAttach: attach, onProblem: problem } = live.current;
+    const { onProblem: problem } = live.current;
     // A rejected call (the connection to the computer dropped) is tried once more by itself. A refusal the computer
     // answers with is final.
     const save = () => bridge!.saveRecording(where, wav);
     const saved = await save().catch(() => save()).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
     if (!saved.ok) { setUnsavedJobs((m) => ({ ...m, [where]: { ...job, error: saved.error } })); return; }
-    /** Called off or moved to another chat part way: the file is not wanted, and the other chat must not receive it. A recording
-     *  that was waiting for Try again goes back to waiting, so leaving the chat never loses it. */
+    /** Called off part way (the message box went away): the file is not wanted. A recording that was waiting for Try again
+     *  goes back to waiting, so it is never lost that way. */
     const calledOff = () => {
       if (epoch.current === mine) return false;
       void bridge!.deleteRecording(where, saved.path).catch(() => {}); // benign: deleting a recording nobody wants any more; a leftover is harmless
@@ -130,7 +133,10 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
       if (calledOff()) return;
       if (w.ok) writtenCopy = w.text.trim() || undefined; else problem('no-written-copy', w.reason);
     }
-    attach({ path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) });
+    const done = { path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) };
+    // One message box serves every chat: attach only while its own chat is the one on screen.
+    if (live.current.sessionId === where) live.current.onAttach(done);
+    else setWaiting((m) => ({ ...m, [where]: [...(m[where] ?? []), done] }));
     if (auto === 'limit') problem('limit');
     else if (auto === 'lost') problem('lost');
   }, [bridge]);
@@ -164,8 +170,19 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     if (phaseRef.current === 'recording') { setBoth('idle'); reset(); }
   }, [reset, setBoth]);
 
-  // One reading at a time, as elsewhere: moving to another chat calls the recording off and saves nothing.
-  useEffect(() => { if (pinned.current !== sessionId && (phaseRef.current !== 'idle' || startingRef.current)) cancel(); }, [sessionId, cancel]);
+  // One reading at a time, as elsewhere: moving to another chat calls a running recording off and saves nothing. One
+  // already stopped and saving is finished: the person meant to keep it.
+  useEffect(() => { if (pinned.current !== sessionId && (phaseRef.current === 'recording' || startingRef.current)) cancel(); }, [sessionId, cancel]);
+  // WHY a step behind (`shown`): on the switch itself the message box is still loading that chat's draft, which would
+  // replace anything attached in the same pass.
+  const [shown, setShown] = useState(sessionId);
+  useEffect(() => { setShown(sessionId); }, [sessionId]);
+  useEffect(() => {
+    const due = shown === sessionId ? waiting[shown] : undefined;
+    if (!due) return;
+    setWaiting(({ [shown]: _gone, ...rest }) => rest);
+    for (const r of due) live.current.onAttach(r);
+  }, [shown, sessionId, waiting]);
   // Nothing may outlive the composer: an unmounted composer with an open microphone is a recording light nobody can turn off.
   useEffect(() => () => { epoch.current++; capture.current?.close(); capture.current = null; }, []);
 

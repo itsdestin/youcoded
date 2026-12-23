@@ -38,7 +38,7 @@ describe('useRecorder', () => {
     expect(wavSeconds(saveRecording.mock.calls[3][1])).toBe(2);
     expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ durationSec: 2, writtenCopy: 'tidy the budget' }));
   });
-  it('Try again called off by leaving the chat keeps the recording waiting in its chat', async () => {
+  it('Try again still under way when the chat is left attaches in its own chat', async () => {
     saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
     const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
     await act(async () => { await result.current.start(); }); speak(20);
@@ -50,8 +50,10 @@ describe('useRecorder', () => {
     rerender({ id: 's2' });
     await act(async () => { saved({ ok: true, path: '/p/r.wav', name: 'r.wav', durationSec: 2 }); await trying; });
     expect(onAttach).not.toHaveBeenCalled();
+    expect(deleteRecording).not.toHaveBeenCalled();
     rerender({ id: 's1' });
-    expect(result.current.unsaved).not.toBeNull();
+    expect(onAttach).toHaveBeenCalledWith(expect.objectContaining({ path: '/p/r.wav' }));
+    expect(result.current.unsaved).toBeNull();
   });
   it('Discard drops a recording that could not be saved', async () => {
     saveRecording.mockResolvedValueOnce({ ok: false, error: 'no' } as any);
@@ -183,7 +185,7 @@ describe('useRecorder', () => {
     expect(closed).toBe(1); expect(result.current.phase).toBe('idle');
     expect(saveRecording).not.toHaveBeenCalled(); expect(onAttach).not.toHaveBeenCalled();
   });
-  it('a recording that finishes saving after the chat was switched is not attached to the other chat, and its file is removed', async () => {
+  it('a recording still saving when the chat is switched is kept, and attached when you come back to its chat', async () => {
     let finishSave!: () => void;
     saveRecording.mockImplementationOnce(() => new Promise((r) => { finishSave = () => r({ ok: true, path: '/p/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2 } as any); }) as any);
     const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
@@ -194,7 +196,12 @@ describe('useRecorder', () => {
     rerender({ id: 's2' });
     await act(async () => { finishSave(); await stopped; });
     expect(onAttach).not.toHaveBeenCalled();
-    expect(deleteRecording).toHaveBeenCalledWith('s1', '/p/Recordings/Recording 2026-12-13 14.05.09.wav');
+    expect(deleteRecording).not.toHaveBeenCalled();
+    rerender({ id: 's1' });
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    rerender({ id: 's2' });
+    rerender({ id: 's1' });
+    expect(onAttach).toHaveBeenCalledTimes(1);
   });
   it('saves into the chat the recording was started in', async () => {
     const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
