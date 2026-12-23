@@ -307,7 +307,7 @@ export class HostChange {
   /** What was last decided about claiming this device's copy of a chat (so a long chat is not scanned again until something it depends on changed). */
   readonly #claimMemo = new Map<string, string>();
   /** A device that holds its OWN copy of a chat somebody else already claims (the same chat put on several devices by today's sync): if its copy is IDENTICAL to the host's or a PREFIX
-   *  of it (compared by the combine chain), or HOLDS all of a copy claimed while closed, it says so with its own claim, so decide can absorb the shorter. A different copy is not claimed here (it stays a
+   *  of it (compared by the combine chain), it says so with its own claim, so decide can absorb it and the chat shows once. A longer or different copy is not claimed here (it stays a
    *  separate version until someone takes over); a copy this device cannot check yet waits for the next pass. Written once per distinct copy. */
   async claimOwnCopy(chat: string): Promise<'claimed' | 'skipped' | 'waiting'> {
     const r = await this.claimOwnCopyOnce(chat);
@@ -338,23 +338,18 @@ export class HostChange {
     const hc = hostClaim?.body?.kind === 'claim' ? hostClaim.body.combine : undefined;
     const my = await combineHeadFor(chat, this.source(mine));
     if (!hc || !my || my.rule !== hc.rule) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }
-    // WHY a longer copy is claimed too when the host's claim was made with the chat closed: the longer copy that holds it whole simply is the chat.
-    // One claimed while open keeps the chat: that session would be left running a file that lacks lines.
-    const longer = my.lines > hc.lines;
-    if (longer && (hostClaim?.body as ClaimBody).ranHere !== null) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }
+    if (my.lines > hc.lines) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }          // longer: a continuation, not an import of the same copy
     // WHY the host's HELD copy is always read, equal length included (review N3, P2): the host's claimed hash is only what the host SAYS; this device claims "same chat" only
     // from lines it holds itself, so a host that signed another device's hash can never make this device claim a copy it does not contain.
     // WHY only the HOST's copy: the entry's line can also be held by this device's own copy, and judging that would claim "same chat" from nothing
     const named = await this.named(chat, mv.hostEntry);
     const theirs = named?.writer === host ? named : copies.filter((c) => c.writer === host).sort(byLength)[0];
     if (!theirs) return 'waiting';                                                                // the host's copy has not reached this device yet
-    const scan = await scanCombine(chat, this.source(theirs), [Math.min(my.lines, hc.lines)]);
+    const scan = await scanCombine(chat, this.source(theirs), [my.lines]);
     if (!scan) return 'waiting';
-    const mineThere = longer ? (await scanCombine(chat, this.source(mine), [hc.lines]))?.at.get(hc.lines) : my.hash;
     // WHY wait, not "different", when the host's copy here is still SHORTER than my copy: it is only partly replicated so far (it is not a different chat, it has not all arrived)
-    const at = scan.at.get(Math.min(my.lines, hc.lines));
-    if (at === null) return 'waiting';
-    if (at !== mineThere || (longer && at !== hc.hash)) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }   // not the same lines / not a prefix of the host's copy: different
+    if (scan.at.get(my.lines) === null) return 'waiting';
+    if (scan.at.get(my.lines) !== my.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }   // not the same lines / not a prefix of the host's copy: different
     await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ranHere: this.#d.openHere?.(chat) === true && (hostClaim?.body as ClaimBody).ranHere === null, combine: my });
     this.#claimMemo.set(chat, memoKey);
     return 'claimed';
