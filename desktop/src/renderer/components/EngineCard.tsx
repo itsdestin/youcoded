@@ -44,8 +44,15 @@ interface EngineStatusView {
 
 type Progress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
-  | { kind: 'verify' } | { kind: 'unpack' } | { kind: 'waiting' }
+  | { kind: 'verify' } | { kind: 'unpack' } | { kind: 'waiting' } | { kind: 'checking' }
   | { kind: 'done' } | { kind: 'error'; message: string };
+
+const STEP_WORDS: Partial<Record<Progress['kind'], string>> = {
+  verify: 'Verifying download…',
+  unpack: 'Unpacking…',
+  waiting: 'Applies after the current reply.',
+  checking: 'Checking the new engine…',
+};
 
 // Same 1000-based units as Hugging Face and the file manager.
 const mb = (n: number) => formatMbWhole(n);
@@ -92,6 +99,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
 
   // Re-syncs whenever the configured contextSize changes.
   const [ctxDraft, setCtxDraft] = useState<number | null>(null);
+  const [ctxTooSmall, setCtxTooSmall] = useState(false);
   useEffect(() => { if (status) setCtxDraft(status.contextSize); }, [status?.contextSize]);
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -100,6 +108,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const [setupOpen, setSetupOpen] = useState(false);
   const [prereqs, setPrereqs] = useState<EnginePrereqs | null>(null);
   const [copied, setCopied] = useState(false);
+  // What the last look at this computer said, inside the set-up box where the button is.
+  const [looking, setLooking] = useState(false);
+  const [stillMissing, setStillMissing] = useState(false);
+  const [checkError, setCheckError] = useState<{ message: string; retry: () => void } | null>(null);
   // Its own error: the card-wide one renders far above the Run-in-terminal button.
   const [terminalError, setTerminalError] = useState<string | null>(null);
   // The context object doubles as the report dialog's open flag.
@@ -132,7 +144,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const commitContext = async () => {
     if (ctxDraft == null || !status) return;
     const n = Math.floor(ctxDraft);
-    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(status.contextSize); return; }
+    // The box goes back to the value in force, with why.
+    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(status.contextSize); setCtxTooSmall(true); return; }
     if (n === status.contextSize) return;
     await run(() => window.claude.engine.setContext(n));
   };
@@ -144,28 +157,26 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
       setSetupOpen(next);
       if (next) {
         setPrereqs(null);
-        try { setPrereqs(await window.claude.engine.prereqs(opt.backend)); }
-        catch (e: any) {
-          const retry = async () => {
-            setError(null);
-            try { setPrereqs(await window.claude.engine.prereqs(opt.backend)); }
-            catch (e2: any) { setError({ message: plainMessage(e2), retry: () => void retry() }); }
-          };
-          setError({ message: plainMessage(e), retry: () => void retry() });
-        }
+        await lookAgain(opt.backend, false);
       }
       return;
     }
     await run(() => window.claude.models.setBackend(opt.backend));
   };
 
-  const recheck = async (backend: string) => {
+  // `asked` = the person pressed Check again, so an unchanged answer is said rather than looking like a dead button.
+  const lookAgain = async (backend: string, asked: boolean) => {
+    setLooking(true); setStillMissing(false); setCheckError(null);
     try {
       const p = await window.claude.engine.prereqs(backend);
       setPrereqs(p);
+      if (!asked) return;
       if (p.satisfied) { setSetupOpen(false); await run(() => window.claude.models.setBackend(backend)); }
-    } catch (e: any) { setError({ message: plainMessage(e), retry: () => void recheck(backend) }); }
+      else setStillMissing(true);
+    } catch (e: any) { setCheckError({ message: plainMessage(e), retry: () => void lookAgain(backend, asked) }); }
+    finally { setLooking(false); }
   };
+  const recheck = (backend: string) => lookAgain(backend, true);
 
   const copyCommand = async (cmd: string) => {
     if (!(await copyText(cmd))) { announceFailed('copy'); return; }
@@ -276,7 +287,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
               </span>
             )}
           >
-            {!prereqs && <p className="text-fg-muted">Checking this computer…</p>}
+            {!prereqs && !checkError && <p className="text-fg-muted">Checking this computer…</p>}
             {prereqs && !prereqs.satisfied && prereqs.command && (
               <div className="space-y-2">
                 <p className="text-fg-muted">
@@ -292,8 +303,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                   <Button size="sm" disabled={busy} onClick={() => void openTerminalWithCommand(prereqs.command!)}>
                     Run in terminal
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy}>
-                    Check again
+                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy || looking}>
+                    {looking ? 'Checking…' : 'Check again'}
                   </Button>
                 </div>
                 {terminalError && <FieldError as="p">{terminalError}</FieldError>}
@@ -314,12 +325,14 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                   <Button size="sm" variant="secondary" onClick={() => void window.claude.shell.openExternal(prereqs.docsUrl)}>
                     Open AMD&rsquo;s guide
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy}>
-                    Check again
+                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy || looking}>
+                    {looking ? 'Checking…' : 'Check again'}
                   </Button>
                 </div>
               </div>
             )}
+            {stillMissing && <p className="mt-1.5 text-fg-muted">Still not found.</p>}
+            {checkError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={checkError.message} onRetry={checkError.retry} />}
             {prereqs?.satisfied && <p>Everything is in place — switching…</p>}
           </Callout>
         )}
@@ -378,10 +391,9 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           Downloading… {mb(step.receivedBytes)}{step.totalBytes ? ` of ${mb(step.totalBytes)}` : ''}
         </p>
       )}
-      {working && (step?.kind === 'verify' || step?.kind === 'unpack') && (
-        <p className="mt-2 text-3xs text-fg-dim">{step.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
+      {working && step && step.kind in STEP_WORDS && (
+        <p className="mt-2 text-3xs text-fg-dim">{STEP_WORDS[step.kind]}</p>
       )}
-      {working && step?.kind === 'waiting' && <p className="mt-2 text-3xs text-fg-dim">Applies after the current reply.</p>}
       {shownError && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={splitEngineOutput(shownError.message).line} details={splitEngineOutput(shownError.message).output ?? undefined} onRetry={shownError.retry} />}
       {updateAvailable && !working && (
         <p className="mt-2 text-3xs text-fg-dim">
@@ -505,13 +517,15 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     step={1024}
                     value={ctxDraft ?? ''}
                     disabled={busy}
-                    onChange={(e) => setCtxDraft(e.target.value === '' ? null : Number(e.target.value))}
+                    onChange={(e) => { setCtxDraft(e.target.value === '' ? null : Number(e.target.value)); setCtxTooSmall(false); }}
                     onBlur={() => void commitContext()}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitContext(); }}
                     className="w-24"
                   />
                 )}
               />
+
+              {ctxTooSmall && <FieldError as="p">Context length must be at least 1024 tokens.</FieldError>}
 
               {/* A change is held while a reply streams (up to ten minutes). Two sentences: with no reply in progress it lands a
                   poll later. */}

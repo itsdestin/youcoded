@@ -134,6 +134,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       if (!session) return state;
       const loadedBytes = action.loadedBytes ?? null;
       const loadExpectedMs = action.loadExpectedMs ?? null;
+      const unloadReason = action.unloadReason ?? null;
       // Latches per model once 'loaded', so a fresh load shows the loading bar, not Reload.
       const sameModel = session.modelInfo?.modelId === action.modelId;
       const everResident = (sameModel && session.modelEverResident) || action.state === 'loaded';
@@ -142,6 +143,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
           && session.modelInfo?.modelId === action.modelId
           && session.modelLoadedBytes === loadedBytes
           && session.modelLoadExpectedMs === loadExpectedMs
+          && (session.modelUnloadReason ?? null) === unloadReason
           && session.modelEverResident === everResident) return state;
       next.set(action.sessionId, {
         ...session,
@@ -149,6 +151,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
         modelInfo: { modelId: action.modelId, sizeBytes: action.sizeBytes },
         modelLoadedBytes: loadedBytes,
         modelLoadExpectedMs: loadExpectedMs,
+        modelUnloadReason: unloadReason,
         modelEverResident: everResident,
       });
       return next;
