@@ -23,7 +23,7 @@ vi.mock('electron', () => {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
   // A reused writer's focus request focuses its window (ipc-handlers createSession).
-  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), isDestroyed: () => false }));
+  BrowserWindowMock.fromWebContents = vi.fn(() => ({ isMinimized: () => false, restore: vi.fn(), show: vi.fn(), focus: vi.fn(), isDestroyed: () => false }));
   return {
     // whenReady must never resolve — otherwise main.ts runs its entire init chain
     // (createWindow, RemoteServer, SyncService, etc.) which hits unmocked APIs.
