@@ -5,12 +5,15 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
-const seen = vi.hoisted(() => ({ input: null as any, chat: null as any }));
+const seen = vi.hoisted(() => ({ input: null as any, chat: null as any, surface: null as any }));
 vi.mock('../src/renderer/components/InputBar', async () => {
   const React = await import('react');
   return { default: React.forwardRef((props: any, _ref: any) => { seen.input = props; return null; }) };
 });
-vi.mock('../src/renderer/components/ChatView', () => ({ default: (props: any) => { seen.chat = props; return null; } }));
+vi.mock('../src/renderer/components/ChatView', async () => {
+  const { useCompactSurface } = await import('../src/renderer/state/compact-surface-context');
+  return { default: function Chat(props: any) { seen.chat = props; seen.surface = useCompactSurface(); return null; } };
+});
 
 import { PageChatPane } from '../src/renderer/components/pages/PageChatPane';
 import { ChatProvider } from '../src/renderer/state/chat-context';
@@ -54,5 +57,22 @@ describe('the chat beside a page', () => {
     expect(seen.chat.onCancelQueued).toBeTypeOf('function');
     expect(seen.chat.onEditQueued).toBeTypeOf('function');
     expect(seen.chat.onSendQueuedNow).toBeTypeOf('function');
+  });
+
+  // Every message and tool card in the small chat reads this; a new object redraws them all.
+  it('keeps what its messages read from it the same while the page around it redraws', () => {
+    const opened: number[] = [];
+    const pane = (n: number) => (
+      <ChatProvider>
+        <PageChatPane page={page} sessionId="s1" chat={{ provider: 'claude', cwd: '/x' } as any} sessionName="n" status="ready" error={null} chats={[]}
+          onListChats={noop} onOpenChat={noop} onNewChat={noop} onRetry={noop} onHide={noop} onOpenFile={() => opened.push(n)} />
+      </ChatProvider>
+    );
+    const view = render(pane(1));
+    const first = seen.surface;
+    view.rerender(pane(2));
+    expect(seen.surface).toBe(first);
+    seen.surface.onOpenFile();
+    expect(opened).toEqual([2]);
   });
 });
