@@ -6,6 +6,7 @@ import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { AgyStartError } from '../AgyStartError';
 import { agyErrorCopy } from '../../utils/agy-error-copy';
+import { plainMessage } from '../../utils/ipc-error';
 
 interface Props {
   /** `info` is the whole SessionInfo, for a host that adopts the session itself. */
@@ -79,7 +80,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
         setCreating(false);
       }
     } catch (e: any) {
-      if (!(e instanceof AgyNoticeDeclined)) setError(e?.message ?? 'Could not start a session.');
+      if (!(e instanceof AgyNoticeDeclined)) setError(plainMessage(e, 'Could not start a session.'));
       setCreating(false);
     }
     // requestKey, not request: request is new every render.

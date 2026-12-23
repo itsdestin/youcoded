@@ -205,12 +205,12 @@ describe('the caption channel', () => {
     const SRC = readSource(join(__dirname, '../src/main/buddy-window-manager.ts'));
     const lines = SRC.split('\n');
 
-    it('every one of the thirteen write sites and three creation sites is still there', () => {
+    it('every one of the fifteen write sites and three creation sites is still there', () => {
       // Counts the place() calls, so a DELETED write path is loud: behaviour tests miss it because other paths
       // keep totals non-zero.
       const calls = (re: RegExp): number =>
         lines.filter((l) => re.test(l) && !l.trimStart().startsWith('//')).length;
-      expect(calls(/this\.place\(/)).toBe(13);
+      expect(calls(/this\.place\(/)).toBe(15);
       expect(calls(/this\.create\(/)).toBe(3);
     });
 
@@ -777,6 +777,38 @@ describe('taskbar-icon style', () => {
     expect(h.manager.getStatus()).toMatchObject({ visible: true, style: 'floating' });
   });
 
+  it('Bigger chat and Smaller chat keep the button row against the chat', () => {
+    vi.useFakeTimers();
+    try {
+      // An icon at the TOP of the screen (a menu bar): the chat grows downward, away from the old row.
+      const tray = trayFake({ x: 1800, y: 0, width: 24, height: 24 });
+      const h = harness({ tray });
+      h.manager.show('tray');
+      tray.handlers!.onToggleChat();
+      for (const size of [CHAT_SIZE_LARGE, CHAT_SIZE]) {
+        h.manager.toggleChatSize();
+        vi.advanceTimersByTime(500);
+        expect(h.wins.bar!.at.y).toBe(h.wins.chat!.at.y + size.height);
+        expect(h.wins.bar!.at.x).toBe(h.wins.chat!.at.x + Math.round((size.width - BAR_SIZE.width) / 2));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a screen that changes shape moves the chat and its row back to the icon', () => {
+    const tray = trayFake({ x: 1800, y: 1050, width: 24, height: 24 });
+    const h = harness({ tray });
+    h.manager.show('tray');
+    tray.handlers!.onToggleChat();
+    const home = { chat: { ...h.wins.chat!.at }, bar: { ...h.wins.bar!.at } };
+    // The desktop shoved the windows about on its own.
+    h.wins.chat!.moveTo(10, 10);
+    h.wins.bar!.moveTo(700, 20);
+    h.manager.screenChanged();
+    expect({ chat: h.wins.chat!.at, bar: h.wins.bar!.at }).toEqual(home);
+  });
+
   it('falls back to the floating mascot where no icon can be made', () => {
     const h = harness();
     h.manager.show('tray');
@@ -966,5 +998,17 @@ describe('the screen turning', () => {
     const n = h.titleCalls();
     h.manager.screenChanged();
     expect(h.titleCalls()).toBe(n);
+  });
+});
+
+describe('a buddy window that crashes', () => {
+  // hide() alone left Settings saying the buddy was on, with no buddy and no way to bring him back.
+  it.each(['mascot', 'chat', 'bar'] as const)('%s crash reads as "hidden until restart", which offers Show now', (role) => {
+    const h = harness();
+    h.manager.show();
+    h.manager.toggleChat();
+    const [, gone] = h.wins[role]!.webContents.on.mock.calls.find((c: unknown[]) => c[0] === 'render-process-gone')!;
+    gone({}, { reason: 'crashed' });
+    expect(h.manager.getStatus()).toMatchObject({ visible: false, dismissed: true });
   });
 });

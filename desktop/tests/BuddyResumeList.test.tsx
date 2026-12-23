@@ -107,3 +107,20 @@ describe('BuddyResumeList admission', () => {
     expect(takeover).not.toHaveBeenCalled();
   });
 });
+
+describe('BuddyResumeList past its cap', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...row, sessionId: `s${i}`, name: `Chat ${i}`, lastModified: i }));
+  it('offers the rest in the main window once there are more than it draws', async () => {
+    (window.claude.session.browse as any).mockResolvedValue(many(21));
+    const onCancel = vi.fn();
+    render(<BuddyResumeList onResumed={vi.fn()} onCancel={onCancel} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'All conversations in YouCoded' }));
+    expect(openMain).toHaveBeenCalledWith({ show: 'resume' });
+  });
+  it('has no such button when everything is already listed', async () => {
+    (window.claude.session.browse as any).mockResolvedValue(many(20));
+    render(<BuddyResumeList onResumed={vi.fn()} onCancel={vi.fn()} />);
+    await screen.findByRole('button', { name: /Chat 19/ });
+    expect(screen.queryByRole('button', { name: 'All conversations in YouCoded' })).toBeNull();
+  });
+});
