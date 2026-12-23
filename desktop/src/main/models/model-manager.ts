@@ -475,17 +475,22 @@ export class ModelManager extends EventEmitter {
     const vision = !!old && !!next && (next.size !== old.size || differs(old.sha256, next.sha256));
     if (!weights && !vision) return null;
     const onDisk = (f: string) => path.join(dir, path.basename(f));
-    const have = await Promise.all(manifest.files.map((f) => fs.promises.stat(onDisk(f)).then(() => true, () => false)));
-    if (have.every(Boolean)) return null; // a working model: never remove it
+    const here = (f: string) => fs.promises.stat(onDisk(f)).then(() => true, () => false);
+    // Only what is still being fetched is replaced: a finished model or vision file is never removed.
+    const newWeights = weights && !(await Promise.all(manifest.files.map(here))).every(Boolean);
+    const newVision = vision && !(await here(old!.path));
+    if (!newWeights && !newVision) return null;
     // Split parts belong together, so finished parts go with the half-fetched one.
-    for (const f of [...(weights ? manifest.files : []), ...(vision ? [old!.path] : [])]) {
+    for (const f of [...(newWeights ? manifest.files : []), ...(newVision ? [old!.path] : [])]) {
       await fs.promises.rm(onDisk(f), { force: true });
       await fs.promises.rm(`${onDisk(f)}.partial`, { force: true });
     }
+    const eyes = newVision ? next! : old;
     return {
       quant: manifest.quant, description: '', files: manifest.files,
-      totalSizeBytes: option.totalSizeBytes, sha256ByFile: option.sha256ByFile,
-      ...(next ? { visionFile: next, visionBytes: next.size } : {}),
+      totalSizeBytes: newWeights ? option.totalSizeBytes : manifest.totalSizeBytes,
+      sha256ByFile: newWeights ? option.sha256ByFile : manifest.sha256ByFile,
+      ...(eyes ? { visionFile: eyes, visionBytes: eyes.size } : {}),
     };
   }
 

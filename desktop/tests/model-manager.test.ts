@@ -128,6 +128,34 @@ describe('ModelManager.resume', () => {
     expect(names.map((n) => fs.readFileSync(path.join(cacheDir, n), 'utf8'))).toEqual(['new contents', 'new contents']);
   });
 
+  it('does the same for a replaced vision file, leaving the finished model alone', async () => {
+    const folder = path.join(cacheDir, 'S-Q4_K_M');
+    fs.mkdirSync(folder, { recursive: true });
+    const fresh = Buffer.from('new eyes');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'weights');
+    fs.writeFileSync(path.join(folder, 'mmproj-F16.gguf.partial'), 'old');
+    fs.writeFileSync(path.join(folder, 'S-Q4_K_M.gguf.download.json'), JSON.stringify({
+      v: 1, repo: 'o/S-GGUF', quant: 'Q4_K_M', files: ['S-Q4_K_M.gguf'], totalSizeBytes: 7,
+      sha256ByFile: { 'S-Q4_K_M.gguf': 'a'.repeat(64) },
+      visionFile: { path: 'mmproj-F16.gguf', size: 9, sha256: 'c'.repeat(64) }, startedAt: 1,
+    }));
+    const fetchImpl = (async (url: any) => String(url).includes('/tree/')
+      ? new Response(JSON.stringify([
+        { type: 'file', path: 'S-Q4_K_M.gguf', size: 7, lfs: { oid: 'a'.repeat(64) } },
+        { type: 'file', path: 'mmproj-F16.gguf', size: fresh.length, lfs: { oid: sha } },
+      ]))
+      : new Response(new Blob([fresh]).stream())) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    await mm.resume('S-Q4_K_M');
+    expect(await settled).toMatchObject({ state: 'done' });
+    expect(fs.readFileSync(path.join(folder, 'mmproj-F16.gguf'), 'utf8')).toBe('new eyes');
+    expect(fs.readFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'utf8')).toBe('weights');
+  });
+
   it('names the real problem when there is no manifest', async () => {
     fs.writeFileSync(path.join(cacheDir, 'Old-Q4_K_M.gguf.partial'), Buffer.alloc(10));
     await expect(manager().resume('Old-Q4_K_M')).rejects.toThrow(/where it came from/i);
