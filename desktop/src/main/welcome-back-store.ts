@@ -1,6 +1,8 @@
 // "Welcome back": sessions open this run, and conversations to offer at next launch
 // (<userData>/welcome-back.json). Per-install and deliberately not synced. fs is injected for tests.
 import type { ReopenEntry, SessionProvider } from '../shared/types';
+import { parseStoreText } from './store-file';
+import { log } from './logger';
 
 /** `shell` sessions have no conversation id. */
 export type WelcomeBackProvider = Exclude<SessionProvider, 'shell'>;
@@ -39,30 +41,27 @@ function asEntry(value: unknown): WelcomeBackEntry | null {
   };
 }
 
-// Never throws: a bad file reads as empty, and a bad entry drops alone.
-function parseState(raw: string): WelcomeBackState {
-  try {
-    const parsed = JSON.parse(raw) as Partial<WelcomeBackState> | null;
-    if (!parsed || typeof parsed !== 'object') return emptyState();
-    const open: Record<string, WelcomeBackEntry> = {};
-    if (parsed.open && typeof parsed.open === 'object') {
-      for (const [id, value] of Object.entries(parsed.open)) {
-        const entry = asEntry(value);
-        if (entry) open[id] = entry;
-      }
+// A bad entry drops alone. Whole-file damage is handled by the caller (store-file.ts).
+function parseState(parsed: Partial<WelcomeBackState>): WelcomeBackState {
+  const open: Record<string, WelcomeBackEntry> = {};
+  if (parsed.open && typeof parsed.open === 'object') {
+    for (const [id, value] of Object.entries(parsed.open)) {
+      const entry = asEntry(value);
+      if (entry) open[id] = entry;
     }
-    const offer: WelcomeBackEntry[] = [];
-    if (Array.isArray(parsed.offer)) {
-      for (const value of parsed.offer) {
-        const entry = asEntry(value);
-        if (entry) offer.push(entry);
-      }
-    }
-    return { version: 1, open, offer };
-  } catch {
-    return emptyState();
   }
+  const offer: WelcomeBackEntry[] = [];
+  if (Array.isArray(parsed.offer)) {
+    for (const value of parsed.offer) {
+      const entry = asEntry(value);
+      if (entry) offer.push(entry);
+    }
+  }
+  return { version: 1, open, offer };
 }
+
+/** Waits between tries at a file that is there but cannot be read (a scanner or backup holding it). */
+const READ_RETRY_MS = [50, 250];
 
 // First entry per conversationId wins.
 function dedupeByConversationId(entries: WelcomeBackEntry[]): WelcomeBackEntry[] {
@@ -124,6 +123,8 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
   // Until the load lands it would overwrite `state`, so earlier calls are recorded (the call,
   // not a snapshot) and replayed on top of the loaded state.
   let loaded = false;
+  // The file is there but could not be read: nothing this run may write over it.
+  let keepFile = false;
   let pendingOps: Array<(s: WelcomeBackState) => void> = [];
 
   // `tail` orders writes and never rejects. flush() returns `pendingWrite`, which may, so
@@ -132,6 +133,7 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
   let pendingWrite: Promise<void> = Promise.resolve();
 
   async function persist(): Promise<void> {
+    if (keepFile) return;
     // Read `state` at execution time, so the latest state wins.
     const json = JSON.stringify(state);
     // Temp + rename: a crash must not leave half a file.
@@ -146,15 +148,26 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
     return attempt;
   }
 
-  const ready: Promise<void> = (async () => {
-    let loadedState: WelcomeBackState;
-    try {
-      const raw = await fs.readFile(filePath, 'utf8');
-      loadedState = parseState(raw);
-    } catch {
-      // Missing or unreadable: nothing saved.
-      loadedState = emptyState();
+  async function load(): Promise<WelcomeBackState> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // Undefined: empty, or damaged and copied aside (the app's "a file was damaged" notice names it).
+        const parsed = parseStoreText<Partial<WelcomeBackState>>(filePath, await fs.readFile(filePath, 'utf8'));
+        return parsed ? parseState(parsed) : emptyState();
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return emptyState();
+        if (attempt >= READ_RETRY_MS.length) {
+          keepFile = true;
+          log('WARN', 'welcome-back', 'the list of chats to reopen could not be read, so it was left unchanged', { error: String(e) });
+          return emptyState();
+        }
+        await new Promise((r) => setTimeout(r, READ_RETRY_MS[attempt]));
+      }
     }
+  }
+
+  const ready: Promise<void> = (async () => {
+    const loadedState = await load();
     // Replay in call order.
     state = loadedState;
     for (const apply of pendingOps) apply(state);
