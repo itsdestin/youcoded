@@ -9,7 +9,7 @@ import { LayoutSettings, LookSettings } from './appearance/LookSettings';
 import { ReduceEffectsRow } from './appearance/ReduceEffectsRow';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
-import { Button, SectionLabel, Toggle, SettingRow } from './ui';
+import { Button, ErrorState, SectionLabel, Toggle, SettingRow } from './ui';
 
 // Explainer behind the popup header's (i).
 const APPEARANCE_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
@@ -69,7 +69,8 @@ function canPublish(theme: LoadedTheme): boolean {
 
 export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpenMarketplace, onPublishTheme, showInfo }: Props) {
   useEscClose(true, onClose);
-  const { allThemes, theme: activeSlug, setTheme, reducedEffects, setReducedEffects, showTimestamps, setShowTimestamps } = useTheme();
+  const { allThemes, theme: activeSlug, setTheme, reducedEffects, setReducedEffects, showTimestamps, setShowTimestamps,
+    unreadableThemes, reloadUserThemes } = useTheme();
   const mp = useMarketplace();
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
   // Library preview URLs, for themes with no local preview.png.
@@ -128,6 +129,14 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
     <div className="space-y-4">
       <section className="space-y-2">
         <SectionLabel>Themes</SectionLabel>
+        {unreadableThemes.length > 0 && (
+          <ErrorState
+            variant="inline"
+            message={`${unreadableThemes.map(t => `'${t.name}'`).join(', ')} couldn't be read`}
+            details={unreadableThemes.map(t => `${t.slug}: ${t.reason}`).join('\n')}
+            onRetry={() => { void reloadUserThemes(); }}
+          />
+        )}
         {/* The themes box shows about 1.5 cards with Browse / Build inside, cards fading under them. data-guide-anchor is
             for the first-run tour. */}
         <div className="relative rounded-xl border border-edge bg-inset/50 overflow-hidden">

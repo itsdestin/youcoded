@@ -61,6 +61,7 @@ function lazyMascot(buddy: [string, string, string, string, string]): NonNullabl
 }
 import { themeIconSet, type ThemeIconSet } from '../../shared/theme-icons';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
+import { plainMessage } from '../utils/ipc-error';
 
 const BUILTIN_THEMES: LoadedTheme[] = [
   { ...(lightJson as unknown as ThemeDefinition), source: 'youcoded-core' },
@@ -156,7 +157,11 @@ interface ThemeContextValue {
   setLookOverrides: (next: LookOverrides) => void;
   /** Re-read user themes from disk after install/uninstall. */
   reloadUserThemes: () => Promise<void>;
+  /** Installed themes whose file could not be read or checked, so no picker can show them. */
+  unreadableThemes: UnreadableTheme[];
 }
+
+export interface UnreadableTheme { slug: string; name: string; reason: string }
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: DEFAULT_THEME, setTheme: () => {}, cycleTheme: () => {},
@@ -175,7 +180,18 @@ const ThemeContext = createContext<ThemeContextValue>({
   allThemes: BUILTIN_THEMES, activeTheme: BUILTIN_THEMES[0], bgStyle: null, patternStyle: null,
   lookOverrides: {}, setLookOverrides: () => {},
   reloadUserThemes: async () => {},
+  unreadableThemes: [],
 });
+
+/** The theme's own name, when its file at least parses. */
+function manifestName(raw: string | undefined): string | null {
+  try {
+    const name = (JSON.parse(raw ?? '') as { name?: unknown }).name;
+    return typeof name === 'string' && name ? name : null;
+  } catch {
+    return null; // benign: the caller falls back to the folder name
+  }
+}
 
 function getStored(key: string, fallback: string): string {
   try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
@@ -366,6 +382,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => () => { selectionGeneration.current++; }, []);
   // Installed themes whose file could not be read or checked: still installed, so not a reason to change the choice.
   const unreadable = useRef(new Set<string>());
+  const [unreadableThemes, setUnreadableThemes] = useState<UnreadableTheme[]>([]);
   // While a reconnect refresh runs, nothing it does is saved as the user's choice.
   const reconnectRefreshing = useRef(false);
 
@@ -399,19 +416,24 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const slugs: string[] = await claude.theme.list();
       const loaded: LoadedTheme[] = [];
       const failed: string[] = [];
+      const problems: UnreadableTheme[] = [];
       for (const slug of slugs) {
+        let raw: string | undefined;
         try {
-          const raw = await claude.theme.readFile(slug);
-          const theme = validateTheme(JSON.parse(raw));
+          raw = await claude.theme.readFile(slug);
+          const theme = validateTheme(JSON.parse(raw!));
           const source = (theme as any).source === 'community' ? 'community' as const : 'user' as const;
           loaded.push(resolveAllAssetPaths({ ...theme, source }));
         } catch (e) {
           console.warn(`[ThemeProvider] Failed to load user theme "${slug}":`, e);
           failed.push(slug);
+          // A builder preview is half-written for moments at a time; it is not one of the user's themes.
+          if (slug !== '_preview') problems.push({ slug, name: manifestName(raw) ?? slug, reason: plainMessage(e) });
         }
       }
       if (!alive.current) return;
       unreadable.current = new Set(failed);
+      setUnreadableThemes(problems);
       // On a reconnect refresh, a theme whose read failed keeps its old definition (and a builder
       // preview stays), or the uninstall fallback would fire.
       if (opts?.keepOnFailure) {
@@ -581,6 +603,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
               `The app keys activeSlug on the directory name — this theme will silently fall back to the default.`
             );
           }
+          setUnreadableThemes(prev => prev.filter(t => t.slug !== slug));
           setUserThemes(prev => {
             const idx = prev.findIndex(t => t.slug === slug);
             if (idx >= 0) { const next = [...prev]; next[idx] = loaded; return next; }
@@ -806,7 +829,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     drawerWidth, setDrawerWidth, resetDrawerWidth,
     gamePaneWidth, setGamePaneWidth, resetGamePaneWidth, applyGameDefaultWidth,
     allThemes, activeTheme, bgStyle, patternStyle,
-    lookOverrides, setLookOverrides, reloadUserThemes,
+    lookOverrides, setLookOverrides, reloadUserThemes, unreadableThemes,
   }), [activeSlug, setTheme, cycleTheme, cycleList, setCycleList, font,
        reducedEffects, setReducedEffects, pagesSeeThrough, setPagesSeeThrough, themeApplied, showTimestamps, setShowTimestamps,
        showTurnMetadata, setShowTurnMetadata,
@@ -814,7 +837,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
        contextDisplay, setContextDisplay,
        // Width setters are left out on purpose: nothing stale in them.
        drawerWidth, gamePaneWidth,
-       allThemes, activeTheme, bgStyle, patternStyle, lookOverrides, setLookOverrides, reloadUserThemes]);
+       allThemes, activeTheme, bgStyle, patternStyle, lookOverrides, setLookOverrides, reloadUserThemes, unreadableThemes]);
 
   return (
     <ThemeContext.Provider value={value}>
