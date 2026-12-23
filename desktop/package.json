@@ -106,7 +106,7 @@
     "typescript": "^6.0.3",
     "unified": "^11.0.5",
     "unist-util-visit-parents": "^6.0.2",
-    "vite": "^8.2.2",
+    "vite": "^8.4.5",
     "vitest": "^4.1.11",
     "wait-on": "^9.1.0"
   },
