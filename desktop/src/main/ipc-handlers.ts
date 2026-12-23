@@ -19,7 +19,7 @@ import { createTranscriptPager } from './transcript-pager';
 import { HookRelay } from './hook-relay';
 import { IPC, type TranscriptEvent, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
 import { conversationModelOf } from '../shared/model-ids';
-import { setPermissionOverrides, forgetSessionAttention } from './app-signals';
+import { setPermissionOverrides, forgetSessionAttention, setUntrackClosedChat } from './app-signals';
 import { LocalSkillProvider } from './skill-provider';
 import { CommandProvider } from './command-provider';
 import { IntegrationInstaller } from './integration-installer';
@@ -840,6 +840,7 @@ export function registerIpcHandlers(
     welcomeBackTracked.delete(desktopId);
     welcomeBackStore?.untrack(desktopId);
   };
+  setUntrackClosedChat(untrackWelcomeBack); // main.ts's window close (app-signals.ts)
   const resumeAdmission = createResumeAdmission<SessionInfo>({
     acquire: (id) => leaseWiring!.client.acquire(id),
     release: (id) => leaseWiring!.client.release(id),

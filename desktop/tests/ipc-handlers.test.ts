@@ -910,6 +910,22 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
   });
 });
 
+// Closing a whole window drops its chats from Welcome back from main.ts. The same chat opened again must be remembered again.
+describe('Welcome back after a window closed with its chats', () => {
+  it('forgets through the same path, so a reopened chat is tracked again', async () => {
+    const { untrackClosedChat } = await import('../src/main/app-signals');
+    const store = { ready: Promise.resolve(), track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
+    const { handler } = setup({ createSession: vi.fn(() => ({ id: 'desk-1', name: 'x', cwd: '/tmp', status: 'active', provider: 'claude' })) }, store);
+    const resume = (id: string) => handler('session:create')({ sender: { id: 1 } }, { name: 'x', cwd: '/tmp', skipPermissions: false, resumeSessionId: id });
+    await resume('conv-1');
+    expect(store.track).toHaveBeenCalledTimes(1);
+    untrackClosedChat('desk-1');
+    expect(store.untrack).toHaveBeenCalledWith('desk-1');
+    await resume('conv-2');
+    expect(store.track).toHaveBeenCalledTimes(2);
+  });
+});
+
 // Mocks wired through the REAL registerIpcHandlers; handler(channel) returns what it registered.
 function setup(sessionManagerOverrides: Record<string, unknown> = {}, welcomeBackStore?: unknown) {
   const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
