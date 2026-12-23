@@ -68,8 +68,8 @@ export const MESH: readonly ScreenEntry[] = [
   ...moveFrom('commands', { session: 'wb-1', more: { seed: 'bubbles-background-cc' } }),
   ...moveFrom('project', { quiet: true, more: { move: 'notshared' } }),
   ...moveFrom('model', { quiet: true, more: { move: 'model' } }),
-  // an assistant chat's model cannot be picked from here (its providers belong to one device): the plain refusal with OK
-  ...moveFrom('model-native', { quiet: true, more: { move: 'model-native' } }),
+  // an assistant chat whose model the other device lacks: the model chooser with THAT device's models
+  ...moveFrom('model-native', { quiet: true, more: { move: 'model-native' } }).map((e) => ({ ...e, mark: 'chat/resume/pick-model' })),
   ...moveFrom('refuses', { quiet: true, more: { move: 'refuses' } }),
   ...moveFrom('busy', { quiet: true, more: { move: 'busy' }, confirm: true }),
   ...moveFrom('failed', { quiet: true, more: { move: 'failed' }, confirm: true }),
@@ -168,7 +168,7 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('remove-added-ticked', { ...params('several'), open: [row('Phone'), { do: 'click', target: { role: 'checkbox', label: 'Also remove Laptop' } }] }),
   // failures the engine names
   // Super-host (phase 1, approved pictures cog-menu / confirm / tag / quiet / warn). The `-phone` twin runs the same state as the phone (`?phone=1`: this device is the phone).
-  ...(['sh-one', 'sh-none', 'sh-on', 'sh-quiet', 'sh-down', 'sh-catching', 'sh-long'] as const).flatMap((m) => sh(m, m).map((e) =>
+  ...(['sh-one', 'sh-none', 'sh-on', 'sh-quiet', 'sh-down', 'sh-long'] as const).flatMap((m) => sh(m, m).map((e) =>
     // WHY sameAs: with only this device in the set, the super-host rows and the plain list draw the same screen (no other device can hold the role, so there is nothing extra to show)
     m === 'sh-one' ? { ...e, sameAs: { name: e.name.replace('#sh-one', '#list-one'), why: 'one device alone: the super-host rows add nothing, so the screen is the same as the plain one-device list' } } : e)),
   // WHY no phone twin for sh-here: a phone cannot hold the role

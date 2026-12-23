@@ -17,7 +17,7 @@ import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -701,7 +701,8 @@ export class MeshDevicesUi {
       if (why === 'signed-out' || why === 'claude-missing' || why?.startsWith('agy-')) refuses = why;
       else if (row?.runtime === 'native' && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     }
-    return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
+    const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;
+    return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
@@ -709,8 +710,10 @@ export class MeshDevicesUi {
     const t = await this.moveTarget(req);
     if ('failure' in t) { log('INFO', 'Mesh', 'move answered', { ok: false, reason: t.failure.reason }); return { ok: false, failure: t.failure }; }
     // WHY only a plain short alias reaches the engine: it is a model name typed into a request frame, never a path or a command
-    const model = req.model && /^[A-Za-z0-9._:[\]-]{1,80}$/.test(req.model) ? req.model : undefined;
-    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model);
+    const plain = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9._:/[\]-]{1,80}$/.test(s);
+    const pick = plain(req.binding?.providerId) && plain(req.binding?.modelId) ? req.binding : undefined;
+    const model = pick ? pick.modelId : plain(req.model) ? req.model : undefined;
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, pick ? { provider: pick.providerId } : {});
     return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
 
@@ -889,4 +892,15 @@ function moveFailure(reason: string, detail?: string): MeshFailure {
     case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
     default: return { reason: 'error' };
   }
+}
+
+/** The other device's model list from its refusal. Read strictly: it is text another device sent. */
+function modelOffer(detail: string | undefined): MeshModelOffer | undefined {
+  try {
+    const m = JSON.parse(detail ?? '') as MeshModelOffer;
+    const str = (v: unknown): v is string => typeof v === 'string';
+    const providers = m.providers.filter((p) => str(p?.id) && str(p.label) && str(p.type)).map((p) => ({ id: p.id, label: p.label, type: p.type, ready: true as const }));
+    const catalog = m.catalog.filter((c) => str(c?.id) && str(c.providerId) && str(c.label)).map((c) => ({ id: c.id, providerId: c.providerId, label: c.label }));
+    return catalog.length ? { providers, catalog } : undefined;
+  } catch { return undefined; /* benign: no list (an older app, or none set up there): the plain refusal is shown */ }
 }

@@ -57,9 +57,11 @@ const NUM = /^([A-Za-z0-9]{8,64}|-)$/;
 const CHAT = /^[A-Za-z0-9._:-]{1,200}$/;
 const DEV = /^([0-9a-f]{32}|-)$/;
 const PROV = /^([A-Za-z0-9._:/-]{1,80}|-)$/;
-const MODEL = /^([A-Za-z0-9._:[\]-]{1,80}|-)$/;
+const MODEL = /^([A-Za-z0-9._:/[\]-]{1,80}|-)$/;
 const ENTRY = /^[0-9a-f]{16,64}$/;
 const DETAIL_MAX = 600;
+/** A `model-missing` refusal carries the refusing device's model list as its detail, which is far longer than a program's words. */
+const OFFER_MAX = 24_000;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new MeshCryptoError('malformed', what); return s; };
 const bool = (v: unknown, what: string): boolean => { if (typeof v !== 'boolean') throw new MeshCryptoError('malformed', what); return v; };
 
@@ -76,7 +78,7 @@ function parseAnswer(body: unknown): AnswerBody {
     const reason = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
     if (reason !== undefined && reason !== WORKING && !REFUSALS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
     const num = m.num === undefined ? undefined : text(m.num, 'num', NUM, 64);
-    const detail = m.detail === undefined ? undefined : asText(m.detail, 'detail', DETAIL_MAX * 4);
+    const detail = m.detail === undefined ? undefined : asText(m.detail, 'detail', OFFER_MAX * 4);
     return { id: text(m.id, 'id', ID, 64), ok: bool(m.ok, 'ok'), ...(reason === undefined ? {} : { reason }), ...(num === undefined ? {} : { num }), ...(detail === undefined ? {} : { detail }) };
   }) as AnswerBody;
 }
@@ -114,6 +116,8 @@ export interface MoveTargetPort {
   // ---- the target
   /** Can this device run the chat, and does it hold `fin` readably? null = yes (and a yes is remembered for that copy, briefly). Without `fin` only the first question is asked. */
   ready(chat: string, fin: FinalCopy | null, wish: MoveWish): Promise<MoveRefusal | null>;
+  /** After `ready` said `model-missing`: this device's models for the chat, as text (undefined: none to offer). */
+  offer?(chat: string): Promise<string | undefined>;
   /** The hand-over `entry` names this device: take the chat in and, if `wish.start` and the yes is recent, start it. */
   yours(chat: string, entry: string, from: string, wish: MoveWish): Promise<PortAnswer>;
   /** No device runs the chat: take it, as "Continue here" does. */
@@ -137,7 +141,7 @@ export interface MoverOptions {
 
 const REMEMBER = 200;
 const bounded = <K, V>(m: Map<K, V>, k: K, v: V): void => { m.set(k, v); if (m.size > REMEMBER) m.delete(m.keys().next().value as K); };
-const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => ({ id, ok: false, reason, ...(detail ? { detail: detail.slice(0, DETAIL_MAX) } : {}) });
+const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => ({ id, ok: false, reason, ...(detail ? { detail: detail.slice(0, reason === 'model-missing' ? OFFER_MAX : DETAIL_MAX) } : {}) });
 
 export class ChatMover {
   readonly #o: MoverOptions;
@@ -264,13 +268,14 @@ export class ChatMover {
     const a = await this.call(to, { id: this.newId(), chat, role: 'ready', check, wish, ...(fin ? { fin } : {}) });
     if (a === 'offline') return 'offline';
     if (!a) return 'no-answer';
+    if (!a.ok && a.detail) this.#offers.set(chat, a.detail); else this.#offers.delete(chat);
     return a.ok ? null : (a.reason as MoveRefusal);
   }
   private async giveHeld(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
     const p = this.#o.port;
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
     const w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
-    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => ({ id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why });
+    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' ? no(id, why, this.#offers.get(chat)) : { id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why };
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
     const first = await this.askReady(to, chat, fin, check, w);
@@ -314,10 +319,15 @@ export class ChatMover {
   }
 
   // ---------------------------------------------------------------- the target
+  private async refusal(id: string, chat: string, why: MoveRefusal): Promise<AnswerBody> {
+    return no(id, why, why === 'model-missing' ? await this.#o.port.offer?.(chat) : undefined);
+  }
+  /** The target's model list from its last `model-missing` answer, kept while the refusal is passed on to the asker. */
+  #offers = new Map<string, string>();
   private answerOf(id: string, r: PortAnswer): AnswerBody { return r.ok ? { id, ok: true } : no(id, r.reason, r.detail); }
   private async take(id: string, chat: string, wish: MoveWish): Promise<AnswerBody> {
     const why = await this.#o.port.ready(chat, null, wish);
-    return why ? no(id, why) : this.answerOf(id, await this.#o.port.take(chat, wish));
+    return why ? this.refusal(id, chat, why) : this.answerOf(id, await this.#o.port.take(chat, wish));
   }
   private async doAsk(from: string, a: AskBody): Promise<AnswerBody> {
     const p = this.#o.port;
@@ -333,7 +343,7 @@ export class ChatMover {
     }
     if (a.role === 'ready') {
       const why = await p.ready(a.chat, finParse(a.fin) ?? null, wish);
-      return why ? no(a.id, why) : { id: a.id, ok: true };
+      return why ? this.refusal(a.id, a.chat, why) : { id: a.id, ok: true };
     }
     if (a.role === 'yours') return a.entry ? this.answerOf(a.id, await p.yours(a.chat, a.entry, from, wish)) : no(a.id, 'error');
     // take: only a chat no device runs

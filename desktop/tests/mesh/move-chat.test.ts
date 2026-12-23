@@ -152,6 +152,12 @@ describe('moving a chat to another device', () => {
     await a.serve(B, { ...ask, id: 'req00002', check: true, num: '-' });
     expect(w.host).toBe(A); expect(w.events).toEqual(['ready -']);
   });
+  it('a target that lacks the model says which models it has, to a move and to a check', async () => {
+    const rig = new World(); const a = rig.add(A); rig.add(B, { offer: async () => 'the list' });
+    rig.ready[B] = async () => 'model-missing';
+    for (const check of [true, false]) expect(await settle(a.move(B, CHAT, check))).toEqual({ ok: false, reason: 'model-missing', detail: 'the list' });
+    expect(rig.events).not.toContain('A closed');
+  });
   it('a repeat of a request gets the same answer and nothing is done twice', async () => {
     const { w, a } = two(); let lost = 0;
     w.drop.push((kind, to) => kind === 'move.answer' && to === C && lost++ === 1);   // the answer to the move itself

@@ -618,7 +618,6 @@ export class MeshService {
   #filesOffReason: string | null = null;
   /** Super-host phase 2: does THIS device act as the super-host right now? Starts from the `keeper` option (the saved setting) and changes at run time with makeSuperHost / stopSuperHost / a newer statement naming someone else. */
   #keeperOn = false;
-  /** True while this device is fetching back the chats it let go, after taking the role (the card says "Catching up"). */
   filesOffReason(): string | null { return this.#filesOffReason; }
   async start(): Promise<void> {
     // WHY here and undone in stop(): the git runner is shared by the whole process, so only a device that said "no programs" turns it off, and only while this service lives
@@ -1707,6 +1706,16 @@ export class MeshService {
         if (askedHere) this.#owedTabs.set(chat, { windowId, sessionId });
         else this.bg('show a moved chat where it runs now', this.#watchOpens!.open(chat, windowId, sessionId));
       },
+      offer: async (chat) => {
+        const row = (await this.chats()).find((r) => r.chatId === chat);
+        // assistant chats only: a Claude Code chat's models are the same names on every device
+        if (!row || !byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false })) return undefined;
+        const offer = await moveHost()?.offer?.();
+        if (!offer?.catalog.length) return undefined;
+        // WHY cut to fit: the answer is one small message; a very long list loses its tail, never the whole offer
+        while (JSON.stringify(offer).length > 24_000) offer.catalog.length = Math.floor(offer.catalog.length * 0.8);
+        return JSON.stringify(offer);
+      },
       ready: async (chat, fin, wish) => {
         const row = (await this.chats()).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
@@ -2511,11 +2520,16 @@ export class MeshService {
     if (!held || this.#projectWatchers.has(key)) return;
     // WHY the app's folders are not watched in the Personal share: chats are written there all the time and none of it travels
     if (held.id === PERSONAL_FILES_ID) for (const d of UNWATCHED_PERSONAL) held.project.unwatched.add(d);
-    const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    const w = ProjectWatcher.start({ ignoredDirs: held.project.unwatched, root: held.folder, pump: () => held.project.pump(), failingChanged: () => this.onFailingSaves?.(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);
   }
+  /** Set by the app: told when a project starts or stops failing to save. */
+  onFailingSaves: (() => void) | null = null;
+  /** Shared project folders whose saves keep failing here. */
+  failingProjects(): Array<{ folder: string; why: string }> { return [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => ({ folder: w.root, why: w.why })); }
+  async retryProject(folder: string): Promise<void> { await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow(); }
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
   /** A round soon in every shared project (the relay connected again: a network came back or the computer woke). */

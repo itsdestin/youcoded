@@ -52,6 +52,10 @@ export interface ProjectWatcherOptions {
   /** First wait before a failed round is tried again by itself (default 2 s, doubling to a minute). */
   retryBaseMs?: number;
   /** Told when a round finds the project folder gone (so the owner reports it once, in one place); without it the watcher reports it itself. */
+  /** The rounds started failing over and over, or one worked again (`keepsFailing` says which). */
+  failingChanged?: () => void;
+  /** How long saves must have been failing before the row says so (default a minute; three rounds at least, never one hiccup). */
+  failingAfterMs?: number;
   rootGone?: (why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone') => void;
   /** A file whose time or size changed within this long is still being written and stays out of the round (default 1 s). */
   settleMs?: number;
@@ -209,7 +213,7 @@ export class ProjectWatcher {
 
   /** What a finished round says about whether changes are really getting out. */
   private judge(r: RoundResult | undefined | void): void {
-    this.ok('round'); this.ok('root'); this.#failStreak = 0; this.#rounds = 0;
+    this.ok('round'); this.ok('root'); this.#failStreak = 0; this.#rounds = 0; this.setFailing(false);
     const res = r ?? {}; this.#braked = (res.braked ?? 0) > 0;
     if ((res.sendFailures ?? 0) > 0) this.bad('send', 'send this project\'s changes to another device (it is tried again at the next round)', new Error(`${res.sendFailures} send(s) failed`));
     else this.ok('send');
@@ -219,6 +223,17 @@ export class ProjectWatcher {
     if ((res.braked ?? 0) > 0) { this.#o.log?.(`a large deletion (${res.braked} files) is held until the folder is quiet`); this.recheckSoon(this.#o.recheckMs ?? 15_000); }
   }
   #failStreak = 0;
+  #keepsFailing = false;
+  #failedSince = 0;
+  #why = '';
+  /** The last failure's own words, for a bug report (never drawn on the row). */
+  get why(): string { return this.#why; }
+  /** Saving has been failing for a while and has not worked since: the project's row says so. */
+  get keepsFailing(): boolean { return this.#keepsFailing; }
+  get root(): string { return this.#o.root; }
+  private setFailing(on: boolean): void { if (this.#keepsFailing === on) return; this.#keepsFailing = on; this.#o.failingChanged?.(); }
+  /** "Try again": a round now, not at the next wait. */
+  retryNow(): Promise<void> { return this.#running ?? this.round(); }
   /** Rounds that failed one after another (not capped, unlike the wait): the 10th is reported again. */
   #rounds = 0;
   private failed(cause: unknown): void {
@@ -232,7 +247,11 @@ export class ProjectWatcher {
     else {
       this.bad('round', 'send this project\'s changes to the other devices (tried again at the next change)', cause);
       // WHY said again at the 10th failure in a row (review note): the first report says "tried again", and it is, by itself and about once a minute, but nothing ever said that it kept failing. The detail (not a new sentence) names what really happens.
-      if (!(cause instanceof ProjectRootGone) && ++this.#rounds === 10) reportFailure({ what: 'send this project\'s changes to the other devices (tried again at the next change)', cause: new Error(`still failing after 10 rounds in a row; tried again about every minute, not only at the next change (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})`), where: 'mesh.files', scope: this.#o.root });
+      if (++this.#rounds === 1) this.#failedSince = this.now();
+      this.#why = cause instanceof Error ? cause.message.slice(0, 200) : String(cause).slice(0, 200);
+      // WHY time as well as a count: a burst of saves can fail many rounds in a few seconds
+      if (this.#rounds >= 3 && this.now() - this.#failedSince >= (this.#o.failingAfterMs ?? 60_000)) this.setFailing(true);
+      if (this.#rounds === 10) reportFailure({ what: 'send this project\'s changes to the other devices (tried again at the next change)', cause: new Error(`still failing after 10 rounds in a row; tried again about every minute, not only at the next change (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})`), where: 'mesh.files', scope: this.#o.root });
     }
   }
 

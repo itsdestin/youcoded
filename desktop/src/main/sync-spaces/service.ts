@@ -575,6 +575,8 @@ export async function syncSpacesStatus() {
       };
     }) ?? [],
     recentEvents,
+    // Shared with other devices and failing to save here, over and over.
+    failing: deviceSync?.failing?.() ?? [],
     // Removed projects and where their GitHub backup is (Backup & Sync lists them).
     removed: [...removedNames].sort().map((name) => ({
       name,
@@ -723,6 +725,10 @@ export async function syncSpacesEnable(enabled: boolean) {
 }
 
 export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {
+  // "Try again" on a project that keeps failing to save: `mesh:<folder>` when GitHub sync holds no such project
+  const folder = spaceId?.startsWith(MESH_SPACE) ? spaceId.slice(MESH_SPACE.length) : roots?.spaces().find((s) => s.id === spaceId)?.root;
+  if (folder) await deviceSync?.retry?.(folder);
+  if (spaceId?.startsWith(MESH_SPACE)) return { ok: true };
   if (oldPullOff && !backupMode) return { ok: false, reason: 'old-sync-paused' }; // WHY: nothing would sync, so "ok" would be a lie
   // spaceId narrows to one space. Resolves when the syncs FINISH, so "Syncing…" lasts that
   // long; outcomes arrive as events.
@@ -748,8 +754,9 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void> }
 let deviceSync: DeviceSyncProjects | null = null;
+const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
 export function setDeviceSyncProjects(d: DeviceSyncProjects | null): void { deviceSync = d; tellDeviceSync(); }
 function tellDeviceSync(): void { void deviceSync?.reconcile().catch(deviceSyncFailed); }

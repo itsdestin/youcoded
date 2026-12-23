@@ -25,6 +25,7 @@ import { MeshContinueAskGate, MeshStaleGate } from './components/mesh/mesh-gate'
 import { guardDirtyEditor, guardProjectEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { readOnceArrived } from './state/past-chat-arriving';
 import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
@@ -1310,7 +1311,7 @@ function AppInner() {
         .then((r: any) => { if (pastTabRef.current?.tabId === tabId && Array.isArray(r?.artifacts)) dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId: tabId, artifacts: r.artifacts }); })
         .catch(() => { /* benign: the panel stays empty and says "Nothing here yet" */ });
     }
-    readPastPage(chat).then((page) => {
+    readOnceArrived(tabId, () => readPastPage(chat), () => pastTabRef.current?.tabId === tabId).then((page) => {
       if (pastTabRef.current?.tabId !== tabId) return;
       dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: tabId, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
       setPastTab((t) => (t && t.tabId === tabId ? { ...t, filling: false } : t));

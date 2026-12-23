@@ -920,12 +920,6 @@ describe('the super-host screens', () => {
     await openDevices();
     expect(screen.getByText(/Our server is holding your chats until the super-host is back/)).toBeInTheDocument();
   });
-  it('a catching-up super-host says so, still with its tag', async () => {
-    current = state([ME, { ...HOLDER, catchingUp: true }]);
-    await openDevices();
-    expect(screen.getByText('Catching up · Linux computer')).toBeInTheDocument();
-    expect(screen.getByText('Super-host')).toBeInTheDocument();
-  });
   it('the confirm names the current holder, asks nothing twice, and Make calls the stub once', async () => {
     const made = vi.fn(async () => ok);
     (bridge as { makeSuperHost?: () => Promise<MeshAck> }).makeSuperHost = made;

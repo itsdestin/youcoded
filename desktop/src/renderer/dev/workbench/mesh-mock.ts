@@ -39,7 +39,6 @@ function superHostVariant(v: string): MeshState | null {
     case 'sh-on': return base([me, home({ superHost: true })]);
     case 'sh-quiet': return holderDown(30 * MIN);
     case 'sh-down': return holderDown(61 * MIN);
-    case 'sh-catching': return base([me, home({ superHost: true, catchingUp: true })]);
     case 'sh-here': return base([{ ...me, superHost: true }, homeBase]);
     // a long name and every part at once, to see the card hold on a 390px phone
     case 'sh-long': return base([me, home({ name: 'The very long name of the computer that sits in the hall cupboard at home', superHost: true, online: false, unreachableMs: 61 * MIN, path: 'offline' })]);
@@ -233,7 +232,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     },
     // Super-host stubs (phase 1): in the `sh-` states they move the practice role so the saved click paths can see the screens change; elsewhere they only answer ok.
     renameDevice: async (name) => { if (shVariant) set({ devices: all().map((d) => (d.isThis ? { ...d, name } : d)) }); return ok; },
-    makeSuperHost: async () => { if (shVariant) set({ devices: all().map((d) => ({ ...d, superHost: d.isThis, catchingUp: d.isThis ? true : undefined, unreachableMs: null })) }); return ok; },
+    makeSuperHost: async () => { if (shVariant) set({ devices: all().map((d) => ({ ...d, superHost: d.isThis, unreachableMs: null })) }); return ok; },
     removeSuperHost: async () => { if (shVariant) set({ devices: all().map((d) => ({ ...d, superHost: false })) }); return ok; },
     staleAnswer: async () => ok,
     // `?watch=busy` never answers (the standard busy strip stays up); `?watch=failed` answers with a named reason (the standard error box).
@@ -287,7 +286,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const m = new URLSearchParams(location.search).get('move');
       const to = all().find((d) => d.id === req.to);
       if (m === 'busy-facts') return new Promise(() => undefined);
-      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both', targetRefuses: m === 'refuses' ? 'project-missing' : m === 'model' || m === 'model-native' ? 'model-missing' : null, replyRunning: false, runtime: m === 'model-native' ? 'native' : 'claude-code' };
+      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both', targetRefuses: m === 'refuses' ? 'project-missing' : m === 'model' || m === 'model-native' ? 'model-missing' : null, replyRunning: false, runtime: m === 'model-native' ? 'native' : 'claude-code',
+        ...(m === 'model-native' && watchParam === 'local' ? { targetModels: { providers: [{ id: 'openrouter', label: 'OpenRouter', type: 'openrouter', ready: true as const }], catalog: [{ id: 'qwen/qwen3-coder', providerId: 'openrouter', label: 'Qwen3 Coder' }, { id: 'z-ai/glm-4.6', providerId: 'openrouter', label: 'GLM 4.6' }] } } : {}) };
       return { ok: true, facts };
     },
     moveChat: async () => {
