@@ -1840,6 +1840,7 @@ function AppInner() {
     const was = sessions.find((s) => s.id === id);
     return {
       talked: info.talked,
+      provider: was?.provider,
       onClose: () => dismissEnded(id),
       onAgain: () => {
         // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.

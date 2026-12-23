@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AppIcon, ThemeMascot } from './Icons';
+import type { SessionProvider } from '../../shared/types';
 import { Button } from './ui';
 
 // Shown when another device took over a session: the local CC session is destroyed but its
@@ -45,18 +46,20 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
 }
 
 /** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
-export function EndedGate({ talked, onClose, onAgain }: { talked: boolean; onClose: () => void; onAgain: () => void }) {
+export function EndedGate({ talked, provider, onClose, onAgain }: { talked: boolean; provider?: SessionProvider; onClose: () => void; onAgain: () => void }) {
   // A chat that never started may simply have had no internet. Said only when the app's own connection
-  // check confirms it (docs/error-message-standards.md), in the No internet card's words.
+  // check confirms it (docs/error-message-standards.md), in the No internet card's words. Only for the chats
+  // that need it: a local model or a plain terminal works offline, so its failure is something else.
+  const needsInternet = !provider || provider === 'claude' || provider === 'antigravity';
   const [offline, setOffline] = useState(false);
   useEffect(() => {
-    if (talked) return;
+    if (talked || !needsInternet) return;
     let alive = true;
     Promise.resolve(window.claude?.network?.check?.())
       .then((r: { online?: boolean } | undefined) => { if (alive) setOffline(r?.online === false); })
       .catch(() => { /* benign: a failed check proves nothing, so the general words stay */ });
     return () => { alive = false; };
-  }, [talked]);
+  }, [talked, needsInternet]);
   return (
     <Gate title={offline ? 'No internet connection.' : 'Session ended unexpectedly.'}>
       <Button variant="secondary" size="lg" onClick={onClose}>

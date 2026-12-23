@@ -104,13 +104,13 @@ export async function markManifestPausedAsync(dir: string, firstFileBasename: st
   await writeAtomicAsync(manifestPathFor(dir, firstFileBasename), { ...manifest, pausedAt });
 }
 
-/** A manifest with no `completedAt` is an unfinished, resumable download. */
 /** Every byte the download fetches: the weights and, for a vision model, its projector. One total for
  *  the live progress bar and the stopped row, so neither the size nor the percent jumps on pause. */
 export function downloadTotalBytes(manifest: DownloadManifest): number {
   return manifest.totalSizeBytes + (manifest.visionFile?.size ?? 0);
 }
 
+/** A manifest with no `completedAt` is an unfinished, resumable download. */
 export function isManifestComplete(manifest: DownloadManifest | null): boolean {
   return manifest != null && manifest.completedAt != null;
 }

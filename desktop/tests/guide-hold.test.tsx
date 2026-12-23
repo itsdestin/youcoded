@@ -2,7 +2,6 @@
 // The tour and tips stand aside for a window the app raises by itself (guide/guide-hold.ts), and come back.
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import React from 'react';
 
 const store = new Map<string, string>();
 Object.defineProperty(window, 'localStorage', { configurable: true, value: {

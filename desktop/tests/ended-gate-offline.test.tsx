@@ -28,4 +28,14 @@ describe('the ended-chat cover', () => {
     expect(screen.getByText('Session ended unexpectedly.')).toBeTruthy();
     expect((window as any).claude.network.check).not.toHaveBeenCalled();
   });
+
+  it('never blames the connection for a chat that does not need it', async () => {
+    for (const provider of ['native', 'shell'] as const) {
+      online(false);
+      render(<EndedGate talked={false} provider={provider} onClose={() => {}} onAgain={() => {}} />);
+      await act(async () => {});
+      expect(screen.getByText('Session ended unexpectedly.')).toBeTruthy();
+      cleanup();
+    }
+  });
 });
