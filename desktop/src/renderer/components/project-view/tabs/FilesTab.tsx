@@ -411,6 +411,8 @@ function FilesTabImpl({
   // settles to no hits.
   const [contentHits, setContentHits] = useState<RankableHit[]>([]);
   const [contentTruncated, setContentTruncated] = useState(false);
+  // A line too long to search was passed over; searching again would pass over it again.
+  const [contentSkipped, setContentSkipped] = useState(false);
   // Queued or in flight: holds the no-results state.
   const [contentSearching, setContentSearching] = useState(false);
   // Why the search inside files failed outright; '' when no reason was given.
@@ -435,6 +437,7 @@ function FilesTabImpl({
     if (!q || q.length < 2 || !getCapabilities().contentSearch) {
       setContentHits([]);
       setContentTruncated(false);
+      setContentSkipped(false);
       setContentSearching(false);
       setContentError(null);
       return;
@@ -449,12 +452,13 @@ function FilesTabImpl({
           if (cancelled) return;
           setContentHits(res?.ok ? (res.hits ?? []) : []);
           setContentTruncated(!!res?.truncated);
+          setContentSkipped(!!res?.skippedLongLines);
           setContentSearching(false);
           if (res?.ok === false) setContentError(String(res.error ?? ''));
         })
         .catch((e) => {
           if (cancelled) return;
-          setContentHits([]); setContentTruncated(false); setContentSearching(false);
+          setContentHits([]); setContentTruncated(false); setContentSkipped(false); setContentSearching(false);
           setContentError(plainMessage(e, ''));
         });
     }, 300);
@@ -863,12 +867,16 @@ function FilesTabImpl({
                   />
                 </div>
               )}
+              {/* No Try again: the same line would be passed over again. */}
+              {searching && !contentSearching && contentSkipped && !contentUnfinished && contentRows.length === 0 && (
+                <p className={`${fullW} text-2xs text-fg-muted px-0.5`}>Some very long lines weren’t searched.</p>
+              )}
               {searching && !noSearchResults && !(contentUnfinished && contentRows.length === 0) && (() => {
                 const rows = contentRows;
                 // Group and sort BEFORE capping, so the biggest groups survive.
                 const all = groupContentHits(rows);
                 const { groups, shownRows, capped: displayCapped } = capGroups(all, MAX_CONTENT_ROWS);
-                const capped = contentTruncated || displayCapped;
+                const capped = contentTruncated || contentSkipped || displayCapped;
                 return (
                   <div className={`${fullW} min-w-0`}>
                     {/* Padding on a wrapper: SectionLabel takes no restyling. */}
@@ -1022,6 +1030,8 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   const contentRef = useRef<HTMLDivElement>(null);
   const codeViewer = isCodeEditorViewer(getViewer(artifact.path, { textHint: contentInfo ? contentInfo.binary === false : undefined }));
   useEffect(() => { revealedRef.current = false; setFind(null); }, [artifact.id]);
+  // Raised by Ctrl+F: a bar opened from a search result is already up without the keyboard.
+  const [findFocus, setFindFocus] = useState(0);
   useEffect(() => {
     if (revealedRef.current || initialLine == null || content === null) return;
     revealedRef.current = true;
@@ -1038,6 +1048,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
       e.preventDefault();
       if (viewRef.current?.openFind?.()) return;
       setFind((q) => q ?? '');
+      setFindFocus((n) => n + 1);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -1163,7 +1174,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
       {/* The viewer scrolls itself. */}
       <div className="relative h-full min-h-0">
         {find !== null && (
-          <ContentFindBar containerRef={contentRef} resetKey={artifact.id} initialQuery={find} onClose={() => setFind(null)} />
+          <ContentFindBar containerRef={contentRef} resetKey={artifact.id} initialQuery={find} focusRequest={findFocus} onClose={() => setFind(null)} />
         )}
         {/* The searched area, apart from the bar so it cannot match itself. */}
         <div ref={contentRef} className="h-full min-h-0">

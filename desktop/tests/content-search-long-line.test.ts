@@ -28,19 +28,30 @@ const inPieces = (s: string, size = 65_536): Buffer[] => {
 };
 
 describe('searchProjectContent with a very long line', () => {
-  it('skips that line, keeps the matches after it and marks the answer incomplete', async () => {
+  it('skips that line, keeps the matches after it and says a line was passed over', async () => {
     const huge = match('./export.json', 'needle' + 'x'.repeat(1_500_000));
     chunks = inPieces(match('./a.txt', 'needle a\n') + huge + match('./b.txt', 'needle b\n'));
     const r = await searchProjectContent('/tmp', 'needle');
     expect(r.hits.map((h) => h.path)).toEqual(['a.txt', 'b.txt']);
-    expect(r).toMatchObject({ ok: true, truncated: true });
+    expect(r).toMatchObject({ ok: true, truncated: false, skippedLongLines: true });
     expect(kill).not.toHaveBeenCalled();
   });
 
   it('drops a long line that arrives in one piece too', async () => {
-    chunks = [Buffer.from(match('./export.json', 'x'.repeat(100_000)) + match('./b.txt', 'needle b\n'))];
+    chunks = [Buffer.from(match('./export.json', 'x'.repeat(1_100_000)) + match('./b.txt', 'needle b\n'))];
     const r = await searchProjectContent('/tmp', 'needle');
     expect(r.hits.map((h) => h.path)).toEqual(['b.txt']);
-    expect(r.truncated).toBe(true);
+    expect(r.skippedLongLines).toBe(true);
+  });
+
+  // Minified JSON and chat transcripts have lines of hundreds of kilobytes; their matches must be shown.
+  it('finds a match on a line of several hundred kilobytes, and keeps searching after it', async () => {
+    const long = (file: string) => match(file, 'needle' + 'x'.repeat(900_000));
+    chunks = inPieces(long('./one.json') + long('./two.json') + match('./b.txt', 'needle b\n'));
+    const r = await searchProjectContent('/tmp', 'needle');
+    expect(r.hits.map((h) => h.path)).toEqual(['one.json', 'two.json', 'b.txt']);
+    expect(r.hits[0].text).toHaveLength(200);
+    expect(r).toMatchObject({ ok: true, truncated: false });
+    expect(r.skippedLongLines).toBeUndefined();
   });
 });

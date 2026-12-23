@@ -30,7 +30,7 @@ const tab = () => render(
 describe('FilesTab content search that did not finish', () => {
   it.each([
     ['timed out', () => searchContent.mockResolvedValue({ ok: true, hits: [], truncated: true }), /didn’t finish/],
-    ['could not run', () => searchContent.mockResolvedValue({ ok: false, hits: [], error: 'could not start ripgrep (ENOENT)' }), /Couldn’t search inside files: could not start ripgrep/],
+    ['could not run', () => searchContent.mockResolvedValue({ ok: false, hits: [], error: 'the search tool could not start' }), /Couldn’t search inside files: the search tool could not start/],
     ['was rejected', () => searchContent.mockRejectedValue(new Error('gone')), /Couldn’t search inside files/],
   ])('says so, with Try again, when it %s', async (_name, arrange, words) => {
     arrange();
@@ -42,6 +42,16 @@ describe('FilesTab content search that did not finish', () => {
     await screen.findByText(/No files match/, {}, { timeout: 3000 });
     expect(searchContent).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('FilesTab search that passed over a very long line', () => {
+  it('says so, with no Try again that could never succeed', async () => {
+    searchContent.mockResolvedValue({ ok: true, hits: [], truncated: false, skippedLongLines: true });
+    tab();
+    await screen.findByText(/very long lines weren’t searched/, {}, { timeout: 3000 });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });
 
