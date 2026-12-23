@@ -48,7 +48,7 @@ export function PageFreshness({ page, onRefresh }: { page: PageSummary; onRefres
     <span className="flex items-center gap-1 shrink-0 text-xs font-normal text-fg-muted" data-page-freshness={r.failed ? 'failed' : 'ok'} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
       <span aria-hidden="true" className="text-fg-faint">·</span>
       <span>{words}</span>
-      {r.failed && r.at && !busy && <span className="max-sm:hidden text-fg-faint">· {age(r.at, now)}</span>}
+      {r.failed && r.at && !busy && <span className="text-fg-faint">· {age(r.at, now)}</span>}
       <Tooltip text={r.failed ? 'Try again' : 'Update now'} placement="bottom">
         <Button
           size="icon-sm"

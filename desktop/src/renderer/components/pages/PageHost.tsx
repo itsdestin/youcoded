@@ -42,6 +42,7 @@ import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE, OPENS_ON_COMPU
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
+import { usePhonePlaces } from '../header/phone-place-nav';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
@@ -145,6 +146,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const narrow = useNarrowViewport();
   // WHY onePaneLayout, not width alone: a foldable's inner screen is wide but still a phone.
   const phoneLayout = onePaneLayout(narrow);
+  const phonePlaces = usePhonePlaces();
   // Phone: the list and the page are two full-width screens that slide between each other.
   const [phoneListOpen, setPhoneListOpen] = useState(true);
   const openPageId = pageId;
@@ -734,10 +736,14 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
         title={<>
-          <span className="truncate">{title || 'Pages'}</span>
-          {/* Freshness is the app's, not the page's: the app made the request. */}
-          {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
-          {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+          {/* WHY one group: in a narrow window the name and notes are cut short together, so the two buttons after
+              them are never pushed under the window's own. The phone header lays these out itself. */}
+          <span className={phonePlaces ? 'contents' : 'flex min-w-0 items-center gap-2 overflow-hidden py-1'}>
+            <span className="truncate min-w-16">{title || 'Pages'}</span>
+            {/* Freshness is the app's, not the page's: the app made the request. */}
+            {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
+            {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+          </span>
           {/* WHY (approved: "Sharing happens in a three-step popup opened from a Share button on the page"): not on a built-in page, which is not the person's to share. */}
           {summary && !awaitingApproval && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
           {/* The page's Settings window (pages-finish deck 2, Q-settingswindow:

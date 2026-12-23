@@ -21,8 +21,8 @@ export function PageCodeChanged({ page }: { page: PageSummary }) {
 
   return (
     <span
-      // It gives up its words long before the page's name does (ScreenBand).
-      className="flex items-center gap-1 min-w-0 shrink-[20] text-xs font-normal text-fg-muted"
+      // In a narrow header its words are cut short; its ✕ stays, and nothing draws over the buttons after it.
+      className="flex items-center gap-1 min-w-11 overflow-hidden text-xs font-normal text-fg-muted"
       data-page-code-changed
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
