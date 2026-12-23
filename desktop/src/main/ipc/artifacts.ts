@@ -16,7 +16,7 @@ import { listProjects, removeProject } from '../artifacts/central-index';
 import { listProjectsIndex } from '../artifacts/projects-index';
 import { invalidateDiscoveryCache } from '../artifacts/project-file-discovery';
 import { ensureProject, ensureProjectCoalesced, applyGitTreatmentCoalesced } from '../artifacts/project-manager';
-import { sweepStaleTmp, renameReplacing } from '../artifacts/cas-write';
+import { sweepStaleTmp, renameReplacing, tmpPathFor } from '../artifacts/cas-write';
 import { watchProject, unwatchProject, dropSubscriber, noteOwnWrite, invalidateSidecarIdCache } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { importFile } from '../artifacts/import-file';
@@ -407,7 +407,7 @@ export const artifactsChannels: MainChannelDef[] = [
       // the user's tree and is never overwritten, so sweep orphans and unlink on failure.
       noteOwnWrite(realPath);
       await sweepStaleTmp(path.dirname(realPath), path.basename(realPath));
-      const tmpPath = `${realPath}.${process.pid}.${Date.now()}.tmp`;
+      const tmpPath = tmpPathFor(realPath);
       try {
         // Copy the original's mode: a fresh temp file would drop the executable bit or privacy.
         const origMode = await fs.promises.stat(realPath).then((s) => s.mode & 0o7777).catch(() => null); // benign: no original file yet, keep default mode
