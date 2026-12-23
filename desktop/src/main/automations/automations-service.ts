@@ -8,8 +8,9 @@
 import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { readTranscriptPage } from '../transcript-page';
 import { atomicWrite } from '../atomic-write';
-import type { AutomationRun, AutomationSummary } from '../../shared/automation-types';
+import type { AutomationRun, AutomationSummary, AutomationTranscript } from '../../shared/automation-types';
 import { AutomationStore, type StoredAutomation } from './automation-store';
 import { AutomationRunner, type RunEngine, type StartResult } from './automation-runner';
 import { dueSince } from './schedule';
@@ -97,6 +98,22 @@ export class AutomationsService {
   async runNow(id: string): Promise<{ jobs: AutomationSummary[]; result: StartResult }> {
     const result = await this.runner.start(id, 'manual');
     return { jobs: await this.list(), result };
+  }
+
+  /** A run's conversation for "Open conversation". The app's own models save it as the run goes; Claude Code's
+   *  is copied beside the run when its session is deleted (claude-engine.ts). */
+  async transcript(id: string, runId: string, before?: number): Promise<AutomationTranscript> {
+    const missing = { ok: false as const, error: 'This run’s conversation wasn’t kept.' };
+    // WHY checked: these two name files on disk and arrive from a screen (a paired phone included).
+    if (![id, runId].every((n) => /^[A-Za-z0-9_-]{1,80}$/.test(n))) return missing;
+    const own = this.transcriptFor(id, runId);
+    for (const [file, format] of [[own, 'native'], [own.replace(/\.jsonl$/, '.claude.jsonl'), 'claude']] as const) {
+      if (!await fs.stat(file).then(() => true, () => false)) continue;
+      const page = await readTranscriptPage({ jsonlPath: file, sessionId: runId, endOffset: before ?? null, format });
+      // The "still preparing" markers would draw cards that never finish.
+      return { ok: true, ...page, events: page.events.filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId)) };
+    }
+    return missing;
   }
 
   async answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]> {

@@ -14,7 +14,7 @@ import type { getPagesService } from '../main/pages/pages-service';
 import type { ensureProjectCoalesced } from '../main/artifacts/project-manager';
 import type { readFileHead } from '../main/fs-read-head';
 import type { ChatsearchReadRequest } from './chatsearch-refs';
-import type { AutomationRun, AutomationSummary } from './automation-types';
+import type { AutomationRun, AutomationSummary, AutomationTranscript } from './automation-types';
 import type { PageFetchRequest, PageFileEntry, PageFilesRequest, PageFilesResult, PageProgramResult, PlaidResult, PageSocketCall, PageSocketOpenResult, PageSocketCallResult, PageVideoStartRequest, PageVideoCall, PageVideoStartResult } from './pages-types';
 
 type Answer<F extends (...a: any[]) => any> = Awaited<ReturnType<F>>;
@@ -112,6 +112,7 @@ export interface FilesChannelTypes {
   'automations:run-now': { request: { id: string }; response: AutomationSummary[] };
   'automations:answer': { request: { id: string; allow: boolean; note?: string; fromNowOn?: boolean }; response: AutomationSummary[] };
   'automations:remove': { request: { id: string }; response: AutomationSummary[] };
+  'automations:transcript': { request: { id: string; runId: string; before?: number }; response: AutomationTranscript };
   'automations:page-start': { request: { pageId: string; job?: string; event?: string; data?: string }; response: { ok: boolean; message?: string } };
   'pages:delete-saved-key': { request: { service: string; address: string }; response: PagesAnswer<'deleteSavedKey'> };
   'pages:fetch': { request: { id: string; request: PageFetchRequest }; response: PagesAnswer<'fetch'> | { ok: false; reason: 'network'; message: string } };

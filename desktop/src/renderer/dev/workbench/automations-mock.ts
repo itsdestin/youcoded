@@ -132,6 +132,8 @@ export function createAutomationsMock(scenario: string): AutomationsBridge {
   return {
     list: async () => copy(),
     runs: async (id) => { const j = jobs.find((x) => x.id === id); return j ? seedRuns(j) : []; },
+    // The workbench keeps no run conversations.
+    transcript: async () => ({ ok: false as const, error: 'This run’s conversation wasn’t kept.' }),
     save: async (job) => { jobs = jobs.some((j) => j.id === job.id) ? jobs.map((j) => (j.id === job.id ? job : j)) : [job, ...jobs]; return copy(); },
     setEnabled: async (id, enabled) => { jobs = jobs.map((j) => (j.id === id ? { ...j, enabled } : j)); return copy(); },
     runNow: async (id) => {

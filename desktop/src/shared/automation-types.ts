@@ -135,6 +135,11 @@ export interface AutomationRun {
   seconds: number;
 }
 
+/** One page of a run's saved conversation (the same shape a past chat is read in), or why there is none. */
+export type AutomationTranscript =
+  | ({ ok: true } & import('./types').TranscriptPageResult)
+  | { ok: false; error: string };
+
 interface AutomationWaiting {
   runId: string;
   /** What it wants to do, in words: "Send a reply to Sam Lee". */
@@ -152,6 +157,8 @@ interface AutomationWaiting {
 /** `window.claude.automations` — answered only by the workbench fake until the runner exists. */
 export interface AutomationsBridge {
   list(): Promise<AutomationSummary[]>;
+  /** A run's conversation, read-only, newest page first; `before` = the previous page's cursor offset. */
+  transcript(id: string, runId: string, before?: number): Promise<AutomationTranscript>;
   runs(id: string): Promise<AutomationRun[]>;
   save(job: AutomationSummary): Promise<AutomationSummary[]>;
   setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]>;

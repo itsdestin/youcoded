@@ -1,6 +1,6 @@
 // The automations service: the schedule check, what a page may start, and deleting a page's automations.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AutomationsService } from '../src/main/automations/automations-service';
@@ -138,5 +138,29 @@ describe('automations service', () => {
     await going.pageDeleted('p1', ['one', 'theirs']);
     expect((await going.list()).map((j) => j.id)).toEqual(['theirs']);
     await going.store.whenSaved();
+  });
+});
+
+// "Open conversation" on a run: read from the run's own files, never from the chat list's folders.
+describe('a run’s saved conversation', () => {
+  const runs = () => path.join(root, 'automations', 'runs', 'one');
+  const put = (name: string, rows: unknown[]) => { mkdirSync(runs(), { recursive: true }); writeFileSync(path.join(runs(), name), rows.map((r) => `${JSON.stringify(r)}\n`).join('')); };
+  const ev = (type: string, data: unknown, i: number) => ({ type, sessionId: 'r1', uuid: `u${i}`, timestamp: i, data });
+
+  it('reads one from the app’s own models, without the still-preparing markers', async () => {
+    put('r1.jsonl', [ev('user-message', { text: 'do it' }, 1), ev('assistant-thinking', { toolPreparing: { toolName: 'Bash' } }, 2), ev('assistant-text', { text: 'Done.', partId: 'a' }, 3)]);
+    const page = await svc.transcript('one', 'r1');
+    expect(page.ok && page.events.map((e) => e.type)).toEqual(['user-message', 'assistant-text']);
+  });
+
+  it('reads the copy kept from Claude Code', async () => {
+    put('r2.claude.jsonl', [{ type: 'user', uuid: 'x', promptId: 'p', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'do it' } }]);
+    const page = await svc.transcript('one', 'r2');
+    expect(page.ok && page.events[0]?.type).toBe('user-message');
+  });
+
+  it('says so when none was kept, and refuses a path for a name', async () => {
+    expect(await svc.transcript('one', 'gone')).toEqual({ ok: false, error: 'This run’s conversation wasn’t kept.' });
+    expect((await svc.transcript('one', '../../jobs')).ok).toBe(false);
   });
 });

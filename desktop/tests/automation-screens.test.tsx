@@ -73,6 +73,15 @@ describe('Automation details', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-automation-run]')).toHaveLength(3));
   });
 
+  it('opens a run’s conversation', async () => {
+    const asked: unknown[] = [];
+    (window as any).claude.automations.transcript = async (...args: unknown[]) => { asked.push(args.slice(0, 2)); return { ok: false, error: 'This run’s conversation wasn’t kept.' }; };
+    render(details(job({ lastRun: run('b') }), { tab: 'runs' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open conversation' }))[0]);
+    expect(await screen.findByText(/wasn’t kept/)).toBeInTheDocument();
+    expect(asked).toEqual([['one', 'a']]);
+  });
+
   it('links to my own pages and projects', async () => {
     render(details(job()));
     fireEvent.click(screen.getByRole('button', { name: 'Link to a page or project' }));

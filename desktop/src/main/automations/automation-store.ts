@@ -263,6 +263,7 @@ export class AutomationStore {
       // Its conversation goes with it.
       await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.jsonl`), { force: true });
       await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.jsonl.ran`), { force: true });
+      await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.claude.jsonl`), { force: true });
     }
   }
 }

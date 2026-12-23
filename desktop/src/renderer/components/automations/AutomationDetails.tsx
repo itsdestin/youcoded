@@ -24,6 +24,7 @@ import { automationsBridge, publishAutomations } from './use-automations';
 import { OUTCOME, dollarWords, scheduleWords, tokenWords } from './automation-words';
 import { PermissionsField, type AddStep } from './AutomationPermissions';
 import { AdvancedSettings } from './AutomationAdvanced';
+import { RunConversation } from './RunConversation';
 
 export type DetailsTab = 'settings' | 'runs';
 
@@ -94,6 +95,7 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
     void b.save(next).then((jobs) => { saving.current--; publishAutomations(jobs); }, () => { saving.current--; });
   };
   const runs = useRuns(isNew ? null : job);
+  const [opened, setOpened] = useState<AutomationRun | null>(null);
   const create = async () => {
     const b = automationsBridge();
     if (b && draft) publishAutomations(await b.save({ ...draft, name: draft.name.trim() || 'New automation' }));
@@ -115,7 +117,7 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
             <SegmentedTabs variant="pill" value={tab} onChange={(t) => onTab(t as DetailsTab)}
               tabs={[{ id: 'settings', label: 'Settings' }, { id: 'runs', label: <>Runs {runs && <span className="text-fg-muted text-2xs">{runs.length}</span>}</> }]} />
           )}
-          {tab === 'runs' && !isNew ? <Runs runs={runs} /> : (
+          {tab === 'runs' && !isNew ? <Runs runs={runs} onOpen={setOpened} /> : (
             <div className="grid gap-4 grid-cols-1 md:grid-cols-2 items-start">
               <div className="flex flex-col gap-4">
                 <Group label="Instruction">
@@ -170,6 +172,7 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
           )}
         </div>
       )}
+      {opened && draft && <RunConversation job={draft} run={opened} onClose={() => setOpened(null)} />}
     </Dialog>
   );
 }
@@ -397,7 +400,7 @@ function useRuns(job: AutomationSummary | null): AutomationRun[] | null {
   return read && read.id === id ? read.runs : null;
 }
 
-function Runs({ runs }: { runs: AutomationRun[] | null }) {
+function Runs({ runs, onOpen }: { runs: AutomationRun[] | null; onOpen: (r: AutomationRun) => void }) {
   if (runs === null) return <LoadingState what="runs" variant="inline" />;
   if (runs.length === 0) return <div className="text-xs text-fg-muted">No runs yet.</div>;
   return (
@@ -414,7 +417,7 @@ function Runs({ runs }: { runs: AutomationRun[] | null }) {
           {/* The summary and its one action share a line (guide "Buttons": text left, buttons right). */}
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1 text-xs text-fg-2">{r.summary}</div>
-            {r.tokens > 0 && <Button variant="secondary" size="sm" className="shrink-0">Open conversation</Button>}
+            {r.tokens > 0 && <Button variant="secondary" size="sm" className="shrink-0" onClick={() => onOpen(r)}>Open conversation</Button>}
           </div>
           {r.skipped?.map((s) => <Callout key={s} tone="warning" compact>{s}</Callout>)}
         </div>
