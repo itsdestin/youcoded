@@ -833,3 +833,19 @@ describe('a download that is still arriving', () => {
     expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', cancelDownload: 3 });
   });
 });
+
+describe('typing an address with an input method', () => {
+  it('does not send on the Enter that confirms the characters', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ tabs: [], run: 'stopped' }));
+    render(<BrowserPanel sessionId="s1" />);
+    const box = screen.getByRole('textbox', { name: 'Address or search' });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'にほん' } });
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 });
+    expect(b.bridge.open).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', address: 'にほん' });
+  });
+});

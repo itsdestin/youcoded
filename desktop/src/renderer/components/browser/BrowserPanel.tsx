@@ -737,6 +737,8 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
     }
   }, [go, newTab]);
   const onAddressKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Enter and Escape that confirm Chinese or Japanese input belong to the input method.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && draft?.trim()) {
       e.preventDefault();
       void go({ address: draft });
