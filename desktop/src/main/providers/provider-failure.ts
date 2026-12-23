@@ -45,8 +45,8 @@ function refusedByLocalApp(error: unknown, providerType?: string): boolean {
   return providerType === 'openai-compatible' && networkCodeOf(e) === 'ECONNREFUSED' && failedAgainstLocalServer(e);
 }
 
-/** The card's line for that, naming the app when its own address says which; null otherwise. */
-export function closedLocalAppLine(error: unknown, providerType?: string): string | null {
+/** The card's line for that, naming the app when its own address says which, else the service as added; null otherwise. */
+export function closedLocalAppLine(error: unknown, providerType?: string, serviceName?: string): string | null {
   if (!refusedByLocalApp(error, providerType)) return null;
   const e: any = (error as any)?.lastError ?? error;
   const url = new URL(String(e.url));
@@ -54,7 +54,9 @@ export function closedLocalAppLine(error: unknown, providerType?: string): strin
   const here = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
   if (here && url.port === '1234') return "LM Studio isn't running, or its server is off. Open it, then Try again.";
   if (here && url.port === '11434') return "Ollama isn't running. Open it, then Try again.";
-  return "The model server isn't running. Start it, then Try again.";
+  return serviceName
+    ? `Couldn't reach ${serviceName}. Check that it is running, then Try again.`
+    : "The model server isn't running. Start it, then Try again.";
 }
 
 /** Wait before retry `attempt`, or null to give up. Only 'temporary' failures are retried. */
