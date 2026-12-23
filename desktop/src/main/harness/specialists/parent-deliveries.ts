@@ -238,7 +238,7 @@ export class ParentDeliveries {
     const key = (r: DelegationRecord) => `id ${r.childId}, run ${r.runNumber ?? 1}`;
     let stopped: DelegationRecord[];
     try {
-      stopped = this.host.ledger.listFor(cwd, parentId).filter(r => r.background && r.status === 'interrupted' && !r.delivered && !notes.includes(key(r)));
+      stopped = this.host.ledger.listFor(cwd, parentId).filter(r => r.background && r.status === 'interrupted' && r.cutOff && !r.delivered && !notes.includes(key(r)));
     } catch (err) {
       log('WARN', 'NativeSessionHost', 'could not list stopped helpers', { parentId, error: String(err) });
       return;

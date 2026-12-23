@@ -232,8 +232,8 @@ export class ChatHistory {
       eventUuids: persistedUuidsAfterLastClear(persisted), messageOrigins: rebuilt.origins });
   }
 
-  /** On reopen (no reply can be in flight): a last reply with no ending was cut off by a quit or a crash, and would
-   *  read as finished. Its ending is saved as a passing failure, which every screen already knows how to replay.
+  /** On reopen (no reply can be in flight): a last reply with no ending was cut off (the chat closed, a quit, a
+   *  crash; the file cannot say which, so no cause is named) and would read as finished. Its ending is saved as a passing failure, which every screen already knows how to replay.
    *  Never fails the resume. */
   async endCutOffReply(sessionId: string, cwd: string): Promise<void> {
     try {
@@ -246,7 +246,7 @@ export class ChatHistory {
       }
       if (!last) return;
       await this.deps.store.append(cwd, { type: 'session-error', sessionId, uuid: randomUUID(), timestamp: last.timestamp,
-        data: { text: 'Stopped when the app closed.', errorCode: 'app-closed', errorKind: 'temporary' } });
+        data: { text: 'This reply didn\'t finish.', errorCode: 'cut-off', errorKind: 'temporary' } });
     } catch (error) {
       log('WARN', 'NativeSessionHost', 'could not mark a cut-off reply', { sessionId, error: String(error) });
     }

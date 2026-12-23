@@ -142,6 +142,19 @@ describe('SessionStore', () => {
     await expect(store.flushReferences('s-1', ['u1'])).resolves.toMatchObject({ ok: true });
   });
 
+  it('a full disk is not waited on, and after one failure later lines are not waited on either', async () => {
+    await store.create(HEADER);
+    store.retryDelaysMs = [1, 1];
+    const home = (store as any).home as NativeHome;
+    const append = vi.spyOn(home, 'appendSessionLine').mockRejectedValue(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+    await expect(store.append(HEADER.cwd, ev('user-message', { text: 'a' }, 'u1') as any)).rejects.toThrow('full');
+    expect(append).toHaveBeenCalledTimes(1);
+    append.mockRejectedValue(new Error('EBUSY'));
+    await expect(store.append(HEADER.cwd, ev('user-message', { text: 'b' }, 'u2') as any)).rejects.toThrow('EBUSY');
+    expect(append).toHaveBeenCalledTimes(2);
+    append.mockRestore();
+  });
+
   it('keeps a streamed part buffered and flagged when its flush write fails', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'kept', partId: 'p1' }, 'a1') as any);

@@ -252,7 +252,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       // events follow; only the newest page's is carried). Transient failures are not alarmed
       // again from history: by then stale. A quiet row says the reply never finished.
       if (!opts.live && isTransientSavedError(ev.data.errorKind, ev.data.errorCode)) {
-        return [{ type: 'NATIVE_REPLY_UNFINISHED', sessionId, kind: ev.data.errorCode === 'app-closed' ? 'app-closed' : 'failed' } as ChatAction];
+        return [{ type: 'NATIVE_REPLY_UNFINISHED', sessionId, kind: ev.data.errorCode === 'cut-off' ? 'cut-off' : 'failed' } as ChatAction];
       }
       return [{
         type: 'NATIVE_SESSION_ERROR',

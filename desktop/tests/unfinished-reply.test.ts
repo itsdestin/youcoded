@@ -25,7 +25,7 @@ describe('a reply that never finished', () => {
   });
 
   it('names the app closing, after a half-written reply too', () => {
-    expect(unfinishedToShow(reopen([asked, partial, failed('app-closed')]).get('s')!)).toBe('app-closed');
+    expect(unfinishedToShow(reopen([asked, partial, failed('cut-off')]).get('s')!)).toBe('cut-off');
   });
 
   it('is gone once anything newer is said, and while a reply runs', () => {

@@ -1,9 +1,9 @@
-// A saved reply that never finished (YouCoded's engine): it failed for a passing reason, or the app closed under it.
+// A saved reply that never finished (YouCoded's engine): it failed for a passing reason, or it was cut off (chat closed, quit, crash).
 // Reopening draws one quiet row for it, until anything newer is said.
 import type { SessionChatState } from './chat-types';
 import { timelineEntryKey } from './first-draw-plan';
 
-export type UnfinishedKind = 'failed' | 'app-closed';
+export type UnfinishedKind = 'failed' | 'cut-off';
 
 export function markUnfinished(session: SessionChatState, kind: UnfinishedKind): SessionChatState {
   const last = session.timeline[session.timeline.length - 1];

@@ -18,7 +18,7 @@ import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts } from './harness-session';
 import { withLiveCompactionOperation } from './compaction-record';
 import { PAGE_TURNS } from '../transcript-page';
-import type { ModelAttachment } from './busy-message-boundary';
+import { userMessageData, type ModelAttachment } from './busy-message-boundary';
 import { SessionStore, type NativeSessionListEntry } from './session-store';
 import { PermissionBroker, type AskDecision, type AskRequest } from './permission-broker';
 import { AdminPasswordService, type AdminPasswordServiceLike } from './admin-password-service';
@@ -945,6 +945,9 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Rides the session context: it already reaches every screen, including one that opens later. */
   private noteNotSaved(sessionId: string, entry: LiveEntry, error: unknown): void {
+    // A helper has no screen of its own: its failed write is reported in the chat that hired it.
+    const parent = entry.parentSessionId ? this.live.get(entry.parentSessionId) : undefined;
+    if (parent) this.noteNotSaved(entry.parentSessionId!, parent, error);
     if (entry.notSaved) return;
     entry.notSaved = error instanceof Error ? error.message : String(error);
     if (!entry.sessionContext) return;
@@ -1700,6 +1703,7 @@ export class NativeSessionHost extends EventEmitter {
     // Refuses sends until destroyed: a send during any await below would run a turn after the handoff began.
     // endQuiesce() lifts it.
     entry.quiescing = true;
+    this.saveHeld(sessionId, entry);
     entry.queue.length = 0;                        // (1) no post-flush turn can start
     this.announceQueue(sessionId);                 // (the strip empties on every screen)
     // Helpers would keep appending and keep the parent's Task call pending.
@@ -1709,6 +1713,16 @@ export class NativeSessionHost extends EventEmitter {
     entry.session.interrupt();                      //     abort the in-flight turn
     try { await entry.running; } catch { /* runTurns never rejects; belt-and-suspenders */ } // (4)
     await this.drain(sessionId);                    // (5) flush already-enqueued appends
+  }
+
+  /** Messages held after a failed reply live only in memory, and they can wait a long time: a close or quit saves
+   *  their words in the chat rather than dropping them. */
+  private saveHeld(sessionId: string, entry: LiveEntry): void {
+    if (!entry.queueHeld) return;
+    for (const item of entry.queue.splice(0)) {
+      this.history.persist(sessionId, entry.cwd, entry, { type: 'user-message', sessionId, uuid: randomUUID(), timestamp: Date.now(),
+        data: userMessageData(item.text, item.attachments, item.modelAttachments) }, 'could not save a waiting message');
+    }
   }
 
   /** Only for a takeover that did not finish. */
@@ -1915,10 +1929,10 @@ export class NativeSessionHost extends EventEmitter {
     const parentCwd = this.live.get(sessionId)?.cwd;
     for (const childId of [...children]) {
       this.interrupt(childId);
-      // Marks still-running helpers interrupted; updateUnlessCompleted keeps a finished one's outcome. Not awaited, so
-      // a locked ledger cannot stall teardown.
+      // Marks still-running helpers interrupted and cut off; one already finished or stopped on purpose keeps its
+      // outcome. Not awaited, so a locked ledger cannot stall teardown.
       if (this.ledger && parentCwd) {
-        this.ledger.updateUnlessCompleted(parentCwd, sessionId, childId, { status: 'interrupted', endedAt: Date.now() })
+        this.ledger.updateIfRunning(parentCwd, sessionId, childId, { status: 'interrupted', endedAt: Date.now(), cutOff: true })
           .catch((e) => log('ERROR', 'NativeSessionHost', 'failed to record an interrupted delegation', { childId, parentId: sessionId, error: String(e) }));
       }
       const child = this.live.get(childId);
@@ -1983,6 +1997,7 @@ export class NativeSessionHost extends EventEmitter {
     // Cancel pending asks before the stream goes.
     this.broker.cancelSession(sessionId);
     const modelId = entry.session.binding.modelId; // capture before teardown
+    this.saveHeld(sessionId, entry);
     entry.session.destroy();             // abort stream + remove our listener → no new appends
     await entry.appendChain;             // drain already-enqueued appends
     // Only after the appends, so a late publish cannot refill it.

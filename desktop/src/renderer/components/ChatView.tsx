@@ -6,6 +6,7 @@ import { useModelProviderType } from '../hooks/use-provider-type';
 import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
 import { NotSavedNotice } from './NotSavedNotice';
 import { unfinishedToShow } from '../state/unfinished-reply';
+import { isPastTabId } from '../state/past-chat-reader';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -1009,12 +1010,13 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                   />
                 );
               }
-              // Reopened: the last reply failed for a passing reason, or the app closed under it.
-              const unfinished = native ? unfinishedToShow(state) : null;
+              // Reopened: the last reply failed for a passing reason, or was cut off. Not on a past-chat preview: no
+              // live chat stands behind it, so the button would do nothing.
+              const unfinished = native && !isPastTabId(sessionId) ? unfinishedToShow(state) : null;
               if (unfinished) {
                 return <KeepGoingRow
-                  line={unfinished === 'app-closed' ? 'Stopped when the app closed.' : "This reply didn't finish."}
-                  button={unfinished === 'app-closed' ? 'Keep going' : 'Try again'}
+                  line="This reply didn't finish."
+                  button={unfinished === 'cut-off' ? 'Keep going' : 'Try again'}
                   onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
               }
               // The newest turn stopped at its step limit and nothing is running: Keep going continues the task.

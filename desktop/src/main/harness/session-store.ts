@@ -124,7 +124,10 @@ export class SessionStore {
       try { return await this.home.appendSessionLine(slug, sessionId, line); }
       catch (error) {
         const wait = this.retryDelaysMs[attempt];
-        if (wait === undefined) throw error;
+        // No waiting on a full or read-only disk, or once this chat already failed: every queued line would wait
+        // again, and closing the chat waits for the queue.
+        const code = (error as NodeJS.ErrnoException)?.code ?? '';
+        if (wait === undefined || this.failed.has(sessionId) || ['ENOSPC', 'EDQUOT', 'EROFS'].includes(code)) throw error;
         await new Promise((r) => setTimeout(r, wait));
       }
     }

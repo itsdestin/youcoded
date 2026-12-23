@@ -1563,7 +1563,7 @@ describe('NativeSessionHost', () => {
       hang = false;
       const second = make();
       expect(await second.resume('cut', root)).toBe(true);
-      expect(endings()).toMatchObject([{ data: { errorCode: 'app-closed', errorKind: 'temporary' } }]);
+      expect(endings()).toMatchObject([{ data: { text: "This reply didn't finish.", errorCode: 'cut-off', errorKind: 'temporary' } }]);
       await second.destroyAll();
       const third = make();
       await third.resume('cut', root);
@@ -2243,6 +2243,21 @@ describe('NativeSessionHost', () => {
         expect(h.queuedMessagesFor(sid)).toEqual([]);
         await h.destroyAll();
       }
+    });
+
+    it.each(['close', 'quit'] as const)('messages held after a failed reply are saved in the chat on %s, not dropped', async (how) => {
+      const failing = async () => new MockLanguageModelV4({ doStream: async () => { await new Promise((r) => setTimeout(r, 15)); throw new Error('boom'); } }) as any;
+      const store = new SessionStore(new NativeHome(root));
+      const h = new NativeSessionHost(store, failing, NO_CONTEXT, async () => null, async () => null);
+      await h.create({ sessionId: 'kept', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      let failed = 0;
+      h.on('transcript-event', (e: any) => { if (e.type === 'session-error') failed++; });
+      h.send('kept', 'first');
+      h.send('kept', 'waiting');
+      await vi.waitFor(() => expect(failed).toBe(1));
+      if (how === 'close') await h.destroy('kept'); else await h.destroyAll();
+      expect(store.readEvents('kept', root).filter((e) => e.type === 'user-message').map((e) => e.data.text)).toEqual(['first', 'waiting']);
+      await h.destroyAll();
     });
 
     it('send to an unknown session returns failed/not-live', () => {
@@ -5567,6 +5582,12 @@ describe('NativeSessionHost', () => {
         childId: 'child-cut', parentToolCallId: 'tc-1', agentType: 'explorer', title: 'Nadia',
         workDir: root, description: 'find the config loader', background: true,
         // What a clean quit leaves behind.
+        status: 'interrupted', cutOff: true, startedAt: Date.now() - 60_000, endedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
+      });
+      // Stopped on purpose (or recorded before cut-offs were marked): never reported.
+      await (h as any).ledger.recordStart(root, 'root-1', {
+        childId: 'child-stopped', parentToolCallId: 'tc-2', agentType: 'explorer', title: 'Omar',
+        workDir: root, description: 'find the config loader', background: true,
         status: 'interrupted', startedAt: Date.now() - 60_000, endedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
       });
       await h.destroy('root-1');
@@ -5589,6 +5610,7 @@ describe('NativeSessionHost', () => {
       const first = notes(await reopen());
       expect(first).toHaveLength(1);
       expect(first[0].data.text).toContain('"Nadia" (explorer), id child-cut, run 1');
+      expect(first[0].data.text).not.toContain('Omar');
       expect(notes(await reopen())).toHaveLength(0);
     });
 
