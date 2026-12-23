@@ -4,10 +4,10 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { chatsearchDir } from './index-store';
 import { chatsearchIndexState, freshenChatsearchIndex } from './index-service';
-import { contentQueryTerms, CONTENT_QUERY_MAX, type ContentHit, type ContentSearchResponse } from '../../shared/content-search-types';
+import { contentQueryTerms, CONTENT_QUERY_MAX, type ContentHit, type ContentSearchResponse, type PartialContentHit } from '../../shared/content-search-types';
 
 export interface SearchJob { dir: string; query: string }
-export type SearchReply = { ok: true; hits: ContentHit[]; files: number } | { ok: false; error: string };
+export type SearchReply = { ok: true; hits: ContentHit[]; partials?: PartialContentHit[]; files: number } | { ok: false; error: string };
 
 const TIMEOUT_MS = 30_000;
 
@@ -45,5 +45,5 @@ export async function searchConversations(query: unknown, d: typeof deps = deps)
   const { building, error } = d.state();
   // No index and a failed read is a failure, not "no chat says that".
   if (reply.files === 0 && !building && error) return { ok: false, error };
-  return { ok: true, hits: reply.hits, building, ...(stale ? { stale } : {}) };
+  return { ok: true, hits: reply.hits, ...(reply.partials?.length ? { partials: reply.partials } : {}), building, ...(stale ? { stale } : {}) };
 }

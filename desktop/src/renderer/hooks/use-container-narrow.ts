@@ -9,34 +9,28 @@ export function useContainerNarrow<T extends HTMLElement>(thresholdPx: number): 
   return [ref, narrow];
 }
 
-/** For a host with its own ref. Retries by rAF until it resolves: a host showing a loading
-*  state first has no element on the first effect, and the deps never change again. */
+/** For a host with its own ref. Checked after every render: a host swaps the element (a loading state,
+*  then the viewer again), and a watcher left on the old one keeps the old answer. */
 export function useNarrowByRef<T extends HTMLElement>(ref: RefObject<T | null>, thresholdPx: number): boolean {
   const [narrow, setNarrow] = useState(false);
+  const watched = useRef<{ el: T; px: number; ro: ResizeObserver } | null>(null);
   useLayoutEffect(() => {
-    let ro: ResizeObserver | null = null;
-    let raf = 0;
-    const tryAttach = () => {
-      const el = ref.current;
-      if (!el) {
-        raf = requestAnimationFrame(tryAttach);
-        return;
-      }
-      // Never leave an earlier observer holding the element.
-      if (ro) ro.disconnect();
-      ro = new ResizeObserver((entries) => {
-        const width = entries[0]?.contentRect.width ?? 0;
-        if (width > 0) setNarrow(width < thresholdPx);
-      });
-      ro.observe(el);
-    };
-    tryAttach();
-    return () => {
-      if (raf) cancelAnimationFrame(raf);
-      // Plain call, not `ro?.`: the observer-ref ast-grep rule reads only this form.
-      if (ro) ro.disconnect();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- ref identity is stable
-  }, [thresholdPx]);
+    const el = ref.current;
+    const now = watched.current;
+    if ((now?.el ?? null) === el && (!now || now.px === thresholdPx)) return;
+    now?.ro.disconnect();
+    watched.current = null;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[entries.length - 1]?.contentRect.width ?? 0;
+      if (width > 0) setNarrow(width < thresholdPx);
+    });
+    ro.observe(el);
+    watched.current = { el, px: thresholdPx, ro };
+  });
+  useLayoutEffect(() => () => {
+    watched.current?.ro.disconnect();
+    watched.current = null;
+  }, []);
   return narrow;
 }
