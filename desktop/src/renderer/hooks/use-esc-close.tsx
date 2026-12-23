@@ -80,6 +80,19 @@ class EscStore {
     return this.stack[this.stack.length - 1];
   }
 
+  /** Is this the top popup? A later notPopup entry (a reading, a text field) covers nothing. */
+  isTop(id: number): boolean {
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      if (this.stack[i].id === id) return true;
+      if (!this.stack[i].notPopup) return false;
+    }
+    return false;
+  }
+
+  hasCovering(): boolean {
+    return this.stack.some((c) => !c.notPopup);
+  }
+
   // Spent entries count: this drives Android's Back interception, and "one Escape, then the
   // chat" is a keyboard rule only.
   get isEmpty(): boolean {
@@ -166,7 +179,7 @@ export function useEscClose(
   // Returned so a popup's Enter-to-confirm can stand down while something sits on top of it.
   return useCallback(() => {
     if (!store) return true;
-    return idRef.current !== null && store.top()?.id === idRef.current;
+    return idRef.current !== null && store.isTop(idRef.current);
   }, [store]);
 }
 
@@ -197,8 +210,8 @@ export function useEscCovered(open: boolean, isTop: () => boolean): boolean {
   const store = useContext(EscStoreContext);
   return useSyncExternalStore(
     useCallback((l) => (store ? store.subscribe(l) : () => {}), [store]),
-    // `top()` first: before our own entry lands the stack may be empty.
-    () => open && !!store?.top() && !isTop(),
+    // hasCovering() first: before our own entry lands there may be nothing over us.
+    () => open && !!store?.hasCovering() && !isTop(),
     () => false,
   );
 }
