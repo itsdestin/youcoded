@@ -5,6 +5,10 @@ import { renderHook, cleanup, act } from '@testing-library/react';
 import { usePermissionCycling } from '../src/renderer/hooks/usePermissionCycling';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
+import { usePhoneSessionActions } from '../src/renderer/hooks/usePhoneSessionActions';
+import { setConnectionMode } from '../src/renderer/platform';
+import { resetPendingForTests } from '../src/renderer/state/pending-action';
+import { getChatNotice, clearChatNotice } from '../src/renderer/state/chat-notice-store';
 
 // The first-time Skip permissions warning, held open so a card can arrive while it waits.
 const held: Array<() => void> = [];
@@ -12,7 +16,10 @@ vi.mock('../src/renderer/components/FirstTimeWarning', () => ({
   useFirstTimeGate: () => ({ gate: (fn: () => void) => { held.push(fn); }, dialog: null }),
 }));
 
-afterEach(() => { cleanup(); delete (window as any).claude; });
+afterEach(() => {
+  cleanup(); delete (window as any).claude;
+  setConnectionMode('local'); resetPendingForTests(); clearChatNotice('s'); vi.useRealTimers();
+});
 
 const state = { sessions: [], permissionModes: new Map([['s', 'normal']]), nativeModes: new Map(), models: new Map([['s', 'sonnet']]) };
 const claudeChat = () => ({ get: () => state, find: () => ({ provider: 'claude' }), has: () => true, dispatch: vi.fn() }) as any;
@@ -95,5 +102,33 @@ it('checks again when the Skip permissions warning is confirmed after a card arr
   act(() => { held[0](); });
   expect(sendInput).not.toHaveBeenCalled();
   expect(registry.dispatch).not.toHaveBeenCalled();
+  expect(showBlockedSend).toHaveBeenCalledTimes(1);
+});
+
+it('a phone\'s "Try again" on an unconfirmed mode change never answers a card that arrived since', async () => {
+  vi.useFakeTimers();
+  setConnectionMode('remote');
+  const sendInput = vi.fn();
+  (window as any).claude = { session: { sendInput, canSend: () => true } };
+  const registry = claudeChat();
+  const showBlockedSend = vi.fn();
+  const hook = renderHook(() => {
+    const phone = usePhoneSessionActions({ sessionId: 's', sessions: [], setSessionId: vi.fn(), removeSessionLocally: vi.fn(), registry, refill: async () => {} });
+    return {
+      dispatch: useChatDispatch(),
+      cycle: usePermissionCycling({ sessionId: 's', registry, showBlockedSend, cycleNativeNow: phone.cycleNativeNow, cycleClaudeNow: phone.cycleClaudeNow }),
+    };
+  }, { wrapper: ({ children }) => <EscCloseProvider><ChatProvider>{children}</ChatProvider></EscCloseProvider> });
+  act(() => { hook.result.current.cycle.cyclePermission(); });
+  expect(sendInput).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+  const retry = getChatNotice('s')!.actions![0];
+  expect(retry.label).toBe('Try again');
+  act(() => {
+    hook.result.current.dispatch({ type: 'SESSION_INIT', sessionId: 's' });
+    hook.result.current.dispatch({ type: 'PERMISSION_REQUEST', sessionId: 's', toolName: 'Write', input: {}, requestId: 'r1' });
+  });
+  act(() => { retry.onClick(); });
+  expect(sendInput).toHaveBeenCalledTimes(1);
   expect(showBlockedSend).toHaveBeenCalledTimes(1);
 });

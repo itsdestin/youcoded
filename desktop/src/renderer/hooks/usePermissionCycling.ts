@@ -77,7 +77,7 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     const apply = () => {
       // Again: a card can arrive while the Skip permissions warning is open.
       if (refused()) return;
-      if (cycleClaudeNow(sessionId, currentPermissionMode, next)) return;
+      if (cycleClaudeNow(sessionId, currentPermissionMode, next, refused)) return;
       registry.dispatch({ type: 'permissionMode', id: sessionId, mode: next });
       window.claude.session.sendInput(sessionId, '\x1b[Z');
     };
