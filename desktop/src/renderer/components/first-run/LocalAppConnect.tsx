@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { DetectedEndpoint } from '../../../shared/model-manager-types';
-import { Button, FieldError, LoadingState, SectionLabel, TextInput } from '../ui';
+import { Button, ErrorState, FieldError, LoadingState, SectionLabel, TextInput } from '../ui';
 import { StatusStrip } from '../ui/StatusStrip';
 
 /**
@@ -10,6 +10,9 @@ import { StatusStrip } from '../ui/StatusStrip';
 
 const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
+/** Long enough to see that Check again looked: a local search can answer in a few milliseconds. */
+const LOOK_MS = 600;
+
 const APP_NAME: Record<DetectedEndpoint['kind'], string> = { ollama: 'Ollama', lmstudio: 'LM Studio' };
 
 export function LocalAppConnect({ onBack }: { onBack: () => void }) {
@@ -18,10 +21,23 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
   const [addressError, setAddressError] = useState<string | null>(null);
   const [connectingTo, setConnectingTo] = useState<string | null>(null);
 
-  const detect = async () => {
-    setHits(null);
-    try { setHits(await window.claude.models.detectEndpoints() as DetectedEndpoint[]); }
-    catch { setHits([]); }
+  const [looking, setLooking] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const detect = async (atLeastMs = 0) => {
+    setLooking(true);
+    setSearchFailed(false);
+    const shown = atLeastMs ? new Promise((r) => setTimeout(r, atLeastMs)) : null;
+    try {
+      const found = await window.claude.models.detectEndpoints() as DetectedEndpoint[];
+      await shown;
+      setHits(found);
+    } catch (e) {
+      console.warn('[first-run] local app search failed:', e);
+      await shown;
+      setHits([]);
+      setSearchFailed(true);
+    }
+    setLooking(false);
   };
   useEffect(() => { void detect(); }, []);
 
@@ -72,7 +88,11 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
 
       {hits === null ? (
         <LoadingState what="model apps on this computer" verb="Looking for" />
-      ) : hits.length === 0 ? null : (
+      ) : searchFailed ? (
+        <ErrorState variant="inline" message="Couldn’t look for model apps." onRetry={() => void detect(LOOK_MS)} />
+      ) : hits.length === 0 ? (
+        <p className="text-sm text-fg-dim text-center">No Ollama or LM Studio found running.</p>
+      ) : (
         <div className="flex flex-col items-stretch gap-3 w-full">
           <SectionLabel className="text-center">Found on this computer</SectionLabel>
           {hits.map((hit) => (
@@ -107,8 +127,8 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
           Connect to this address
         </Button>
         {hits !== null && hits.length === 0 && (
-          <Button variant="secondary" className={PILL} onClick={() => void detect()}>
-            Check again
+          <Button variant="secondary" className={PILL} onClick={() => void detect(LOOK_MS)} disabled={looking}>
+            {looking ? 'Looking…' : 'Check again'}
           </Button>
         )}
         <Button variant="secondary" className={PILL} onClick={onBack}>

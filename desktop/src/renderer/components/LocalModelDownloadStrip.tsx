@@ -7,6 +7,7 @@ import { Button } from './ui';
 import { ProgressBar } from './ui/ProgressBar';
 import { StatusStrip } from './ui/StatusStrip';
 import { useHoldGuide } from './guide/guide-hold';
+import { cancelAndWait } from './local-model-fit';
 import type { SetupDownloadStatus } from '../../shared/first-run-types';
 
 /**
@@ -19,6 +20,7 @@ export type { SetupDownloadStatus };
 
 /** Seconds a showing band keeps polling through null answers before hiding. */
 const NULL_GRACE_READS = 3;
+const READY_MS = 8000;
 
 export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | null }) {
   const [status, setStatus] = useState<SetupDownloadStatus | null>(null);
@@ -42,6 +44,12 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     if (onScreen && !wasOnScreen.current) { setPolling(true); setWake((w) => w + 1); }
     wasOnScreen.current = onScreen;
   }, [onScreen]);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => setReady(false), READY_MS);
+    return () => clearTimeout(t);
+  }, [ready]);
   // A read that lands after the next one began is dropped in favour of the newer one.
   useEffect(() => {
     const read = window.claude?.firstRun?.localDownload;
@@ -60,6 +68,8 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
           return;
         }
         nullsRef.current = 0;
+        // Only a band that showed the download says it finished.
+        if (s?.state === 'done' && shownRef.current) setReady(true);
         shownRef.current = !!s && s.state !== 'done';
         setStatus(s ?? null);
         setPolling(!!s && s.state !== 'done');
@@ -74,8 +84,29 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     window.claude?.firstRun?.resumeLocalDownload?.()?.catch((e: unknown) => setRefusal(plainMessage(e, 'The download did not resume.')));
   }, []);
 
+  // Which download the person is being asked about cancelling.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const cancel = useCallback(async (downloadId: string, modelId: string) => {
+    setConfirmingId(null);
+    try {
+      await cancelAndWait(downloadId);
+      await window.claude.models.delete(modelId, undefined);
+    } catch (e) { announceFailed('cancel the download', e); }
+  }, []);
+
   // On the welcome screen the buddy's tip sits over this band's button, so tips wait (in a chat they clear it).
-  useHoldGuide(sessionId === null && !!status && status.state !== 'done', 'tips');
+  const onWelcome = sessionId === null && !!status && status.state !== 'done';
+  useHoldGuide(onWelcome, 'tips');
+  // The tour stays, docked at the top, off this band's buttons.
+  useHoldGuide(onWelcome, 'top');
+
+  if (ready) {
+    return (
+      <div className="px-2 sm:px-3 pb-1.5">
+        <StatusStrip tone="ok">Your assistant is ready</StatusStrip>
+      </div>
+    );
+  }
 
   if (!status || status.state === 'done') return null;
 
@@ -103,6 +134,27 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     );
   }
 
+  const { downloadId, modelId } = status;
+  if (downloadId && modelId && confirmingId === downloadId) {
+    return (
+      <div className="px-2 sm:px-3 pb-1.5">
+        <StatusStrip
+          tone="warn"
+          detail="What has downloaded so far is deleted."
+          actionBelow
+          action={(
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setConfirmingId(null)}>Keep downloading</Button>
+              <Button variant="danger" size="sm" onClick={() => void cancel(downloadId, modelId)}>Delete download</Button>
+            </div>
+          )}
+        >
+          Cancel the download of {status.modelLabel}?
+        </StatusStrip>
+      </div>
+    );
+  }
+
   const left = status.minutesLeft == null
     ? 'Your assistant can answer once this finishes.'
     : `About ${status.minutesLeft} ${status.minutesLeft === 1 ? 'minute' : 'minutes'} left. Your assistant can answer once this finishes.`;
@@ -112,7 +164,12 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
       <StatusStrip
         tone="busy"
         detail={left}
-        action={status.downloadId && <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(status.downloadId!).catch((e) => announceFailed('pause the download', e))}>Pause</Button>}
+        action={downloadId && (
+          <div className="flex shrink-0 gap-1.5">
+            {modelId && <Button variant="secondary" size="sm" onClick={() => setConfirmingId(downloadId)}>Cancel</Button>}
+            <Button variant="secondary" size="sm" onClick={() => void window.claude.models.downloadCancel(downloadId).catch((e) => announceFailed('pause the download', e))}>Pause</Button>
+          </div>
+        )}
       >
         <span className="flex items-center gap-3">
           <span className="shrink-0">Downloading {status.modelLabel}</span>

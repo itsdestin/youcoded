@@ -88,6 +88,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
               sub={info.suggested.notes}
               preferredQuant={info.suggested.quantDefault}
               autoResolve
+              offlineNotice
               downloads={downloads}
               quantOptsByKeyRef={quantOptsByKeyRef}
               expanded={expanded}
@@ -105,7 +106,7 @@ export function LocalModelSetup({ onBack }: { onBack: () => void }) {
           Use an app on this computer
         </Button>
         <Button variant="secondary" onClick={onBack} className={PILL}>
-          Back to sign-in
+          Back
         </Button>
       </div>
     </div>

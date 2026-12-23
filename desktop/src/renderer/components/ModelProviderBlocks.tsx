@@ -919,12 +919,14 @@ export const LOCAL_MODELS_INFO = {
 
 export function LocalModelsBlock() {
   const [providersChanged, setProvidersChanged] = useState(0);
+  // Check again also re-tests the saved apps below, not only the ones not added yet.
+  const [recheck, setRecheck] = useState(0);
   return (
     <section>
-      <LocalModelsSection onProvidersChanged={() => setProvidersChanged((n) => n + 1)} />
+      <LocalModelsSection onProvidersChanged={() => setProvidersChanged((n) => n + 1)} onCheckAgain={() => setRecheck((n) => n + 1)} />
       {/* Custom endpoints on this computer (Ollama, LM Studio) file here. */}
       <div className="mt-2">
-        <ProvidersSection embedded="local" reloadKey={providersChanged} />
+        <ProvidersSection embedded="local" reloadKey={providersChanged} recheck={recheck} />
       </div>
     </section>
   );

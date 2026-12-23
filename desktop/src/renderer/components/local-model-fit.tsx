@@ -1,7 +1,7 @@
 import { Button, ProgressBar, AnchorTip, Pill } from './ui';
 import type { PillTone } from './ui/Pill';
 import type { QuantOption, FitEstimate, DownloadProgress } from '../../shared/model-manager-types';
-import { formatGb } from '../../shared/format-bytes';
+import { formatGb, formatMbWhole } from '../../shared/format-bytes';
 import { announceFailed } from '../utils/announce';
 import { quantOptionKey } from '../../shared/model-manager-types';
 import { resolveModelBrand } from './provider-brand';
@@ -12,7 +12,27 @@ export type QuantWithFit = QuantOption & { fit: FitEstimate };
 
 // 1000-based so the number matches Hugging Face's.
 export function gb(bytes: number): string {
-  return formatGb(bytes);
+  // A small file in gigabytes reads "0.0 of 0.1 GB".
+  return bytes > 0 && bytes < 1_000_000_000 ? formatMbWhole(bytes) : formatGb(bytes);
+}
+
+// An assumed 100 Mbit/s line: nothing is measured before a download starts, so the words say "fast internet".
+function downloadTime(bytes: number): string {
+  const min = Math.round(bytes / 12_500_000 / 60);
+  if (min < 1) return 'under 1 min on fast internet';
+  return `about ${min < 90 ? `${min} min` : `${Math.round(min / 60)} hr`} on fast internet`;
+}
+
+/** Stop a download and wait until it has stopped: events lag, and its files must not be removed under it. */
+export function cancelAndWait(downloadId: string): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const off = window.claude.models.onDownloadProgress((p: DownloadProgress) => {
+      if (p.downloadId === downloadId && p.state === 'cancelled') { off(); resolve(); }
+    });
+    window.claude.models.downloadCancel(downloadId).catch(() => { off(); resolve(); });
+    // In case the event is lost.
+    setTimeout(() => { off(); resolve(); }, 5000);
+  });
 }
 
 // Status colour goes in the pill tint, not the words.
@@ -20,10 +40,11 @@ function fitTone(fit: FitEstimate['fit']): PillTone {
   return fit === 'fits' ? 'ok' : fit === 'tight' ? 'warning' : 'danger';
 }
 
-export function SizeAndFit({ q, testId }: { q: QuantWithFit; testId?: string }) {
+export function SizeAndFit({ q, testId, eta }: { q: QuantWithFit; testId?: string; eta?: boolean }) {
   return (
     <p className="text-3xs mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1" data-testid={testId} data-centres-agree="size and fit">
       <span><SizeLine q={q} /></span>
+      {eta && <span className="text-fg-muted">{downloadTime(q.totalSizeBytes + (q.fit.breakdown?.visionBytes ?? q.visionBytes ?? 0))}</span>}
       <FitPill fit={q.fit} />
     </p>
   );

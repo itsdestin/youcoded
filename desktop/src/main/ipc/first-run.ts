@@ -11,7 +11,7 @@ import type { DownloadProgress } from '../../shared/model-manager-types';
 import { IPC } from '../../shared/backend-contract';
 import { firstRunStateDir, markSetupCompleted } from '../first-run';
 import {
-  clearSetupDownload, computeSetupDownloadStatus, ensureSetupRunner, isStaleSetupDownload, pickSuggestedModel,
+  clearSetupDownload, computeSetupDownloadStatus, createReadyNotice, ensureSetupRunner, isStaleSetupDownload, pickSuggestedModel,
   readSetupDownload, setupRunnerError,
 } from '../first-run-local';
 import { log } from '../logger';
@@ -39,6 +39,7 @@ let wizard: ManagerBinding | null = null;
 /** Progress of the setup download, per model file, for the band's rate and minutes-left. */
 const setupLive = new Map<string, { latest: DownloadProgress; first: { at: number; bytes: number } }>();
 /** When this launch bound setup: a download recorded before it is not one still starting. */
+const readyNotice = createReadyNotice();
 let launchedAt = Date.now();
 
 /** Called once by registerIpcHandlers with what it builds (providers, engine, models, deps). */
@@ -162,7 +163,7 @@ export const firstRunChannels: MainChannelDef[] = [
         const { providerRegistry, claudeAccount, engineManager, nativeDeps: { engine } } = nativeDeps();
         const dir = firstRunStateDir();
         const record = readSetupDownload(dir);
-        if (!record) return null;
+        if (!record) return readyNotice.read(Date.now());
         const [providers, claude, installed] = await Promise.all([
           providerRegistry.list().catch(() => []),
           claudeAccount.status().catch(() => ({ state: 'unknown' as const })),
@@ -177,7 +178,9 @@ export const firstRunChannels: MainChannelDef[] = [
         });
         // Finished, gone, or no longer the only way to answer: the band never returns for it.
         if (stale || otherUsable || status?.state === 'done') clearSetupDownload(dir);
-        return stale || status?.state === 'done' ? null : status;
+        // Announced only for a download this launch watched arrive.
+        if (status?.state === 'done' && live) readyNotice.note(status, Date.now());
+        return stale || status?.state === 'done' ? readyNotice.read(Date.now()) : status;
       } catch {
         return null; // a band that cannot be read is a band not shown
       }
