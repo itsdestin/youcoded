@@ -311,7 +311,8 @@ function MarketplaceCard({ item, onOpen, installed, updateAvailable, iconUrl, su
             </div>
           )}
           <div className="min-w-0">
-            <h3 className="font-medium text-fg truncate text-sm sm:text-base">{title}</h3>
+            {/* Two lines on a phone: one line cut "Oracle AI Data Platform Work…" alike on three different plugins. */}
+            <h3 className="font-medium text-fg text-sm sm:text-base break-words line-clamp-2 sm:line-clamp-1">{title}</h3>
             {isLocalTheme && (
               <div className="mt-1 inline-flex items-center gap-1 group relative">
                 <span className="text-3xs px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/30">
