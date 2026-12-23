@@ -44,6 +44,17 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
     return () => clearInterval(t);
   }, [actionAnchor, stop]);
 
+  // Asked on arriving at a stop that words it differently, so a download that has since finished says so.
+  const [downloading, setDownloading] = useState(false);
+  useEffect(() => {
+    if (!stop?.textWhileDownloading) return;
+    let alive = true;
+    void Promise.resolve(window.claude?.firstRun?.localDownload?.())
+      .then((s) => { if (alive) setDownloading(!!s?.state && s.state !== 'done'); })
+      .catch(() => { /* benign: keeps the usual sentence */ });
+    return () => { alive = false; };
+  }, [stop]);
+
   useGuideAdvance(useCallback(() => {
     if (stop?.screen === 'welcome-form' && index < stops.length - 1) setIndex(index + 1);
   }, [stop, index, stops.length]));
@@ -69,7 +80,8 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
       <TourEscape key={escKey} onSkip={onExit} />
       {stop.anchor && <GuideRing anchor={stop.anchor} />}
       <GuideBubble eyebrow={`${index + 1} of ${stops.length}`} buttons={buttons} pose={stop.pose} label="Tour" atTop={narrow && stop.screen === 'welcome-form'} onClose={() => onExit(false, true)}>
-        {!anchorPresent && stop.textWhenMissing ? stop.textWhenMissing : stop.text}
+        {downloading && stop.textWhileDownloading ? stop.textWhileDownloading
+          : !anchorPresent && stop.textWhenMissing ? stop.textWhenMissing : stop.text}
         <ScreenMark name={`tour/${stop.id}`} />
       </GuideBubble>
     </>

@@ -4,7 +4,7 @@
 //   1. only the wizard's hand-off owes a tour; an existing install never sees it uninvited;
 //   2. tips fire once each, at most one per sitting, only while armed;
 //   3. the tour walks its stops, opens each screen, and tells Skip from Done.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 
@@ -38,7 +38,7 @@ import { dismissTip, resetTipsForSitting, stopAllTips, triggerTip, TIPS } from '
 import GuideTour from '../src/renderer/components/guide/GuideTour';
 import GuideTipHost from '../src/renderer/components/guide/GuideTipHost';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
-import type { GuideStop } from '../src/renderer/components/guide/guide-stops';
+import { GUIDE_STOPS, type GuideStop } from '../src/renderer/components/guide/guide-stops';
 
 beforeEach(() => { resetGuideState(); resetTipsForSitting(); });
 afterEach(() => { cleanup(); document.body.innerHTML = ''; });
@@ -203,5 +203,29 @@ describe('GuideTour', () => {
   it('draws no ring for an anchor that is not on screen', () => {
     render(<GuideTour stops={STOPS.slice(1)} onOpenScreen={() => {}} onExit={() => {}} />);
     expect(document.querySelector('[data-guide-ring]')).toBeNull();
+  });
+});
+
+describe('the tour while setup’s model is still downloading', () => {
+  const signedIn = /The account you signed in with is what answers you/;
+  const waiting = /The model you are downloading will answer you once it finishes\./;
+  const models = GUIDE_STOPS.filter((s) => s.id === 'models');
+  const show = async (download: unknown) => {
+    (window as any).claude = { firstRun: { localDownload: vi.fn(async () => download) } };
+    render(<EscCloseProvider><GuideTour stops={models} onOpenScreen={() => {}} onExit={() => {}} /></EscCloseProvider>);
+    await act(async () => {});
+  };
+  afterEach(() => { delete (window as any).claude; });
+
+  it('does not say an account is answering', async () => {
+    await show({ state: 'downloading', percent: 3, minutesLeft: null, modelLabel: 'M' });
+    expect(screen.getByText(waiting)).toBeTruthy();
+    expect(screen.queryByText(signedIn)).toBeNull();
+  });
+
+  it.each([['there is no download', null], ['it has finished', { state: 'done' }]])('keeps the sign-in sentence when %s', async (_when, download) => {
+    await show(download);
+    expect(screen.getByText(signedIn)).toBeTruthy();
+    expect(screen.queryByText(waiting)).toBeNull();
   });
 });
