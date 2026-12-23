@@ -440,7 +440,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (ok && holder && holder !== to && online(holder) && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
       // a hand-over made by a device that knew of the last "Continue here" replaces it
       // (a move that could not start there has still handed the chat over: the new device keeps it)
-      if ((ok || (r as { reason?: string }).reason === 'cannot-start') && claim && (!holder || claim.aware.has(holder))) claim = null;
+      // (the device that gave it may not be the first found running it: an offline one can still hold an old session)
+      const gave = !!claim && !!owner && online(owner) && claim.aware.has(owner);
+      if ((ok || (r as { reason?: string }).reason === 'cannot-start') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
       if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
       told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' };
