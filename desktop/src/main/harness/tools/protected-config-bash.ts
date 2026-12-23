@@ -16,7 +16,7 @@ import {
   tokenize, expandHome, commandIndex, fromHere, splitHeredocs, inlineShellScript, windowsScript, baseName, readAs, readingsOf,
   runsUnreadText, tooHardToRead, wordTail, SHELL_FEEDERS, type Op, type Reading, type Word,
 } from '../../../shared/shell-words';
-import { homeForms, isProtectedConfigPath, isProtectedConfigDir, mentionsProtectedConfig, PROTECTED_PLACES } from './protected-config';
+import { homeForms, isPluginFile, isProtectedConfigPath, isProtectedConfigDir, mentionsProtectedConfig, PROTECTED_PLACES } from './protected-config';
 import { foldersAfter, onTheWayTo, wildcardPaths, type WildcardPlaces } from './wildcard-path';
 import { spend, withinLimit } from '../../../shared/work-limit';
 
@@ -162,7 +162,18 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
     resolve(w).length === 0 || /[$`]/.test(expandHome(w.value, w.tilde, ctx.home)); // also `$PWD/x`: this only ever adds a question
   // WHY `climbs`: an automation's own work folder does not count as a control folder, but a program given
   // a path that climbs out of it, written in its own code, would be reached unseen, so ".." gets no such pass.
-  const isControlFolder = (folder: string) => judged(`folder ${folder}`, () => isProtectedConfigDir(folder, ctx.climbs ? path.parse(ctx.cwd).root : ctx.cwd, ctx.homes));
+  const isControlFolder = (folder: string) => judged(`folder ${folder}`, () => isProtectedConfigDir(folder, ctx.climbs ? path.parse(ctx.cwd).root : ctx.cwd, ctx.homes)
+    && (ctx.climbs || !isPluginFile(folder, ctx.cwd, ctx.homes)));
+  /** A plugin's own file, so a program may be run on it without asking (never written: that is judged above). A word
+   *  that names a control folder any other way than as this whole path (`open('…')`, `a=…`) does not count. */
+  const ofPlugin = (w: Word): boolean => {
+    const flag = /^-[^=]*=/.exec(w.value)?.[0];
+    const value = flag ? wordTail(w, flag.length) : w;
+    const text = expandHome(value.value, value.tilde, ctx.home);
+    if (!path.isAbsolute(text) && mentionsProtectedConfig(text)) return false;
+    const paths = resolve(value);
+    return paths.length > 0 && paths.every((p) => isPluginFile(p, ctx.cwd, ctx.homes));
+  };
   const markDir = () => { if (bases.some(isControlFolder)) found.inProtectedDir = true; };
 
   const run = (fed: boolean): void => {
@@ -248,7 +259,7 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
     }
     // Anything else asks when it names a control file, or runs from inside a
     // control folder (it could open one by bare name).
-    if (args.some((a) => hitsAny(a, false) !== null || wildcardHit(a)) || bases.some(isControlFolder)) found.check = true;
+    if (args.some((a) => !ofPlugin(a) && (hitsAny(a, false) !== null || wildcardHit(a))) || bases.some(isControlFolder)) found.check = true;
   };
 
   for (let i = 0; i < tokens.length; i++) {

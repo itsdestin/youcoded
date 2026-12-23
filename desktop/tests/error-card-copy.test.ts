@@ -97,6 +97,13 @@ describe('retryWaitLine — the thinking line names why it is waiting (Q-5)', ()
   });
 });
 
+describe('the keychain', () => {
+  it('shows its own sentence with a way to Settings, never Report bug', () => {
+    const line = 'Secure key storage is currently unavailable. Unlock your system keychain if it is locked, then try again.';
+    expect(errorCardCopy('account', 'keychain', line, 'anthropic')).toEqual({ line, details: null, actions: ['open-settings', 'try-again'] });
+  });
+});
+
 describe('a custom provider reads naturally mid-sentence', () => {
   it('never says "Your The provider" or "reach The provider"', () => {
     expect(errorCardCopy('account', 'no-access', '', 'openai-compatible')?.line).toBe("Your provider key doesn't have access to this model.");
@@ -136,5 +143,12 @@ describe('after the model is switched', () => {
     expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai')!.actions).not.toContain('try-again');
     expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai', true)!.actions.at(-1)).toBe('try-again');
     expect(errorCardCopy('blocked', 'refused', 'no', 'openai', true)!.actions).toContain('try-again');
+  });
+});
+
+describe('credit held by running requests', () => {
+  it('says so, while waiting and when the retries run out', () => {
+    expect(errorCardCopy('temporary', 'credit-held', 'x', 'openrouter')?.line).toBe('OpenRouter credit is still held by requests that are running. The app tried again for about a minute.');
+    expect(retryWaitLine('credit-held', 'openrouter', 0)).toBe('OpenRouter credit is held by running requests — trying again…');
   });
 });
