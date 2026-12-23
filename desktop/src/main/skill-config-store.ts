@@ -111,6 +111,8 @@ export class SkillConfigStore {
     const config = this.load();
     const clean = name.trim().slice(0, 40);
     if (!clean || clean === '__proto__') return config.lists ?? {};
+    // As in setChips: save() would skip silently and the list would be gone at the next launch.
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your list was not saved.');
     const lists = { ...config.lists };
     if (ids === null) delete lists[clean]; else lists[clean] = [...new Set(ids.filter((i) => typeof i === 'string'))];
     config.lists = lists;
