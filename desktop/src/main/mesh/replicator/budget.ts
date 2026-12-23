@@ -72,9 +72,9 @@ export const CLAIM_ABSOLUTE_MS = 30 * 60_000;
 /** The writer gate waits this long for a device it has heard to send its heads completely, then stops counting it (named, review 4, F4). */
 export const GATE_HEADS_WAIT_MS = 60_000;
 
-/** How many versions ONE other roster device may announce to this device (review 4, F7): each costs store folders, announcement files and table entries here for good, and until the control log exists any roster
- *  device may announce a new root. Over the budget an announcement is counted (`intro-over-budget`) and ignored; this device's own chats are not counted. */
-export const MAX_ANNOUNCED_PER_DEVICE = 1000;
+/** How many versions ONE other roster device may announce to this device (review 4, F7): each costs store folders, announcement files and table entries here for good, and any roster device may announce a new root.
+ *  WHY this high: a person's own computer holds well over a thousand chats, and at 1,000 the rest were never copied. Over the budget an announcement is counted (`intro-over-budget`) and ignored; this device's own chats are not counted. */
+export const MAX_ANNOUNCED_PER_DEVICE = 20_000;
 
 /** WHY (review 5, finding 1): every frame this device sends because a peer sent one is bounded per instant of the clock. A peer's asks are answered at most this fast (a burst of 250, then 100 a second): ordinary
  *  catch-up of a long list asks for a few hundred versions at once and the rest is re-asked by the stall timer, while a flood of asks can no longer be a flood of answers. */

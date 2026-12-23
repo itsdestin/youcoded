@@ -43,6 +43,7 @@ import { WAITING_TURN_MS, ANSWER_START_TOKENS, ByteBudget, CLAIM_ABSOLUTE_MS, CL
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
+import type { IntroBody } from './wire';
 import { setupVersion, storeListingOnce } from './forks';
 import { IdMap, incarnationId, MAX_INCARNATIONS, type Probe } from './idmap';
 import { askIntro, dropReassembly, receiveLines, restartPoint, sendNak } from './receive';
@@ -50,7 +51,7 @@ import { checkRepair, onCorruptRead, retireAndRecopy } from './repair';
 import { isSelfForkToken, selfForkToken, type SelfForkJournal } from './selffork';
 import { onAck, onWant, pushNew } from './serve';
 import { SignedHeads } from './signed-heads';
-import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, KIND_SUM, KIND_WANT, parseAckBody, parseHeadsBody, parseIntroBody, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, REPLICATOR_KINDS, sumBody, wantBodyOf, type AdvertisedState, type HeadEntry, type NakBody, type HeadsBody } from './wire';
+import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, KIND_SUM, KIND_WANT, parseAckBody, parseHeadsBody, parseIntrosBody, introsBodyOf, MAX_INTROS_PER_FRAME, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, REPLICATOR_KINDS, sumBody, wantBodyOf, type AdvertisedState, type HeadEntry, type NakBody, type HeadsBody } from './wire';
 
 const HEADS_PER_PAGE = 500;
 const DEFAULT_DISCOVERY_MS = 60_000;
@@ -741,7 +742,7 @@ export class Replicator {
       else if (kind === KIND_WANT) await onWant(this.#ctx, peer, parseWantBody(f.body));
       else if (kind === KIND_ACK) await onAck(this.#ctx, peer, parseAckBody(f.body));
       else if (kind === KIND_NAK) await this.onNak(peer, parseNakBody(f.body));
-      else if (kind === KIND_INTRO) await this.onIntro(peer, parseIntroBody(f.body));
+      else if (kind === KIND_INTRO) for (const i of parseIntrosBody(f.body)) await this.onIntro(peer, i);
     } catch (e) {
       if (e instanceof FrameReject || (e as { name?: string }).name === 'MeshCryptoError') throw e; // named by the link
       this.#ctx.bump('handler-error');
@@ -823,7 +824,10 @@ export class Replicator {
     this.#ctx.bump('intro-push-started');
     const step = (): void => {
       if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
-      while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) { const i = this.#directory.intro(todo.shift() as Buffer); if (i) { this.#ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); this.#ctx.bump('intro-pushed'); } }
+      while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) {
+        const page = todo.splice(0, MAX_INTROS_PER_FRAME).flatMap((w) => this.#directory.intro(w) ?? []);
+        if (page.length > 0) { this.#ctx.sendLive(KIND_INTRO, introsBodyOf(page), peer.id); for (let n = 0; n < page.length; n++) this.#ctx.bump('intro-pushed'); }
+      }
       if (todo.length > 0) this.#ctx.clock.setTimeout(step, Math.max(50, this.#ctx.introRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs()));
       // WHY my heads follow the announcements: the peer ignored my earlier claims about versions it had not heard of (nothing is stored for an unannounced version), so once it knows them it must hear what I hold again,
       // or it waits for the next heads exchange (minutes) before it asks for a single line.
@@ -831,7 +835,7 @@ export class Replicator {
     };
     step();
   }
-  private async onIntro(peer: PeerInfo, body: ReturnType<typeof parseIntroBody>): Promise<void> {
+  private async onIntro(peer: PeerInfo, body: IntroBody): Promise<void> {
     const r = await (this.#directory as InterimDirectory).accept?.(body);
     if (r === undefined) return; // a directory that does not take announcements (the control log) ignores them
     if (r === 'new') { await this.adopt(body.version); void this.resolveSelfFork(body.version).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' })); return; }

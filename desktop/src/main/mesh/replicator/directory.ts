@@ -56,6 +56,8 @@ export interface DirectoryOptions {
   setId: Buffer;
   /** Set ids this set absorbed when another set joined it: a chat copied under one of them keeps its id (join-sets.ts). Read at every check, so a join recorded later takes effect. */
   legacySetIds?: () => Buffer[];
+  /** See MAX_ANNOUNCED_PER_DEVICE. */
+  maxAnnounced?: number;
 }
 
 export class InterimDirectory implements VersionDirectory {
@@ -159,7 +161,7 @@ export class InterimDirectory implements VersionDirectory {
       return 'conflict';
     }
     // the per-device budget (review 4, F7): checked before anything is kept or written, in the same synchronous stretch as the first-wins decision
-    if (!b.writer.equals(this.crypto.self) && !(this.#covered?.(b.version) ?? false) && (this.#announced.get(b.writer.toString('hex')) ?? 0) + this.#reserved >= MAX_ANNOUNCED_PER_DEVICE) return 'over-budget';
+    if (!b.writer.equals(this.crypto.self) && !(this.#covered?.(b.version) ?? false) && (this.#announced.get(b.writer.toString('hex')) ?? 0) + this.#reserved >= (this.opts.maxAnnounced ?? MAX_ANNOUNCED_PER_DEVICE)) return 'over-budget';
     const saved = this.saveIntro(b); this.#claimed.set(key, { b, saved }); this.count(b);
     try { await saved; } catch (cause) {
       // the write failed: forget the claim (and its count) so memory never holds what the disk does not, and a later copy can be taken

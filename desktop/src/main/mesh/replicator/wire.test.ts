@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { encode, decode, type CborValue } from '../crypto/cbor';
 import { MeshCryptoError } from '../crypto/errors';
-import { ackBodyOf, headsBodyOf, introBodyOf, linesBody, nakBodyOf, parseAckBody, parseHeadsBody, parseIntroBody, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, sumBody, wantBodyOf, headMessage, ackMessage, introMessage, PART_BYTES, MAX_LINES_PER_FRAME, PAYLOAD_BUDGET_BYTES } from './wire';
+import { ackBodyOf, headsBodyOf, introBodyOf, introsBodyOf, parseIntrosBody, MAX_INTROS_PER_FRAME, linesBody, nakBodyOf, parseAckBody, parseHeadsBody, parseIntroBody, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, sumBody, wantBodyOf, headMessage, ackMessage, introMessage, PART_BYTES, MAX_LINES_PER_FRAME, PAYLOAD_BUDGET_BYTES } from './wire';
 
 const h32 = (n = 1): Buffer => Buffer.alloc(32, n);
 const v = Buffer.from('aa010001', 'hex');
@@ -27,6 +27,9 @@ describe('replicator wire: round trips', () => {
     expect(parseSumBody(via(sumBody({ count: 3, digest: h32(8), ask: true })))).toEqual({ count: 3, digest: h32(8), ask: true });
     const intro = { version: v, chatId: 'chat-1', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9), nonce: null, sig };
     expect(parseIntroBody(via(introBodyOf(intro)))).toEqual(intro);
+    expect(parseIntrosBody(via(introsBodyOf([intro, intro])))).toEqual([intro, intro]);
+    expect(parseIntrosBody(via(introBodyOf(intro)))).toEqual([intro]);
+    expect(() => parseIntrosBody(via(introsBodyOf(Array.from({ length: MAX_INTROS_PER_FRAME + 1 }, () => intro))))).toThrow();
   });
   it('every signed statement covers a different label, so one signature can never stand in for another kind', () => {
     const msgs = [headMessage(v, 5, h32()), ackMessage(Buffer.alloc(16, 1), v, 5, h32())];

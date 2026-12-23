@@ -211,13 +211,16 @@ function releaseSession(ctx: RepCtx, key: string): void {
   if (s && p) { p.heldMs = heldNow(p, now) + Math.max(0, now - s.startedAt); p.heldAt = now; }   // (what the device held the place for is counted against it when it gives the place up)
   ctx.sessions.delete(key); serveNext(ctx);
 }
-/** How long a chat counts as being typed in: it gets one more place than the others. */
+/** How long a chat counts as being typed in. */
 const FRESH_MS = 30_000;
+/** A place held this long is a big copy; a chat being typed in then gets one more place beside it. */
+const SLOW_MS = 3_000;
 /** The one rule for starting a session now: a free place, fewer than MAX_SESSIONS_PER_PEER of this peer's own, and not past its share while another device waits. */
 function mayStartNow(ctx: RepCtx, peerHex: string, begun: number, own = 0, wire?: Buffer): boolean {
   const mine = sessionsOf(ctx, peerHex) + startingOf(ctx, peerHex) - own; const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peerHex);
   // WHY one place more for a chat being typed in: otherwise a new line waits for a big old chat to finish
-  const extra = wire && ctx.clock.now() - (ctx.runOf(wire).appendedAt ?? -Infinity) < FRESH_MS ? 1 : 0;
+  const now = ctx.clock.now();
+  const extra = wire && now - (ctx.runOf(wire).appendedAt ?? -Infinity) < FRESH_MS && [...ctx.sessions.values()].some((s) => s.peer === peerHex && now - s.startedAt >= SLOW_MS) ? 1 : 0;
   return ctx.sessions.size + begun < MAX_SESSIONS + extra && mine < MAX_SESSIONS_PER_PEER + extra && !(othersWaiting && mine >= shareOf(ctx, peerHex));
 }
 function serveNext(ctx: RepCtx): void {
@@ -349,6 +352,9 @@ export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
       if (!step || 'nak' in step.r) return;
       if (!ctx.pushRate.take()) { ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((e: unknown) => noteFailure(ctx, { what: 'push new chat lines', cause: e, where: 'mesh.replicator' })); }, Math.max(20, ctx.pushRate.retryInMs)); return; }
       run.pushedThrough = step.r.end;
+      // WHY the announcement goes along: a device that has not heard of this chat yet would only ask about it, and then wait behind the announcements of older ones
+      const intro = !run.introAlong && [...ctx.peers.values()].some((p) => !p.heads.has(wire.toString('hex'))) ? ctx.directory.intro(wire) : null;
+      if (intro) { run.introAlong = true; ctx.sendLive(KIND_INTRO, introBodyOf(intro)); }
       try { await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r); pushFails.delete(run); }
       catch (e) {
         // WHY the position goes back and a retry is scheduled (review of the third live run, S4): the link gives a refused frame up after a bounded number of tries (HoldRefused), but `pushedThrough` had already moved past these

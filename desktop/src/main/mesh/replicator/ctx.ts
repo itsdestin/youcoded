@@ -58,7 +58,7 @@ export interface VRun {
   /** When this process last saw this copy's line count change (set by `checkRepair`; 0: never). The start-over leftover waits for the fresh copy to stop growing (replicator.ts `candidateSettled`). */
   grewAt: number;
   /** When a line was last added here to a chat that already had lines (0 or absent: not in this process). */
-  appendedAt?: number;
+  appendedAt?: number; introAlong?: boolean;
   recopies: number;
   /** Peers asked to restart from line 0 after a chain mismatch whose base was my own store (once each until the next hello). */
   rewanted: Set<string>;
