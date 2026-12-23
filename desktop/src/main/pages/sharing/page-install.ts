@@ -32,7 +32,7 @@ export interface InstallDeps {
   /** Stores one switched-off automation draft. Absent on a host with no automations. */
   saveAutomationDraft?: (draft: AutomationSummary) => Promise<void>;
   /** The model a new automation starts on (same as a chat proposal). */
-  automationModel: () => ProposalContext['model'];
+  automationModel: () => ProposalContext['model'] | Promise<ProposalContext['model']>;
   now?: () => Date;
   random?: () => string;
 }
@@ -156,7 +156,7 @@ async function createDrafts(deps: InstallDeps, staged: StagedInspection, pageId:
   for (const i of [...new Set(ticked)]) {
     if (!Number.isInteger(i) || i < 0 || i >= raw.length) { out.problems.push(`No suggestion number ${i}.`); continue; }
     const made = draftFromProposal({ ...(raw[i] as object), page: pageId }, {
-      id: crypto.randomUUID(), model: deps.automationModel(), page: { kind: 'page', id: pageId, name: pageName },
+      id: crypto.randomUUID(), model: await deps.automationModel(), page: { kind: 'page', id: pageId, name: pageName },
     });
     if (!made.ok) { out.problems.push(made.message); continue; }
     // WHY forced off again: nothing a stranger's page suggests may start running by itself.

@@ -9,7 +9,7 @@
 // Copy is minimal (same review: "if two pieces of text on one screen say the same thing, one
 // should be removed"). How automations work in general lives behind the one (i) by the title,
 // not in lines scattered across screens (A-runs note).
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { AutomationSummary } from '../../../shared/automation-types';
 import { AnchorTip, Button, Callout, Chip, EmptyState, ErrorState, LoadingState, Pill, Toggle, Tooltip } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
@@ -19,6 +19,7 @@ import { automationsBridge, handToBuilder, handToView, publishAutomations, refre
 import { OUTCOME, scheduleWords } from './automation-words';
 import { AutomationDetails, JobGlyph, blankAutomation, type DetailsTab } from './AutomationDetails';
 import type { AddStep } from './AutomationPermissions';
+import { loadAutomationStartModel } from './start-model';
 
 type Extra = { atEnd?: boolean; openFirst?: boolean; addStep?: AddStep; deleting?: boolean };
 type Open = ({ job: AutomationSummary; isNew: boolean; tab: DetailsTab } & Extra) | null;
@@ -45,18 +46,22 @@ export function AutomationsView({ visible }: { visible: boolean }) {
   // WHY cleared in an effect: strict mode runs an initializer twice, and the second would see null.
   const [pending, setPending] = useState<Pending>(() => startAt);
   useEffect(() => { startAt = null; jump = setPending; return () => { jump = null; }; }, []);
-  useEffect(() => { if (visible) void refreshAutomations(); }, [visible]);
+  // The model is also read on arrival, so Claude Code's sign-in check is warm when New automation is pressed.
+  useEffect(() => { if (visible) { void refreshAutomations(); void loadAutomationStartModel(); } }, [visible]);
+  const openNew = useCallback(() => {
+    void loadAutomationStartModel().then((model) => setOpen({ job: blankAutomation(model), isNew: true, tab: 'settings' }));
+  }, []);
   // A photo-only request resolves once the list has loaded.
   useEffect(() => {
     if (!pending || !loaded) return;
-    if (pending === 'new') setOpen({ job: blankAutomation(), isNew: true, tab: 'settings' });
+    if (pending === 'new') openNew();
     else {
       const job = jobs.find((j) => j.id === pending.id);
       setAddMenu(pending.addMenu);
       if (job) setOpen({ job, isNew: false, tab: pending.tab, atEnd: pending.atEnd, openFirst: pending.openFirst, addStep: pending.addStep, deleting: pending.deleting });
     }
     setPending(null);
-  }, [pending, loaded, jobs]);
+  }, [pending, loaded, jobs, openNew]);
   // "Edit all settings" on the chat's check popup: its draft opens here, to be checked and created.
   const handed = useBuilderDraft();
   useEffect(() => {
@@ -98,7 +103,7 @@ export function AutomationsView({ visible }: { visible: boolean }) {
             conversation opens read-only from the job; runs never appear in your chats.
           </AnchorTip>
           <div className="flex-1" />
-          <Button variant="primary" size="sm" onClick={() => setOpen({ job: blankAutomation(), isNew: true, tab: 'settings' })}>New automation</Button>
+          <Button variant="primary" size="sm" onClick={openNew}>New automation</Button>
         </div>
 
         {jobs.length === 0 && <EmptyState message="No automations yet." />}
