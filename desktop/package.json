@@ -85,7 +85,7 @@
     "app-builder-lib": "^26.15.3",
     "chess.js": "1.4.0",
     "dompurify": "^3.4.15",
-    "electron": "^44.10.0",
+    "electron": "^44.12.2",
     "electron-builder": "^26.15.3",
     "jsdom": "^30.0.1",
     "katex": "^0.19.1",
