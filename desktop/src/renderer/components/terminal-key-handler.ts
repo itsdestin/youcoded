@@ -28,6 +28,9 @@ export function createTerminalKeyHandler(terminal: ClipboardTerminal): (e: Keybo
       return false;
     }
     if (key === 'v') {
+      // A plain-http remote page has no clipboard reading: leave the key to the browser's own paste, which
+      // reaches xterm. Blocking it first left Ctrl+V doing nothing.
+      if (!navigator.clipboard?.readText) return false;
       // preventDefault is load-bearing: returning false doesn't stop the native
       // paste, so every Ctrl+V would paste twice. This path must stay (macOS has
       // no paste shortcut without an Edit menu).

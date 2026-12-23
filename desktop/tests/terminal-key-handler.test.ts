@@ -68,6 +68,15 @@ describe('createTerminalKeyHandler', () => {
     expect(term.paste).not.toHaveBeenCalled();
   });
 
+  it('Ctrl+V on a page with no clipboard reading (remote, plain http) leaves the browser to paste', () => {
+    vi.stubGlobal('navigator', {});
+    const term = fakeTerminal();
+    const e = keyEvent('v');
+    // false: xterm sends no control code; no preventDefault: the native paste event still fires.
+    expect(createTerminalKeyHandler(term)(e)).toBe(false);
+    expect(e.preventDefault).not.toHaveBeenCalled();
+  });
+
   it('Ctrl+C with a selection copies and blocks xterm handling', () => {
     const term = fakeTerminal('selected text');
     const handler = createTerminalKeyHandler(term);
