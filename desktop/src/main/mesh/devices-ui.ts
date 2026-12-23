@@ -512,6 +512,7 @@ export class MeshDevicesUi {
     svc.releaseContinue(chatId, hold.held);
     // WHY remembered: if the program exits the moment the window starts it, the chat goes back where it came from (confirmStart)
     if (before && !before.isThisDevice && before.deviceOnline) this.#cameFrom.set(chatId, before.device); else this.#cameFrom.delete(chatId);
+    if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).

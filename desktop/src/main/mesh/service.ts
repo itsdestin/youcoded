@@ -461,6 +461,7 @@ export class MeshService {
   readonly #shut = new Set<string>();
   /** Chats placed here in a NEW file while a session had them open: that session writes a file nothing reads, so it asks first (and is then restarted). */
   readonly #oldSession = new Set<string>();
+  readonly #pressed = new Set<string>();
   readonly #endOwed = new Set<string>();   // chats this device stopped hosting whose session it has not yet been told to end (noteHostRow)
   readonly #leaving = new Set<string>();
   /** Does the control log say the chat runs on THIS device (or is it being handed away right now)? */
@@ -1285,6 +1286,11 @@ export class MeshService {
   }
   /** Open and running here, as far as the app can say (unlike chatInUse, "cannot tell" is no). */
   private openHere(chat: string): boolean { return this.o.chatInUse ? this.o.chatInUse(chat) : meshHost()?.sessionIdForChat(chat) != null; }
+  /** "Continue here" was pressed and the chat waits because a session has its older file open: place it beside that file. */
+  async placeForPress(chat: string): Promise<void> {
+    this.#pressed.add(chat);
+    try { await this.placeIfHost(chat); } finally { this.#pressed.delete(chat); }
+  }
   /** What the last "Continue here" data step answered for a chat (named outcome and, when waiting, why), or null when none ran. */
   hostStatus(chat: string): BecomeHostResult | null { return this.#hostResult.get(chat) ?? null; }
   /** The takeover child this device writes for a chat, if it took the chat over (the chat feed writes the file's lines into it). */
@@ -1306,10 +1312,11 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); this.#chatFile.follow(j.chat, j.dest); }, inUse: (c) => this.chatInUse(c), working: (c) => this.#chatFile.fileFor(c) }, chat); }
+      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); this.#chatFile.follow(j.chat, j.dest); }, inUse: (c) => this.chatInUse(c), pressed: this.#pressed.has(chat), working: (c) => this.#chatFile.fileFor(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
-      if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }
+      // (a session left open on a file the chat has moved past takes nothing until the chat is placed for it)
+      if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); if (this.openHere(chat)) this.#oldSession.add(chat); this.o.log('host-place-waiting', {}); return; }
       this.#hostWaiting.delete(chat); this.#hostSettled.set(chat, key);
       if (r.outcome === 'placed' && r.beside && this.openHere(chat)) this.#oldSession.add(chat);
       if ((r.outcome === 'placed' || r.outcome === 'already-placed') && r.beside) {
