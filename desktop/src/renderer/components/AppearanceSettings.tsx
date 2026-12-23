@@ -1,6 +1,7 @@
 // Settings → Appearance: the row and the popup that holds ThemeScreen.
 import { useState, useCallback } from 'react';
 import ThemeScreen from './ThemeScreen';
+import { useTextSize } from './appearance/TextSizeRow';
 import { InfoIconButton } from './SettingsExplainer';
 import { useTheme } from '../state/theme-context';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
@@ -10,6 +11,7 @@ import { Dialog, SettingRow } from './ui';
 /** Compact "Appearance" row — opens ThemeScreen in a centered popup modal */
 export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTheme }: { onSendInput?: (text: string) => void; onRunCommand?: (command: string) => void; onOpenMarketplace?: () => void; onPublishTheme?: (slug: string) => void }) {
   const { activeTheme } = useTheme();
+  const textSize = useTextSize();
   const [open, setOpen] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   useScreenOpen('settings/appearance', () => setOpen(true));
@@ -36,7 +38,8 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
           </div>
         }
         title="Appearance"
-        description={activeTheme.name}
+        // The only place outside the popup that says where text size lives.
+        description={textSize === null ? activeTheme.name : `${activeTheme.name} · Text size ${textSize}%`}
         onClick={() => setOpen(true)}
       // data-guide-anchor (wrapper): the tour's "make it yours" stop presses
       // this row so the theme grid it rings is really open.
