@@ -1,4 +1,4 @@
-import { getCapabilities } from '../../platform';
+import { getCapabilities, isAndroid } from '../../platform';
 import { openFile } from '../../utils/open-file';
 import { LONG_PASTE_CHARS } from '../../../shared/pasted-text';
 import { PASTE_TEXT_EVENT } from '../composer/use-long-paste';
@@ -319,9 +319,10 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
     const name = img.getAttribute('data-media-name') || 'picture.png';
     const done = (ok: boolean, what: string) => { if (!ok) announce(`Couldn't ${what} that picture.`); };
     if (canCopyMadePicture()) entries.push({ type: 'item', id: 'copy-image', label: 'Copy image', icon: 'copy', disabled: !src, run: async () => done(await copyMadePicture(src), 'copy') });
-    entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: async () => done(await saveMadePicture(madeSession, madeId, src, name), 'save') });
+    // Not in the Android app: its web view ignores a download of the page's own bytes. Open file's viewer saves it.
+    if (!isAndroid()) entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: async () => done(await saveMadePicture(madeSession, madeId, src, name), 'save') });
+    if (canOpenMedia()) entries.push({ type: 'item', id: 'open-file', label: 'Open file', icon: 'open', run: async () => done(await openMedia(madeSession, madeId), 'open') });
     // Computer only: a phone has no folder to open.
-    if (getCapabilities().openInOs && canOpenMedia()) entries.push({ type: 'item', id: 'open-file', label: 'Open file', icon: 'open', run: async () => done(await openMedia(madeSession, madeId), 'open') });
     if (getCapabilities().openInOs && canRevealMedia()) entries.push({ type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: async () => done(await revealMedia(madeSession, madeId), 'show') });
   }
   if (onWeb && (desktop || canCopyImageHere())) {
