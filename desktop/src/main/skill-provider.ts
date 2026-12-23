@@ -916,6 +916,12 @@ export class LocalSkillProvider {
         out.push({ id, action: 'failed', error: 'this app build has no pinned version for this built-in plugin' });
         continue;
       }
+      // WHY before materialize: it deletes the cache folder and checks it out again with git, on every launch. A copy
+      // already marked with this commit needs neither.
+      if ((await readPinMarker(installDir)) === pin.commit) {
+        out.push({ id, action: 'unchanged', from: readPluginVersion(installDir) ?? undefined });
+        continue;
+      }
       const cacheRepo = marketplaceCacheDir('youcoded', '');
       const prepared = await materializePinnedSource(cacheRepo, pin.commit, pin.sourceRef);
       const installed = readPluginVersion(installDir);

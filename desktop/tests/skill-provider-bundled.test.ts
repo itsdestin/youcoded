@@ -76,6 +76,12 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     expect((await p.reconcileBundledPlugins()).every((r) => r.action === 'unchanged')).toBe(true);
     expect(inst.upgradePluginFromLocal).not.toHaveBeenCalled();
   });
+  // Every launch used to run git and rebuild the cache folder for each built-in, only to conclude nothing changed.
+  it('runs no git for a built-in already installed from the pinned commit', async () => {
+    inst.readPinMarker.mockImplementation(async (dir: string) => getBundledPin(BUNDLED_PLUGIN_IDS.find((id) => dir.endsWith(id))!)!.commit);
+    expect((await p.reconcileBundledPlugins()).every((r) => r.action === 'unchanged')).toBe(true);
+    expect(inst.materializePinnedSource).not.toHaveBeenCalled();
+  });
   it('keeps the installed copy when the pinned version cannot be fetched (offline first launch after an update)', async () => {
     inst.materializePinnedSource.mockResolvedValue({ ok: false, error: 'fetch failed: offline' });
     const r = await p.reconcileBundledPlugins();
