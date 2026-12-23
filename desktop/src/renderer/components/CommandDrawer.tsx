@@ -467,6 +467,11 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                 </FilterChip>
               </div>
 
+              {/* Skills from elsewhere (this project's) can be listed while the installed ones failed to load. */}
+              {loadError && drawerSkills.length > 0 && (
+                <ErrorState className="mx-2 mt-3" message={`Couldn't load your skills: ${loadError}`} onRetry={retryLoad} />
+              )}
+
               {bareCommands.length > 0 && (
                 <section className="px-2 pt-2">
                   <SectionLabel className="mb-1">Your commands</SectionLabel>
