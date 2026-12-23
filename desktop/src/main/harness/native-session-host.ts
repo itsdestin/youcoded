@@ -1079,16 +1079,17 @@ export class NativeSessionHost extends EventEmitter {
     this.emit('session-context', { sessionId, context: entry.sessionContext });
   }
 
-  /** After a model switch, re-pushes the record with the new name and window. Everything else describes what was given
-   *  at start. */
+  /** After a model switch, re-pushes the record with the new name, window and notification sentence. Everything else
+   *  describes what was given at start. */
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
     const noTools = entry.session.profileSnapshot.supportsTools ? undefined : true as const;
-    const next: SessionContext = { ...prev, noTools, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+    const next: SessionContext = { ...prev, noTools, systemPromptSections: entry.session.contextInventory().promptParts.filter((p) => p.id !== 'project'), modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
     if (next.noTools === prev.noTools && next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
       && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)
-      && JSON.stringify(next.effort) === JSON.stringify(prev.effort)) return;
+      && JSON.stringify(next.effort) === JSON.stringify(prev.effort)
+      && JSON.stringify(next.systemPromptSections) === JSON.stringify(prev.systemPromptSections)) return;
     entry.sessionContext = next;
     this.emit('session-context', { sessionId, context: next });
   }
