@@ -284,13 +284,12 @@ export class SessionManager extends EventEmitter {
     if (!PROVIDER_CAPS[provider].launchable) {
       throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
     }
-    // Resolve CWD: fall back to home directory if empty or nonexistent.
+    // Resolve CWD: home only when no folder was asked for. A folder that was asked for and is gone refuses: at home the
+    // chat would work, unasked, over every file the person has, perhaps with permissions skipped.
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
-    // A resume with a missing cwd falls back to $HOME and runs in the wrong project: log it.
-    if (!cwdExists && opts.cwd && opts.resumeSessionId) {
-      log('WARN', 'SessionManager', 'resume cwd does not exist — falling back to home; resume may open the wrong project', {
-        resumeSessionId: opts.resumeSessionId, cwd: opts.cwd,
-      });
+    if (!cwdExists && opts.cwd && provider !== 'shell') {
+      // A built-in or Antigravity resume goes on: ipc-handlers finds its saved folder afterwards.
+      if (!opts.resumeSessionId || provider === 'claude') throw new Error(`The folder ${opts.cwd} isn't there.`);
     }
     const resolvedCwd = cwdExists ? opts.cwd! : os.homedir();
 

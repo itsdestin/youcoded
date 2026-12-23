@@ -112,6 +112,34 @@ describe('Claude mod version floor', () => {
   });
 });
 
+describe('a folder that was asked for and is gone', () => {
+  beforeEach(() => { vi.clearAllMocks(); mockWorker.on = vi.fn(captureOn); });
+  const gone = path.join(tmpDir, 'yc-no-such-folder-here');
+
+  it.each([
+    ['a new Claude Code chat', {}],
+    ['a resumed Claude Code chat', { resumeSessionId: 'abc' }],
+    ['a new built-in chat', { provider: 'native' as const, binding: { providerId: 'p', modelId: 'm' } }],
+    ['a new Antigravity chat', { provider: 'antigravity' as const }],
+  ])('refuses %s instead of running it in the home folder', (_label, extra) => {
+    const manager = new SessionManager();
+    try {
+      expect(() => manager.createSession({ name: 'x', cwd: gone, skipPermissions: true, ...extra })).toThrow(`The folder ${gone} isn't there.`);
+      expect(manager.listSessions()).toHaveLength(0);
+      expect(mockWorker.send).not.toHaveBeenCalled();
+    } finally { manager.destroyAll(); }
+  });
+
+  it('still uses home when no folder was asked for, and lets a built-in resume find its own', () => {
+    const manager = new SessionManager();
+    try {
+      expect(manager.createSession({ name: 'x', cwd: '', skipPermissions: false }).cwd).toBe(os.homedir());
+      expect(manager.createSession({ name: 'x', cwd: gone, skipPermissions: false, provider: 'native', resumeSessionId: 'n1' }).cwd).toBe(os.homedir());
+      expect(manager.createSession({ name: 'x', cwd: gone, skipPermissions: false, provider: 'antigravity', resumeSessionId: 'a1' }).cwd).toBe(os.homedir());
+    } finally { manager.destroyAll(); }
+  });
+});
+
 describe('Claude direct-control startup', () => {
   const managers: SessionManager[] = [];
   const bridge = () => ({ prepare: vi.fn(), execute: vi.fn(async () => ({ status: 'accepted' as const, requestId: 'r' })), isReady: vi.fn(() => true), closeSession: vi.fn(), close: vi.fn(async () => {}), on: vi.fn() });
