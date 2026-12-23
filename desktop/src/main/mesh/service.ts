@@ -1396,7 +1396,7 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); this.#chatFile.follow(j.chat, j.dest); }, inUse: (c) => this.chatInUse(c), pressed: this.#pressed.has(chat), working: (c) => this.#chatFile.fileFor(c) }, chat); }
+      try { r = await becomeHost({ localFolder: (c) => this.localProjectFolder(c), fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); this.#chatFile.follow(j.chat, j.dest); }, inUse: (c) => this.chatInUse(c), pressed: this.#pressed.has(chat), working: (c) => this.#chatFile.fileFor(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
       // (a session left open on a file the chat has moved past takes nothing until the chat is placed for it)
@@ -1902,7 +1902,7 @@ export class MeshService {
     const known = this.#chatFile.fileFor(chat) ?? this.#feed?.pathOf(chat) ?? null;
     if (!(known && (await fs.exists(known))) && !(await findChatFile(fs, roots, chat))) {
       const own = await this.ownCopy(chat); const root = roots.find((r) => r.runtime === parts.runtime);
-      const folder = own ? defaultProjectFolder(parts.runtime, (await store.summary(own.local)).cwd) : null;
+      const folder = own ? await this.#folderHere(parts.runtime, (await store.summary(own.local)).cwd) : null;
       const dest = known ?? (root && folder ? path.join(root.dir, folder, `${parts.id}.jsonl`) : null);
       if (!own || !dest) return;
       const { local, lines: total } = own;
@@ -3175,11 +3175,16 @@ export class MeshService {
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
       phone: /android|ios|iphone|ipad/i.test(this.o.platform), keepsOld: () => this.keepsOldChatsInFull(), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false,
       fileFor: async (chat) => this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, roots, chat)),
-      folderFor: async (chat) => { const p = splitChatId(chat); const copy = p ? await this.ownCopy(chat) : null; return p && copy && this.#repStore ? defaultProjectFolder(p.runtime, (await this.#repStore.summary(copy.local)).cwd) : null; },
+      folderFor: async (chat) => { const p = splitChatId(chat); const copy = p ? await this.ownCopy(chat) : null; return p && copy && this.#repStore ? this.#folderHere(p.runtime, (await this.#repStore.summary(copy.local)).cwd) : null; },
     });
     this.#side = side;
     this.bg('start fetching the work that is beside chats (tried at the next start)', side.start());
   }
+  /** The name of the folder a chat's file belongs in on THIS device, for the project folder its lines record. */
+  async #folderHere(runtime: Parameters<typeof defaultProjectFolder>[0], recorded: Parameters<typeof defaultProjectFolder>[1]): Promise<string | null> {
+    return defaultProjectFolder(runtime, await this.localProjectFolder(recorded));
+  }
+
   private async sideChats(only?: string[]): Promise<SideChat[]> {
     const hc = this.#hostChange; const ctl = this.#ctl; if (!hc || !ctl) return [];
     const out: SideChat[] = []; let n = 0;
