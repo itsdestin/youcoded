@@ -24,6 +24,7 @@ import { createConversationQueueActions } from '../../state/conversation-queue-a
 import { showRoutineToast } from '../../state/floating-notices';
 import { announce, announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
+import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
 import type { SessionChatState } from '../../state/chat-types';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
@@ -155,6 +156,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     window.addEventListener('youcoded:open-model-providers', openProviders);
     return () => window.removeEventListener('youcoded:open-model-providers', openProviders);
   }, [openProviders]);
+  // A card's "Open terminal view": there is no terminal here, so the main window opens it.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: 'terminal' }); };
+    window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+    return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+  }, []);
 
   // Escape closes the window unless something inside used it.
   useEffect(() => {

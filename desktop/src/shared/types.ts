@@ -1022,7 +1022,7 @@ export interface BuddyShowResult {
 }
 
 /** A screen only the main window has, asked for from a buddy button. */
-type BuddyScreen = 'resume' | 'providers' | 'model';
+type BuddyScreen = 'resume' | 'providers' | 'model' | 'terminal';
 /** `keyBox`: open the OpenRouter key box too ("Paste a new key").
  *  @public (app-channel-types.ts and preload.ts, by import()) */
 export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
