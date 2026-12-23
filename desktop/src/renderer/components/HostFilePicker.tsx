@@ -200,6 +200,7 @@ function Rows({ rows, resetKey, picked, onPress }: RowsProps & { rows: readonly 
   );
 }
 
+// text-fg on the row: a bare <button> draws black text, unreadable in dark themes.
 const Row = memo(function Row({ file, picked, onPress }: { file: ComputerFile; picked: boolean; onPress: (f: ComputerFile) => void }) {
   const about = useMemo(() => [
     file.folder,
@@ -209,7 +210,7 @@ const Row = memo(function Row({ file, picked, onPress }: { file: ComputerFile; p
   ].filter(Boolean).join(' · '), [file]);
   return (
     <button type="button" aria-pressed={file.isFolder ? undefined : picked} onClick={() => onPress(file)} data-testid="host-file-row"
-      className={`w-full min-h-11 px-2 py-1.5 rounded-md flex items-center gap-3 text-left transition-colors ${picked ? 'bg-accent text-on-accent' : 'hover:bg-inset'}`}>
+      className={`w-full min-h-11 px-2 py-1.5 rounded-md flex items-center gap-3 text-left transition-colors ${picked ? 'bg-accent text-on-accent' : 'text-fg hover:bg-inset'}`}>
       <span className={`shrink-0 ${picked ? '' : 'text-fg-muted'}`}>{file.isFolder ? <FolderIcon size={18} /> : <FileKindIcon kind={fileKind(file.path)} size={18} />}</span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm truncate">{file.name}</span>
