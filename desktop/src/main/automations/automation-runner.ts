@@ -316,7 +316,9 @@ export class AutomationRunner {
     if (allow && fromNowOn && w.toolId) {
       const job = await this.opts.store.get(jobId);
       if (job) {
-        await this.opts.store.save({ ...job, tools: job.tools.map((t) => (t.id === w.toolId ? { ...t, mode: 'allow' as const } : t)) });
+        // A failed write must not leave the run waiting for ever: this answer still counts, only "from now on" is lost.
+        await this.opts.store.save({ ...job, tools: job.tools.map((t) => (t.id === w.toolId ? { ...t, mode: 'allow' as const } : t)) })
+          .catch((e) => console.warn('[automations] "Allow from now on" not saved:', e));
         await this.refresh(jobId);
       }
     }

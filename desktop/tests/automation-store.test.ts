@@ -44,6 +44,19 @@ describe('automation store', () => {
     expect((await b.list()).map((j) => [j.id, j.name])).toEqual([['one', 'renamed'], ['two', 'two']]);
   });
 
+  it('says so when a change cannot be written, and does not keep it in force', async () => {
+    const s = new AutomationStore(dir);
+    await s.save(job('one'));
+    await s.whenSaved();
+    // The folder is now a file, so nothing more can be written.
+    rmSync(dir(), { recursive: true, force: true });
+    writeFileSync(dir(), 'x');
+    await expect(s.save(job('one', { name: 'renamed' }))).rejects.toThrow();
+    await expect(s.save(job('two'))).rejects.toThrow();
+    await expect(s.remove('one')).rejects.toThrow();
+    expect((await s.list()).map((j) => [j.id, j.name])).toEqual([['one', 'one']]);
+  });
+
   it('refuses an id that could name a folder outside its own', async () => {
     const s = new AutomationStore(dir);
     await expect(s.save(job('../escape'))).rejects.toThrow();

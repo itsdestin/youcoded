@@ -99,6 +99,8 @@ export class AutomationStore {
   /** One write at a time, in order; a failed write is retried by the next change (same as the page chats store). */
   private queue(work: () => Promise<void>): void {
     this.saving = this.saving.catch(() => {}).then(work); // benign: the earlier save already told its own caller; this only keeps the queue moving
+    // Most writes have nobody waiting on them (run records, counts): log rather than reject unhandled.
+    this.saving.catch((e) => console.warn('[automations] not written:', e));
   }
   private saveJobs(): void {
     const body = JSON.stringify({ v: 1, jobs: this.jobs ?? [] });
@@ -121,16 +123,29 @@ export class AutomationStore {
     if (!safeId(job.id)) throw new Error('automation id not allowed');
     await this.load();
     const at = this.jobs!.findIndex((j) => j.id === job.id);
+    const before = this.jobs![at];
     if (at >= 0) this.jobs![at] = job; else this.jobs!.push(job);
     this.saveJobs();
+    try { await this.saving; } catch (e) {
+      // The screen is told it was not saved, so it must not run on the unsaved settings either.
+      const now = this.jobs!.indexOf(job);
+      if (now >= 0) { if (before) this.jobs![now] = before; else this.jobs!.splice(now, 1); }
+      throw e;
+    }
   }
 
   /** Delete an automation with its settings, its counts and its saved runs (review deck S-delete). */
   async remove(id: string): Promise<void> {
     await this.load();
+    const gone = this.jobs!.find((j) => j.id === id);
     this.jobs = this.jobs!.filter((j) => j.id !== id);
-    delete this.usage[id];
     this.saveJobs();
+    // Its history goes only once the automation itself is off the disk, or it would return without it.
+    try { await this.saving; } catch (e) {
+      if (gone) this.jobs!.push(gone);
+      throw e;
+    }
+    delete this.usage[id];
     this.saveUsage();
     if (safeId(id)) {
       this.queue(async () => {
