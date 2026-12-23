@@ -1350,8 +1350,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           <span className="px-1 py-2 flex items-center"><PinIcon className="w-3 h-3 text-fg-2" /></span>
         </Tooltip>
       )}
-      {s.mesh?.secondVersion && previewLaneFor(s.provider) && (
-        <SecondVersion second={s.mesh.secondVersion} provider={previewLaneFor(s.provider)!} id={s.sessionId} title={s.name} name={s.name} />
+      {!!s.mesh?.secondVersions?.length && previewLaneFor(s.provider) && (
+        <SecondVersion versions={s.mesh.secondVersions} chatId={s.mesh.chatId} provider={previewLaneFor(s.provider)!} id={s.sessionId} title={s.name} name={s.name} />
       )}
       {/* Tags and note. Always visible rather than hover-revealed — a
           hover-only affordance is invisible on touch and undiscoverable on

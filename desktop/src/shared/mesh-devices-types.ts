@@ -185,6 +185,9 @@ export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'remov
 
 export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
 
+/** Another copy of a chat that was continued differently. `version` is the stored copy's id (hex), as the reader's `copy` takes it. */
+export interface MeshSecondVersion { version: string; deviceName?: string; updatedMs?: number }
+
 /**
  * One chat as the Resume list needs it (owner decks chats / chats-2 / chats-3): which device runs it, whether that device is on, and whether the chat's
  * contents are readable on THIS device. Plain facts; the list owns every word.
@@ -194,7 +197,7 @@ export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
  */
 export interface MeshChatFact {
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
-  secondVersion?: { version: string; deviceName?: string; updatedMs?: number };
+  secondVersions?: MeshSecondVersion[];
   /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */
@@ -443,6 +446,10 @@ export interface MeshBridge {
   directSet?(enabled: boolean): Promise<MeshDirectSetting>;
   setCloudCaching?(on: boolean): Promise<MeshAck>;
   setKeepOldChats?(on: boolean): Promise<MeshAck>;
+  /** Make another version its own chat ("(version 2)") and take it off this chat's list. No channel yet: without it the button is not drawn. */
+  resumeSecondVersion?(chatId: string, version: string): Promise<MeshAck>;
+  /** Delete another version for good, on every device. No channel yet: without it the button is not drawn. */
+  deleteSecondVersion?(chatId: string, version: string): Promise<MeshAck>;
   /** Super-host phase 1: stubs the screens call. The real channels (`mesh:rename-device`, `mesh:make-super-host`, `mesh:remove-super-host`) arrive in phase 2; optional so a build without them draws the screens and the buttons do nothing. */
   renameDevice?(name: string): Promise<MeshAck>;
   makeSuperHost?(): Promise<MeshAck>;
