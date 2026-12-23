@@ -99,7 +99,7 @@ describe('what is kept and what may be named', () => {
     const w = world(CC_CHAT); const A = w.device(A_HEX, home());
     const doc = made('OLD', 'doc.txt'); await A.attach(CC_CHAT, [doc]);
     expect(await A.attachment(doc, { chats: [CC_CHAT] })).not.toBeNull();
-    fs.truncateSync(doc, 25 * 1024 * 1024 + 1); await A.attach(CC_CHAT, [doc]);
+    await clockPasses(); fs.truncateSync(doc, 25 * 1024 * 1024 + 1); await A.attach(CC_CHAT, [doc]);
     expect(await A.attachment(doc, { chats: [CC_CHAT] })).toBeNull();
   }, 60_000);
   it('the same path sent twice in a moment: each message opens its own', async () => {

@@ -76,6 +76,17 @@ describe('when side files are asked for', () => {
     expect(fs.existsSync(side(plain, 'subagents/agent-a1.jsonl'))).toBe(true);
   }, 60_000);
 
+  it('two computers that each asked the other, with nothing to give, both end up complete (two real computers told each other "a file is missing" for ever)', async () => {
+    const w = world(); w.chats[0].chat = NATIVE_CHAT;                    // a chat with no files of its own
+    const A = w.device(A_HEX, home()); const B = w.device(B_HEX, home());
+    w.l.off.add(A_HEX); await B.fetchSideFiles(NATIVE_CHAT, A_HEX); w.l.off.delete(A_HEX);
+    w.l.off.add(B_HEX); await A.fetchSideFiles(NATIVE_CHAT, B_HEX); w.l.off.delete(B_HEX);
+    for (const [s, other] of [[B, A_HEX], [A, B_HEX], [B, A_HEX]] as const) await s.fetchSideFiles(NATIVE_CHAT, other);
+    expect((await stateOf(A, NATIVE_CHAT)).state).toBe('here');
+    expect((await stateOf(B, NATIVE_CHAT)).state).toBe('here');
+    expect((await A.fetchSideFiles(NATIVE_CHAT, B_HEX)).ok).toBe(true);
+  }, 60_000);
+
   it('a move goes on without the files when the old computer is off, and they arrive later without touching newer ones', async () => {
     const w = world(); const B = w.device(B_HEX, w.b);
     w.l.off.add(A_HEX); w.chats[0].host = B_HEX;                        // the chat was continued here
