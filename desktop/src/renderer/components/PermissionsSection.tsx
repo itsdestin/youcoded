@@ -12,6 +12,7 @@ import {
   LoadingState,
   SectionLabel,
   SettingRow,
+  Toggle,
 } from './ui';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import {
@@ -83,6 +84,43 @@ const MODES: readonly { id: NativePermissionMode; label: string; line: string }[
     line: 'Works without checking with you, so you can leave it running. It still asks before these, but they can’t catch everything:',
   },
 ];
+
+/** Full auto's line while the automatic check is on. Never "safe": the check misses things. */
+const CHECKED_LINE = 'Works on its own, so you can leave it running. Risky actions are checked first, and some are stopped. It still asks before these, and neither can catch everything:';
+
+/** The Full auto check switch: null until read, so nothing promises a check that may be off. */
+function useAutoCheck() {
+  // Read off `native`, so absent where the built-in assistant is not.
+  const supported = window.claude.native?.supported === true;
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<{ text: string; retry: () => void } | null>(null);
+  const load = useCallback(async () => {
+    setProblem(null);
+    try {
+      const value = await window.claude.native.getAutoCheck();
+      if (typeof value !== 'boolean') throw new Error('no answer');
+      setOn(value);
+    } catch {
+      setProblem({ text: "Whether risky actions are checked couldn't be loaded.", retry: () => void load() });
+    }
+  }, []);
+  const save = useCallback(async (next: boolean) => {
+    setProblem(null);
+    setBusy(true);
+    try {
+      const value = await window.claude.native.setAutoCheck(next);
+      if (typeof value !== 'boolean') throw new Error('no answer');
+      setOn(value);
+    } catch {
+      setProblem({ text: "That change couldn't be saved. Your previous setting is kept.", retry: () => void save(next) });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  useEffect(() => { if (supported) void load(); }, [supported, load]);
+  return { supported, on, busy, problem, save };
+}
 
 /** Said under Full auto: an Antigravity chat's Auto is not this mode, and its list does not apply there. */
 const AGY_AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
@@ -191,6 +229,7 @@ function groupByKind(rules: StoredRule[]): Record<RuleKind, StoredRule[]> {
 export default function PermissionsSection() {
   // WHY: the Antigravity sentences are only for people who can have Antigravity chats (useAgySetUp).
   const agySetUp = useAgySetUp();
+  const autoCheck = useAutoCheck();
   const [projects, setProjects] = useState<StoredProject[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Both ErrorState actions open the one bug-report popup.
@@ -253,7 +292,7 @@ export default function PermissionsSection() {
                 <p className="text-2xs text-fg-2 leading-relaxed">
                   <span className="font-medium text-fg">{m.label}</span>
                   {' — '}
-                  {m.line}
+                  {m.id === 'full-auto' && autoCheck.on ? CHECKED_LINE : m.line}
                 </p>
                 {/* The always-asks list hangs off Full auto only: the other modes already ask before
                     every command. Plain text, not rows: nothing here can be toggled or removed. */}
@@ -274,6 +313,25 @@ export default function PermissionsSection() {
             Each conversation has its own mode. Change it from the bar at the bottom of the chat.
           </p>
         </div>
+        {/* Its own row under Full auto: the card above stays reference text with no controls. */}
+        {autoCheck.supported && (
+          <div className="mt-2 space-y-2">
+            <SettingRow
+              variant="item"
+              title="Check risky actions first"
+              description="In Full auto, a second look before commands and other risky steps. Adds a few seconds and a little cost, and can miss things."
+              control={
+                <Toggle
+                  checked={autoCheck.on === true}
+                  disabled={autoCheck.on === null || autoCheck.busy}
+                  onChange={(next) => void autoCheck.save(next)}
+                  aria-label="Check risky actions first"
+                />
+              }
+            />
+            {autoCheck.problem && <ErrorState variant="inline" message={autoCheck.problem.text} onRetry={autoCheck.problem.retry} />}
+          </div>
+        )}
       </div>
 
       <NeverAskCommands agySetUp={agySetUp} />
@@ -285,8 +343,9 @@ export default function PermissionsSection() {
         <div className={`${CARD_LEVEL_1} p-2.5 space-y-2.5`}>
             <p className="text-2xs text-fg-dim leading-relaxed">
               Things you chose &ldquo;Always allow&rdquo; for. Your assistant stops asking before each of
-              these. Full auto never asks anyway, except for the four above &mdash; and an
-              &ldquo;Always allow&rdquo; on one of those removes even that check.
+              these. {autoCheck.on
+                ? <>In Full auto, the automatic check skips them too. An &ldquo;Always allow&rdquo; on one of the four above removes that stop as well.</>
+                : <>Full auto never asks anyway, except for the four above &mdash; and an &ldquo;Always allow&rdquo; on one of those removes even that check.</>}
             </p>
 
             {narrowedCount > 0 && !narrowedSeen && (

@@ -34,6 +34,7 @@ export const WARNING_COPY: Record<WarningKind, WarningCopy> = {
     body: [
       // The second sentence matters: the always-asks list cannot be complete, so never imply it is.
       'Full auto lets the assistant work without checking with you, except for the few things it always asks about. Those stops catch the most dangerous commands, but they can’t catch everything.',
+      'Unless you turn it off on the Permissions screen, an automatic check also looks at risky actions first and can stop them. It can miss things too.',
       'Anything else it can do on its own, including changing and deleting files, and a mistake reaches your files before you see it.',
       'Keep your own backups of anything you cannot replace.',
     ],

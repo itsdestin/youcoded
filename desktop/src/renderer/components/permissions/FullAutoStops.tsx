@@ -11,7 +11,7 @@ export const BROAD_ALLOW_COLORS = 'bg-blue-600/60 hover:bg-blue-600/80 text-blue
  * Full auto's exceptional asks. Only the outside-folder grant takes a second confirmation: it
  * widens consent for the whole session.
  */
-export function FullAutoStops({ kind, confirmingExternal, toolName, command, floorStop, suppressAlwaysAllow, adminOutsideFullAuto, specialistName, folderName,
+export function FullAutoStops({ kind, confirmingExternal, toolName, command, floorStop, checkNote, suppressAlwaysAllow, adminOutsideFullAuto, specialistName, folderName,
   commandShownAbove = false, inset = false, responding, focusIdx, buttonsRef, pad, ring, unconfirmedNote, onAllow, onDeny, onAlways,
   onOpenExternal, onBackExternal, onGrantExternal,
 }: {
@@ -20,6 +20,7 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
   toolName?: string;
   command?: string;
   floorStop?: FloorStop;
+  checkNote?: string;
   suppressAlwaysAllow?: boolean;
   /** Outside Full auto the subline must not claim "Full auto still stops here". */
   adminOutsideFullAuto?: boolean;
@@ -63,11 +64,15 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
 
   const fa = PERMISSION_DISPLAY['full-auto'];
   const isEdit = toolName === 'Edit';
-  const stop = kind === 'danger' ? (adminOutsideFullAuto ? adminStopCopy() : fullAutoStopCopy(command, floorStop)) : null;
-  const header = stop?.header ?? (kind === 'budget'
+  // The check's own reason replaces the built-in wording: "Full auto still stops here" is about the fixed stops.
+  const checked = kind === 'danger' && !!checkNote;
+  const stop = kind === 'danger' && !checked ? (adminOutsideFullAuto ? adminStopCopy() : fullAutoStopCopy(command, floorStop)) : null;
+  const header = checked ? 'Stopped to check with you' : stop?.header ?? (kind === 'budget'
     ? toolName === 'doom_loop' ? 'Stopped before repeating the same action' : 'Stopped at the step limit'
     : `Stopped before ${isEdit ? 'editing' : 'writing'} outside this project`);
-  const subline = stop
+  const subline = checked
+    ? `${checkNote}${specialistName ? ` Requested by ${specialistName === 'the specialist' ? specialistName : `specialist ${specialistName}`}.` : ''}`
+    : stop
     ? specialistName
       ? `Full auto still stops here — ${specialistName === 'the specialist' ? specialistName : `specialist ${specialistName}`} requested this command.${stop.subline === 'Full auto still stops here.' ? '' : ` ${stop.subline.replace(/^Full auto still stops here — this /, 'This ')}`}`
       : stop.subline

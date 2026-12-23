@@ -11,7 +11,7 @@ export function CommandAsk({ tool, opened }: { tool: ToolCallState; opened: bool
   if (tool.status !== 'awaiting-approval' || !(tool.requestId || tool.expired) || tool.passwordAsk || isAgyAsk(tool)) return null;
   if (!(tool.toolName === 'Bash' || tool.toolName.endsWith('PowerShell')) || typeof command !== 'string' || !command) return null;
   // Full auto's safety stop already says it in its own footer.
-  const note = tool.permissionMode === 'full-auto' && tool.denyListed ? null : removesFilesNote(command);
+  const note = tool.checkNote || (tool.permissionMode === 'full-auto' && tool.denyListed) ? null : removesFilesNote(command);
   if (opened && !note) return null;
   return (
     <div className="px-3 pb-2 space-y-1" data-testid="command-ask">

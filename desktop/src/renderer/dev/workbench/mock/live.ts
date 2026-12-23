@@ -103,6 +103,8 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
   let stepGuard: number | null = null;
   // `?spendPause=5` photographs the row with an amount set.
   let spendPause: number | null = typeof location === 'undefined' ? null : Number(new URLSearchParams(location.search).get('spendPause')) || null;
+  // `?autoCheck=0` photographs the Full auto check switched off.
+  let autoCheck = typeof location === 'undefined' || new URLSearchParams(location.search).get('autoCheck') !== '0';
   const nativeModes = new Map<string, NativePermissionMode>();
   const nativePermission = {
     getPermissionMode: async (sessionId: string) => nativeModes.get(sessionId) ?? 'ask',
@@ -149,6 +151,12 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
       if (store.refuseWrites) throw new Error('The workbench is refusing writes.');
       spendPause = value;
       return spendPause;
+    },
+    getAutoCheck: async () => autoCheck,
+    setAutoCheck: async (value: boolean) => {
+      if (store.refuseWrites) throw new Error('The workbench is refusing writes.');
+      autoCheck = value;
+      return autoCheck;
     },
     // Native sessions send through this channel, not `session.sendInput` (pty-input-gate.ts refuses them).
     send: async (sessionId: string, text: string, _attachments?: string[]) => {
