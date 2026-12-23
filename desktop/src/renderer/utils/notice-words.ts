@@ -126,3 +126,5 @@ export const HANDOFF_TAKEOVER_FAILED = "Couldn't take over from your other compu
 export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}.`;
 /** /copy with nothing to copy. */
 export const NO_REPLY_TO_COPY = "There's no reply to copy yet.";
+/** YouCoded's engine: the chat's model takes no tools. */
+export const NO_TOOLS_NOTICE = "This model can chat, but it can't work with files or run things.";

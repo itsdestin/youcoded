@@ -38,6 +38,20 @@ export function readSizeError(sizeBytes: number, filePath: string): string | nul
   return `Read rejected: ${filePath}: file is ${mb} MB (limit 50 MB). Use Grep to search it, or Bash head/tail to sample it.`;
 }
 
+/** Windows "Unicode" text starts with a UTF-16 byte-order mark; its zero bytes would read as binary below. */
+function decodeUtf16(buf: Buffer): string | null {
+  const little = buf[0] === 0xff && buf[1] === 0xfe;
+  if (!little && !(buf[0] === 0xfe && buf[1] === 0xff)) return null;
+  const body = buf.subarray(2, buf.length - (buf.length % 2));
+  return (little ? body : Buffer.from(body).swap16()).toString('utf16le');
+}
+
+/** Latin-1, Windows-1252 and the like: decoding them as UTF-8 turns letters into replacement marks. */
+function isUtf8(buf: Buffer): boolean {
+  try { new TextDecoder('utf-8', { fatal: true }).decode(buf); return true; }
+  catch { return false; } // benign: the answer is "not UTF-8"
+}
+
 // A NUL byte in the first 8 KB is our binary heuristic — matches CC's refusal.
 function looksBinary(buf: Buffer): boolean {
   const n = Math.min(buf.length, BINARY_SNIFF_BYTES);
@@ -237,8 +251,13 @@ export const ReadTool = defineTool({
       }
     }
     const buf = await fs.promises.readFile(abs);
-    if (looksBinary(buf)) return { text: `Read rejected: ${args.file_path}: it is a binary file.`, isError: true };
-    const raw = buf.toString('utf8');
+    const utf16 = decodeUtf16(buf);
+    if (utf16 === null && looksBinary(buf)) return { text: `Read rejected: ${args.file_path}: it is a binary file.`, isError: true };
+    const raw = utf16 ?? buf.toString('utf8');
+    // Said on the result, or the model rewrites the file and believes the marks are its real letters.
+    const encodingNote = utf16 !== null ? '\n[This file is UTF-16. To change it, use a shell command that keeps that encoding.]'
+      : isUtf8(buf) ? ''
+      : '\n[This file is not UTF-8: each \ufffd stands for a byte that could not be read. To change it, use a shell command that keeps its bytes.]';
     const all = raw.split('\n');
     // Drop the phantom element after a trailing newline so line counts are honest.
     if (raw.endsWith('\n')) all.pop();
@@ -251,6 +270,6 @@ export const ReadTool = defineTool({
     ctx.readRegistry.set(canonical, fingerprint);
     const page = numberedSlice(all, offset, limit, maxChars);
     ctx.servedReads?.set(servedKey, { mtimeMs: st.mtimeMs, fingerprint, callIndex: ctx.toolCallIndex ?? 0, from: offset, to: page.last });
-    return { text: page.text, bounds: page.bounds };
+    return { text: page.text + encodingNote, bounds: page.bounds };
   },
 });
