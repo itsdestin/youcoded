@@ -155,7 +155,7 @@ export function ClaudeCodeBlock({
       const result = await window.claude?.claudeCode?.install?.();
       if (result && result.success === false) setInstallError(result.error ?? 'Claude Code could not be installed.');
     } catch (e) {
-      setInstallError(e instanceof Error ? e.message : 'Claude Code could not be installed.');
+      setInstallError(plainMessage(e, 'Claude Code could not be installed.'));
     } finally { setInstalling(false); refresh(); }
   };
 
@@ -308,7 +308,7 @@ export function ChatGptBlock() {
 
   const refresh = useCallback(async () => {
     try { setStatus(await chatGptApi().status()); }
-    catch (e) { setNote(e instanceof Error ? e.message : 'Could not read the ChatGPT sign-in state.'); }
+    catch (e) { setNote(plainMessage(e, 'Could not read the ChatGPT sign-in state.')); }
   }, []);
   // Read on mount and on every step of the shared sign-in (here or in chat).
   // Gated: a switched-off build must not call this IPC (plan-windows-other.test).
@@ -380,7 +380,7 @@ export function ChatGptBlock() {
       // A sign-out can leave the same state but still change main's rows.
       invalidateProviderTypeCache();
     } catch (e) {
-      setNote(e instanceof Error ? e.message : failText);
+      setNote(plainMessage(e, failText));
     } finally {
       setBusy(false);
     }
@@ -799,7 +799,7 @@ function ConnectOpenRouterModal({
         setNote({ tone: 'bad', text: res?.message ?? "Saved, but OpenRouter couldn't be reached to check it." });
       }
     } catch (e) {
-      setNote({ tone: 'bad', text: e instanceof Error ? e.message : 'Could not save the key.' });
+      setNote({ tone: 'bad', text: plainMessage(e, 'Could not save the key.') });
     } finally {
       setBusy(false);
     }
@@ -978,7 +978,7 @@ export function SearchProvidersBlock() {
       void refresh();
     } catch (e) {
       if (attempt.current !== mine) return;
-      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: e instanceof Error ? e.message : "Couldn't reach the search service." } }));
+      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: plainMessage(e, "Couldn't reach the search service.") } }));
     } finally {
       if (attempt.current === mine) setBusy(false);
     }
@@ -991,7 +991,7 @@ export function SearchProvidersBlock() {
       setTestMsg((m) => { const n = { ...m }; delete n[id]; return n; });
       void refresh();
     } catch (e) {
-      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: e instanceof Error ? e.message : "Couldn't reach the search service." } }));
+      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: plainMessage(e, "Couldn't reach the search service.") } }));
     } finally {
       setBusy(false);
     }
