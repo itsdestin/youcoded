@@ -46,7 +46,13 @@ export function linksOnLine(buffer: Buffer, y: number): Array<{ text: string; ra
 
 /** Make both kinds of link open: ones a program marks (the `linkHandler` option) and plain addresses. */
 export function attachTerminalLinks(terminal: Terminal): void {
-  terminal.options.linkHandler = { activate: (_e, uri) => openTerminalLink(uri), allowNonHttpProtocols: true };
+  terminal.options.linkHandler = {
+    activate: (_e, uri) => openTerminalLink(uri),
+    // A marked link's words can name a different place: hovering shows where it really goes.
+    hover: (_e, uri) => { if (terminal.element) terminal.element.title = uri; },
+    leave: () => { terminal.element?.removeAttribute('title'); },
+    allowNonHttpProtocols: true,
+  };
   terminal.registerLinkProvider?.({
     provideLinks: (y, done) => done(linksOnLine(terminal.buffer.active, y).map((l) => ({ ...l, activate: (_e, uri) => openTerminalLink(uri) }))),
   });

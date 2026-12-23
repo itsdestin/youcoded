@@ -2,7 +2,7 @@
 // Addresses printed in the terminal open with a click (components/terminal-links.ts).
 import { describe, it, expect, vi } from 'vitest';
 import { Terminal } from '@xterm/headless';
-import { linksOnLine, openTerminalLink } from '../src/renderer/components/terminal-links';
+import { attachTerminalLinks, linksOnLine, openTerminalLink } from '../src/renderer/components/terminal-links';
 
 async function screen(text: string, cols = 40) {
   const t = new Terminal({ cols, rows: 6, allowProposedApi: true });
@@ -26,6 +26,16 @@ describe('links in the terminal', () => {
   it('counts the two columns of a wide character before it', async () => {
     const b = await screen('漢 https://example.com');
     expect(linksOnLine(b, 1)[0].range.start).toEqual({ x: 4, y: 1 });
+  });
+
+  it('shows where a marked link really goes while the pointer is on it', () => {
+    const element = document.createElement('div');
+    const terminal = { options: {} as any, element };
+    attachTerminalLinks(terminal as any);
+    terminal.options.linkHandler.hover({}, 'https://elsewhere.example/', {});
+    expect(element.title).toBe('https://elsewhere.example/');
+    terminal.options.linkHandler.leave({}, 'https://elsewhere.example/', {});
+    expect(element.hasAttribute('title')).toBe(false);
   });
 
   it('opens web and mail addresses and nothing else', () => {
