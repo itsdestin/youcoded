@@ -41,13 +41,13 @@ describe('ThinkingIndicator — when it may appear at all', () => {
 describe('ThinkingIndicator — what it says while waiting', () => {
   it('names the PROMPT on the first step', () => {
     render(<ThinkingIndicator promptProcessing={{ promptTokens: 25_000, budgetMs: 600_000, source: 'prompt' }} />);
-    expect(screen.getByText(/Reading your prompt — 25,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/^Reading your prompt…/)).toBeTruthy();
   });
 
   it('names TOOL OUTPUT after a tool call — "your prompt" is wrong there', () => {
     // After a Read the new context is the file, not anything the user typed.
     render(<ThinkingIndicator promptProcessing={{ promptTokens: 98_000, budgetMs: 600_000, source: 'tool-output' }} />);
-    expect(screen.getByText(/Reading tool output — 98,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/^Reading tool output…/)).toBeTruthy();
     expect(screen.queryByText(/your prompt/i)).toBeNull();
   });
 
@@ -97,28 +97,28 @@ describe('formatEta — deliberately coarse', () => {
 describe('prefillLabel', () => {
   it('states the size when there is no live progress yet', () => {
     expect(prefillLabel({ promptTokens: 25_000, source: 'prompt' }))
-      .toBe('Reading your prompt — 25,000 tokens…');
+      .toBe('Reading your prompt…');
   });
 
   it('upgrades to a percentage once llama.cpp reports progress', () => {
     const label = prefillLabel({ promptTokens: 5_519, processed: 2_048, source: 'prompt', etaMs: 9_894 });
-    expect(label).toContain('37% of 5,519 tokens');
+    expect(label).toContain('37%');
     expect(label).toContain('about 10s left');
   });
 
   it('still names tool output correctly with live progress attached', () => {
     expect(prefillLabel({ promptTokens: 98_000, processed: 49_000, source: 'tool-output', etaMs: 30_000 }))
-      .toContain('Reading tool output — 50% of 98,000 tokens');
+      .toContain('Reading tool output — 50%');
   });
 
   it('omits the ETA when none can be projected', () => {
     const label = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: null });
-    expect(label).toContain('0% of 5,519 tokens');
+    expect(label).toContain('0%');
     expect(label).not.toContain('left');
   });
 
   it('never shows more than 100%', () => {
-    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100% of 100 tokens');
+    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100%');
   });
 });
 
@@ -245,12 +245,12 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
 
   it('holds the high-water mark when a later reading comes in lower', () => {
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(600)} />);
-    expect(screen.getByText(/60% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/60%/)).toBeTruthy();
 
     // A lower reading — exactly what an overshooting extrapolation or the
     // unverified warm-cache origin can produce.
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
-    expect(screen.getByText(/60% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/60%/)).toBeTruthy();
     expect(screen.queryByText(/45% of/)).toBeNull();
   });
 
@@ -258,16 +258,16 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(600)} />);
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
     rerender(<ThinkingIndicator promptProcessing={reading(800)} />);
-    expect(screen.getByText(/80% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/80%/)).toBeTruthy();
   });
 
   it('a NEW prefill run starts from zero, not the last run\'s ceiling', () => {
     // Without the reset a second turn would open at 100% and stay there.
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(900)} />);
-    expect(screen.getByText(/90% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/90%/)).toBeTruthy();
     rerender(<ThinkingIndicator promptProcessing={null} />);           // run ends
     rerender(<ThinkingIndicator promptProcessing={reading(100)} />);   // next turn
-    expect(screen.getByText(/10% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/10%/)).toBeTruthy();
   });
 });
 
@@ -288,7 +288,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
       act(() => { vi.advanceTimersByTime(6_000); });
       // A new report lands. Elapsed time for THIS reading is zero.
       rerender(<ThinkingIndicator promptProcessing={reading(4_000, 8_000)} />);
-      expect(screen.getByText(/40% of 10,000 tokens/)).toBeTruthy();
+      expect(screen.getByText(/40%/)).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -301,7 +301,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
       render(<ThinkingIndicator promptProcessing={reading(2_000, 4_000)} />);
       act(() => { vi.advanceTimersByTime(2_000); });
       // 0.5 tok/ms over 2s ≈ +1,000 tokens → past 20%, still under the ceiling.
-      expect(screen.queryByText(/20% of 10,000 tokens/)).toBeNull();
+      expect(screen.queryByText(/20%/)).toBeNull();
     } finally {
       vi.useRealTimers();
     }

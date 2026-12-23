@@ -317,7 +317,7 @@ describe('estimateFit — the four tiers', () => {
       modelBytes: 30 * GB, kvBytes: 100 * GB, poolBytes: 40 * GB, availableBytes: 32 * GB,
     }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toBe('Will be tight — lower its context length');
+    expect(r.label).toBe('Will be tight — it may be slow or remember less of a long chat');
     expect(r.label).not.toMatch(/splits/i);
   });
 
