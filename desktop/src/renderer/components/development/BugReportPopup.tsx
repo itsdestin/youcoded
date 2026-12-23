@@ -47,6 +47,8 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   const [logs, setLogs] = useState(false);
   const [logsBusy, setLogsBusy] = useState(false);
   const [logText, setLogText] = useState('');
+  // Its own state: in `error` it would read as "Your ticket wasn't sent" before anything was sent.
+  const [logsError, setLogsError] = useState('');
   const [attachments, setAttachments] = useState(false);
   const [aiInfo, setAiInfo] = useState(!!context?.diagnose);
   const [error, setError] = useState('');
@@ -55,6 +57,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   const [truncated, setTruncated] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiNote, setAiNote] = useState('');
+  const [openPiece, setOpenPiece] = useState<string | null>(null);
   const review = phase === 'review';
   const narrow = useNarrowViewport();
   // Only for wording a failed send: "no network" is said only when the computer reports none.
@@ -66,6 +69,18 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
     if (context?.diagnose) { setPhase('review'); setAiInfo(true); }
   }, [context]);
 
+  // Callers keep this mounted, so closing has to put it back itself: a finished ticket starts over, an unsent
+  // one keeps its words. Logs are never kept: an old copy would be sent as "recent".
+  useEffect(() => {
+    if (open) return;
+    setLogs(false); setLogText(''); setLogsError(''); setOpenPiece(null);
+    if (phase === 'handed-over') { setPhase('draft'); return; }
+    if (phase !== 'sent' && phase !== 'opened') return;
+    setPhase('draft'); setKind('bug'); setTitle(''); setDescription(''); setIncludeContext(true);
+    setAttachments(false); setAiInfo(false); setAiNote(''); setError(''); setUrl(''); setTruncated(false);
+    // Only on closing: a send that finishes while closed still shows its result once.
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The error details are offered only when the ticket was opened from an error; bug tickets only.
   const isBug = kind === 'bug';
   const errorDetails = [context?.surface && `This happened in ${context.surface}.`, context?.error].filter(Boolean).join('\n');
@@ -75,14 +90,14 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   // Ticking the box reads the logs then, so the text is on screen for review, never collected silently.
   const chooseLogs = async (on: boolean) => {
     setLogs(on);
+    setLogsError('');
     if (!on || logText) return;
     setLogsBusy(true);
     try {
       setLogText(await window.claude.dev.logTail(200));
     } catch (e: unknown) {
       setLogText('');
-      setAiNote('');
-      setError(plainMessage(e, 'The recent logs could not be read, so none are attached.'));
+      setLogsError(plainMessage(e, 'The recent logs could not be read, so none are attached.'));
     } finally {
       setLogsBusy(false);
     }
@@ -155,7 +170,6 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
   const missing = !title.trim() || !description.trim();
   const sendLabel = attachments ? 'Continue in GitHub' : 'Submit public ticket';
   const backToDraft = () => { setError(''); setPhase('draft'); };
-  const [openPiece, setOpenPiece] = useState<string | null>(null);
   const toggle = (id: string) => (on: boolean) => setOpenPiece(on ? id : null);
 
   // Side by side, filled on the right; at phone width stacked, filled on top.
@@ -201,6 +215,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
         // The app hides known key and password shapes but cannot catch everything, and the ticket is public.
         hint: 'The app’s last 200 lines of activity, posted publicly. Passwords and keys it recognizes are hidden, but it can miss some, so read them and remove anything private before sending.',
       })}
+      {logsError && <Callout tone="warning">{logsError}</Callout>}
       {tick({
         title: 'Screenshots or files', label: 'Finish with attachments in GitHub', checked: attachments, onChange: setAttachments,
         hint: 'You finish the ticket in your browser and attach them there.',
@@ -237,7 +252,7 @@ function BugReportPopupImpl({ open, onClose, context }: { open: boolean; onClose
       {errorOn && <FoldRow title="The error you saw" description={context?.surface ? `From ${context.surface}` : 'The error message'} open={openPiece === 'error'} onToggle={toggle('error')}>
         <p className="text-xs text-fg-2 font-mono whitespace-pre-wrap break-all">{errorDetails}</p>
       </FoldRow>}
-      {isBug && logs && <FoldRow title="Recent logs" description={logsBusy ? 'Reading recent logs…' : logLines ? `${logLines} lines — open to read or remove anything private` : 'No recent log lines were found.'} open={openPiece === 'logs'} onToggle={toggle('logs')}>
+      {isBug && logs && <FoldRow title="Recent logs" description={logsBusy ? 'Reading recent logs…' : logsError ? logsError : logLines ? `${logLines} lines — open to read or remove anything private` : 'No recent log lines were found.'} open={openPiece === 'logs'} onToggle={toggle('logs')}>
         {/* Filled by logTail. */}
         <Textarea id="report-logs" aria-label="Logs to review" className="w-full h-24" value={logText} onChange={e => setLogText(e.target.value)} placeholder={logsBusy ? 'Reading recent logs…' : 'No recent log lines were found.'} />
       </FoldRow>}

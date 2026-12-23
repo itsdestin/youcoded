@@ -184,3 +184,58 @@ describe('ContributePopup', () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });
+
+// The popup stays mounted in Settings, so what it held is still there on the next open.
+describe('the ticket form on its next open', () => {
+  const submitted = () => {
+    const submitIssue = vi.fn().mockResolvedValue({ ok: true, url: 'https://github.com/itsdestin/youcoded/issues/1' });
+    const logTail = vi.fn().mockResolvedValueOnce('old line').mockResolvedValueOnce('new line');
+    Object.assign(window, { claude: { dev: { submitIssue, logTail }, shell: { openExternal: vi.fn() } } });
+    return { submitIssue, logTail };
+  };
+  const fill = () => {
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It shuts the window.' } });
+  };
+
+  it('starts empty after a ticket was sent, and reads the logs again', async () => {
+    const { logTail } = submitted();
+    const view = render(<BugReportPopup open onClose={() => {}} />);
+    fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await vi.waitFor(() => expect(logTail).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
+    await screen.findByText('Submitted');
+    view.rerender(<BugReportPopup open={false} onClose={() => {}} />);
+    view.rerender(<BugReportPopup open onClose={() => {}} />);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await vi.waitFor(() => expect(logTail).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps an unsent draft, but unticks the logs so they are never stale', async () => {
+    const { logTail } = submitted();
+    const view = render(<BugReportPopup open onClose={() => {}} />);
+    fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await vi.waitFor(() => expect(logTail).toHaveBeenCalledTimes(1));
+    view.rerender(<BugReportPopup open={false} onClose={() => {}} />);
+    view.rerender(<BugReportPopup open onClose={() => {}} />);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('The menu closes');
+    expect(screen.getByRole('switch', { name: 'Include recent logs' })).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('does not say the ticket was not sent when only the logs could not be read', async () => {
+    const logTail = vi.fn().mockRejectedValue(new Error('no file'));
+    Object.assign(window, { claude: { dev: { logTail }, shell: { openExternal: vi.fn() } } });
+    render(<BugReportPopup open onClose={() => {}} />);
+    fill();
+    fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
+    await screen.findByText(/recent logs could not be read|no file/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    expect(screen.queryByText(/Your ticket wasn’t sent/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Submit public ticket' })).toBeInTheDocument();
+  });
+});
