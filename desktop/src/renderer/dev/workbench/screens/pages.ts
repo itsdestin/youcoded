@@ -118,7 +118,7 @@ const NOTES: readonly ScreenEntry[] = [
   // A paired phone: it may read and decline, and the computer is where Allow is.
   { ...pg(`${FOCUS}#notes-waiting-paired`, 'view', 'sharing', 'page-chat', 'narrow'), params: { ...NOTES_CHAT, shareNotes: 'waiting', connection: 'remote' }, viewport: PHONE, newIn: 'after' as const },
   { ...pg('pages/library/settings#notes-paired', 'dialog', 'sharing', 'narrow'), params: { pagesSettings: 'page-money', shareNotes: 'declined', connection: 'remote' }, viewport: PHONE, newIn: 'after' as const },
-  { ...pg('pages/library/settings#notes', 'dialog', 'sharing'), params: { pagesSettings: 'page-money', shareNotes: 'allowed' }, newIn: 'after' as const },
+  { ...pg('pages/library/settings#notes', 'dialog', 'sharing'), params: { pagesSettings: 'page-money', shareNotes: 'allowed' }, newIn: 'after' as const, sameAs: { name: 'pages/library/settings/r4-notes-line', why: 'Allowed is how the sample page starts.' } },
   { ...pg('pages/library/settings#notes-phone', 'dialog', 'sharing', 'narrow'), params: { pagesSettings: 'page-money', shareNotes: 'declined' }, viewport: PHONE, newIn: 'after' as const },
 ];
 
