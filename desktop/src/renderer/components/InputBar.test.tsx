@@ -1645,6 +1645,7 @@ describe('InputBar — the empty box re-measures when the theme font arrives', (
     try {
       render(<ChatProvider><SkillProvider><InputBar sessionId="sess-fonts" provider="claude" /></SkillProvider></ChatProvider>);
       const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+      expect(box.dataset.chat).toBe('sess-fonts'); // LimitResumeRow cancels its wait only for its own chat's box
       expect(box.style.height).toBe('42px');
       measured = 21;      // the theme's font: one line
       act(() => { fonts.dispatchEvent(new Event('loadingdone')); });
