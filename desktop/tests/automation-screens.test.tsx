@@ -94,6 +94,17 @@ describe('Automation details', () => {
     expect(screen.queryByText(/Running a command/)).toBeNull();
   });
 
+  // The "carry on" note after a restart is the app's, so it never draws as something the person typed.
+  it('draws the carry-on note after a restart as a system line, not a message bubble', async () => {
+    const ev = (data: unknown, i: number) => ({ type: 'user-message', sessionId: 'preview:a', uuid: `u${i}`, timestamp: i, data });
+    (window as any).claude.automations.transcript = async () => ({ ok: true, cursor: null, hasMore: false,
+      events: [ev({ text: 'do it' }, 1), ev({ text: 'This run was cut off when YouCoded was closed.', injected: 'automation-resume' }, 2)] });
+    render(<ChatProvider>{details(job({ lastRun: run('b') }), { tab: 'runs' })}</ChatProvider>);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open conversation' }))[0]);
+    expect(await screen.findByText('System message')).toBeInTheDocument();
+    expect(document.querySelector('[data-injected="automation-resume"]')).toHaveTextContent('cut off');
+  });
+
   // WHY: only a question that falls under one of the permissions can be remembered; elsewhere the button did
   // exactly what Allow does.
   it('offers "Allow from now on" only where there is a permission to change', () => {
@@ -116,6 +127,18 @@ describe('Automation details', () => {
     expect(await screen.findByRole('menuitem', { name: 'Budget' })).toBeInTheDocument();
     expect(await screen.findByRole('menuitem', { name: 'garden' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Recipe notes' })).toBeNull();
+  });
+
+  // Deleting "50" passes through "5", which is saved on the way; left empty, the box goes back to 50.
+  it('puts back the limit it held when the box is left empty', () => {
+    render(details(job({ limit: 50 })));
+    const field = screen.getByLabelText('Monthly limit in dollars');
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: '5' } });
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.blur(field);
+    expect(saved.at(-1)?.limit).toBe(50);
+    expect(field).toHaveValue('50');
   });
 
   it('saves a time only once it is a time', () => {
@@ -156,7 +179,8 @@ describe('Automation details', () => {
   it('greys Run now with the reason at the monthly limit, and while its last run is still going', () => {
     const view = render(details(job({ usage: { dollars: 5, tokens: 1 } })));
     expect(screen.getByRole('button', { name: /Monthly limit reached/ })).toBeDisabled();
-    view.rerender(details(job({ lastRun: { ...run('a'), outcome: 'running' } })));
+    // The newest line may be a "Skipped: still going" note, so the runner says whether one is going.
+    view.rerender(details(job({ going: true, lastRun: { ...run('a'), outcome: 'skipped' } })));
     expect(screen.getByRole('button', { name: /Running/ })).toBeDisabled();
   });
 

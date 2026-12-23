@@ -219,7 +219,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
         <Callout tone="warning" actionsPlacement="below"
           actions={<>
             <Tooltip text={note.trim() ? '' : 'Say what to do instead'} placement="bottom">
-              <span><Button variant="secondary" size="sm" disabled={!note.trim()} onClick={() => void answer(false)}>Don&rsquo;t allow</Button></span>
+              <span className="inline-flex"><Button variant="secondary" size="sm" disabled={!note.trim()} onClick={() => void answer(false)}>Don&rsquo;t allow</Button></span>
             </Tooltip>
             {job.waiting.toolId && <Button variant="secondary" size="sm" onClick={() => void answer(true, true)}>Allow from now on</Button>}
             <Button variant="primary" size="sm" onClick={() => void answer(true)}>Allow</Button>
@@ -253,8 +253,7 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
 function whyNotNow(job: AutomationSummary): [string, string] | null {
   if (job.maxRunsPerDay != null && (job.runsToday ?? 0) >= job.maxRunsPerDay) return ['Daily limit reached', `${job.runsToday} of ${job.maxRunsPerDay} runs today. It can run again tomorrow.`];
   if (!job.subscription && job.limit != null && job.usage.dollars >= job.limit) return ['Monthly limit reached', `${dollarWords(job.usage.dollars)} of ${dollarWords(job.limit)} used.`];
-  const going = job.waiting ? true : job.lastRun?.outcome === 'running';
-  if (going && job.overlap === 'skip-new') return [job.waiting ? 'Run now' : 'Running', 'Its last run is still going.'];
+  if (job.going && job.overlap === 'skip-new') return [job.waiting ? 'Run now' : 'Running', 'Its last run is still going.'];
   return null;
 }
 

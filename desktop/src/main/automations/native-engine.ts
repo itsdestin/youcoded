@@ -148,6 +148,7 @@ export function nativeEngine(deps: NativeEngineDeps): RunEngine {
       const ranFile = `${transcript}.ran`;
       // A picked-up run: its saved conversation, or null when there is nothing to continue from.
       const saved = run.resume ? await savedRun(transcript, ranFile) : null;
+      let unrecorded = false;
       // An empty record means "nothing has run", which is different from no record at all.
       if (!saved) await fs.writeFile(ranFile, '');
       // Nothing to continue from: starting over could repeat steps, so the person is asked first.
@@ -192,8 +193,15 @@ export function nativeEngine(deps: NativeEngineDeps): RunEngine {
         },
         // The runner adds it up and, at the monthly limit, stops the run (which interrupts the session).
         onStepUsage: async (u) => { await run.spent(u.costUsd ?? 0, u.tokens); },
-        // A failed write must not stop the step: a restart then just does not ask about it.
-        onToolRuns: async (id) => { await fs.appendFile(ranFile, `${id}\n`).catch(() => {}); }, // benign: see above
+        // WHY a failed write drops the whole record: with one step missing from it, a restart would treat that
+        // step as never begun; with no record it asks about every changing step. The step itself still runs.
+        onToolRuns: async (id) => {
+          if (unrecorded) return;
+          await fs.appendFile(ranFile, `${id}\n`).catch(async () => {
+            unrecorded = true;
+            await fs.rm(ranFile, { force: true }).catch(() => {}); // benign: the same disk fault; nothing more to do
+          });
+        },
       });
       session = built.session; dispose = built.dispose;
       if (stopped) throw new Error('stopped');

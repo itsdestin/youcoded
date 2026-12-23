@@ -168,6 +168,16 @@ describe('a run’s saved conversation', () => {
     expect(page.ok && page.reconcileInterruptedToolIds).toEqual(['cut']);
   });
 
+  it('draws the app’s carry-on note as the app’s, and stops the step it cut even while the run goes on', async () => {
+    const note = 'This run was cut off when YouCoded was closed and is now continuing. Carry on from where you stopped.';
+    put('r5.jsonl', [ev('user-message', { text: 'do it' }, 1), ev('tool-use', { toolUseId: 'cut', toolName: 'Bash', toolInput: {} }, 2), ev('user-message', { text: note }, 3), ev('tool-use', { toolUseId: 'now', toolName: 'Bash', toolInput: {} }, 4)]);
+    await svc.save(job());
+    await svc.store.updateRun('one', { id: 'r5', startedAt: 1, outcome: 'running', summary: '', tokens: 0 });
+    const page = await svc.transcript('one', 'r5');
+    expect(page.ok && page.events.map((e) => e.data.injected)).toEqual([undefined, undefined, 'automation-resume', undefined]);
+    expect(page.ok && page.reconcileInterruptedToolIds).toEqual(['cut']);
+  });
+
   it('says a run still going opens when it finishes, not that its conversation was lost', async () => {
     await svc.save(job());
     await svc.store.updateRun('one', { id: 'r4', startedAt: 1, outcome: 'running', summary: '', tokens: 0 });

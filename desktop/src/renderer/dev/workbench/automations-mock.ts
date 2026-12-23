@@ -137,7 +137,7 @@ export function createAutomationsMock(scenario: string): AutomationsBridge {
     save: async (job) => { jobs = jobs.some((j) => j.id === job.id) ? jobs.map((j) => (j.id === job.id ? job : j)) : [job, ...jobs]; return copy(); },
     setEnabled: async (id, enabled) => { jobs = jobs.map((j) => (j.id === id ? { ...j, enabled } : j)); return copy(); },
     runNow: async (id) => {
-      jobs = jobs.map((j) => (j.id === id ? { ...j, lastRun: { id: `${id}-now`, when: 'Just now', outcome: 'running', summary: 'Running…', tokens: 0, seconds: 0 } } : j));
+      jobs = jobs.map((j) => (j.id === id ? { ...j, going: true, lastRun: { id: `${id}-now`, when: 'Just now', outcome: 'running', summary: 'Running…', tokens: 0, seconds: 0 } } : j));
       return copy();
     },
     remove: async (id) => { jobs = jobs.filter((j) => j.id !== id); return copy(); },

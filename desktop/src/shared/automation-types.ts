@@ -115,6 +115,8 @@ export interface AutomationSummary {
   lastRun?: AutomationRun;
   /** Set while a run is waiting for the person. */
   waiting?: AutomationWaiting;
+  /** A run of it is going right now (waiting counts). */
+  going?: boolean;
   /** When it runs next, already worded ("Tomorrow at 7:00"); absent for a button. */
   next?: string;
 }

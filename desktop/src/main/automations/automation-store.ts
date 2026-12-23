@@ -19,7 +19,7 @@ import { parseRunNote } from './automation-sessions';
 import type { AutomationOutcome, AutomationSummary } from '../../shared/automation-types';
 
 /** What is saved for an automation: its settings, without the parts worked out fresh each time it is listed. */
-export type StoredAutomation = Omit<AutomationSummary, 'runsToday' | 'usage' | 'lastRun' | 'waiting' | 'next'>;
+export type StoredAutomation = Omit<AutomationSummary, 'runsToday' | 'usage' | 'lastRun' | 'waiting' | 'next' | 'going'>;
 
 /** One run as saved: the same facts the run list shows, with real times instead of worded ones. */
 export interface StoredRun {

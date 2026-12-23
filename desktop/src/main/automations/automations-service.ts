@@ -13,7 +13,7 @@ import { previewSessionKey } from '../../shared/chatsearch-refs';
 import { atomicWrite } from '../atomic-write';
 import type { AutomationRun, AutomationSummary, AutomationTranscript } from '../../shared/automation-types';
 import { AutomationStore, type StoredAutomation } from './automation-store';
-import { AutomationRunner, type RunEngine, type StartResult } from './automation-runner';
+import { AutomationRunner, RESUME_NOTE_START, type RunEngine, type StartResult } from './automation-runner';
 import { dueSince } from './schedule';
 import { removeClaudeJobSessions, removeClaudeSession } from './automation-sessions';
 import { reportFailure } from '../report-failure';
@@ -35,7 +35,7 @@ const TICK_MS = 30_000;
 
 /** The parts of a saved automation that the app works out itself; a screen can never set them. */
 function stored(job: AutomationSummary): StoredAutomation {
-  const { runsToday: _a, usage: _b, lastRun: _c, waiting: _d, next: _e, ...rest } = job;
+  const { runsToday: _a, usage: _b, lastRun: _c, waiting: _d, next: _e, going: _f, ...rest } = job;
   return rest;
 }
 
@@ -116,10 +116,16 @@ export class AutomationsService {
       // (chatsearch-index/transcript-reader.ts); under the run's bare id nothing was drawn.
       const page = await readTranscriptPage({ jsonlPath: file, sessionId: previewSessionKey(runId), endOffset: before ?? null, format });
       // The "still preparing" markers would draw cards that never finish.
-      const events = page.events.filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId));
+      const events = page.events
+        .filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId))
+        // WHY marked: the "carry on" note after a restart is the app's, and drew as words the person typed.
+        // Marked like any message the app writes into a chat, it draws as a folded "System message" line.
+        .map((e) => (e.type === 'user-message' && e.data.text?.startsWith(RESUME_NOTE_START) ? { ...e, data: { ...e.data, injected: 'automation-resume' } } : e));
       // WHY: a step the app was closed during never got a result, and would draw as running forever.
       const answered = new Set(events.filter((e) => e.type === 'tool-result').map((e) => e.data.toolUseId));
-      const cut = going ? [] : events.flatMap((e) => (e.type === 'tool-use' && e.data.toolUseId && !answered.has(e.data.toolUseId) ? [e.data.toolUseId] : []));
+      // While it is still going, only a step from before its last restart is certainly over.
+      const over = going ? events.map((e) => e.data.injected).lastIndexOf('automation-resume') : events.length;
+      const cut = events.slice(0, Math.max(0, over)).flatMap((e) => (e.type === 'tool-use' && e.data.toolUseId && !answered.has(e.data.toolUseId) ? [e.data.toolUseId] : []));
       return { ok: true, ...page, events, reconcileInterruptedToolIds: cut };
     }
     // Claude Code's conversation is copied beside the run only when the run ends.

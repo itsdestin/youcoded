@@ -183,6 +183,19 @@ describe('native engine', () => {
     expect(asked).toEqual([]);
   });
 
+  // A record with one step missing would read as "that step never began".
+  it('drops the record when a step cannot be written into it', async () => {
+    const ran = path.join(root, 'runs', 'one', 'r1.jsonl.ran');
+    const { deps } = fakeDeps(async (built) => {
+      rmSync(ran); mkdirSync(ran);
+      await built.onToolRuns('t8');
+      rmSync(ran, { recursive: true, force: true });
+      await built.onToolRuns('t9');
+    });
+    await nativeEngine(deps)(runOf(job())).done;
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it('writes down each step it clears to run', async () => {
     const { deps } = fakeDeps(async (built) => { await built.onToolRuns('t9'); });
     await nativeEngine(deps)(runOf(job())).done;
