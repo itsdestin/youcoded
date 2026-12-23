@@ -3,7 +3,7 @@
 // Its own file: the two-editor tests in office-no-lost-edits.test.tsx leave React unable to render after them.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { OfficeView } from '../../src/renderer/components/office/OfficeView';
 import { OfficeSaveFailed } from '../../src/renderer/components/office/OfficeSaveFailed';
 import type { EditorFrameHandle } from '../../src/renderer/components/office/EditorFrame';
@@ -145,5 +145,21 @@ describe('Make a copy of a file with unsaved typing', () => {
     await act(async () => { done(); });
     expect(duplicate).toHaveBeenCalledTimes(copies);
     expect(screen.queryByText("Your latest changes couldn't be saved, so no copy was made.") === null).toBe(saved);
+  });
+});
+
+describe('the save label of a document', () => {
+  it('says nothing until the document is open, then Saved', async () => {
+    withOffice({ open: vi.fn(async () => ({ ok: true as const, token: 't9', origin: 'office://t9' })), close: vi.fn(async () => {}), invoke: vi.fn(async () => null) } as Partial<OfficeBridge>);
+    act(() => openDoc(FILE));
+    const { container } = render(<OfficeView />);
+    const frame = () => container.querySelector('iframe')!;
+    await waitFor(() => expect(frame().getAttribute('src')).toBe('office://t9/index.html'));
+    expect(screen.queryByText('Saved')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Versions' })).toBeInTheDocument();
+    await waitFor(() => {
+      act(() => { window.dispatchEvent(new MessageEvent('message', { data: { type: 'yc:office-loaded' }, origin: 'office://t9', source: frame().contentWindow })); });
+      expect(screen.getByText('Saved')).toBeInTheDocument();
+    });
   });
 });

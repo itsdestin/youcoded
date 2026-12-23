@@ -89,6 +89,8 @@ export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
   // While Save a copy runs, the strip's buttons wait for it.
   const copying = useCopying(front?.file.path ?? null);
   const frontPath = front?.file.path ?? null;
+  // Which documents are drawn: one still opening, or that would not open, is not "Saved".
+  const [drawn, setDrawn] = useState<ReadonlyMap<string, boolean>>(new Map());
   // Stable per front file: a fresh object would re-ask main "can this be copied" on every render.
   const frontFrame = useMemo(() => ({ get current() { return frontPath ? frames.current.get(frontPath) : undefined; } }), [frontPath]);
   // Hidden, the editor must not keep the keyboard: chat typing would land in the document.
@@ -168,7 +170,8 @@ export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
                   retry={!saveState.keptAfterRestore}
                   onCloseWithoutSaving={() => closeDoc(front.file.path)}
                 />
-              : <span className="text-2xs text-fg-muted">{saveLabel(saveState)}</span>}
+              : (saveState.phase !== 'saved' || saveState.copiedTo || drawn.get(front.file.path))
+                && <span className="text-2xs text-fg-muted">{saveLabel(saveState)}</span>}
             <Button variant="ghost" size="sm" onClick={() => showVersions(front.file)} disabled={copying}>
               <HistoryGlyph />
               Versions
@@ -213,6 +216,7 @@ export function OfficeView({ projectRoot = null, visible = true, onAsked }: {
             // No photo mark while hidden. `-comments`: shoot opened the comments panel.
             screen={visible ? `office/${d.file.kind}${officeCommentsPreview() ? '-comments' : ''}` : undefined}
             closing={d.closing}
+            onOpenChange={(open) => setDrawn((m) => new Map(m).set(d.file.path, open))}
             onClosed={() => finishClose(d.file.path)}
             onCloseFailed={() => {
               // The tab comes back marked failed; if the page is hidden, say so outside it.

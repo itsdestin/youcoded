@@ -118,6 +118,8 @@ interface EditorFrameProps {
   /** Slim mode: another editor already has this file, so leave edit mode. `inOffice`: an Office
    *  tab has it (now in front), so show the Office page. */
   onGiveWay?: (inOffice: boolean) => void;
+  /** Whether the document is drawn (false while opening, or when it could not be). */
+  onOpenChange?: (open: boolean) => void;
 }
 
 // `bytes`: the frame can take raw bytes back for open_file / recovery_load (add-on that sets it).
@@ -135,7 +137,7 @@ const isSaveCmd = (cmd: string) => cmd === 'save_file';
 const isSaveAsCmd = (cmd: string) => cmd === 'save_dialog' || cmd === 'save_file_as';
 
 export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(function EditorFrame(
-  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo, onGiveWay }, handleRef,
+  { file, hidden = false, slim = false, onCommandState, screen, closing = false, onClosed, onCloseFailed, onSwitchTo, onGiveWay, onOpenChange }, handleRef,
 ) {
   const ref = useRef<HTMLIFrameElement>(null);
   // 'unavailable': this host refuses Office outright (remote, phone) — a fact, not a failure.
@@ -175,6 +177,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   switchToCb.current = onSwitchTo;
   const giveWayCb = useRef(onGiveWay);
   giveWayCb.current = onGiveWay;
+  const openChangeCb = useRef(onOpenChange);
+  openChangeCb.current = onOpenChange;
+  useEffect(() => { openChangeCb.current?.(phase === 'open'); }, [phase]);
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
   const copyingRef = useRef(copying);
