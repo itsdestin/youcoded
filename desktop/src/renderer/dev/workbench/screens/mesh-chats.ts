@@ -41,6 +41,8 @@ const LIST: readonly ScreenEntry[] = [
   // a chat only an off device holds: the middle says it is not here yet; a chat arriving: the line with the bar and the real numbers
   ...both('mesh-open-away', [AWAY]),
   ...both('mesh-open-arriving', [DOWN]),
+  // the same card left open until the chat has arrived: the conversation fills in by itself
+  T('chat/resume/preview#mesh-arrived', { viewport: DESK, params: params('chats-flow'), open: [DOWN], waitMs: 8000 }),
   // a chat with a second version (mesh deck rounds 4 and 5): the popup from the split-arrow button, then the read-only view
   T('chat/resume/second-version', { viewport: DESK, waitMs: 800 }),
   T('chat/resume/second-version#phone', { viewport: PHONE, mark: 'chat/resume/second-version', waitMs: 800 }),

@@ -75,6 +75,13 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   const onSettledRef = useRef(onSettled);
   onSettledRef.current = onSettled;
 
+  const show = useCallback((page: TranscriptPageResult) => {
+    dispatch({ type: 'SESSION_INIT', sessionId: key });
+    dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+    jumpToEnd.current = true;
+    setPhase({ kind: 'ready' });
+  }, [key]);
+
   const loadNewest = useCallback(() => {
     const myGen = ++genRef.current;
     dispatch(RESET);
@@ -83,19 +90,35 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     keepFromBottom.current = null;
     return read().then((page) => {
       if (genRef.current !== myGen) return;
-      dispatch({ type: 'SESSION_INIT', sessionId: key });
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
-      jumpToEnd.current = true;
-      setPhase({ kind: 'ready' });
+      show(page);
       onSettledRef.current?.(id);
     }).catch((e) => {
       if (genRef.current !== myGen) return;
       onSettledRef.current?.(id);
       setPhase({ kind: 'error', message: e instanceof Error ? e.message : '' });
     });
-  }, [read, key, id]);
+  }, [read, show, id]);
 
   useEffect(() => { void loadNewest(); }, [loadNewest]);
+  // A chat whose messages are still being copied here is asked for again until they arrive. Quietly: the message stays up
+  // until there is something to put in its place. WHY a timer: nothing announces that a chat's lines have landed.
+  const waiting = phase.kind === 'error' && (phase.message === COPY.meshArriving || phase.message === COPY.meshAway);
+  useEffect(() => {
+    if (!waiting || !active) return;
+    let asking = false;
+    const timer = setInterval(() => {
+      // Nobody is looking while hidden (tests/visible-intervals.test.ts).
+      if (document.hidden || asking) return;
+      asking = true;
+      const myGen = genRef.current;
+      read().then((page) => {
+        if (genRef.current === myGen) show(page);
+      }).catch((e) => {
+        if (genRef.current === myGen) setPhase({ kind: 'error', message: e instanceof Error ? e.message : '' });
+      }).finally(() => { asking = false; });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [waiting, active, read, show]);
   // A read finishing after unmount must count as superseded, or onSettled sets state on a torn-down tree.
   useEffect(() => () => { genRef.current++; }, []);
 
