@@ -17,6 +17,7 @@ import { createTerminalFeeder, type TerminalFeeder } from '../hooks/terminal-fee
 import { noteTerminalShown } from '../state/switch-marks';
 import { registerTerminal, unregisterTerminal, notifyBufferReady, noteAtlasClear } from '../hooks/terminal-registry';
 import { createTerminalKeyHandler } from './terminal-key-handler';
+import { attachTerminalLinks } from './terminal-links';
 import { attachRenderPause, type RenderPause } from './xterm-render-pause';
 import { useTheme } from '../state/theme-context';
 import { getCapabilities } from '../platform';
@@ -154,6 +155,7 @@ function TerminalView({ sessionId, visible }: Props) {
     // Claude Code's emoji widths (as in session-screens.ts); Unicode 11 alone garbles joined emoji.
     applyClaudeCodeWidths(terminal);
     terminal.open(containerRef.current);
+    attachTerminalLinks(terminal);
 
     // Start paused if mounted hidden; done before WebGL so no first frame is drawn.
     const renderPause = attachRenderPause(terminal);
