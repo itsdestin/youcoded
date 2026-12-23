@@ -36,7 +36,8 @@ describe('session channels: what is in the table and who may call it', () => {
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
     // +1: export-document (Session details' "Save as document").
     // +1: terminal-programs (the new-chat form's Terminal).
-    expect(names.length).toBe(32); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    // +1: limit-resume ("Continue when it resets" on a chat stopped by a plan limit).
+    expect(names.length).toBe(33); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
