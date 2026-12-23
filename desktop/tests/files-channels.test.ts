@@ -150,7 +150,7 @@ describe('which of these a phone may call', () => {
     ]);
   });
 
-  it('a phone never deletes a project's record or runs a program', () => {
+  it('a phone never deletes the record of a project or runs a program', () => {
     const refused = entries.filter((d) => !phoneOpen(d)).map((d) => d.name).sort();
     expect(refused).toEqual([
       'artifacts:delete-project', 'artifacts:exclude', 'artifacts:include-external',
