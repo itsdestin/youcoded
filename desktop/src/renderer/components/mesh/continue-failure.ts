@@ -1,12 +1,13 @@
 // continue-failure.ts — what the app says when "Continue without project files" (or a copy that opened the chat) is refused AFTER the person pressed it (live two-copy test U6: a bare "Couldn't continue this chat on this device." with no reason).
-// Only reasons the engine names get their own sentence (docs/error-message-standards.md); a signed-out refusal reuses the app's existing expired-sign-in sentence and its existing "Sign in again" action, nothing new is worded.
+// Only reasons the engine names get their own sentence (docs/error-message-standards.md); a signed-out refusal says what the chat's own signed-out bar says.
 import type { MeshFailure } from '../../../shared/mesh-devices-types';
 import { announce } from '../../utils/announce';
 import { reportFailure } from '../../utils/report-failure';
 import { startSignIn } from '../../state/provider-sign-in-store';
 import { installWithAgyNotice } from '../../state/agy-notice';
 import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE } from '../../hooks/useAgyInstall';
-import { failureWords } from './mesh-words';
+import { failureWords, stuckWords } from './mesh-words';
+import { deviceNoun } from '../../platform';
 import { showChatHere } from './project-copy-actions';
 import { showWhereItRuns, type Words } from './start-failed';
 
@@ -33,8 +34,8 @@ export function reportContinueFailure(failure: MeshFailure, where: string, o: { 
   // WHY before the sentence: a chat that was handed back is watched again, like after any other hand-over (review)
   if (failure.back) void showWhereItRuns(failure.back, o.words);
   if (failure.reason === 'signed-out') {
-    // the same sentence and button the chat's own expired-sign-in card uses (SignInNotices.tsx)
-    announce('Your Claude sign-in has expired.', { tone: 'error', untilClosed: true, action: { label: 'Sign in again', onClick: () => { void startSignIn('claude'); } } });
+    // the sentence and button of the bar above the message box
+    announce(stuckWords.signedOut(deviceNoun()), { tone: 'error', untilClosed: true, action: { label: stuckWords.signIn, onClick: () => { void startSignIn('claude'); } } });
     return;
   }
   if (failure.reason === 'claude-missing') {

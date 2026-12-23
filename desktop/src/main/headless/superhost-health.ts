@@ -50,9 +50,9 @@ export async function watchStart(d: WatchDeps): Promise<void> {
     if (await d.isUp()) { d.onUp(); return; }
     const t = d.trouble();
     const late = d.now() - from >= START_LIMIT_MS;
-    if (t === 'version') { await giveUp(d, 'The Mesh could not start.'); return; }
+    if (t === 'version') { await giveUp(d, 'Devices could not start.'); return; }
     if (t === 'other' || (late && !d.network())) {
-      d.log('The Mesh could not start for a reason outside this version. Trying again later.');
+      d.log('Devices could not start for a reason outside this version. Trying again later.');
       await d.sleep(Math.max(0, (d.retryAfterMs ?? RETRY_SLOWLY_MS) - (d.now() - from)));
       d.exit(TRY_LATER); return;
     }

@@ -67,7 +67,7 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
-export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, hereExtra }: { hereExtra?: React.ReactNode; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
+export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, hereExtra, caching }: { /** Cloud caching is on: only then is the server holding anything. */ caching?: boolean; hereExtra?: React.ReactNode; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
   if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
@@ -81,7 +81,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, h
     if (!d.superHost) return item;
     // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.
     // The row is drawn as the card's header (`header`) so the card keeps the shape every other row has.
-    const box = !d.isThis && d.unreachableMs != null && d.unreachableMs >= SUPER_HOST_BOX_MS;
+    const box = !!caching && !d.isThis && d.unreachableMs != null && d.unreachableMs >= SUPER_HOST_BOX_MS;
     return (
       <div key={d.id} className={`${CARD_LEVEL_1} px-3 py-0.5`}>
         {item}
@@ -137,7 +137,7 @@ export function RenameBody({ value, onChange, onSave, onCancel, busy }: { value:
 export function MakeSuperHostBody({ holder, onMake, onCancel, busy }: { holder: string | null; onMake: () => void; onCancel: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button onClick={onMake} disabled={busy}>{W.cogMake}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText>{holder ? <p>{W.makeMove(holder)}</p> : W.makeFirst.map((l) => <p key={l}>{l}</p>)}</OneJobText>
+      <OneJobText>{holder ? [W.makeMove(holder), ...W.makeFirst.slice(0, W.privacyLines)].map((l) => <p key={l}>{l}</p>) : W.makeFirst.map((l) => <p key={l}>{l}</p>)}</OneJobText>
     </OneJobCard>
   );
 }
@@ -262,7 +262,6 @@ export function StaleBody({ offer, onRemove, onKeep, busy }: { offer: MeshStaleO
   return (
     <OneJobCard actions={<><Button variant="danger" onClick={onRemove} disabled={busy}>{W.staleRemove(offer.name)}</Button><Button variant="secondary" onClick={onKeep} disabled={busy}>{W.staleKeep}</Button></>}>
       <OneJobText><p>{W.staleBody(offer.name, offer.days)}</p></OneJobText>
-      <OneJobText under><p>{W.staleUnder}</p></OneJobText>
     </OneJobCard>
   );
 }

@@ -44,8 +44,8 @@ describe('the one question', () => {
     applyWatchState({ sessionId: W, hostDevice: 'hostdev', version: 'v1', state: 'closed' }); expect(isWatchedChat(W)).toBe(false);
   });
   it('the sentence names the device when it is known', () => {
-    expect(watchedNoticeText('Desktop')).toBe('This lives on Desktop. Opening it from here is coming soon.');
-    expect(watchedNoticeText()).toBe('This lives on another device. Opening it from here is coming soon.');
+    expect(watchedNoticeText('Desktop')).toBe('This lives on Desktop.');
+    expect(watchedNoticeText()).toBe('This lives on another device.');
   });
 });
 
@@ -54,7 +54,7 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     watch();
     const store = createArtifactStore({ ...initialArtifactState, drawerOpenBySession: { [W]: true, [LOCAL]: true } });
     render(<ArtifactProvider store={store}><SessionDrawer sessionId={W} cwd="/home/someone/project" projectRoot="/home/someone/project" projectId="p" projectName="project" /></ArtifactProvider>);
-    expect(await screen.findByText('This lives on Desktop. Opening it from here is coming soon.')).toBeInTheDocument();
+    expect(await screen.findByText('This lives on Desktop.')).toBeInTheDocument();
     expect(reads).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
     expect(store.getState().drawerOpenBySession[W]).toBe(false);

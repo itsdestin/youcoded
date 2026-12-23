@@ -19,7 +19,7 @@ export interface PairTarget {
   /** Could a Claude chat run on this device? `refusal` is the same answer a chat move to this device gets (null = yes, or not known). */
   claude(): Promise<{ refusal: string | null }>;
   join(code: string): Promise<{ ok: boolean; error?: string }>;
-  joinStatus(): Promise<{ stage: string; sas?: string; done: boolean; failed?: string }>;
+  joinStatus(): Promise<{ stage: string; sas?: string; hostName?: string; done: boolean; failed?: string }>;
   joinDecide(yes: boolean): Promise<void>;
   /** Turn the super-host role on for this device (the same call as the button on the Devices screen). */
   makeSuperHost(): Promise<{ ok: boolean; reason?: string }>;

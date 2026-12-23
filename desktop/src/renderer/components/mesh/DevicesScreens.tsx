@@ -79,7 +79,7 @@ export function listScreen(p: {
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
       {s.inSet && s.direct?.available && <DirectRow enabled={s.direct.enabled} busy={p.directBusy} onToggle={p.onToggleDirect} />}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
-      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} {...(old ? { hereExtra: old } : {})} />
+      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} {...(old ? { hereExtra: old } : {})} />
       {cache && <section><SectionLabel className="mb-2">{switchWords.allDevices}</SectionLabel>{cache}</section>}
     </div>
   );
