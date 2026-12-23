@@ -159,7 +159,23 @@ export class ChatMover {
   private delay(ms: number): Promise<void> { return new Promise((r) => { this.#o.setTimeout(r, ms); }); }
 
   /** Is `chat` being moved away from here right now? null = no, otherwise the name to say ("Moving this chat to Desktop"). */
-  sendHeld(chat: string): string | null { return this.#leaving.get(chat) ?? null; }
+  sendHeld(chat: string): string | null { return this.#leaving.get(chat) ?? (this.#unended.has(chat) ? '' : null); }
+
+  /** Chats whose program is still running after being forced: they take no message until it has ended. */
+  readonly #unended = new Set<string>();
+  private async keepEnding(chat: string): Promise<void> {
+    if (this.#unended.has(chat)) return;
+    this.#unended.add(chat);
+    const p = this.#o.port;
+    try {
+      for (;;) {
+        await this.delay(END_AGAIN_MS);
+        if (this.#stopped) return;
+        try { await p.endSession(chat); break; } catch { /* benign: still running: asked again */ }
+      }
+    } finally { this.#unended.delete(chat); }
+    try { if ((await p.hostNow(chat)) === this.#o.self && !p.runsHere(chat)) await p.reopen(chat); } catch { this.#o.log?.('move-reopen-failed'); /* benign: the chat is still this device's and opens from the list */ }
+  }
 
   // ---------------------------------------------------------------- the asker
   /** Move `chat` to `target` (hex), or with `check` only ask whether it could. Each call is a fresh request; one call's own retries share one id. */
@@ -262,13 +278,10 @@ export class ChatMover {
     const open = p.runsHere(chat);
     let ended: { windowId: number | null; sessionId?: string } = { windowId: null };
     // WHY nothing is given when the program will not end: it could still write, and two programs would then run the chat
-    // WHY not given up on while it is only still running: the next ask forces it, input to it is already shut off, and the hold meanwhile says "Moving this chat to <device>"
-    while (open) {
-      try { ended = await p.endSession(chat); break; } catch (e) {
-        this.#o.log?.('move-end-failed');
-        if (this.#stopped || !(e instanceof Error && e.message === WOULD_NOT_END)) return no(id, 'error');
-        await this.delay(END_AGAIN_MS);
-      }
+    // WHY asked twice: the second ask forces it. If it still runs, nothing is given and nothing reopened; keepEnding goes on.
+    if (open) {
+      const stop = async (): Promise<boolean> => { try { ended = await p.endSession(chat); return true; } catch (e) { this.#o.log?.('move-end-failed'); if (e instanceof Error && e.message === WOULD_NOT_END) return false; throw e; } };
+      try { if (!(await stop()) && !(await stop())) { void this.keepEnding(chat); return no(id, 'error'); } } catch { return no(id, 'error'); }
     }
     let kept: MoveRefusal | 'offline' | 'no-answer' | null = null;
     try {

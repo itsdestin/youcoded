@@ -8,7 +8,7 @@ import { failureWords } from './mesh-words';
 import { putBackInHere, takeCarried, type Words } from './start-failed';
 
 /** `again` resumes the chat here once more; offered when it stayed on this device. `held`: words waiting for that second try. */
-export function confirmStarted(chat: Pick<MeshContinueRequest, 'chatId' | 'version'>, sessionId: string, again?: () => Promise<boolean>, held?: Words): void {
+export function confirmStarted(chat: Pick<MeshContinueRequest, 'chatId' | 'version'>, sessionId: string, again?: () => Promise<boolean>, held?: Words, triedAgain = false): void {
   const call = window.claude.mesh?.continueHere({ ...chat, startedSession: sessionId });
   void call?.then((ack) => {
     if (ack.ok) {
@@ -18,7 +18,9 @@ export function confirmStarted(chat: Pick<MeshContinueRequest, 'chatId' | 'versi
     }
     const words = takeCarried(sessionId) ?? held;
     if (ack.failure.here) {
-      const retry = again && (() => { void again().then((started) => { if (started) confirmStarted(chat, sessionId, again, words); }); });
+      // once more by itself: what may pass does; the first program has ended, so there are never two
+      if (again && !triedAgain && ack.failure.reason === 'cannot-start') { void again().then((started) => { if (started) confirmStarted(chat, sessionId, again, words, true); }); return; }
+      const retry = again && (() => { void again().then((started) => { if (started) confirmStarted(chat, sessionId, again, words, true); }); });
       reportContinueFailure(ack.failure, 'confirmStarted', { retry, words });
       return;
     }

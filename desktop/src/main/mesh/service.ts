@@ -1652,7 +1652,7 @@ export class MeshService {
       // WHY one second try and no more: what may pass by itself does; `ensureRunning` runs one start per chat at a time
       const ok = await go() || await go();
       if (ok) { this.clearStartFailed(chat); return { ok: true }; }
-      const detail = moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.';
+      const detail = this.#noStart.get(chat) ?? moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.';
       await this.noteStartFailed(chat, detail, from);
       return { ok: false, reason: 'cannot-start', detail };
     };
@@ -1805,7 +1805,9 @@ export class MeshService {
     // WHY one start per chat at a time, and options never mixed (R5 review): the asked/restricted marks below belong to ONE start. A second call with the SAME options simply shares the running start's answer; one with DIFFERENT options
     // waits for it and then makes its own start (which finds the chat already running if the first one worked, and answers true then).
     // WHY: a chat being given away must not get a program again (a watcher's open would start one)
-    if ((this.#mover?.sendHeld(chat) ?? null) !== null) return Promise.resolve(false);
+    const to = this.#mover?.sendHeld(chat) ?? null;
+    this.#noStart.delete(chat);
+    if (to !== null) { this.#noStart.set(chat, `This chat is being moved to ${to}.`); return Promise.resolve(false); }
     const key = `${o?.talkOnly ? 1 : 0}${o?.restricted ? 1 : 0}`;
     const flying = this.#starting.get(chat);
     if (flying && flying.key === key) return flying.run;
@@ -1820,10 +1822,12 @@ export class MeshService {
     return flying ? flying.run.then(go, go) : go();
   }
   readonly #starting = new Map<string, { key: string; run: Promise<boolean> }>();
+  /** Why the last start here never reached the program, or gave up on it. */
+  readonly #noStart = new Map<string, string>();
   private startChatHereChecked(chat: string): Promise<boolean> {
     return this.startChatHereUnchecked(chat).catch((e) => {
       // WHY loud and not a guess: an unreadable provider record means this device cannot know which provider the chat ran on; the chat stays where it is and the log says why
-      if (e instanceof ChatProviderRecordDamaged) { this.o.log('chat-provider-record-damaged', {}); return false; }
+      if (e instanceof ChatProviderRecordDamaged) { this.o.log('chat-provider-record-damaged', {}); this.#noStart.set(chat, 'The record of which provider this chat uses on this device is damaged.'); return false; }
       throw e;
     });
   }
@@ -1915,6 +1919,7 @@ export class MeshService {
   private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
+      why: (c, reason) => { this.#noStart.set(c, reason); },
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
       stillMine: async (c) => { if (this.removedHere()) return true; if (await this.#newsPending(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },

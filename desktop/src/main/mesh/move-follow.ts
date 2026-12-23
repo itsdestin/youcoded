@@ -190,6 +190,8 @@ export class HandOver {
 
 // ---------------------------------------------------------------- starting a chat that is this device's
 export interface StartDeps {
+  /** Why this start answered no, when the app's own start was not what failed. */
+  why?(chat: string, reason: string): void;
   app: () => MoveHostApp | null;
   /** What the chat names: project folder, kind, last model (from the chat's own facts). null = the chat is not known. */
   factsOf(chat: string): Promise<{ cwd: string | null; runtime: MeshChatKind; model: string | null; provider: string | null } | null>;
@@ -215,10 +217,10 @@ const START_LIMIT_MS = 60_000;
 const inflight = new Map<string, Promise<boolean>>();
 /** Starts that ended by refusing for a missing project (see the re-run in ensureRunning). A weak set: nothing to clean up. */
 const refusedMissing = new WeakSet<Promise<boolean>>();
-const limited = (p: Promise<boolean>, ms: number, setT: StartDeps['setTimeout']): Promise<boolean> => {
+const limited = (p: Promise<boolean>, ms: number, setT: StartDeps['setTimeout'], late?: () => void): Promise<boolean> => {
   const set = setT ?? ((fn: () => void, n: number) => { const t = setTimeout(fn, n); t.unref?.(); return { cancel: () => clearTimeout(t) }; });
   return new Promise<boolean>((resolve, reject) => {
-    const timer = set(() => resolve(false), ms);
+    const timer = set(() => { late?.(); resolve(false); }, ms);
     p.then((v) => { timer.cancel(); resolve(v); }, (e) => { timer.cancel(); reject(e); });
   });
 };
@@ -240,25 +242,28 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
   }
   let refused = false;
   const p = (async (): Promise<boolean> => {
+    const no = (why: string): false => { d.why?.(chat, why); return false; };
     const f = await d.factsOf(chat);
-    if (!f) return false;
+    if (!f) return no('This device does not have the chat\'s details yet.');
     // WHY the log is looked at again after the facts and after the start (H2): a move can be learned, or a second move can win, while this start is under way; a session that comes up for a chat that now runs elsewhere is ended at once
-    if (!(await d.stillMine(chat))) return false;
+    if (!(await d.stillMine(chat))) return no('The chat is not this device\'s to run, or news of a move has not arrived.');
     const plan = d.talk ? await d.talk(chat, f) : { talkOnly: false };
-    if ('refuse' in plan) { refused = true; d.log?.('session-start-refused-project-missing', { chat: shortChat(chat) }); return false; }
+    if ('refuse' in plan) { refused = true; d.log?.('session-start-refused-project-missing', { chat: shortChat(chat) }); return no('The chat\'s project folder is not on this device.'); }
     const how = { ...(plan.talkOnly ? { talkOnly: true } : {}), ...(plan.note ? { note: plan.note } : {}) };
     // WHY the SAME checks a move makes (project, sign-in, provider and model): a chat opened by another device must never start on something the target would have refused it for
-    if (await app.canStart({ chat, ...f, ...how })) return false;
+    const cannot = await app.canStart({ chat, ...f, ...how });
+    if (cannot) return no(`This device cannot start it: ${cannot}.`);
     const ok = await app.startSession({ chat, ...f, ...how, sessionId: d.sessionIdOf(chat) });
     d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no', ...(plan.talkOnly ? { talkOnly: 'yes' } : {}) });   // WHY: the other device's watch can start a chat here on demand; the log must say so
-    if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return false; }
+    if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return no('The chat moved to another device while it was starting.'); }
     // WHY the control entry comes only after the session is up, and a failed write ends the session again: the log must never say "talk-only" (or "files are back") about a chat that is not running that way
     if (ok && plan.after) { try { await plan.after(); } catch (e) { d.log?.('talk-only-entry-failed'); await app.endSession(chat); throw e; } }
     if (ok) d.afterStart?.(chat);
     return ok;
   })().finally(() => { if (refused) refusedMissing.add(p); if (inflight.get(chat) === p) inflight.delete(chat); });
   inflight.set(chat, p);
-  return limited(p, d.limitMs ?? START_LIMIT_MS, d.setTimeout);
+  const limit = d.limitMs ?? START_LIMIT_MS;
+  return limited(p, limit, d.setTimeout, () => d.why?.(chat, `The program had not started after ${Math.round(limit / 1000)} seconds.`));
 }
 
 /**

@@ -97,12 +97,21 @@ describe('moving a chat to another device', () => {
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'error' });
     expect(w.events).toEqual(['ready 10']); expect(w.host).toBe(A);
   });
-  it('a program that is only still running is asked again until it has ended; meanwhile the chat says where it is going', async () => {
-    let asked = 0; const held: Array<string | null> = [];
-    const w = new World(); const a: ChatMover = w.add(A, { endSession: async () => { held.push(a.sendHeld(CHAT)); if (asked++ < 3) throw new Error('the session would not end'); w.runs.delete(A); w.events.push('A closed'); return { windowId: 1, sessionId: 'old' }; } }); w.add(B);
+  it('a program that survives the first ask is forced, and the move goes on', async () => {
+    let asked = 0;
+    const w = new World(); const a = w.add(A, { endSession: async () => { if (asked++ < 1) throw new Error('the session would not end'); w.runs.delete(A); w.events.push('A closed'); return { windowId: 1, sessionId: 'old' }; } }); w.add(B);
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: true });
-    expect(held).toEqual(['Desktop', 'Desktop', 'Desktop', 'Desktop']);
     expect(w.host).toBe(B); expect(w.events.indexOf('A closed')).toBeLessThan(w.events.indexOf('hand-over at 10 mode auto'));
+  });
+  it('a program that will not end even forced: nothing is given or reopened, it is asked again and again, and only once gone is the chat opened here again', async () => {
+    let gone = false;
+    const w = new World(); const a = w.add(A, { endSession: async () => { if (!gone) throw new Error('the session would not end'); w.runs.delete(A); return { windowId: 1, sessionId: 'old' }; } }); w.add(B);
+    expect(await settle(a.move(B, CHAT), 1_000)).toEqual({ ok: false, reason: 'error' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(a.sendHeld(CHAT), 'no message goes into it meanwhile').toBe('');
+    expect(w.events).toEqual(['ready 10']); expect(w.host).toBe(A);
+    gone = true; await vi.advanceTimersByTimeAsync(10_000);
+    expect(w.events).toEqual(['ready 10', 'reopened']); expect(a.sendHeld(CHAT)).toBeNull();
   });
   it('a start that fails after the hand-over says so with its cause; the chat is the new device\'s and is not taken back', async () => {
     const { w, a } = two(); w.yours[B] = { ok: false, reason: 'cannot-start', detail: 'exited with code 1' };

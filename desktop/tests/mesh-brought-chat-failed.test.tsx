@@ -35,10 +35,11 @@ describe('a chat brought here that did not start', () => {
     const again = vi.fn(async () => true);
     confirmStarted({ chatId: 'claude-code:abc' }, 'abc', again);
     await vi.waitFor(() => expect(notices).toHaveLength(1));
+    expect(again, 'tried once more by itself before saying anything').toHaveBeenCalledTimes(1);
     expect(notices[0]).toMatchObject({ message: "This device couldn't start this chat.", untilClosed: true, action: { label: 'Try again' } });
     notices[0].action!.onClick();
-    await vi.waitFor(() => expect(b.continueHere).toHaveBeenCalledTimes(2));
-    expect(again).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(b.continueHere).toHaveBeenCalledTimes(3));
+    expect(again).toHaveBeenCalledTimes(2);
     expect(b.openChat).not.toHaveBeenCalled();
   });
   it('a chat that started keeps nothing aside', async () => {
