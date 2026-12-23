@@ -1182,7 +1182,8 @@ interface ClaudeApi {
   firstRun: FirstRunBridge;
   on: BridgeListeners;
   dialog: {
-    openFile: () => Promise<string[]>;
+    /** `onChosen` (remote pages only): files were picked and their upload has begun; never called for a closed picker. */
+    openFile: (onChosen?: () => void) => Promise<string[]>;
     /** Desktop only: a dropped file's on-disk path (Electron removed File.path). Absent on remote/Android. */
     pathForFile?: (file: File) => string;
     /** Remote pages only (no pathForFile there): send a dropped File to the computer. Null = refused, already announced. */

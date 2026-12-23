@@ -14,6 +14,7 @@ import { AttachmentChip } from './AttachmentChip';
 // "@" file list and long-paste card (both self-contained; this file only hands them the box).
 import { useFileMention } from './composer/use-file-mention';
 import { useLongPaste } from './composer/use-long-paste';
+import { usePendingAttachments } from './composer/use-pending-attachments';
 import { PastedTextDialog } from './composer/PastedTextDialog';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 import { rememberPastedText, inlinePastedText } from '../state/pasted-text-store';
@@ -169,6 +170,13 @@ function isImagePath(p: string): boolean {
 function fileNameFromPath(p: string): string {
   return p.replace(/\\/g, '/').split('/').pop() || p;
 }
+
+/** Stands in the card row while something is still on its way in. */
+const WaitingCard = ({ what }: { what: string }) => (
+  <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
+    Adding {what}…
+  </div>
+);
 
 const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
 
@@ -547,7 +555,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     });
   }, []);
 
-  // A paste is saved in the background: by then another chat may be on screen, so it lands in its own chat's draft.
+  // A saved paste or uploaded file arrives later: by then another chat may be on screen, so it lands in its own chat's draft.
   const changeDraft = (id: string, change: (d: { text: string; attachments: string[] }) => { text: string; attachments: string[] }) => {
     if (id === activeSessionRef.current) {
       const next = change({ text: textValue.current, attachments: filesValue.current.map((a) => a.path) });
@@ -560,10 +568,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     draftsRef.current.set(id, { text: next.text, attachments: chipsFor(next.attachments) });
     writeComposerDraft(`composer:${id}`, next);
   };
+  const attachTo = (id: string, paths: string[]) =>
+    changeDraft(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, ...paths])] }));
+  const uploads = usePendingAttachments();
   const longPaste = useLongPaste({
     sessionId,
     enabled: !minimal,
-    attach: (id, path) => changeDraft(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, path])] })),
+    attach: (id, path) => attachTo(id, [path]),
     insert: (id, words) => changeDraft(id, (d) => ({ text: d.text + words, attachments: d.attachments })),
   });
   const [openPaste, setOpenPaste] = useState<string | null>(null);
@@ -629,15 +640,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = () => {
       // WHY: the context menu identifies a composer-only image paste, while this
       // component keeps ownership of both clipboard serialization and attachments.
+      const id = activeSessionRef.current;
+      const release = uploads.hold(id);
       void window.claude.dialog.saveClipboardImage().then((saved) => {
-        if (saved) addFiles([saved]);
+        if (saved) attachTo(id, [saved]);
         // WHY silent on null/undefined: the menu fires this whenever the clipboard has no words, not knowing a picture is there,
         // so null is usually "nothing to paste"; undefined = a phone cannot paste a picture. Only a call that breaks is announced.
-      }, (err) => announceFailed('attach the pasted image', err));
+      }, (err) => announceFailed('attach the pasted image', err)).finally(release);
     };
     window.addEventListener('youcoded:composer-paste-image', listener);
     return () => window.removeEventListener('youcoded:composer-paste-image', listener);
-  }, [addFiles]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- attachTo and hold only touch refs and state setters
 
   // External "insert a reference token into the composer" entry point ('youcoded:compose-insert', e.g. "Ask
   // about this"). Appended at the END of the draft, never prepended.
@@ -1012,8 +1025,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useRemeasureOnFontOrWidth(inputRef, autoResize);   // a box measured in a stand-in font kept the wrong height
 
   const send = useCallback((force = false) => {
-    // A long paste is still being saved: sending now would leave it behind.
-    if (longPaste.busy(sessionId)) return;
+    // A long paste or an upload is still on its way: sending now would leave it behind.
+    if (longPaste.busy(sessionId) || uploads.busy(sessionId)) return;
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
@@ -1075,7 +1088,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (sendBlocked) return;
+    if (sendBlocked || uploads.busy(sessionId)) return;
     // Cleared here too: the terminal-touch branch below never reaches send().
     if (sessionId) clearChatNotice(sessionId);
     if (minimal && sessionId) sendFromTerminalView();
@@ -1085,16 +1098,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text);
 
   const handleAttachClick = useCallback(async () => {
+    const id = sessionId;
+    // The wait starts when files are chosen, not when the picker opens: a closed picker may never answer.
+    let release: (() => void) | undefined;
     try {
-      const paths = await window.claude.dialog.openFile();
-      if (paths.length > 0) {
-        addFiles(paths);
-      }
+      const paths = await window.claude.dialog.openFile(() => { release ??= uploads.hold(id); });
+      if (paths.length > 0) attachTo(id, paths);
     } catch (err) {
       // A console line alone would leave Attach silently doing nothing.
       announceFailed('open the file picker', err);
-    }
-  }, [addFiles]);
+    } finally { release?.(); }
+  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps -- attachTo and hold only touch refs and state setters
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
     if (!e.clipboardData) return;
@@ -1108,12 +1122,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // first await (the browser empties clipboardData once the event ends). Desktop ignores it.
     const pastedFile = Array.from(e.clipboardData.items ?? []).find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile?.() ?? undefined;
     // The clipboard said it held an image, so "nothing came back" or a rejection is a real failure to report.
+    const id = sessionId;
+    const release = uploads.hold(id);
     try {
       const saved = await window.claude.dialog.saveClipboardImage(pastedFile);
-      if (saved) addFiles([saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
+      if (saved) attachTo(id, [saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
       // undefined = nothing to attach (phone without a readable picture, or an upload that already announced its refusal): silent.
-    } catch (err) { announceFailed('attach the pasted image', err); }
-  }, [addFiles, longPaste.take]);
+    } catch (err) { announceFailed('attach the pasted image', err); } finally { release(); }
+  }, [sessionId, longPaste.take]); // eslint-disable-line react-hooks/exhaustive-deps -- attachTo and hold only touch refs and state setters
 
   // WHY (decisions "Applied from earlier rules"): a file dragged in gets the session-tab drop
   // highlight. Only drags carrying Files light it (a session pill carries none); the depth
@@ -1149,15 +1165,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
     const upload = window.claude?.dialog?.uploadFile;
     if (!upload) return;
+    const release = uploads.hold(sessionId);
     void (async () => {
-      for (const file of files) {
-        const uploaded = await upload(file);
-        if (!uploaded) continue;
-        if (activeSessionRef.current === sessionId) addFiles([uploaded]);
-        else returnToDraftRef.current(sessionId, '', [uploaded]);
-      }
+      try {
+        for (const file of files) {
+          const uploaded = await upload(file);
+          if (uploaded) attachTo(sessionId, [uploaded]);
+        }
+      } finally { release(); }
     })();
-  }, [addFiles, sessionId]);
+  }, [addFiles, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps -- attachTo and hold only touch refs and state setters
 
   const handleDragOver = useCallback((e: DragEvent) => {
     if (carriesFiles(e)) e.preventDefault();
@@ -1219,7 +1236,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {chipChoice.strip}
       {!minimal && !compact && <QuickChips onChipTap={chipChoice.onChip} />}
 
-      {(attachments.length > 0 || longPaste.busy(sessionId)) && (
+      {(attachments.length > 0 || longPaste.busy(sessionId) || uploads.busy(sessionId)) && (
         <div className="scroll-mask-x flex gap-2 px-3 py-2 overflow-x-auto">
           {/* The card lives in AttachmentChip.tsx; the mock-up page renders the same component. */}
           {attachments.map((att) => (
@@ -1232,11 +1249,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             />
           ))}
           {attachments.some((a) => isPastedTextPath(a.path)) && <ScreenMark name="chat/pasted" />}
-          {longPaste.busy(sessionId) && (
-            <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
-              Adding {PASTED_TEXT_LABEL.toLowerCase()}…
-            </div>
-          )}
+          {longPaste.busy(sessionId) && <WaitingCard what={PASTED_TEXT_LABEL.toLowerCase()} />}
+          {uploads.busy(sessionId) && <WaitingCard what="attachment" />}
         </div>
       )}
 

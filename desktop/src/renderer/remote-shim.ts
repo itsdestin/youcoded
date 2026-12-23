@@ -1627,8 +1627,9 @@ export async function disconnectFromHost(): Promise<void> {
   setConnectionMode('local');
 }
 
-/** Browser file picker; uploads each file to the desktop and returns the desktop paths. */
-async function pickAndUploadFiles(): Promise<string[]> {
+/** Browser file picker; uploads each file to the desktop and returns the desktop paths.
+ *  `onChosen` says files were picked and their upload has begun (not called when the picker is closed). */
+async function pickAndUploadFiles(onChosen?: () => void): Promise<string[]> {
   const paths: string[] = [];
   const files = await new Promise<FileList | null>((resolve) => {
     const input = document.createElement('input');
@@ -1652,6 +1653,7 @@ async function pickAndUploadFiles(): Promise<string[]> {
   });
 
   if (!files || files.length === 0) return [];
+  onChosen?.();
 
   for (const file of Array.from(files)) {
     const uploaded = await uploadFileToDesktop(file);
@@ -1933,8 +1935,8 @@ export function installShim(): void {
     dialog: {
       // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
       // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
-      openFile: () => (targetUrl || !isAndroidAppPage())
-        ? pickAndUploadFiles()                   // Remote — pick on device, upload to desktop
+      openFile: (onChosen?: () => void) => (targetUrl || !isAndroidAppPage())
+        ? pickAndUploadFiles(onChosen)           // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
         // A failure rejects, so the caller says Attach did not work; cancelling answers with nothing.
         : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? [])
