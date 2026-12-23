@@ -1203,7 +1203,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Shape: shared/pages-types.ts PagesBridge.
   pages: {
     list: () => ipcRenderer.invoke(IPC.PAGES_LIST),
-    get: (id: string) => ipcRenderer.invoke(IPC.PAGES_GET, { id }),
+    get: (id: string, opts?: { dataOnly?: boolean }) => ipcRenderer.invoke(IPC.PAGES_GET, { id, ...(opts?.dataOnly ? { dataOnly: true } : {}) }),
     setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke(IPC.PAGES_SET_PINNED, { id, pinned }),
     setData: (id: string, data: unknown, edit?: unknown) => ipcRenderer.invoke(IPC.PAGES_SET_DATA, { id, data, edit }),
     onChanged: (cb: (pages: any[]) => void) => {
