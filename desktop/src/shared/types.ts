@@ -583,6 +583,9 @@ export interface SessionContext {
     /** There, but it could not be read, so the assistant did not get it. */
     unreadable?: boolean;
   } | null;
+  /** Several every-project files: Antigravity's (its folder's and each plugin's rules), or the one file and
+   *  what it `@`-imports. */
+  globalInstructionFiles?: Array<ProjectInstructionSummary & { plugin?: string }>;
   /** Where the every-project file lives, set by engines that read it: the pop-up offers to create it there. */
   userInstructionsPath?: string;
   /** Commands, rules-folder files and helpers read from `.claude` folders (never an engine's built-ins). */
@@ -602,8 +605,7 @@ export interface SessionContext {
   droppedMcpServers?: string[] | null;
 
   // ── Antigravity only (assembledBy 'antigravity'). All optional: older records and the other engines never carry them. ──
-  /** Antigravity can read several every-project files (its folder's and each plugin's rules). */
-  globalInstructionFiles?: Array<{ path: string; truncated: boolean; note?: string | null; plugin?: string }>;
+
   /** What the engine itself reported: effort, mode, plan name and its own version, each in its own words. */
   engineFacts?: { effort?: string; mode?: string; plan?: string; version?: string };
   /** Offered commands no scanned folder explains. No claim of origin. */

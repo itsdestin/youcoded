@@ -32,7 +32,7 @@ import { readOnlyChecksFor } from './tools/readonly-guard';
 import { getShell } from './tools/bash';
 import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule, type WorkingPermissionMode } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
-import { everyProjectInstructionsPath, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
+import { everyProjectInstructionsPath, instructionSummaries, nearestInstructionFile, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { refusedTools, resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
 import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
@@ -1036,10 +1036,6 @@ export class NativeSessionHost extends EventEmitter {
   private buildSessionContext(entry: LiveEntry): SessionContext {
     const session = entry.session;
     const inv = session.contextInventory();
-    const captured = entry.projectInstructionFiles ?? [];
-    // The every-project file is told apart here: it belongs to the pop-up's Global tab.
-    const files = captured.filter((f) => f.scope !== 'user');
-    const own = captured.find((f) => f.scope === 'user');
     const ruleFiles = inv.ruleFiles.map((r) => ({
       name: path.basename(r.path), path: r.path, scope: 'project' as const,
       when: r.globs.length === 1 ? r.globs[0] : `${r.globs[0]} +${r.globs.length - 1} more`,
@@ -1058,11 +1054,7 @@ export class NativeSessionHost extends EventEmitter {
       systemPrompt: inv.systemPrompt,
       // Project instructions have their own tab.
       systemPromptSections: inv.promptParts.filter((p) => p.id !== 'project'),
-      projectInstructions: files.length
-        ? { path: files[files.length - 1].path, truncated: files[files.length - 1].truncated, note: files[files.length - 1].note ?? null }
-        : null,
-      projectInstructionFiles: files.map(f => ({ path: f.path, truncated: f.truncated, note: f.note ?? null, ...(f.notUsed ? { notUsed: f.notUsed } : {}) })),
-      userInstructions: own ? { path: own.path, truncated: own.truncated, note: own.note ?? null, ...(own.unreadable ? { unreadable: true } : {}) } : null,
+      ...instructionSummaries(entry.projectInstructionFiles ?? []),
       userInstructionsPath: everyProjectInstructionsPath(),
       ...(ruleFiles.length ? { ruleFiles } : {}),
       ...(helperFiles.length ? { helperFiles } : {}),
@@ -1109,7 +1101,7 @@ export class NativeSessionHost extends EventEmitter {
     if (kind === 'project' || kind === 'user') {
       const files = (entry.projectInstructionFiles ?? []).filter((f) => (f.scope === 'user') === (kind === 'user'));
       // `id` only selects from the captured list; it is never read as a path.
-      const found = id && kind === 'project' ? files.find(f => f.path === id) : files[files.length - 1];
+      const found = id ? files.find(f => f.path === id) : nearestInstructionFile(files);
       if (!found) return { error: 'not-found' };
       if (found.unreadable) return { error: 'unreadable' };
       return { path: found.path, text: found.text, full: found.full, truncated: found.truncated };
