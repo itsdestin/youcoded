@@ -199,7 +199,8 @@ export async function prepareProjectInstructions(cwd: string, budgetTokens: numb
     const source = sources[index];
     const reserved = kept.slice(at + 1).reduce((n, i) => n + notices[i].length, 0);
     const share = Math.max(notices[index].length, remaining - reserved);
-    const fitted = fitProjectInstructions(source.full, Math.floor(share / 4), source.path);
+    // Not rounded down to whole tokens: a file that fits its share exactly would lose its last characters.
+    const fitted = fitProjectInstructions(source.full, share / 4, source.path);
     const text = fitted.text.length <= share ? fitted.text : notices[index];
     const truncated = fitted.truncated || text !== source.full;
     remaining -= text.length;
