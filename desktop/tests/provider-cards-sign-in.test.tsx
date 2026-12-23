@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Settings → Cloud providers: what a sign-in card shows while the browser is open and after it ends.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { ChatGptBlock, OpenRouterBlock } from '../src/renderer/components/ModelProviderBlocks';
 import { ProviderSignInCard } from '../src/renderer/components/SignInNotices';
@@ -53,6 +53,18 @@ describe('the ChatGPT card while the browser is open', () => {
     expect(screen.queryByText('Waiting for the browser…')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Details'));
     expect(screen.getByText('access_denied')).toBeInTheDocument();
+  });
+});
+
+describe('the ChatGPT card after signing out', () => {
+  it('offers Sign in again when the sign-in happened while the card was open', async () => {
+    status = { state: 'signed-in', email: 'a@example.com', plan: 'plus' };
+    chatgpt.signOut.mockImplementationOnce(async () => { status = { state: 'signed-out' }; return true; });
+    render(<ChatGptBlock />);
+    await screen.findByRole('button', { name: 'Sign out' });
+    act(() => markSignedIn('chatgpt'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('button', { name: 'Sign in with ChatGPT' })).toBeInTheDocument();
   });
 });
 

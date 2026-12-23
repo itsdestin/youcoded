@@ -367,6 +367,8 @@ export function ChatGptBlock() {
     try {
       const ok = await verb();
       if (!ok) setNote(failText);
+      // Sign out is the only verb here: a kept 'signed-in' outcome would leave the card with no Sign in button.
+      else resetSignIn('chatgpt');
       await refresh();
       // A sign-out can leave the same state but still change main's rows.
       invalidateProviderTypeCache();
