@@ -20,7 +20,7 @@ import { getGithubClient, fetchGithubLogin as realFetchGithubLogin } from './git
 export interface ConnectDonePayload {
   ok: boolean;
   login?: string;
-  /** Typed reason: 'expired' | 'denied' | 'network' | 'cancelled' | 'login-failed'. */
+  /** Typed reason: 'expired' | 'denied' | 'network' | 'refused' | 'cancelled' | 'login-failed' | 'unknown'. */
   error?: string;
 }
 
@@ -210,11 +210,11 @@ export async function disconnectGithub(): Promise<{ ok: true }> {
   return { ok: true };
 }
 
-/** Map a thrown value to its typed reason string, defaulting to 'network'. */
+/** Map a thrown value to its typed reason string; an unknown one must not name a cause. */
 function reasonOf(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg === 'expired' || msg === 'denied' || msg === 'cancelled' || msg === 'network') {
+  if (msg === 'expired' || msg === 'denied' || msg === 'cancelled' || msg === 'network' || msg === 'refused') {
     return msg;
   }
-  return 'network';
+  return 'unknown';
 }

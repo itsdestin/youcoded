@@ -237,7 +237,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           {/* An unknown provider reads as Claude Code, so nothing is sent until the chat's own row is in. */}
-          <InputBar ref={inputBarRef} sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onResumeCommand={openResume} onOpenModelPicker={openModelPicker} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          <InputBar ref={inputBarRef} sessionId={viewedSession} folder={current?.cwd} compact toastClearance provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onResumeCommand={openResume} onOpenModelPicker={openModelPicker} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
         <CloseChatPrompt
           chatId={closePromptFor}
