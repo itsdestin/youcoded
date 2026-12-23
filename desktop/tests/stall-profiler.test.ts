@@ -57,6 +57,22 @@ describe('StallProfiler', () => {
     expect(files.some((f) => f.includes('T10-06-00'))).toBe(true);
   });
 
+  // Stopping V8's only profile throws its profiler away, and the next start froze the app for 0.2-0.35 s.
+  it('keeps a second profile running across a rotation', async () => {
+    const calls: string[] = [];
+    const post = inspector.Session.prototype.post;
+    vi.spyOn(inspector.Session.prototype, 'post').mockImplementation(function (this: inspector.Session, ...a: any[]) { calls.push(String(a[0])); return (post as any).apply(this, a); });
+    vi.spyOn(inspector.console, 'profile').mockImplementation(() => { calls.push('bridge on'); });
+    vi.spyOn(inspector.console, 'profileEnd').mockImplementation(() => { calls.push('bridge off'); });
+    const p = new StallProfiler({ dir: tmp() });
+    expect(p.start()).toBe(true);
+    calls.length = 0;
+    await p.onStall(Date.now(), 3000);
+    expect(calls).toEqual(['bridge on', 'Profiler.stop', 'Profiler.start', 'bridge off']);
+    await p.stop();
+    vi.restoreAllMocks();
+  });
+
   it('YOUCODED_STALL_PROFILER=0 turns it off entirely', () => {
     expect(stallProfilerDisabled({ YOUCODED_STALL_PROFILER: '0' })).toBe(true);
     expect(createStallProfiler({ dir: tmp() }, { YOUCODED_STALL_PROFILER: '0' })).toBeNull();

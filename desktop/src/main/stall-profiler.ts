@@ -11,13 +11,14 @@ export const STALL_PROFILE_MIN_MS = 2000;
 /** Short stalls (timer-driven, ~140-350 ms) are sampled too: one per SHORT_EVERY_MS, saved at the next
  *  scheduled rotation so no extra restart. 120 ms is just above the recorder's 100 ms floor. */
 export const SHORT_STALL_PROFILE_MS = 120;
-/** The profiler's own restart blocks 50-170 ms; a stall ending this soon after a rotation is likely that. */
+/** Saving a window serialises and writes it; a stall ending this soon after a rotation is likely that. */
 const AFTER_ROTATE_IGNORE_MS = 2000;
 const SHORT_EVERY_MS = 10 * 60_000;
 /** Short-stall files have their own cap, so they can never push a long freeze's profile out. */
 const SHORT_MAX_FILES = 3;
 const SHORT_PREFIX = 'short-stall-';
-// Long on purpose: Profiler.start itself blocks the main thread 50-170 ms. Saved files are cut to SAVE_SPAN_MS.
+const BRIDGE = 'yc-stall-rotate';
+// Saved files are cut to SAVE_SPAN_MS, so a long window costs only the samples held in memory.
 const WINDOW_MS = 10 * 60_000;
 /** How much profile before the first stall a saved file keeps. */
 const SAVE_SPAN_MS = 30_000;
@@ -132,10 +133,16 @@ export class StallProfiler {
   private rotate(): Window | null {
     if (!this.session) return null;
     try {
-      const { profile } = this.post('Profiler.stop');
-      const w: Window = { startedAt: this.windowStart, endedAt: this.now(), profile };
-      this.windowStart = w.endedAt;
-      this.post('Profiler.start');
+      // WHY the second profile held across the swap: V8 throws its profiler away when the last one stops, and the next
+      // start re-reads every compiled function, freezing the app for 0.2-0.35 s. With one still running it costs under 1 ms.
+      let w: Window;
+      inspector.console.profile(BRIDGE);
+      try {
+        const { profile } = this.post('Profiler.stop');
+        w = { startedAt: this.windowStart, endedAt: this.now(), profile };
+        this.windowStart = w.endedAt;
+        this.post('Profiler.start');
+      } finally { inspector.console.profileEnd(BRIDGE); }
       this.done.push(w);
       this.saveNotedShortStall(w);
       // Three: the stall's window, the one before (a rotation may land during the save gap) and the flush's own.
