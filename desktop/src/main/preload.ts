@@ -497,10 +497,10 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // focusSessionId only comes from the remote shim.
-    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null) => void) => {
+    // focusSessionId only comes from the remote shim; `resume` (a crashed chat's ids) only from this app.
+    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void) => {
       // exitCode tells a clean exit from 'session-died'.
-      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0) => cb(id, exitCode);
+      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => cb(id, exitCode, undefined, resume);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
       return handler;
     },
@@ -888,6 +888,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.FIRST_RUN_SUBMIT_API_KEY, { key, service }),
     cancelAuth: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_CANCEL_AUTH),
     skip: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_SKIP),
+    continueWithoutGit: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_CONTINUE_WITHOUT_GIT),
     localSetup: (): Promise<any> => ipcRenderer.invoke(IPC.FIRST_RUN_LOCAL_SETUP),
     connectLocalApp: (baseUrl: string, name: string): Promise<{ ok: boolean; message?: string }> =>
       ipcRenderer.invoke(IPC.FIRST_RUN_CONNECT_LOCAL_APP, { baseUrl, name }),
@@ -1091,6 +1092,7 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_CANCEL_SIGN_IN)),
   },
   network: shared.network,
+  mcp: shared.mcp,
   search: shared.search,
   // Security: main clamps maxBytes (shared/read-head.ts) and refuses sensitive paths.
   fs: shared.fs,
@@ -1098,6 +1100,8 @@ contextBridge.exposeInMainWorld('claude', {
   arcade: shared.arcade,
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
+  assistants: shared.assistants,
+  linkedAgents: shared.linkedAgents,
   specialists: {
     ...shared.specialists,
     list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ipcRenderer.invoke('specialists:list', opts),
@@ -1246,6 +1250,7 @@ contextBridge.exposeInMainWorld('claude', {
     updates: () => ipcRenderer.invoke(IPC.PAGESHARE_UPDATES),
     state: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_STATE, { pageId }),
     listing: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_LISTING, { pageId }),
+    browse: () => ipcRenderer.invoke(IPC.PAGESHARE_BROWSE),
     updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
     keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
     onUpdateChanged: (cb: (list: any[]) => void) => {
@@ -1282,7 +1287,7 @@ contextBridge.exposeInMainWorld('claude', {
   office: {
     ...shared.office,
     // After a restore, the editor holding the token reopens its file (EditorFrame).
-    onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
+    onChanged: (cb: (p: { path: string; token: string; outside?: boolean }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
     // Before its window closes, its editors journal their newest edits (main/office/office-journal-sync.ts) — desktop only.
     onJournalRequest: (cb: (id: string) => void) => officePush(IPC.OFFICE_JOURNAL_REQUEST, cb),
     journalDone: (id: string) => ipcRenderer.send(IPC.OFFICE_JOURNAL_DONE, { id }),

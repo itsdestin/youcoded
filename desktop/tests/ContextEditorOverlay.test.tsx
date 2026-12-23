@@ -20,7 +20,7 @@ it('omits the project-file metadata row but retains its plain edit explanation',
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('Project instructions.');
   expect(dialog.textContent).not.toContain('4.1 KB');
-  const explanation = screen.getByText(/Editing this changes how Claude behaves/).closest('div')!;
+  const explanation = screen.getByText(/Editing this changes how your assistant behaves/).closest('div')!;
   expect(explanation.className).not.toContain('bg-inset');
 });
 it('keeps the global-file metadata and warning untouched', () => {
@@ -149,4 +149,25 @@ it('is drawn over the whole window, not inside the screen that opened it', () =>
   const { container } = render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
   expect(container.querySelector('[role="dialog"]')).toBeNull();
   expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+describe('ContextEditorOverlay — a file that is gone or closed to us', () => {
+  it.each([
+    ['moved or deleted', 'not-a-context-file', 'This file was moved or deleted.'],
+    ['not allowed', "EACCES: permission denied, open '/tmp/CLAUDE.md'", 'This computer didn’t allow YouCoded to read this file.'],
+  ])('says so in words when it is %s', async (_name, error, words) => {
+    (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: false, error }) } };
+    render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it('tells you to copy your text when it disappears before Save', async () => {
+    const read = vi.fn().mockResolvedValueOnce({ ok: true, content: 'a' }).mockResolvedValue({ ok: false, error: 'not-a-context-file' });
+    (window as any).claude = { project: { readContextFile: read, writeContextFile: vi.fn() } };
+    render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+    await startEditing();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' }), { target: { value: 'b' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Save/ })); });
+    expect(await screen.findByText('This file was moved or deleted. Copy your text before closing.')).toBeInTheDocument();
+  });
 });

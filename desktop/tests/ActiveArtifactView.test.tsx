@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } 
 import { render, act, fireEvent, cleanup, renderHook, waitFor, within } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { ActiveArtifactView, type ActiveArtifactHandle } from '../src/renderer/components/artifact-views/ActiveArtifactView';
+import { withLineEndings } from '../src/renderer/components/artifact-views/line-endings';
 import { setConnectionMode } from '../src/renderer/platform';
 import { useArtifactContent, contentPathFor } from '../src/renderer/components/artifact-views/useArtifactContent';
 import { addComment, __resetDocCommentsStoreForTest } from '../src/renderer/state/doc-comments-store';
@@ -111,6 +112,19 @@ describe('edit and save guards', () => {
       expect(bin.ref.current!.isEditable).toBe(false);
       const big = mountView({ content: null, contentInfo: { sizeBytes: 5e6 } });
       expect(big.ref.current!.isEditable).toBe(false);
+    });
+
+    // Earlier versions is for text the assistant can rewrite; on a picture it would only ever be empty.
+    it('offers Earlier versions for a text file, not for a picture or an unreadable binary', () => {
+      (window as any).claude.capabilities = { projectWrites: true };
+      const offered = (overrides: object) => {
+        const onEditStateChange = vi.fn();
+        mountView({ onEditStateChange, ...overrides }).utils.unmount();
+        return onEditStateChange.mock.calls.at(-1)![0].versions;
+      };
+      expect(offered({})).toBe(true);
+      expect(offered({ artifact: { id: 'a3', kind: 'internal', path: 'photo.png' } as any, content: null })).toBe(false);
+      expect(offered({ artifact: { id: 'a4', kind: 'internal', path: 'blob.dat' } as any, content: null, contentInfo: { binary: true } })).toBe(false);
     });
 
     // A file served as a PREFIX offers no Edit: saving would write the prefix over the whole file.
@@ -269,6 +283,41 @@ describe('edit and save guards', () => {
     });
 
     // The conflict banner's diff box is the only scroller, so UnifiedDiff gets `fill` (no "Show more" button).
+    // Reading or delivering the file also sends a change event: unsaved typing alone is not a conflict.
+    it('raises no conflict when the file on disk is still the one being edited, and takes its new token', async () => {
+      const { ref, utils } = mountView({ content: 'hello' });
+      await act(async () => { ref.current!.startEdit(); });
+      await act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'hello, typing' } }); });
+      get.mockResolvedValue({ ok: true, content: 'hello', orphan: false, mtimeMs: 77 });
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'change' }); });
+      expect(utils.queryByText(/changed on disk while you were editing/i)).toBeNull();
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][6]).toEqual({ baseMtimeMs: 77 });
+      utils.unmount();
+    });
+
+    // Editors hand text back with LF only: a Windows-style file must not be rewritten line by line.
+    it('keeps a Windows file’s line endings, and undoing the typing is not an unsaved change', async () => {
+      get.mockResolvedValue({ ok: true, content: 'a\r\nb\r\n', orphan: false, mtimeMs: 42 });
+      const { ref, utils } = mountView({ content: 'a\r\nb\r\n' });
+      await act(async () => { ref.current!.startEdit(); });
+      const type = (value: string) => act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value } }); });
+      await type('a\nB\n');
+      await type('a\nb\n');
+      expect(ref.current!.dirty).toBe(false);
+      await type('a\nB\nc\n');
+      expect(ref.current!.dirty).toBe(true);
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][4]).toBe('a\r\nB\r\nc\r\n');
+      utils.unmount();
+    });
+
+    it('writes a file with mixed endings back untouched when nothing changed, and LF files stay LF', () => {
+      expect(withLineEndings('a\nb\nc\n', 'a\r\nb\nc\r\n')).toBe('a\r\nb\nc\r\n');
+      expect(withLineEndings('x\ny\n', 'a\nb\n')).toBe('x\ny\n');
+      expect(withLineEndings('x\ny\n', 'a\r\nb\nc\n')).toBe('x\ny\n');
+    });
+
     it('the conflict diff has no "Show more lines" button — the banner box is the only scroller', async () => {
       save.mockResolvedValue({ ok: false, error: 'conflict' });
       get.mockResolvedValue({ ok: true, content: 'disk version', orphan: false, mtimeMs: 99 });
@@ -338,6 +387,17 @@ describe('edit and save guards', () => {
       await waitFor(() => expect(onDiskRead).toHaveBeenCalledWith(expect.objectContaining({ content: 'WHOLE' })));
       expect(got).toEqual([]);
       window.removeEventListener('youcoded:notice', on);
+      view.utils.unmount();
+    });
+
+    it('a change on disk after "Load the whole file" re-reads all of it, not the first part', async () => {
+      const onDiskRead = vi.fn();
+      const view = mountView({ content: 'PREFIX', contentInfo: { sizeBytes: 9_000_000, truncated: true }, onDiskRead });
+      get.mockResolvedValue({ ok: true, content: 'WHOLE', binary: false, truncated: false, sizeBytes: 9_000_000, mtimeMs: 3 });
+      await act(async () => { fireEvent.click(view.utils.getByRole('button', { name: /Load the whole file/i })); });
+      get.mockClear();
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: 'a1', kind: 'modify' }); });
+      expect(get).toHaveBeenCalledWith('/proj', 'a1', { full: true });
       view.utils.unmount();
     });
 

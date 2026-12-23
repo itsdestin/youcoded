@@ -12,6 +12,14 @@ const REFRESH_DEBOUNCE_MS = 300;
 // lets them through (matches the path form of the id only).
 const IGNORE_RULE_FILE = /(^|[/\\])\.git(ignore|attributes)$/;
 
+/** Can this artifacts:changed event alter what git says about the open file? Another file's edit cannot; a null
+ *  id means the sender could not name the file (exclude handler, Android append-version). */
+export function changeTouchesFile(evt: any, projectRoot: string, relPath: string, artifactId?: string | null): boolean {
+  if (evt?.projectRoot !== projectRoot) return false;
+  const id = evt?.artifactId;
+  return id == null || IGNORE_RULE_FILE.test(id) || id === relPath || id === artifactId;
+}
+
 export function useGitFileStatus(
   projectRoot: string,
   relPath: string | null,
@@ -48,12 +56,7 @@ export function useGitFileStatus(
     // undebounced (producers already coalesce; GitReviewView above must not disagree).
     const offGit = api.onChanged?.(() => refresh()) ?? (() => {});
     const offArtifacts = window.claude?.artifacts?.onChanged?.((evt: any) => {
-      if (evt?.projectRoot !== projectRoot) return;
-      // Another file's edit cannot change this status. A null id means the sender could not name
-      // the file (exclude handler, Android append-version): refresh.
-      const id = evt?.artifactId;
-      if (id != null && !IGNORE_RULE_FILE.test(id) && id !== relPath && id !== artifactId) return;
-      refreshSoon();
+      if (changeTouchesFile(evt, projectRoot, relPath!, artifactId)) refreshSoon();
     }) ?? (() => {});
 
     return () => {

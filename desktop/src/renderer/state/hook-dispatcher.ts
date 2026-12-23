@@ -24,7 +24,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
       // Validated: an unknown mode from another build shows the generic row.
       const rawMode = payload.permissionMode;
       const permissionMode =
-        rawMode === 'ask' || rawMode === 'auto-edit' || rawMode === 'full-auto' ? rawMode : undefined;
+        rawMode === 'ask' || rawMode === 'auto-edit' || rawMode === 'plan' || rawMode === 'full-auto' ? rawMode : undefined;
 
       if (!requestId) return null;
 

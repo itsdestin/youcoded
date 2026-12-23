@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { OfficeFile, OfficeKind } from '../../shared/office-types';
 import { casWrite, CAS_REPLACE_ANY, type CasExpectation } from '../artifacts/cas-write';
 import { log } from '../logger';
+import { surelyGone } from './office-recovery';
 
 const RECENT_MAX = 12;
 const FILE = 'office-recent.json';
@@ -20,16 +21,21 @@ export interface RecentOptions {
   stat?: (p: string) => Promise<{ isFile(): boolean }>;
 }
 
-async function stillThere(files: OfficeFile[], opts: RecentOptions): Promise<OfficeFile[]> {
-  const stat = opts.stat ?? ((p: string) => fsp.stat(p));
+/** The files `keep` says yes to; one that takes too long to answer is kept. */
+async function keeping(files: OfficeFile[], keep: (p: string) => Promise<boolean>, opts: RecentOptions): Promise<OfficeFile[]> {
   const ms = opts.statTimeoutMs ?? STAT_TIMEOUT_MS;
-  const here = await Promise.all(files.map((f) => {
+  const kept = await Promise.all(files.map((f) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const slow = new Promise<boolean>((r) => { timer = setTimeout(() => r(true), ms); });
-    const answer = stat(f.path).then((s) => s.isFile(), () => false);
-    return Promise.race([answer, slow]).finally(() => clearTimeout(timer));
+    return Promise.race([keep(f.path), slow]).finally(() => clearTimeout(timer));
   }));
-  return files.filter((_, i) => here[i]);
+  return files.filter((_, i) => kept[i]);
+}
+
+/** What Recent shows: the files that can be opened now. */
+function stillThere(files: OfficeFile[], opts: RecentOptions): Promise<OfficeFile[]> {
+  const stat = opts.stat ?? ((p: string) => fsp.stat(p));
+  return keeping(files, (p) => stat(p).then((s) => s.isFile(), () => false), opts);
 }
 
 const KINDS: ReadonlySet<OfficeKind> = new Set(['document', 'spreadsheet', 'presentation']);
@@ -89,8 +95,9 @@ export function idle(): Promise<void> {
 async function addNow(userData: string, file: OfficeFile, opts: RecentOptions): Promise<void> {
   for (let i = 0; i < MAX_TRIES; i++) {
     const { files: onDisk, expect } = await read(userData);
-    // Pruned here too, or deleted files keep taking places.
-    const files = await stillThere(onDisk.filter((f) => f.path !== file.path), opts);
+    // Pruned here too, or deleted files keep taking places. Only files surely gone: one on an unplugged drive is
+    // hidden by list() but comes back with the drive.
+    const files = await keeping(onDisk.filter((f) => f.path !== file.path), async (p) => !(await surelyGone(p)), opts);
     const next: Stored = {
       // Unique within a millisecond.
       updatedAt: `${new Date().toISOString()}#${process.pid}.${Math.random().toString(36).slice(2, 10)}`,

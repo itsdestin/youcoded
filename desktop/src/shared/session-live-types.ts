@@ -13,6 +13,10 @@ export interface QueuedItem { queueId: string; content: string; timestamp: numbe
 
 export interface PromptCardButton { label: string; input: string; submitInput?: string; pick?: { signature: string; index: number } }
 
+/** `offer` = not pressed; `waiting` = counting down; `missed` = the reset passed unsent (app closed, asleep, blocked). */
+export interface LimitResumeView { phase: 'offer' | 'waiting' | 'missed'; resetsAt: number }
+export type LimitResumeAction = 'arm' | 'cancel' | 'continue';
+
 export type SessionLiveBody =
   /** Confirmed addressed API abort: lifecycle only, not a fabricated transcript/history record. */
   | { kind: 'stop-confirmed'; id: string; userUuid: string; at: number }
@@ -35,6 +39,8 @@ export type SessionLiveBody =
   /** A card for a question Claude Code is asking in its own terminal (usage limit, trust folder, resume, ...). */
   | { kind: 'prompt-show'; promptId: string; title: string; description?: string; buttons: PromptCardButton[]; defaultIndex?: number }
   | { kind: 'prompt-dismiss'; promptId: string }
+  /** "Continue when my limit resets" (main/limit-resume.ts): what the row under a stopped chat shows; null = nothing. */
+  | { kind: 'limit-resume'; limit: LimitResumeView | null }
   /**
    * The computer's own reading of a Claude Code turn: "may be stuck" (the spinner stopped moving, or nothing at all came from Claude Code),
    * or back to ok. Sent only when it changes; the computer is the ONLY writer of this reading.

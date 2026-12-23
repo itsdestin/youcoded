@@ -40,6 +40,8 @@ export const GUIDE_STOPS: readonly GuideStop[] = [
   {
     id: 'sessions',
     text: 'A session is one conversation with the assistant, working in one folder. Pick the folder and the model here, then start the session; each session gets its own tab along the top.',
+    // Replayed with a chat already open, the form is not on screen.
+    textWhenMissing: 'A session is one conversation with the assistant, working in one folder, with its own tab along the top. To start another, open All sessions beside the tabs and choose New session.',
     screen: 'welcome-form',
     anchor: 'new-session-form',
     pose: 'inquisitive',

@@ -40,3 +40,19 @@ describe('custom file vs stock chime sleep', () => {
     expect(suspend).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('a custom file that has gone', () => {
+  it('plays the default chime instead of nothing', async () => {
+    vi.stubGlobal('fetch', async () => { throw new TypeError('Failed to fetch'); });
+    vi.stubGlobal('Audio', class { volume = 1; play = async () => { throw new Error('no supported source'); }; });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const chime = vi.spyOn(FakeCtx.prototype, 'createOscillator');
+    const sounds = await import('../src/renderer/utils/sounds');
+    sounds.setSelectedPresetId('attention', sounds.CUSTOM_SOUND_ID);
+    sounds.setCustomSoundPath('attention', '/home/u/Sounds/moved.mp3');
+    sounds.playSound('attention');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(chime).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});

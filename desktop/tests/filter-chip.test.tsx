@@ -54,11 +54,11 @@ describe('FilterChip', () => {
 
 describe('MarketplaceFilterBar after the extraction', () => {
   // The marketplace bar uses two pick-one dropdowns, not chips; the skills drawer still uses FilterChip.
-  it('draws no pick-any chips — Vibe and Show are dropdowns', () => {
+  it('draws no pick-any chips — its choices are dropdowns', () => {
     render(<MarketplaceFilterBar value={emptyFilter()} onChange={() => {}} />);
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
-    expect(screen.getByLabelText('Vibe')).toBeTruthy();
-    expect(screen.getByLabelText('Show')).toBeTruthy();
+    expect(screen.getByLabelText('What it does')).toBeTruthy();
+    expect(screen.getByLabelText('Sort')).toBeTruthy();
   });
 
 });

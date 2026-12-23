@@ -28,6 +28,8 @@ import { queueChannels } from './queue';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
 import { specialistsChannels } from './specialists';
+import { assistantsChannels } from './assistants';
+import { linkedAgentsChannels } from './linked-agents';
 import { modelChannels } from './model';
 import { handoffChannels } from './handoff';
 import { providerChannels } from './provider';
@@ -36,6 +38,7 @@ import { openrouterChannels } from './openrouter';
 import { antigravityChannels } from './antigravity';
 import { claudeCodeChannels } from './claude-code';
 import { searchChannels } from './search';
+import { mcpChannels } from './mcp';
 import { engineChannels } from './engine';
 import { modelsChannels } from './models';
 import { artifactsChannels } from './artifacts';
@@ -92,6 +95,8 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...nativeChannels,
   ...permissionsChannels,
   ...specialistsChannels,
+  ...assistantsChannels,
+  ...linkedAgentsChannels,
   ...modelChannels,
   ...handoffChannels,
   ...providerChannels,
@@ -100,6 +105,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...antigravityChannels,
   ...claudeCodeChannels,
   ...searchChannels,
+  ...mcpChannels,
   ...engineChannels,
   ...modelsChannels,
   ...artifactsChannels,
