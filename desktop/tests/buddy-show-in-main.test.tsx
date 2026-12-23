@@ -35,6 +35,12 @@ describe('buddy:open-main', () => {
     expect(send.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'terminal', keyBox: false, sessionId: 's2' }]);
   });
 
+  it('passes a request for Local models on to the app', () => {
+    const send = mainWindow();
+    channel.handler({ show: 'local-models' });
+    expect(send.mock.calls[1]).toEqual(['ui:action:received', { type: '_BUDDY_SHOW', show: 'local-models', keyBox: false, sessionId: 's2' }]);
+  });
+
   it('brings forward the window that owns the chat for a screen about that chat', () => {
     const main = mainWindow();
     const owner = vi.fn();
@@ -100,6 +106,13 @@ describe('the app opening what the buddy asked for', () => {
     expect(open.terminal).not.toHaveBeenCalled();
     act(() => { view.result.current.setSessionId('s2'); });
     expect(open.terminal).toHaveBeenCalledWith('s2');
+    off();
+  });
+
+  it('opens Local models when the free choice was the button', () => {
+    const { open, view, off } = app();
+    act(() => { view.result.current.ask({ type: '_BUDDY_SHOW', show: 'local-models', sessionId: 's1' }); });
+    expect((open.providers.mock.calls[0][0] as CustomEvent).detail).toEqual({ page: 'local' });
     off();
   });
 

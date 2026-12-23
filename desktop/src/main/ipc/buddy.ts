@@ -180,7 +180,7 @@ export const buddyChannels: MainChannelDef[] = [
     handler: (request) => {
       const sid = manager().getViewedSession();
       // Resuming and providers are the main window's; anything about the viewed chat goes to where it lives.
-      const own = !request?.resume && request?.show !== 'resume' && request?.show !== 'providers' && sid ? deps.ownerWindow?.(sid) : null;
+      const own = !request?.resume && request?.show !== 'resume' && request?.show !== 'providers' && request?.show !== 'local-models' && sid ? deps.ownerWindow?.(sid) : null;
       const main = own && !own.isDestroyed() ? own : deps.getMainWindow?.();
       const win = main && !main.isDestroyed() ? main : null;
       if (!win) {
@@ -196,7 +196,7 @@ export const buddyChannels: MainChannelDef[] = [
       if (sid) win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
       // A buddy button whose screen only the main window has. Renderer input: only known screens get through.
       const show = request?.show;
-      if (show === 'resume' || show === 'providers' || show === 'model' || show === 'terminal' || show === 'specialists' || show === 'agents' || show === 'assistants') {
+      if (show === 'resume' || show === 'providers' || show === 'local-models' || show === 'model' || show === 'terminal' || show === 'specialists' || show === 'agents' || show === 'assistants') {
         win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
       }
     },

@@ -154,7 +154,10 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   // These screens exist only in the main window, so the buddy brings it up with that screen open.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
   const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
-  const openProviders = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'providers', keyBox: takeOpenRouterKeyRequest() }); }, []);
+  const openProviders = useCallback((e?: Event) => {
+    if ((e as CustomEvent | undefined)?.detail?.page === 'local') void window.claude.buddy?.openMain?.({ show: 'local-models' });
+    else void window.claude.buddy?.openMain?.({ show: 'providers', keyBox: takeOpenRouterKeyRequest() });
+  }, []);
   // "Manage models…" asks by window event.
   useEffect(() => {
     window.addEventListener('youcoded:open-model-providers', openProviders);

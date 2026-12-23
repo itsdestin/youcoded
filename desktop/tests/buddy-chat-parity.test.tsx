@@ -122,6 +122,9 @@ describe('buddy buttons whose screen is in the main window', () => {
     openMain.mockClear();
     act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }); // "Manage models…"
     expect(openMain).toHaveBeenLastCalledWith({ show: 'providers', keyBox: false });
+    // "Free, on this computer" lands on Local models, not Cloud providers.
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-model-providers', { detail: { page: 'local' } })); });
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'local-models' });
     act(() => { openTerminalView('s1'); }); // a card's "Open terminal view"
     expect(openMain).toHaveBeenLastCalledWith({ show: 'terminal' });
     // A hire card's "Choose specialist models", and the model list's "Set up" for another agent.
