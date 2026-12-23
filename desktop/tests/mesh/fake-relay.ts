@@ -10,7 +10,7 @@ import { verifySig, type DeviceIdentity } from '../../src/main/mesh/crypto/ident
 import type { RelayClient } from '../../src/main/mesh/relay-client';
 import { randomBytes } from 'crypto';
 import { deviceIdFor, setIdFor } from '../../src/main/mesh/crypto/identity';
-import { isControlGroup } from '../../src/shared/mesh-protocol';
+import { FETCH_PAGE_BYTES, isControlGroup } from '../../src/shared/mesh-protocol';
 import {
   CLOSE_AUTH_FAILED, CLOSE_DEVICE_REMOVED, CLOSE_VERSION_REFUSED, MESH_MAX_VERSION_FOR_TESTS,
   packMessage, unpackMessage,
@@ -207,8 +207,14 @@ export class FakeRelay {
       }
       case 'fetch-after': {
         const list = (room.groups.get(h.g) ?? []).filter((f) => f.seq > h.seq);
-        for (const f of list) this.send(c, { op: 'frame', ...id, g: h.g, seq: f.seq, w: f.w ?? null }, f.bytes);
-        return this.send(c, { op: 'frames-end', ...id, g: h.g, more: false, last: list.at(-1)?.seq ?? h.seq, empty: list.length === 0 });
+        // WHY paged like the Worker: one unpaged answer past the client's limit closes the connection, and the client then asks again for ever
+        let sent = 0; let last = h.seq; let more = false;
+        for (const f of list) {
+          if (sent + f.bytes.length > FETCH_PAGE_BYTES && sent > 0) { more = true; break; }
+          this.send(c, { op: 'frame', ...id, g: h.g, seq: f.seq, w: f.w ?? null }, f.bytes);
+          sent += f.bytes.length; last = f.seq;
+        }
+        return this.send(c, { op: 'frames-end', ...id, g: h.g, more, last, empty: list.length === 0 });
       }
       case 'drop-group':
         // control groups (the roster) are never dropped: any member could empty the removal bundles an offline device still needs (white-hat S5)
