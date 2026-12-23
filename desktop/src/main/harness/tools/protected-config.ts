@@ -25,6 +25,10 @@ const HOME_PROTECTED_DIRS = ['.claude/hooks'];
 /** Home-relative single files (lowercase). */
 const HOME_PROTECTED_FILES = ['.claude/settings.json', '.claude/settings.local.json'];
 
+/** Where installed plugins live (plugin-home.ts). Not data: writing one still asks. But RUNNING one is what a skill
+ *  does, and they sat in ~/.claude/plugins, unguarded, before they moved here. */
+const PLUGIN_FILES = '.youcoded/marketplace/claude-code/plugins/';
+
 /** First segments under ~/.youcoded that are plain data, never read back as
  *  authority or run. `repair-*` matches by prefix. */
 const YOUCODED_DATA = new Set([
@@ -80,6 +84,18 @@ function isProtectedConfigCanonical(canonical: string, homes: string[], own?: st
     if (USERDATA_DIRS.some((d) => insideGuarded(rel, d, isUserdataData))) return true;
   }
   return false;
+}
+
+/** Is this absolute path (`..` resolved) inside an installed plugin, by name and by where it really leads? */
+export function isPluginFile(absPath: string, cwd: string, homes: string[]): boolean {
+  const inside = (c: string) => homes.some((h) => c.toLowerCase().startsWith(`${h.toLowerCase().replace(/\/$/, '')}/${PLUGIN_FILES}`));
+  const typed = canonicalize(absPath, cwd);
+  if (!inside(typed)) return false;
+  // A link inside a plugin that leads to a control file is that control file.
+  const real = realpathNearestSync(absPath);
+  if (!real) return true;
+  const to = canonicalize(real, cwd);
+  return inside(to) || !isProtectedConfigCanonical(to, homes);
 }
 
 const END_OF_PATH = /["'\s)`;&|<>$,]/g;

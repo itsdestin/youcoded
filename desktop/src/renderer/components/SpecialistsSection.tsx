@@ -3,6 +3,7 @@ import type { SpecialistDefinitionView, DelegatedModelsView, SpecialistDraft, Sp
 import SpecialistEditor, { NEW_DRAFT, type EditorTarget } from './SpecialistEditor';
 import { deviceNoun } from '../platform';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, EmptyState, ErrorState, FieldError, LoadingState, Pill, SectionLabel } from './ui';
 import type { ExplainerSection } from './SettingsExplainer';
 import { refreshSpecialistRoster, reloadSpecialistRosters, useSpecialistRoster, provenanceWithinGroup, NOT_IMPLEMENTED_ON_MOBILE } from '../hooks/useSpecialists';
@@ -61,6 +62,9 @@ const isDirty = (f: OpenForm) => !!f.draft && JSON.stringify(f.draft) !== JSON.s
 // throw away what was typed. Memory only.
 let keptForm: OpenForm | null = null;
 
+/** "Discard" from outside the form (a link that leaves this page) means discard. */
+export function forgetSpecialistForm(): void { keptForm = null; }
+
 export default function SpecialistsSection({ cwd }: {
   /** Active chat's working folder; without it the roster omits project .claude/agents. */
   cwd?: string;
@@ -78,6 +82,7 @@ export default function SpecialistsSection({ cwd }: {
   const folders = roster.status === 'ready' ? roster.result.folders : undefined;
   // Held here, not in the form, so a Refresh that redraws the list cannot lose what was typed.
   const [editor, setEditor] = useState<OpenForm | null>(() => keptForm);
+  useUnsavedText(!!editor && isDirty(editor));
   useEffect(() => { keptForm = editor && isDirty(editor) ? editor : null; }, [editor]);
   // The one just created: scrolled to and marked, so saving visibly did something.
   const [added, setAdded] = useState<string | null>(null);

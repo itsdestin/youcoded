@@ -4,6 +4,7 @@ import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, CloseButton, EmptyState, E
 import { deviceNoun } from '../platform';
 import { plainMessage } from '../utils/ipc-error';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // Settings → Assistant settings → Connections: tool connections (MCP) the assistant can use.
 // Cards, add form and remove confirm follow the provider cards (ProvidersSection.tsx).
@@ -329,6 +330,9 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
   const [program, setProgram] = useState(initial?.program ?? '');
   const [args, setArgs] = useState((initial?.args ?? []).join('\n'));
   const [env, setEnv] = useState((initial?.env ?? []).map((e) => ({ name: e.name, value: '', saved: e.set })));
+  const typed = JSON.stringify([label, address, key, removeKey, program, args, env]);
+  const [typedAtStart] = useState(typed);
+  useUnsavedText(typed !== typedAtStart);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

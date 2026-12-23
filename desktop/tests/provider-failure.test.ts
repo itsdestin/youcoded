@@ -35,6 +35,7 @@ describe('classifyFailure sorts provider errors by their documented shape', () =
     ['OpenRouter out of credits (402)', api(402, { error: { code: 402, message: 'This request requires more credits' } }), 'out-of-credits'],
     ['Anthropic bad key (401)', anthropic(401, 'authentication_error', 'invalid x-api-key'), 'key-rejected'],
     ['OpenAI bad key', api(401, { error: { code: 'invalid_api_key', message: 'Incorrect API key provided' } }), 'key-rejected'],
+    ['Anthropic key with no credit (400)', anthropic(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.'), 'out-of-credits'],
     ['Anthropic permission (403)', anthropic(403, 'permission_error', 'Your API key does not have permission'), 'no-access'],
     ['model not found (404)', anthropic(404, 'not_found_error', 'model: claude-x'), 'model-unavailable'],
   ])('%s → account (never retried)', (_name, err, code) => {
@@ -66,6 +67,28 @@ describe('classifyFailure sorts provider errors by their documented shape', () =
     expect(classifyFailure(new Error('the network team is overloaded with tickets'))).toEqual({ kind: 'unknown', code: 'unknown' });
     expect(classifyFailure(null)).toEqual({ kind: 'unknown', code: 'unknown' });
     expect(classifyFailure('rate limited')).toEqual({ kind: 'unknown', code: 'unknown' });
+  });
+});
+
+describe("Google's 429 says which quota ran out and how long to wait only in error.details", () => {
+  const google429 = (violation: Record<string, unknown>, retryDelay = '34s') => {
+    const error = { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota.', details: [
+      { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [violation] },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay },
+    ] };
+    // The SDK's parsed `data` keeps none of the details.
+    return api(429, { error }, { data: { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: error.message } } });
+  };
+
+  it.each([
+    ['a daily quota', { quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }],
+    ['a model the free tier allows none of', { quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', quotaValue: '0' }],
+  ])('%s is used up, not sending too fast', (_name, violation) => {
+    expect(classifyFailure(google429(violation))).toEqual({ kind: 'account', code: 'quota-exhausted' });
+  });
+
+  it('a per-minute limit waits as long as Google asks', () => {
+    expect(classifyFailure(google429({ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel', quotaValue: '10' }))).toEqual({ kind: 'temporary', code: 'rate-limited', retryAfterSec: 34 });
   });
 });
 
@@ -205,5 +228,15 @@ describe('classifyFailure reads the load verdict from the raw body', () => {
       responseBody: JSON.stringify({ error: { code: 500, message: 'x', type: 'model_load_failed', metadata: { loadFailure: { kind: 'permanent', code: 'newer-engine' } } } }),
     };
     expect(classifyFailure(err)).toEqual({ kind: 'model-load', code: 'newer-engine' });
+  });
+});
+
+// openRouterTurnFetch turns this 402 into a 429 so it is retried; if the retries run out, the card must still
+// name the credit, not sending speed.
+describe('OpenRouter credit held by requests still running', () => {
+  const held = api(429, { error: { code: 402, message: 'Too many requests in flight.', metadata: { limit_source: 'openrouter_in_flight_budget' } } });
+  it('is retried under its own name', () => {
+    expect(classifyFailure(held)).toMatchObject({ kind: 'temporary', code: 'credit-held' });
+    expect(retryWaitMs(held, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(TEMPORARY_RETRY_DELAYS_MS[0]);
   });
 });

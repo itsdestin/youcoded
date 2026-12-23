@@ -102,7 +102,6 @@ export function AntigravityBlock() {
     detail = { text: status?.installHere ? "Installs with Google's own installer. Then sign in here." : 'Install it from Google, then sign in here.' };
   } else if (status) line = "Signed-in state couldn't be read";
   if (status?.testCopy && canSignIn) detail = { text: "This is a test copy of YouCoded, so it can't sign Antigravity in or out. That would change the sign-in for this whole computer." };
-  if (signIn.phase === 'failed') detail = { text: signIn.message };
   if (plugin.error) detail = { text: plugin.error, tone: 'bad' };
   if (note) detail = { text: note, tone: 'bad' };
   if (missing && agyInstall.error !== null) detail = { text: `${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim(), tone: 'bad' };

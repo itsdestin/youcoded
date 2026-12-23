@@ -82,12 +82,11 @@ export interface ReconcileHooksResult {
 
 /** The script path in a hook command (`bash ~/x.sh args`), with ~ expanded. */
 function extractScriptPath(command: string): string | null {
-  const m = command.match(/(\S+\.(sh|js|py|ts|bash))(?:\s|$|")/);
+  // Quoted first: a home folder with a space ("C:\Users\John Smith") is only one path inside quotes.
+  const m = command.match(/"([^"]+\.(?:sh|js|py|ts|bash))"|'([^']+\.(?:sh|js|py|ts|bash))'/)
+    ?? command.match(/()()(\S+\.(?:sh|js|py|ts|bash))(?:\s|$|")/);
   if (!m) return null;
-  let p = m[1];
-  if ((p.startsWith('"') && p.endsWith('"')) || (p.startsWith("'") && p.endsWith("'"))) {
-    p = p.slice(1, -1);
-  }
+  let p = m[1] || m[2] || m[3];
   if (p.startsWith('~')) p = path.join(os.homedir(), p.slice(1));
   return p;
 }

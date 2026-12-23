@@ -802,9 +802,17 @@ export default function ModelPicker({
             </span>
           </button>
           </Tooltip>
-          {/* Outside the row button (buttons cannot nest), so "Add an API key" can be its own control. */}
-          {e.unavailable && (
-            e.needsApiKey ? (
+          {/* Outside the row button (buttons cannot nest), so a reason with a fix can be its own control. */}
+          {e.unavailable && (() => {
+            // Claude Code installs on demand: its greyed rows link to the Claude card that has Install.
+            const install = !e.needsApiKey && e.sourceId === CLAUDE_SOURCE && claudeStatus?.state === 'not-installed';
+            const label = e.needsApiKey ? `Add an API key for ${e.sourceLabel}`
+              : install ? 'Install Claude Code'
+              // Both are fixed on that provider's card in Cloud providers.
+              : e.unavailable === 'Sign in to use' || e.unavailable === 'Antigravity not installed' ? `${e.sourceLabel}: ${e.unavailable}`
+              : null;
+            if (!label) return <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-faint">{e.unavailable}</span>;
+            return (
               <button
                 type="button"
                 onClick={() => {
@@ -812,29 +820,13 @@ export default function ModelPicker({
                   if (onManageModels) onManageModels();
                   else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
                 }}
-                aria-label={`Add an API key for ${e.sourceLabel}`}
+                aria-label={label}
                 className="ml-auto shrink-0 pl-2 pr-1 text-3xs text-fg-faint hover:text-fg-2 hover:underline focus-visible:underline transition-colors coarse-hit"
               >
-                {e.unavailable}
+                {install ? 'Install Claude Code' : e.unavailable}
               </button>
-            ) : e.sourceId === CLAUDE_SOURCE && claudeStatus?.state === 'not-installed' ? (
-              // Claude Code installs on demand: its greyed rows link to the Claude card that has Install.
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  if (onManageModels) onManageModels();
-                  else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
-                }}
-                aria-label="Install Claude Code"
-                className="ml-auto shrink-0 pl-2 pr-1 text-3xs text-fg-faint hover:text-fg-2 hover:underline focus-visible:underline transition-colors coarse-hit"
-              >
-                Install Claude Code
-              </button>
-            ) : (
-              <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-faint">{e.unavailable}</span>
-            )
-          )}
+            );
+          })()}
           {/* touch-reveal + coarse-hit: hover does not exist on touch. On-accent colour when selected,
               for the same contrast reason as the mark. */}
           <Tooltip text={fav ? 'Remove from favourites' : 'Add to favourites'}>

@@ -1127,3 +1127,22 @@ describe('ModelPicker — the model you were just using, and programs by name', 
     expect(screen.queryByText(/program\? Your assistant/)).toBeNull();
   });
 });
+
+describe('ModelPicker — a greyed model whose reason has a fix', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
+
+  it('makes "Sign in to use" the link to where you sign in', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: {
+        list: vi.fn().mockResolvedValue([{ id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT', ready: false, enabled: true }]),
+        catalog: vi.fn().mockResolvedValue([{ id: 'gpt-x', providerId: 'chatgpt', label: 'GPT X' }]),
+      },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    const onManage = vi.fn();
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="flat" hideSearch onManageModels={onManage} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ChatGPT: Sign in to use' }));
+    expect(onManage).toHaveBeenCalled();
+  });
+});
