@@ -1,5 +1,5 @@
 // The opened list of a reply's steps: one slim box each, about ten tall, then it scrolls.
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import type { ToolCallState } from '../../../shared/types';
 import { useCardOpen } from '../../hooks/useExpandAllToggle';
 import { KindIcon } from '../ask-card/glyphs';
@@ -25,7 +25,7 @@ function ReasoningRow({ step, sessionId }: { step: ReasoningStep; sessionId: str
         <span className="flex-1 text-xs text-fg-2">Reasoning</span>
         <ChevronIcon className="w-3.5 h-3.5 shrink-0 text-fg-muted" expanded={open} />
       </button>
-      {open && <><div className="tapered-rule" /><div className="px-2.5 py-2 text-xs text-fg-2"><MarkdownContent content={step.content} incremental /></div></>}
+      {open && <><div className="tapered-rule" /><div className="step-body scroll-mask-y overflow-y-auto px-2.5 py-2 text-xs text-fg-2"><MarkdownContent content={step.content} incremental /></div></>}
     </div>
   );
 }
@@ -71,8 +71,20 @@ export function StepList({ steps, sessionId, working }: { steps: readonly Step[]
   // Opening a step means reading it, so the list stops moving under it.
   const hold = () => { if (follow) { setRange({ from, to: Infinity }); setFollow(false); } };
 
+  // An opened step is brought whole into the part of the list the fades leave clear.
+  const showWhole = (e: MouseEvent) => {
+    const step = (e.target as HTMLElement).closest<HTMLElement>('.step-box');
+    if (step?.querySelector('[aria-expanded="true"]')) requestAnimationFrame(() => {
+      const list = boxRef.current?.getBoundingClientRect();
+      if (!list || !step.isConnected) return;
+      const box = step.getBoundingClientRect();
+      const over = Math.max(0, box.bottom - (list.bottom - NEAR_PX));
+      boxRef.current!.scrollTop += box.top - over < list.top + NEAR_PX ? box.top - list.top - NEAR_PX : over;
+    });
+  };
+
   return (
-    <div ref={boxRef} onScroll={onScroll} onClickCapture={hold} className="step-list scroll-mask-y overflow-y-auto px-1.5 pb-1.5 space-y-1" data-testid="step-list" tabIndex={0}>
+    <div ref={boxRef} onScroll={onScroll} onClick={showWhole} onClickCapture={hold} className="step-list scroll-mask-y scroll-mask--chips overflow-y-auto px-1.5 pb-1.5 space-y-1" data-testid="step-list" tabIndex={0}>
       {shown.map((s) => (s.tool
         ? <ToolCard key={keyOf(s)} tool={s.tool} sessionId={sessionId} inGroup />
         : <ReasoningRow key={keyOf(s)} step={s.reasoning} sessionId={sessionId} />))}

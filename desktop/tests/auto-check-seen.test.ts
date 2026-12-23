@@ -90,7 +90,7 @@ describe('the count of blocks', () => {
   });
   it('asks instead of blocking when the person just said yes to an offer', async () => {
     const out = await new AutoCheckGate().check(at(2, 0), block, { ...opts(), answering: true });
-    expect(out).toMatchObject({ kind: 'ask', note: 'The automatic check wants your OK: no.' });
+    expect(out).toMatchObject({ kind: 'ask', note: 'Full auto stopped to ask you. No.' });
   });
 });
 

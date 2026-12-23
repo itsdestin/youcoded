@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { ToolCallState } from '../../../shared/types';
 import { browserToolOf } from '../../../shared/browser-types';
 import { describeChatsearchCall } from '../../../shared/chatsearch-refs';
+import { commandGist } from '../../../shared/command-gist';
 import { commandTitle } from '../../../shared/command-title';
 import { appToolOf } from '../../utils/app-tool-words';
 import { asString } from '../../utils/tool-input';
@@ -11,10 +12,10 @@ import { basename } from './tool-display';
 
 export const isCommand = (tool: ToolCallState) => (tool.toolName === 'Bash' || tool.toolName.endsWith('PowerShell')) && !describeChatsearchCall(tool);
 
-/** Our own name for the command, else the assistant's description, else how the command starts. */
+/** Our own name for the command, else the assistant's description, else what it does in general words. */
 function commandWords(tool: ToolCallState): string {
   const command = asString(tool.input.command);
-  return (tool.toolName === 'Bash' && commandTitle(command)) || asString(tool.input.description).trim() || command.trim().split('\n')[0].slice(0, 200) || 'Run a command';
+  return (tool.toolName === 'Bash' && commandTitle(command)) || asString(tool.input.description).trim() || (tool.toolName === 'Bash' && commandGist(command)) || 'Run a command';
 }
 
 export function stepGlyph(tool: ToolCallState): Glyph {

@@ -276,6 +276,7 @@ export function loadFixture(
           // A floor's card (no Always Allow, its own note).
           ...(parsed.floorStop ? { floorStop: parsed.floorStop } : {}),
           ...(parsed.checkNote ? { checkNote: parsed.checkNote } : {}),
+          ...(parsed.permission_suggestions ? { permissionSuggestions: parsed.permission_suggestions } : {}),
         };
         state = chatReducer(state, action);
         actions.push(action);

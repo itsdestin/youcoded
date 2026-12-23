@@ -1,6 +1,7 @@
 // What a waiting step's card says: its question, why, and everything a Yes would agree to.
 import type { ReactNode } from 'react';
 import type { ToolCallState } from '../../../shared/types';
+import { commandGist } from '../../../shared/command-gist';
 import { commandTitle } from '../../../shared/command-title';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { asString } from '../../utils/tool-input';
@@ -87,7 +88,7 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
     // Said only when on: off is how every command runs.
     const why = [background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
     return {
-      icon: 'terminal', title: question(known ?? (description || 'Run this command')),
+      icon: 'terminal', title: question(known ?? (description.trim() || (toolName === 'Bash' ? commandGist(command) : 'Run this command'))),
       why: why || undefined,
       thing: <><AskCommand command={command} />{Object.keys(more).length > 0 && <div className="pt-2">{facts(more)}</div>}</>,
     };

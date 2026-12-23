@@ -40,7 +40,7 @@ describe('passwordless admin approval choices', () => {
     expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
   });
   it.each([
-    ['command', 'Only this exact command'], ['full-auto', 'Always allow in Full Auto'], ['session', 'Allow all for this session'],
+    ['command', 'Only this exact command'], ['full-auto', 'Always allow in Full auto'], ['session', 'Allow all for this session'],
   ])('sends only the chosen %s scope after the final confirmation', async (scope, label) => {
     renderCard(stopTool({ input: { command: 'sudo true' }, floorStop: 'admin' }));
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
@@ -58,7 +58,7 @@ describe('passwordless admin approval choices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     expect(respondToPermission).not.toHaveBeenCalled();
     expect(screen.getByText('Only this exact command')).toBeTruthy();
-    expect(screen.getByText('Always allow in Full Auto')).toBeTruthy();
+    expect(screen.getByText('Always allow in Full auto')).toBeTruthy();
     expect(screen.getByText('Allow all for this session')).toBeTruthy();
     expect(screen.getByText(/Password entry is still required/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Just this once' })).toBeTruthy();

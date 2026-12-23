@@ -114,7 +114,7 @@ describe('HookRelay', () => {
   });
   // The app, not Claude Code, ends an unanswered ask, with a labelled deny and a reason for the card.
   describe('app-owned hold', () => {
-    async function connectAsk(r: HookRelay, sessionId: string) {
+    async function connectAsk(r: HookRelay, sessionId: string, more: object = {}) {
       const net = await import('net');
       const client = net.createConnection((r as any).pipeName);
       await new Promise<void>((res, rej) => { client.on('connect', res); client.on('error', rej); });
@@ -123,7 +123,7 @@ describe('HookRelay', () => {
         let buf = '';
         client.on('data', (c) => { buf += c; if (buf.includes('\n')) resolve(buf); });
       });
-      client.write(JSON.stringify({ hook_event_name: 'PermissionRequest', _desktop_session_id: sessionId }) + '\n');
+      client.write(JSON.stringify({ hook_event_name: 'PermissionRequest', _desktop_session_id: sessionId, ...more }) + '\n');
       return { client, event: await evt, received };
     }
 
@@ -199,10 +199,12 @@ describe('HookRelay', () => {
     ])('a %s with updatedPermissions reaches Claude Code correctly', async (behavior, updates) => {
       const r = new HookRelay((relay as any).pipeName + '-always-' + behavior, 60_000);
       await r.start();
-      const { client, event, received } = await connectAsk(r, 'sess-a');
-      r.respond(event.payload._requestId, { decision: { behavior }, updatedPermissions: updates });
+      const { client, event, received } = await connectAsk(r, 'sess-a', { permission_suggestions: updates });
+      // A screen can only pick from Claude Code's own offer.
+      const invented = { type: 'setMode', mode: 'bypassPermissions', destination: 'session' };
+      r.respond(event.payload._requestId, { decision: { behavior }, updatedPermissions: [...updates, invented] });
       const out = JSON.parse((await received).trim());
-      expect(out.decision).toEqual(behavior === 'allow' ? { behavior, updatedPermissions: [updates[0]] } : { behavior });
+      expect(out.decision).toEqual(behavior === 'allow' ? { behavior, updatedPermissions: updates } : { behavior });
       r.stop();
       client.destroy();
     });

@@ -62,16 +62,19 @@ function Output({ id, text, live, failed }: { id: string; text: string; live: bo
   const errors = useMemo(() => (failed && open ? errorLines(lines) : new Set<number>()), [failed, open, lines]);
   const firstError = errors.size ? Math.min(...errors) : 0;
   const boxRef = useRef<HTMLDivElement>(null);
-  const reveal = useChunkedReveal(lines, { resetKey: open ? 'open' : 'closed', rootRef: boxRef, active: open, chunk: FILE_BOX_CHUNK, firstChunk: Math.min(Math.max(FILE_BOX_CHUNK, firstError + 50), 2000) });
+  // What scrolls: the opened step as a whole, else the output itself.
+  const scrollerRef = useRef<HTMLElement>(null);
+  const setBox = useCallback((el: HTMLDivElement | null) => {
+    boxRef.current = el;
+    scrollerRef.current = el && (el.closest<HTMLElement>(':is(.step-box, .step-open) .step-body') ?? el);
+  }, []);
+  const reveal = useChunkedReveal(lines, { resetKey: open ? 'open' : 'closed', rootRef: scrollerRef, active: open, chunk: FILE_BOX_CHUNK, firstChunk: Math.min(Math.max(FILE_BOX_CHUNK, firstError + 50), 2000) });
   // Opens where it went wrong, or the reader would have to go looking for it. After useChunkedReveal's own scroll to the top.
   useEffect(() => {
-    const box = boxRef.current;
-    const line = box?.querySelector<HTMLElement>('[data-error]');
-    if (box && line && firstError > 5) box.scrollTop = line.offsetTop - 40;
-    // Inside the opened list, the output is brought into the part of the list that shows.
-    const list = open && !live ? box?.closest<HTMLElement>('.step-list') : null;
-    if (box && list) list.scrollTop += Math.max(0, box.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom + 24);
-  }, [firstError, open, live]);
+    const scroller = scrollerRef.current;
+    const line = boxRef.current?.querySelector<HTMLElement>('[data-error]');
+    if (scroller && line && firstError > 5) scroller.scrollTop += line.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientHeight / 2;
+  }, [firstError, open]);
   const count = `${lines.length.toLocaleString()} ${lines.length === 1 ? 'line' : 'lines'} of output`;
   return (
     <>
@@ -80,7 +83,7 @@ function Output({ id, text, live, failed }: { id: string; text: string; live: bo
         <span className="inline-flex items-center gap-1.5">{live ? `${count} so far` : count} <ChevronIcon className="w-3 h-3" expanded={open} /></span>
       </button>
       {open && (
-        <div ref={boxRef} className="step-output scroll-mask-y overflow-y-auto" tabIndex={0} data-testid="command-output">
+        <div ref={setBox} className="step-output scroll-mask-y overflow-y-auto" tabIndex={0} data-testid="command-output">
           {reveal.visible.map((line, i) => (
             <div key={i} className={`step-output-line whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${errors.has(i) ? 'text-fg' : 'text-fg-dim'}`} data-error={errors.has(i) || undefined}>{line || ' '}</div>
           ))}
@@ -144,7 +147,7 @@ export function CommandView({ tool, sessionId }: { tool: ToolCallState; sessionI
         {command && <div className="absolute top-0 right-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 touch-reveal transition-opacity"><CopyButton text={command} /></div>}
       </div>
       {refused && <div className="text-xs text-fg-2">{note ? `You wrote: “${note}”` : 'You said no, so this did not run.'}</div>}
-      {checked !== null && <div className="text-xs text-fg-2">{checked || 'The automatic check stopped this, so it did not run.'}</div>}
+      {checked !== null && <div className="text-xs text-fg-2">Full auto blocked this, so it didn’t run.{checked && ` ${checked}`}</div>}
       {stopped && <div className="text-xs text-fg-muted">You stopped this.</div>}
       {/* An admin run's strip is on the row itself (AdminRunStrip), so it is not drawn twice. */}
       {run?.status === 'running' && !run.admin && (

@@ -2,7 +2,7 @@
 // works the rule out from, never a rule written here.
 import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../../shared/agy-grant-options';
 import { bashGrantOptions } from '../../../shared/bash-grant-shapes';
-import { rememberableUpdates } from '../../../shared/cc-permission-updates';
+import { offeredUpdates } from '../../../shared/cc-permission-updates';
 import { editGrantChoices, isFileEditTool } from '../../../shared/edit-grants';
 import type { PermissionRule } from '../../../shared/permission-types';
 import type { FloorStop } from '../../../shared/types';
@@ -36,10 +36,13 @@ export function alwaysChoices({ isNative, suggestions, command, filePath, toolNa
   const where = folderName ? ` in ${folderName}` : ' in this project';
 
   if (!isNative && !agy) {
-    const updates = rememberableUpdates(suggestions);
+    const updates = offeredUpdates(suggestions);
     if (updates.length === 0) return [];
     const covers = claudeRules(updates);
-    return [{ id: 'cc', label: 'Always allow', limits: covers, question: 'Always allow this?', covers: `Always allow covers ${covers}.`, decision: { ...allow, updatedPermissions: updates } }];
+    // Claude Code's own name for this offer. "Always" would promise more: it ends with the chat.
+    const edits = updates.some(isAcceptEdits) && !updates.some((u) => (u as { type?: unknown }).type === 'addRules');
+    const button = edits ? 'Allow all edits' : 'Always allow';
+    return [{ id: 'cc', label: button, button, limits: covers, question: edits ? 'Allow all edits?' : 'Always allow this?', covers: `${button} covers ${covers}.`, decision: { ...allow, updatedPermissions: updates } }];
   }
 
   const marker = agy ? [suggestions![0]] : [NATIVE_ALWAYS_ALLOW];
@@ -91,16 +94,27 @@ function claudeRule(toolName: unknown, content: unknown): string {
   return `${tool} for “${rule}”`;
 }
 
+const EDITS = 'changing, moving and deleting files';
+const isAcceptEdits = (u: object) => (u as { type?: unknown; mode?: unknown }).type === 'setMode' && (u as { mode?: unknown }).mode === 'acceptEdits';
+
 /** Claude Code's own offer in words, so a Yes to it is never wider than it reads. */
 function claudeRules(updates: object[]): string {
   // Each part says how far it reaches: one offer can mix a chat-only folder with an every-project rule.
   const byPlace = new Map<string, Set<string>>();
-  for (const u of updates as Array<{ rules?: unknown; directories?: unknown; destination?: unknown }>) {
+  for (const u of updates as Array<{ type?: unknown; mode?: unknown; rules?: unknown; directories?: unknown; destination?: unknown }>) {
     const place = u.destination === 'session' ? 'until this chat ends' : u.destination === 'userSettings' ? 'in every project' : 'in this project';
     const said = byPlace.get(place) ?? new Set<string>();
     byPlace.set(place, said);
     if (Array.isArray(u.rules)) for (const r of u.rules as Array<{ toolName?: unknown; ruleContent?: unknown }>) said.add(claudeRule(r?.toolName, r?.ruleContent));
-    if (Array.isArray(u.directories)) for (const d of u.directories) if (typeof d === 'string') said.add(`files in ${d}`);
+    // This mode also lets file commands (mkdir, mv, rm) through, which "edits" alone does not say.
+    if (isAcceptEdits(u)) said.add(EDITS);
+    else if (u.type === 'setMode') said.add(`switching this chat to Claude Code's “${String(u.mode)}” mode`);
+    if (Array.isArray(u.directories)) for (const d of u.directories) if (typeof d === 'string') said.add(`using files in ${d}`);
   }
-  return [...byPlace].map(([place, said]) => `${said.size ? [...said].join(', ') : 'this'} ${place}`).join(', and ');
+  const list = (said: string[]) => {
+    const edits = said.indexOf(EDITS);
+    if (edits < 0 || said.length < 2) return said.join(', ');
+    return `${EDITS}, and ${said.filter((s) => s !== EDITS).join(', ')}`;
+  };
+  return [...byPlace].map(([place, said]) => `${said.size ? list([...said]) : 'this'} ${place}`).join(', and ');
 }

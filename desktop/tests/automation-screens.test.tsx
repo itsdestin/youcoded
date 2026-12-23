@@ -94,8 +94,8 @@ describe('Automation details', () => {
     // The step's card reads the chat store, as it does in the app.
     render(<ChatProvider>{details(job({ lastRun: run('b') }), { tab: 'runs' })}</ChatProvider>);
     fireEvent.click((await screen.findAllByRole('button', { name: 'Open conversation' }))[0]);
-    expect(await screen.findByText(/Ran a command/)).toBeInTheDocument();
-    expect(screen.queryByText(/Running a command/)).toBeNull();
+    expect(await screen.findByText('Run a command')).toBeInTheDocument();
+    expect(document.querySelector('[data-tool-use-id="cut"] .braille-spinner')).toBeNull();
   });
 
   // The "carry on" note after a restart is the app's, so it never draws as something the person typed.

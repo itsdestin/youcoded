@@ -20,21 +20,23 @@ const card = (suggestions: unknown[]) => render(
     <ToolCard sessionId="s1" tool={{ toolUseId: 't', toolName: 'Bash', input: { command: 'npm test' }, status: 'awaiting-approval', requestId: 'hook-1', permissionSuggestions: suggestions } as unknown as ToolCallState} />
   </ChatProvider>,
 );
-const always = () => screen.queryByRole('button', { name: 'Always allow' });
 
 describe('the card', () => {
-  it('sends every rule Claude Code offered, never its mode switch', async () => {
-    card([rule, dir, mode]);
-    fireEvent.click(always()!);
+  it.each([[[rule, dir, mode], 'Always allow'], [[rule], 'Always allow'], [[dir, mode], 'Allow all edits'], [[mode], 'Allow all edits']])('offers what Claude Code offered and sends all of it back', async (suggestions, name) => {
+    card(suggestions);
+    fireEvent.click(screen.getByRole('button', { name }));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
-    expect((respondToPermission.mock.calls[0] as any)[1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [rule, dir] });
+    expect((respondToPermission.mock.calls[0] as any)[1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: suggestions });
   });
 
-  // Claude Code would stop asking only by changing the chat's mode, which the button does not say.
-  it.each([[[dir, mode]], [[mode]]])('offers no Always allow when only a mode switch would work', (suggestions) => {
-    card(suggestions);
-    expect(always()).toBeNull();
-    expect(screen.getByRole('button', { name: 'Yes' })).toBeTruthy();
+  it('says what a change of mode lets through before it is pressed', () => {
+    card([dir, mode]);
+    expect(screen.getByText('Allow all edits covers changing, moving and deleting files, and using files in /work until this chat ends.')).toBeTruthy();
+  });
+
+  it('offers nothing when Claude Code offered nothing', () => {
+    card([]);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(expect.arrayContaining(['No', 'Yes']));
+    expect(screen.queryByRole('button', { name: /allow/i })).toBeNull();
   });
 });
-

@@ -392,7 +392,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 
 ### "Always allow": the rules go back inside the hook decision
 - **Files:** `desktop/src/shared/cc-permission-updates.ts`, `desktop/src/main/hook-relay.ts`, `desktop/src/renderer/components/tool-card/{PermissionAsk.tsx,always-choices.ts}` (says each rule in words), `desktop/src/main/ask-risk.ts` (red card: reads `Bash`, `PowerShell`, `Edit`, `Write`, `Read` inputs by name)
-- **Depends on** (captured 2.1.357): a `PermissionRequest` payload's `permission_suggestions` is a list of updates (`addRules`, `addDirectories`, `setMode`, …), and Claude Code applies them only from `hookSpecificOutput.decision.updatedPermissions`. `touch` offers `addDirectories` + `setMode acceptEdits` and no rule.
+- **Depends on** (captured 2.1.357): a `PermissionRequest` payload's `permission_suggestions` is a list of updates (`addRules`, `addDirectories`, `setMode`, …), and Claude Code applies them only from `hookSpecificOutput.decision.updatedPermissions`. `touch` offers `addDirectories` + `setMode acceptEdits` and no rule. The app offers and returns exactly what Claude Code suggested, and drops anything it did not.
 - **Break symptom:** "Always allow" is pressed and the same request asks again, or the button is missing on every card.
 
 ### PermissionRequest hook timeout and decision-less hook output (the app-owned clock)

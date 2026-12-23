@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The wiring the card tests skip: ToolBody.tsx and ToolCard.tsx must recognise a chatsearch Bash call
 // and swap in the card. Both are widely shared, so real ToolCallState values go through the real ones.
+import { commandTitle } from '../src/shared/command-title';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
@@ -101,8 +102,7 @@ describe('chatsearch wiring — ToolBody + ToolCard', () => {
 
   it('renders the plain shell view with its normal header for an ordinary Bash call', () => {
     render(<ChatProvider><ToolCard tool={finishedBash(ORDINARY_CMD, 'file1\nfile2')} sessionId="s1" /></ChatProvider>);
-    // Normal header: friendlyToolDisplay's non-chatsearch Bash branch.
-    expect(screen.getByText('Ran a command')).toBeTruthy();
+    expect(screen.getByText(commandTitle(ORDINARY_CMD))).toBeTruthy();
     openCard();
     // Positive: the plain shell view's own content — the full command.
     expect(shownCommand()).toContain(ORDINARY_CMD);

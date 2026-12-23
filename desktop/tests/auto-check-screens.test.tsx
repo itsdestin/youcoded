@@ -18,7 +18,7 @@ import type { ToolCallState } from '../src/shared/types';
 const respondToPermission = vi.fn().mockResolvedValue(true);
 const getAutoCheck = vi.fn();
 const setAutoCheck = vi.fn();
-const NOTE = 'The automatic check has stopped several actions. This one: it sends a file to a website.';
+const NOTE = 'Full auto stopped to ask you. It sends a file to a website.';
 
 beforeEach(() => {
   respondToPermission.mockClear();
@@ -39,9 +39,8 @@ const stop = (over: Partial<ToolCallState> = {}): ToolCallState => ({
 const card = (tool: ToolCallState) => render(<ChatProvider><ToolAskCard tool={tool} sessionId="s1" /></ChatProvider>);
 
 describe('the card when the check stops to ask', () => {
-  it('says it stopped to check and why, with the usual three answers', () => {
+  it('asks its question, with why Full auto stopped and the usual three answers', () => {
     card(stop());
-    expect(screen.getByText('Stopped to check with you')).toBeTruthy();
     expect(screen.getByText(NOTE)).toBeTruthy();
     expect(screen.queryByText(/Full auto still stops here/)).toBeNull();
     for (const name of ['Yes', 'No', 'Always allow']) expect(screen.getByRole('button', { name })).toBeTruthy();
@@ -51,7 +50,7 @@ describe('the card when the check stops to ask', () => {
     card(stop());
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     expect(screen.queryByText(/delete files or change published code/)).toBeNull();
-    expect(screen.getByText(/automatic check will no longer look at it/)).toBeTruthy();
+    expect(screen.getByText(/will no longer check it first/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
   });
@@ -71,7 +70,6 @@ describe('the card when the check stops to ask', () => {
   it('names the helper that asked', () => {
     card(stop({ specialist: { childId: 'c', agentType: 'worker', title: 'Wanda' } } as Partial<ToolCallState>));
     expect(screen.getAllByText(/Wanda requested this/).length).toBeTruthy();
-    expect(screen.getByText('Stopped to check with you')).toBeTruthy();
   });
 });
 
@@ -81,10 +79,10 @@ describe('a step the check stopped', () => {
 
   it('is not called failed, and shows only the reason, never the advice meant for the assistant', () => {
     render(<ChatProvider><ToolCard tool={stop(stopped)} sessionId="s1" /></ChatProvider>);
-    expect(screen.getByText('Stopped by the check')).toBeTruthy();
+    expect(screen.getByText('Blocked')).toBeTruthy();
     expect(screen.queryByText('Failed')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Stopped by the check/ }));
-    expect(screen.getByText(REASON)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Blocked/ }));
+    expect(screen.getByText(new RegExp(REASON))).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/work around|safer way/);
   });
 

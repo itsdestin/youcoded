@@ -354,7 +354,7 @@ describe('a refused admin password request', () => {
     render(<ChatProvider><ToolCard tool={bash("sudo: no password was provided\n[YouCoded] The admin password request was refused because it could not be verified as coming from the system's sudo (reason: parent-not-sudo).")} sessionId="s1" /></ChatProvider>);
     // Folded like any failed command, nothing pinned on the header.
     expect(screen.queryByTestId('admin-refused-note')).toBeNull();
-    fireEvent.click(screen.getByText('sudo whoami', { exact: false }).closest('button') ?? screen.getAllByRole('button')[0]);
+    fireEvent.click(screen.getAllByRole('button')[0]);
     expect(screen.getByTestId('admin-refused-note')).toHaveTextContent("YouCoded couldn't confirm this password request came from your computer's admin program");
   });
 

@@ -116,7 +116,7 @@ describe('the check inside a reply', () => {
     await r.session.send('go', []);
     expect(r.asks).toHaveLength(1);
     expect(r.asks[0]).toMatchObject({ toolName: 'Bash', denyListed: true,
-      checkNote: 'The automatic check has stopped several actions. This one: It sends your files out.' });
+      checkNote: 'Full auto stopped to ask you. It sends your files out.' });
     expect(r.ran).toEqual([{ command: 'run 2' }]);
   });
 
@@ -135,7 +135,7 @@ describe('the check inside a reply', () => {
     const r = rig();
     await r.session.send('go', []);
     expect(r.asks).toHaveLength(1);
-    expect(r.asks[0]).toMatchObject({ denyListed: true, checkNote: 'The automatic check could not judge this one.' });
+    expect(r.asks[0]).toMatchObject({ denyListed: true, checkNote: 'Full auto stopped to ask you. This one couldn’t be checked first.' });
     expect(r.ran).toEqual([]);
   });
 
@@ -310,7 +310,7 @@ describe('a Full auto chat, from the model\'s command to the card', () => {
     expect(r.cards).toHaveLength(2);
     for (const card of r.cards) {
       expect(hookEventToAction(card)).toMatchObject({ type: 'PERMISSION_REQUEST', denyListed: true,
-        permissionMode: 'full-auto', checkNote: 'The automatic check could not judge this one.' });
+        permissionMode: 'full-auto', checkNote: 'Full auto stopped to ask you. This one couldn’t be checked first.' });
     }
   });
 });

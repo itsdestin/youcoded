@@ -2,11 +2,10 @@ import type { AdminApprovalScope } from '../../../shared/admin-approval';
 import { ScopeChoices, type ScopeOption } from './ScopeChoices';
 export type { AdminApprovalScope } from '../../../shared/admin-approval';
 
-const PASSWORD = 'Password entry is still required when needed.';
 const OPTIONS: Array<ScopeOption & { id: AdminApprovalScope }> = [
-  { id: 'command', label: 'Only this exact command', limits: `This exact command in this project, in any permission mode. ${PASSWORD}` },
-  { id: 'full-auto', label: 'Always allow in Full Auto', limits: `All passwordless admin commands, across projects and future sessions. Full Auto only. ${PASSWORD}` },
-  { id: 'session', label: 'Allow all for this session', limits: `All passwordless admin commands in any permission mode. Resets when this session closes. ${PASSWORD}` },
+  { id: 'command', label: 'Only this exact command', limits: 'In this project, in any permission mode.' },
+  { id: 'full-auto', label: 'Always allow in Full auto', limits: 'Every passwordless admin command, in every project and future session. Full auto only.' },
+  { id: 'session', label: 'Allow all for this session', limits: 'Every passwordless admin command, in any permission mode, until this session closes.' },
 ];
 
 export function AdminApprovalChoices({ scope, onChange, responding }: { scope: AdminApprovalScope; onChange: (scope: AdminApprovalScope) => void; responding: boolean }) {

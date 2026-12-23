@@ -247,7 +247,7 @@ function ErrorBlock({ error }: { error: string }) {
       ? error.replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim() : '';
     return (
       <div className="text-xs text-fg-2">
-        {notRun === 'checked' ? checkStopReason(error) || 'The automatic check stopped this, so it did not run.' : notRun === 'stopped' ? 'You stopped this.' : wrote ? `You wrote: “${wrote}”` : 'You said no, so this did not run.'}
+        {notRun === 'checked' ? `Full auto blocked this, so it didn’t run. ${checkStopReason(error)}`.trim() : notRun === 'stopped' ? 'You stopped this.' : wrote ? `You wrote: “${wrote}”` : 'You said no, so this did not run.'}
         {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
       </div>
     );
@@ -1272,5 +1272,5 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
     }
   })();
 
-  return <><div className={`tapered-rule ${isCommand(tool) ? 'command-rule' : ''}`} /><div className="px-2.5 py-2">{inner}</div></>;
+  return <><div className={`tapered-rule ${isCommand(tool) ? 'command-rule' : ''}`} /><div className="step-body scroll-mask-y overflow-y-auto px-2.5 py-2">{inner}</div></>;
 }

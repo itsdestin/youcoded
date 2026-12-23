@@ -140,7 +140,7 @@ export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { 
           {runningCount === 0 && failedCount > 0 && ` — ${failedCount} failed`}
           {runningCount === 0 && stoppedCount > 0 && ` — ${stoppedCount} stopped`}
           {runningCount === 0 && refusedCount > 0 && (refusedCount === tools.length ? ' — you said no' : ` — you said no to ${refusedCount}`)}
-          {runningCount === 0 && checkedCount > 0 && (checkedCount === tools.length ? ' — stopped by the check' : ` — ${checkedCount} stopped by the check`)}
+          {runningCount === 0 && checkedCount > 0 && (checkedCount === tools.length ? ' — blocked' : ` — ${checkedCount} blocked`)}
           {/* Plain text: no coloured body text. */}
           {askingCount > 0 && <span>{` — ${askingCount} waiting on you`}</span>}
         </span>

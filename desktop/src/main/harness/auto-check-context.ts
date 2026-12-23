@@ -29,6 +29,9 @@ export function personWords(history: readonly ModelMessage[]): string[] {
   return history.map(typedWords).filter(Boolean);
 }
 
+/** The card's sentence; its title is the question. */
+const askNote = (reason: string) => `Full auto stopped to ask you. ${reason.replace(/^./, (c) => c.toUpperCase())}`;
+
 const YES = /^\s*(y|yes|yeah|yep|yup|sure|ok|okay|please|do (it|that|so)|go (ahead|for it)|sounds good|that works|perfect|great|alright|approved|confirm(ed)?|proceed)\b/i;
 
 /** The newest typed message is a short answer to something the assistant offered or asked. The check never sees
@@ -117,18 +120,18 @@ export class AutoCheckGate {
         return { kind: 'run' };
       }
       if (verdict.kind !== 'block') {
-        return { kind: 'ask', note: verdict.why === 'unseen' ? 'The automatic check could not see the whole script this runs.'
-          : 'The automatic check could not judge this one.' };
+        return { kind: 'ask', note: verdict.why === 'unseen' ? askNote('The script this runs couldn’t be read first.')
+          : askNote('This one couldn’t be checked first.') };
       }
       reason = verdict.reason;
     }
-    if (options.answering) return { kind: 'ask', note: `The automatic check wants your OK: ${reason}` };
+    if (options.answering) return { kind: 'ask', note: askNote(reason) };
     this.inRow += 1;
     this.total += 1;
     if (this.inRow >= MAX_BLOCKS_IN_A_ROW || this.total >= MAX_BLOCKS_PER_CHAT) {
       if (this.total >= MAX_BLOCKS_PER_CHAT) this.total = 0;
       this.inRow = 0;
-      return { kind: 'ask', note: `The automatic check has stopped several actions. This one: ${reason}` };
+      return { kind: 'ask', note: askNote(reason) };
     }
     this.stopped.set(key, reason);
     return {
