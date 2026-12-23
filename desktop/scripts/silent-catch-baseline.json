@@ -1191,9 +1191,7 @@
   "renderer/components/ModelProviderBlocks.tsx": {
     "onBack": 1,
     "OpenRouterBlock": 2,
-    "startSignIn": 1,
-    "retest": 1,
-    "cancelSignIn": 1
+    "retest": 1
   },
   "renderer/components/PerformancePopup.tsx": {
     "handleRestart": 1
@@ -1235,14 +1233,11 @@
     "useBackupActions": 1
   },
   "renderer/components/SyncMainBackup.tsx": {
-    "useMainBackup": 3
+    "useMainBackup": 2
   },
   "renderer/components/SyncPanel.tsx": {
     "SyncSection": 1,
     "SyncPopup": 2
-  },
-  "renderer/components/SyncSetupWizard.tsx": {
-    "PrereqCheckStep": 1
   },
   "renderer/components/TerminalView.tsx": {
     "fitAndSync": 1,
@@ -1418,7 +1413,7 @@
     "usePhoneAbout": 1
   },
   "renderer/components/use-remote-access.tsx": {
-    "useRemoteAccess": 4
+    "useRemoteAccess": 3
   },
   "renderer/dev/workbench/CompareView.tsx": {
     "writePicks": 1

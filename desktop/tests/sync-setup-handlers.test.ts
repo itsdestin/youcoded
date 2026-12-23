@@ -10,8 +10,12 @@ vi.mock('child_process', () => {
   const execFile = (cmd: string, args: string[], opts: any, cb: any) => {
     calls.push({ cmd, args, opts });
     const r = responder(cmd, args);
-    if ((r.code ?? 0) === 0) cb(null, { stdout: r.stdout ?? '', stderr: r.stderr ?? '' });
-    else cb(Object.assign(new Error(r.stderr || 'fail'), { code: r.code, stdout: r.stdout, stderr: r.stderr }));
+    // Answers later and hands back a child, as the real one does: sign-in keeps it to stop it.
+    queueMicrotask(() => {
+      if ((r.code ?? 0) === 0) cb(null, { stdout: r.stdout ?? '', stderr: r.stderr ?? '' });
+      else cb(Object.assign(new Error(r.stderr || 'fail'), { code: r.code, stdout: r.stdout, stderr: r.stderr }));
+    });
+    return { kill: () => {} };
   };
   return { execFile, default: { execFile } };
 });
@@ -20,12 +24,14 @@ const statSync = vi.fn();
 vi.mock('fs', () => ({ default: { statSync: (p: string) => statSync(p) }, statSync: (p: string) => statSync(p) }));
 
 import {
-  checkSyncPrereqs, checkGdriveRemote, authGdrive, authGithub, createGithubRepo, installRclone,
+  checkSyncPrereqs, checkGdriveRemote, authGdrive, authGithub, createGithubRepo,
 } from '../src/main/sync-setup-handlers';
 
 const FIND = /^(which|where)$/;
 const ok = (stdout = ''): Reply => ({ code: 0, stdout });
 const fail = (stderr = 'x', code: number | string = 1): Reply => ({ code, stderr });
+// What rclone shows for a Drive connection whose sign-in finished: without a token it cannot upload.
+const SIGNED_IN = 'type = drive\ntoken = {"access_token":"x"}';
 
 beforeEach(() => { calls.length = 0; statSync.mockReset(); responder = () => ok(); });
 afterEach(() => vi.restoreAllMocks());
@@ -44,8 +50,8 @@ describe('checkSyncPrereqs', () => {
       if (FIND.test(cmd)) return ok('/usr/bin/rclone\n');
       if (args[0] === 'listremotes') return ok('s3:\nmydrive:\nother:\n');
       if (args[2] === 's3') return ok('type = s3');
-      if (args[2] === 'mydrive') return ok('type = drive');
-      return ok('type = drive');
+      if (args[2] === 'mydrive') return ok(SIGNED_IN);
+      return ok(SIGNED_IN);
     };
     const r = await checkSyncPrereqs('drive');
     expect(r).toMatchObject({ rcloneInstalled: true, gdriveConfigured: true, gdriveRemoteName: 'mydrive' });
@@ -111,7 +117,7 @@ describe('checkGdriveRemote', () => {
     expect(await checkGdriveRemote()).toEqual({ configured: false, remoteName: null });
   });
   it('finds the drive remote', async () => {
-    responder = (_c, a) => (a[0] === 'listremotes' ? ok('a:\nb:\n') : ok(a[2] === 'b' ? 'type = drive' : 'type = s3'));
+    responder = (_c, a) => (a[0] === 'listremotes' ? ok('a:\nb:\n') : ok(a[2] === 'b' ? SIGNED_IN : 'type = s3'));
     expect(await checkGdriveRemote()).toEqual({ configured: true, remoteName: 'b' });
   });
 });
@@ -124,7 +130,7 @@ describe('authGdrive', () => {
       return ok(existing + (made && saved ? `${made.args[2]}:\n` : ''));
     }
     if (args[0] === 'config' && args[1] === 'create') return createReply;
-    if (args[0] === 'config' && args[1] === 'show') return ok(saved && args[2] === created() ? 'type = drive' : '');
+    if (args[0] === 'config' && args[1] === 'show') return ok(saved && args[2] === created() ? SIGNED_IN : '');
     return ok();
   };
   const created = () => calls.find(c => c.args[1] === 'create')!.args[2];
@@ -145,7 +151,7 @@ describe('authGdrive', () => {
 
   it('surfaces rclone stderr, or a default message when empty', async () => {
     responder = driveWorld('', fail('boom'));
-    expect(await authGdrive()).toMatchObject({ success: false, error: 'boom' });
+    expect(await authGdrive()).toMatchObject({ success: false, error: "Google sign-in wasn't finished.", details: 'boom' });
     responder = driveWorld('', { code: 1, stderr: '' });
     const r = await authGdrive();
     expect(r.success).toBe(false);
@@ -233,35 +239,4 @@ describe('createGithubRepo', () => {
   });
 });
 
-describe('installRclone (non-Windows)', () => {
-  const setPlatform = (p: string) => vi.spyOn(process, 'platform', 'get').mockReturnValue(p as NodeJS.Platform);
-
-  it('darwin uses brew; success only if rclone is then on PATH', async () => {
-    setPlatform('darwin');
-    responder = (cmd) => (cmd === 'which' ? ok('/opt/rclone') : ok());
-    expect(await installRclone()).toEqual({ success: true });
-    expect(calls[0]).toMatchObject({ cmd: 'brew', args: ['install', 'rclone'] });
-    expect(calls[0].opts.timeout).toBe(300_000);
-  });
-
-  it('linux uses bash install script', async () => {
-    setPlatform('linux');
-    responder = (cmd) => (cmd === 'which' ? ok('/x') : ok());
-    await installRclone();
-    expect(calls[0].cmd).toBe('bash');
-  });
-
-  it('install error returns stderr', async () => {
-    setPlatform('darwin');
-    responder = () => fail('no brew');
-    expect(await installRclone()).toEqual({ success: false, error: 'no brew' });
-  });
-
-  it('install ok but binary missing -> restart hint', async () => {
-    setPlatform('darwin');
-    responder = (cmd) => (cmd === 'which' ? fail() : ok());
-    const r = await installRclone();
-    expect(r.success).toBe(false);
-    expect(r.error).toMatch(/restart/i);
-  });
-});
+// Installing the Drive tool on Linux and Mac is pinned in rclone-install.test.ts (no brew, no sudo).

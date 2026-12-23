@@ -85,6 +85,8 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       // No key, switched off or removed: main's own sentence already says which.
       if (code === 'not-set-up') return plain(words || `${who} isn't set up.`, ['switch-model', 'open-settings']);
       if (code === 'key-rejected') return plain(`${who} didn't accept your API key.`, ['open-settings']);
+      // ChatGPT has no key, and a 403 with no reason may be a firewall: say only that it refused.
+      if (code === 'no-access' && providerType === 'chatgpt') return plain(`${who} refused this request.`, ['switch-model', 'try-again']);
       if (code === 'no-access') return plain(`${yours} key doesn't have access to this model.`, ['switch-model', 'open-settings']);
       if (code === 'model-unavailable') return plain(`${who} doesn't offer this model, or no longer does.`, ['switch-model']);
       const fix: ErrorCardAction = billingUrl(providerType) ? 'billing' : 'open-settings';

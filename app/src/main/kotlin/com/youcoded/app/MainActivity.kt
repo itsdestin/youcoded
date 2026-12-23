@@ -147,6 +147,12 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         super.onNewIntent(intent)
         setIntent(intent)
         openSessionFrom(intent)
+        nudgeShared()
+    }
+
+    /** ShareActivity brought the app forward with something waiting: tell an already-loaded page. */
+    private fun nudgeShared() {
+        if (com.youcoded.app.bridge.ShareInbox.hasPending()) host.shareArrived()
     }
 
     private fun openSessionFrom(intent: android.content.Intent?) {
@@ -351,7 +357,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             private set
     }
 
-    override fun onStart() { super.onStart(); visible = true }
+    override fun onStart() { super.onStart(); visible = true; nudgeShared() }
     override fun onStop() { visible = false; super.onStop() }
 
     override fun onDestroy() {

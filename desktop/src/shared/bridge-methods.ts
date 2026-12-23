@@ -44,6 +44,7 @@ export function bridgeMethods(wire: BridgeWire) {
       },
       peerTitles: (): Promise<Record<string, string>> => call('session:peer-titles'),
       stopWorkflow: (sessionId: string, name?: string) => call('session:workflow-stop', { sessionId, name }),
+      limitResume: (sessionId: string, action: Req<'session:limit-resume'>['action']) => call('session:limit-resume', { sessionId, action }),
       destroy: (sessionId: string) => call('session:destroy', { sessionId }),
       // One device at a time answers a menu; the lock lives in main (menu-answer-lock.ts), shared with the remote host.
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
@@ -56,6 +57,7 @@ export function bridgeMethods(wire: BridgeWire) {
       setNote: (sessionId: string, note: string) => call('session:set-note', { sessionId, note }),
       getMeta: (sessionId: string): Promise<SessionMetaResult> => call('session:get-meta', { sessionId }),
       // Welcome back: conversation ids open at the last shutdown. Only the computer's own window shows that screen.
+      terminalPrograms: (): Promise<Array<{ id: string; name: string }>> => call('session:terminal-programs'),
       reopenList: (): Promise<ReopenEntry[]> => call('session:reopen-list'),
       forgetReopen: (ids: string[]): Promise<{ ok: boolean }> => call('session:forget-reopen', { ids }),
     },
@@ -69,7 +71,8 @@ export function bridgeMethods(wire: BridgeWire) {
       list: () => call('skills:list'),
       listMarketplace: (filters?: Req<'skills:list-marketplace'>) => call('skills:list-marketplace', filters),
       search: (query: string) => call('skills:search', { query }),
-      install: (id: string) => call('skills:install', { id }, INSTALL),
+      install: (id: string, part?: string) => call('skills:install', { id, part }, INSTALL),
+      createOwn: (id: string, name: string) => call('skills:create-own', { id, name }, INSTALL),
       uninstall: (id: string) => call('skills:uninstall', { id }),
       getFavorites: (): Promise<string[]> => call('skills:get-favorites'),
       setFavorite: (id: string, favorited: boolean): Promise<void> => call('skills:set-favorite', { id, favorited }),
@@ -78,7 +81,10 @@ export function bridgeMethods(wire: BridgeWire) {
       publish: (id: string) => call('skills:publish', { id }),
       getCuratedDefaults: (): Promise<string[]> => call('skills:get-curated-defaults'),
       getFeatured: () => call('skills:get-featured'),
-      update: (id: string) => call('skills:update', { id }, INSTALL),
+      updates: () => call('skills:updates'),
+      getLists: () => call('skills:get-lists'),
+      setList: (name: string, ids: string[] | null) => call('skills:set-list', { name, ids }),
+      update: (id: string, confirmed?: boolean) => call('skills:update', { id, confirmed }, INSTALL),
     },
     commands: {
       list: () => call('commands:list'),
@@ -267,7 +273,7 @@ export function bridgeMethods(wire: BridgeWire) {
         install: (slug: string) => call('theme-marketplace:install', { slug }, INSTALL),
         uninstall: (slug: string) => call('theme-marketplace:uninstall', { slug }),
         // Reinstalls at the same slug, overwriting files.
-        update: (slug: string) => call('theme-marketplace:update', { slug }, INSTALL),
+        update: (slug: string, confirmed?: boolean) => call('theme-marketplace:update', { slug, confirmed }, INSTALL),
         publish: (slug: string) => call('theme-marketplace:publish', { slug }),
         generatePreview: (slug: string): Promise<string | null> => call('theme-marketplace:generate-preview', { slug }),
       },
@@ -290,6 +296,7 @@ export function bridgeMethods(wire: BridgeWire) {
       checkMyChrome: () => call('browser:check-my-chrome'),
       open: (req: Req<'browser:open'>) => call('browser:open', req),
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
+      capture: (sessionId: string, picture: boolean) => call('browser:capture', { sessionId, picture }),
     },
     // Computer alerts (Settings → Notifications). Screens offer them only when capabilities.systemAlerts.
     alerts: {
@@ -350,6 +357,18 @@ export function bridgeMethods(wire: BridgeWire) {
       refreshCatalog: () => call('provider:refresh-catalog'),
       agySkillsStatus: () => call('provider:agy-skills-status'),
     },
+    mcp: {
+      list: () => call('mcp:list'),
+      // A first run may download the program, so both waits outlast the ordinary one.
+      check: (id: string) => call('mcp:check', { id }, { timeoutMs: 60_000 }),
+      save: (input: Req<'mcp:save'>) => call('mcp:save', input),
+      setEnabled: (id: string, enabled: boolean) => call('mcp:set-enabled', { id, enabled }),
+      remove: (id: string) => call('mcp:remove', { id }),
+      signIn: (id: string) => call('mcp:sign-in', { id }, { timeoutMs: 2 * 60_000 }),
+      cancelSignIn: () => call('mcp:cancel-sign-in'),
+      signOut: (id: string) => call('mcp:sign-out', { id }),
+      signInStatus: () => call('mcp:sign-in-status'),
+    },
     antigravity: {
       status: (opts?: { refresh?: boolean }): Promise<AgyAccountStatus> => call('antigravity:status', opts),
       // Google's own installer (main/agy/install.ts); a failure is answered, never thrown.
@@ -375,6 +394,8 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      findFiles: (folder: string, query: string) => call('fs:find-files', { folder, query }),
+      savePastedText: (text: string) => call('fs:save-pasted-text', { text }),
     },
     arcade: {
       status: () => call('arcade:status'),
@@ -398,6 +419,12 @@ export function bridgeMethods(wire: BridgeWire) {
       read: (id: string, cwd?: string) => call('specialists:read', { id, cwd }),
       save: (request: Req<'specialists:save'>) => call('specialists:save', request),
       delete: (id: string, cwd?: string) => call('specialists:delete', { id, cwd }),
+    },
+    linkedAgents: {
+      list: () => call('linked-agents:list'),
+      setEnabled: (id: string, enabled: boolean) => call('linked-agents:set-enabled', { id, enabled }),
+      add: (name: string, command: string) => call('linked-agents:add', { name, command }),
+      remove: (id: string) => call('linked-agents:remove', { id }),
     },
     engine: {
       status: (): Promise<unknown> => call('engine:status'),
@@ -455,6 +482,9 @@ export function bridgeMethods(wire: BridgeWire) {
       get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) => call('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // opts: { baseMtimeMs?, confirmed? } — concurrency token + confirm-tier ack
       save: (projectRoot: string, projectId: string, projectName: string, artifactId: string, content: string, sessionId: string, opts?: { baseMtimeMs?: number; confirmed?: boolean }) => call('artifacts:save', { projectRoot, projectId, projectName, artifactId, content, sessionId, ...opts }),
+      // Earlier versions of a file the assistant changed; a restore is a write, so a paired phone is refused it.
+      versions: (projectRoot: string, artifactId: string) => call('artifacts:versions', { projectRoot, artifactId }),
+      restoreVersion: (projectRoot: string, artifactId: string, versionId: string, confirmed?: boolean) => call('artifacts:restore-version', { projectRoot, artifactId, versionId, confirmed }),
       // The renderer tracker calls this on Write/Edit/MultiEdit events to fill the central index.
       appendVersion: (projectRoot: string, sessionId: string, args: Req<'artifacts:append-version'>['args']) => call('artifacts:append-version', { projectRoot, sessionId, args }),
       // Copy or move a picked file INTO the project folder (artifacts/import-file.ts has the path rules).

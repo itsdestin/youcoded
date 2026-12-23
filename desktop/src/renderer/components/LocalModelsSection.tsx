@@ -5,10 +5,11 @@ import { ModelFoldersCard } from './ModelFoldersCard';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, FieldError } from './ui';
 import type { DetectedEndpoint } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
+import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 
 import { LocalModelBrowser } from './LocalModelBrowser';
 
-export default function LocalModelsSection() {
+export default function LocalModelsSection({ onProvidersChanged }: { onProvidersChanged?: () => void }) {
   const supported = window.claude?.native?.supported === true;
   if (!supported) return null;
 
@@ -21,7 +22,7 @@ export default function LocalModelsSection() {
 
         <LocalModelBrowser />
 
-        <OtherLocalApps />
+        <OtherLocalApps onAdded={onProvidersChanged} />
       </div>
     </section>
   );
@@ -32,11 +33,13 @@ const APP_NAME: Record<DetectedEndpoint['kind'], string> = {
   lmstudio: 'LM Studio',
 };
 
-function OtherLocalApps() {
+function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
   const [hits, setHits] = useState<DetectedEndpoint[] | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [added, setAdded] = useState<Record<string, boolean>>({});
   const [addError, setAddError] = useState<Record<string, string>>({});
+  // A second press while the first is saving would add the same app twice.
+  const [adding, setAdding] = useState<Record<string, boolean>>({});
 
   const detect = async () => {
     setDetecting(true);
@@ -47,6 +50,7 @@ function OtherLocalApps() {
 
   const addEndpoint = async (hit: DetectedEndpoint) => {
     setAddError((prev) => { const n = { ...prev }; delete n[hit.baseUrl]; return n; });
+    setAdding((prev) => ({ ...prev, [hit.baseUrl]: true }));
     try {
       await window.claude.providers.upsert({
         type: 'openai-compatible',
@@ -55,8 +59,12 @@ function OtherLocalApps() {
         enabled: true,
       });
       setAdded((prev) => ({ ...prev, [hit.baseUrl]: true }));
+      invalidateProviderTypeCache();
+      onAdded?.();
     } catch (e) {
       setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this endpoint.') }));
+    } finally {
+      setAdding((prev) => ({ ...prev, [hit.baseUrl]: false }));
     }
   };
 
@@ -91,14 +99,14 @@ function OtherLocalApps() {
                         {hit.modelCount != null ? ` (${hit.modelCount} models)` : ''}
                       </p>
                       {isAdded && (
-                        <p className="text-3xs text-fg-muted mt-0.5">Added — manage it in Providers below.</p>
+                        <p className="text-3xs text-fg-muted mt-0.5">Added — manage it below.</p>
                       )}
                       {addError[hit.baseUrl] && (
                         <FieldError as="p" className="mt-0.5">{addError[hit.baseUrl]}</FieldError>
                       )}
                     </div>
                     {!isAdded && (
-                      <Button size="sm" onClick={() => void addEndpoint(hit)} className="shrink-0">
+                      <Button size="sm" onClick={() => void addEndpoint(hit)} disabled={adding[hit.baseUrl]} className="shrink-0">
                         Add as endpoint
                       </Button>
                     )}

@@ -8,6 +8,7 @@
 import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { PermissionMode } from '../../shared/types';
 import type { NativePermissionMode } from '../../shared/permission-types';
+import { NATIVE_MODES } from '../state/session-registry';
 
 type ClaudeModes = Map<string, PermissionMode | 'unknown'>;
 type NativeModes = Map<string, NativePermissionMode | 'unknown'>;
@@ -31,14 +32,14 @@ export function cycleTarget(forId: unknown, latest: { current: { activeId: strin
   return typeof forId === 'string' ? forId : latest.current.activeId;
 }
 
-/** Native chip: ask → auto-edit → full-auto → ask through the host (NOT a PTY Shift+Tab — native sessions have no
+/** Native chip: ask → auto-edit → plan → full-auto → ask through the host (NOT a PTY Shift+Tab — native sessions have no
  *  PTY). The host returns the APPLIED mode, which is authoritative: state updates from the return value, not the
  *  optimistic `next` (there is no screen-scrape correction path). */
 export function useNativePermissionCycle<M>(deps: {
   latest: MutableRefObject<PermissionLatest<M>>;
   setNativePermissionModes: Dispatch<SetStateAction<NativeModes>>;
   /** First-time warning for Full auto: runs `proceed` at once when already acknowledged. */
-  gateFullAuto: (proceed: () => void) => void;
+  gateFullAuto: (proceed: () => void, declined?: () => void) => void;
   /** R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts); true = handled there. */
   cycleNativeNow: (sessionId: string, from: NativePermissionMode | 'unknown', to: NativePermissionMode) => boolean;
 }) {
@@ -47,17 +48,16 @@ export function useNativePermissionCycle<M>(deps: {
     const sessionId = cycleTarget(forId, latest);
     if (!sessionId) return;
     const current: NativePermissionMode | 'unknown' = latest.current.nativeModes.get(sessionId) ?? 'ask';
-    const cycle: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
     // `current` may be 'unknown' — indexOf then returns -1, which wraps to index 0: cycling from unknown starts fresh.
-    const next = cycle[(cycle.indexOf(current as NativePermissionMode) + 1) % cycle.length];
-    const apply = async () => {
-      if (cycleNativeNow(sessionId, current, next)) return;
+    const next = NATIVE_MODES[(NATIVE_MODES.indexOf(current as NativePermissionMode) + 1) % NATIVE_MODES.length];
+    const apply = async (to = next) => {
+      if (cycleNativeNow(sessionId, current, to)) return;
       try {
-        const applied = await window.claude.native.setPermissionMode(sessionId, next);
+        const applied = await window.claude.native.setPermissionMode(sessionId, to);
         // Validate before storing: the normal path returns a bare mode string, but the remote path turns a host
         // throw into a resolved {ok:false,...} object (remote-shim). Storing that would corrupt the chip's
         // PERMISSION_DISPLAY lookup — leave state unchanged on anything unexpected.
-        if (cycle.includes(applied as NativePermissionMode)) {
+        if (NATIVE_MODES.includes(applied as NativePermissionMode)) {
           setNativePermissionModes((prev) => new Map(prev).set(sessionId, applied as NativePermissionMode));
         } else {
           console.error('Native permission mode not applied:', applied);
@@ -69,7 +69,8 @@ export function useNativePermissionCycle<M>(deps: {
       }
     };
     // Cycling INTO Full auto is switching it on: the first time, the warning.
-    if (next === 'full-auto') { gateFullAuto(() => { void apply(); }); return; }
+    // WHY: Plan's next stop is Full auto, so Cancel goes on to Ask first (as Antigravity's Auto does); else Plan has no way out.
+    if (next === 'full-auto') { gateFullAuto(() => { void apply(); }, current === 'plan' ? () => { void apply('ask'); } : undefined); return; }
     await apply();
   }, [latest, setNativePermissionModes, gateFullAuto, cycleNativeNow]);
 }

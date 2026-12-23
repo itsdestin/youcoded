@@ -1090,6 +1090,23 @@ describe('FirstRunManager.handleNativeApiKey — OpenRouter', () => {
     expect(m.getState().currentStep).toBe('COMPLETE');
   });
 
+  it("a direct service's refused key leaves no provider behind, unless the row was already there", async () => {
+    const m = managerAtAuth();
+    const remove = vi.fn(async () => {});
+    const providers = {
+      list: vi.fn(async () => [] as any[]), upsert: vi.fn(async () => 'new'), setKey: vi.fn(async () => {}), remove,
+      testConnection: vi.fn(async () => ({ ok: false, message: 'The provider rejected the API key.' })),
+    };
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledWith('new');
+    providers.setKey.mockRejectedValueOnce(new Error('no keychain'));
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
+    providers.list.mockResolvedValue([{ id: 'mine', type: 'anthropic' }]);
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
   it('offline (unchecked) still saves the key and finishes — an offline first run is not stranded', async () => {
     const m = managerAtAuth();
     const { d, setKey } = deps('unchecked');

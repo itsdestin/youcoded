@@ -7,6 +7,12 @@ import { wrapUntrusted } from './untrusted';
 
 export const DEFAULT_CAPS: TruncateOpts = { maxChars: 30_000 };
 
+export type ToolCaps = TruncateOpts & {
+  timeoutMs?: number;
+  /** The limits follow the model's context window (ToolContext.outputScale). */
+  fitsWindow?: boolean;
+};
+
 /** Grep's and Glob's deadline: long enough for a real project search, short enough
  *  that a runaway walk of a home folder or network drive ends. */
 export const SEARCH_TIMEOUT_MS = 180_000;
@@ -31,14 +37,18 @@ function combineSignals(turn: AbortSignal, own: AbortSignal): { signal: AbortSig
 }
 
 export function defineTool<A>(
-  def: NativeTool<A> & { caps?: TruncateOpts & { timeoutMs?: number } },
+  def: NativeTool<A> & { caps?: ToolCaps },
 ): NativeTool<A> {
-  const caps: TruncateOpts & { timeoutMs?: number } = def.caps ?? DEFAULT_CAPS;
+  const caps: ToolCaps = def.caps ?? DEFAULT_CAPS;
   // A closure so the deadline below can race it.
   const runOnce = async (args: A, ctx: ToolContext): Promise<ToolResultPayload> => {
     try {
       const raw = await def.execute(args, ctx);
-      const t = truncateOutput(raw.text, caps);
+      const scale = caps.fitsWindow ? ctx.outputScale ?? 1 : 1;
+      const t = truncateOutput(raw.text, scale === 1 ? caps : {
+        maxChars: Math.round(caps.maxChars * scale),
+        maxLines: caps.maxLines && Math.round(caps.maxLines * scale),
+      });
       // Applied AFTER the pipeline cap so the tag always closes. wrapUntrusted
       // neutralises a planted closing tag. Errors are never wrapped.
       const framed = def.untrusted && !raw.isError
