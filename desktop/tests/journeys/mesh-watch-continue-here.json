@@ -23,7 +23,7 @@
     },
     {
       "do": "expect",
-      "text": "Continue on this device"
+      "text": "Cancel"
     },
     {
       "do": "click",

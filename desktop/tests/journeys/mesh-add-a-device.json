@@ -39,7 +39,7 @@
     },
     {
       "do": "expect",
-      "text": "Check that it shows this number."
+      "text": "It should show this number:"
     },
     {
       "do": "expect",
@@ -49,7 +49,7 @@
       "do": "click",
       "target": {
         "role": "button",
-        "label": "Add this device",
+        "label": "Pair",
         "nth": 1
       }
     },
