@@ -71,6 +71,7 @@ import { useStoppableCompaction, useStreamingGate, useTurnIsWorking } from '../h
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
 import { usePendingUploads } from './composer/use-pending-uploads';
+import { useDraftSync } from './composer/use-draft-sync';
 import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
 import { newSendId } from '../state/send-ids';
 
@@ -208,6 +209,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const attachmentsRef = useRef(attachments); // Stable listeners read the current files.
   attachmentsRef.current = attachments;
 
+  const saved = useDraftSync(sessionId, covered, (d) => { setText(d.text); setAttachments(chipsFor(d.attachments)); });
+
   const textRef = useRef('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const recordingRef = useRef(false);
@@ -218,7 +221,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Where the listening feedback lives (see VoiceStyle).
   const voiceStyle = useContext(VoiceStyleContext);
   // Recordings: the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
-  const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addToDraft: (id, path) => returnToDraftRef.current(id, '', [path]), addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
+  const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addToDraft: (id, path) => returnToDraftRef.current(id, '', [path]), addAttachment: (a) => { saved.sync(); setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])); } });
   const recording = rec.phase !== 'idle';
   recordingRef.current = recording;
   // In terminal view on a computer, or under a full-screen page (`covered`), this box is off screen and its Stop
@@ -253,7 +256,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   // Per-session draft store — keeps input text and attachments separate
   // across sessions so switching away and back preserves your draft.
-  const draftsRef = useRef<Map<string, { text: string; attachments: Attachment[] }>>(new Map());
+  const draftsRef = useRef<Map<string, { text: string; attachments: Attachment[]; at: number }>>(new Map());
+  const heldDraft = (id: string) => {
+    const held = draftsRef.current.get(id);
+    return held && saved.stillHeld(id, held.at) ? held : undefined;
+  };
   const activeSessionRef = useRef(sessionId);
   activeSessionRef.current = sessionId;
   const prevSessionRef = useRef<string>(sessionId);
@@ -271,8 +278,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const outgoingText = inputRef.current?.value ?? text;
     if (movedDraftFromRef.current === prev) {
       movedDraftFromRef.current = null;
+    } else if (saved.changedElsewhere(prev)) {
+      draftsRef.current.delete(prev); // another box's words are newer than these
     } else if (outgoingText || attachments.length > 0) {
-      draftsRef.current.set(prev, { text: outgoingText, attachments });
+      draftsRef.current.set(prev, { text: outgoingText, attachments, at: Date.now() });
       writeComposerDraft(`composer:${prev}`, { text: outgoingText, attachments: attachments.map((a) => a.path) });
     } else {
       draftsRef.current.delete(prev);
@@ -286,10 +295,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     voiceBaseRef.current = '';
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
-    const saved = readComposerDraft(`composer:${sessionId}`);
+    const stored = readComposerDraft(`composer:${sessionId}`);
     const recovered=readQueueTransferDraft(sessionId);
+    saved.note(sessionId);
     // Saved copy first, as draftOf does: the box beside a page may have typed here since.
-    const restored = (saved ? { text: saved.text, attachments: chipsFor(saved.attachments ?? []) } : draftsRef.current.get(sessionId))
+    const restored = (stored ? { text: stored.text, attachments: chipsFor(stored.attachments ?? []) } : heldDraft(sessionId))
       ?? (recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:chipsFor(recovered.files)} : undefined);
     setText(restored?.text ?? '');
     setAttachments(restored?.attachments ?? []);
@@ -301,7 +311,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     if (skipDraftSaveRef.current) { skipDraftSaveRef.current = false; return; }
     writeComposerDraft(`composer:${sessionId}`, { text, attachments: attachments.map((a) => a.path) });
-  }, [sessionId, text, attachments]);
+    saved.note(sessionId);
+  }, [sessionId, text, attachments]); // eslint-disable-line react-hooks/exhaustive-deps -- `saved` only holds stable callbacks
 
   // Prefill support — used by dev:open-session-in (and any other caller that
   // supplies initialInput on a SessionInfo).  We track consumed session IDs in
@@ -350,16 +361,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
   const draftOf = (id: string): { text: string; attachments: string[] } => {
-    if (id === sessionId) return { text: inputRef.current?.value ?? text, attachments: attachments.map((a) => a.path) };
+    if (id === sessionId) return saved.sync() ?? { text: inputRef.current?.value ?? text, attachments: attachments.map((a) => a.path) };
     // Saved copy first: the box beside a page may have typed in that chat since this one last held it.
-    const saved = readComposerDraft(`composer:${id}`);
-    if (saved) return { text: saved.text, attachments: saved.attachments ?? [] };
-    const held = draftsRef.current.get(id);
+    const stored = readComposerDraft(`composer:${id}`);
+    if (stored) return { text: stored.text, attachments: stored.attachments ?? [] };
+    const held = heldDraft(id);
     return { text: held?.text ?? '', attachments: held?.attachments.map((a) => a.path) ?? [] };
   };
   const putDraft = (id: string, draft: { text: string; attachments: string[] }): void => {
     if (id === sessionId) { setText(draft.text); setAttachments(chipsFor(draft.attachments)); return; }
-    draftsRef.current.set(id, { text: draft.text, attachments: chipsFor(draft.attachments) });
+    draftsRef.current.set(id, { text: draft.text, attachments: chipsFor(draft.attachments), at: Date.now() });
     writeComposerDraft(`composer:${id}`, draft);
   };
   // The compact boxes (a page's chat pane) sit beside the main one and do not speak for the window.
@@ -369,7 +380,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   /** A draft about to be changed. For the chat on screen that is the box's own words as of this moment: two changes can land between
    *  renders, and what the box shows may carry words still being heard, which must not be written in. */
   const draftToChange = (id: string): { text: string; attachments: string[] } =>
-    id === sessionId ? { text: textValue.current, attachments: filesValue.current.map((a) => a.path) } : draftOf(id);
+    id === sessionId ? saved.sync() ?? { text: textValue.current, attachments: filesValue.current.map((a) => a.path) } : draftOf(id);
   // Through a ref: a send that fails later must write by where the person is NOW, not where they were at Send.
   const returnToDraftRef = useRef<InputBarHandle['returnToDraft']>(() => {});
   returnToDraftRef.current = (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftToChange(id)));
@@ -1415,6 +1426,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             </div>
           <textarea
             ref={inputRef}
+            onFocus={saved.sync}
             value={text + voiceTail}
             rows={1}
             // Disable spellcheck — with transparent text + mirror overlay, the
