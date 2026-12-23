@@ -298,9 +298,10 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   };
   const note = (d: string, kind: 'p' | 'r', num: number): string => { const id = `«${kind}${num}»`; written.push({ id, on: d }); return id; };
   /** What the last move or "Continue here" told the person, checked once the world is quiet. */
-  let told: { what: string; on: string; ok: boolean; wasOpen: boolean; owner: string | null } | null = null;
+  let told: { what: string; on: string; ok: boolean; wasOpen: boolean; owner: string | null; run: string } | null = null;
   const honest = async (): Promise<void> => {
-    if (!told || live().some((d) => !online(d)) || removed.has(told.on)) return;
+    // (an app killed AFTER it answered runs nothing when it comes back: that says nothing about the answer)
+    if (!told || live().some((d) => !online(d)) || removed.has(told.on) || dead.has(told.on) || runOf(told.on) !== told.run) return;
     const runs = app[told.on].open;
     if (told.ok && !runs) breaksNow('dishonest', `${told.what} said it worked, but ${told.on} does not run the chat`);
     if (!told.ok && runs && !told.wasOpen) breaksNow('dishonest', `${told.what} was refused, but ${told.on} runs the chat`);
@@ -334,13 +335,15 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (muted) dev[muted].carrier.passFilter = () => 'drop';
       const r = await drive(by, `move to ${to}`, () => dev[by].svc.moveChatTo(idOf(to), CHAT));
       restore?.(); for (const x of live()) if (app[x].fault !== 'old-stuck') app[x].fault = null;
-      // (a network lost in the middle of a move can leave the asker without an answer to give: only a move with everyone on is held to what it said)
+      // (a network lost in the middle of a move can leave the asker without an answer to give: "no answer" then claims nothing either way)
       if (muted) dev[muted].carrier.passFilter = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
-      if (ok && holder && holder !== to && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
+      // (a holder that is switched off cannot be asked: its chat may be moved, and its waiting message is kept there as "not sent": move-follow.test.ts)
+      if (ok && holder && holder !== to && online(holder) && waited && app[holder].waiting) breaksNow('moved-with-a-message-waiting', `${to} took the chat while a message was still waiting on ${holder}`);
       // a hand-over made by a device that knew of the last "Continue here" replaces it
       if (ok && claim && (!holder || claim.aware.has(holder))) claim = null;
-      told = dead.size || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner };
+      const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
+      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to) };
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)}`);
       return;
     }
@@ -402,7 +405,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         if (ok) claim = !claim || claim.aware.has(d) ? { on: d, aware: new Set([d]) } : null;
         // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
         if (ok) for (const m of inMain) if (!saw.has(m)) inMain.delete(m);
-        told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner };
+        told = dead.size || (r instanceof Error) ? null : { what: `Continue here on ${d}`, on: d, ok, wasOpen, owner, run: runOf(d) };
         return;
       }
       case 'offline': if (online(d) && live().filter(online).length > 1) { dev[d].carrier.setOnline(false); cut = true; } return;
