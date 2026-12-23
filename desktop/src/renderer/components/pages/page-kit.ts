@@ -68,6 +68,8 @@ p { margin: 0; }
 :root[data-yc-see-through] ::-webkit-scrollbar-thumb { border-color: transparent; background-clip: padding-box; }
 
 .yc-page { max-width: 1100px; margin: 0 auto; padding: 16px; }
+/* The classes below set display, which would show an element the page marked hidden. */
+[hidden] { display: none !important; }
 .yc-stack { display: flex; flex-direction: column; gap: 12px; }
 .yc-row { display: flex; align-items: center; gap: 8px; }
 .yc-row--end { justify-content: flex-end; }
@@ -142,6 +144,9 @@ p { margin: 0; }
 .yc-button--danger:hover { background: var(--destructive, transparent); color: var(--on-destructive, var(--fg)); }
 .yc-button--sm { font-size: 11px; padding: 4px 10px; }
 .yc-button--full { width: 100%; }
+a.yc-button { text-decoration: none; }
+/* Beside full-width fields a button kept shrinking until its words wrapped. */
+.yc-row > .yc-button:not(.yc-button--full) { flex-shrink: 0; max-width: 100%; }
 .yc-button--icon { width: 28px; height: 28px; padding: 0; }
 /* WHY no longer a full pill (K-4; guide principle 2: never write a fixed pill on a control): the
    class still works and takes the theme's control corner like every other button. */
