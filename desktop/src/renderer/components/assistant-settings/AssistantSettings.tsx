@@ -5,6 +5,7 @@ import SettingsExplainer, { InfoIconButton } from '../SettingsExplainer';
 import { AnchorTip, Dialog, SettingRow } from '../ui';
 import { PAGES, type AssistantDefaults, type DefaultsUpdate, type PageDef, type PageId } from './pages';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useEscClose } from '../../hooks/use-esc-close';
 import { browserSupported } from '../../state/browser-store';
 import { deviceNoun } from '../../platform';
 import { Tooltip } from '../ui';
@@ -150,6 +151,8 @@ export default function AssistantSettingsRow({
   // The back arrow appears only after navigating within the dialog.
   const title = showInfo ? `About ${current.label}` : narrow && !showingList ? current.label : 'Assistant settings';
   const onBack = showInfo ? () => setShowInfo(false) : narrow && !showingList ? () => setNarrowPage(null) : undefined;
+  // Escape and Android Back step back one level too; only at the top level do they close the window.
+  useEscClose(open && !!onBack, () => onBack?.());
 
   return (
     <>

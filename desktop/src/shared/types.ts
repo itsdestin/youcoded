@@ -472,6 +472,8 @@ export interface ToolCallState {
   /** Native only: permission mode when the ask fired. 'full-auto' + denyListed shows the safety-stop footer. */
   permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   chainsHonoured?: boolean;
+  /** A native hire ask only: the model each unset tier would get for this chat's provider. */
+  automaticModels?: { budget?: string; frontier?: string };
   /** On a TOP-LEVEL card only when a child's ask could not be nested, to label who asked. */
   specialist?: { childId: string; agentType: string; title: string };
   /**

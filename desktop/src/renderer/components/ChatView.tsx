@@ -50,6 +50,7 @@ import { assistantName } from '../utils/assistant-name';
 import { ChatFindBar } from './ChatFindBar';
 import { isTypingTarget } from '../utils/is-typing-target';
 import { CardKeysLiveContext } from '../state/card-keys-context';
+import { HelperAsksBelowContext } from '../state/helper-asks-below-context';
 import { OnScreenContext } from '../state/on-screen-context';
 import { useStickToBottom } from '../hooks/use-stick-to-bottom';
 
@@ -764,6 +765,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     // WHY: every open session's ChatView stays mounted, and waiting cards listen
     // for keys on `window` — only the chat on screen may answer them.
     <CardKeysLiveContext.Provider value={visible}>
+    <HelperAsksBelowContext.Provider value>
     {/* WHY: clocks inside this chat (thinking line, running-command seconds)
         stand still while it is hidden — see on-screen-context.ts. */}
     <OnScreenContext.Provider value={visible}>
@@ -1158,6 +1160,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       />
     </div>
     </OnScreenContext.Provider>
+    </HelperAsksBelowContext.Provider>
     </CardKeysLiveContext.Provider>
   );
 }
