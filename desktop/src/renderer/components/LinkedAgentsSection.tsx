@@ -4,7 +4,8 @@ import { Button, ErrorState, FieldError, FoldRow, LoadingState, SettingRow, Text
 import { getCapabilities } from '../platform';
 import { takeOtherAgentsRequest } from './linked-agents-nav';
 import { useUnsavedText } from './assistant-settings/unsaved-text';
-import { openExternalUrl } from './DeliverablesCard';
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 // Settings → Specialists → Other agents: the outside agents on this computer, each OFF until switched on, plus a
 // command of the person's own. Nothing here installs anything. The computer's own window only: a phone sees the
@@ -71,6 +72,13 @@ export default function LinkedAgentsSection() {
     }
   };
 
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async (command: string) => {
+    if (!(await copyText(command))) { announceFailed('copy'); return; }
+    setCopied(command);
+    setTimeout(() => setCopied(null), 1500);
+  };
+
   const add = async () => {
     if (await write(() => window.claude.linkedAgents.add(name, command))) { setAdding(false); setName(''); setCommand(''); }
   };
@@ -105,12 +113,12 @@ export default function LinkedAgentsSection() {
                 // WHY the command only for one the person added: "opencode acp" meant nothing on the built-in list.
                 description={a.custom
                   ? <>{a.found ? null : 'Not found on this computer: '}<span className="font-mono break-all">{a.command}</span></>
-                  : a.needs ? <>Needs one more piece: <span className="font-mono">{a.needs.piece}</span></>
+                  : a.needs ? <>Needs one more piece. Run this in a terminal: <span className="block font-mono break-words select-all">{a.needs.install}</span></>
                   : a.found ? 'Installed on this computer' : 'Not found on this computer'}
                 accessory={a.custom ? (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void write(() => window.claude.linkedAgents.remove(a.id))}>Remove</Button>
                 ) : a.needs ? (
-                  <Button size="sm" variant="secondary" onClick={() => openExternalUrl(a.needs!.url)}>Get it</Button>
+                  <Button size="sm" variant="secondary" onClick={() => void copy(a.needs!.install)}>{copied === a.needs.install ? 'Copied' : 'Copy'}</Button>
                 ) : undefined}
                 control={(
                   <Toggle
@@ -129,8 +137,8 @@ export default function LinkedAgentsSection() {
             )}
             {adding ? (
               <form className="space-y-2 px-1" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-                <TextInput aria-label="Name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-                <TextInput aria-label="Command" placeholder="Command that starts it, e.g. my-agent acp" value={command} onChange={(e) => setCommand(e.target.value)} />
+                <TextInput aria-label="Name" className="w-full" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+                <TextInput aria-label="Command" className="w-full" placeholder="Command, e.g. my-agent acp" value={command} onChange={(e) => setCommand(e.target.value)} />
                 <p className="text-3xs text-fg-muted">For any agent that supports the Agent Client Protocol (ACP). It is added switched off.</p>
                 <div className="flex justify-end gap-1">
                   <Button size="sm" variant="ghost" type="button" onClick={() => { setAdding(false); setWriteError(null); }}>Cancel</Button>

@@ -5,13 +5,15 @@ import { namingApi } from '../assistant-settings/naming-api';
 import type { MenuEntry } from '../context-menu/build-menu';
 import type { SessionEntry, WindowDirectory } from './session-marks';
 
-/** Right-click (or long-press) a pill: rename, or move the session to another window. The one tear-off route
+/** Right-click (or long-press) a pill: rename, move the session to another window, or close it. The one tear-off route
  *  that works on every platform, by keyboard and by finger. */
-export function usePillMenu({ sessions, windowDirectory, myWindowId, viewer }: {
+export function usePillMenu({ sessions, windowDirectory, myWindowId, viewer, onClose }: {
   sessions: SessionEntry[];
   windowDirectory?: WindowDirectory | null;
   myWindowId?: number | null;
   viewer?: boolean;
+  /** The strip's usual close, which asks first. */
+  onClose: (id: string, name?: string) => void;
 }) {
   // ── The pill's menu: the route that works everywhere ──────────────────────
   // Right-click or long-press → "Move to new window" / "Move to window N". By keyboard and finger, and the ONLY
@@ -52,9 +54,11 @@ export function usePillMenu({ sessions, windowDirectory, myWindowId, viewer }: {
         run: () => det?.dragDropped?.({ sessionId, targetWindowId: w.window.id, insertIndex: 0 }),
       });
     }
+    const name = sessions.find((s) => s.id === sessionId)?.name ?? 'Untitled session';
+    entries.push({ type: 'sep' }, { type: 'item', id: 'close-session', label: 'Close session', icon: 'close', run: () => onClose(sessionId, name) });
     if (namingApi()) entries.unshift({ type: 'item', id: 'rename-session', label: 'Rename session…', icon: 'rename', run: () => setRenameId(sessionId) });
     return entries;
-  }, [pillMenu, sessions, windowDirectory, myWindowId]);
+  }, [pillMenu, sessions, windowDirectory, myWindowId, onClose]);
 
   return { handlePillContextMenu, pillMenuEntries, renameId, setRenameId, pillMenu, setPillMenu };
 }

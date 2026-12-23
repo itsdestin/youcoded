@@ -128,8 +128,10 @@ export function CodeEditorView({ path, content, editing = false, draft = '', onD
   // Edit-mode toggle without touching the document or history.
   useEffect(() => {
     viewRef.current?.dispatch({ effects: comp.edit.reconfigure(editExtensions(editing)) });
+    // Edit means "I want to type": without focus the next keys go nowhere.
+    if (editing) viewRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing]);
+  }, [editing, path]);
 
   // Re-derive the syntax palette on theme change; rAF so the new CSS variables have applied.
   useEffect(() => {

@@ -86,10 +86,10 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
 
   // Which download the person is being asked about cancelling.
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const cancel = useCallback(async (downloadId: string, modelId: string) => {
+  const cancel = useCallback(async (downloadId: string | undefined, modelId: string) => {
     setConfirmingId(null);
     try {
-      await cancelAndWait(downloadId);
+      if (downloadId) await cancelAndWait(downloadId);
       await window.claude.models.delete(modelId, undefined);
     } catch (e) { announceFailed('cancel the download', e); }
   }, []);
@@ -110,6 +110,29 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
 
   if (!status || status.state === 'done') return null;
 
+  const { modelId } = status;
+  // A running download is named by its download, a stopped one by its model. A finished model whose runner failed is not offered for deletion.
+  const cancelKey = status.runnerFailed ? undefined : status.downloadId ?? modelId;
+  if (status.state !== 'finishing' && cancelKey && modelId && confirmingId === cancelKey) {
+    return (
+      <div className="px-2 sm:px-3 pb-1.5">
+        <StatusStrip
+          tone="warn"
+          detail="What has downloaded so far is deleted."
+          actionBelow
+          action={(
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setConfirmingId(null)}>{status.state === 'stopped' ? 'Keep it' : 'Keep downloading'}</Button>
+              <Button variant="danger" size="sm" onClick={() => void cancel(status.downloadId, modelId)}>Delete download</Button>
+            </div>
+          )}
+        >
+          Cancel the download of {status.modelLabel}?
+        </StatusStrip>
+      </div>
+    );
+  }
+
   if (status.state === 'stopped') {
     const why = refusal ?? status.problem
       ?? `Setup closed before the download finished, so ${sessionId ? 'this chat' : 'your assistant'} can’t answer yet.`;
@@ -118,7 +141,12 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
         <StatusStrip
           tone="warn"
           detail={why}
-          action={<Button variant="secondary" size="sm" onClick={resume}>{status.runnerFailed ? 'Try again' : 'Resume download'}</Button>}
+          action={(
+            <div className="flex shrink-0 gap-1.5">
+              {cancelKey && modelId && <Button variant="secondary" size="sm" onClick={() => setConfirmingId(cancelKey)}>Cancel</Button>}
+              <Button variant="secondary" size="sm" onClick={resume}>{status.runnerFailed ? 'Try again' : 'Resume download'}</Button>
+            </div>
+          )}
         >
           {status.runnerFailed ? `The program that runs ${status.modelLabel} couldn’t be installed` : `${status.modelLabel} isn’t downloaded yet`}
         </StatusStrip>
@@ -134,26 +162,7 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     );
   }
 
-  const { downloadId, modelId } = status;
-  if (downloadId && modelId && confirmingId === downloadId) {
-    return (
-      <div className="px-2 sm:px-3 pb-1.5">
-        <StatusStrip
-          tone="warn"
-          detail="What has downloaded so far is deleted."
-          actionBelow
-          action={(
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setConfirmingId(null)}>Keep downloading</Button>
-              <Button variant="danger" size="sm" onClick={() => void cancel(downloadId, modelId)}>Delete download</Button>
-            </div>
-          )}
-        >
-          Cancel the download of {status.modelLabel}?
-        </StatusStrip>
-      </div>
-    );
-  }
+  const { downloadId } = status;
 
   const left = status.minutesLeft == null
     ? 'Your assistant can answer once this finishes.'

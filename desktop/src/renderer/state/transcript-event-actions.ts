@@ -134,6 +134,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
           toolName: ev.data.toolPreparing.toolName,
           chars: ev.data.toolPreparing.chars,
           cleared: ev.data.toolPreparing.cleared,
+          timestamp,
         } as ChatAction);
       }
       // ORDER MATTERS: erase before the heartbeat, never after a retry's new text.
@@ -151,6 +152,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         // Native watchdog: countdown, parked, or (plain heartbeat) clear.
         stallWarning: ev.data.stallWarning,
         stalled: ev.data.stalled,
+        silentMs: ev.data.silentMs,
         promptProcessing: ev.data.promptProcessing,
       } as ChatAction);
       return out;
