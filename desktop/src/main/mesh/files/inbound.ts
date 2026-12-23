@@ -85,6 +85,11 @@ export function unsafeNameReason(p: string): string | null {
   return null;
 }
 
+/** A file of ours that every other device would refuse the whole update over, so it stays here instead. */
+export function cannotTravel(p: string): boolean {
+  return unsafeNameReason(p) !== null || p.split('/').length > MAX_TREE_DEPTH;
+}
+
 // ---- never sync (inbound) ---------------------------------------------------------------------------------------------------
 
 export interface NeverSyncRule {
