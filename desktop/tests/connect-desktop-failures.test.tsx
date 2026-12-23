@@ -44,7 +44,8 @@ describe('Connect to Desktop when connecting fails', () => {
     expect(screen.queryByText('Try again')).toBeNull();
     expect((screen.getByLabelText('Device name') as HTMLInputElement).value).toBe('Home PC');
     expect((screen.getByLabelText('Computer’s address') as HTMLInputElement).value).toBe('100.64.0.71');
-    expect(document.activeElement).toBe(screen.getByLabelText('Remote access password'));
+    // The focus comes from an effect, which can land after the words do on a busy machine.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Remote access password')));
   });
 
   it('a computer that does not answer gets the sentence that says what to check', async () => {
