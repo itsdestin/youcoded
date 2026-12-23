@@ -17,7 +17,7 @@ type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
 export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number; /** with `no-room`: free bytes on the disk */ free?: number }
 
 /** `stopped`: a person said stop; it stays so until asked for, on computers too. `again`: a failed one is due another try (what it shows changes only when it gets somewhere). */
-interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; free?: number; blocked: boolean; again?: boolean; /** devices that said they have no such file */ no?: Set<string>; misses?: number; notBefore?: number }
+interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; free?: number; blocked: boolean; again?: boolean; /** devices that said they have no such file, since they last came on */ no?: Set<string>; misses?: number; notBefore?: number }
 interface Active { item: Item; peer: string; asked: Map<number, number>; got: Map<number, Buffer>; wake: () => void; gone: boolean }
 
 export interface LargeOptions {
@@ -117,8 +117,11 @@ export class LargeTransfers {
   /** The files of a project that are not (wholly) here. One that will be fetched and waits its turn reads as downloading. */
   rows(projectId: string): LargeRow[] {
     const rows: LargeRow[] = [];
+    const on = new Set(this.o.peers());
     for (const it of this.items.values()) {
-      // WHY no row once every other device has said it has no such file (or there is no other device): waiting would be for ever. Nothing is deleted; it shows again when a device can send it
+      // what a device said before it went off no longer counts: it may come back with the file
+      for (const p of it.no ?? []) if (!on.has(p)) it.no!.delete(p);
+      // WHY no row only while every other device is on and has said it has no such file (or there is no other device): waiting would be for ever. One that is off might have it. Nothing is deleted
       if (it.project !== projectId || (it.state === 'cant-now' && !it.blocked && this.o.members().every((p) => it.no?.has(p)))) continue;
       const state: LargeState = it.state === 'not-here' && !it.stopped && (this.o.auto || it.tapped) ? 'downloading' : it.state;
       for (const p of it.paths) rows.push({ path: p, size: it.size, state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need, free: it.free } : {}) });
@@ -141,7 +144,8 @@ export class LargeTransfers {
     return true;
   }
   /** A device came on: try again what could not be had. */
-  retry(): void {
+  retry(device?: string): void {
+    if (device) for (const it of this.items.values()) it.no?.delete(device);
     // WHY looked at first: what stood in the way (a drive away, a read-only folder) may be gone
     for (const id of new Set([...this.items.values()].map((i) => i.project))) void this.refresh(id);
     this.refreshing = this.refreshing.then(() => { for (const it of this.items.values()) if (it.state === 'cant-now' || it.state === 'no-room') it.again = true; this.run(); });
@@ -171,6 +175,9 @@ export class LargeTransfers {
     if (it.blocked) { it.state = 'cant-now'; return; }
     await fs.promises.mkdir(p.largeDir, { recursive: true });
     const part = path.join(p.largeDir, `${it.sha}.part`);
+    // a name on another disk (a drive inside the project) needs the room there too
+    const short = await p.largeRoomShort(it.sha);
+    if (short) { it.state = 'no-room'; it.need = short.need; it.free = short.free; return; }
     let have = (await sizeOf(part)) ?? 0;
     if (have !== it.size) {
       if (have > it.size) have = 0;
@@ -236,7 +243,7 @@ export class LargeTransfers {
     const a = this.active;
     if (!a || a.peer !== sender || a.item.sha !== b.sha || a.item.project !== b.project || !a.asked.has(b.index)) return;
     // a piece must be exactly as long as its place in the file says
-    if (!b.bytes) { (a.item.no ??= new Set()).add(sender); a.gone = true; }
+    if (!b.bytes) { if (b.later) a.item.no?.delete(sender); else (a.item.no ??= new Set()).add(sender); a.gone = true; }
     else if (b.bytes.length !== Math.min(LARGE_PIECE_BYTES, a.item.size - b.index * LARGE_PIECE_BYTES)) a.gone = true;
     else { a.item.no?.delete(sender); a.got.set(b.index, b.bytes); }
     a.wake();
@@ -255,7 +262,8 @@ export class LargeTransfers {
   private async answer(sender: string, b: LargeGetBody): Promise<void> {
     const p = this.o.project(b.project);
     const bytes = p ? await p.largePiece(b.sha, b.index * LARGE_PIECE_BYTES, LARGE_PIECE_BYTES) : null;
-    const body = { project: b.project, sha: b.sha, index: b.index, ...(bytes?.length ? { bytes } : {}) };
+    // WHY "later" and not "no": a file being changed, or on a drive that is out, is still this device's to send; "no" would take its row off the others' lists
+    const body = { project: b.project, sha: b.sha, index: b.index, ...(bytes?.length ? { bytes } : p && await p.largeKept(b.sha) ? { later: true } : {}) };
     for (let tries = 0; tries < 600 && !this.stopped; tries++) {
       if (this.send(sender, b.project, KIND_LARGE_PIECE, body)) return;
       const ms = this.o.link.roomInMs?.() ?? 0; if (ms <= 0) return;   // not for lack of room (offline): the asker asks again

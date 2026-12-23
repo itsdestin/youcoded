@@ -129,17 +129,101 @@ describe('a large file', () => {
   }, 600_000);
 
   it('that no device has any more loses its row, is not recorded as deleted, and comes back with a holder', async () => {
-    const w = await world(['A', 'B'], false); phone(w, 'B');
+    const w = await world(['A', 'B', 'C'], false); phone(w, 'B'); phone(w, 'C');
     const v = big(); const b = () => w.devs.get('B')!;
     fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await run(w, 10);
-    const gone = vi.spyOn(w.devs.get('A')!.project, 'largePiece').mockResolvedValue(null);
+    w.links.set('B', new Set(['C']));   // A is removed: C only ever had the note
     await b().transport.large.get('p1', 'v.mp4'); phone(w, 'B', true);
-    await until(w, () => rows(w, 'B').length === 0, 100);
+    await until(w, () => rows(w, 'B').length === 0, 60);
     w.write('B', 'own.txt', 'b\n'); await run(w, 10);
     expect(fs.existsSync(file(w, 'A', 'v.mp4'))).toBe(true);
     expect((await b().project.largeWanted()).map((x) => x.path)).toEqual(['v.mp4']);
-    gone.mockRestore(); b().transport.large.retry();
+    w.links.delete('B'); b().transport.large.retry();
     await until(w, () => has(w, 'B', 'v.mp4', v), 100);
+  }, 600_000);
+
+  it('stays listed when its holder could not send it just then and went off', async () => {
+    const w = await world(['A', 'B'], false); phone(w, 'B'); const v = big();
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await run(w, 30);
+    const b = w.devs.get('B')!.transport.large;
+    await b.refresh('p1');
+    fs.appendFileSync(file(w, 'A', 'v.mp4'), 'x');   // being changed: A's history still names the old one
+    await b.get('p1', 'v.mp4');
+    for (let k = 0; k < 60; k++) { await w.deliver(); await new Promise((r) => setTimeout(r, 10)); }
+    w.offline.add('A'); await b.idle(); await b.refresh('p1');
+    expect(rows(w, 'B')).toEqual(['v.mp4']);
+  }, 600_000);
+
+  it('stays listed while a device that might have it is off', async () => {
+    const w = await world(['A', 'B', 'C'], false); phone(w, 'B'); phone(w, 'C');
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await run(w, 10);
+    w.offline.add('A');
+    const b = w.devs.get('B')!.transport.large;
+    await b.get('p1', 'v.mp4');
+    for (let k = 0; k < 60; k++) { await w.deliver(); await new Promise((r) => setTimeout(r, 10)); }
+    await b.idle();
+    expect(rows(w, 'B')).toEqual(['v.mp4']);
+  }, 600_000);
+
+  it('moved onto a full second drive says so, keeps the rest syncing, and moves once there is room', async () => {
+    const w = await world(); const v = big(); let free = 1000;
+    const drive = (): string => file(w, 'B', 'drive');
+    const inDrive = (p: unknown): boolean => String(p) === drive() || String(p).startsWith(drive() + path.sep);
+    await w.device('B', { devOf: async (d) => (inDrive(d) ? 2 : 1), freeBytes: async (near) => (inDrive(near) ? free : 1e12) });
+    fs.writeFileSync(file(w, 'A', 'm.mp4'), v); fs.mkdirSync(file(w, 'A', 'drive')); w.write('A', 'drive/k.txt', 'k\n');
+    await until(w, () => has(w, 'B', 'm.mp4', v) && fs.existsSync(file(w, 'B', 'drive/k.txt')));
+    const real = fs.promises.rename.bind(fs.promises); const copy = fs.promises.copyFile.bind(fs.promises);
+    const spies = [
+      vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { if (inDrive(from) !== inDrive(to)) throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); return real(from, to); }),
+      vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to, mode) => { if (inDrive(to) && free < v.length) throw Object.assign(new Error('full'), { code: 'ENOSPC' }); return copy(from, to, mode); }),
+    ];
+    try {
+      fs.renameSync(file(w, 'A', 'm.mp4'), file(w, 'A', 'drive/m.mp4'));
+      await run(w, 20);
+      w.write('A', 'after.txt', 'x\n');
+      await until(w, () => fs.existsSync(file(w, 'B', 'after.txt')), 40);
+      expect(w.devs.get('B')!.transport.large.rows('p1')).toMatchObject([{ path: 'drive/m.mp4', state: 'no-room' }]);
+      expect(has(w, 'B', 'm.mp4', v)).toBe(true);
+      expect(has(w, 'A', 'drive/m.mp4', v)).toBe(true); expect(fs.existsSync(file(w, 'A', 'm.mp4'))).toBe(false);
+      free = 1e12;
+      const served = vi.spyOn(w.devs.get('A')!.project, 'largePiece');
+      await until(w, () => has(w, 'B', 'drive/m.mp4', v) && !fs.existsSync(file(w, 'B', 'm.mp4')), 60);
+      expect(served).not.toHaveBeenCalled();
+    } finally { for (const s of spies) s.mockRestore(); }
+  }, 600_000);
+
+  it('saved under the new name while it is being copied between disks is kept too', async () => {
+    const w = await world(); const v = big();
+    fs.mkdirSync(file(w, 'A', 'drive'));
+    fs.writeFileSync(file(w, 'A', 'drive/m.mp4'), v);
+    await until(w, () => has(w, 'B', 'drive/m.mp4', v));
+    await run(w, 5);
+    const drive = file(w, 'B', 'drive') + path.sep; const mine = Buffer.from('saved just now\n');
+    const real = fs.promises.rename.bind(fs.promises); const copy = fs.promises.copyFile.bind(fs.promises);
+    const spies = [
+      vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { if (String(from).startsWith(drive) !== String(to).startsWith(drive)) throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); return real(from, to); }),
+      vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to, mode) => { await copy(from, to, mode); if (String(from).startsWith(drive)) fs.writeFileSync(file(w, 'B', 'm.mp4'), mine); }),
+    ];
+    try {
+      fs.renameSync(file(w, 'A', 'drive/m.mp4'), file(w, 'A', 'm.mp4'));
+      await until(w, () => has(w, 'B', 'm.mp4', v), 80);
+      expect(holds(w, 'B', mine)).toBe(true);
+    } finally { for (const s of spies) s.mockRestore(); }
+  }, 600_000);
+
+  it('whose old version is being written is not renamed until it is quiet, and then once', async () => {
+    const w = await world(); const v1 = big(), mine = big();
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), v1);
+    await until(w, () => has(w, 'B', 'v.mp4', v1));
+    phone(w, 'B');
+    let writing = true;
+    w.devs.get('B')!.project.setUnsettled(async () => (writing ? ['v.mp4'] : []));
+    fs.writeFileSync(file(w, 'A', 'v.mp4'), big()); await run(w, 10);
+    for (let i = 0; i < 3; i++) { fs.writeFileSync(file(w, 'B', 'v.mp4'), i === 2 ? mine : big()); await run(w, 4); }
+    expect(listFiles(w.devs.get('B')!.root).sort()).toEqual(['seed.txt', 'v.mp4']);
+    writing = false; await run(w, 10);
+    const names = listFiles(w.devs.get('B')!.root).filter((n) => n !== 'seed.txt');
+    expect(names).toHaveLength(1); expect(holds(w, 'B', mine)).toBe(true);
   }, 600_000);
 
   it('whose only holder was removed loses its row', async () => {

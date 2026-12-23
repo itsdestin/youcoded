@@ -97,11 +97,11 @@ export interface LargeGetBody { project: string; sha: string; index: number }
 export function parseLargeGetBody(body: unknown): LargeGetBody {
   return guard(() => { const m = asMap(body, 'large get'); onlyKeys(m, ['project', 'sha', 'index'], 'large get'); const sha = asText(m.sha, 'sha', 64); if (!/^[0-9a-f]{64}$/.test(sha)) throw new RangeError('sha'); return { project: asText(m.project, 'project', 64), sha, index: asUint(m.index, 'index', 1 << 26) }; }) as LargeGetBody;
 }
-export interface LargePieceBody { project: string; sha: string; index: number; /** absent: this device does not have that file */ bytes?: Buffer }
+export interface LargePieceBody { project: string; sha: string; index: number; /** absent: this device does not have that file, or with `later` has it and cannot send it just now */ bytes?: Buffer; later?: boolean }
 export function parseLargePieceBody(body: unknown): LargePieceBody {
   return guard(() => {
-    const m = asMap(body, 'large piece'); onlyKeys(m, ['project', 'sha', 'index', 'bytes'], 'large piece'); const get = parseLargeGetBody({ project: m.project, sha: m.sha, index: m.index });
+    const m = asMap(body, 'large piece'); onlyKeys(m, ['project', 'sha', 'index', 'bytes', 'later'], 'large piece'); const get = parseLargeGetBody({ project: m.project, sha: m.sha, index: m.index });
     const bytes = m.bytes === undefined ? undefined : asBytes(m.bytes, 'bytes'); if (bytes && bytes.length > LARGE_PIECE_BYTES) throw new RangeError('piece size');
-    return { ...get, ...(bytes ? { bytes } : {}) };
+    return { ...get, ...(bytes ? { bytes } : {}), ...(m.later === true ? { later: true } : {}) };
   }) as LargePieceBody;
 }
