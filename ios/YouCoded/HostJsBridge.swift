@@ -32,6 +32,14 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
     var expectedToken = ""
 
     private var voice: VoiceRecognizer?
+    private var phoneVoice: PhoneVoice?
+
+    private func speaking() -> PhoneVoice {
+        if let phoneVoice { return phoneVoice }
+        let made = PhoneVoice { [weak self] event in self?.push("speech:event", event) }
+        phoneVoice = made
+        return made
+    }
     private var pendingSession: String?
     private let io = DispatchQueue(label: "com.youcoded.host-bridge", qos: .userInitiated)
 
@@ -167,14 +175,16 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
                 self?.reply(id, ["granted": granted])
             }
 
-        // Read aloud with the phone's own voice (docs/android-runtime.md, "Device voice host contract").
-        // WHY it answers "not available" for now: the AVSpeechSynthesizer engine is not built into this app yet. Saying so plainly lets the page offer the
-        // computer or cloud voice instead of failing in the middle of a reading. Replace these three answers when the engine lands.
+        // Read aloud with the phone's own voice (docs/android-runtime.md, "Device voice host contract"; PhoneVoice.swift).
         case "speech:status":
-            reply(id, ["available": false, "reason": "This phone's own voice is not built into the iPhone app yet.", "voices": [[String: Any]]()])
+            reply(id, speaking().status())
         case "speech:speak":
-            reply(id, nil, error: "This phone's own voice is not built into the iPhone app yet.")
+            let refusal = speaking().speak(readId: p["readId"] as? String ?? "", sentences: p["sentences"] as? [String] ?? [],
+                                           from: (p["from"] as? NSNumber)?.intValue ?? 0, voice: p["voice"] as? String,
+                                           rate: (p["rate"] as? NSNumber)?.doubleValue ?? 1)
+            if let refusal { reply(id, nil, error: refusal) } else { reply(id, ["ok": true]) }
         case "speech:stop":
+            phoneVoice?.stop()
             reply(id, ["ok": true])
 
         default:
@@ -196,6 +206,8 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
     func release() {
         voice?.release()
         voice = nil
+        phoneVoice?.stop()
+        phoneVoice = nil
     }
 
     // MARK: - Saved computers
