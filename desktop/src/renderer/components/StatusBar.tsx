@@ -1354,10 +1354,9 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           onClick={() => setUpdatePanelOpen(true)}
           className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors hidden sm:inline-flex ${
             updateStatus.update_available
-              // steps(16): the glow runs for days until the user updates, in always-visible chrome; a smooth ease
-              // presents at the full refresh rate (~30% of a core at 180Hz). Reduced effects stops the pulse and
-              // keeps the amber tint (`update-chip-glow`, motion.css).
-              ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)] animate-[version-glow_2s_steps(16)_infinite]'
+              // The pulse runs for days until the user updates, so it must cost next to nothing: it lives in
+              // `.update-chip-glow` (globals.css). Reduced effects stops it and keeps the amber tint (motion.css).
+              ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)]'
               : 'bg-panel border-edge-dim hover:bg-inset'
           }`}
         >
