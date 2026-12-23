@@ -19,7 +19,8 @@ export interface MoveHostDeps {
   /** `chat` (when the end is a move away) is told to the window so its old tab can offer to open the chat where it runs now. */
   destroySession(sessionId: string, chat?: string): Promise<boolean>;
   /** The messages still waiting in a session, with their words. */
-  queued?(sessionId: string): UnsentMessage[];
+  queued?(sessionId: string): UnsentMessage[] | Promise<UnsentMessage[]>;
+  delivered?(sent: UnsentMessage[]): Promise<string[]>;
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
@@ -65,6 +66,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),
     messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).waiting : false; },
     waitingMessages: (chat) => { const s = sessionOf(chat); return s ? d.queued?.(s) ?? [] : []; },
+    deliveredMessages: async (sent) => (await d.delivered?.(sent)) ?? [],
     providerOf: (chat) => { const s = sessionOf(chat); return s ? d.providerOf(s) : null; },
     modeOf: (chat) => { const s = sessionOf(chat); return s ? d.modeOf?.(s) ?? null : null; },
     async endSession(chat) {

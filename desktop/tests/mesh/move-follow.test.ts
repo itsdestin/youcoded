@@ -105,6 +105,14 @@ describe('messages still waiting when the chat moves away are kept as "not sent"
     await again.discardUnsent(CHAT, 's2');
     expect(fs.readdirSync(dir)).toEqual([]);
   });
+  it('one that reached the chat while the session was ending is taken off the list; one whose arrival is not known stays', async () => {
+    const dir = tmp('handover-'); const { a } = app();
+    a.waitingMessages = async () => waiting;
+    a.deliveredMessages = async () => ['s1'];
+    const { h } = handOver(dir, a);
+    await h.learned(CHAT, 'bb'.repeat(16));
+    expect(await h.unsent(CHAT)).toEqual([waiting[1]]);
+  });
   it('a failed end asks again and lists nothing twice', async () => {
     const dir = tmp('handover-'); const { a } = app({ endFails: true });
     a.waitingMessages = () => waiting;

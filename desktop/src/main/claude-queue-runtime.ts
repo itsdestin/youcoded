@@ -456,6 +456,21 @@ export class ClaudeQueueRuntime {
    const timer = setTimeout(() => finish('expired'), limitMs); const poll = setInterval(check, 250); bridge.on('state', check);
   });
  }
+ /**
+  * Every message Claude Code has not yet written into the chat file, the ones handed to it included (the strip hides
+  * those). The journal records a hand-over before Claude Code gets the message, so none is missing. Null: no queue here.
+  */
+ async unconfirmed(id: string): Promise<Array<{ id: string; queueId: string; text: string; attachments?: string[]; at: number }> | null> {
+  const b = this.bindings.get(id); if (!b?.queueId || !this.service) return null;
+  const { queue } = await this.service;
+  return queue.snapshot(b.queueId).items.map(i => ({ id: i.sendId, queueId: b.queueId!, text: i.displayContent, at: i.timestamp, ...(i.attachments.length ? { attachments: [...i.attachments] } : {}) }));
+ }
+ /** Which of these sends have since appeared in the chat file. A queue that can no longer be read says none. */
+ async delivered(sends: ReadonlyArray<{ id: string; queueId?: string }>): Promise<string[]> {
+  if (!this.service) return [];
+  const { queue } = await this.service;
+  return sends.filter(m => { try { return !!m.queueId && queue.snapshot(m.queueId).tombstones.some(t => t.sendId === m.id && t.reason === 'confirmed'); } catch { return false; /* benign: not known to be delivered */ } }).map(m => m.id);
+ }
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;
   // Per-session notes and timers end with the session, so a reopened conversation never inherits a stale "waiting" note.

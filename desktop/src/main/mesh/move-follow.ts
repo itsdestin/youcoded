@@ -139,11 +139,14 @@ export class HandOver {
       if (app?.hasSession(chat)) {
         // WHY kept BEFORE the session ends: messages still waiting live in the session and would vanish with it (owner: they show "not sent"). If they cannot be
         // written down the session is not ended yet, and the whole step is tried again.
-        try { await this.#keepUnsent(chat, app.waitingMessages?.(chat) ?? []); }
+        let kept: UnsentMessage[] = [];
+        try { kept = (await app.waitingMessages?.(chat)) ?? []; await this.#keepUnsent(chat, kept); }
         catch { this.#d.log?.('handover-unsent-not-kept'); return false; /* benign: the hold stays and the caller tries again */ }
         let windowId: number | null; let endedId: string | undefined;
         try { ({ windowId, sessionId: endedId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
         catch { this.#stuck.add(chat); this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
+        // one that reached the chat file while the session was ending is not "not sent". WHY best effort: showing it twice is the safe mistake
+        for (const id of (await app.deliveredMessages?.(kept).catch(() => [] /* benign: it stays listed */)) ?? []) await this.discardUnsent(chat, id);
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
         if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });

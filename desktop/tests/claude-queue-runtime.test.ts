@@ -21,6 +21,15 @@ async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | nu
  return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; }, setSafe: (v: boolean) => { safe = v; } };
 }
 describe('instance-owned Claude queue runtime', () => {
+ it('a message the strip does not list is still reported as not yet in the chat (a chat that moves away keeps it)', async () => {
+  const f=await fixture(); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'hidden',originalText:'hi',displayContent:'hi',attachments:[]}});
+  expect(f.publish.mock.lastCall?.[1]).toMatchObject({queue:[]});
+  expect(await f.runtime.unconfirmed('s')).toMatchObject([{id:'hidden',text:'hi'}]);
+  expect(await f.runtime.delivered((await f.runtime.unconfirmed('s'))!)).toEqual([]);
+  expect(await f.runtime.unconfirmed('other')).toBeNull();
+  await f.runtime.close();
+ });
  it('shows a stalled idle send in the strip after a short while, and says when the terminal box is busy', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   try {
