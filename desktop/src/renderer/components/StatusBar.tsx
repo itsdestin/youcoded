@@ -1,6 +1,5 @@
 import { gitChipLabel } from '../state/git-chip-label';
 import { nativeEffortLabel } from './native-effort-label';
-import { announceFailed } from '../utils/announce';
 import { versionPillTooltip } from './version-pill-tooltip';
 import { useState, useCallback, useEffect, useSyncExternalStore, memo, type ReactNode } from 'react';
 import { useChatStore } from '../state/chat-context';
@@ -35,6 +34,8 @@ import { CLAUDE_ALIASES, CLAUDE_ALIAS_LABELS, type ClaudeAlias } from '../../sha
 import { formatTime12, formatDayLong, formatMonthDay } from '../../shared/time-format';
 import { usableOtherWindows, windowLengthLabel } from './plan-windows';
 import { useScreenOpen } from '../shoot-mode';
+import { UsagePopup } from './usage/UsagePopup';
+import { useStatusUsage } from './usage/use-status-usage';
 import { LOCKED_WIDGETS, useWidgetVisibility } from './status-bar/widget-catalog';
 import { WidgetConfigPopup } from './status-bar/WidgetConfigPopup';
 
@@ -635,17 +636,11 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
   const agyContextPct = runtime === 'antigravity' ? agyContextLeft(agySide) : null;
   // A ChatGPT-plan or Antigravity session HAS rolling windows, so the two chips otherwise reserved for Claude
   // Code apply, fed with the windows App put in `usage` for this session.
-  const planWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
+  const { planWindows, openUsage, usageTitle, CostChip, costChip, popup: usagePopup } = useStatusUsage(runtime, usagePlan, modelProviderType);
   // Locked (Always On) widgets ignore the saved choice, so anyone who hid the
   // announcement before it became always-on sees it again.
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
     && (widgetApplies(id, runtime) || (planWindows && (id === 'usage-5h' || id === 'usage-7d')));
-  // A usage chip opens the Claude account page or, for ChatGPT and Antigravity plans, the Cloud providers page
-  // whose card shows the plan and its windows.
-  const openUsage = () => planWindows
-    ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
-    : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
-  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to open Model Providers' : planWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
   const ss = sessionStats; // shorthand
 
   // Native chips: non-null only once a native session has completed a turn. Fed the session's real context window
@@ -977,8 +972,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           if (ccCost == null && displayTotals?.anyUnpriced) {
             return (
               <Tooltip text={"This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."}>
-              <span
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
+              <CostChip
+                {...costChip}
               // "available", not "published": the price lookup returns nothing for any model missing from the
               // catalog, and a catalog that never loaded looks the same, so "no price is published" would assert
               // a cause nobody checked (docs/error-message-standards.md).
@@ -987,7 +982,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
                 {/* Muted, not accent-coloured: this is an ABSENCE of a figure,
                     not an alert. Same treatment as the Reuse chip's "New". */}
                 <span className="text-fg-muted">not listed</span>
-              </span>
+              </CostChip>
               </Tooltip>
             );
           }
@@ -1025,15 +1020,13 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
             + ' Not exact — a few models charge more above very large prompts.';
         return (
           <Tooltip text={title}>
-          <span
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
-          >
+          <CostChip {...costChip}>
             <span className="text-fg-muted">Cost:</span>
             <span className="text-fg-2">{formatCostUsd(cost)}</span>
             {/* Shown only when the session actually delegated: most never do,
                 and this bar is already crowded. */}
             {specialistCost > 0 && <span className="text-fg-muted">· specialists</span>}
-          </span>
+          </CostChip>
           </Tooltip>
         );
       })()}
@@ -1419,6 +1412,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           updateStatus={updateStatus}
         />
       )}
+
+      <UsagePopup {...usagePopup} />
 
           {/* Context popup — portal-rendered; position in tree is cosmetic. */}
       {/* Native sessions have their own numbers: the CC fields (contextPercent /
