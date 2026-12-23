@@ -275,8 +275,13 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
     </>
   ) : undefined;
 
+  // An instructions file is named for what it does; its file name stays, small.
+  const title = file.kind === 'claude-md' || file.kind === 'agents-md'
+    ? <>{SCOPE_LABEL[file.scope]} <span className="text-xs font-normal text-fg-muted">{file.label}</span></>
+    : file.label;
+
   return (
-    <ProjectDetailOverlay title={file.label} onClose={close} tools={tools} meta={meta}>
+    <ProjectDetailOverlay title={title} onClose={close} tools={tools} meta={meta}>
         <ScreenMark name="projects/context/editor" />
       {unsavedDialog}
       <div className="flex flex-col h-full min-h-0">
@@ -291,8 +296,7 @@ export function ContextEditorOverlay({ project, file, onClose, startEditing = fa
           </Callout>
         ) : (
           <div className={file.scope === 'project' ? 'py-1 text-xs text-fg-2 leading-relaxed shrink-0' : 'bg-inset border border-edge rounded-lg px-3 py-2 text-xs text-fg-2 shrink-0'}>
-            <strong>Project instructions.</strong> Editing this changes how your assistant behaves across
-            every session in this project.
+            Editing this changes how your assistant behaves across every session in this project.
           </div>
         ))}
 
