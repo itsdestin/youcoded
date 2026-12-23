@@ -9,7 +9,7 @@ import { useMediaFile } from './media-file';
 import { downsamplePeaks, WAVE_BARS } from './media-audio';
 import { formatUsd } from './media-copy';
 import { useOpenButtons } from './MediaOpenButtons';
-import { FileBox, SpeakerGlyph } from './MediaFileBox';
+import { FileBox, SpeakerGlyph, LoadFailed } from './MediaFileBox';
 import { clock } from './MediaVideo';
 
 /** A phone's narrower box: fewer bars so the time does not sit on the wave. */
@@ -78,6 +78,7 @@ export const SoundResult = memo(function SoundResult({ sessionId, mediaId }: { s
     // A box of the finished height (rule 12).
     return <div role="status" aria-label="Loading the sound" className="mt-2 h-20 w-full rounded-lg border border-edge bg-well animate-pulse" />;
   }
+  if (load.state === 'failed') return <LoadFailed what="sound" onRetry={load.retry} />;
   if (load.state === 'gone') return <FileBox icon={<SpeakerGlyph />} name="This sound isn’t on this computer" />;
   const { info, src, missing, peaks } = load.media;
   if (!src) return <FileBox icon={<SpeakerGlyph />} name={info.name} wrapDetail detail={missing === 'too-large' ? `${metaOf(info)} · too large to play here` : 'Not on this computer'} />;

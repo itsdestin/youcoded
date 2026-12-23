@@ -4,6 +4,7 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
+import type { NativePermissionMode } from '../../shared/permission-types';
 import { isAdminApprovalScope, type AdminApprovalScope } from '../../shared/admin-approval';
 import { adminCommandVerdict } from './tools/admin-command';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
@@ -23,8 +24,9 @@ export interface AskRequest {
    * skip it, so none is offered or remembered. Separate from `external`, which specialists get
    * refused outright. */
   floorStop?: FloorStop;
-  /** Mode at ask time; Full-auto + denyListed shows the safety-stop footer. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  /** Mode at ask time; Full-auto + denyListed shows the safety-stop footer. On a plan ask
+   *  (ExitPlanMode): the mode Approve goes back to. */
+  permissionMode?: NativePermissionMode;
   /** This Bash shell (never PowerShell) reads chains the way the engine does, so the card may offer
    * "Each part on its own". */
   chainsHonoured?: boolean;

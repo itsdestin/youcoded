@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
+import { useSaveNotice } from '../hooks/useSaveNotice';
 import { isUnsupportedHere, plainMessage } from '../utils/ipc-error';
 import { announce } from '../utils/announce';
 import { ErrorState } from './ui';
@@ -38,8 +39,6 @@ export function useRemoteAccess(open: boolean) {
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  // The device the computer did not remove, shown until another removal or the panel closes.
-  const [removeFailedId, setRemoveFailedId] = useState<string | null>(null);
   const [passwordStatus, setPasswordStatus] = useState<'idle' | 'saving' | 'saved' | 'too-short'>('idle');
   const passwordResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(passwordResetTimer.current), []);
@@ -49,11 +48,12 @@ export function useRemoteAccess(open: boolean) {
   const [copied, setCopied] = useState(false);
   const [setupStatus, setSetupStatus] = useState<SetupStatus>('idle');
   const [setupError, setSetupError] = useState('');
+  const [setupDetails, setSetupDetails] = useState<string | undefined>();
   const [setupCheck, setSetupCheck] = useState<SetupCheck | null>(null);
   const [enableError, setEnableError] = useState('');
   const { toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, enabledNotice, keepAwakeNotice } = useRemoteSaves(open, config, setConfig, setEnableError);
   const [passwordFailed, setPasswordFailed] = usePasswordFailed(open);
-  useEffect(() => { if (!open) { setNewPassword(''); setConfirmPassword(''); setRemoveFailedId(null); } }, [open]); // a typed password never lingers after close
+  useEffect(() => { if (!open) { setNewPassword(''); setConfirmPassword(''); } }, [open]); // a typed password never lingers after close
   // Editing drops the last attempt's errors: they are about other text, and Try again must not
   // save something not yet confirmed.
   const clearPasswordErrors = () => {
@@ -70,6 +70,7 @@ export function useRemoteAccess(open: boolean) {
     // Reset on open, so an old setup result is not shown.
     setSetupStatus('idle');
     setSetupError('');
+    setSetupDetails(undefined);
     setSetupCheck(null);
     const claude = (window as any).claude;
     if (!claude?.remote) { setLoading(false); return; }
@@ -126,6 +127,7 @@ export function useRemoteAccess(open: boolean) {
   const handleRunSetup = useCallback(() => {
     setSetupStatus('confirm');
     setSetupError('');
+    setSetupDetails(undefined);
     setSetupCheck(null);
   }, []);
 
@@ -153,19 +155,28 @@ export function useRemoteAccess(open: boolean) {
   }, []);
 
   const handleConfirmSetup = useCallback(async () => {
+    const fail = (error: string, details?: string) => {
+      setSetupError(error);
+      setSetupDetails(details);
+      setSetupStatus('error');
+    };
     try {
+      // "Check again" where the app cannot install: show that it is looking.
+      if (tailscale?.canInstall === false) setSetupStatus('checking');
       const check = await (window as any).claude.remote.detectTailscale();
       if (check?.installed) {
         // Already installed: skip to auth. Sign in and Turn on use this path, so no install confirm.
         setSetupStatus('authenticating');
         setTailscale(check);
         const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) {
-          setSetupError(String(auth.error));
-          setSetupStatus('error');
-          return;
-        }
+        if (auth?.error) return fail(String(auth.error), auth.details);
         await runSetupCheck();
+        return;
+      }
+      // Still not there: back to the download instructions.
+      if (check?.canInstall === false) {
+        setTailscale(check);
+        setSetupStatus('confirm');
         return;
       }
 
@@ -174,22 +185,16 @@ export function useRemoteAccess(open: boolean) {
       if (result?.success) {
         setSetupStatus('authenticating');
         const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) {
-          setSetupError(String(auth.error));
-          setSetupStatus('error');
-          return;
-        }
+        if (auth?.error) return fail(String(auth.error), auth.details);
         await runSetupCheck();
       } else {
         // No fallback reason: empty shows the general error with Report bug / Diagnose.
-        setSetupError(result?.error ? String(result.error) : '');
-        setSetupStatus('error');
+        fail(result?.error ? String(result.error) : '', result?.details);
       }
     } catch (err) {
-      setSetupError(String(err));
-      setSetupStatus('error');
+      fail('', String(err));
     }
-  }, [runSetupCheck]);
+  }, [runSetupCheck, tailscale]);
 
   useEffect(() => {
     // Subscribe too: a bind failure happens once, seconds after launch.
@@ -197,32 +202,31 @@ export function useRemoteAccess(open: boolean) {
     return () => { if (typeof off === 'function') off(); };
   }, []);
 
+  // A device that stays paired keeps its access, so a failed unpair says so.
+  const { run: runUnpair, notice: unpairNotice } = useSaveNotice(open);
   const handleUnpairDevice = useCallback(async (deviceId: string) => {
-    setRemoveFailedId(null);
-    let removed = false;
-    try {
-      removed = (await (window as any).claude.remote.devices.unpair(deviceId)) === true;
-    } catch (e) {
-      console.warn('[remote] removing a device failed:', e);
-      if (isUnsupportedHere(e)) return; // the remote shim already said so
-    }
-    if (!removed) {
-      // Works for an offline device; false also means "already gone", so look before saying anything.
-      let fresh: RemoteDeviceRow[] | null = null;
-      try {
-        fresh = await (window as any).claude.remote.devices.list();
-      } catch (e) {
-        console.warn('[remote] re-reading the device list failed:', e);
+    // Keyed by device: one shared key let a later success swallow an earlier, slower failure.
+    await runUnpair(`unpair:${deviceId}`, 'the unpairing', async () => {
+      // Works for an offline device.
+      let failure: unknown;
+      const removed = await (window as any).claude.remote.devices.unpair(deviceId).catch((e: unknown) => { failure = e; return false; });
+      if (removed === false) {
+        // An unknown id may simply be gone already: the fresh list decides.
+        const fresh = await (window as any).claude.remote.devices?.list?.().catch(() => null);
+        if (Array.isArray(fresh)) {
+          setClients(fresh);
+          if (!fresh.some((c: { id: string }) => c.id === deviceId)) return true;
+        }
+        if (failure) throw failure;
+        return false;
       }
-      if (Array.isArray(fresh)) setClients(fresh);
-      if (!Array.isArray(fresh) || fresh.some((c) => c.id === deviceId)) setRemoveFailedId(deviceId);
-      return;
-    }
-    // No Undo: a connected device is told it was removed and deletes its key, so it must sign in again.
-    announce('Device removed');
-    setClients(prev => prev.filter(c => c.id !== deviceId));
-    setConfig(prev => prev ? { ...prev, clientCount: Math.max(0, prev.clientCount - 1) } : prev);
-  }, []);
+      // No Undo: a connected device is told it was removed and deletes its key, so it must sign in again.
+      announce('Device removed');
+      setClients(prev => prev.filter(c => c.id !== deviceId));
+      setConfig(prev => prev ? { ...prev, clientCount: Math.max(0, prev.clientCount - 1) } : prev);
+      return true;
+    }, () => {}, () => { void handleUnpairDevice(deviceId); }, "Couldn't unpair that device.");
+  }, [runUnpair]);
 
   const handleCopyLink = useCallback(() => {
     if (tailscale?.url) {
@@ -232,18 +236,14 @@ export function useRemoteAccess(open: boolean) {
     }
   }, [tailscale]);
 
-  const removeFailed = clients.find((c) => c.id === removeFailedId);
-
   return {
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword: editPassword,
     confirmPassword, setConfirmPassword: editConfirm, passwordStatus, copied,
-    showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupCheck,
+    showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
     saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed
         ? <ErrorState variant="inline" message="Couldn't set the password." details={passwordFailed.details} onRetry={handleSetPassword} />
         : null,
-      remove: removeFailed
-        ? <ErrorState variant="inline" message={`Couldn't remove ${removeFailed.name}.`} onRetry={() => handleUnpairDevice(removeFailed.id)} />
-        : null,
+      unpair: clients.map((c) => <Fragment key={c.id}>{unpairNotice(`unpair:${c.id}`, 'mt-2')}</Fragment>),
     },
     toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
     runSetup: handleRunSetup, cancelSetup: handleCancelSetup, confirmSetup: handleConfirmSetup,

@@ -26,6 +26,9 @@ import {
   searchArtifactContent, checkArtifactExistence, resolveArtifactPath, judgeRecordLocation, isKnownRoot,
   isWithinRoot,
 } from '../artifacts/read-service';
+import { getFileVersions } from '../artifacts/file-versions';
+import { getConversationStore, resolveSessionName } from '../conversations/service';
+import { isRealSessionName } from '../../shared/session-title';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { refuseUnknownRoot, refuseUnknownProject, refuseUnlessRecorded, refuseUnseenRecording } from './file-gates';
 import { getMediaSupport } from '../media/service';
@@ -54,6 +57,34 @@ const toCanonicalAbs = (projectRoot: string, p: string): string => {
   const isAbs = /^[a-zA-Z]:\//.test(fwd) || fwd.startsWith('/');
   return canonicalize(isAbs ? fwd : `${projectRoot.replace(/\\/g, '/')}/${fwd}`, null);
 };
+
+/** Where a record's file is, for Save and for earlier versions. Callers still authorize the path. */
+async function recordFile(projectRoot: string, artifactId: string) {
+  const sidecar = await readSidecarShared(projectRoot);
+  const artifact = (sidecar && !('corrupted' in sidecar))
+    ? sidecar.artifacts.find((a) => a.id === artifactId)
+    : undefined;
+  // Judge a `../` record as artifacts:get does, so the tier sees its REAL location.
+  const judged = artifact ? await judgeRecordLocation(projectRoot, artifact) : null;
+  if (judged && !judged.ok) return { ok: false as const, refusal: judged.error === 'missing' ? { ok: false as const, error: 'artifact-not-found' as const } : judged };
+  let fullPath: string;
+  if (judged?.ok) {
+    fullPath = judged.realPath;
+  } else if (artifact) {
+    // Both branches must go through the caller's checks: a sidecar path is not trusted.
+    fullPath = artifact.kind === 'internal'
+      ? path.join(projectRoot, artifact.path)
+      : artifact.absolutePath!;
+  } else {
+    // Discovered file: the id is a relative path. Reject traversal before touching disk.
+    const resolved = path.resolve(projectRoot, artifactId);
+    if (!isWithinRoot(resolved, path.resolve(projectRoot))) {
+      return { ok: false as const, refusal: { ok: false as const, error: 'artifact-not-found' as const } };
+    }
+    fullPath = resolved;
+  }
+  return { ok: true as const, artifact, fullPath, mustStayInRoot: !artifact || artifact.kind === 'internal' };
+}
 
 // A crashed or closed renderer never sends unwatch; release its refs on destroy.
 const watchedSenders = new Set<number>();
@@ -174,6 +205,32 @@ export const artifactsChannels: MainChannelDef[] = [
     handler: ({ projectRoot, artifactIds }) => checkArtifactExistence(projectRoot, artifactIds),
   }),
 
+  // Earlier versions of a file the assistant changed. Names, dates and chat titles only, never contents.
+  // Not for a paired phone: the list of what a phone may call is Destin's to widen, and it cannot restore.
+  defineChannel({
+    name: IPC.ARTIFACTS_VERSIONS, kind: 'handle', remoteAllowed: false,
+    handler: async ({ projectRoot, artifactId }) => {
+      const store = getFileVersions();
+      if (!store) return { ok: false as const, error: 'unavailable' };
+      const file = await recordFile(projectRoot, artifactId);
+      // A record that no longer resolves has nothing to show; any other refusal keeps its reason.
+      if (!file.ok) {
+        return file.refusal.error === 'artifact-not-found' ? { ok: true as const, versions: [], missing: true, excluded: false } : { ok: false as const, error: file.refusal.error };
+      }
+      const found = await store.list(file.fullPath);
+      const names = new Map<string, string | undefined>();
+      for (const id of new Set(found.versions.flatMap((v) => (v.chatId ? [v.chatId] : [])))) {
+        const stored = (await getConversationStore()?.get('native', id))?.title ?? '';
+        const { name } = await resolveSessionName('native', id, stored);
+        names.set(id, isRealSessionName(name) ? name : undefined);
+      }
+      return {
+        ok: true as const, missing: found.missing, excluded: found.excluded,
+        versions: found.versions.map(({ chatId, ...v }) => ({ ...v, chatName: chatId ? names.get(chatId) : undefined })),
+      };
+    },
+  }),
+
   // ── Watching a folder for changes made outside the app ─────────────
   // Refcounted in project-watcher.ts; ipc-handlers.ts pushes the events.
   defineChannel({
@@ -291,8 +348,13 @@ export const artifactsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.ARTIFACTS_RENAME, kind: 'handle', remoteAllowed: false,
     handler: async ({ projectRoot, artifactId, newName }, ctx) => {
+      const before = await recordFile(projectRoot, artifactId);
       const result = await renameArtifact(projectRoot, artifactId, newName);
       invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
+      // Its earlier versions are kept by path, so they move with it.
+      if (result.ok && result.newPath && before.ok) {
+        await getFileVersions()?.move(before.fullPath, path.join(path.dirname(before.fullPath), path.basename(result.newPath)));
+      }
       if (result.ok) sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
       return result;
     },
@@ -314,37 +376,15 @@ export const artifactsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.ARTIFACTS_SAVE, kind: 'handle', remoteAllowed: false,
     handler: async ({ projectRoot, projectId, projectName, artifactId, content: newContent, sessionId, ...opts }, ctx) => {
-      const sidecar = await readSidecarShared(projectRoot);
-      const artifact = (sidecar && !('corrupted' in sidecar))
-        ? sidecar.artifacts.find((a) => a.id === artifactId)
-        : undefined;
-
-      let fullPath: string;
-      // Judge a `../` record as artifacts:get does, so the tier sees its REAL location.
-      const judged = artifact ? await judgeRecordLocation(projectRoot, artifact) : null;
-      if (judged && !judged.ok) return judged.error === 'missing' ? { ok: false as const, error: 'artifact-not-found' } : judged;
-      if (judged?.ok) {
-        fullPath = judged.realPath;
-      } else if (artifact) {
-        // Both branches must go through the checks below: a sidecar path is not trusted.
-        fullPath = artifact.kind === 'internal'
-          ? path.join(projectRoot, artifact.path)
-          : artifact.absolutePath!;
-      } else {
-        // Discovered file: the id is a relative path. Reject traversal before touching disk.
-        const resolved = path.resolve(projectRoot, artifactId);
-        const root = path.resolve(projectRoot);
-        if (!isWithinRoot(resolved, root)) {
-          return { ok: false as const, error: 'artifact-not-found' };
-        }
-        fullPath = resolved;
-      }
+      const file = await recordFile(projectRoot, artifactId);
+      if (!file.ok) return file.refusal;
+      const { artifact, fullPath, mustStayInRoot } = file;
 
       // This feature's security boundary; keep it pinned by its tests.
       const auth = await authorizeArtifactWrite({
         projectRoot,
         fullPath,
-        mustStayInRoot: !artifact || artifact.kind === 'internal',
+        mustStayInRoot,
         baseMtimeMs: opts?.baseMtimeMs,
         confirmed: opts?.confirmed,
       });
@@ -385,6 +425,23 @@ export const artifactsChannels: MainChannelDef[] = [
       sendChanged(ctx, { projectRoot, artifactId, kind: 'edit', by: 'user' });
       // Fresh token so the editor can keep saving.
       return { ok: true as const, mtimeMs: st?.mtimeMs };
+    },
+  }),
+
+  // Put an earlier version back. A write like Save, so a phone paired to this computer is refused.
+  defineChannel({
+    name: IPC.ARTIFACTS_RESTORE_VERSION, kind: 'handle', remoteAllowed: false,
+    handler: async ({ projectRoot, artifactId, versionId, confirmed }, ctx) => {
+      const store = getFileVersions();
+      if (!store) return { ok: false as const, message: "YouCoded couldn't restore this version." };
+      const file = await recordFile(projectRoot, artifactId);
+      if (!file.ok) return { ok: false as const, message: "YouCoded couldn't find where this file belongs, so it can't be put back." };
+      const result = await store.restore({ projectRoot, fullPath: file.fullPath, mustStayInRoot: file.mustStayInRoot, versionId, confirmed: confirmed === true });
+      if (result.ok) {
+        invalidateDiscoveryCache(projectRoot);
+        sendChanged(ctx, { projectRoot, artifactId, kind: 'edit', by: 'user' });
+      }
+      return result;
     },
   }),
 

@@ -31,3 +31,21 @@ function isThirdParty(listed: ListedItem): boolean {
   if (listed.sourceType === 'url' || listed.sourceType === 'git-subdir') return true;
   return listed.sourceType === 'local' && !!listed.sourceMarketplace && listed.sourceMarketplace !== 'youcoded';
 }
+
+/** One installed item with a newer version listed. `changed` and `abilities` mean: ask before updating. */
+export interface ItemUpdate {
+  id: string;
+  name: string;
+  kind: 'skill' | 'theme';
+  // The person's own changes are in the folder; an update keeps them as a copy.
+  changed?: boolean;
+  // What the new version can do that the installed one was not recorded as doing.
+  abilities?: string[];
+  // Not an update: an installed item now marked Caution. A warning only; nothing is switched off.
+  caution?: boolean;
+}
+
+/** What a listing can do, one line each. 'adds' is just a count of skills, not an ability. */
+export function abilityList(capabilities: Array<{ kind: string; label: string; detail?: string }> | undefined): string[] {
+  return (capabilities ?? []).filter((c) => c.kind !== 'adds').map((c) => (c.detail ? `${c.label} (${c.detail})` : c.label));
+}

@@ -120,6 +120,20 @@ describe("AccountSection", () => {
     expect(utils.getByText("Sign in to YouCoded")).toBeTruthy();
   });
 
+  it("signed out: a sign-in that fails says so under the button", async () => {
+    const claude = signedOutMock();
+    claude.account.start.mockResolvedValue({ ok: false, status: 0, message: "offline" });
+    (globalThis as any).window.claude = claude;
+    const utils = renderSection();
+    await flush();
+    await openPopup(utils);
+
+    fireEvent.click(utils.getByRole("button", { name: "Sign in to YouCoded" }));
+    await flush();
+
+    expect(utils.getByRole("alert").textContent).toMatch(/Sign-in failed: .*offline\. Try again\./);
+  });
+
   it("signed in: view mode is read-only — avatar, name, handle, provider row, sign out, Edit account", async () => {
     (globalThis as any).window.claude = signedInMock();
     const utils = renderSection();

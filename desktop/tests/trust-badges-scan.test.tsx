@@ -14,7 +14,7 @@ afterEach(cleanup);
 
 describe('ScanBadge', () => {
   it('renders one badge per status with its own label', () => {
-    expect(SCAN_LABEL.checked).toBe('Likely safe');
+    expect(SCAN_LABEL.checked).toBe('Scanned');
     expect(SCAN_LABEL.caution).toBe('Caution');
     expect(SCAN_LABEL.unchecked).toBe('Not reviewed');
   });

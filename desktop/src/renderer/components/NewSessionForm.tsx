@@ -1,6 +1,8 @@
 // Owns a new-chat form: choices, model → create, fields. Hosts keep their buttons and what
 // follows Create.
 import { useCallback, useState } from 'react';
+import { getCapabilities } from '../platform';
+import { TerminalStartWith } from './TerminalStartWith';
 import FolderSwitcher from './FolderSwitcher';
 import { Toggle } from './ui';
 import { SkipPermissionsCaption } from './SkipPermissionsCaption';
@@ -16,6 +18,7 @@ import {
 /** The saved defaults a form opens on. */
 export interface NewSessionStart {
   cwd: string;
+  /** The Settings unlock: it shows the Skip permissions switch, which always starts off. */
   skipPermissions?: boolean;
   model?: string;
   startModel?: ModelChoice;
@@ -26,13 +29,18 @@ export interface NewSessionPick {
   binding: Binding | undefined;
   preset: PresetId | undefined;
   skipPermissions: boolean;
-  /** Claude alias, or Antigravity's model id (undefined = its default). */
+  /** Claude alias, Antigravity's model id (undefined = its default), or a terminal's program (undefined = none). */
   model: string | undefined;
 }
 
 export function useNewSessionForm({ active, warning }: { active: boolean; warning?: FirstTimeGateOptions }) {
   const [cwd, setCwd] = useState('');
-  const [dangerous, setDangerous] = useState(false);
+  const [skipSwitch, setDangerous] = useState(false);
+  const [skipUnlocked, setSkipUnlocked] = useState(false);
+  // Off whenever the unlock is off, whatever the hidden switch last said.
+  const dangerous = skipUnlocked && skipSwitch;
+  // Terminal only: the program it starts with ('' = none).
+  const [startWith, setStartWith] = useState('');
   const [model, setModel] = useState<string>('sonnet');
   // Separate from the Claude alias so neither leaks into the other's create.
   const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
@@ -46,7 +54,10 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   // The picker speaks ModelChoice; create needs runtime plus alias or binding. Derived.
   const modelChoice: ModelChoice | null = runtime === 'antigravity'
     ? { runtime: 'antigravity', ...(agyModel ? { modelId: agyModel } : {}) }
-    : runtime === 'native'
+    // A terminal is not a model: the list marks it itself.
+    : runtime === 'shell'
+      ? null
+      : runtime === 'native'
       ? (nb.effectiveBinding
           ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
           : null)
@@ -69,7 +80,9 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   /** Open on saved defaults. `model` is only ever a Claude alias. */
   const load = useCallback((start: NewSessionStart) => {
     setCwd(start.cwd);
-    setDangerous(start.skipPermissions || false);
+    setSkipUnlocked(start.skipPermissions === true);
+    setDangerous(false);
+    setStartWith('');
     setModel(start.model || 'sonnet');
     if (start.startModel) applyModelChoice(start.startModel);
   }, [applyModelChoice]);
@@ -87,12 +100,12 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
         preset: runtime === 'native' ? preset : undefined,
         // Claude Code only: don't carry an earlier pick.
         skipPermissions: runtime === 'claude' ? dangerous : false,
-        model: runtime === 'antigravity' ? agyModel : model,
+        model: runtime === 'antigravity' ? agyModel : runtime === 'shell' ? startWith || undefined : model,
       });
     };
     // The catalog row gives the label and, for local models, the size.
     const row = picked ? nb.modelCatalog.find((m) => m.providerId === picked.providerId && m.id === picked.modelId) : undefined;
-    const small = runtime !== 'antigravity' && isSmallModel({
+    const small = runtime !== 'antigravity' && runtime !== 'shell' && isSmallModel({
       modelId: picked ? picked.modelId : model,
       modelLabel: row?.label,
       localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
@@ -103,7 +116,8 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   };
 
   return {
-    cwd, setCwd, dangerous, setDangerous, model, setModel, agyModel, runtime, setRuntime, setBinding,
+    cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
+    startWith, setStartWith,
     nb, preset, setPreset, modelChoice, applyModelChoice, load, create, gateSkip, gateSmallModel,
     /** Skip permissions is in force: the Create button says so. */
     willSkip: dangerous && runtime === 'claude',
@@ -115,8 +129,10 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
 export type NewSessionFormState = ReturnType<typeof useNewSessionForm>;
 
 /** Project folder, model, provider extras and Skip permissions, as rows of the host's own column. */
-export function NewSessionFields({ form, onManageProjects, onManageModels }: {
+export function NewSessionFields({ form, includeTerminal = false, onManageProjects, onManageModels }: {
   form: NewSessionFormState;
+  /** Off where the chat opened could not show a terminal (the buddy, Make a page). */
+  includeTerminal?: boolean;
   /** Omit where there is no Projects screen. */
   onManageProjects?: () => void;
   onManageModels?: () => void;
@@ -131,13 +147,16 @@ export function NewSessionFields({ form, onManageProjects, onManageModels }: {
       {/* One model list: runtime derives from the pick. */}
       <div>
         <label className="text-xs font-medium text-fg-muted mb-1 block">Model</label>
-        <ModelPicker value={form.modelChoice} onSelect={form.applyModelChoice} includeAntigravity onManageModels={onManageModels} />
+        {/* A terminal opens a shell on the computer: never offered to a phone or a browser. */}
+        <ModelPicker value={form.modelChoice} onSelect={form.applyModelChoice} includeAntigravity onManageModels={onManageModels}
+          terminal={includeTerminal && getCapabilities().nativeWindows ? { selected: runtime === 'shell', onSelect: () => form.setRuntime('shell') } : undefined} />
       </div>
       {runtime === 'native' && nb.nativeSupported && (
         <NativeExtras nb={nb} preset={form.preset} onPreset={form.setPreset} />
       )}
-      {/* Claude Code only: others have no permission flow. */}
-      {runtime === 'claude' && (
+      {runtime === 'shell' && <TerminalStartWith value={form.startWith} onChange={form.setStartWith} />}
+      {/* Claude Code only: others have no permission flow. Hidden until Settings unlocks it. */}
+      {runtime === 'claude' && form.skipUnlocked && (
         <>
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-fg-muted inline-flex items-center">

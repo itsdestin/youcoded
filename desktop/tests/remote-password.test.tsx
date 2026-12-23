@@ -166,7 +166,7 @@ describe('removing a paired device', () => {
     await unpairTablet();
     expect(notices).toEqual([]);
     expect(screen.getByText('My tablet')).not.toBeNull();
-    expect(screen.getByRole('alert').textContent).toContain("Couldn't remove My tablet.");
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't unpair that device.");
     await click(screen.getByRole('button', { name: 'Try again' }));
     expect(unpair).toHaveBeenCalledTimes(2);
   });
