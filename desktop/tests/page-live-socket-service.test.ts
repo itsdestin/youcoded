@@ -1,7 +1,7 @@
 // The service side of a page's live socket: the approval chain on every connect, what must close a
 // page's sockets (connection removed, new approval, key deleted, code or manifest changed), and that
 // live traffic never counts as "fresh".
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -70,10 +70,11 @@ beforeEach(async () => {
   });
   await writePage([HOME, WEATHER]);
 });
-afterEach(() => {
+afterEach(async () => {
   service.stop();
-  // The service is still saving an approval as it stops: give that write time to land.
-  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  // An approval can still be saving as the service stops, and a file written mid-removal leaves the folder
+  // "not empty": each attempt looks again (rmSync's own retries only repeat the last folder removal).
+  await vi.waitFor(() => rmSync(root, { recursive: true, force: true }), { timeout: 5_000 });
 });
 
 describe('a live socket and the approvals it stands on', () => {
