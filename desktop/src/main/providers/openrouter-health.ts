@@ -216,6 +216,11 @@ export function openRouterTurnFetch(
     let providerMessage: string | undefined;
     try {
       const body = await res.clone().json();
+      // Credit held by requests still running frees itself: a short wait works, so hand back a busy answer for
+      // the normal retry ladder (media/providers/common.ts reads the same field).
+      if (res.status === 402 && body?.error?.metadata?.limit_source === 'openrouter_in_flight_budget') {
+        return new Response(res.body, { status: 429, headers: res.headers });
+      }
       const m = body?.error?.message ?? body?.message;
       if (typeof m === 'string' && m.trim()) providerMessage = m.trim();
     } catch { /* non-JSON body: no provider sentence to quote */ }
