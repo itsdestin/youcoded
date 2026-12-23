@@ -36,6 +36,8 @@ export type HelperStatus = {
   installed: boolean;
   /** Why unsupported; for the honest disabled state. */
   reason?: string;
+  /** KDE did not answer, so `supported`/`installed` are unknown rather than "no". */
+  unanswered?: boolean;
 };
 
 export type HelperResult = { ok: boolean; error?: string };
@@ -206,7 +208,7 @@ export class KwinHelper {
 
   /** `kdeAnswered` is separate from `supported`: on X11 or KWin 5 our script can still be loaded (status()).
    *  Reasons are shown in buddy settings: plain words, no guessed cause. */
-  private async supportGate(): Promise<{ supported: boolean; reason?: string; kdeAnswered: boolean }> {
+  private async supportGate(): Promise<{ supported: boolean; reason?: string; kdeAnswered: boolean; unanswered?: boolean }> {
     const session = await this.io.readKdeSession();
     if (!session) {
       // Missing tool and unanswered KDE are different failures.
@@ -214,6 +216,8 @@ export class KwinHelper {
       return {
         supported: false,
         kdeAnswered: false,
+        // No qdbus at all is a definite "can't"; a silent KDE is not.
+        ...(bin ? { unanswered: true } : {}),
         reason: bin
           ? "KDE didn't answer, so this desktop couldn't be checked. Restarting YouCoded usually clears it."
           : "A KDE command-line tool the helper needs (qdbus) isn't installed on this system.",
@@ -229,9 +233,10 @@ export class KwinHelper {
   }
 
   /** Files-plus-config would read true when KWin has not reconfigured or the script threw on load. */
-  private async isLoaded(): Promise<boolean> {
+  /** null = the question itself got no answer. */
+  private async isLoaded(): Promise<boolean | null> {
     const res = await this.io.kdeCall(scriptingCall('isScriptLoaded', this.pluginId()));
-    return res.ok && res.stdout.trim() === 'true';
+    return res.ok ? res.stdout.trim() === 'true' : null;
   }
 
   /** Poll until KWin reports the script running. Never throws: a DBus failure is just "not yet". */
@@ -257,13 +262,18 @@ export class KwinHelper {
 
     // Ask whenever KDE answered, not only when supported: a helper installed on Wayland stays loaded after
     // switching to X11, and Remove must still be offered.
-    const installed = gate.kdeAnswered ? await this.isLoaded() : false;
+    const loaded = gate.kdeAnswered ? await this.isLoaded() : false;
+    const installed = loaded === true;
 
     if (!needed) return { needed: false, supported: gate.supported, installed };
+    const unanswered = gate.unanswered || loaded === null ? { unanswered: true as const } : {};
     if (!gate.supported) {
-      return { needed: true, supported: false, installed, reason: gate.reason };
+      return { needed: true, supported: false, installed, reason: gate.reason, ...unanswered };
     }
-    return { needed: true, supported: true, installed };
+    return {
+      needed: true, supported: true, installed, ...unanswered,
+      ...(loaded === null ? { reason: "KDE didn't answer, so the helper couldn't be checked." } : {}),
+    };
   }
 
   private writeConfigKey(value: 'true' | 'false' | null, pluginId: string): Promise<string> {

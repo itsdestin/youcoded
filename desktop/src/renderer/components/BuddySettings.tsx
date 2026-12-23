@@ -102,13 +102,14 @@ export default function BuddyButton() {
     const generation = ++applyGeneration.current;
     setEnabled(next);
     setShowError(null);
+    const before = localStorage.getItem('youcoded-buddy-enabled') === '1';
     localStorage.setItem('youcoded-buddy-enabled', next ? '1' : '0');
     if (!next) {
       window.claude.buddy?.hide?.();
       return;
     }
     // Main can refuse (Wayland without helper); then the switch must not stay on.
-    let refusal: { ok: boolean; reason?: string } | void;
+    let refusal: { ok: boolean; reason?: string; unanswered?: boolean } | void;
     try {
       refusal = await window.claude.buddy?.show?.(styleRef.current);
       if (generation !== applyGeneration.current) return; // the user changed their mind
@@ -117,8 +118,10 @@ export default function BuddyButton() {
       return;
     }
     if (refusal && refusal.ok === false) {
-      setEnabled(false);
-      localStorage.setItem('youcoded-buddy-enabled', '0');
+      // KDE not answering is no verdict: the saved choice goes back to what it was.
+      const stays = !!refusal.unanswered && before;
+      setEnabled(stays);
+      localStorage.setItem('youcoded-buddy-enabled', stays ? '1' : '0');
       // Main's sentence as written.
       if (refusal.reason) setShowError(refusal.reason);
     }
@@ -189,7 +192,7 @@ export default function BuddyButton() {
   }, [applyEnabled]);
 
   // All false where no helper is needed; Remove helper follows `installed` alone.
-  const helperUnsupported = !!helper?.needed && !helper.supported;
+  const helperUnsupported = !!helper?.needed && !helper.supported && !helper.unanswered;
   const canRemoveHelper = !!helper?.installed;
 
   // Unsupported: not "Off", which invites a switch that can't work.

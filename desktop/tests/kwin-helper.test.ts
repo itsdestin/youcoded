@@ -390,6 +390,15 @@ describe('helperStatus', () => {
     expect(status.reason).toBeTruthy();
   });
 
+  it('says KDE did not answer, which is neither "unsupported" nor "not installed"', async () => {
+    const silent = rig({ readKdeSession: () => Promise.resolve(null) });
+    expect((await silent.helper.status()).unanswered).toBe(true);
+    // The session answered but the script check did not.
+    const r = rig({ kdeCall: () => Promise.resolve({ ok: false as const, reason: 'timed out' }) });
+    expect(await r.helper.status()).toMatchObject({ installed: false, unanswered: true });
+    expect((await rig().helper.status()).unanswered).toBeUndefined();
+  });
+
   it('reads `installed` from isScriptLoaded, NOT from files plus config', async () => {
     const r = rig();
     await r.helper.install();
