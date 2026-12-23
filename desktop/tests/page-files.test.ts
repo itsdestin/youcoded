@@ -1,6 +1,6 @@
 // A page's file door: who may ask for what, through which screen, and how much
 // (main/pages/page-files.ts). The real-path rules underneath are page-file-guard.test.ts.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -354,5 +354,43 @@ describe('the gaps a code review found stay closed', () => {
     ok(await files.call(win, PAGE, { op: 'writePath', path: 'notes.txt', data: 'new notes', replace: true }));
     expect(fs.readFileSync(`${home}/Documents/notes.txt`, 'utf8')).toBe('new notes');
     expect(fs.readdirSync(`${home}/Documents`).filter((n) => n.includes('youcoded'))).toEqual([]);
+  });
+});
+
+describe('a disk that takes or gives a few bytes at a time', () => {
+  beforeEach(() => { access.lines = [line('f', 'pick', 'readwrite')]; });
+  afterEach(() => vi.restoreAllMocks());
+
+  // One read or write call may move only part of what was asked (network folders, a filling disk).
+  function shortTransfers() {
+    const realOpen = fs.promises.open;
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (...args: Parameters<typeof realOpen>) => {
+      const fh = await realOpen(...args);
+      const read = fh.read.bind(fh) as any;
+      const write = fh.write.bind(fh) as any;
+      (fh as any).read = (b: Buffer, off: number, len: number, pos: number) => read(b, off, Math.min(len, 3), pos);
+      (fh as any).write = (b: Buffer, off: number, len: number, pos: number) => write(b, off, Math.min(len, 3), pos);
+      return fh;
+    });
+  }
+
+  it('reads and saves the whole file', async () => {
+    opened = [`${home}/Documents/Budgets/2026.csv`];
+    const { handle } = ok(await files.call(win, PAGE, { op: 'pick' })).files![0];
+    shortTransfers();
+    expect(ok(await files.call(win, PAGE, { op: 'read', handle })).data).toBe('a,b\n1,2\n');
+    ok(await files.call(win, PAGE, { op: 'save', handle, data: 'a much longer replacement\n' }));
+    expect(fs.readFileSync(`${home}/Documents/Budgets/2026.csv`, 'utf8')).toBe('a much longer replacement\n');
+  });
+});
+
+describe('a file the person chose whose name a page could not type', () => {
+  it.skipIf(process.platform === 'win32')('can be saved back to', async () => {
+    access.lines = [line('f', 'pick', 'readwrite')];
+    fs.writeFileSync(`${home}/Documents/log 10:30.txt`, 'old');
+    opened = [`${home}/Documents/log 10:30.txt`];
+    const { handle } = ok(await files.call(win, PAGE, { op: 'pick' })).files![0];
+    ok(await files.call(win, PAGE, { op: 'save', handle, data: 'new' }));
+    expect(fs.readFileSync(`${home}/Documents/log 10:30.txt`, 'utf8')).toBe('new');
   });
 });
