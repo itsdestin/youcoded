@@ -3,7 +3,7 @@
 // pdf.js is mocked as in pdf-page-failure.test.tsx; IntersectionObserver is stubbed so only the first two pages are "near".
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup, screen, fireEvent } from '@testing-library/react';
+import { render, cleanup, screen, fireEvent, act } from '@testing-library/react';
 
 let PAGES = 300;
 const renders: Array<ReturnType<typeof vi.fn>> = [];
@@ -84,5 +84,22 @@ describe('PdfView page number', () => {
     fireEvent.change(screen.getByLabelText('Page number'), { target: { value: '9' } });
     fireEvent.keyDown(screen.getByLabelText('Page number'), { key: 'Enter' });
     await vi.waitFor(() => expect(screen.getByLabelText('Page number')).toHaveValue('9'));
+  });
+
+  it('Escape in the box leaves the box, not the file', async () => {
+    PAGES = 12;
+    delete (globalThis as any).IntersectionObserver;
+    const { PdfView } = await import('../src/renderer/components/artifact-views/PdfView');
+    const { EscCloseProvider, useEscClose } = await import('../src/renderer/hooks/use-esc-close');
+    const closed = vi.fn();
+    const Viewer = () => { useEscClose(true, closed); return <PdfView {...({ path: 'a.pdf', artifactId: 'e', absolutePath: '/p/a.pdf', content: null, isEditable: false } as any)} />; };
+    render(<EscCloseProvider><Viewer /></EscCloseProvider>);
+    const box = await screen.findByLabelText('Page number');
+    act(() => box.focus());
+    fireEvent.change(box, { target: { value: '7' } });
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(closed).not.toHaveBeenCalled();
+    expect(box).toHaveValue('1');
+    expect(document.activeElement).not.toBe(box);
   });
 });

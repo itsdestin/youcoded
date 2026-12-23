@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useEscInField } from '../../hooks/use-esc-close';
 import { OverlayPanel } from '../overlays/Overlay';
 import { TextInput } from '../ui';
 
@@ -6,6 +7,9 @@ import { TextInput } from '../ui';
 export function PdfPageNumber({ page, count, onJump }: { page: number; count: number; onJump: (page: number) => void }) {
   // Non-null only while being typed into, so scrolling never overwrites half a number.
   const [draft, setDraft] = useState<string | null>(null);
+  // Escape leaves the box; without this it closed the file behind it.
+  const [field, setField] = useState<HTMLInputElement | null>(null);
+  useEscInField(field !== null, () => field?.blur());
   return (
     <OverlayPanel layer={1} data-loupe-block data-pinned-control className="absolute top-2 left-2 flex items-center gap-1.5 px-2 py-0.5 text-xs text-fg-2">
       <span>Page</span>
@@ -15,9 +19,9 @@ export function PdfPageNumber({ page, count, onJump }: { page: number; count: nu
         aria-label="Page number"
         className="w-14 text-center"
         value={draft ?? String(page)}
-        onFocus={(e) => e.currentTarget.select()}
+        onFocus={(e) => { setField(e.currentTarget); e.currentTarget.select(); }}
         onChange={(e) => setDraft(e.target.value.replace(/\D/g, ''))}
-        onBlur={() => setDraft(null)}
+        onBlur={() => { setDraft(null); setField(null); }}
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return;
           const n = Number(draft);
