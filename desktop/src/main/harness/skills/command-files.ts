@@ -46,7 +46,7 @@ async function commandFiles(cwd: string, claudeDir: string): Promise<CommandFile
     ...await commandsIn(path.join(cwd, '.claude', 'commands')),
     ...await commandsIn(path.join(claudeDir, 'commands')),
   ];
-  for (const { slug, root } of await commandPluginDirs(claudeDir)) {
+  for (const { slug, root } of await commandPluginDirs(claudeDir, cwd)) {
     out.push(...await commandsIn(path.join(root, 'commands'), `${slug}:`, root));
   }
   return out;

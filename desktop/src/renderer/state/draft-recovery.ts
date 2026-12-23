@@ -1,7 +1,8 @@
 import { remotePlaceHost } from './remote-place';
 import { isRemoteMode } from '../platform';
 
-interface RecoveryDraft { text: string; attachments?: string[]; mtimeMs?: number | null; name?: string }
+/** `conversation`: which saved conversation a message box draft belongs to, as the chat's own id does not outlive the app. */
+interface RecoveryDraft { text: string; attachments?: string[]; mtimeMs?: number | null; name?: string; conversation?: string }
 const PREFIX = 'youcoded-draft-v1:';
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const MAX_CHARS = 2_250_000; // below the usual 5 MiB UTF-16 storage quota
@@ -23,7 +24,8 @@ function valid(value: unknown): value is RecoveryDraft {
   return typeof d.text === 'string'
     && (d.attachments === undefined || (Array.isArray(d.attachments) && d.attachments.length <= 100 && d.attachments.every((p) => typeof p === 'string')))
     && (d.mtimeMs === undefined || d.mtimeMs === null || (typeof d.mtimeMs === 'number' && Number.isFinite(d.mtimeMs)))
-    && (d.name === undefined || typeof d.name === 'string');
+    && (d.name === undefined || typeof d.name === 'string')
+    && (d.conversation === undefined || typeof d.conversation === 'string');
 }
 
 /** Nothing here is ever sent anywhere. */
@@ -85,7 +87,7 @@ export function flushRecoveryDrafts(): void {
     try {
       const store = storeFor(key);
       const record = JSON.stringify({ v: 1, at: Date.now(), draft });
-      if (record.length > MAX_CHARS) continue;
+      if (record.length > MAX_CHARS) continue; // stays pending, as does a refused write: readers must not get an older copy
       const older: Array<{ key: string; at: number; size: number }> = [];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
@@ -102,7 +104,7 @@ export function flushRecoveryDrafts(): void {
         size -= removed.size;
       }
       store.setItem(key, record);
+      pending.delete(key);
     } catch { /* quota/private mode: keep the existing in-memory editor behavior */ }
   }
-  pending.clear();
 }

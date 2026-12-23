@@ -45,12 +45,12 @@ describe('a Claude Code compaction leaves a divider', () => {
     it(`automatic, ${how}`, () => {
       const [marker, ...rest] = dividers(run(parse(AUTO)));
       expect(rest).toEqual([]);
-      expect(marker).toMatchObject({ label: 'Compacted automatically · freed 322,740 tokens', variant: 'compact', summary: 'The story so far', timestamp: Date.parse(at(5)) });
+      expect(marker).toMatchObject({ label: 'Summarized automatically · freed 322,740 tokens', variant: 'compact', summary: 'The story so far', timestamp: Date.parse(at(5)) });
     });
     it(`typed, with the command recorded after its summary, ${how}`, () => {
       const [marker, ...rest] = dividers(run(parse(TYPED)));
       expect(rest).toEqual([]);
-      expect(marker).toMatchObject({ label: 'Compacted · freed 322,740 tokens' });
+      expect(marker).toMatchObject({ label: 'Summarized · freed 322,740 tokens' });
     });
   }
 

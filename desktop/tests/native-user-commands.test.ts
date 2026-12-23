@@ -28,8 +28,20 @@ const write = (file: string, text: string) => {
 };
 const globalCommand = (name: string, text: string) => write(path.join(claudeDir, 'commands', `${name}.md`), text);
 const projectCommand = (name: string, text: string) => write(path.join(project, '.claude', 'commands', `${name}.md`), text);
-const pluginCommand = (plugin: string, name: string, text: string) =>
-  write(path.join(claudeDir, 'plugins', 'marketplaces', 'm', 'plugins', plugin, 'commands', `${name}.md`), text);
+/** Claude Code's two records of an installed, enabled plugin. */
+function install(claude: string, plugin: string) {
+  const read = (f: string) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+  const listFile = path.join(claude, 'plugins', 'installed_plugins.json');
+  const settingsFile = path.join(claude, 'settings.json');
+  const list = read(listFile);
+  const settings = read(settingsFile);
+  write(listFile, JSON.stringify({ version: 2, plugins: { ...list.plugins, [`${plugin}@m`]: [{ installPath: path.join(claude, 'plugins', 'marketplaces', 'm', 'plugins', plugin) }] } }));
+  write(settingsFile, JSON.stringify({ ...settings, enabledPlugins: { ...settings.enabledPlugins, [`${plugin}@m`]: true } }));
+}
+const pluginCommand = (plugin: string, name: string, text: string) => {
+  install(claudeDir, plugin);
+  return write(path.join(claudeDir, 'plugins', 'marketplaces', 'm', 'plugins', plugin, 'commands', `${name}.md`), text);
+};
 const skillEntry = (id: string, dir: string): SkillEntry => ({
   id, displayName: id, description: 'd', category: 'other', prompt: `/${id}`, source: 'plugin', type: 'plugin', visibility: 'published', skillDir: dir,
 }) as SkillEntry;
@@ -121,12 +133,18 @@ describe('which file a command name means', () => {
     const home = path.join(os.homedir(), '.claude');
     write(path.join(home, 'commands', 'own-parity.md'), 'x');
     write(path.join(home, 'plugins', 'marketplaces', 'm', 'plugins', 'par', 'commands', 'p.md'), 'x');
+    install(home, 'par');
+    // In the marketplace's catalogue but never installed.
+    write(path.join(home, 'plugins', 'marketplaces', 'm', 'plugins', 'never', 'commands', 'n.md'), 'x');
     projectCommand('proj-parity', 'x');
     const listed = (await new CommandProvider(async () => [], () => project).getCommands()).filter((c) => c.source === 'filesystem');
     expect(listed.map((c) => c.name)).toEqual(expect.arrayContaining(['/own-parity', '/par:p', '/proj-parity']));
+    expect(listed.map((c) => c.name)).not.toContain('/never:n');
     for (const c of listed) await expect(loadInvocation(none(), c.name.slice(1), { cwd: project })).resolves.toBeTruthy();
     fs.rmSync(path.join(home, 'commands', 'own-parity.md'));
-    fs.rmSync(path.join(home, 'plugins', 'marketplaces', 'm', 'plugins', 'par'), { recursive: true });
+    fs.rmSync(path.join(home, 'plugins', 'marketplaces', 'm'), { recursive: true });
+    fs.rmSync(path.join(home, 'plugins', 'installed_plugins.json'));
+    fs.rmSync(path.join(home, 'settings.json'));
   });
 });
 

@@ -2,7 +2,7 @@
 import type { SessionChatState } from './chat-types';
 import { providerOrLegacyClaude } from '../../shared/session-capabilities';
 import { raiseNotice, raiseNotRunning } from './raise-notice';
-import { notRunning, SKILL_CANT_START, SKILL_CANT_START_NATIVE } from '../utils/notice-words';
+import { notRunning, SKILL_CANT_START } from '../utils/notice-words';
 
 export function sayPickRefused(
   kind: 'command' | 'skill', sessionId: string, provider: string | undefined,
@@ -15,7 +15,7 @@ export function sayPickRefused(
       return;
     case 'native':
       if (kind === 'command') commandNotHere();
-      else raiseNotice(sessionId, 'warn', 'skill-cant-start-native', SKILL_CANT_START_NATIVE);
+      else raiseNotice(sessionId, 'warn', 'skill-cant-start-native', SKILL_CANT_START);
       return;
     case 'antigravity':
       if (!saidEnded(kind, sessionId, getSession)) raiseNotice(sessionId, 'warn', 'skill-cant-start', SKILL_CANT_START);

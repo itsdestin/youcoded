@@ -161,8 +161,9 @@ async function createDrafts(deps: InstallDeps, staged: StagedInspection, pageId:
     if (!made.ok) { out.problems.push(made.message); continue; }
     // WHY forced off again: nothing a stranger's page suggests may start running by itself.
     const draft: AutomationSummary = { ...made.draft, enabled: false };
-    await deps.saveAutomationDraft(draft);
-    out.created.push(draft.name);
+    // WHY caught: the page is already in the library; a throw here told the person Add had failed.
+    try { await deps.saveAutomationDraft(draft); out.created.push(draft.name); }
+    catch { out.problems.push(`The automation "${draft.name}" could not be saved.`); }
   }
   return out;
 }

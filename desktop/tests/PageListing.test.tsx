@@ -34,7 +34,7 @@ describe('the listing page', () => {
     render(<ListingDetails onClose={() => {}} screen="pages/library/settings"
       facts={{ ...base, author: 'sam', forkedFrom: 'Budget basics', onInstall: install, onCreateOwn: own }} />);
     expect(screen.getByText('sam')).toBeInTheDocument();
-    expect(screen.getByText(/Originally forked from/)).toBeInTheDocument();
+    expect(screen.getByText(/Copied from/)).toBeInTheDocument();
     expect(screen.getByText('Budget basics')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create your own' }));
@@ -48,4 +48,14 @@ describe('the listing page', () => {
     expect(document.querySelector('[data-author]')).toBeNull();
     expect(screen.queryByText('What changed')).toBeNull();
   });
+});
+
+// Both buttons download the page, so neither looks usable with no internet.
+it('greys Install and Create your own while offline', () => {
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  render(<ListingDetails facts={{ ...base, onInstall: () => {}, onCreateOwn: () => {} }} onClose={() => {}} screen="pages/library/settings" />);
+  for (const name of ['Install', 'Create your own']) {
+    expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+  }
+  vi.restoreAllMocks();
 });

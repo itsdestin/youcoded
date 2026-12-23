@@ -1,4 +1,4 @@
-// Earlier versions of files the YouCoded assistant changed with Write or Edit.
+// Earlier versions of files the YouCoded assistant changed with Write, Edit or MakeDocument.
 //   userData/file-versions/<sha1 of real path>/<id>.json (when, why, which chat) + <id>.bin (the content)
 // One record per copy, so there is no shared list to corrupt or race over. This computer only: userData is
 // never synced. Priority: never lose the person's file, then never lose a version.
@@ -15,6 +15,7 @@ import { canonicalize as lockKey } from '../harness/tools/guards';
 import { withPathLock } from '../harness/tools/path-lock';
 import { log } from '../logger';
 import { createPruneScheduler } from '../office/prune-schedule';
+import { snapshot as keepOfficeVersion } from '../office/versions';
 import { noteOwnWrite } from './project-watcher';
 import { authorizeArtifactWrite } from './write-authorization';
 
@@ -162,6 +163,9 @@ export function createFileVersions(
       const dir = dirFor(real);
       await locked(dir, () => add(dir, before, { reason: 'assistant', chatId }));
       opts.onKept?.();
+      // Office documents have no button for the copy above: the person opens Office's own Versions list.
+      // (Ignores other file types itself; Office's next autosave tidies its total size.)
+      await keepOfficeVersion(userData, real, 'assistant', before);
     } catch (e) {
       log('WARN', 'FileVersions', 'could not keep a copy before a change', { code: (e as NodeJS.ErrnoException).code ?? null, error: String((e as Error).message) });
     }
@@ -268,10 +272,14 @@ export function createFileVersions(
             else kept.push({ ...e, dir });
           }
           const listed = new Set(entries.map((e) => `${e.id}.json`));
-          for (const file of await fsp.readdir(dir)) {
-            if (listed.has(file) || listed.has(file.replace(/\.bin$/, '.json'))) continue;
+          const files = await fsp.readdir(dir);
+          for (const file of files) {
+            const its = file.replace(/\.bin$/, '.json');
+            if (listed.has(its)) continue;
             const st = await fsp.stat(path.join(dir, file)).catch(orNull);
-            if (st && now() - st.mtimeMs > STRAY_AGE_MS) await fsp.rm(path.join(dir, file), { force: true });
+            // A record that is there but could not be read just now is not a leftover: it and its copy only age out.
+            const limit = files.includes(its) ? limits.keepMs : STRAY_AGE_MS;
+            if (st && now() - st.mtimeMs > limit) await fsp.rm(path.join(dir, file), { force: true });
           }
           if ((await fsp.readdir(dir)).length === 0) await fsp.rmdir(dir);
         });

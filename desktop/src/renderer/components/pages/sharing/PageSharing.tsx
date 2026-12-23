@@ -123,6 +123,8 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
     let live = true;
     if (!b) { setPrepError('Sharing is not available here.'); return; }
     setPrep(null); setPrepError(null);
+    // Trying again: the copy being replaced is held in the app until it is thrown away.
+    if (prepId.current) { void b.discard(prepId.current); prepId.current = null; }
     b.prepare(pageId).then((a) => {
       if (!live) { if (a.ok) void b.discard(a.prepId); return; }
       if (!a.ok) { setPrepError(a.message); return; }

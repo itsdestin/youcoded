@@ -313,7 +313,7 @@ export function ProjectHero({
 
         {/* Path and owner/name are both click targets. */}
         <div className="flex items-center gap-2 mt-1.5 min-w-0">
-          <Tooltip text={canOpenInOs ? 'Open in File Explorer' : project.path}>
+          <Tooltip text={canOpenInOs ? 'Show in folder' : project.path}>
             <button
               type="button"
               onClick={canOpenInOs ? () => openFile(project.path, 'open the folder') : undefined}
@@ -418,7 +418,7 @@ export function ProjectHero({
         <div className="flex flex-wrap gap-4 mt-3 text-xs text-fg-muted">
           <span><b className="text-fg-2 font-semibold">{formatFileCount(stats.files, stats.filesTruncated)}</b> files</span>
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
-          <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> context files</span>
+          <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> instructions &amp; memories</span>
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>
 

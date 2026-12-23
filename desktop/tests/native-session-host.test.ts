@@ -4700,7 +4700,7 @@ describe('NativeSessionHost', () => {
       });
 
       expect(h.steerFromUser('root-1', 'not-a-real-child', 'hello')).toEqual({
-        ok: false, error: 'That helper isn’t part of this conversation.',
+        ok: false, error: 'That specialist isn’t part of this chat.',
       });
 
       expect(h.steerFromUser('root-1', childId, 'a real note')).toEqual({ ok: true });
@@ -4833,7 +4833,7 @@ describe('NativeSessionHost', () => {
       });
 
       expect(h.interruptFromUser('root-1', 'not-a-real-child')).toEqual({
-        ok: false, error: 'That helper isn’t part of this conversation.',
+        ok: false, error: 'That specialist isn’t part of this chat.',
       });
 
       expect(h.interruptFromUser('root-1', childId)).toEqual({ ok: true });
@@ -4842,7 +4842,7 @@ describe('NativeSessionHost', () => {
       // ledger's own (own child, not live) record is still there.
       await h.destroy(childId);
       expect(h.interruptFromUser('root-1', childId)).toEqual({
-        ok: false, error: 'This helper has already finished.',
+        ok: false, error: 'This specialist has already finished.',
       });
 
       await destroyAllAndSettle(h, root);

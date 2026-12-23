@@ -22,25 +22,25 @@ export async function searchTurnFiles(
   // Words as they appear inside a JSON string, to skip parsing lines that cannot match.
   const raw = matcher.terms.map((t) => JSON.stringify(t).slice(1, -1));
 
-  for (const provider of LANES) {
+  for (const provider of LANES) for (const replies of [false, true]) {
     const consider = (line: string) => {
       const lower = line.toLowerCase();
       if (!raw.some((t) => lower.includes(t))) return;
       const turn = decodeTurnLine(line);
-      if (turn) matcher.add(provider, turn);
+      if (turn) matcher.add(provider, turn, replies);
     };
     // Split on \n only: a message may hold U+2028, which readline would treat as a line break.
     let pending = '';
     const decoder = new StringDecoder('utf8');
     try {
-      const stream = fs.createReadStream(turnsPath(dir, provider), { highWaterMark: opts.chunkBytes ?? CHUNK_BYTES });
+      const stream = fs.createReadStream(turnsPath(dir, provider, replies), { highWaterMark: opts.chunkBytes ?? CHUNK_BYTES });
       for await (const chunk of stream) {
         const lines = (pending + decoder.write(chunk as Buffer)).split('\n');
         pending = lines.pop() ?? '';
         lines.forEach(consider);
       }
       consider(pending + decoder.end());
-      files++;
+      if (!replies) files++;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }

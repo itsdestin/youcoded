@@ -6,6 +6,8 @@ import { memoWhileClosed } from './memo-while-closed';
 import type { SkillEntry, CommandEntry } from '../../shared/types';
 import SkillCard from './SkillCard';
 import { useSkills } from '../state/skill-context';
+import { useSessionSelector } from '../state/chat-context';
+import type { SessionChatState, SessionContextSkill } from '../state/chat-types';
 import { useMarketplace } from '../state/marketplace-context';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useDrawerResize } from '../hooks/useDrawerResize';
@@ -60,9 +62,24 @@ function skillNames(s: SkillEntry): string[] {
 const categoryChips = ['personal', 'work', 'development', 'admin', 'other'] as const;
 type CategoryChip = typeof categoryChips[number];
 
+const contextOf = (s: SessionChatState) => s.sessionContext;
+
+/** Installed skills plus this chat's `.claude/skills`, which run as /name. */
+function withProjectSkills(installed: SkillEntry[], inChat: SessionContextSkill[] | null | undefined): SkillEntry[] {
+  const own = (inChat ?? []).filter((s) => s.scope === 'project').map((s): SkillEntry => ({
+    id: s.id, displayName: s.label.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '), description: s.description ?? '',
+    category: 'other', prompt: `/${s.id}`, source: 'project', type: 'plugin', visibility: 'private',
+  }));
+  // A project skill replaces an installed one of the same name: it is what /name runs here.
+  return own.length ? [...own, ...installed.filter((s) => !own.some((o) => o.id === s.id))] : installed;
+}
+
 function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectCommand, provider, sessionId, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
   const updates = useUpdates();
-  const { drawerSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
+  const { drawerSkills: installedSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
+  // The open chat's project skills come with what the chat was given at start: the installed list is global.
+  const context = useSessionSelector(sessionId ?? null, contextOf, null);
+  const drawerSkills = useMemo(() => withProjectSkills(installedSkills, context?.skills), [installedSkills, context]);
   // WHY the agent's own list replaces ours for Antigravity: Claude Code's and YouCoded's commands do not exist in an agy chat, and the agent
   // advertises exactly which ones it runs (available_commands_update). Skills stay (they are plain prompts the chat can send).
   const agySide = useAgySide(provider === 'antigravity' ? sessionId ?? null : null);

@@ -185,10 +185,35 @@ describe('Enter submits setup’s two text fields', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use a local model' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use an app on this computer' }));
     await act(async () => {});
-    const box = screen.getByLabelText('Enter the address for your local endpoint');
+    const box = screen.getByLabelText('Enter the app’s address');
     fireEvent.change(box, { target: { value: 'http://localhost:11434' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');
+  });
+});
+
+describe('a sign-in that failed', () => {
+  const failed = { lastError: "You signed in, but didn't allow YouCoded to use your ChatGPT plan.", prerequisites: [{ name: 'auth', displayName: 'Sign in', status: 'failed' as const }] };
+
+  it('gives its reason in the open, above the ways to sign in', async () => {
+    await view(failed);
+    const reason = screen.getByText(failed.lastError);
+    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull();
+    expect(reason.compareDocumentPosition(screen.getByText('Pay as you go')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('keeps a failed status read\'s raw text folded', async () => {
+    await view({ ...failed, lastError: 'Couldn’t check the sign-in: spawn claude ENOENT' });
+    expect(screen.queryByText('Couldn’t check the sign-in: spawn claude ENOENT')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show details' })).toBeTruthy();
+  });
+
+  it('All options asks setup to drop it', async () => {
+    const cancelAuth = vi.fn(async () => {});
+    await view(failed, { cancelAuth });
+    fireEvent.click(screen.getByText('Pay as you go'));
+    fireEvent.click(screen.getByRole('button', { name: '‹ All options' }));
+    expect(cancelAuth).toHaveBeenCalled();
   });
 });
 

@@ -43,7 +43,7 @@ function two() {
   const view = render(
     <ChatProvider><SkillProvider>
       <div data-chat-drop data-testid="main"><p className="main-words">main</p><InputBar ref={main} sessionId="main-chat" provider="native" /></div>
-      <div data-chat-drop data-testid="side"><p className="side-words">side</p><InputBar ref={side} sessionId="side-chat" provider="native" compact /></div>
+      <div data-chat-drop data-page-chat data-testid="side"><p className="side-words">side</p><InputBar ref={side} sessionId="side-chat" provider="native" compact /></div>
     </SkillProvider></ChatProvider>,
   );
   const box = (which: string) => view.getByTestId(which).querySelector('textarea') as HTMLTextAreaElement;
@@ -87,5 +87,28 @@ describe('two message boxes on screen', () => {
     await ask('.main-words');
     expect(main.current!.readDraftPayload().text).toContain('quote');
     expect(side.current!.readDraftPayload().text.match(/quote/g)).toHaveLength(1);
+  });
+
+  it('the buddy window has only a small box: it takes what is asked anywhere in that window', () => {
+    const only = React.createRef<InputBarHandle>();
+    render(
+      <ChatProvider><SkillProvider>
+        <div data-chat-drop><InputBar ref={only} sessionId="buddy-chat" provider="native" compact /></div>
+      </SkillProvider></ChatProvider>,
+    );
+    // Asked on something drawn outside the chat area (a full-size picture), or already gone from the screen.
+    act(() => composeInsert({ ref: { id: 'r', kind: 'chat', label: 'quote', quote: 'q' } }, document.body));
+    expect(only.current!.readDraftPayload().text).toContain('quote');
+  });
+
+  it('two long pastes that finish saving together both become cards', async () => {
+    const { side, box } = two();
+    const done: Array<(path: string) => void> = [];
+    savePastedText.mockImplementation(() => new Promise<string>((resolve) => { done.push(resolve); }));
+    clipboard = 'x'.repeat(LONG_PASTE_CHARS + 1);
+    await paste(box('side'));
+    await paste(box('side'));
+    await act(async () => { done[0]('/pastes/youcoded-paste-1-a.txt'); done[1]('/pastes/youcoded-paste-2-b.txt'); });
+    expect(attached(side)).toEqual(['/pastes/youcoded-paste-1-a.txt', '/pastes/youcoded-paste-2-b.txt']);
   });
 });

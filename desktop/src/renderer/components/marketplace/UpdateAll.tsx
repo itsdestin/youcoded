@@ -5,11 +5,13 @@ import { useUpdates } from '../../state/updates-store';
 import { Button, ErrorState } from '../ui';
 import { plainMessage } from '../../utils/ipc-error';
 import { announceKept } from './UpdateAskDialog';
+import { useOfflineInstall } from './InstallFavoriteCorner';
 
 export default function UpdateAll() {
   const mp = useMarketplace();
   const updates = useUpdates().filter((u) => !u.caution);
   const [running, setRunning] = useState(false);
+  const offline = useOfflineInstall();
   const [failed, setFailed] = useState<string[]>([]);
   // Ones the computer turned back with a question during this run.
   const [asked, setAsked] = useState<string[]>([]);
@@ -36,7 +38,7 @@ export default function UpdateAll() {
   return (
     <div className="flex flex-col items-end gap-1 min-w-0">
       {ready.length > 0 && (
-        <Button variant="primary" size="sm" onClick={() => { void run(); }} disabled={running}>
+        <Button variant="primary" size="sm" onClick={() => { void run(); }} disabled={running || offline.disabled} title={offline.title}>
           {running ? 'Updating…' : 'Update all'}
         </Button>
       )}

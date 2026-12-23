@@ -6,6 +6,10 @@ export interface ContentHit {
   provider: ChatsearchProvider;
   /** 0 = the exact phrase in one message, 1 = every word in one message, 2 = words spread over messages. */
   tier: 0 | 1 | 2;
+  /** Some word was only found as the start of a longer one: listed after the whole-word matches. */
+  partial?: boolean;
+  /** The words were only found with the assistant's replies counted: listed after what the person said. */
+  reply?: boolean;
   /** One line of the message around the match. */
   snippet: string;
   /** A literal piece of that message, so the preview can find it again. */
@@ -21,7 +25,7 @@ export type ContentSearchResponse =
 /** Longest query main will scan for. */
 export const CONTENT_QUERY_MAX = 200;
 
-/** Lower-case words to look for. Null: too short to search inside chats. */
+/** Lower-case words to look for (matched from the start of a word: shared/word-match.ts). Null: too short to search inside chats. */
 export function contentQueryTerms(query: string): { phrase: string; terms: string[] } | null {
   const phrase = query.slice(0, CONTENT_QUERY_MAX).toLowerCase().replace(/\s+/g, ' ').trim();
   if (phrase.length < 2) return null;

@@ -223,7 +223,7 @@ class HostJsBridge(
 
     private fun voiceReadiness(): JSONObject = when {
         !android.speech.SpeechRecognizer.isRecognitionAvailable(context) ->
-            JSONObject().put("state", "unavailable").put("reason", "This phone has no speech recognition service installed.")
+            JSONObject().put("state", "unavailable").put("reason", "This phone has no voice typing app installed.")
         else -> JSONObject().put("state", "ready").put("engine", "your phone's speech recognition")
     }
 

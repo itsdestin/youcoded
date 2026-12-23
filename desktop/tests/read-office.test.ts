@@ -266,6 +266,24 @@ describe('the worker', () => {
     const stop = new AbortController();
     expect(await silent(5_000, () => stop.abort(), stop.signal)).toContain('interrupted');
   });
+  it('ends a read still waiting behind another one as soon as the user interrupts', { timeout: 8_000 }, async () => {
+    let started = 0;
+    setOfficeWorkerForTests(() => { started++; return Object.assign(new EventEmitter(), { terminate() {} }); }, 60_000);
+    put('a.docx', await makeDocx(wPara('a')));
+    put('b.docx', await makeDocx(wPara('b')));
+    const first = new AbortController();
+    const second = new AbortController();
+    const ahead = read('a.docx', {}, { signal: first.signal });
+    await expect.poll(() => started).toBe(1);
+    const waiting = read('b.docx', {}, { signal: second.signal });
+    second.abort();
+    expect((await waiting).text).toContain('interrupted');
+    first.abort();
+    await ahead;
+    // A settle before a negative: the abandoned one is never parsed.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(started).toBe(1);
+  });
 });
 
 describe('Write and Edit after reading an Office file', () => {

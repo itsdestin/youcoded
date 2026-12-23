@@ -64,7 +64,7 @@ export class CommandProvider {
 
     const user = scanCommandsFromDir(path.join(claudeDir, 'commands'));
     const project = cwd ? scanCommandsFromDir(path.join(cwd, '.claude', 'commands')) : [];
-    const plugin = (await commandPluginDirs(claudeDir)).flatMap((p) => scanPluginCommandsDir(p.root, p.slug));
+    const plugin = (await commandPluginDirs(claudeDir, cwd ?? undefined)).flatMap((p) => scanPluginCommandsDir(p.root, p.slug));
     const filesystem = [...user, ...project, ...plugin];
 
     const skills = await this.getSkills();

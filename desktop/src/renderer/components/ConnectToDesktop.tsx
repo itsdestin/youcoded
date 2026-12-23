@@ -162,7 +162,7 @@ export default function ConnectToDesktopButton() {
       const { disconnectFromHost } = await import('../remote-shim');
       await disconnectFromHost();
     } catch (err: any) {
-      setConnectError({ message: plainMessage(err, 'Disconnect failed'), retry: () => { void handleDisconnect(); } });
+      setConnectError({ message: plainMessage(err, 'Couldn’t disconnect.'), retry: () => { void handleDisconnect(); } });
     } finally {
       setConnecting(false);
     }
@@ -188,7 +188,7 @@ export default function ConnectToDesktopButton() {
     ? `Connected · ${connectedDeviceName || 'Desktop'}`
     : pairedDevices.length > 0
       ? `${pairedDevices.length} saved device${pairedDevices.length !== 1 ? 's' : ''}`
-      : 'Not configured';
+      : 'Not set up';
 
   return (
     <>
@@ -249,7 +249,7 @@ export default function ConnectToDesktopButton() {
                     disabled={connecting}
                     className="w-full"
                   >
-                    {connecting ? 'Disconnecting...' : 'Disconnect — Return to Local'}
+                    {connecting ? 'Disconnecting...' : 'Disconnect — use this phone only'}
                   </Button>
                 </div>
               )}
@@ -323,7 +323,7 @@ export default function ConnectToDesktopButton() {
                         />
                       </div>
                       <div>
-                        <label className="text-xs font-medium text-fg-muted block mb-1">Host / IP</label>
+                        <label className="text-xs font-medium text-fg-muted block mb-1">Computer’s address</label>
                         <TextInput
                           size="sm"
                           value={formHost}
@@ -334,7 +334,7 @@ export default function ConnectToDesktopButton() {
                             if (address.port) setFormPort(address.port);
                           }}
                           placeholder="100.x.x.x"
-                          aria-label="Host / IP"
+                          aria-label="Computer’s address"
                           className="w-full"
                         />
                       </div>

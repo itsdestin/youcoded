@@ -101,11 +101,26 @@ describe('gist carrier: publish', () => {
     expect(Object.keys([...gists.values()][0].files).sort()).toEqual(['manifest.json', `package.${revisionMarker('sha256:b')}.000`]);
   });
 
-  it('makes no request at all when the content is the same', async () => {
+  it('writes nothing when the content is the same', async () => {
     const { deps, calls } = fakeGithub();
-    const r = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a', existing: { gistId: 'b'.repeat(32), lastContentId: 'sha256:a', owner: 'sam' } });
-    expect(r.updated).toBe(false);
-    expect(calls).toEqual([]);
+    const first = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a' });
+    calls.length = 0;
+    const r = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a', existing: { gistId: first.gistId, lastContentId: 'sha256:a', owner: 'sam' } });
+    expect(r).toMatchObject({ updated: false, gistId: first.gistId });
+    expect(calls).toEqual([`GET /gists/${first.gistId}`]);
+  });
+
+  it('the same content again gets a new link if the old one was deleted on GitHub, and keeps it if GitHub cannot be asked', async () => {
+    const { deps, gists, calls } = fakeGithub();
+    const existing = { gistId: 'b'.repeat(32), lastContentId: 'sha256:a', owner: 'sam' };
+    const input = { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:a', existing };
+    const offline = { ...deps, client: { api: async () => { throw new Error('offline'); } } as any };
+    expect((await publishGist(offline, input)).gistId).toBe(existing.gistId);
+    const r = await publishGist(deps, input);
+    expect(r.updated).toBe(true);
+    expect(r.gistId).not.toBe(existing.gistId);
+    expect(gists.size).toBe(1);
+    expect(calls).toContain('POST /gists');
   });
 
   it('deletes the new gist when a later chunk fails to upload', async () => {
@@ -295,5 +310,13 @@ describe('reading a stranger\'s gist listing is size-capped', () => {
     const { makeListingReader, GIST_LISTING_MAX_BYTES } = await import('../src/main/pages/sharing/update-sources');
     const fetchFn = (async () => new Response('{}', { status: 200, headers: { 'content-length': String(GIST_LISTING_MAX_BYTES + 1) } })) as unknown as typeof fetch;
     await expect(makeListingReader(fetchFn)('a'.repeat(32))).rejects.toThrow(/too large/);
+  });
+});
+
+describe('gist carrier: too many requests', () => {
+  it('GitHub\'s 429 is told as a limit, not as a refusal', async () => {
+    const client = { api: async () => ({ status: 429, json: {} }) };
+    await expect(publishGist({ client: client as any, fetchRaw: async () => ({ status: 404, text: '' }) }, { name: 'x', bytes: new Uint8Array([1]), contentId: 'sha256:x' }))
+      .rejects.toMatchObject({ code: 'RATE_LIMITED' });
   });
 });

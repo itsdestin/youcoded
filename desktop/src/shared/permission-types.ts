@@ -132,11 +132,6 @@ export function rulesForMode(mode: NativePermissionMode): PermissionRule[] {
     // Reading the person's own pages, pre-approved as for Claude Code. UpdatePageData is left to ask.
     { tool: 'mcp__youcoded-pages__ListPages', action: 'allow' },
     { tool: 'mcp__youcoded-pages__ReadPageData', action: 'allow' },
-    // The Browser (2026-10-13): never asked HERE in any mode — the Browser asks
-    // the person with its own card (site permission, final steps, home-network
-    // addresses), the SAME rules for native and Claude Code sessions. Gating it
-    // here too would double-ask and make the two session kinds behave differently
-    // (design review 1 #1; spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
     // Only words on this conversation's light. Nothing to ask about, in any mode.
     { tool: 'NotifyUser', action: 'allow' },
     // The Browser asks with its own card (site, final steps, home network), the same for native and Claude Code.

@@ -121,7 +121,7 @@ describe('RemoteGate', () => {
     await mount(f);
     fireEvent.change(passwordBox()!, { target: { value: 'hunter2' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.queryByText('Invalid password')).toBeNull();
+    expect(screen.queryByText('Wrong password.')).toBeNull();
     expect(screen.getByText("Can't reach your computer.")).toBeTruthy();
   });
 
@@ -131,7 +131,7 @@ describe('RemoteGate', () => {
     await mount(f);
     fireEvent.change(passwordBox()!, { target: { value: 'nope' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
-    expect(screen.getByText('Invalid password')).toBeTruthy();
+    expect(screen.getByText('Wrong password.')).toBeTruthy();
   });
 
   it('a computer that stops accepting this device after it connected: back to the password box, saying why', async () => {
@@ -187,7 +187,7 @@ describe('RemoteGate', () => {
     expect(screen.getByText('Your computer refused this sign-in.')).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
     expect(screen.getByText("Couldn't sign in.")).toBeTruthy();
-    expect(screen.queryByText('Invalid password')).toBeNull();
+    expect(screen.queryByText('Wrong password.')).toBeNull();
   });
 
   describe('the Android app going back to the computer it was last using', () => {

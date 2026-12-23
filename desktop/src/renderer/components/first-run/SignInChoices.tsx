@@ -154,7 +154,7 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
   );
 }
 
-function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null }) {
+function Guided({ list, onPick, initial, offline, lastWay, onBack }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null; onBack?: () => void }) {
   const [open, setOpen] = useState<Group['id'] | null>(initial);
   // Wider column for three marks, on every row so text stays aligned. w-14 for two: w-12
   // squeezes the discs.
@@ -164,7 +164,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
   if (g) {
     return (
       <section className="brand-card w-full p-6 max-sm:p-4 flex flex-col gap-5 max-sm:gap-3">
-        <button type="button" onClick={() => setOpen(null)} className="self-start text-sm text-fg-dim hover:text-fg transition-colors">‹ All options</button>
+        <button type="button" onClick={() => { setOpen(null); onBack?.(); }} className="self-start text-sm text-fg-dim hover:text-fg transition-colors">‹ All options</button>
         <Head g={g} big />
         <Facts facts={g.facts} />
         {/* The local model needs no sign-in, so the offline notice does not stand in for it. */}
@@ -206,7 +206,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
   );
 }
 
-export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay, onBack }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null; /** "All options" was pressed. */ onBack?: () => void }) {
   // A phone cannot run a local model yet, so that row is "Coming soon". `?signInPick=<kind>` is
   // the workbench's photo switch.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
@@ -220,5 +220,5 @@ export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = f
   // This list is unmounted while a browser sign-in opens. Come back to that sign-in's page, or an
   // offline press, Cancel or failure lands on the three choices with the reason out of sight.
   const from = lastWay && lastWay !== 'apikey' && lastWay !== 'local' ? list.find((g) => g.ways.some((w) => w.id === lastWay))?.id : undefined;
-  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? null} offline={offline} lastWay={lastWay} />;
+  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? null} offline={offline} lastWay={lastWay} onBack={onBack} />;
 }

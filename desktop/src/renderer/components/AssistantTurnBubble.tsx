@@ -83,7 +83,7 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
   const u = turn.usage;
   // A raw count, not a percentage: runtimes disagree on whether inputTokens includes cached reads.
   return (
-    <Tooltip text="Per-turn metadata from transcript">
+    <Tooltip text="Model and token counts for this reply">
       <div
         data-no-read /* Read aloud skips this model/token strip. */
         className="text-3xs text-fg-muted mt-1 pl-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono select-text"
@@ -713,7 +713,7 @@ function ReadAloudShellOn({ bubbleKey, sessionId, className, children }: { bubbl
   const reading = useIsReading(bubbleKey);
   // The Reading chip sits beside the bubble so it takes the bubble's glass; the wrapper takes over the width cap.
   return (
-    <div className="relative flex min-w-0" style={{ maxWidth: '85%' /* style, not a class: the design lint ratchet counts arbitrary class values */ }}>
+    <div className="assistant-bubble-wrap relative flex min-w-0" style={{ maxWidth: '85%' /* style, not a class: the design lint ratchet counts arbitrary class values */ }}>
       <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey} data-read-session={sessionId}>
         {children}
       </div>

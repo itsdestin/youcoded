@@ -966,6 +966,8 @@ describe('a past chat whose folder is gone from this computer', () => {
     ]);
     expect(rows.find((r) => r.sessionId === SID_A)?.missingProject).toBeFalsy();
     expect(rows.find((r) => r.sessionId === SID_B)?.missingProject).toBe(true);
+    // Gone from this computer, not merely written on another one.
+    expect(rows.find((r) => r.sessionId === SID_B)?.folderGone).toBe(true);
   });
 });
 

@@ -134,6 +134,8 @@ describe('saving and deleting', () => {
     // A deleted id is not handed out again.
     expect(await assistants.save(draft())).toEqual({ ok: true, id: 'careful-helper-2' });
     expect(await assistants.remove('careful-helper-2', async () => { throw new Error('no trash here'); })).toEqual({ ok: false, error: 'no trash here' });
+    // Still there, so not remembered as deleted: its chats must keep their switched-off tools if it later syncs away.
+    expect(await assistants.wasDeleted('careful-helper-2')).toBe(false);
   });
 
   it('a copy opens on a free name, and editing files keeps reading on', () => {

@@ -160,6 +160,21 @@ export async function readProjectDefaultMode(cwd: string): Promise<unknown> {
   return undefined;
 }
 
+/**
+ * `enabledPlugins` as Claude Code merges it: the settings in `claudeDir`, then the folder's two files over them.
+ * A missing or damaged file enables nothing.
+ */
+export async function readEnabledPlugins(claudeDir: string, cwd?: string): Promise<Record<string, unknown>> {
+  const files = [path.join(claudeDir, 'settings.json')];
+  if (cwd) files.push(path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json'));
+  const enabled: Record<string, unknown> = {};
+  for (const file of files) {
+    try { Object.assign(enabled, JSON.parse(await fs.promises.readFile(file, 'utf8'))?.enabledPlugins); }
+    catch { /* benign: a missing or damaged file enables nothing */ }
+  }
+  return enabled;
+}
+
 /** Set (or, with null/undefined, delete) one dot-path field under the lock.
  *  Resolves false when the file was locked or the field is unsafe. */
 export async function setField(field: string, value: unknown): Promise<boolean> {

@@ -288,11 +288,11 @@ describe('office IPC channels', () => {
   it('says Office is not in this build when there is no session registry, or no add-on', async () => {
     const file = await aDocx();
     registry = null;
-    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "Office isn't included in this build." });
+    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "This copy of YouCoded doesn't include Office." });
     await expect(call('office:status', win1, null)).resolves.toMatchObject({ available: false });
     registry = sessions;
     available = false;
-    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "Office isn't included in this build." });
+    await expect(call('office:open', win1, file)).resolves.toEqual({ ok: false, message: "This copy of YouCoded doesn't include Office." });
     await expect(call('office:status', win1, null)).resolves.toMatchObject({ available: false });
   });
 
@@ -492,7 +492,7 @@ describe('the start screen: Recent, the project list, New and Open', () => {
 
   it('says Office is unavailable instead of creating a file', async () => {
     available = false;
-    await expect(call('office:create', win1, 'document', null)).resolves.toEqual({ ok: false, message: "Office isn't included in this build." });
+    await expect(call('office:create', win1, 'document', null)).resolves.toEqual({ ok: false, message: "This copy of YouCoded doesn't include Office." });
     expect(await readdir(documents)).toEqual([]);
   });
 

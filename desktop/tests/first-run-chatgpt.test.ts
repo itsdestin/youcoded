@@ -918,8 +918,9 @@ describe('FirstRunView — Retry is offered only when something actually failed'
     await waitFor(() => expect(screen.getByText('Setup stopped')).toBeTruthy());
     expect(screen.getByText("Signing in didn't finish.")).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    showDetails();
+    // A failed sign-in's reason is written for the person: shown outright, not folded.
     expect(screen.getByText('Sign-in timed out. Try again?')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull();
   });
 
   it('an error with no failed prerequisite and no other control (no disk space) keeps Retry', async () => {
@@ -1028,7 +1029,7 @@ describe('Cloud providers — the Claude Code card reads the live sign-in', () =
     stubSettings({ state: 'signed-in', apiKey: true });
     render(React.createElement(ClaudeCodeBlock, { onCloseParent: vi.fn() }));
     expect(await screen.findByText('Connected with an Anthropic API key')).toBeTruthy();
-    expect(screen.getByText('Billed per token — no plan limits.')).toBeTruthy();
+    expect(screen.getByText('You pay for what you use — no plan limits.')).toBeTruthy();
   });
 
   it('reports a missing binary as missing, never as signed out', async () => {

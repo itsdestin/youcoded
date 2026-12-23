@@ -629,7 +629,7 @@ async function scanPastSessions(
     if (s.missingProject || !s.projectPath) return;
     let here = folderHere.get(s.projectPath);
     if (!here) folderHere.set(s.projectPath, here = exists(s.projectPath));
-    if (!(await here)) s.missingProject = true;
+    if (!(await here)) { s.missingProject = true; s.folderGone = true; }
   }));
 
   result.sort((a, b) => b.lastModified - a.lastModified);

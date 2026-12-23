@@ -13,6 +13,7 @@ import { ReadTool } from '../src/main/harness/tools/read';
 import { EditTool } from '../src/main/harness/tools/edit';
 import { WriteTool } from '../src/main/harness/tools/write';
 import type { ToolContext } from '../src/main/harness/tools/types';
+import * as officeVersions from '../src/main/office/versions';
 
 let root: string;
 let project: string;
@@ -56,6 +57,18 @@ beforeEach(() => {
   useStore(store);
 });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+
+describe('a Word, spreadsheet or slides file', () => {
+  // These have no "Earlier versions" button: Office's own Versions list is the one the person can open.
+  it('is also listed in Office versions, and can be restored from there', async () => {
+    put('plan.docx', 'PK\x03\x04 new');
+    await store.keep(file('plan.docx'), Buffer.from('PK\x03\x04 old'), 'chat-1');
+    const listed = await officeVersions.list(userData, file('plan.docx'));
+    expect(listed.map((v) => v.reason)).toEqual(['assistant']);
+    expect(await officeVersions.restore(userData, file('plan.docx'), listed[0].id)).toEqual({ ok: true });
+    expect(text('plan.docx')).toBe('PK\x03\x04 old');
+  });
+});
 
 describe('keeping a copy when the assistant changes a file', () => {
   it('Write over an existing file keeps what it replaced, under the chat that did it', async () => {
@@ -209,6 +222,20 @@ describe('caps', () => {
     expect((await store.list(file('a.txt'))).versions).toEqual([]);
     expect(await copies('b.txt')).toEqual(['bbb\n']);
     expect(await copies('c.txt')).toEqual(['ccc\n']);
+  });
+
+  // Root can read a mode-000 file, and Windows has no such mode.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not delete a version whose record could not be read just now', async () => {
+    put('a.txt', 'one\n');
+    await rewrite('a.txt', 'two\n');
+    const base = path.join(userData, 'file-versions');
+    const dir = path.join(base, fs.readdirSync(base)[0]);
+    const record = path.join(dir, fs.readdirSync(dir).find((n) => n.endsWith('.json'))!);
+    fs.chmodSync(record, 0);
+    clock = Date.now() + 2 * 60 * 60 * 1000;
+    await store.pruneAll();
+    fs.chmodSync(record, 0o600);
+    expect(fs.readdirSync(dir).sort()).toHaveLength(2);
   });
 
   it('follows a rename made in the app', async () => {

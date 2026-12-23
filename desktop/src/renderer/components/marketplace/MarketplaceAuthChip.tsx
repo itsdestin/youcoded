@@ -42,7 +42,7 @@ export default function MarketplaceAuthChip() {
   const title = signedIn
     ? `Signed in as @${user?.login ?? "github user"}`
     : signInPending
-      ? "Sign-in pending — complete in your browser"
+      ? "Finish signing in in your web browser"
       : signInError
         ? `${signInError} Click to try again.`
         : "Sign in to YouCoded";

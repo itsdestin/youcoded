@@ -51,7 +51,7 @@ describe('searching inside chats', () => {
     await open();
     type('printer');
     expect(names()).toEqual(['Printer setup']);
-    await screen.findByText('Found in your messages');
+    await screen.findByText('Found in messages');
     expect(names()).toEqual(['Printer setup', 'Weekend plans']);
     const snippet = document.querySelector('[data-search-snippet]')!;
     expect(snippet.textContent).toBe('…the printer jammed in inside');
@@ -80,7 +80,7 @@ describe('searching inside chats', () => {
     await screen.findByText('Still searching older chats…');
     // Not finished, so no verdict yet.
     expect(screen.queryByText('No matching sessions')).toBeNull();
-    await screen.findByText('Found in your messages', undefined, { timeout: 4000 });
+    await screen.findByText('Found in messages', undefined, { timeout: 4000 });
     expect(screen.queryByText('Still searching older chats…')).toBeNull();
   }, 8000);
 
@@ -92,7 +92,7 @@ describe('searching inside chats', () => {
     await screen.findByText('Couldn’t search inside chats: disk is full');
     expect(names()).toEqual(['Printer setup']);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await screen.findByText('Found in your messages');
+    await screen.findByText('Found in messages');
   });
 
   it('stays quiet when the computer is too old to search inside chats', async () => {

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { fetchWithIdleLimit } from './fetch-idle';
+import { offlineOr } from './network-check';
 import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
@@ -154,6 +155,11 @@ export class ThemeMarketplaceProvider {
   }
 
   async installTheme(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
+    const result = await this.installThemeOnce(slug);
+    return result.status === 'failed' && result.error ? { ...result, error: await offlineOr(result.error) } : result;
+  }
+
+  private async installThemeOnce(slug: string): Promise<ThemeInstallResult & { keptCopy?: string }> {
     const first = await this.downloadTheme(slug);
     if (!first.error?.endsWith(STALE_LIST)) return first;
     // The fingerprints come from a list cached for 15 minutes while files come from the store as it is now, so a
@@ -174,7 +180,7 @@ export class ThemeMarketplaceProvider {
       const index = await this.fetchRegistry();
       const entry = index.themes.find(t => t.slug === slug);
       if (!entry) {
-        return { status: 'failed', error: 'Theme not found in registry' };
+        return { status: 'failed', error: 'Couldn’t find that theme in the theme list.' };
       }
 
       // Download manifest
@@ -204,7 +210,7 @@ export class ThemeMarketplaceProvider {
           // Validate relative path (no path traversal)
           const resolved = path.resolve(themeDir, relativePath);
           if (!resolved.startsWith(themeDir + path.sep)) {
-            return { status: 'failed', error: `Invalid asset path: ${relativePath}` };
+            return { status: 'failed', error: `This theme names a file that isn’t allowed: ${relativePath}` };
           }
 
           const assetRes = await fetchWithIdleLimit(url);
@@ -334,7 +340,7 @@ export class ThemeMarketplaceProvider {
       // Read manifest and verify it's a community theme
       const raw = JSON.parse(await fs.promises.readFile(manifestPath, 'utf-8'));
       if (raw.source !== 'community') {
-        return { status: 'failed', error: 'Cannot uninstall non-community themes via marketplace' };
+        return { status: 'failed', error: 'Only themes from the community can be uninstalled here.' };
       }
 
       // Edited here: set aside rather than deleted, as an edited plugin is.

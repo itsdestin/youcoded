@@ -106,7 +106,7 @@ export function createChatStore(): ChatStore {
   };
 }
 
-const ChatStoreContext = createContext<ChatStore | null>(null);
+export const ChatStoreContext = createContext<ChatStore | null>(null);
 
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const storeRef = useRef<ChatStore | null>(null);

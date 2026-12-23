@@ -26,6 +26,7 @@ import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSe
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
+import { useOfflineInstall } from './InstallFavoriteCorner';
 import { openUrl } from '../../open-url';
 import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
@@ -76,8 +77,14 @@ export default function MarketplaceDetailOverlay({
     const member = (name: string): SkillEntry | null =>
       mp.skillEntries.find((e) => e.id === `${entry.id}/${name}`) ?? null;
     const favorited = mp.favorites.includes(target.id);
-    const errEntry = mp.installError.get(installTrackingKey('skill', target.id));
-    // A part's install is tracked under its bundle.
+    // A part's install is tracked under its bundle. The key is shared with uninstall and update: only an INSTALL
+    // failure feeds "Try again".
+    const installFailure = [entry.id, bundleId].flatMap((id) => {
+      const failure = id ? mp.installError.get(installTrackingKey('skill', id)) : undefined;
+      // One part's failure belongs to that part's page only, not to its neighbours or the bundle.
+      const elsewhere = failure?.part && failure.part !== '*' && failure.part !== ref;
+      return id && failure?.op === 'install' && !elsewhere ? [{ id, ...failure }] : [];
+    })[0];
     const busy = busyOp(installTrackingKey('skill', target.id)) ?? (bundleId ? busyOp(installTrackingKey('skill', bundleId)) : null);
     return (
       <SkillDetail
@@ -87,8 +94,10 @@ export default function MarketplaceDetailOverlay({
         installed={installed}
         favorited={favorited}
         busy={busy}
-        // The key is shared with uninstall and update: only an INSTALL failure feeds "Try again".
-        installError={errEntry?.op === 'install' ? errEntry.message : (bundleId && mp.installError.get(installTrackingKey('skill', bundleId))?.op === 'install' ? mp.installError.get(installTrackingKey('skill', bundleId))!.message : null)}
+        installError={installFailure ? installFailure.message : null}
+        // WHY the recorded part: retrying a failed "Install just this" must never install the whole bundle.
+        // benign: a failed install is kept in installError and shown on this page
+        onRetryPart={installFailure?.part ? () => mp.installSkill(installFailure.id, installFailure.part).catch(() => undefined) : undefined}
         updateAvailable={!!mp.updateAvailable[target.id]}
         onNavigate={onNavigate}
         member={member}
@@ -216,13 +225,15 @@ function InstallingButton({ op }: { op: InstallOp }) {
 function SkillDetail({
   entry, screen, onClose, installed, favorited, busy, installError, updateAvailable,
   onInstall, onUninstall, onToggleFavorite, onShare, onNavigate, member,
-  onInstallPart, partial, onInstallRest,
+  onInstallPart, partial, onInstallRest, onRetryPart,
 }: {
   // Set on a part that can be installed without the rest of its bundle.
   onInstallPart?(): void;
   // Only some of this bundle is installed.
   partial?: boolean;
   onInstallRest?(): void;
+  // Set when the failed install asked for only some of a bundle.
+  onRetryPart?(): void;
   entry: SkillEntry;
   screen: string;
   onClose(): void;
@@ -241,6 +252,7 @@ function SkillDetail({
   // Reads the local install first, the remote raw URL as fallback.
   const [fileTarget, setFileTarget] = useState<FileViewerTarget | null>(null);
   const pagePart = useDrawnSlot('plugin-page');
+  const offlineInstall = useOfflineInstall();
   const stats = useMarketplaceStats().plugins[entry.id];
   const catalog = entry.catalog;
   const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : "Plugin";
@@ -271,7 +283,7 @@ function SkillDetail({
           {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
         </Button>
         {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
-        {partial && onInstallRest && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} disabled={busy === 'update'}>Install the rest</Button>}
+        {partial && onInstallRest && !installError && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} {...offlineInstall} disabled={busy === 'update' || offlineInstall.disabled}>Install the rest</Button>}
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
       </DetailActions>
     );
@@ -284,7 +296,7 @@ function SkillDetail({
           size="lg"
           onClick={() => entry.repoUrl && openUrl(entry.repoUrl)}
           disabled={!entry.repoUrl}
-          title={entry.repoUrl ? undefined : 'This listing does not say where its source lives.'}
+          title={entry.repoUrl ? undefined : 'This listing doesn’t say where its code is kept.'}
         >
           Open source
         </Button>
@@ -293,8 +305,8 @@ function SkillDetail({
   } else if (!installError) {
     actions = (
       <DetailActions>
-        {onInstallPart && <Button size="lg" onClick={onInstallPart}>Install just this</Button>}
-        <Button size="lg" variant={onInstallPart ? 'secondary' : 'primary'} onClick={onInstall}>{onInstallPart ? 'Install all of it' : 'Install'}</Button>
+        {onInstallPart && <Button size="lg" onClick={onInstallPart} {...offlineInstall}>Install just this</Button>}
+        <Button size="lg" variant={onInstallPart ? 'secondary' : 'primary'} onClick={onInstall} {...offlineInstall}>{onInstallPart ? 'Install all of it' : 'Install'}</Button>
       </DetailActions>
     );
   }
@@ -334,11 +346,12 @@ function SkillDetail({
       {/* Say why there is no Install button. */}
       {!installed && !installable && (
         <Callout tone="info">
-          This {kindWord} isn't installable from here yet. What this can do lists how it runs
-          (as a package or a remote service); add it from the source page.
+          This {kindWord} isn't installable from here yet. “What this can do” shows how it runs
+          (as a downloaded program or an online service); add it from its maker’s page.
         </Callout>
       )}
-      {!installed && installable && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onInstall} />}
+      {/* A bundle installed in part is "installed", yet its "Install the rest" can fail too. */}
+      {(partial || (!installed && installable)) && !busy && installError && <InstallFailed name={entry.displayName} message={installError} onRetry={onRetryPart ?? onInstall} />}
       {installed && bundled && <p className="text-xs text-fg-muted">{BUNDLED_REASON}</p>}
     </DetailIdentity>
   );
@@ -432,8 +445,8 @@ function ComponentsList({ components, member, onOpen }: {
     { label: "Specialists", kind: "agent" as const, items: components.agents },
   ]).filter((g) => g.items.length > 0);
   const plain: Array<[string, string]> = [];
-  if (components.hooks.length) plain.push(["Hooks", components.hooks.join(", ")]);
-  else if (components.hasHooksManifest) plain.push(["Hooks", "Set up by its hooks file"]);
+  if (components.hooks.length) plain.push(["Automatic actions", components.hooks.join(", ")]);
+  else if (components.hasHooksManifest) plain.push(["Automatic actions", "Listed in its automatic-actions file"]);
   if (components.mcpServers.length) plain.push(["Connections", components.mcpServers.join(", ")]);
   else if (components.hasMcpConfig) plain.push(["Connections", "Set up by its connections file"]);
 
@@ -487,7 +500,7 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
         <SettingRow
           variant="item"
           title="Checked version"
-          description="The files we checked are pinned to this version."
+          description="You get exactly the version of the files we checked."
           value={catalog.sourceCommit}
         />
       )}
@@ -514,6 +527,7 @@ function ThemeDetail({
   onShare?(): void;
 }) {
   const themeStats = useMarketplaceStats().themes[entry.slug];
+  const offlineInstall = useOfflineInstall();
   const likes = themeStats?.likes ?? 0;
   const installed = !!entry.installed;
   // Seeded from stats, then updated by the heart (optimistically).
@@ -537,7 +551,7 @@ function ThemeDetail({
   } else if (busy && busy !== 'update') {
     actions = <DetailActions><InstallingButton op={busy} /></DetailActions>;
   } else if (!installed) {
-    if (!installError) actions = <DetailActions><Button size="lg" onClick={onInstall}>Install</Button></DetailActions>;
+    if (!installError) actions = <DetailActions><Button size="lg" onClick={onInstall} {...offlineInstall}>Install</Button></DetailActions>;
   } else {
     // installTheme overwrites an installed slug in place, so it is also the update.
     actions = (

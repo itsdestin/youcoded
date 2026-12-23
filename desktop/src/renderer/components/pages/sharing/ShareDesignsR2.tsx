@@ -11,6 +11,7 @@ import {
 } from '../../ui';
 import { DetailPage, DetailActions, DetailIdentity } from '../../marketplace/DetailPage';
 import { CapabilityIcon } from '../../marketplace/type-icons';
+import { useOfflineInstall } from '../../marketplace/InstallFavoriteCorner';
 import { CountChip } from '../../marketplace/FactChips';
 import { AuthorBadge } from '../../marketplace/TrustBadges';
 import {
@@ -217,18 +218,19 @@ const icon = (kind: React.ComponentProps<typeof CapabilityIcon>['kind']) => <spa
  *  WHY plain rows and not the drawing's opening rows: the opened rows held sample buttons ("View", "Ask the assistant") that have nothing
  *  to do for a real page; the row's own two lines (what it does, its limit) are the whole truth, so there is nothing to open. */
 export function ListingDetails({ facts, onClose, screen, layer }: { facts: ListingFacts; onClose: () => void; screen: string; layer?: 2 | 3 }) {
+  const offlineInstall = useOfflineInstall(); // both buttons download the page
   const identity = (
     <DetailIdentity icon={<PageTile icon={facts.icon} />} name={facts.name}
       chips={<><NotReviewedChip />{facts.author && <AuthorBadge author={facts.author} />}{facts.installs !== null && <CountChip n={facts.installs} word="install" />}</>}
       description={facts.description}
       // WHY secondary first: the shared buttons stack bottom-up, so the drawn order (Install on top, Create your own under it) is this order reversed.
       actions={(facts.onInstall || facts.onCreateOwn) ? <DetailActions>
-        {facts.onCreateOwn && <Button variant="secondary" size="lg" onClick={facts.onCreateOwn}>Create your own</Button>}
-        {facts.onInstall && <Button size="lg" onClick={facts.onInstall}>Install</Button>}
+        {facts.onCreateOwn && <Button variant="secondary" size="lg" onClick={facts.onCreateOwn} {...offlineInstall}>Create your own</Button>}
+        {facts.onInstall && <Button size="lg" onClick={facts.onInstall} {...offlineInstall}>Install</Button>}
       </DetailActions> : undefined} />
   );
   const sections = [
-    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <><p className="text-sm text-fg-2">{facts.description}</p>{facts.forkedFrom && <p className="text-xs text-fg-dim mt-2">Originally forked from: <span className="text-fg-2">{facts.forkedFrom}</span></p>}</> }] : []),
+    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <><p className="text-sm text-fg-2">{facts.description}</p>{facts.forkedFrom && <p className="text-xs text-fg-dim mt-2">Copied from: <span className="text-fg-2">{facts.forkedFrom}</span></p>}</> }] : []),
     ...(facts.can.length ? [{ id: 'can', label: 'What this can do', side: true, node: (
       <div className="flex flex-col gap-2" data-share-candoo>
         {facts.can.map((c) => { const d = describeConnection(c); return <SettingRow key={c.id} variant="item" icon={icon(c.kind === 'program' ? 'shell' : 'network')} title={d.what} description={d.limit} />; })}

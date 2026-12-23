@@ -70,7 +70,8 @@ function PluginBadge({ name, onClick }: PluginBadgeProps) {
 
 function SourceTag({ skill }: { skill: SkillEntry }) {
   // "YC" = first-party plugin with a bare skill id; a "plugin:skill" id shows "Plugin".
-  const label = isFirstPartyPluginName(skill.pluginName) && !skill.id.includes(':')
+  const label = skill.source === 'project' ? 'This project'
+    : isFirstPartyPluginName(skill.pluginName) && !skill.id.includes(':')
     ? 'YC'
     : (typeLabels[skill.type] ?? 'Plugin');
   return (

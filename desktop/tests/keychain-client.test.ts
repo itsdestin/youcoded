@@ -78,7 +78,7 @@ describe('restartable keychain client', () => {
     const children: FakeChild[] = [];
     const client = new KeychainClient(() => { const c = new FakeChild(); children.push(c); return c; });
     const first = client.request({ operation: 'encrypt', value: 'private-token' });
-    const rejected = expect(first).rejects.toThrow(/keychain helper/i);
+    const rejected = expect(first).rejects.toThrow(/password storage/i);
     children[0].emit(event, event === 'error' ? new Error('private-token') : 1);
     await rejected;
     const retry = client.request({ operation: 'available' });
@@ -92,7 +92,7 @@ describe('restartable keychain client', () => {
     const child = new FakeChild(); // kill intentionally emits no exit/close
     const client = new KeychainClient(() => child, 100);
     const request = client.request({ operation: 'available' });
-    const rejected = expect(request).rejects.toThrow(/timed out/i);
+    const rejected = expect(request).rejects.toThrow(/too long to answer/i);
     await vi.advanceTimersByTimeAsync(100);
     await rejected;
     expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGKILL');
@@ -104,7 +104,7 @@ describe('restartable keychain client', () => {
     const children: FakeChild[] = [];
     const client = new KeychainClient(() => { const c = new FakeChild(); children.push(c); return c; }, 100);
     const pending = client.request({ operation: 'available' });
-    const rejected = expect(pending).rejects.toThrow(/timed out/i);
+    const rejected = expect(pending).rejects.toThrow(/too long to answer/i);
     await vi.advanceTimersByTimeAsync(100);
     await rejected;
     expect(children[0].kill).toHaveBeenCalledOnce();

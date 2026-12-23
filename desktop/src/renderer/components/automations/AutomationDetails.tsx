@@ -13,7 +13,7 @@
 // Settings save as you change them (guide "Popups"); a new automation is kept apart until Create.
 import React, { useEffect, useRef, useState } from 'react';
 import type { AutomationDevice, AutomationLink, AutomationRun, AutomationStart, AutomationSummary } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, ErrorState, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { ChipRow } from '../marketplace/FactChips';
@@ -21,6 +21,7 @@ import { PageGlyph } from '../pages/page-icons';
 import { usePages } from '../pages/use-pages';
 import { DEFAULT_AUTOMATION_MODEL } from '../../../shared/propose-automation';
 import { LimitInput, TimeInput } from './CheckedInput';
+import { announceFailed } from '../../utils/announce';
 import { automationsBridge, publishAutomations } from './use-automations';
 import { OUTCOME, dollarWords, scheduleWords, tokenWords } from './automation-words';
 import { PermissionsField, type AddStep } from './AutomationPermissions';
@@ -93,18 +94,21 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
     const b = automationsBridge();
     if (!b) return;
     saving.current++;
-    void b.save(next).then((jobs) => { saving.current--; publishAutomations(jobs); }, () => { saving.current--; });
+    void b.save(next).then((jobs) => { saving.current--; publishAutomations(jobs); }, (e) => { saving.current--; announceFailed('save your change', e); });
   };
-  const runs = useRuns(isNew ? null : job);
+  const { runs, failed: runsFailed, retry: reloadRuns } = useRuns(isNew ? null : job);
   const [opened, setOpened] = useState<AutomationRun | null>(null);
   const create = async () => {
     const b = automationsBridge();
-    if (b && draft) publishAutomations(await b.save({ ...draft, name: draft.name.trim() || 'New automation' }));
+    // A failure leaves the popup open: closing it would throw away everything typed.
+    try { if (b && draft) publishAutomations(await b.save({ ...draft, name: draft.name.trim() || 'New automation' })); }
+    catch (e) { announceFailed('create the automation', e); return; }
     onClose();
   };
   const remove = async () => {
     const b = automationsBridge();
-    if (b && draft) publishAutomations(await b.remove(draft.id));
+    try { if (b && draft) publishAutomations(await b.remove(draft.id)); }
+    catch (e) { announceFailed('delete the automation', e); return; }
     onClose();
   };
   return (
@@ -118,14 +122,14 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
             <SegmentedTabs variant="pill" value={tab} onChange={(t) => onTab(t as DetailsTab)}
               tabs={[{ id: 'settings', label: 'Settings' }, { id: 'runs', label: <>Runs {runs && <span className="text-fg-muted text-2xs">{runs.length}</span>}</> }]} />
           )}
-          {tab === 'runs' && !isNew ? <Runs runs={runs} onOpen={setOpened} /> : (
+          {tab === 'runs' && !isNew ? (runsFailed ? <ErrorState message="Couldn't load the runs." onRetry={reloadRuns} /> : <Runs runs={runs} onOpen={setOpened} />) : (
             <div className="grid gap-4 grid-cols-1 md:grid-cols-2 items-start">
               <div className="flex flex-col gap-4">
                 <Group label="Instruction">
                   <Textarea rows={4} value={draft.instruction} placeholder="Check yesterday's spending and tell me if anything looks unusual." onChange={(e) => change({ instruction: e.target.value })} aria-label="Instruction" />
                 </Group>
                 <Group label="Schedule">
-                  <StartField start={draft.start} onChange={(start) => change({ start, maxRunsPerDay: start.kind === 'schedule' ? undefined : draft.maxRunsPerDay ?? 20 })} />
+                  <StartField start={draft.start} onChange={(start) => change({ start, maxRunsPerDay: start.kind === 'schedule' ? undefined : draft.maxRunsPerDay === undefined ? 20 : draft.maxRunsPerDay })} />
                 </Group>
                 {/* WHY only for these (Destin, review deck Q-cap: "only … where it makes sense. a job set to only run every 12h
                     doesnt need a runs per day cap"): a schedule already says how often it runs; a button or an event can
@@ -189,12 +193,15 @@ function TopCard({ job, isNew, onChange }: { job: AutomationSummary; isNew: bool
   // this automation, so the same step never stops a later run.
   const answer = async (allow: boolean, fromNowOn = false) => {
     const b = automationsBridge();
-    if (b) publishAutomations(await b.answer(job.id, allow, note.trim() || undefined, fromNowOn));
+    // A failure keeps the note, to be sent again.
+    try { if (b) publishAutomations(await b.answer(job.id, allow, note.trim() || undefined, fromNowOn)); }
+    catch (e) { announceFailed('send your answer', e); return; }
     setNote('');
   };
   const runNow = async () => {
     const b = automationsBridge();
-    if (b) publishAutomations(await b.runNow(job.id));
+    try { if (b) publishAutomations(await b.runNow(job.id)); }
+    catch (e) { announceFailed('start the run', e); }
   };
   const blocked = whyNotNow(job);
   return (
@@ -386,18 +393,24 @@ function SpendField({ job, onLimit }: { job: AutomationSummary; onLimit: (n: num
 
 /** The open automation's runs, read again whenever its latest run changes (the popup stays open while runs
  *  start, wait and end). null = not read yet, or nothing to read for. */
-function useRuns(job: AutomationSummary | null): AutomationRun[] | null {
-  const [read, setRead] = useState<{ id: string; runs: AutomationRun[] } | null>(null);
+function useRuns(job: AutomationSummary | null): { runs: AutomationRun[] | null; failed: boolean; retry: () => void } {
+  const [read, setRead] = useState<{ id: string; runs: AutomationRun[] | null } | null>(null);
+  const [asked, setAsked] = useState(0);
   const id = job?.id;
   const stamp = job && [job.lastRun?.id, job.lastRun?.outcome, job.lastRun?.tokens, job.waiting?.toolId, job.waiting?.action].join('|');
   useEffect(() => {
     if (id === undefined) return;
     let live = true;
     const b = automationsBridge();
-    void (b ? b.runs(id) : Promise.resolve([])).then((runs) => { if (live) setRead({ id, runs }); });
+    void (b ? b.runs(id) : Promise.resolve([])).then(
+      (runs) => { if (live) setRead({ id, runs }); },
+      // A failed re-read keeps the runs already shown.
+      (e) => { console.warn('[automations] runs not read:', e); if (live) setRead((was) => (was?.id === id && was.runs ? was : { id, runs: null })); },
+    );
     return () => { live = false; };
-  }, [id, stamp]);
-  return read && read.id === id ? read.runs : null;
+  }, [id, stamp, asked]);
+  const mine = read && read.id === id ? read : null;
+  return { runs: mine?.runs ?? null, failed: !!mine && mine.runs === null, retry: () => { setRead(null); setAsked((n) => n + 1); } };
 }
 
 function Runs({ runs, onOpen }: { runs: AutomationRun[] | null; onOpen: (r: AutomationRun) => void }) {

@@ -179,7 +179,7 @@ export function ClaudeCodeBlock({
       : status.email ? `Signed in as ${status.email}` : 'Signed in with your Claude account';
     // When the sign-in ends, per Claude Code itself; a quiet line until it runs out.
     const ends = !expired && status.expiresAt ? endsLabel(status.expiresAt) : null;
-    detail = status.apiKey ? { text: 'Billed per token — no plan limits.' }
+    detail = status.apiKey ? { text: 'You pay for what you use — no plan limits.' }
       : expired ? null
       : { text: ends ? `${claudePlanLabel(status.plan)}. Sign-in expires ${ends}.` : claudePlanLabel(status.plan) };
   } else if (status?.state === 'signed-out') {
@@ -677,13 +677,13 @@ export function OpenRouterBlock() {
             body: (
               <>
                 <p>
-                  OpenRouter is a single gateway to hundreds of AI models — GPT, Gemini, Llama, and many
+                  OpenRouter is one service that reaches hundreds of AI models — GPT, Gemini, Llama, and many
                   more — from different companies.
                 </p>
                 <p>
                   Instead of making a separate account with each one, you get one API key and YouCoded routes
-                  your sessions through it. You pay OpenRouter directly for what you use. You can also add your
-                  own direct provider keys or a custom endpoint below.
+                  your sessions through it. You pay OpenRouter directly for what you use. You can also add keys
+                  from other AI companies, or your own server’s address, below.
                 </p>
                 <p>
                   Signing in makes a key named YouCoded in your OpenRouter account. Signing in again makes a
@@ -938,8 +938,8 @@ type SearchBackendId = 'tavily' | 'exa';
 
 // Why add a key, and the signup URL. No tiers or quotas: they change.
 const SEARCH_BACKEND_META: Record<SearchBackendId, { hint: string; url: string }> = {
-  tavily: { hint: 'Search API tuned for AI — a key makes it the first backend used.', url: 'https://tavily.com' },
-  exa: { hint: 'Neural search for AI — a key upgrades the keyless free tier.', url: 'https://exa.ai' },
+  tavily: { hint: 'Web search made for AI — with a key, it is used first.', url: 'https://tavily.com' },
+  exa: { hint: 'Web search made for AI — works free without a key; a key gets you more.', url: 'https://exa.ai' },
 };
 
 const WEB_SEARCH_INFO = {
@@ -948,11 +948,11 @@ const WEB_SEARCH_INFO = {
     <>
       <p>
         When Claude searches the web, YouCoded runs the search itself — no extra account needed.
-        It works for free out of the box using open search backends.
+        It works right away, for free, using public search services.
       </p>
       <p>
         Adding a free Tavily or Exa API key is optional. It makes web search faster and more
-        reliable, especially when the free backends are busy. Your key is stored encrypted on this
+        reliable, especially when the free services are busy. Your key is stored encrypted on this
         computer and never leaves it.
       </p>
     </>
