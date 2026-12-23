@@ -297,7 +297,8 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
 
   // Count tabs only when enabled & healthy (not off/setup/error/waiting).
   const showTabs = hk === 'synced' || hk === 'syncing';
-  const devCount = devices?.length ?? 0;
+  // No number over a list that could not be read: "0 Devices" would claim it is empty.
+  const devCount = devicesFailed && !devices ? null : devices?.length ?? 0;
   const projCount = ((spacesStatus?.spaces ?? []) as any[]).filter(s => s.kind === 'project').length;
   const convCount = conversations?.length ?? 0;
   const tabDefs = [
@@ -429,7 +430,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
                     onClick={() => setCountTab(t.key)}
                     className={`inline-flex items-baseline gap-1.5 rounded-full px-3 py-1 text-2xs transition-colors ${active ? 'bg-accent text-on-accent border border-accent' : 'bg-inset border border-edge-dim text-fg-dim hover:text-fg-2'}`}
                   >
-                    <span className="font-bold text-xs">{t.count}</span> {t.word}
+                    {t.count !== null && <span className="font-bold text-xs">{t.count}</span>}{t.count !== null && ' '}{t.word}
                   </button>
                 );
               })}

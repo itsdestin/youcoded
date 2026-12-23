@@ -34,4 +34,5 @@ describe('Settings says when it could not look', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalled();
   });
+
 });
