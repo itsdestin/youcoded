@@ -63,6 +63,7 @@ import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
 import { Button, ErrorState, LoadingState, StatusStrip } from './components/ui';
+import { ConnectionStrip } from './components/ConnectionStrip';
 import ViewToggleHint from './components/ViewToggleHint';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
 import { createDrawerFilterStore } from './state/drawer-filter-store';
@@ -1421,7 +1422,7 @@ function AppInner() {
     // resolves the header-derived harnessId, so a resumed pill's announcement
     // can carry undefined; the returned SessionInfo has the resolved identity.
     if (info?.harnessId) {
-      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId } });
+      registry.dispatch({ type: 'patch', id: info.id, patch: { harnessId: info.harnessId, harnessName: info.harnessName } });
     }
     // Launch-in-new-window: hand the freshly-created session off to a peer
     // window via the same ownership-transfer path used by drag-detach.
@@ -1602,7 +1603,7 @@ function AppInner() {
       if (!nativeSession) return false; // user declined the handoff / retry
       // The create reply carries the harness id the announcement could not; without it the tab reads "Assistant".
       if (nativeSession.harnessId) {
-        registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId } });
+        registry.dispatch({ type: 'patch', id: nativeSession.id, patch: { harnessId: nativeSession.harnessId, harnessName: nativeSession.harnessName } });
       }
       // A reused writer stays in its owner window; transferring from here
       // would create an empty window before ownership validation refuses it.
@@ -2346,7 +2347,8 @@ function AppInner() {
             {/* "No active session" reads as an error to a first-timer. A phone still catching up must not invite a new chat. The title is
                 select-none: not content. */}
             {remoteCatchingUp ? (
-              <StatusStrip tone="busy" detail="Loading the newest messages…">Catching up with your computer…</StatusStrip>
+              /* The same band a chat shows: a computer that stays away is named as unreachable, with the way out. */
+              <ConnectionStrip sessionId="" noDraft {...phoneConnection} />
             ) : phoneFirstSession ? null /* the phone draws its own screen (PhoneFirstSessionFrame), including the starting and failed states */ : phoneWaitSlow ? (
               <StatusStrip tone="busy" detail="This can take a moment on a slow connection.">Looking for your chats…</StatusStrip>
             ) : startingSession ? (

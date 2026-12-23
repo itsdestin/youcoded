@@ -6,6 +6,8 @@ import { isUnsupportedHere, plainMessage } from '../utils/ipc-error';
 import { announce } from '../utils/announce';
 import { ErrorState } from './ui';
 import type { RemoteStatus, SetupCheck, SetupStatus, TailscaleInfo } from './remote-access-setup';
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 export interface RemoteConfig {
   enabled: boolean;
@@ -228,12 +230,11 @@ export function useRemoteAccess(open: boolean) {
     }, () => {}, () => { void handleUnpairDevice(deviceId); }, "Couldn't unpair that device.");
   }, [runUnpair]);
 
-  const handleCopyLink = useCallback(() => {
-    if (tailscale?.url) {
-      navigator.clipboard.writeText(tailscale.url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+  const handleCopyLink = useCallback(async () => {
+    if (!tailscale?.url) return;
+    if (!(await copyText(tailscale.url))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }, [tailscale]);
 
   return {

@@ -127,6 +127,10 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/cloud/antigravity/sign-out', 'dialog'),
   { ...settings('settings/assistant/cloud/antigravity/remove-plugin', 'dialog') },
   settings('settings/assistant/cloud/openrouter/key', 'dialog'),
+  settings('settings/assistant/assistants', 'dialog'),
+  { ...settings('settings/assistant/assistants#load-failed', 'dialog', 'error-state'), params: { fail: 'assistants.list' } },
+  settings('settings/assistant/assistants/edit', 'dialog'),
+  settings('settings/assistant/assistants/delete', 'dialog'),
   settings('settings/assistant/permissions', 'dialog'),
   // Scrolls first: the backup warning pushes the folder rows below the fold at 1440×900.
   { ...settings('settings/assistant/permissions#folder-open-hover', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'youcoded /home/destin/youcoded-dev/youcoded 7 ▸', { do: 'hover', target: { role: 'button', label: 'youcoded /home/destin/youcoded-dev/youcoded 7 ▾' } }] },

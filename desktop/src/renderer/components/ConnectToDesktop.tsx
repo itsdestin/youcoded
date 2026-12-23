@@ -2,7 +2,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useScreenOpen } from '../shoot-mode';
 import { plainMessage } from '../utils/ipc-error';
-import { Button, CARD_LEVEL_1, TextInput, Dialog, SettingRow, Callout, ErrorState, SectionLabel } from './ui';
+import { lastComputer } from '../last-computer';
+import { signInFailureText } from '../saved-computer-notices';
+import { PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from '../computer-answers';
+import type { SignInFailure } from '../remote-shim';
+import { Button, CARD_LEVEL_1, TextInput, Dialog, SettingRow, Callout, ErrorState, FieldError, SectionLabel } from './ui';
 import { PasswordBox } from './remote/PasswordReveal';
 
 interface PairedDevice {
@@ -16,7 +20,6 @@ export default function ConnectToDesktopButton() {
   const [open, setOpen] = useState(false);
   const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
   const [remoteConnected, setRemoteConnected] = useState(false);
-  const [connectedDeviceName, setConnectedDeviceName] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<{ message: string; retry: () => void } | null>(null);
   const [deviceError, setDeviceError] = useState<{ message: string; retry: () => void } | null>(null);
@@ -25,6 +28,11 @@ export default function ConnectToDesktopButton() {
   const [formHost, setFormHost] = useState('');
   const [formPort, setFormPort] = useState('9900');
   const [formPassword, setFormPassword] = useState('');
+  // Why the computer turned the password down; shown under the box, which takes the focus.
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (passwordError) passwordRef.current?.focus(); }, [passwordError]);
+  const [removing, setRemoving] = useState<PairedDevice | null>(null);
   // null = the phone cannot tell: no warning, nothing blocked.
   const [tailscaleOn, setTailscaleOn] = useState<boolean | null>(null);
   // The check can be wrong, and a wrong "off" must never lock anyone out.
@@ -55,6 +63,7 @@ export default function ConnectToDesktopButton() {
   useEffect(() => {
     if (!open) return;
     setConnectError(null);
+    setPasswordError(null);
     setTailscaleOverride(false); setTailscaleOn(null); // a reopen must not flash the last answer
     let live = true;
     const check = () => {
@@ -74,20 +83,34 @@ export default function ConnectToDesktopButton() {
   const doConnect = useCallback(async (device: PairedDevice) => {
     setConnecting(true);
     setConnectError(null);
+    setPasswordError(null);
     try {
       const { connectToHost } = await import('../remote-shim');
       await connectToHost(device.host, device.port, device.password);
-      setConnectedDeviceName(device.name);
       setOpen(false);
     } catch (err: any) {
-      setConnectError({ message: plainMessage(err, "Couldn't connect to this computer."), retry: () => { void doConnect(device); } });
+      const failure: SignInFailure | undefined = err?.signInFailure;
+      if (failure?.kind === 'refused' && failure.reason === 'invalid-credentials') {
+        // Trying the same password again cannot work: open this computer for editing. Saving replaces its row.
+        setFormName(device.name);
+        setFormHost(device.host);
+        setFormPort(String(device.port));
+        setFormPassword('');
+        setShowConnectForm(true);
+        setPasswordError(signInFailureText(failure));
+        return;
+      }
+      const message = !failure ? plainMessage(err, "Couldn't connect to this computer.")
+        : failure.kind !== 'unreachable' ? signInFailureText(failure)
+          : err.message === PHONE_COMPUTER_TOO_OLD ? PHONE_COMPUTER_TOO_OLD : PHONE_COMPUTER_UNREACHABLE;
+      setConnectError({ message, retry: () => { void doConnect(device); } });
     } finally {
       setConnecting(false);
     }
   }, []);
 
   const handleSaveDevice = useCallback(async () => {
-    if (!formHost.trim()) return;
+    if (!formHost.trim() || !formPassword) return;
     const device: PairedDevice = {
       name: formName.trim() || 'Desktop',
       host: formHost.trim(),
@@ -129,7 +152,6 @@ export default function ConnectToDesktopButton() {
     try {
       const { disconnectFromHost } = await import('../remote-shim');
       await disconnectFromHost();
-      setConnectedDeviceName('');
     } catch (err: any) {
       setConnectError({ message: plainMessage(err, 'Disconnect failed'), retry: () => { void handleDisconnect(); } });
     } finally {
@@ -148,6 +170,10 @@ export default function ConnectToDesktopButton() {
       } catch { /* invalid URL */ }
     }
   }, []);
+
+  // Read from the saved computers, so the name survives a reconnect or a restart of the app.
+  const last = remoteConnected ? lastComputer() : null;
+  const connectedDeviceName = pairedDevices.find(d => d.host === last?.host && d.port === last?.port)?.name ?? '';
 
   const subtitle = remoteConnected
     ? `Connected · ${connectedDeviceName || 'Desktop'}`
@@ -241,7 +267,7 @@ export default function ConnectToDesktopButton() {
                         onClick={() => doConnect(device)}
                         disabled={connecting || remoteConnected}
                         control={
-                          <Button variant="ghost" size="sm" onClick={() => handleRemoveDevice(device)}>
+                          <Button variant="ghost" size="sm" onClick={() => setRemoving(device)}>
                             Remove
                           </Button>
                         }
@@ -312,17 +338,19 @@ export default function ConnectToDesktopButton() {
                       <div>
                         <label className="text-xs font-medium text-fg-muted block mb-1">Password</label>
                         <PasswordBox
+                          ref={passwordRef}
                           value={formPassword}
                           onChange={e => setFormPassword(e.target.value)}
                           placeholder="Remote access password"
                           aria-label="Remote access password"
                         />
+                        {passwordError && <FieldError as="p" size="2xs">{passwordError}</FieldError>}
                       </div>
                       <div className="flex gap-2">
-                        <Button variant="secondary" onClick={() => setShowConnectForm(false)}>
+                        <Button variant="secondary" onClick={() => { setShowConnectForm(false); setPasswordError(null); }}>
                           Cancel
                         </Button>
-                        <Button onClick={handleSaveDevice} disabled={!formHost.trim()} className="flex-1">
+                        <Button onClick={handleSaveDevice} disabled={!formHost.trim() || !formPassword} className="flex-1">
                           Save &amp; Connect
                         </Button>
                       </div>
@@ -332,6 +360,28 @@ export default function ConnectToDesktopButton() {
               )}
 
       </Dialog>
+
+      {removing && (
+        <Dialog
+          open
+          onClose={() => setRemoving(null)}
+          layer={3}
+          destructive
+          size="prompt"
+          title="Remove computer"
+          noScreen="opens only from a saved computer's Remove button in the phone app"
+        >
+          <p className="text-xs text-fg-2 leading-relaxed">
+            Remove “{removing.name}”? This phone forgets its address and password.
+          </p>
+          <div className="flex flex-col gap-2">
+            <Button variant="danger" size="md" className="w-full" onClick={() => { const d = removing; setRemoving(null); void handleRemoveDevice(d); }}>
+              Remove computer
+            </Button>
+            <Button variant="secondary" size="md" className="w-full" onClick={() => setRemoving(null)}>Cancel</Button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }

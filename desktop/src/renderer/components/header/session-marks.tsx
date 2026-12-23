@@ -171,6 +171,7 @@ export interface SessionEntry {
   // Resolved native preset id ('assistant' | 'coder', post legacy-mapping).
   // Absent for Claude sessions.
   harnessId?: string;
+  harnessName?: string;
   // Model id the session runs on — a Claude alias or a native model id.
   model?: string;
   // provider='shell' only — the shell that was spawned ('fish'), which the

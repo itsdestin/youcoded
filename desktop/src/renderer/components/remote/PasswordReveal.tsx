@@ -24,12 +24,14 @@ export function PasswordReveal({ shown, onToggle }: { shown: boolean; onToggle: 
 export const PASSWORD_INPUT_PROPS = { spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off', autoComplete: 'off' } as const;
 
 /** One password box with its eye. Hidden again whenever it is mounted afresh (a closed form or window). */
-export function PasswordBox(props: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'>) {
-  const [shown, setShown] = useState(false);
-  return (
-    <InputGroup size="sm" className="w-full">
-      <InputGroup.Field type={shown ? 'text' : 'password'} {...PASSWORD_INPUT_PROPS} {...props} />
-      <PasswordReveal shown={shown} onToggle={() => setShown((v) => !v)} />
-    </InputGroup>
-  );
-}
+export const PasswordBox = React.forwardRef<HTMLInputElement, Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'>>(
+  function PasswordBox(props, ref) {
+    const [shown, setShown] = useState(false);
+    return (
+      <InputGroup size="sm" className="w-full">
+        <InputGroup.Field ref={ref} type={shown ? 'text' : 'password'} {...PASSWORD_INPUT_PROPS} {...props} />
+        <PasswordReveal shown={shown} onToggle={() => setShown((v) => !v)} />
+      </InputGroup>
+    );
+  },
+);

@@ -64,14 +64,6 @@ export function openAddress(url: string): void {
   if (sh?.openExternal) void sh.openExternal(url); else openTab(url);
 }
 
-/** Put a link on the clipboard. */
-export async function copyText(text: string): Promise<void> {
-  try { await navigator.clipboard.writeText(text); } catch {
-    // WHY the fallback: a plain-http remote page has no clipboard API.
-    const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
-  }
-}
-
 type SaveResult = { ok: true } | { ok: false; cancelled?: boolean; message: string };
 
 /** "Save as a file": prepare a copy, then save it. The computer's own window asks where (its Save window); a phone's browser gets
