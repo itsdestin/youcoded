@@ -6,6 +6,7 @@ import type { RemoteNativeRuntime } from '../create-runtime';
 import type { CreateSessionDeps } from '../dev-tools';
 import type { PageSocketEvent } from '../../shared/pages-types';
 import type { PushResult } from '../pages/page-live-socket';
+import { meshMoveHold } from './watched';
 
 /** Filled by the DESKTOP door only, so only a `desktopOnly` entry may use it. */
 export interface DesktopServices {
@@ -74,7 +75,21 @@ export type TypedChannelDef<N extends keyof ChannelTypes> = Omit<
   ) => ChannelTypes[N]['response'] | Promise<ChannelTypes[N]['response']>;
 };
 
-/** Identity at runtime; at compile time it checks the handler against the channel's declared types. */
+/** At compile time it checks the handler against the channel's declared types. At run time it returns the entry unchanged, unless the entry declares `watched` or `holdWhileMoving`. */
 export function defineChannel<N extends keyof ChannelTypes>(def: TypedChannelDef<N>): MainChannelDef {
-  return def as MainChannelDef;
+  const entry = def as MainChannelDef;
+  const forward = typeof entry.watched === 'function' ? entry.watched : undefined;
+  const hold = entry.holdWhileMoving;
+  if (!forward && !hold) return entry;
+  const run = entry.handler;
+  // WHY the handler itself is wrapped: the computer's windows call it directly and phones and paired devices through serveRemoteChannel, so this is the one place all three pass.
+  // WHY not async: keystrokes come through here, and a message's hold check must run in the same step as the send it guards.
+  const handler: MainChannelDef['handler'] = (payload, ctx) => {
+    const sent = forward?.(payload, entry.name);
+    // a fire-and-forget entry never hands its forwarded promise to a door, which would make the phone door wait for the other device
+    if (sent !== undefined) return entry.kind === 'on' ? undefined : sent;
+    const to = hold && (hold.when?.(payload) ?? true) ? meshMoveHold(payload?.sessionId) : null;
+    return to ? hold!.answer(to, payload) : run(payload, ctx);
+  };
+  return { ...entry, handler };
 }

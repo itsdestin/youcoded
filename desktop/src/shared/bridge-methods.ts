@@ -23,10 +23,49 @@ export interface BridgeWire {
 /** Downloads and unpacks, so it may outlast the ordinary wait by minutes. */
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
 const INSTALL = { timeoutMs: INSTALL_TIMEOUT_MS };
+// WHY longer for a chat move: the computer waits for the other device to say the chat really started there, up to 75 s past its usual tries (main/mesh/move-chat.ts)
+const MOVE = { timeoutMs: 120_000 };
 
 export function bridgeMethods(wire: BridgeWire) {
   const call = wire.call as Call;
   return {
+    // The Mesh's screen calls that are the same on a computer and a phone. Each side adds the rest itself.
+    mesh: {
+      addOpen: () => call('mesh:add-open'),
+      addClose: () => call('mesh:add-close'),
+      addDecide: (approve: boolean, question?: { id: string; number: string }) => call('mesh:add-decide', { approve, id: question?.id, number: question?.number }),
+      join: (code: string) => call('mesh:join', { code }),
+      joinDecide: (approve: boolean, number?: string) => call('mesh:join-decide', { approve, number }),
+      joinCancel: () => call('mesh:join-cancel'),
+      removePreview: (device: string) => call('mesh:remove-preview', { device }),
+      remove: (devices: string[]) => call('mesh:remove', { devices }),
+      staleAnswer: (device: string, remove: boolean) => call('mesh:stale-answer', { device, remove }),
+      ackNotices: (keys: string[]) => call('mesh:notices-ack', { keys }),
+      openChat: (chatId: string) => call('mesh:open-chat', { chatId }),
+      continueHere: (req: Req<'mesh:continue-here'>) => call('mesh:continue-here', req, MOVE),
+      moveFacts: (req: Req<'mesh:move-facts'>) => call('mesh:move-facts', req),
+      moveChat: (req: Req<'mesh:move-chat'>) => call('mesh:move-chat', req, MOVE),
+      uploadAttachment: (request: unknown) => call('mesh:upload-attachment', request as Req<'mesh:upload-attachment'>),
+      watchCall: (sessionId: string, name: string, payload?: unknown) => call('mesh:watch-call', { sessionId, name, payload }),
+      fetchProjectFacts: (req: Req<'mesh:fetch-project-facts'>) => call('mesh:fetch-project-facts', req),
+      fetchProjectActive: () => call('mesh:fetch-project-active', {}),
+      fetchProject: (req: Req<'mesh:fetch-project'>) => call('mesh:fetch-project', req),
+      cancelFetchProject: (req: Req<'mesh:fetch-project-cancel'>) => call('mesh:fetch-project-cancel', req),
+      noteSwitched: () => call('mesh:note-switched', {}),
+      syncProblems: () => call('mesh:sync-problems', {}),
+      resetupProject: (req: Req<'mesh:resetup-project'>) => call('mesh:resetup-project', req),
+      restoreFromBackup: (req: Req<'mesh:restore-from-backup'>) => call('mesh:restore-from-backup', req),
+      backupNow: () => call('mesh:backup-now', {}),
+      trashRestore: (ids: string[]) => call('mesh:trash-restore', { ids }),
+      trashRestoreAll: () => call('mesh:trash-restore-all', {}),
+      batteryExemptionRequest: () => call('mesh:battery-exemption-request', {}),
+      setBatteryAskShown: (shown: boolean) => call('mesh:battery-ask-shown-set', { shown }),
+      directSet: (enabled: boolean) => call('mesh:direct-set', { enabled }),
+      renameDevice: (name: string) => call('mesh:rename-device', { name }),
+      makeSuperHost: () => call('mesh:make-super-host'),
+      removeSuperHost: () => call('mesh:remove-super-host'),
+      setDirectAskShown: (shown: boolean) => call('mesh:direct-ask-shown-set', { shown }),
+    },
     sessionNaming: {
       get: () => call('session-naming:get'),
       title: (sessionId: string, fallback: string) => call('session-naming:title', { sessionId, fallback }),
