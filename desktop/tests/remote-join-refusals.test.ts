@@ -101,6 +101,16 @@ describe('files a paired screen may not write', () => {
     }
   });
 
+  it('refuses a paired screen saving over a page’s share record', async () => {
+    const project = path.join(home, 'Pages');
+    const record = path.join(project, 'theirs', '.share', 'record.json');
+    fs.writeFileSync(record, '{}');
+    const save = artifactsChannels.find((d) => d.name === 'artifacts:save')!;
+    const answer = await save.handler({ projectRoot: project, artifactId: 'theirs/.share/record.json', content: 'yes' } as never, phone);
+    expect(answer).toMatchObject({ ok: false, error: 'kept-on-computer' });
+    expect(fs.readFileSync(record, 'utf8')).toBe('{}');
+  });
+
   it('refuses bringing the every-project file into being through another way to the folder', async () => {
     fs.symlinkSync(path.join(home, '.claude'), path.join(home, 'alias'), 'junction');
     expect(await refused(phone, path.join(home, 'alias', 'CLAUDE.md'))).toBe(true);
