@@ -293,7 +293,8 @@ export class PageFiles {
         const t = r as Exclude<typeof r, Refused>;
         if (!t.exists) no('REFUSED', 'That file is not there any more.');
         if (isWriteDenied(t.real, ctx, level)) no('REFUSED', 'Pages cannot change that file or folder.');
-        const st = await fs.promises.lstat(t.real);
+        // The name the page gave, not where it leads: removing a shortcut must never bin what it points to.
+        const st = await fs.promises.lstat(path.join(root, ...segs));
         if (!st.isFile() && !st.isDirectory()) no('REFUSED', 'Only ordinary files and folders can be removed by a page.');
         // To the bin, never gone for good: the card's "cannot be undone" stays true for YouCoded,
         // and the person can still get it back.

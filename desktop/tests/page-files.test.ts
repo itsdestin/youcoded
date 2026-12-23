@@ -394,3 +394,13 @@ describe('a file the person chose whose name a page could not type', () => {
     expect(fs.readFileSync(`${home}/Documents/log 10:30.txt`, 'utf8')).toBe('new');
   });
 });
+
+describe('removing a shortcut (link) by name', () => {
+  it.skipIf(process.platform === 'win32')('never bins what it points to', async () => {
+    access.lines = [line('d', 'folder', 'readwrite')];
+    access.folders = { d: `${home}/Documents` };
+    fs.symlinkSync(`${home}/Documents/notes.txt`, `${home}/Documents/shortcut.txt`);
+    expect(await files.call(win, PAGE, { op: 'remove', path: 'shortcut.txt' })).toMatchObject({ ok: false, code: 'REFUSED' });
+    expect(trashed).toEqual([]);
+  });
+});
