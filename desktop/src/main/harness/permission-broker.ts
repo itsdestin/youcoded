@@ -155,7 +155,7 @@ export class PermissionBroker extends EventEmitter {
         // Only the main assistant's outside-file comment ask can grant chat-wide comment access.
         canGrantOutsideComments: req.external === true && !req.raisedBy && bareDocCommentsToolName(req.toolName) !== null,
         // Outside-folder and floor-forced asks can never mint "edits for this chat".
-        canGrantEditsForChat: req.external !== true && !req.floorStop && !req.raisedBy
+        canGrantEditsForChat: req.external !== true && !req.floorStop && !req.checkNote && !req.raisedBy
           && isFileEditTool(req.toolName),
         // A renderer selector cannot turn an unrelated approval into admin authority.
         canGrantAdmin: req.toolName === 'Bash' && (!req.floorStop || req.floorStop === 'admin')

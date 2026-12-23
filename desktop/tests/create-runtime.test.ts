@@ -125,6 +125,14 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     expect(typeof runtime.cleanup).toBe('function');
   });
 
+  it('hands the native host the Full auto check switch, on until switched off', async () => {
+    const read = () => (runtime.nativeHost as any).readAutoCheck();
+    expect(read()).toBe(true);
+    await runtime.stepGuardSettings.updateAutoCheck(false);
+    try { expect(read()).toBe(false); }
+    finally { await runtime.stepGuardSettings.updateAutoCheck(true); }
+  });
+
   it('routes native skill discovery through the off-thread service', async () => {
     const { sessionDiscovery } = await import('../src/main/session-discovery');
     const discovery = vi.spyOn(sessionDiscovery, 'skills').mockResolvedValue([]);

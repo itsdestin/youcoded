@@ -43,6 +43,7 @@ import { isUnderRoot } from '../artifacts/read-binary-access';
 import { withoutTools, type SpecialistDefinition } from './specialists/registry';
 import { SpecialistCatalog } from './specialists/catalog';
 import { buildChildDecide } from './specialists/child-permissions';
+import { checkedDespiteAutoEdit } from './auto-check-scope';
 import { childAskRouter } from './specialists/child-ask-router';
 import { assignSpecialistName } from './specialists/names';
 import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION } from './specialists/limits';
@@ -460,6 +461,8 @@ export class NativeSessionHost extends EventEmitter {
     reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
     // The spending pause in USD, or null. Read by each root chat at the start of every reply, never saved per chat.
     private readSpendPause: () => number | null = () => null,
+    // The Full auto automatic check's off switch, read on every call. Off unless the app wires it in.
+    private readAutoCheck: () => boolean = () => false,
   ) {
     super();
     this.broker.on('hook-event', (event) => this.emit('hook-event', event));
@@ -727,45 +730,58 @@ export class NativeSessionHost extends EventEmitter {
     const inScope = (r: PermissionRule) => (
       scope === undefined ? r.specialist === undefined : (r.specialist === undefined || r.specialist === scope)
     );
-    return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => {
+    return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance; input?: unknown }) => {
       const chosen = this.modeFor.get(sessionId) ?? 'ask';
       // Planning reads under the mode it goes back to, so it can never be allowed more than that mode.
       const planning = chosen === 'plan';
       const mode = chosen === 'plan' ? this.planReturn.returnTo(sessionId) : chosen;
       // Disk plus this session's memory, so a new grant works before the save finishes.
       const rememberedRules = [...await this.permissionStore.rulesFor(cwd), ...(this.rememberedFor.get(sessionId) ?? [])].filter(inScope);
-      // File-level checks for the built-in read-only list, judged from where the shell is now.
-      const readOnlyChecks = tool === 'Bash' && subject !== undefined && mode !== 'full-auto'
-        ? await readOnlyChecksFor(subject, where?.shellCwd ?? cwd, getShell().label === 'PowerShell', where?.envChanged === true, where?.work) : undefined;
-      const layers = { planning, presetRules, modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules };
-      const powershell = getShell().label === 'PowerShell';
-      let decision = decidePermission(tool, subject, layers, { powershell: getShell().label === 'PowerShell', readOnlyChecks, cwd }, where?.work);
-      // A chain is allowed when every part is. Judged here because each part's file checks are async and depend on
-      // earlier `cd`s.
-      if (decision.action === 'ask' && tool === 'Bash' && subject !== undefined && !powershell) {
-        const parts = splitChain(subject, where?.work);
-        if (parts) {
-          let dir: string | null = where?.shellCwd ?? cwd; // null once a `cd` we cannot follow has run
-          const judged: Array<{ text: string; context: { powershell: boolean; readOnlyChecks?: { pathsOk: boolean; gitOk: boolean }; cwd: string }; free?: boolean }> = [];
-          for (const text of parts) {
-            const step = plainCdTarget(text);
-            if (step !== null) {
-              if (dir !== null) dir = path.join(dir, step);
-              judged.push({ text, context: { powershell, cwd }, free: true });
-              continue;
+      const judge = async (mode: WorkingPermissionMode): Promise<PermissionDecision> => {
+        // File-level checks for the built-in read-only list, judged from where the shell is now.
+        const readOnlyChecks = tool === 'Bash' && subject !== undefined && mode !== 'full-auto'
+          ? await readOnlyChecksFor(subject, where?.shellCwd ?? cwd, getShell().label === 'PowerShell', where?.envChanged === true, where?.work) : undefined;
+        const layers = { planning, presetRules, modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules };
+        const powershell = getShell().label === 'PowerShell';
+        let decision = decidePermission(tool, subject, layers, { powershell: getShell().label === 'PowerShell', readOnlyChecks, cwd }, where?.work);
+        // A chain is allowed when every part is. Judged here because each part's file checks are async and depend on
+        // earlier `cd`s.
+        if (decision.action === 'ask' && tool === 'Bash' && subject !== undefined && !powershell) {
+          const parts = splitChain(subject, where?.work);
+          if (parts) {
+            let dir: string | null = where?.shellCwd ?? cwd; // null once a `cd` we cannot follow has run
+            const judged: Array<{ text: string; context: { powershell: boolean; readOnlyChecks?: { pathsOk: boolean; gitOk: boolean }; cwd: string }; free?: boolean }> = [];
+            for (const text of parts) {
+              const step = plainCdTarget(text);
+              if (step !== null) {
+                if (dir !== null) dir = path.join(dir, step);
+                judged.push({ text, context: { powershell, cwd }, free: true });
+                continue;
+              }
+              if (text.startsWith('cd ') || text === 'cd') dir = null; // a cd that leaves the project: later parts are not "look-only"
+              const checks = mode !== 'full-auto' && dir !== null
+                ? await readOnlyChecksFor(text, dir, false, where?.envChanged === true, where?.work) : undefined;
+              judged.push({ text, context: { powershell, readOnlyChecks: checks, cwd } });
             }
-            if (text.startsWith('cd ') || text === 'cd') dir = null; // a cd that leaves the project: later parts are not "look-only"
-            const checks = mode !== 'full-auto' && dir !== null
-              ? await readOnlyChecksFor(text, dir, false, where?.envChanged === true, where?.work) : undefined;
-            judged.push({ text, context: { powershell, readOnlyChecks: checks, cwd } });
+            const chain = decideChainParts(judged, layers, where?.work);
+            if (chain) decision = chain;
           }
-          const chain = decideChainParts(judged, layers, where?.work);
-          if (chain) decision = chain;
+        }
+        return decision;
+      };
+      let decision = await judge(mode);
+      // Full auto: whatever Auto edit would have asked about (and a few things it would not) is checked first,
+      // unless a saved rule already covers it.
+      if (mode === 'full-auto' && !planning && decision.action === 'allow' && this.readAutoCheck()) {
+        const saved = decidePermission(tool, subject, { presetRules: [], modeRules: [], denyList: [], rememberedRules },
+          { powershell: getShell().label === 'PowerShell', cwd }, where?.work).action === 'allow';
+        if (!saved && ((await judge('auto-edit')).action !== 'allow' || checkedDespiteAutoEdit(tool, subject, where?.input))) {
+          decision = { ...decision, needsCheck: true };
         }
       }
-      // Only explicit admin rules set this, never the Full Auto baseline.
+      // Only explicit admin rules set this, never the Full Auto baseline. Such a rule is a saved one: no check.
       return tool === 'Bash' && subject !== undefined && hasAdminApproval(rememberedRules, subject, mode)
-        ? { ...decision, passwordlessAdminAllowed: true,
+        ? { ...decision, needsCheck: undefined, passwordlessAdminAllowed: true,
           ...(hasAdminApproval(rememberedRules, subject, 'ask') ? { passwordlessAdminExact: true } : {}) } : decision;
     };
   }
@@ -1430,6 +1446,7 @@ export class NativeSessionHost extends EventEmitter {
         isSpecialistChild: true,
         // Sites the parent already approved are not asked again.
         parentApprovedSites: () => this.live.get(parentId)?.session.approvedSites ?? new Set<string>(),
+        parentPersonWords: () => this.live.get(parentId)?.session.personWords() ?? [],
       },
       this.modelFactory,
     );

@@ -16,7 +16,7 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'Bash', 'ReplyToComment', 'Resolve
 export interface ChildPermissionInputs {
   /** The parent session's full decide() stack (preset rules, live permission mode,
   *  destructive deny-list, remembered rules), built against the PARENT's session and cwd. */
-  parentDecide: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
+  parentDecide: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance; input?: unknown }) => Promise<PermissionDecision>;
   charter: 'read-only' | 'read-write';
   allowedTools: string[];
   /** True when the user approved this specialist's launch: the consent moment, so
@@ -43,7 +43,7 @@ export interface ChildPermissionInputs {
 */
 export function buildChildDecide(i: ChildPermissionInputs): ChildPermissionInputs['parentDecide'] {
   const allowed = new Set(i.allowedTools);
-  return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }): Promise<PermissionDecision> => {
+  return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance; input?: unknown }): Promise<PermissionDecision> => {
     // 1. Outside the toolset. The refusal lists what the specialist does have.
     if (!allowed.has(tool)) {
       return {
