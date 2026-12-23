@@ -28,6 +28,7 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
+import { bringForward } from './live-window';
 import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
@@ -631,7 +632,8 @@ export function registerIpcHandlers(
         : (!mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
       if (target) {
         target.send(IPC.SESSION_FOCUS_REQUEST, result.id);
-        BrowserWindow.fromWebContents(target)?.focus();
+        const shownIn = BrowserWindow.fromWebContents(target);
+        if (shownIn) bringForward(shownIn);
         // Said in the reply so the asking window adds no tab of its own for a chat it will never be sent.
         elsewhere = target.id !== event.sender.id;
       }

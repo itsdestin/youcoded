@@ -12,7 +12,7 @@ vi.mock('electron', () => {
   // getAllWindows is static: broadcastToAllWindows needs an iterable or the tag handlers throw first.
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
-  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn() }));
+  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), show: vi.fn(), isMinimized: () => false }));
   return {
     // whenReady must never resolve — otherwise main.ts runs its entire init chain
     // (createWindow, RemoteServer, SyncService, etc.) which hits unmocked APIs.
@@ -519,7 +519,7 @@ describe('session:create resumed admission', () => {
     vi.mocked(webContents.fromId).mockReset();
     vi.mocked(webContents.fromId).mockImplementation((id: number) => (id === 7 ? leaderContents : undefined) as any);
     const focus = vi.fn();
-    (BrowserWindow as any).fromWebContents = vi.fn(() => ({ focus }));
+    (BrowserWindow as any).fromWebContents = vi.fn(() => ({ focus, show: vi.fn(), isMinimized: () => false }));
     const ipc = { handle: vi.fn(), on: vi.fn() };
     const info = { id: 'c2', cwd: '/tmp', provider: 'claude', status: 'active' };
     let live: typeof info | undefined;
