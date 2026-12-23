@@ -112,6 +112,15 @@ describe('ModelDownloader', () => {
     await expect(dl.wait(id)).rejects.toThrow(/cancel/i);
     expect(events[events.length - 1].state).toBe('cancelled');
     expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.partial'))).toBe(true);
+    // Saved, so it still reads as paused after a restart; a resume writes a manifest without it.
+    const manifestPath = path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.download.json');
+    expect(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pausedAt).toBeTypeOf('number');
+    // The drip's bytes are not the model's, so start the resume from an empty part-file.
+    fs.rmSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.partial'));
+    const again = new ModelDownloader(dir, fetchServing(bodies));
+    const id2 = await again.start('unsloth/M-GGUF', quantOpt(), () => {});
+    expect(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pausedAt).toBeUndefined();
+    await again.wait(id2);
   });
 
   it('refuses a second concurrent download of the same repo+quant', async () => {

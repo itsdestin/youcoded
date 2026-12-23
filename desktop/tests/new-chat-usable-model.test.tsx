@@ -43,11 +43,11 @@ describe('the preselected model on a new chat', () => {
     bridge('signed-out');
     const { result } = form();
     act(() => result.current.load({ cwd: '/w', startModel: { runtime: 'claude', alias: 'opus[1m]' } }));
-    await waitFor(() => expect(result.current.nb.nativeCreateBlocked).toBe(true));
     await new Promise((r) => setTimeout(r, 30)); // settle (negative assertion): nothing may swap it
-    // Still their Claude default, but not named as something this form can start.
     expect([result.current.runtime, result.current.model]).toEqual(['claude', 'opus[1m]']);
+    // It cannot start, so it shows as nothing chosen with Create off (assistant-settings deck P-2, P-3).
     expect(result.current.modelChoice).toBeNull();
+    expect(result.current.createBlocked).toBe(true);
   });
 });
 

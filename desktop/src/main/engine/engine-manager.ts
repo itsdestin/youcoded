@@ -28,7 +28,7 @@ import {
 } from './backend-switch-rules';
 import { SlotPins, slotField } from './slot-pins';
 import { contextLengthFor } from '../models/fit-estimator';
-import { readManifest, removeManifest, markManifestComplete, isManifestComplete } from '../models/download-manifest';
+import { readManifest, removeManifest, markManifestComplete, isManifestComplete, downloadTotalBytes } from '../models/download-manifest';
 import { GgufHeaderCache, readLocalGgufHeader, localHeaderStamp } from '../models/gguf-header';
 import { MtpFallback } from './mtp-fallback';
 import {
@@ -1631,7 +1631,8 @@ export class EngineManager extends EventEmitter {
         parts: d.partsDeclared,
         status: complete ? 'complete' : unfinished ? 'unfinished' : 'untraceable',
         partsPresent: d.partsPresent,
-        totalSizeBytes: unfinished ? manifest!.totalSizeBytes : null,
+        totalSizeBytes: unfinished ? downloadTotalBytes(manifest!) : null,
+        ...(unfinished && manifest!.pausedAt ? { paused: true } : {}),
         // Complete rows report repo too: a vision model's projector can still be downloading, and rows match
         // live downloads on repo + quant (which fixes the model id; a flat + folder duplicate is refused
         // in ModelDownloader.start). Without it: no progress bar, "Add vision", and Delete would not cancel.

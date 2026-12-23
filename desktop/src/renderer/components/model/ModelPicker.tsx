@@ -34,6 +34,7 @@ import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../p
 import { ProviderIcon } from '../ProviderIcon';
 import { TerminalIcon } from '../Icons';
 import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type CatalogRow, type ProviderRow } from './availability';
+import { useDownloadingModels } from './useDownloadingModels';
 
 import { getCapabilities } from '../../platform';
 import { KNOWN_LINKED_AGENTS } from '../../../shared/linked-agents';
@@ -604,6 +605,7 @@ export default function ModelPicker({
 
   // Not the terminal: it must not hide "You have not set up any model providers".
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable && e.choice.runtime !== 'shell'), [entries]);
+  const downloading = useDownloadingModels(open && includeNative);
   /** A provider is ready but returned no models (offline setup). */
   const emptyProviders = useMemo(
     () => (includeNative ? providers.filter((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)) : []),
@@ -933,7 +935,7 @@ export default function ModelPicker({
                         onClick={() => { if (canRefresh) void refreshModelList(); else setReload((n) => n + 1); }}>Try again</Button>
                     </div>
                   )}
-                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && (
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && downloading.length === 0 && (
                     <div className="px-4 py-4 text-center space-y-2.5">
                       <p className="text-xs text-fg-muted leading-relaxed">You have not set up any model providers.</p>
                       <Button
@@ -964,6 +966,14 @@ export default function ModelPicker({
                       </div>
                     </div>
                   )}
+                  {/* Not choosable yet, so plain rows, above the models that are. */}
+                  {downloading.filter((d) => !q || d.name.toLowerCase().includes(q)).map((d) => (
+                    <div key={d.id} className={`flex items-center gap-2 py-2 text-xs text-fg-faint ${flat ? 'px-2' : 'px-4'}`}>
+                      <span className="w-3.25 shrink-0 inline-flex items-center justify-center"><ModelIcon className="w-3 h-3 opacity-40" /></span>
+                      <span className="truncate min-w-0">{d.name}</span>
+                      <span className="ml-auto shrink-0 pl-2 text-3xs text-fg-muted">Downloading {d.percent}%</span>
+                    </div>
+                  ))}
                   {/* Only where a chat's model is chosen, on the computer that runs those programs. */}
                   {onManageModels && includeNative && getCapabilities().openInOs && agentSearched(q) && (
                     <div className="px-4 py-2 flex items-center gap-2 text-xs text-fg-dim">

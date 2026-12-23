@@ -5,13 +5,14 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
+const dispatched = vi.hoisted(() => vi.fn());
 const gameState: Record<string, unknown> = {
   screen: 'lobby', connected: true, username: 'me', onlineUsers: [], partyError: null,
   challengeFrom: { id: 'u2', name: 'Pat', handle: 'pat' }, challengeCode: 'ABC', challengeGame: 'chess',
 };
 vi.mock('../src/renderer/state/game-context', () => ({
   useGameState: () => gameState,
-  useGameDispatch: () => () => {},
+  useGameDispatch: () => dispatched,
 }));
 vi.mock('../src/renderer/state/account-context', () => ({
   useAccount: () => ({ signedIn: false, startSignIn: () => {} }),
@@ -66,5 +67,22 @@ describe('challenge for a different game than the open lobby', () => {
     rerender(shell());
     expect(screen.getByText('Chess')).toBeInTheDocument();
     gameState.screen = 'lobby';
+  });
+});
+
+describe('a lobby notice', () => {
+  it('does not follow into another game\'s lobby', () => {
+    gameState.screen = 'lobby';
+    gameState.challengeGame = 'chess';
+    gameState.challengeFrom = { id: 'u2', name: 'Pat', handle: 'pat' };
+    const { rerender } = render(shell());
+    fireEvent.click(screen.getByLabelText(/back/i));
+    rerender(shell());
+    dispatched.mockClear();
+    gameState.challengeGame = 'connect-four';
+    gameState.challengeFrom = { id: 'u3', name: 'Sam', handle: 'sam' };
+    rerender(shell());
+    expect(screen.getByText('Connect 4')).toBeInTheDocument();
+    expect(dispatched).toHaveBeenCalledWith({ type: 'CLEAR_LOBBY_NOTICE' });
   });
 });

@@ -21,7 +21,7 @@ afterEach(cleanup);
 
 const pane = (provider: 'native' | 'antigravity') => render(
   <ChatProvider><SkillProvider>
-    <PageChatPane page={{ id: 'p', name: 'Money' } as any} sessionId="s1" sessionName="Money" session={{ provider, cwd: '/p' }} status="ready" error={null}
+    <PageChatPane page={{ id: 'p', name: 'Money' } as any} sessionId="s1" sessionName="Money" chat={{ provider, cwd: '/p' }} status="ready" error={null}
       chats={[]} onListChats={() => {}} onOpenChat={() => {}} onNewChat={() => {}} onRetry={() => {}} onHide={() => {}} />
   </SkillProvider></ChatProvider>,
 );

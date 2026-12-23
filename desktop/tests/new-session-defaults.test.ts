@@ -11,6 +11,9 @@ describe('new-session defaults', () => {
     expect(defaultPresetFor('')).toBe('assistant');
     expect(defaultPresetFor(NO_FOLDER_CWD)).toBe('assistant');
     expect(defaultPresetFor('/home/me/project')).toBe('coder');
+    // The home folder is where a new install starts, not a project.
+    expect(defaultPresetFor('/home/me', '/home/me')).toBe('assistant');
+    expect(defaultPresetFor('/home/me/project', '/home/me')).toBe('coder');
   });
   it('the drawer form opens on No folder on a phone', () => {
     const src = readFileSync(join(__dirname, '../src/renderer/components/SessionStrip.tsx'), 'utf8');

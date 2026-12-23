@@ -56,8 +56,8 @@ function useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding }
   chosen: React.RefObject<boolean>;
   setRuntime: (r: Runtime) => void;
   setBinding: (b: Binding) => void;
-}): boolean {
-  const { status } = useClaudeStatus(active);
+}) {
+  const { status } = useClaudeStatus();
   const claudeUnusable = !!claudeUnavailableReason(status);
   useEffect(() => {
     if (!active || !claudeUnusable || runtime !== 'claude' || chosen.current || !getCapabilities().nativeSessions) return;
@@ -68,11 +68,10 @@ function useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding }
       if (!model) return;
       setBinding({ providerId: model.providerId, modelId: model.id });
       setRuntime('native');
-      // benign: Claude Code stays selected, and the picker says why it cannot start
+      // benign: nothing is chosen, Create stays off, and the list says why Claude cannot start
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [active, claudeUnusable, runtime, chosen, setRuntime, setBinding]);
-  return claudeUnusable;
 }
 
 export function useNewSessionForm({ active, warning }: { active: boolean; warning?: FirstTimeGateOptions }) {
@@ -91,14 +90,16 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   // A new chat there is refused (never moved to Home by itself). A terminal is not: it opens in Home.
   const folderMissing = !!cwd && missingPath === cwd && runtime !== 'shell';
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
-  const nativeBinding = useNativeBinding({ active, runtime, binding, setBinding });
+  const nb = useNativeBinding({ active, runtime, binding, setBinding });
   // Set once a person (or their saved default) has named a model: from then on it is never swapped.
   const chosen = useRef(false);
-  const claudeUnusable = useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding });
-  // A form never stands on a model its own menu greys out: with nothing put in Claude Code's place (a saved default, or
-  // no other model ready) it names no model and cannot create.
-  const claudeBlocked = runtime === 'claude' && nativeBinding.nativeSupported && claudeUnusable;
-  const nb = claudeBlocked ? { ...nativeBinding, nativeCreateBlocked: true } : nativeBinding;
+  useUsableStartModel({ active, runtime, chosen, setRuntime, setBinding });
+  // A Claude model this computer cannot run (signed out, not installed) is left unchosen, as an unusable model
+  // of any other provider is: never a chat that is dead on arrival, and a model the person named is never
+  // swapped. Read again on each open, so signing in is noticed.
+  const { status: claudeStatus } = useClaudeStatus(`${active}:${runtime}:${model}`);
+  const claudeBlocked = runtime === 'claude' && claudeUnavailableReason(claudeStatus) !== null;
+  const createBlocked = nb.nativeCreateBlocked || claudeBlocked || folderMissing;
   const { preset, setPreset } = usePreset({ active, cwd });
   const { gate: gateSkip, dialog: skipDialog } = useFirstTimeGate('skip-permissions', warning);
   const { gate: gateSmallModel, dialog: smallModelDialog } = useFirstTimeGate('small-model', warning);
@@ -107,13 +108,13 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
   const modelChoice: ModelChoice | null = runtime === 'antigravity'
     ? { runtime: 'antigravity', ...(agyModel ? { modelId: agyModel } : {}) }
     // A terminal is not a model: the list marks it itself.
-    : runtime === 'shell' || claudeBlocked
+    : runtime === 'shell'
       ? null
       : runtime === 'native'
       ? (nb.effectiveBinding
           ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
           : null)
-      : { runtime: 'claude', alias: model };
+      : claudeBlocked ? null : { runtime: 'claude', alias: model };
 
   // Stable: only setters.
   const applyModelChoice = useCallback((c: ModelChoice) => {
@@ -145,7 +146,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
    *  host's Antigravity notice, asked before the form closes. */
   const create = (proceed: (pick: NewSessionPick) => void, agyGate?: (go: () => void) => void) => {
     const picked = runtime === 'native' ? nb.effectiveBinding : null;
-    if (claudeBlocked || folderMissing || (runtime === 'native' && !picked)) return; // Create is disabled for these too
+    if (folderMissing || claudeBlocked || (runtime === 'native' && !picked)) return; // Create is disabled for these too
     const go = () => {
       // Remembered only once the create goes ahead.
       if (picked) persistLastBinding(picked);
@@ -173,7 +174,7 @@ export function useNewSessionForm({ active, warning }: { active: boolean; warnin
     cwd, setCwd, dangerous, setDangerous, skipUnlocked, setSkipUnlocked, model, setModel, agyModel, runtime, setRuntime, setBinding,
     startWith, setStartWith,
     folderMissing, setMissingPath,
-    nb, preset, setPreset, modelChoice, applyModelChoice, load, create, gateSkip, gateSmallModel,
+    nb, preset, setPreset, modelChoice, applyModelChoice, load, create, createBlocked, gateSkip, gateSmallModel,
     /** Skip permissions is in force: the Create button says so. */
     willSkip: dangerous && runtime === 'claude',
     /** The two first-time dialogs. Render outside anything a warning hides. */
