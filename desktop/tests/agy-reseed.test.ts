@@ -47,12 +47,24 @@ describe('buildReseed', () => {
     expect(seed.text.length).toBeLessThanOrEqual(2200);
     expect(seed.omitted).toBeGreaterThan(0);
     expect(seed.text).toContain('line 49');
-    expect(seed.text).not.toContain('line 0 ');
-    expect(seed.text).toContain(`${seed.omitted} earlier lines are not shown`);
+    expect(seed.text).toContain('User: line 0 ');   // the first request stays
+    expect(seed.text).not.toContain('line 1 ');
+    expect(seed.text).toContain(`${seed.omitted} lines after the first request are not shown`);
   });
 
   it('is null for a chat with nothing to restore', () => {
     expect(buildReseed([ev('turn-complete', {})])).toBeNull();
+  });
+
+  it('keeps the first request however long the chat gets, with the newest turns after it', () => {
+    const events = [ev('user-message', { text: 'build me a budget' }), ...Array.from({ length: 40 }, (_, i) => ev('assistant-text', { text: `step ${i} ${'x'.repeat(100)}` }))];
+    const seed = buildReseed(events, 2000)!;
+    expect(seed.text.length).toBeLessThanOrEqual(2000);
+    expect(seed.text).toContain('User: build me a budget\n');
+    expect(seed.text).toContain('step 39 ');
+    expect(seed.text).not.toContain('step 0 ');
+    expect(seed.text).toContain('lines after the first request are not shown');
+    expect(seed.included + seed.omitted).toBe(41);
   });
 });
 

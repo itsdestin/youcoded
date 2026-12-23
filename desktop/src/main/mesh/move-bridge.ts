@@ -2,7 +2,9 @@
 // Only functions. The app binds them once (main/mesh-move-host.ts, from ipc-handlers.ts); the Mesh asks. With nothing bound every answer is the safe one: nothing is running, nothing can be started.
 import type { MeshUnsentRow } from '../../shared/mesh-devices-types';
 import { type MeshChatKind } from '../../shared/mesh-chat-kind';
-type StartRefusal = 'project-missing' | 'model-missing' | 'signed-out' | 'claude-missing' | 'cannot-start';
+/** Why this device cannot run a chat of that kind at all: no working sign-in, no program, or a notice nobody accepted here. */
+export type SignInRefusal = 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice';
+export type StartRefusal = 'project-missing' | 'model-missing' | 'cannot-start' | SignInRefusal;
 /** `provider`: the provider id the chat ran on (an assistant chat is started only on that same provider and model; null = not known, which an assistant chat refuses). */
 interface MoveStart {
   chat: string; cwd: string | null; runtime: MeshChatKind; model: string | null; provider: string | null;
@@ -21,8 +23,8 @@ export interface MoveHostApp {
   endSession(chat: string): Promise<{ windowId: number | null; /** the session that ended (the window's old tab) */ sessionId?: string }>;
   /** Could this device start the chat by itself? Reads only: null = yes. WHY here and not in the Mesh: only the app knows which providers are signed in and which models are installed. */
   canStart(a: MoveStart): Promise<StartRefusal | null>;
-  /** Only the sign-in part of canStart: 'signed-out' when a Claude chat could not run on this device for lack of a working Claude sign-in (assistant chats carry their own sign-in: null). The one question every takeover asks. */
-  signInRefusal?(runtime: MeshChatKind): Promise<'signed-out' | 'claude-missing' | null>;
+  /** Only the sign-in part of canStart: can the chat's program run on this device at all (assistant chats carry their own sign-in: null)? The one question every takeover asks. */
+  signInRefusal?(runtime: MeshChatKind): Promise<SignInRefusal | null>;
   /** Start (resume) the chat as a background tab of the existing window: no new window, no focus taken. `sessionId` is the id the transcript was placed under. True when it started (or already runs). */
   startSession(a: MoveStart & { sessionId: string }): Promise<boolean>;
   /** Did the session last started for this conversation come up (false: it exited at once)? Asked after a window's own "Continue here" start. */

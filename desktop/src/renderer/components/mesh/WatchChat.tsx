@@ -170,8 +170,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
   useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
   const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
-  // no button at all for a chat that cannot move yet: the strip then only says what happened
-  const button = watch.stays ? undefined : <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
+  const button = <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
   const s = watch.state;
   // A message that did not go because the device dropped is the most specific thing to say, so it speaks before the general "is offline".

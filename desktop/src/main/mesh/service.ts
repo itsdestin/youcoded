@@ -66,7 +66,7 @@ import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, 
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
-import { moveHost } from './move-bridge';
+import { moveHost, type StartRefusal } from './move-bridge';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
@@ -1507,7 +1507,7 @@ export class MeshService {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     const signIn = row ? await moveHost()?.signInRefusal?.(row.runtime) : null;
-    if (signIn) throw new Error(`${signIn}: this device cannot run a Claude chat`);
+    if (signIn) throw new Error(`${signIn}: this device cannot run this chat`);
     const entry = await this.hostChange.takeOver(chat, o);
     this.#carry.set(chat, null);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
@@ -1666,7 +1666,7 @@ export class MeshService {
       await this.noteStartFailed(chat, detail, from);
       return { ok: false, reason: 'cannot-start', detail };
     };
-    const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : 'error'; };
+    const refusalOf = (e: unknown): MoveRefusal => { const m = e instanceof Error ? e.message : ''; return m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : m.startsWith('agy-') ? m.slice(0, m.indexOf(':')) as MoveRefusal : 'error'; };
     return {
       hostNow,
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
@@ -1782,7 +1782,7 @@ export class MeshService {
    * Everything that could refuse a talk-only start, asked BEFORE the chat is taken over (model here, signed in, scratch folder creatable): null = this device can start it; else the app's own named reason.
    * WHY before: after the takeover the chat is this device's; a refusal then would leave it running nowhere.
    */
-  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | 'model-missing' | 'signed-out' | 'claude-missing' | 'cannot-start' | 'project-missing' | null> {
+  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | StartRefusal | null> {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (!row || row.deleted) return 'chat-not-found';
     const app = moveHost(); if (!app) return 'cannot-start';
