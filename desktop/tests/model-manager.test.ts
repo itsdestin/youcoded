@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -83,7 +84,7 @@ describe('ModelManager — which graphics-memory figure the fit is scored agains
 });
 
 describe('ModelManager.resume', () => {
-  it("starts a download of the manifest's repo and file set — with NO Hugging Face listing call", async () => {
+  it("starts a download of the manifest's repo and file set, even when Hugging Face's file list cannot be read", async () => {
     fs.writeFileSync(path.join(cacheDir, 'Half-UD-Q4_K_XL-00001-of-00002.gguf'), Buffer.alloc(10));
     fs.writeFileSync(path.join(cacheDir, 'Half-UD-Q4_K_XL-00001-of-00002.gguf.download.json'), JSON.stringify({
       v: 1, repo: 'unsloth/Half-GGUF', quant: 'UD-Q4_K_XL',
@@ -97,10 +98,34 @@ describe('ModelManager.resume', () => {
     const { downloadId } = await mm.resume('Half-UD-Q4_K_XL-00001-of-00002');
     expect(downloadId).toBeTruthy();
     await settled;
-    // Part 1 is already published, so the ONLY request is part 2's resolve URL.
+    // Part 1 is already published, so the only file asked for is part 2.
+    urls = urls.filter((u) => u.includes('/resolve/'));
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain('unsloth/Half-GGUF');
     expect(urls[0]).toContain('Half-UD-Q4_K_XL-00002-of-00002.gguf');
+  });
+
+  // The old checksum fails a finished download and deletes it, so every Resume fetched gigabytes to throw them away.
+  it('takes the new checksum and drops the stale pieces when the publisher replaced the file', async () => {
+    const names = ['Half-Q4_K_M-00001-of-00002.gguf', 'Half-Q4_K_M-00002-of-00002.gguf'];
+    const fresh = Buffer.from('new contents');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(cacheDir, names[0]), 'old part one');
+    fs.writeFileSync(path.join(cacheDir, `${names[1]}.partial`), 'old half');
+    fs.writeFileSync(path.join(cacheDir, `${names[0]}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/Half-GGUF', quant: 'Q4_K_M', files: names, totalSizeBytes: 20,
+      sha256ByFile: { [names[0]]: 'a'.repeat(64), [names[1]]: 'b'.repeat(64) }, startedAt: 1,
+    }));
+    const fetchImpl = (async (url: any) => String(url).includes('/tree/')
+      ? new Response(JSON.stringify(names.map((p) => ({ type: 'file', path: p, size: fresh.length, lfs: { oid: sha } }))))
+      : new Response(new Blob([fresh]).stream())) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    await mm.resume('Half-Q4_K_M-00001-of-00002');
+    expect(await settled).toMatchObject({ state: 'done' });
+    expect(names.map((n) => fs.readFileSync(path.join(cacheDir, n), 'utf8'))).toEqual(['new contents', 'new contents']);
   });
 
   it('names the real problem when there is no manifest', async () => {

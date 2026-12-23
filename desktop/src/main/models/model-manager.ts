@@ -25,7 +25,7 @@ import { scanLocalDownloads } from '../engine/cache-scan';
 import { isDirectory, isLeftoverMountPoint } from '../engine/model-folders';
 import type { EngineModel } from '../../shared/engine-types';
 import type {
-  CuratedModel, DownloadProgress, FitEstimate, HFSearchHit, InstalledLocalModel, QuantOption, ModelFolderInfo,
+  CuratedModel, DownloadManifest, DownloadProgress, FitEstimate, HFSearchHit, InstalledLocalModel, QuantOption, ModelFolderInfo,
 } from '../../shared/model-manager-types';
 
 /** The warning this model's user dismissed, if any. Uses config.json's own reader
@@ -452,7 +452,42 @@ export class ModelManager extends EventEmitter {
     );
   }
 
-  /** Resume from the manifest, without network (which may be what failed). */
+  /** The manifest's checksums go stale when the publisher replaces a file: the resumed download would fetch
+   *  everything, fail the check and delete it, every time. Asks once, briefly; null (no answer, nothing changed,
+   *  or every file already here) means carry on from the record. Stale pieces are removed first. */
+  private async republished(manifest: DownloadManifest, dir: string): Promise<QuantOption | null> {
+    let option: QuantOption | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const listing = new HfClient(this.opts.fetchImpl as any, { maxAttempts: 1 }).quantOptions(manifest.repo!);
+      const options = await Promise.race([listing, new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(new Error('slow')), 5_000); })]);
+      option = options.find((o) => o.files[0] === manifest.files[0]);
+    } catch { return null; } // benign: offline is often why it stopped; the record still resumes
+    finally { if (timer) clearTimeout(timer); }
+    if (!option) return null;
+    const differs = (a?: string | null, b?: string | null) => !!a && !!b && a !== b;
+    const weights = option.totalSizeBytes !== manifest.totalSizeBytes
+      || option.files.some((f) => differs(manifest.sha256ByFile[f], option!.sha256ByFile[f]));
+    const old = manifest.visionFile;
+    const next = old && option.visionFile?.path === old.path ? option.visionFile : old;
+    const vision = !!old && !!next && (next.size !== old.size || differs(old.sha256, next.sha256));
+    if (!weights && !vision) return null;
+    const onDisk = (f: string) => path.join(dir, path.basename(f));
+    const have = await Promise.all(manifest.files.map((f) => fs.promises.stat(onDisk(f)).then(() => true, () => false)));
+    if (have.every(Boolean)) return null; // a working model: never remove it
+    // Split parts belong together, so finished parts go with the half-fetched one.
+    for (const f of [...(weights ? manifest.files : []), ...(vision ? [old!.path] : [])]) {
+      await fs.promises.rm(onDisk(f), { force: true });
+      await fs.promises.rm(`${onDisk(f)}.partial`, { force: true });
+    }
+    return {
+      quant: manifest.quant, description: '', files: manifest.files,
+      totalSizeBytes: option.totalSizeBytes, sha256ByFile: option.sha256ByFile,
+      ...(next ? { visionFile: next, visionBytes: next.size } : {}),
+    };
+  }
+
+  /** Resume from the manifest; works with no listing (the network may be what failed). */
   async resume(modelId: string): Promise<{ downloadId: string }> {
     // The partial's folder, not necessarily the chosen one.
     const ext = this.engine.modelDirOf(modelId);
@@ -471,7 +506,10 @@ export class ModelManager extends EventEmitter {
       // A finished download keeps its manifest, so this needs its own message.
       throw new Error('This download already finished, so there is nothing to resume.');
     }
-    return this.download(manifest.repo, {
+    // Never while this model is already downloading: its part-file is in use.
+    const running = [...this.jobs.values()].some((j) => j.modelId === modelId);
+    const fresh = running ? null : await this.republished(manifest, ext ? ext.dir : installedDirFor(this.cacheDir(), modelId));
+    return this.download(manifest.repo, fresh ?? {
       quant: manifest.quant,
       description: '',
       files: manifest.files,
