@@ -747,6 +747,8 @@ export interface SkillEntry {
   longDescription?: string;
   lifeArea?: string[];
   audience?: 'general' | 'developer';
+  // When the listing first appeared in the store.
+  publishedAt?: string;
 
   // Component inventory. `null` = extraction failed (hide "What's inside"); {} = no components.
   components?: SkillComponents | null;
@@ -836,6 +838,16 @@ export interface PackageInfo {
   filesHash?: string;
   // Themes: the files the install wrote, so an update can remove the ones the new version dropped.
   themeFiles?: string[];
+  // What the listing said it could do at install (abilityList), so an update that adds one asks first.
+  abilities?: string[];
+  // It was already marked Caution when installed, so the person saw that: no warning later.
+  cautionAtInstall?: boolean;
+  // Only these parts were installed (plugin-parts.ts); absent = all of it. Kept through updates.
+  parts?: string[];
+  // "Create your own": what this copy was made from.
+  basedOn?: { id: string; name: string; version: string; contentId?: string };
+  // The display name of a plugin the person made here.
+  name?: string;
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.
@@ -845,6 +857,8 @@ export interface PackageInfo {
 export interface UserSkillConfig {
   version: 1 | 2;
   favorites: string[];
+  /** The person's own named lists of listing ids (a part has its own id; themes are "theme:<slug>"). */
+  lists?: Record<string, string[]>;
   /** Starred theme slugs: the Appearance panel (favorites-only) and the Library's favorites. */
   themeFavorites?: string[];
   /** Built-ins already starred once (offerNewBuiltinThemes, skill-config-store.ts). */

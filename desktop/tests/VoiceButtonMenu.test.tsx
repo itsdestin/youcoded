@@ -87,3 +87,25 @@ describe('the microphone menu', () => {
     expect(m.onStart).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the card after voice typing failed', () => {
+  const open = (extra: Record<string, unknown>) => {
+    const m = { onStart: vi.fn(), onClearError: vi.fn() };
+    render(<EscCloseProvider><VoiceButton phase="idle" readiness={{ state: 'ready', engine: 'x' }} level={0} seconds={0} onStop={vi.fn()} onDownload={vi.fn()} onRecheck={vi.fn()} error="Voice is already listening in another YouCoded window." {...m} {...extra} /></EscCloseProvider>);
+    return m;
+  };
+  it('a start that was refused says why, and Try again starts again', () => {
+    const m = open({ startFailed: true });
+    expect(screen.getByRole('alert')).toHaveTextContent('already listening in another YouCoded window');
+    expect(screen.queryByText(/stopped before it finished/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(m.onClearError).toHaveBeenCalled(); expect(m.onStart).toHaveBeenCalled();
+  });
+  it('one that stopped part way also offers Try again, with the engine’s words under Details', () => {
+    const m = open({});
+    expect(screen.getByRole('alert')).toHaveTextContent('Voice input stopped before it finished.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(m.onStart).toHaveBeenCalled();
+  });
+});
+
