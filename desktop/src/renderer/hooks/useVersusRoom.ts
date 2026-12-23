@@ -124,6 +124,9 @@ export function useVersusRoom<S>(
       party: rules.party,
       room: code,
       username,
+      // Our own side of a drop: the board says so and takes no moves until the socket is back.
+      onOpen: () => dispatch({ type: 'ROOM_CONNECTION', down: false }),
+      onClose: () => dispatch({ type: 'ROOM_CONNECTION', down: true }),
       // WHY: the server ended the room (idle, time limit, another device...) or no pass could be had. Without
       // this the screen sat on Joining/Waiting, or let the player keep moving on a board nobody receives.
       // The dead connection is dropped and our presence goes back to idle; the screen shows the reason.

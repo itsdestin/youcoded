@@ -84,7 +84,7 @@ export default function ChessBoard({ connection, treatment = 'outline' }: Props)
 
   const isMyTurn = state.seat !== null && state.turnSeat === state.seat;
   const isPlaying = state.screen === 'playing';
-  const canMove = isMyTurn && isPlaying && !state.opponentDisconnected && !play.over;
+  const canMove = isMyTurn && isPlaying && !state.opponentDisconnected && !state.roomDown && !play.over;
 
   // A new position makes the selection stale.
   useEffect(() => {
@@ -132,7 +132,8 @@ export default function ChessBoard({ connection, treatment = 'outline' }: Props)
 
   return (
     <div className="p-3 flex flex-col gap-2 shrink-0">
-      {state.screen === 'playing' && state.opponentDisconnected && (
+      {isPlaying && state.roomDown && <StatusStrip tone="busy">Reconnecting…</StatusStrip>}
+      {isPlaying && !state.roomDown && state.opponentDisconnected && (
         <StatusStrip
           tone="busy"
           detail="You can wait for them, or leave."

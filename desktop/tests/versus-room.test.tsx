@@ -5,13 +5,14 @@ import React from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const clients: { onMessage: (d: any) => void; send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }[] = [];
+const clients: { onMessage: (d: any) => void; opts: any; send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }[] = [];
 vi.mock('../src/renderer/game/party-client', () => ({
   PartyClient: class {
     send = vi.fn();
     close = vi.fn();
     onMessage: (d: any) => void;
-    constructor(opts: any) { this.onMessage = opts.onMessage; clients.push(this as any); }
+    opts: any;
+    constructor(opts: any) { this.opts = opts; this.onMessage = opts.onMessage; clients.push(this as any); }
   },
 }));
 
@@ -63,6 +64,14 @@ describe.each([
     expect(hook.result.current.state.seat).toBe(0);
     act(() => hook.result.current.game.requestRematch());
     expect(hook.result.current.state.seat).toBe(1);
+  });
+
+  it('our own connection dropping mid-game is known, and clears when it is back', () => {
+    const { hook } = setup();
+    act(() => clients[0].opts.onClose?.({ code: 1006, reason: '' }));
+    expect(hook.result.current.state.roomDown).toBe(true);
+    act(() => clients[0].opts.onOpen?.());
+    expect(hook.result.current.state.roomDown).toBe(false);
   });
 
   it('a full room closes the connection', () => {

@@ -116,6 +116,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         rematchRequested: false,
         opponentWantsRematch: false,
         opponentDisconnected: false,
+        roomDown: false,
       };
 
     case 'GAME_STATE': {
@@ -138,6 +139,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           { from: action.from, text: action.text, timestamp: Date.now() },
         ].slice(-GAME_CHAT_LIMIT),
       };
+
+    case 'ROOM_CONNECTION':
+      return { ...state, roomDown: action.down };
 
     case 'OPPONENT_DISCONNECTED':
       return { ...state, opponentDisconnected: true };
@@ -192,6 +196,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         rematchRequested: false,
         opponentWantsRematch: false,
         opponentDisconnected: false,
+        roomDown: false,
         partyError: null,
         roomEnded: null,
         lobbyNotice: action.notice ?? state.lobbyNotice,
