@@ -100,7 +100,8 @@ export class LargeStage {
     if (this.seen) return this.seen;
     let read: unknown = {};
     try { read = JSON.parse(await fs.promises.readFile(this.h.seenFile, 'utf8')); } catch { /* benign: none saved, or damaged: files are read again */ }
-    return this.seen = new Map(Object.entries(read as Record<string, Seen>));
+    this.seen = new Map(Object.entries(read as Record<string, Seen>));
+    return this.seen;
   }
   async saveSeen(): Promise<void> {
     if (!this.seen || !this.seenChanged) return;

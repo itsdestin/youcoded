@@ -47,7 +47,8 @@ export class LargeTransfers {
   // ---- what is wanted ----------------------------------------------------------------------------------------------------------------
   private refreshing: Promise<void> = Promise.resolve();
   refresh(projectId: string): Promise<void> {
-    return this.refreshing = this.refreshing.then(() => this.refreshNow(projectId)).catch((cause) => reportFailure({ what: 'look at which large files a project is waiting for', cause, where: 'mesh.files' }));
+    this.refreshing = this.refreshing.then(() => this.refreshNow(projectId)).catch((cause) => reportFailure({ what: 'look at which large files a project is waiting for', cause, where: 'mesh.files' }));
+    return this.refreshing;
   }
   private async refreshNow(projectId: string): Promise<void> {
     const p = this.o.project(projectId); if (!p) return;
