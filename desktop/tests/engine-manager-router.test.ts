@@ -1001,6 +1001,62 @@ describe('per-model settings', () => {
     });
   });
 
+  // Two engines on one port: the old one used to be started again while it was being replaced.
+  describe('replacing the engine with another build', () => {
+    const spawned = () => mockSpawn.mock.calls.map((c) => path.basename(path.dirname(c[0] as string)));
+    const running = async () => {
+      plantInstall('cpu');
+      plantInstall('vulkan');
+      await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir, backend: 'cpu', models: {} } }));
+      mgr = makeManager(makeFetch());
+      const hook = mgr.registryHook();
+      await hook.ensureRunning();
+      const next = (mgr as any).acquisition.installed('vulkan');
+      (mgr as any).trying = true; // as during an update or a switch
+      return { hook, next, old: (mgr as any).supervisor };
+    };
+    const names = [`${ENGINE_VERSION}-cpu`, `${ENGINE_VERSION}-vulkan`];
+
+    it('a request made while the old engine is stopping waits for the new one', async () => {
+      const { hook, next } = await running();
+      const swap = (mgr as any).verifyBoot(next);
+      await Promise.resolve(); // the swap is now stopping the old engine
+      await Promise.all([swap, hook.ensureRunning()]);
+      expect(spawned()).toEqual(names);
+    });
+
+    it('a request already queued on the old engine is sent on to the new one', async () => {
+      const { next, old } = await running();
+      const stopping = old.stop(); // an idle shutdown under way
+      const queued = old.ensureRunning();
+      await Promise.all([stopping, (mgr as any).verifyBoot(next), queued]);
+      expect(spawned()).toEqual(names);
+    });
+  });
+
+  describe('deleting a model that is only loading', () => {
+    // Opening a local chat warms its model: nothing is being answered, so Delete must work.
+    it('is allowed, while a reply for it still refuses', async () => {
+      plantInstall();
+      await plantConfig();
+      const fetchImpl = makeFetch();
+      fetchImpl.streamFor = (url: string) => (url.includes('/chat/completions') ? new Promise(() => {}) : undefined);
+      mgr = makeManager(fetchImpl);
+      await mgr.loadModel('alpha');
+      await mgr.deleteModel('alpha');
+      expect(fs.existsSync(path.join(cacheDir, 'alpha.gguf'))).toBe(false);
+    });
+
+    it('a reply streaming beside the warm-up still refuses', async () => {
+      const { mgr: m, fetchImpl, reply } = await bootWithStream('alpha');
+      const prior = fetchImpl.streamFor;
+      fetchImpl.streamFor = (url: string, init: any) => (String(init?.body ?? '').includes('max_tokens') ? new Promise(() => {}) : prior(url, init));
+      await m.loadModel('alpha');
+      await expect(m.deleteModel('alpha')).rejects.toThrow(/answering a message/);
+      await reply.finish();
+    });
+  });
+
   describe('keep loaded, and deleting a model', () => {
     it('the last-session release skips a keep-loaded model and frees any other', async () => {
       plantInstall();

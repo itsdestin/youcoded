@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -83,7 +84,7 @@ describe('ModelManager — which graphics-memory figure the fit is scored agains
 });
 
 describe('ModelManager.resume', () => {
-  it("starts a download of the manifest's repo and file set — with NO Hugging Face listing call", async () => {
+  it("starts a download of the manifest's repo and file set, even when Hugging Face's file list cannot be read", async () => {
     fs.writeFileSync(path.join(cacheDir, 'Half-UD-Q4_K_XL-00001-of-00002.gguf'), Buffer.alloc(10));
     fs.writeFileSync(path.join(cacheDir, 'Half-UD-Q4_K_XL-00001-of-00002.gguf.download.json'), JSON.stringify({
       v: 1, repo: 'unsloth/Half-GGUF', quant: 'UD-Q4_K_XL',
@@ -97,10 +98,82 @@ describe('ModelManager.resume', () => {
     const { downloadId } = await mm.resume('Half-UD-Q4_K_XL-00001-of-00002');
     expect(downloadId).toBeTruthy();
     await settled;
-    // Part 1 is already published, so the ONLY request is part 2's resolve URL.
+    // Part 1 is already published, so the only file asked for is part 2.
+    urls = urls.filter((u) => u.includes('/resolve/'));
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain('unsloth/Half-GGUF');
     expect(urls[0]).toContain('Half-UD-Q4_K_XL-00002-of-00002.gguf');
+  });
+
+  // The old checksum fails a finished download and deletes it, so every Resume fetched gigabytes to throw them away.
+  it('takes the new checksum and drops the stale pieces when the publisher replaced the file', async () => {
+    const names = ['Half-Q4_K_M-00001-of-00002.gguf', 'Half-Q4_K_M-00002-of-00002.gguf'];
+    const fresh = Buffer.from('new contents');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(cacheDir, names[0]), 'old part one');
+    fs.writeFileSync(path.join(cacheDir, `${names[1]}.partial`), 'old half');
+    fs.writeFileSync(path.join(cacheDir, `${names[0]}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/Half-GGUF', quant: 'Q4_K_M', files: names, totalSizeBytes: 20,
+      sha256ByFile: { [names[0]]: 'a'.repeat(64), [names[1]]: 'b'.repeat(64) }, startedAt: 1,
+    }));
+    const fetchImpl = (async (url: any) => String(url).includes('/tree/')
+      ? new Response(JSON.stringify(names.map((p) => ({ type: 'file', path: p, size: fresh.length, lfs: { oid: sha } }))))
+      : new Response(new Blob([fresh]).stream())) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    await mm.resume('Half-Q4_K_M-00001-of-00002');
+    expect(await settled).toMatchObject({ state: 'done' });
+    expect(names.map((n) => fs.readFileSync(path.join(cacheDir, n), 'utf8'))).toEqual(['new contents', 'new contents']);
+  });
+
+  it('does the same for a replaced vision file, leaving the finished model alone', async () => {
+    const folder = path.join(cacheDir, 'S-Q4_K_M');
+    fs.mkdirSync(folder, { recursive: true });
+    const fresh = Buffer.from('new eyes');
+    const sha = crypto.createHash('sha256').update(fresh).digest('hex');
+    fs.writeFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'weights');
+    fs.writeFileSync(path.join(folder, 'mmproj-F16.gguf.partial'), 'old');
+    fs.writeFileSync(path.join(folder, 'S-Q4_K_M.gguf.download.json'), JSON.stringify({
+      v: 1, repo: 'o/S-GGUF', quant: 'Q4_K_M', files: ['S-Q4_K_M.gguf'], totalSizeBytes: 7,
+      sha256ByFile: { 'S-Q4_K_M.gguf': 'a'.repeat(64) },
+      visionFile: { path: 'mmproj-F16.gguf', size: 9, sha256: 'c'.repeat(64) }, startedAt: 1,
+    }));
+    const fetchImpl = (async (url: any) => String(url).includes('/tree/')
+      ? new Response(JSON.stringify([
+        { type: 'file', path: 'S-Q4_K_M.gguf', size: 7, lfs: { oid: 'a'.repeat(64) } },
+        { type: 'file', path: 'mmproj-F16.gguf', size: fresh.length, lfs: { oid: sha } },
+      ]))
+      : new Response(new Blob([fresh]).stream())) as typeof fetch;
+    const mm = new ModelManager(home, new EngineManager(home, path.join(root, 'userData'), 9999), path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    const settled = new Promise<DownloadProgress>((resolve) => {
+      mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error' || p.state === 'done') resolve(p); });
+    });
+    await mm.resume('S-Q4_K_M');
+    expect(await settled).toMatchObject({ state: 'done' });
+    expect(fs.readFileSync(path.join(folder, 'mmproj-F16.gguf'), 'utf8')).toBe('new eyes');
+    expect(fs.readFileSync(path.join(folder, 'S-Q4_K_M.gguf'), 'utf8')).toBe('weights');
+  });
+
+  // A phone can delete the model while Resume is still asking Hugging Face, before there is a download to cancel.
+  it('does not download a model deleted while the file list was being read', async () => {
+    const file = 'Gone-Q4_K_M.gguf';
+    fs.writeFileSync(path.join(cacheDir, `${file}.partial`), 'half');
+    fs.writeFileSync(path.join(cacheDir, `${file}.download.json`), JSON.stringify({
+      v: 1, repo: 'o/Gone-GGUF', quant: 'Q4_K_M', files: [file], totalSizeBytes: 8,
+      sha256ByFile: { [file]: 'a'.repeat(64) }, startedAt: 1,
+    }));
+    const asked: string[] = [];
+    const engine = new EngineManager(home, path.join(root, 'userData'), 9999);
+    const fetchImpl = (async (url: any) => {
+      asked.push(String(url));
+      if (String(url).includes('/tree/')) await engine.deleteModel('Gone-Q4_K_M');
+      return new Response('[]');
+    }) as typeof fetch;
+    const mm = new ModelManager(home, engine, path.join(root, 'userData'), { fetchImpl, totalVramBytes: null });
+    await expect(mm.resume('Gone-Q4_K_M')).rejects.toThrow(/deleted/);
+    expect(asked.filter((u) => u.includes('/resolve/'))).toEqual([]);
   });
 
   it('names the real problem when there is no manifest', async () => {
@@ -448,6 +521,14 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
     const after = await warnMachine(['M-Q4_K_M']).memoryCheck('M-Q4_K_M');
     expect(after.verdict).toBe('tight');
     expect(after.headline).toContain('for 128k context');
+  });
+
+  // Its memory is already counted in what is free: asking for it again warned about a model that was right there.
+  it('a model already in memory is not warned about', async () => {
+    plantModel('M-Q4_K_M');
+    const mm = warnMachine(['M-Q4_K_M']);
+    (mm as any).engine.liveModels = async () => [{ id: 'M-Q4_K_M', sizeBytes: 8 * GB, loaded: true, state: 'loaded' as const }];
+    expect((await mm.memoryCheck('M-Q4_K_M')).verdict).toBe('ok');
   });
 
   it('a dismissal belongs to ONE model and does not answer for another', async () => {

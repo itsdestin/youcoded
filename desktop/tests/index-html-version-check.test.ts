@@ -23,8 +23,10 @@ function page(opts: { protocol?: string; transferSize?: number; served: string |
     sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
     fetch,
   };
-  new Function(...Object.keys(env), script)(...Object.values(env));
-  return { load: async () => { listeners.forEach((fn) => fn()); await new Promise((r) => setTimeout(r, 0)); }, reload, fetch, store };
+  const window: { __ycCheckPageVersion?: () => void } = {};
+  new Function(...Object.keys(env), 'window', script)(...Object.values(env), window);
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  return { load: async () => { listeners.forEach((fn) => fn()); await settle(); }, again: async () => { window.__ycCheckPageVersion?.(); await settle(); }, reload, fetch, store };
 }
 
 describe('index.html version check', () => {
@@ -47,5 +49,14 @@ describe('index.html version check', () => {
       await p.load();
       expect(p.reload).not.toHaveBeenCalled();
     }
+  });
+
+  // A tab left open while the computer updated: the shim asks again once it reconnects.
+  it('can be asked again later, even on a page that was just fetched', async () => {
+    const p = page({ served: './assets/index-NEW.js', transferSize: 3000 });
+    await p.load();
+    await p.again();
+    await p.again();
+    expect(p.reload).toHaveBeenCalledTimes(1);
   });
 });

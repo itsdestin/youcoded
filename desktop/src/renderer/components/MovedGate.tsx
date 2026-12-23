@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AppIcon, ThemeMascot } from './Icons';
 import { Button } from './ui';
+import { FoldRow } from './ui/FoldRow';
+import { BugReportPopup } from './development/BugReportPopup';
 
 // Shown when another device took over a session: the local CC session is destroyed but its
 // tab stays and shows this. A page, not a timeline marker, because SESSION_REMOVE wipes the
@@ -15,13 +17,14 @@ interface Props {
   canResume?: boolean;
 }
 
-function Gate({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
+function Gate({ title, detail, below, children }: { title: string; detail?: string; below?: ReactNode; children: ReactNode }) {
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
       <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
       <p className={`text-sm text-fg font-medium ${detail ? 'mb-1' : 'mb-6'}`}>{title}</p>
       {detail && <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
-      <div className="flex gap-3">{children}</div>
+      <div className="flex flex-wrap justify-center gap-3">{children}</div>
+      {below}
     </div>
   );
 }
@@ -44,16 +47,35 @@ export default function MovedGate({ device, onExit, onResume, canResume = true }
   );
 }
 
+/** A report on a chat that ended by itself. Screen text of a chat that had talked may be the conversation, so only a
+ *  start that failed sends it along. */
+export function EndedReport({ open, onClose, talked, said }: { open: boolean; onClose: () => void; talked: boolean; said?: string }) {
+  return <BugReportPopup open={open} onClose={onClose} context={{ surface: 'Chat', ...(said && !talked ? { error: said } : {}) }} />;
+}
+
 /** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
-export function EndedGate({ talked, onClose, onAgain }: { talked: boolean; onClose: () => void; onAgain: () => void }) {
+export function EndedGate({ talked, said, onClose, onAgain }: { talked: boolean; said?: string; onClose: () => void; onAgain: () => void }) {
+  const [reporting, setReporting] = useState(false);
   return (
-    <Gate title="Session ended unexpectedly.">
+    <Gate
+      title="Session ended unexpectedly."
+      // The cover hides the terminal, so the program's own reason is carried onto it.
+      below={said && (
+        <FoldRow className="mt-4 w-full max-w-sm" title="Details">
+          <p className="text-2xs text-fg-2 font-mono whitespace-pre-wrap break-all select-text max-h-40 overflow-y-auto scroll-mask">{said}</p>
+        </FoldRow>
+      )}
+    >
+      <Button variant="secondary" size="lg" onClick={() => setReporting(true)}>
+        Report bug
+      </Button>
       <Button variant="secondary" size="lg" onClick={onClose}>
         Close
       </Button>
       <Button size="lg" onClick={onAgain}>
         {talked ? 'Resume' : 'Try again'}
       </Button>
+      <EndedReport open={reporting} onClose={() => setReporting(false)} talked={talked} said={said} />
     </Gate>
   );
 }
