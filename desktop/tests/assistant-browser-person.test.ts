@@ -427,3 +427,21 @@ describe('the browser resting while a download arrives', () => {
     await vi.waitFor(() => expect(stop).toHaveBeenCalled());
   });
 });
+
+describe('cancelling a download from the panel', () => {
+  it('stops it and takes the line away without calling it a failure', async () => {
+    const { service, page } = setup();
+    let fail!: (e: Error) => void;
+    const cancel = vi.fn(async () => { fail(new Error('canceled')); });
+    await service.personOpen('s', 'https://shop.example/');
+    page.handlers.download({ suggestedFilename: () => 'slow.zip', saveAs: () => new Promise<void>((_r, j) => { fail = j; }), cancel });
+    await vi.waitFor(() => expect(fail).toBeTruthy());
+    const { id } = service.state('s').download!;
+    await service.cancelDownload('s', id);
+    expect(cancel).toHaveBeenCalled();
+    const notes: string[] = [];
+    await vi.waitFor(() => { notes.push(...service.takeNotes('s')); expect(notes).toContain('The person cancelled a download.'); });
+    expect(notes.join(' ')).not.toContain('didn\'t finish');
+    expect(service.state('s').download).toBeNull();
+  });
+});

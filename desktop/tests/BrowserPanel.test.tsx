@@ -823,3 +823,13 @@ describe('leaving a page with unsaved changes', () => {
     expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 7, ok: true } });
   });
 });
+
+describe('a download that is still arriving', () => {
+  it('can be cancelled from its notice', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ download: { id: 3, name: 'slow.zip', status: 'saving' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', cancelDownload: 3 });
+  });
+});

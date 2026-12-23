@@ -23,13 +23,15 @@ import { shortcutLetter } from '../../utils/shortcut-letter';
 const dismissedDownloads = new Set<number>();
 
 /** The person's newest download: under way, saved (with where it is) or failed. */
-function DownloadNotice({ download: d }: { download: NonNullable<BrowserSessionState['download']> }) {
+function DownloadNotice({ sessionId, download: d }: { sessionId: string; download: NonNullable<BrowserSessionState['download']> }) {
   const [, redraw] = useState(0);
   if (dismissedDownloads.has(d.id)) return null;
   const file = d.status === 'done' ? d.path : undefined;
   return (
     <Callout tone={d.status === 'failed' ? 'danger' : 'info'} compact className="mx-3 my-2" role="status"
-      actions={file ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button> : undefined}
+      actions={file ? <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.showItemInFolder(file)}>Show in folder</Button>
+        : d.status === 'saving' ? <Button variant="secondary" size="sm" onClick={() => void bridge().open({ sessionId, cancelDownload: d.id }).catch((err) => announceFailed('cancel the download', err))}>Cancel</Button>
+        : undefined}
       onDismiss={d.status === 'saving' ? undefined : () => { dismissedDownloads.add(d.id); redraw((n) => n + 1); }}>
       <span className="break-all">{d.status === 'saving' ? `Downloading ${d.name}…` : d.status === 'done' ? `Downloaded ${d.name}` : `Couldn't download ${d.name}.`}</span>
     </Callout>
@@ -868,7 +870,7 @@ function ChatBrowserPanel({ sessionId, chatHidden, canAsk = true }: {
       </div>
       {/* The short error line (FieldError), never grey text that reads as a hint. */}
       {(state?.blocked || (openError && openError !== state?.error)) && <div className="px-3 py-1.5"><FieldError as="p">{state?.blocked || openError}</FieldError></div>}
-      {state?.download && <DownloadNotice download={state.download} />}
+      {state?.download && <DownloadNotice sessionId={sessionId} download={state.download} />}
       {info && !info.settings.explainerSeen && !explainerDismissed && (
         // The notice's button goes inside it through the shared box's actions.
         <Callout className="mx-3 my-2" title="The assistant's own browser" actionsPlacement="below"

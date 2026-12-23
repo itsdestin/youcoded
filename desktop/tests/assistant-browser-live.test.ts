@@ -98,6 +98,11 @@ beforeAll(async () => {
       res.end('downloaded content');
       return;
     }
+    if (u.pathname === '/stuck.bin') { // a download that never finishes
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="stuck.bin"', 'content-length': '1000000' });
+      res.write('some of it');
+      return;
+    }
     const body = PAGES[u.pathname]?.replace('LOCALHOST_FRAME', `http://localhost:${(server.address() as { port: number }).port}/form`);
     res.writeHead(body ? 200 : 404, { 'content-type': 'text/html' });
     res.end(body ?? '<title>Missing</title>not found');
@@ -632,6 +637,19 @@ describe('Browser, live', () => {
     service.answerDialog('s-leave', again.id, true);
     await vi.waitFor(() => expect(page.url().endsWith('/keys')).toBe(true));
     service.unwatch('s-leave');
+  }, 60_000);
+
+  live()('a stuck download can be cancelled', async () => {
+    await openForPerson(env, 's-stuck', `${base}/keys`);
+    const page = (await service.activePage('s-stuck', false))!;
+    await page.waitForLoadState('load');
+    (service as any).opts.downloadsDir = path.join(root, 'mine'); // the person's own Downloads folder
+    await openForPerson(env, 's-stuck', `${base}/stuck.bin`);
+    const d = await vi.waitFor(() => { const x = service.state('s-stuck').download; expect(x?.status).toBe('saving'); return x!; });
+    await service.cancelDownload('s-stuck', d.id);
+    const notes: string[] = [];
+    await vi.waitFor(() => { notes.push(...service.takeNotes('s-stuck')); expect(notes).toContain('The person cancelled a download.'); });
+    expect(service.state('s-stuck').download).toBeNull();
   }, 60_000);
 
   live()('invalid input is a clear error, never a crash', async () => {

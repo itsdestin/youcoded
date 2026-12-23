@@ -212,6 +212,7 @@ export class BrowserService extends EventEmitter {
   private crashReopenedAt = -Infinity;
   /** Downloads still arriving, by the panel's download id. */
   private saving = new Map<number, import('playwright-core').Download>();
+  private cancelled = new Set<number>();
   private readonly cachedVersions = new Map<string, string | null>();
   private readonly watchers = new Map<string, LiveView>();
   private readonly blankToClose = new Set<Page>();
@@ -1233,14 +1234,28 @@ export class BrowserService extends EventEmitter {
         ? `${who} to ${target}${warning}.`
         : `Downloaded a file to ${target}${warning}. Hand it to the person with the file-sharing tool if they want it.`);
     } catch (err) {
-      show('failed');
-      this.log('WARN', 'Browser: a download did not finish', { error: firstLine(err) });
-      e.notes.push(`A download didn't finish: ${firstLine(err)}`);
+      if (this.cancelled.delete(id)) e.notes.push('The person cancelled a download.');
+      else {
+        show('failed');
+        this.log('WARN', 'Browser: a download did not finish', { error: firstLine(err) });
+        e.notes.push(`A download didn't finish: ${firstLine(err)}`);
+      }
     } finally {
       // WHY: the file exists on disk now (or the download failed), so the name no longer needs holding.
       if (reserved) reservedDownloadPaths.delete(reserved);
       this.saving.delete(id);
     }
+  }
+
+  /** The panel's Cancel on "Downloading …": a stuck one had no way out. */
+  async cancelDownload(sessionId: string, id: number): Promise<void> {
+    const dl = this.saving.get(id);
+    const e = this.sessions.get(sessionId);
+    if (!dl || e?.download?.id !== id) return;
+    this.cancelled.add(id);
+    e.download = null;
+    this.emitState(sessionId);
+    await dl.cancel();
   }
 
   async screenshotPath(sessionId: string): Promise<string> {

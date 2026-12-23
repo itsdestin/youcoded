@@ -139,6 +139,8 @@ type BrowserOpenRequest =
   | { sessionId: string; zoom: number | 'auto' }
   /** OK or Cancel to the website's question (BrowserSessionState.dialog), with a text question's answer. */
   | { sessionId: string; dialog: { id: number; ok: boolean; text?: string } }
+  /** Cancel on the panel's "Downloading …" line. */
+  | { sessionId: string; cancelDownload: number }
   /** The row chosen from the drop-down (BrowserSessionState.picker). */
   | { sessionId: string; pick: { id: number; index: number } };
 
