@@ -242,7 +242,8 @@ export default function SyncSection({ autoOpen, onAutoOpenHandled }: SyncSection
       hasBackends: (status?.backends?.length ?? 0) > 0,
       syncInProgress: status?.syncInProgress ?? false,
       lastSyncEpoch: status?.lastSyncEpoch ?? null,
-      warnings: status?.warnings ?? [],
+      // As in the popup: the stored "No sync configured" lags the switch.
+      warnings: (status?.warnings ?? []).filter((w) => !(w.code === 'PERSONAL_NOT_CONFIGURED' && rowSpaces?.enabled)),
     },
     rowBox ? { enabled: true, box: rowBox, lastSyncAt: rowLastSyncAt } : null,
   );
