@@ -297,3 +297,11 @@ describe('reading a stranger\'s gist listing is size-capped', () => {
     await expect(makeListingReader(fetchFn)('a'.repeat(32))).rejects.toThrow(/too large/);
   });
 });
+
+describe('gist carrier: too many requests', () => {
+  it('GitHub\'s 429 is told as a limit, not as a refusal', async () => {
+    const client = { api: async () => ({ status: 429, json: {} }) };
+    await expect(publishGist({ client: client as any, fetchRaw: async () => ({ status: 404, text: '' }) }, { name: 'x', bytes: new Uint8Array([1]), contentId: 'sha256:x' }))
+      .rejects.toMatchObject({ code: 'RATE_LIMITED' });
+  });
+});
