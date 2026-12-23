@@ -48,6 +48,7 @@ describe('a score that never reached the server', () => {
     await waitFor(() => expect(submit).toHaveBeenCalledWith('flappy', 31));
     cleanup();
     mount(submit);
+    // settle: nothing more should be sent
     await new Promise((r) => setTimeout(r, 20));
     expect(submit).toHaveBeenCalledTimes(1);
   });
@@ -84,6 +85,7 @@ describe('a score that never reached the server', () => {
     await waitFor(() => expect(refuse).toHaveBeenCalledTimes(1));
     cleanup();
     mount(refuse);
+    // settle: nothing more should be sent
     await new Promise((r) => setTimeout(r, 20));
     expect(refuse).toHaveBeenCalledTimes(1);
   });
