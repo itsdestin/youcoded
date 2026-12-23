@@ -3,7 +3,7 @@
  * way markdown-blocks.ts cuts a list: each chunk is drawn once, with the header above it so its
  * columns and alignment read the same, and only its rows are put into the live table.
  */
-import { freezeChunks, resumeScan, standsAloneAfter, type OpenScanState } from './markdown-blocks';
+import { freezeChunks, holdsDefinition, resumeScan, standsAloneAfter, type OpenScanState } from './markdown-blocks';
 
 export interface TableScan extends OpenScanState {
   kind: 'table';
@@ -41,6 +41,7 @@ export function scanOpenTable(source: string, prev?: TableScan | null): TableSca
       kind: 'table', source, at: head[0], bad: false, head: source.slice(head[0], head[1]),
       itemStarts: [], itemCount: 0, scanned: head[1], chunks: [], ends: [],
     };
+    if (holdsDefinition(source.slice(head[0]))) return { ...s, bad: true };
   }
   // Every complete line after the delimiter must be a row, up to a blank line, which ends the table: what
   // follows is drawn with the live tail, and the finished rows stay as they are.

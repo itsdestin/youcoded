@@ -765,6 +765,7 @@ describe('MarkdownContent while a reply streams in', { timeout: CPU_BOUND_WALL_L
     ['spaced-out steps with code, numbered from 3, then a paragraph', `Do this:\n\n${many(22, (i) => step(i, i + 3))}After **all** that, done.\n\nBye.\n`],
     ['a spaced-out bullet list with nested items', `${many(30, (i) => `- ${words(2)}\n\n  more of item ${i}\n  - child\n\n`)}# End\n`],
     ['a spaced-out list that turns tight', `${many(25, (i) => `- item ${i} ${words(2)}\n\n`)}- last\n- tight\n`],
+    ['a list citing footnotes defined under it', `${many(30, (i) => `- claim ${i}[^${i % 3}] ${words(2)}\n\n`)}[^0]: one\n[^1]: two\n[^2]: three\n`],
     ['a table under its intro line, then text', `Here:\n| key | what | n |\n|:--|:-:|--:|\n${rows}\nThat is all.\n`],
     ['a table with a column too few in its header', `| a | b |\n|--|--|--|\n${rows}`],
     ['a table after other blocks, ended by a heading', `# Top\n\ntext\n\n| key | what | n |\n|---|---|---|\n${rows}| short |\n## Next\n`],

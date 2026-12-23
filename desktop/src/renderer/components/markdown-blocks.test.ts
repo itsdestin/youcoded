@@ -461,6 +461,19 @@ describe('splitOpenList on spaced-out lists', () => {
   });
 });
 
+describe('a tight list followed by a blank line', () => {
+  const tight = Array.from({ length: 50 }, (_, i) => `- a ${i}\n`).join('');
+
+  it('is drawn whole when what follows may be one more item, which would space the list out', () => {
+    for (const next of ['-\n', '-\titem\n', '- ', '-', '  more']) expect(splitOpenList(`${tight}\n${next}`), JSON.stringify(next)).toBeNull();
+  });
+
+  // Drawing it whole for one update replaces every item on the page.
+  it('keeps its chunks while a bold or numbered paragraph starts under it', () => {
+    for (const next of ['*', '**Note', '2', '2024 was', '+']) expect(splitOpenList(`${tight}\n${next}`), JSON.stringify(next)).not.toBeNull();
+  });
+});
+
 describe('scanOpenTable', () => {
   const rows = (n: number) => Array.from({ length: n }, (_, i) => `| ${i} | ${'cell '.repeat(10)} |\n`).join('');
   const head = '| a | b |\n|:--|--:|\n';

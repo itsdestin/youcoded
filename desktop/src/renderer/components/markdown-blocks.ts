@@ -945,7 +945,7 @@ const LIST_MARKER = /^(?:([-+*])|(\d{1,9})([.)]))( {1,4})(?=\S)/;
 const LIST_ITEM_NOT_PLAIN = /^(?:[`~]{3}|#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<|\||\[[ xX]\](?:\s|$)|\[[^\]]*\]:|[-=]+\s*$|\t)/;
 // A column-0 line that is not a marker but only continues the item's paragraph: starts with a
 // letter or any non-ASCII character, never a character that can open another kind of block.
-const LAZY_START = /^[A-Za-z\u0080-\uffff]/;
+const LAZY_START = /^[A-Za-z\u00a0-\uffff]/;
 // Looser than LIST_MARKER, to find where a list might start: any marker line.
 const ANY_MARKER = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
 
@@ -963,8 +963,14 @@ export function standsAloneAfter(before: string): boolean {
   }
   if (open) return false;
   // ...and no definitions: the finished chunks would show a literal "[foo]".
-  return !/(?:^|\n)[ \t>*+\-0-9.)]*\[[^\]\n]*\]:/.test(before);
+  return !holdsDefinition(before);
 }
+
+/**
+ * A link or footnote definition. Finished chunks are separate documents, so none may be in the block, before
+ * it OR after it (footnotes are listed under the list that cites them).
+ */
+export const holdsDefinition = (text: string) => /(?:^|\n)[ \t>*+\-0-9.)]*\[[^\]\n]*\]:/.test(text);
 
 /**
  * Where a list that ENDS `source` starts, or -1. Text may precede it (a bubble
@@ -1021,6 +1027,7 @@ export function resumeScan<S extends OpenScanState>(source: string, prev: S | nu
   if (prev.bad) return prev; // a bad line is final, whatever follows it
   // Line endings were checked once; text arriving later was not.
   if (source.indexOf('\r', prev.source.length) !== -1) return { ...prev, source, bad: true };
+  if (holdsDefinition(source.slice(lineStart(source, prev.source.length)))) return { ...prev, source, bad: true };
   prev.itemStarts.length = prev.itemCount;
   return { ...prev, source };
 }
@@ -1064,6 +1071,7 @@ export function scanOpenList(source: string, prev?: ListScan | null): ListScan |
       itemStarts: [], itemCount: 0, scanned: at, lastKind: 'marker', offset: 0, chunks: [], ends: [],
       loose: null, blank: false, innerBlank: false, fence: null,
     };
+    if (holdsDefinition(source.slice(at))) return { ...s, bad: true };
   }
   const scan = s;
   const fail = () => { scan.bad = true; return scan; };
@@ -1112,7 +1120,7 @@ export function scanOpenList(source: string, prev?: ListScan | null): ListScan |
       s.lastKind = 'indented';
     } else if (LAZY_START.test(line) && s.lastKind !== 'indented' && !s.blank && !s.fence) {
       s.lastKind = 'lazy';
-    } else if (s.blank && !s.fence && line[0] !== '\t') {
+    } else if (s.blank && !s.fence && line[0] !== '\t' && !ANY_MARKER.test(line)) {
       // Text or another block under a blank line: the list is over. What follows is drawn with the live tail,
       // and the finished items stay as they are.
       break;
@@ -1149,11 +1157,24 @@ export function splitOpenList(whole: string, prev?: ListScan | null): OpenListSp
   return listSplitOf(whole, scanOpenList(whole, prev));
 }
 
+/**
+ * Whether the line still being typed may turn out to belong to the list. Only its OWN marker: "**Note:**"
+ * under a "-" list must not redraw the whole list.
+ */
+function mayBeNextItem(rest: string, scan: ListScan): boolean {
+  if (/^[ \t]/.test(rest)) return true;
+  if (!scan.ordered) return rest[0] === scan.marker && /^.(?:[ \t]|$)/.test(rest);
+  const number = /^\d{1,9}/.exec(rest)?.[0];
+  if (!number) return false;
+  const after = rest.slice(number.length);
+  return after === '' || (after[0] === scan.marker && /^.(?:[ \t]|$)/.test(after));
+}
+
 /** The split for a scan already made (so a caller can keep the scan, even a bad one, for the next update). */
 export function listSplitOf(whole: string, scan: ListScan | null): OpenListSplit | null {
   if (!scan || scan.bad || scan.chunks.length === 0) return null;
   // A tight list, a blank line, and the start of what may be another item: that would space the whole list out.
-  if (scan.loose === false && scan.blank && /^(?:[ \t]|[-+*](?:[ \t]|$)|\d{1,9}(?:[.)](?:[ \t]|$)|$))/.test(whole.slice(scan.scanned))) return null;
+  if (scan.loose === false && scan.blank && mayBeNextItem(whole.slice(scan.scanned), scan)) return null;
   const tailAt = scan.itemStarts[scan.ends[scan.ends.length - 1]];
   return { prefix: whole.slice(0, scan.at), ordered: scan.ordered, start: scan.start, chunks: scan.chunks, tail: whole.slice(tailAt), scan };
 }
