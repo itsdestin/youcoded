@@ -457,7 +457,7 @@ export class SessionStore {
         const e = line as TranscriptEvent;
         if (e && typeof e === 'object' && e.type === 'user-message' && e.data?.text != null) {
           // Shorten path tokens for display without rewriting the persisted text.
-          title = shortenPathTokens(stripLeadingAttachmentPaths(String(e.data.text))).slice(0, DERIVED_TITLE_MAX);
+          title = shortenPathTokens(stripLeadingAttachmentPaths(String(e.data.text))).replace(/\s+/g, ' ').trim().slice(0, DERIVED_TITLE_MAX);
           break;
         }
       }
