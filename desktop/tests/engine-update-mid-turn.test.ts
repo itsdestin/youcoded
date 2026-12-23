@@ -62,6 +62,7 @@ describe('the engine while a turn is open', () => {
     const progress = vi.fn();
     let done = false;
     const waiting = (mgr as any).waitForReplyBeforeSwap({ binaryPath: '/new' }, progress).then(() => { done = true; });
+    // settle: several 5 ms polls go by, so a swap that ignored the open turn would have finished
     await new Promise((r) => setTimeout(r, 30));
     expect(done).toBe(false);
     expect(progress).toHaveBeenCalledWith({ kind: 'waiting' });
