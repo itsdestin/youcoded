@@ -2540,9 +2540,11 @@ function AppInner() {
         onRunCommand={(command) => {
           if (!sessionId) {
             // With no chat open, the theme builder opens the new-chat dialog with the command waiting.
-            if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
+            if (command.startsWith('/theme-builder')) { setSettingsOpen(false); setPageCreate(THEME_NEW_CHAT); return; }
             setToast('Open a conversation first, then try again.'); return;
           }
+          // Settings would cover the chat the command runs in.
+          setSettingsOpen(false);
           // WHY a module: an Antigravity chat runs it as if typed in its message box; the others as before (run-settings-command.ts).
           runSettingsCommand(command, {
             sessionId,

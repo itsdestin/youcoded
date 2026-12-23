@@ -590,6 +590,15 @@ describe('App: screens open, close and take Escape one at a time', () => {
     expect(settingsOpen()).toBe(false);
   });
 
+  it('Build new theme closes Settings, so the chat it runs in is seen', async () => {
+    await mount(1);
+    const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
+    await click(button('Settings'), 'settings');
+    await click(button(/Appearance/, $('.settings-drawer')!), 'appearance');
+    await click(button(/Build new theme/), 'build new theme');
+    expect(settingsOpen()).toBe(false);
+  });
+
   it('update, marketplace, settings and a popup over settings; Escape never reaches the assistant while one is open', async () => {
     await mount(2);
     const [a] = app.sessionIds;
