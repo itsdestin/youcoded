@@ -37,7 +37,7 @@ interface Options {
 }
 export type RecorderPhase = 'idle' | 'recording' | 'saving';
 /** A finished recording on its way to disk. Kept in memory when saving fails, so the speech is not lost. */
-interface Job { where: string; wav: Uint8Array; taken: ArrayBuffer[] | null; auto?: 'limit' | 'lost'; error?: string }
+interface Job { where: string; wav: Uint8Array; taken: ArrayBuffer[] | null; auto?: 'limit' | 'lost'; error?: string; retried?: boolean }
 
 const defaultDeps = (): RecorderDeps => ({
   openMic: openRecordingMic,
@@ -104,8 +104,9 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   }, [available, reset, setBoth]);
 
   // By chat: a recording that could not be saved waits in its own chat for Try again or Discard.
-  const [unsavedJobs, setUnsavedJobs] = useState<Record<string, Job>>({});
-  const forget = useCallback((where: string) => setUnsavedJobs(({ [where]: _gone, ...rest }) => rest), []);
+  // A list: a second failure in the same chat (a full disk) must not replace the first one's sound.
+  const [unsavedJobs, setUnsavedJobs] = useState<Record<string, Job[]>>({});
+  const forget = useCallback((gone: Job) => setUnsavedJobs((m) => ({ ...m, [gone.where]: (m[gone.where] ?? []).filter((j) => j !== gone) })), []);
 
   /** Save, write out, attach. A save that fails (answered or thrown) keeps the job. */
   const persist = useCallback(async (job: Job) => {
@@ -116,7 +117,12 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     // answers with is final.
     const save = () => bridge!.saveRecording(where, wav);
     const saved = await save().catch(() => save()).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
-    if (!saved.ok) { setUnsavedJobs((m) => ({ ...m, [where]: { ...job, error: saved.error } })); return; }
+    if (!saved.ok) {
+      // A retry that fails goes back ahead of newer ones: it is the one the person is looking at.
+      const kept = { ...job, error: saved.error, retried: false };
+      setUnsavedJobs((m) => ({ ...m, [where]: job.retried ? [kept, ...(m[where] ?? [])] : [...(m[where] ?? []), kept] }));
+      return;
+    }
     rememberRecording(saved.path, wav);
     let writtenCopy: string | undefined;
     if (taken) {
@@ -164,15 +170,15 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
   useEffect(() => { if (pinned.current !== sessionId) leave(); }, [sessionId, leave]);
   useEffect(() => leave, [leave]);
 
-  const job = unsavedJobs[sessionId];
+  const job = unsavedJobs[sessionId]?.[0];
   const retry = useCallback(async () => {
     if (!job || phaseRef.current !== 'idle') return;
-    forget(job.where);
+    forget(job);
     pinned.current = job.where;
     setBoth('saving');
-    try { await persist(job); } finally { finishSaving(); }
+    try { await persist({ ...job, retried: true }); } finally { finishSaving(); }
   }, [job, forget, setBoth, persist, finishSaving]);
-  const discard = useCallback(() => { if (job) forget(job.where); }, [job, forget]);
+  const discard = useCallback(() => { if (job) forget(job); }, [job, forget]);
   const unsaved = job ? { error: job.error ?? '' } : null;
 
   return { available, phase, level, seconds, micSilent, unsaved, retry, discard, start, stop: () => stop(), cancel };

@@ -220,4 +220,18 @@ describe('useRecorder', () => {
     await act(async () => { await result.current.stop(); });
     expect(saveRecording.mock.calls[0][0]).toBe('s1'); rerender({ id: 's1' });
   });
+  it('a second recording that cannot be saved does not replace the first one waiting', async () => {
+    saveRecording.mockResolvedValueOnce({ ok: false, error: 'full 1' } as any).mockResolvedValueOnce({ ok: false, error: 'full 2' } as any);
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps() }));
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    await act(async () => { await result.current.start(); }); speak(10);
+    await act(async () => { await result.current.stop(); });
+    expect(result.current.unsaved?.error).toBe('full 1');
+    await act(async () => { await result.current.retry(); });
+    expect(result.current.unsaved?.error).toBe('full 2');
+    await act(async () => { await result.current.retry(); });
+    expect(result.current.unsaved).toBeNull();
+    expect(onAttach.mock.calls.map((c) => c[0].durationSec)).toEqual([2, 1]);
+  });
 });
