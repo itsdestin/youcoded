@@ -114,8 +114,8 @@ artifacts.rename#0 | artifacts:rename {} wait 30000 | = | = | reject unsupported
 artifacts.rename#1 | artifacts:rename {"projectRoot":"s0","artifactId":"s1","newName":"s2"} wait 30000 | = | = | reject unsupported
 artifacts.rename#2 | artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"newName":3} wait 30000 | = | = | reject unsupported
 artifacts.resolvePath#0 | artifacts:resolve-path {} wait 30000 | = | = | reject unsupported
-artifacts.resolvePath#1 | artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} wait 30000 | = | = | reject unsupported
-artifacts.resolvePath#2 | artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} wait 30000 | = | = | reject unsupported
+artifacts.resolvePath#1 | artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2","at":"s3"} wait 30000 | = | = | reject unsupported
+artifacts.resolvePath#2 | artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3,"at":true} wait 30000 | = | = | reject unsupported
 artifacts.save#0 | artifacts:save {} wait 30000 | = | = | reject unsupported
 artifacts.save#1 | artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3"} wait 30000 | = | = | reject unsupported
 artifacts.save#2 | artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true} wait 30000 | = | = | reject unsupported

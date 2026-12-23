@@ -27,7 +27,6 @@ describe('side files between two real services', () => {
     const there = path.join(B.claudeDir, '-synthetic-project', ID, 'subagents', 'agent-a1.jsonl');
     let swept = false; void B.svc.sideSweep().then(() => { swept = true; }); await W.until(() => swept, 'the background pass finished', 600_000);
     expect(fs.existsSync(there), 'kept in the Mesh\'s own folder, not yet in Claude\'s').toBe(false);
-    expect(await B.svc.sideStatus(CHAT)).toMatchObject({ state: 'here' });
     expect(await B.svc.keepsOldChatsInFull()).toBe(false);
     const step = B.svc.fetchSideFiles(CHAT, A.svc.status().deviceId);
     let result: Awaited<typeof step> | null = null; void step.then((r) => { result = r; });
@@ -39,7 +38,6 @@ describe('side files between two real services', () => {
     let answer: Awaited<typeof off> | null = null; void off.then((r) => { answer = r; });
     await W.until(() => answer !== null, 'the step gave up', 600_000);
     expect(answer).toMatchObject({ ok: false });
-    expect(await B.svc.sideStatus(CHAT)).toMatchObject({ state: 'missing', fromName: 'A' });
   }, 180_000);
 
   it('the chat\'s own device gets its files back after a clean-up, and a device that continues it while that one is off says what it lacks, then has it', async () => {
@@ -66,7 +64,6 @@ describe('side files between two real services', () => {
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     await run(B.svc.restoreBeforeStart(CHAT, 60_000));
     await run(B.svc.sideSweep());
-    expect(await B.svc.sideStatus(CHAT)).toMatchObject({ state: 'missing', fromName: 'A' });
     A.carrier.setOnline(true);
     await W.elapse(30_000, 1_000);
     await run(B.svc.sideSweep()); await run(B.svc.sideSweep());

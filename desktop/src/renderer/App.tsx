@@ -157,6 +157,7 @@ import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
 import FloatingNotices from './components/FloatingNotices';
 import HostFilePicker from './components/HostFilePicker';
+import { AttachedFileViewer } from './components/AttachedFileViewer';
 import { showRoutineToast } from './state/floating-notices';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import { BugReportPopup } from './components/development/BugReportPopup';
@@ -2946,6 +2947,7 @@ function AppInner() {
       <StartupNotices />
       <FloatingNotices />
       <HostFilePicker />
+      <AttachedFileViewer />
       {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
       {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}
       {takeoverPrompt && <TakeoverDialog prompt={takeoverPrompt} onAnswer={resolveTakeover} />}

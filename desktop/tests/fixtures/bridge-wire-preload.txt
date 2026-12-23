@@ -106,9 +106,9 @@ artifacts.removeRecord#2 | invoke artifacts:remove-record {"projectRoot":{"sessi
 artifacts.rename#0 | invoke artifacts:rename {"projectRoot":"<undefined>","artifactId":"<undefined>","newName":"<undefined>"} | = | = | =
 artifacts.rename#1 | invoke artifacts:rename {"projectRoot":"s0","artifactId":"s1","newName":"s2"} | = | = | =
 artifacts.rename#2 | invoke artifacts:rename {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"artifactId":{"raw":true},"newName":3} | = | = | =
-artifacts.resolvePath#0 | invoke artifacts:resolve-path {"projectRoot":"<undefined>","path":"<undefined>","sessionId":"<undefined>"} | = | = | =
-artifacts.resolvePath#1 | invoke artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2"} | = | = | =
-artifacts.resolvePath#2 | invoke artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3} | = | = | =
+artifacts.resolvePath#0 | invoke artifacts:resolve-path {"projectRoot":"<undefined>","path":"<undefined>","sessionId":"<undefined>","at":"<undefined>"} | = | = | =
+artifacts.resolvePath#1 | invoke artifacts:resolve-path {"projectRoot":"s0","path":"s1","sessionId":"s2","at":"s3"} | = | = | =
+artifacts.resolvePath#2 | invoke artifacts:resolve-path {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true},"sessionId":3,"at":true} | = | = | =
 artifacts.save#0 | invoke artifacts:save {"projectRoot":"<undefined>","projectId":"<undefined>","projectName":"<undefined>","artifactId":"<undefined>","content":"<undefined>","sessionId":"<undefined>"} | = | = | =
 artifacts.save#1 | invoke artifacts:save {"projectRoot":"s0","projectId":"s1","projectName":"s2","artifactId":"s3","content":"<undefined>","sessionId":"<undefined>"} | = | = | =
 artifacts.save#2 | invoke artifacts:save {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"projectId":{"raw":true},"projectName":3,"artifactId":true,"content":"<undefined>","sessionId":"<undefined>"} | = | = | =

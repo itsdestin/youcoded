@@ -34,6 +34,8 @@ export interface FilesTransportOptions {
   now?: () => number;
   /** Moves a file to the system trash (see MeshProject's `trash`). */
   trash?: (absPath: string) => Promise<void>;
+  /** See ProjectOptions.counterDir. */
+  counterDir?: string;
 }
 
 export class MeshFilesTransport {
@@ -46,7 +48,7 @@ export class MeshFilesTransport {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
       group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online,
-      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash,
+      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash, counterDir: this.o.counterDir,
       ...r.extra,
     });
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);

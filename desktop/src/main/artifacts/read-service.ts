@@ -30,6 +30,7 @@ export function isWithinRoot(resolved: string, root: string, sep: string = path.
 import type { FolderPage, FolderSort } from '../../shared/artifacts/folder-page';
 import { readFolders } from '../saved-folders';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER, phoneDeniedByName } from '../phone-read-deny';
+import { isKeptAttachment } from '../mesh/side-files/list';
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 
@@ -476,6 +477,8 @@ export async function authorizeBytesRead(absolutePath: unknown, extraRoots: read
     return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
   }
   const canon = canonicalize(realPath, null);
+  // a file attached to a chat on another device, as the Mesh keeps it here
+  if (!isSensitivePath(canon) && await isKeptAttachment(realPath)) return { ok: true, realPath };
   // Saved and indexed roots, plus open chats' folders when a phone asks (extraRoots). The one other exception: the
   // recorder's own files under ~/.youcoded/recordings.
   if (!isSensitivePath(canon) && isOwnRecordingFile(realPath, (await recordingsRootReal(os.homedir())) ?? '')) return { ok: true, realPath };

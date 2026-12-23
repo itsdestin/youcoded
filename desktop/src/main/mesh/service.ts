@@ -30,6 +30,7 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
+import { holdsSame } from './side-files/place';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
@@ -57,7 +58,7 @@ import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow, needsContinue } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
-import { SideFiles, type SideChat, type SideResult, type SideStatus } from './side-files/sync';
+import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
 import { oldChatsBytes } from './old-chats-size';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
@@ -1737,11 +1738,23 @@ export class MeshService {
     await this.#side?.placeHere(chat, stop);
   }
   /** A message with attached files went into a chat of this device: keep copies for the other devices. */
-  attachmentCopy(recorded: string): Promise<string | null> { return this.#side?.attachment(recorded) ?? Promise.resolve(null); }
+  /** The copy held here of a file attached under `recorded`, when the path itself should not be opened: nothing is there, or (for a message's own chip, `at`) it has changed since. */
+  async attachmentCopy(recorded: string, o: { at?: number; chats?: string[]; lookAtPath?: boolean } = {}): Promise<{ copy?: string; use?: boolean; arriving?: boolean } | null> {
+    const { at } = o;
+    // the wait is cut short of a phone's time limit for one answer; the screen asks again
+    const copy = await this.#side?.attachment(recorded, { at, chats: o.chats, waitMs: 10_000 }); if (!copy) return null;
+    if (copy === 'arriving') return { arriving: true };
+    if (o.lookAtPath === false) return { copy, use: true };
+    const there = await fs.promises.stat(recorded).then(() => true, () => false /* benign: not here: that is the point */);
+    return { copy, use: !there || (at !== undefined && !(await holdsSame(recorded, copy))) };
+  }
+  attachmentDir(chat: string): string | null { return this.#side?.attachmentDir(chat) ?? null; }
+  fetchAttached(chat: string): Promise<void> { return this.#side?.fetchAttached(chat) ?? Promise.resolve(); }
   attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> { return this.#side?.attachedElsewhere(chat) ?? Promise.resolve([]); }
   keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
   /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
   async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
+    if (limitMs <= 0) return; // WHY a zero timer fires a moment late, and a quick write would slip in ahead of it
     const limit = AbortSignal.timeout(limitMs);
     const late = new Promise<void>((done) => limit.addEventListener('abort', () => done(), { once: true }));
     // WHY the limit is also asked before every write: past it the program is starting, and nothing may be written under it
@@ -1856,7 +1869,7 @@ export class MeshService {
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
     this.#files = new MeshFilesTransport({
-      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem,
+      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem, counterDir: path.join(this.dir, 'files', 'seen'),
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
@@ -2809,8 +2822,6 @@ export class MeshService {
   }
   /** THE MOVE'S STEP (side-files/sync.ts `fetchSideFiles`): after the chat's file is placed here, before its program starts. `signal` = "go on without". */
   async fetchSideFiles(chat: string, from: string, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<SideResult> { return this.#side ? this.#side.fetchSideFiles(chat, from, o) : { ok: false, reason: 'error', missing: { files: 0, bytes: 0 } }; }
-  /** For a screen: is the work beside this chat here, and if not, which device has it. */
-  async sideStatus(chat: string): Promise<SideStatus | null> { return this.#side ? this.#side.status(chat) : null; }
   async sideSweep(): Promise<void> { await this.#side?.sweep(); }
 
   // ---------------------------------------------------------------- incoming frames

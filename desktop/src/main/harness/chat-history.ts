@@ -169,7 +169,7 @@ export class ChatHistory {
     // Portable records cite earlier events, with or without a private checkpoint.
     this.deps.store.hydrateReferences(sessionId, persisted);
     // Pictures are preloaded because the rebuild is synchronous; the limits are this session's provider's.
-    const readImage = await preloadImages(rebuildImagePaths(persisted), session.profileSnapshot.imageLimits, () => !current());
+    const readImage = await preloadImages(rebuildImagePaths(persisted), session.profileSnapshot.imageLimits, () => !current(), sessionId);
     check();
     // Whether plain-text thinking is rebuilt depends on this route and setting.
     const thinking = session.thinkingRebuildMode();

@@ -33,12 +33,12 @@ export function hasAndroidHost(): boolean {
 }
 
 /** Rejects in a browser or if unanswered. */
-export function invokeAndroidHost(type: string, payload?: unknown): Promise<any> {
+export function invokeAndroidHost(type: string, payload?: unknown, timeoutMs = HOST_TIMEOUT_MS): Promise<any> {
   const host = hostObject();
   if (!host) return Promise.reject(new Error('This is only available in the Android app.'));
   const id = `host-${Date.now()}-${++hostCounter}`;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, HOST_TIMEOUT_MS);
+    const timer = setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, timeoutMs);
     hostPending.set(id, { resolve, reject, timer });
     try {
       // Android exposes this object to EVERY frame (previews, Pages), so calls carry this run's

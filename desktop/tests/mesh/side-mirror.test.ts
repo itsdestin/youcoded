@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SideFiles, type SideChat, type SideFilesOptions } from '../../src/main/mesh/side-files/sync';
-import { CC_CHAT, CC_ID, NATIVE_CHAT, PROJECT, claudeChat, home, nativeChat, put, type Home } from './side-kit';
+import { CC_CHAT, CC_ID, NATIVE_CHAT, PROJECT, claudeChat, home, nativeChat, put, type Home, stateOf } from './side-kit';
 import { A_HEX, B_HEX, lane } from './side-lane';
 import { tmp } from './helpers';
 
@@ -37,7 +37,7 @@ describe('side files of a chat that does not run here', () => {
     await B.s.sweep();
     expect(claude(b)).toEqual([]);
     expect(all(path.join(B.dir, 'files')).length).toBeGreaterThan(5);
-    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
     const sent = w.l.bytes; w.l.off.add(A_HEX);
     await B.s.opened(CC_CHAT);                                          // the other computer is off: they are already here
     expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
@@ -50,16 +50,16 @@ describe('side files of a chat that does not run here', () => {
     w.device(A_HEX, a); const B = w.device(B_HEX, b);
     await B.s.sweep(); await B.s.opened(CC_CHAT);
     fs.rmSync(path.join(b.projects, PROJECT, CC_ID), { recursive: true });
-    expect((await B.s.status(CC_CHAT)).state).toBe('here');              // still on this computer
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');              // still on this computer
     w.l.off.add(A_HEX);
     await B.s.opened(CC_CHAT);
     expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
     fs.rmSync(path.join(b.projects, PROJECT, CC_ID), { recursive: true });
     fs.rmSync(path.join(B.dir, 'files'), { recursive: true });
-    expect(await B.s.status(CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
+    expect(await stateOf(B.s, CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
     w.l.off.delete(A_HEX);
     await B.s.sweep();                                                   // nothing new was said
-    expect((await B.s.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B.s, CC_CHAT)).state).toBe('here');
     await B.s.opened(CC_CHAT);
     expect(fs.readFileSync(result(b), 'utf8')).toBe('long result');
   }, 60_000);
@@ -71,7 +71,7 @@ describe('side files of a chat that does not run here', () => {
     fs.rmSync(path.join(a.projects, PROJECT, CC_ID), { recursive: true }); fs.rmSync(path.join(a.claude, 'tasks'), { recursive: true });
     w.chats[0].stamp = '2';
     await A.s.sweep();
-    expect((await A.s.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(A.s, CC_CHAT)).state).toBe('here');
     await A.s.opened(CC_CHAT);
     expect(fs.readFileSync(result(a), 'utf8')).toBe('long result');
     expect(fs.readFileSync(path.join(a.claude, 'tasks', CC_ID, '1.json'), 'utf8')).toContain('pending');
