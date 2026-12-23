@@ -27,6 +27,7 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // Tool inputs are unknown-typed JSON from the model. Never `input.x as string`: a truthy object passes `|| ''` and
 // crashes basename() or React rendering. asString treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { appToolOf } from '../../utils/app-tool-words';
 import { documentOutline } from '../../utils/document-outline';
 import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
 import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
@@ -374,6 +375,24 @@ function DocumentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
     <div className="space-y-2">
       <ToolFilePreview fp={asString(tool.input.file_path)} sessionId={sessionId} />
       {outline && <CollapsibleBlock maxLines={20}>{outline}</CollapsibleBlock>}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
+/** The comment tools: the file (opening it shows its comments), the words commented on and what was said. */
+function CommentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const place = (tool.input.newSelector ?? tool.input.selector) as { selector?: { exact?: unknown; cell?: unknown; sheet?: unknown } } | undefined;
+  const quote = asString(place?.selector?.exact);
+  const cell = [asString(place?.selector?.sheet), asString(place?.selector?.cell)].filter(Boolean).join(' ');
+  const said = asString(tool.input.text);
+  return (
+    <div className="space-y-2">
+      <ToolFilePreview fp={asString(tool.input.path)} sessionId={sessionId} />
+      {quote && <div className="text-xs text-fg-muted break-words">On “{quote}”</div>}
+      {cell && <div className="text-xs text-fg-muted">On cell {cell}</div>}
+      {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
+      {appToolOf(tool.toolName)?.bare === 'ReadFileComments' && tool.response && <CollapsibleBlock maxLines={20}>{tool.response}</CollapsibleBlock>}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
@@ -1358,6 +1377,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
     }
     // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
     if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} />;
+    // Every spelling of the comment tools (native bare, Claude Code and Antigravity `mcp__…`).
+    if (appToolOf(tool.toolName)?.kind === 'comments') return <CommentView tool={tool} sessionId={sessionId} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;

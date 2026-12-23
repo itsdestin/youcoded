@@ -123,3 +123,15 @@ describe('a Claude Code Workflow card', () => {
     expect(c.textContent).not.toContain('Task "Two quick checks"');
   });
 });
+
+describe('a comment card is words and the file, not the raw call', () => {
+  it('shows what was commented on and what was said', () => {
+    const c = renderBody(tool('mcp__youcoded-doc-comments-4cd5f4f7__AddComment', {
+      path: '/a/essay.docx', text: 'Say when.', selector: { kind: 'text', selector: { exact: 'soon after' } },
+    }, 'ok'));
+    expect(c.textContent).toContain('essay.docx');
+    expect(c.textContent).toContain('On “soon after”');
+    expect(c.textContent).toContain('Say when.');
+    expect(c.textContent).not.toContain('selector');
+  });
+});
