@@ -123,6 +123,10 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val state by BackendService.state.collectAsStateWithLifecycle()
                     val s0 = state
+                    // The assistant restarting under a loaded page reloads it: cover it and say so, rather than blink.
+                    LaunchedEffect(s0 is BackendService.State.Starting) {
+                        if (s0 is BackendService.State.Starting && loadedToken != null) pageReady.value = false
+                    }
                     // The page loads UNDER the loading screen, which fades only on pageReady, so no half-drawn frames show.
                     val covered = !pageReady.value && s0 !is BackendService.State.Failed
                     if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -224,7 +228,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             val started = System.currentTimeMillis()
             while (!pageReady.value) {
                 delay(150)
-                webView?.evaluateJavascript("!!window.__ycBootReady") { if (it == "true") pageReady.value = true }
+                // The address check: after a restart the old page is still there, already "ready", until the new one loads.
+                webView?.evaluateJavascript("!!window.__ycBootReady && location.search.includes('bridgeToken=${ready.token}')") { if (it == "true") pageReady.value = true }
                 if (System.currentTimeMillis() - started > 20_000) pageReady.value = true
             }
         }
