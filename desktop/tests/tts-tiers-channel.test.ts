@@ -7,7 +7,7 @@ const basicDownload = vi.fn(async () => ({ ok: true }));
 const basicAck = vi.fn();
 // One fake voice service: the basic voice is the only downloadable one.
 vi.mock('../src/main/voice/tts-handlers', () => ({
-  getTtsService: () => ({ speak: basicSpeak, stop: vi.fn(), voiceState: () => ({ state: 'needs-download', sizeMb: 64 }), download: basicDownload, ack: basicAck }),
+  getTtsService: () => ({ speak: basicSpeak, stop: vi.fn(), voiceState: () => ({ state: 'needs-download', sizeMb: 64 }), download: basicDownload, ack: basicAck, watch: vi.fn() }),
   basicDefaultsToThisComputer: () => true,
 }));
 
