@@ -56,6 +56,9 @@ export type ShareDone = {
   onSave?: () => void;
 };
 
+/** Whether step 1 has anything to show. */
+export const hasSummary = (s: { changes: string[]; entriesLine: string | null }) => s.changes.length > 0 || !!s.entriesLine;
+
 /** The Share popup, three steps, as drawn. Every word that was a Money sample is now a prop; the state machine (what step, what is
  *  loading, what failed) lives in `ShareFlow` (PageSharing.tsx), which passes `status` for anything the drawings do not show
  *  (the shared loading and error parts) and `body` to say whether the steps' own content or just that status is drawn. */
@@ -65,7 +68,9 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
   onPick?: (who: Who) => void; done?: ShareDone;
   status?: React.ReactNode; statusOnly?: boolean; footerBusy?: boolean;
 }) {
-  const n = step === 'summary' ? 1 : step === 'who' ? 2 : 3;
+  // With nothing changed and no entries, step 1 would be an empty popup, so it is not counted or gone back to.
+  const skipped = !!summary && !hasSummary(summary);
+  const n = (step === 'summary' ? 1 : step === 'who' ? 2 : 3) - (skipped && step !== 'summary' ? 1 : 0);
   const stack = 'flex flex-col gap-2 [&>*]:w-full';
   // WHY the footer only on step 1 and the last: the "who" step is two rows that go on when pressed (the Add a page popup's
   // way), and its way back is the popup's own back arrow (guide "A page inside a popup"), not a button.
@@ -74,17 +79,19 @@ export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, sum
     : step === 'done' ? <div className={stack}><Button onClick={onClose}>Done</Button></div> : undefined;
   return (
     <Dialog open onClose={onClose} size="panel" layer={layer} screen={screen} title={`Share ${name}`}
-      subtitle={`Step ${n} of 3`} onBack={step === 'who' ? onBack : undefined} footer={footer}>
+      subtitle={`Step ${n} of ${skipped ? 2 : 3}`} onBack={step === 'who' && !skipped ? onBack : undefined} footer={footer}>
       {status}
       {!statusOnly && step === 'summary' && summary && (
         // WHY this shape (Destin: "Include what I typed into the page as starter content ... very confusing"; guide "Writing
         // something others will read" + "Choosing what goes with something", reference Submit a ticket → Include with ticket):
         // a label over one card of what was done, a label over one card whose single row names the real things the switch adds.
         <div className="flex flex-col gap-4">
-          <section>
-            <SectionLabel className="mb-2">What the assistant did</SectionLabel>
-            <div className={`${CARD_LEVEL_1} p-3`}><PreparedList lines={summary.changes} /></div>
-          </section>
+          {summary.changes.length > 0 && (
+            <section>
+              <SectionLabel className="mb-2">What the assistant did</SectionLabel>
+              <div className={`${CARD_LEVEL_1} p-3`}><PreparedList lines={summary.changes} /></div>
+            </section>
+          )}
           {/* WHY left out with no entries: there is nothing for the switch to add, and no approved words for an empty one. */}
           {summary.entriesLine && (
             <section>
