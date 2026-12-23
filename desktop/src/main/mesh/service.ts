@@ -1572,6 +1572,8 @@ export class MeshService {
             const reason: MoveRefusal = m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('claude-missing') ? 'claude-missing' : m.startsWith('signed-out') ? 'signed-out' : 'error';
             return { ok: false, reason };
           }
+          // a move is a person's press too: a copy left open here must not keep the chat waiting for it to close
+          if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
           // WHY ok even when the transcript is still being placed ('waiting'): the takeover entry is written, so the control log already says this device hosts the chat; placing is retried by placeIfHost. Answering "failed" now would leave the chat on two devices.
           return { ok: true };
         },
