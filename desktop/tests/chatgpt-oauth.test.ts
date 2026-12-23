@@ -423,3 +423,26 @@ describe('chatgpt-oauth: the three thrown errors reach the user byte for byte', 
     expect(CHATGPT_SIGN_IN_EXPIRED_MESSAGE).toBe('Your ChatGPT sign-in has expired — sign in again in Assistant settings → Cloud providers.');
   });
 });
+
+// Usage view (card #231): a limit on one model and extra credits, shown only when the body carries them.
+describe('chatgpt-oauth: usage extras', () => {
+  const rate_limit = { primary_window: { used_percent: 10, limit_window_seconds: 18000, reset_after_seconds: 60 } };
+  it('keeps extra credits and each model\u2019s fuller window', () => {
+    const parsed = parseUsageBody({
+      rate_limit,
+      credits: { has_credits: true, unlimited: false, balance: '1250.5' },
+      additional_rate_limits: [{ limit_name: 'GPT-X', rate_limit: {
+        primary_window: { used_percent: 5, limit_window_seconds: 18000, reset_after_seconds: 60 },
+        secondary_window: { used_percent: 41, limit_window_seconds: 604800, reset_after_seconds: 120 },
+      } }],
+    }, NOW)!;
+    expect(parsed.extras).toEqual({
+      credits: { balance: 1250.5, unlimited: false },
+      modelLimits: [{ model: 'GPT-X', utilization: 41, resets_at: new Date(NOW + 120 * 1000).toISOString() }],
+    });
+  });
+  it('shows nothing for a plan with neither, or a shape it does not know', () => {
+    expect(parseUsageBody(fixture('usage.free.json'), NOW)!.extras).toEqual({});
+    expect(parseUsageBody({ rate_limit, credits: { has_credits: true }, additional_rate_limits: [{ limit_name: 'x' }, 7] }, NOW)!.extras).toEqual({});
+  });
+});

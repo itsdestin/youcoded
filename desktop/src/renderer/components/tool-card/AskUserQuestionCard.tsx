@@ -3,7 +3,7 @@ import { fingerSized } from '../../device';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ToolCallState } from '../../../shared/types';
 import { Button, Textarea } from '../ui';
-import { isTypingTarget } from '../../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
 import { useCompactSurface } from '../../state/compact-surface-context';
@@ -151,10 +151,18 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        setFocusedOption(prev =>
-          e.key === 'ArrowDown' ? (prev + 1) % optionCount : (prev - 1 + optionCount) % optionCount
-        );
+        const next = e.key === 'ArrowDown' ? (focusedOption + 1) % optionCount : (focusedOption - 1 + optionCount) % optionCount;
+        setFocusedOption(next);
+        // A clicked option keeps DOM focus, and Enter goes to the focused one: take focus along, or drop it
+        // when the next option is not drawn (the buddy shows one question at a time).
+        const held = document.activeElement as HTMLElement | null;
+        if (held?.dataset.askOption !== undefined) {
+          const target = held.closest('[data-ask-card]')?.querySelector<HTMLElement>(`[data-ask-option="${next}"]`);
+          if (target) target.focus(); else held.blur();
+        }
       } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+        // A focused Submit, Dismiss or option gets its own Enter.
+        if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
         // Select the focused option
         if (optionCount > 0) {
@@ -180,13 +188,13 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
       <AskQuestionCompact
         questions={questions} keyFor={keyFor} answers={answers} text={text} setText={setText} textRefs={textRefs}
         responding={responding} unconfirmed={unconfirmed} focusedOption={focusedOption} allAnswered={allAnswered}
-        onSelect={handleSelect} onSubmit={handleSubmit} onDeny={handleDeny}
+        onSelect={handleSelect} onSubmit={handleSubmit} onDeny={handleDeny} onFocusOption={setFocusedOption}
       />
     );
   }
 
   return (
-    <div className="border-t border-edge px-3 py-2 space-y-3">
+    <div data-ask-card className="border-t border-edge px-3 py-2 space-y-3">
       {questions.map((q, qi) => (
         <div key={qi}>
           <div className="text-xs font-medium text-fg-2 mb-1">
@@ -205,6 +213,8 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
                   aria-label={isOther ? `${OTHER_LABEL} — ${OTHER_DESCRIPTION}` : undefined}
                   disabled={responding}
                   onClick={() => handleSelect(keyFor(q.question, qi), opt.label, q.multiSelect)}
+                  data-ask-option={idx}
+                  onFocus={() => setFocusedOption(idx)}
                   // P-18: one row shape for both states — a visible dim border
                   // when unselected, the accent border when selected — so rows
                   // don't jump between "flat" and "outlined" as the user picks.

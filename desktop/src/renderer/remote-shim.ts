@@ -2392,6 +2392,12 @@ export function installShim(): void {
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
     },
+    // Computer only: supported:false keeps the phone's usage chips as they are. Invokes exist for parity.
+    usage: {
+      supported: false,
+      history: () => invoke('usage:history'),
+      accounts: () => invoke('usage:accounts'),
+    },
     // A visiting phone may read status; the verbs answer false, as the page opens on the computer.
     antigravity: {
       ...shared.antigravity,

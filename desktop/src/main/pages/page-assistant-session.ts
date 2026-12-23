@@ -11,7 +11,9 @@ import type { TranscriptEvent } from '../../shared/transcript-event-types';
 
 export interface PageChatStart { id: string; note: string }
 
-/** Before the session is made. WHY the note is built HERE and a caller's `appendSystemPrompt` is always dropped:
+/** Before the session is made. The note reaches each assistant its own way: Claude Code as a start-up flag (here),
+ *  the built-in one as a prompt part (pageChatStarted), Antigravity as the new conversation's instructions
+ *  (ipc-handlers, from `page.note`). WHY the note is built HERE and a caller's `appendSystemPrompt` is always dropped:
  *  instructions to the model come from the page on disk, never from a window's or a phone's request. A NEW page
  *  chat starts in the page's project folder (the folder holding Pages/<page>/, so it sits under a real project in
  *  Resume); a resumed one keeps its conversation's own folder. */
@@ -24,8 +26,7 @@ export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: C
   if (!dir || !summary) throw new Error('This page is no longer in your library.');
   const cwd = opts.resumeSessionId ? opts.cwd : path.dirname(path.dirname(dir));
   const note = await buildPageAssistantNote(summary, dir, cwd);
-  // AGY-SILENT-DEFAULT: a page's chat is only ever started as claude or native (use-page-assistant.ts).
-  return { opts: { ...opts, cwd, ...(opts.provider !== 'native' ? { appendSystemPrompt: note } : {}) }, page: { id: summary.id, note } };
+  return { opts: { ...opts, cwd, ...((opts.provider ?? 'claude') === 'claude' ? { appendSystemPrompt: note } : {}) }, page: { id: summary.id, note } };
 }
 
 /** Right after the session is made, synchronously, before the nextTick that forwards session-created: every
@@ -33,7 +34,9 @@ export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: C
 export function pageChatStarted(info: SessionInfo, page: PageChatStart, resumeSessionId: string | undefined, setNativeNote: (id: string, note: string) => void): void {
   info.pageId = page.id;
   if (info.provider === 'native') setNativeNote(info.id, page.note);
-  void getPagesService()?.assistantChats.started(page.id, info.id, info.provider === 'native' ? 'native' : 'claude', info.cwd, resumeSessionId ?? (info.provider === 'native' ? info.id : undefined))
+  const provider = info.provider === 'native' || info.provider === 'antigravity' ? info.provider : 'claude';
+  // Claude Code names its conversation later (its first hook event); the other two save theirs under the chat's own id.
+  void getPagesService()?.assistantChats.started(page.id, info.id, provider, info.cwd, resumeSessionId ?? (provider !== 'claude' ? info.id : undefined))
     .catch((e) => log('WARN', 'Pages', 'could not remember the page chat', { error: String(e) }));
 }
 

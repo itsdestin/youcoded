@@ -1,20 +1,17 @@
 // The one page list and bridge subscription for every consumer (the header renders per
 // keystroke).
 import { useMemo, useSyncExternalStore } from 'react';
-import type { PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageSummary } from '../../../shared/pages-types';
 import { REMOTE_RECONNECTED_EVENT } from '../../remote-events';
 import { OFFICE_PAGE_ID } from '../../../shared/pages-types';
 import { useOfficeAvailable } from '../office/office-availability';
+import { pagesBridge as bridge } from './pages-bridge';
 
 type Snapshot = { pages: PageSummary[]; loaded: boolean; failed: boolean };
 
 let snapshot: Snapshot = { pages: [], loaded: false, failed: false };
 const listeners = new Set<() => void>();
 let started = false;
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
 
 function publish(next: Snapshot) {
   snapshot = next;

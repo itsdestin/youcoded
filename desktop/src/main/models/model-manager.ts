@@ -25,7 +25,7 @@ import { scanLocalDownloads } from '../engine/cache-scan';
 import { isDirectory, isLeftoverMountPoint } from '../engine/model-folders';
 import type { EngineModel } from '../../shared/engine-types';
 import type {
-  CuratedModel, DownloadProgress, FitEstimate, HFSearchHit, QuantOption, ModelFolderInfo,
+  CuratedModel, DownloadProgress, FitEstimate, HFSearchHit, InstalledLocalModel, QuantOption, ModelFolderInfo,
 } from '../../shared/model-manager-types';
 
 /** The warning this model's user dismissed, if any. Uses config.json's own reader
@@ -305,7 +305,8 @@ export class ModelManager extends EventEmitter {
   }
 
   // In-flight remaining bytes, so two downloads can't both claim the same space.
-  private inflight = new Map<string, { total: number; received: number; dir: string }>();
+  private inflight = new Map<string, { total: number; received: number; dir: string; modelId: string; latest: DownloadProgress }>();
+  private jobs = new Map<string, { modelId: string; done: Promise<void> }>();
   /** Device of the nearest existing ancestor. */
   private async deviceOf(dir: string): Promise<number | null> {
     let d = dir;
@@ -383,17 +384,42 @@ export class ModelManager extends EventEmitter {
     const dl = this.getDownloader(target);
     // `start` is async; progress events carry their own id.
     const downloadId = await dl.start(repo, quant, (p: DownloadProgress) => {
-      this.inflight.set(p.downloadId, { total: p.totalBytes, received: p.receivedBytes, dir: target });
+      this.inflight.set(p.downloadId, { total: p.totalBytes, received: p.receivedBytes, dir: target, modelId: firstId, latest: p });
       this.emit('download-progress', p);
     });
     this.downloadDirs.set(downloadId, target);
     // Errors reach the UI as progress events; swallow here to avoid an unhandled
     // rejection.
-    void dl.wait(downloadId).catch(() => {}).finally(() => { this.inflight.delete(downloadId); this.downloadDirs.delete(downloadId); });
+    const done = dl.wait(downloadId).catch(() => {}).finally(() => { this.inflight.delete(downloadId); this.downloadDirs.delete(downloadId); this.jobs.delete(downloadId); });
+    // Known from the start: a delete can arrive before the first progress event.
+    this.jobs.set(downloadId, { modelId: firstId, done });
     return { downloadId };
   }
 
   cancel(downloadId: string): void { for (const dl of this.downloaders.values()) dl.cancel(downloadId); }
+
+  /** Stop a model's running download and wait for it to let go of its files, before a delete. */
+  async cancelFor(modelId: string): Promise<void> {
+    const mine = [...this.jobs].filter(([, j]) => j.modelId === modelId);
+    for (const [id] of mine) this.cancel(id);
+    await Promise.all(mine.map(([, j]) => j.done));
+  }
+
+  /** The engine's list, each row carrying the download running for it now. */
+  async installedModels(): Promise<InstalledLocalModel[]> {
+    const rows = await this.engine.installedModels();
+    for (const { modelId, latest: p } of this.inflight.values()) {
+      if (p.state !== 'downloading' && p.state !== 'verifying') continue;
+      const row = rows.find((m) => m.id === modelId);
+      if (row) row.download = p;
+      // Nothing on disk yet: the download still has a row, with its Pause.
+      else rows.push({
+        id: modelId, sizeBytes: p.receivedBytes, quant: p.quant, quantDescription: null, parts: p.parts,
+        status: 'unfinished', partsPresent: 0, totalSizeBytes: p.totalBytes, repo: p.repo, download: p,
+      });
+    }
+    return rows;
+  }
 
   // ---- model folders: rules live in EngineManager / model-folders.ts
 

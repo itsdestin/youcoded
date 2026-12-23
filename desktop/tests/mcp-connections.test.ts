@@ -1,8 +1,11 @@
 // What Settings → Connections saves and answers: keys go in and never come back, a key stays with the site it was
 // typed for, hidden parts survive an edit, and a phone may not change what runs on the computer.
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { connectionsHarness } from './helpers/mcp-fakes';
-import { maskArgs, maskUrl, MASK } from '../src/main/harness/mcp/mcp-connections';
+import { maskArgs, maskUrl, MASK, notOnPath } from '../src/main/harness/mcp/mcp-connections';
 
 vi.mock('../src/main/mcp-reconciler', () => ({ reconcileMcp: vi.fn(async () => ({})) }));
 import { mcpChannels } from '../src/main/ipc/mcp';
@@ -126,6 +129,19 @@ describe('saving a connection', () => {
     const h = connectionsHarness();
     const { id } = await h.connections.save({ ...program, program: 'definitely-not-a-program-xyz', env: [] });
     expect(await h.connections.check(id)).toMatchObject({ state: 'failed', message: `Couldn't find the program "definitely-not-a-program-xyz" on this computer.` });
+  });
+});
+
+describe('saying a program is not installed (Windows)', () => {
+  it('looks on the program path the connection sets, however the name is capitalised', () => {
+    const dir = path.dirname(process.execPath), name = path.basename(process.execPath);
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-path-'));
+    try {
+      expect(notOnPath(name, { PATH: empty })).toBe(true);
+      expect(notOnPath(name, { Path: dir })).toBe(false);
+      expect(notOnPath(process.execPath)).toBe(false);
+      expect(notOnPath(path.join(empty, name))).toBe(true);
+    } finally { fs.rmSync(empty, { recursive: true, force: true }); }
   });
 });
 

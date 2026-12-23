@@ -110,6 +110,15 @@ const R2: readonly ScreenEntry[] = [
   { ...pg(`${MONEY}#keep-changes-refused`, 'view', 'sharing', 'page-chat'), params: { pageChat: 'open', seed: 'bubbles-page-money-cc', shareKeep: 'pending', shareKeepFail: '1' }, open: ['Keep this version'], newIn: 'after' as const },
 ];
 
+// The real notes strip and settings line, on the fake channels (`shareNotes=`).
+const NOTES_CHAT = { pageChat: 'open', seed: 'bubbles-page-money-cc' };
+const NOTES: readonly ScreenEntry[] = [
+  ...(['waiting', 'changed', 'declined'] as const).map((st) => ({ ...pg(`${MONEY}#notes-${st}`, 'view', 'sharing', 'page-chat'), params: { ...NOTES_CHAT, shareNotes: st }, newIn: 'after' as const })),
+  { ...pg(`${FOCUS}#notes-waiting-phone`, 'view', 'sharing', 'page-chat', 'narrow'), params: { ...NOTES_CHAT, shareNotes: 'waiting' }, viewport: PHONE, newIn: 'after' as const },
+  { ...pg('pages/library/settings#notes', 'dialog', 'sharing'), params: { pagesSettings: 'page-money', shareNotes: 'allowed' }, newIn: 'after' as const },
+  { ...pg('pages/library/settings#notes-phone', 'dialog', 'sharing', 'narrow'), params: { pagesSettings: 'page-money', shareNotes: 'declined' }, viewport: PHONE, newIn: 'after' as const },
+];
+
 // Design round 3 (2026-12-11): DRAWN OPTIONS for screens that were approved in words but never drawn (components/pages/sharing/
 // ShareDesignsR3.tsx). WHY listed here: each is opened by name in the photo-only build only; none exists in the real app.
 const CHAT_OPEN = { pageChat: 'open', seed: 'bubbles-page-money-cc' };
@@ -271,6 +280,7 @@ export const PAGES: readonly ScreenEntry[] = [
   // Pages sharing, on the real screens against the workbench's fake sharing channels (components/pages/sharing/).
   ...R2,
   ...R3,
+  ...NOTES,
   ...R4,
   ...R5,
   pg('pages/library', 'view'),

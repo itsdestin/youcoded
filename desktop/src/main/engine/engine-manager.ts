@@ -130,6 +130,9 @@ export class EngineManager extends EventEmitter {
   private supervisor: EngineSupervisor | null = null;
   private supervisorBinary: string | null = null;
   private installing = false;
+  /** The install() now running, for a second press to join, and its newest progress for status(). */
+  private installRun: Promise<void> | null = null;
+  private installProgress: EngineInstallProgress | null = null;
   private readonly settingsApply: SettingsApply;
   /** The supervisor state last acted on, to tell "just came up" from "still up" (notePresetInForce). */
   private lastSupervisorState: string | null = null;
@@ -165,6 +168,7 @@ export class EngineManager extends EventEmitter {
   ) {
     super();
     this.folderIndex = opts.folderIndex ?? new ModelFolderIndex();
+    this.swapWait = { pollMs: opts.configApplyPollMs ?? 1_000, maxMs: opts.configApplyMaxWaitMs ?? 10 * 60_000 };
     this.settingsApply = new SettingsApply({
       busy: () => this.supervisor?.busy() ?? false,
       // Per model: busy() is engine-wide, and a chat tab holds its model open without any request.
@@ -187,6 +191,7 @@ export class EngineManager extends EventEmitter {
   // The index is IN MEMORY. Hot paths (preset writer, the 10 s model poll, spawnConfig) read it synchronously
   // and never touch a drive; only refreshFolders() does: single-flight, per-folder time-boxed, capped per caller.
   private readonly folderIndex: ModelFolderIndex;
+  private readonly swapWait: { pollMs: number; maxMs: number };
   /** External sections the preset file was last written with; ensureServable rewrites only when they differ. */
   private writtenExternalSig = '[]';
 
@@ -468,6 +473,8 @@ export class EngineManager extends EventEmitter {
       // Undefined until known: the card must not assert "nothing loaded" or a speed unasked.
       loadedModelsBytes: this.supervisor?.loadedModelsBytes(),
       lastReply: this.lastReply,
+      installing: this.installing,
+      installProgress: this.installProgress,
       installed: inst !== null,
       installedVersion: inst?.version ?? null,
       pinnedVersion: ENGINE_VERSION,
@@ -785,10 +792,32 @@ export class EngineManager extends EventEmitter {
 
   /** Install the pinned engine. Vulkan first on win/linux, with a CPU fallback decided by a real
    *  verify-boot. Progress rides the 'install-progress' event. */
-  async install(opts: { auto?: boolean; beforeReveal?: () => boolean } = {}): Promise<void> {
-    if (this.installing) throw new Error('An engine install is already running.');
+  install(opts: { auto?: boolean; beforeReveal?: () => boolean } = {}): Promise<void> {
+    if (this.installRun && !opts.auto) {
+      // A second press follows the run already going. A background update may postpone itself; a press does not.
+      return this.installRun.catch((e) => { if (e instanceof EngineInstallDeferred) return this.install(opts); throw e; });
+    }
+    if (this.installing) return Promise.reject(new Error('An engine install is already running.'));
     this.installing = true;
-    const onProgress = (p: EngineInstallProgress) => this.emit('install-progress', p);
+    this.installRun = this.runInstall(opts).finally(() => this.installEnded());
+    this.emit('status-changed');
+    return this.installRun;
+  }
+
+  private onInstallProgress(p: EngineInstallProgress): void {
+    this.installProgress = p;
+    this.emit('install-progress', p);
+  }
+
+  private installEnded(): void {
+    this.installing = false;
+    this.installRun = null;
+    this.installProgress = null;
+    this.emit('status-changed');
+  }
+
+  private async runInstall(opts: { auto?: boolean; beforeReveal?: () => boolean }): Promise<void> {
+    const onProgress = (p: EngineInstallProgress) => this.onInstallProgress(p);
     try {
       const cfg = readEngineConfig(this.home);
       const preferred = cfg.backend ?? defaultBackend(process.platform);
@@ -799,13 +828,15 @@ export class EngineManager extends EventEmitter {
       const { asset, backend } = sel;
       let bootedBackend: EngineBackend = backend;
       let installed: InstalledEngine;
+      this.lastBootFailed = false;
       try {
         installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
       } catch (bootErr) {
-        // One CPU retry when Vulkan won't start (no/old driver, headless). Never on a background update:
-        // that user has a working graphics engine, and CPU would silently become their saved choice.
+        // One CPU retry when Vulkan won't START (no/old driver, headless). A failed download, checksum or
+        // unpack rethrows: Try again resumes it. Never on a background update: that user has a working
+        // graphics engine, and CPU would silently become their saved choice.
         const cpuAsset = backend === 'vulkan' && !opts.auto ? pickAsset(process.platform, process.arch, 'cpu') : null;
-        if (!cpuAsset || bootErr instanceof EngineInstallDeferred) throw bootErr;
+        if (!cpuAsset || !this.lastBootFailed) throw bootErr;
         installed = await this.installAndVerify(cpuAsset, onProgress);
         bootedBackend = 'cpu';
       }
@@ -819,10 +850,7 @@ export class EngineManager extends EventEmitter {
       this.emit('status-changed');
     } catch (e: any) {
       if (!(e instanceof EngineInstallDeferred)) onProgress({ kind: 'error', message: e?.message ?? String(e) });
-      this.emit('status-changed');
       throw e;
-    } finally {
-      this.installing = false;
     }
   }
 
@@ -839,6 +867,7 @@ export class EngineManager extends EventEmitter {
     const preexisting = fs.existsSync(path.join(dir, '.complete'));
     const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
+      await this.waitForReplyBeforeSwap(installed, onProgress);
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
@@ -914,6 +943,16 @@ export class EngineManager extends EventEmitter {
       await fs.promises.mkdir(path.dirname(this.autoFailuresFile()), { recursive: true });
       await fs.promises.writeFile(this.autoFailuresFile(), JSON.stringify({ version: ENGINE_VERSION, count }));
     } catch { /* benign: losing the count only means one more background try */ }
+  }
+
+  /** Booting a different binary stops the running engine, so let a streaming reply finish first. Bounded like a
+   *  saved setting (settings-apply.ts): a stream that never releases its hold cannot block the install for good. */
+  private async waitForReplyBeforeSwap(installed: InstalledEngine, onProgress: (p: EngineInstallProgress) => void): Promise<void> {
+    const busy = (): boolean => this.supervisorBinary !== installed.binaryPath && (this.supervisor?.busy() ?? false);
+    if (!busy()) return;
+    onProgress({ kind: 'waiting' });
+    const deadline = Date.now() + this.swapWait.maxMs;
+    while (busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, this.swapWait.pollMs));
   }
 
   /** Boot once and wait for /health. The engine is LEFT RUNNING (idle shutdown reaps it). */
@@ -1007,6 +1046,9 @@ export class EngineManager extends EventEmitter {
   /** `fromInstaller` is the install's own test boot, which runs INSIDE the swap and must not wait on it. */
   private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
     if (fromInstaller) return this.rebuildSupervisorNow(installed);
+    // An update or graphics switch has revealed its build but is waiting out a reply: everyone else (model list,
+    // the next local request) keeps the running engine, or they would stop it for the installer.
+    if (this.installing && this.supervisor?.busy()) return;
     // Counted until one macrotask AFTER resolving: callers call ensureRunning() next, and until then the
     // supervisor reads 'stopped', so a background update could swap the binary under this start.
     this.startsPending++;
@@ -1205,7 +1247,7 @@ export class EngineManager extends EventEmitter {
       ensureRunning: async () => {
         const inst = this.currentInstall();
         if (!inst) {
-          throw new Error('Local models need a one-time engine install — open Settings → Providers and press Install.');
+          throw new Error('Local models need a one-time engine install — open Assistant settings → Local models and press Install.');
         }
         await this.rebuildSupervisor(inst);
         return this.supervisor!.ensureRunning();
@@ -1319,9 +1361,10 @@ export class EngineManager extends EventEmitter {
     if (this.installing) throw new Error('An engine install is already running.');
     this.installing = true;
     try {
+      this.emit('status-changed');
       await this.setBackendUnguarded(backend);
     } finally {
-      this.installing = false;
+      this.installEnded();
     }
   }
 
@@ -1330,7 +1373,7 @@ export class EngineManager extends EventEmitter {
     if (!asset) {
       throw new Error(`That backend is not available for this platform (${process.platform}/${process.arch}).`);
     }
-    const onProgress = (p: EngineInstallProgress) => this.emit('install-progress', p);
+    const onProgress = (p: EngineInstallProgress) => this.onInstallProgress(p);
     // The engine in use now, named explicitly; null only when nothing is installed.
     let previous = this.currentInstall()?.backend ?? null;
     if (previous === backend) {
@@ -1353,6 +1396,7 @@ export class EngineManager extends EventEmitter {
     }
 
     // 2. It boots.
+    await this.waitForReplyBeforeSwap(installed, onProgress);
     try {
       await this.verifyBoot(installed);
     } catch (bootErr) {

@@ -747,6 +747,9 @@ openrouter.status | openrouter:sign-in-status "<undefined>" wait 30000 | = | = |
 pageShare.add#0 | pageshare:add {} wait 30000 | = | = | reject unsupported
 pageShare.add#1 | pageshare:add {"0":"s","1":"2","inspectId":"s0","mode":"s1"} wait 30000 | = | = | reject unsupported
 pageShare.add#2 | pageshare:add {"inspectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#0 | pageshare:answer-notes {} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#1 | pageshare:answer-notes {"pageId":"s0","allow":"s1","hash":"s2"} wait 30000 | = | = | reject unsupported
+pageShare.answerNotes#2 | pageshare:answer-notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"allow":{"raw":true},"hash":3} wait 30000 | = | = | reject unsupported
 pageShare.browse | pageshare:browse "<undefined>" wait 30000 | = | = | reject unsupported
 pageShare.chooseFile | pageshare:choose-file "<undefined>" wait 30000 | = | = | reject unsupported
 pageShare.discard#0 | pageshare:discard {} wait 30000 | = | = | reject unsupported
@@ -761,6 +764,9 @@ pageShare.keepChanges#2 | pageshare:keep-changes {"pageId":{"sessionId":"s","id"
 pageShare.listing#0 | pageshare:listing {} wait 30000 | = | = | reject unsupported
 pageShare.listing#1 | pageshare:listing {"pageId":"s0"} wait 30000 | = | = | reject unsupported
 pageShare.listing#2 | pageshare:listing {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+pageShare.notes#0 | pageshare:notes {} wait 30000 | = | = | reject unsupported
+pageShare.notes#1 | pageshare:notes {"pageId":"s0"} wait 30000 | = | = | reject unsupported
+pageShare.notes#2 | pageshare:notes {"pageId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 pageShare.onUpdateChanged |  | fn | fn | fn
 pageShare.packageBytes#0 | pageshare:package-bytes {} wait 30000 | = | = | reject unsupported
 pageShare.packageBytes#1 | pageshare:package-bytes {"prepId":"s0"} wait 30000 | = | = | reject unsupported
@@ -1324,6 +1330,8 @@ update.setAutoInstall#2 | update:set-auto-install {"enabled":{"sessionId":"s","i
 update.setBetaChannel#0 | update:set-beta-channel {} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#1 | update:set-beta-channel {"enabled":"s0"} wait 30000 | = | = | reject unsupported
 update.setBetaChannel#2 | update:set-beta-channel {"enabled":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+usage.accounts | usage:accounts "<undefined>" wait 30000 | = | = | reject unsupported
+usage.history | usage:history "<undefined>" wait 30000 | = | = | reject unsupported
 voiceVocabulary.get |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 voiceVocabulary.save |  | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop. | reject Custom voice vocabulary is only available on the desktop.
 wall.close#0 | wall:close {} wait 30000 | = | = | reject unsupported

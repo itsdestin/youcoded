@@ -108,6 +108,11 @@ function sortNewestFirst(rows: NativeSessionListEntry[]): NativeSessionListEntry
 /** Cap on saved error text, ellipsis included. */
 const SAVED_ERROR_TEXT_MAX = 2000;
 
+/** A disk line is untrusted: an event has at least a type; a header or junk does not. */
+function isStoredEvent(line: unknown): line is TranscriptEvent {
+  return !!line && typeof line === 'object' && typeof (line as TranscriptEvent).type === 'string';
+}
+
 export class SessionStore {
   // One open streaming part per session. A part still buffered at process exit is lost; every turn
   // ends with a boundary event that flushes it.
@@ -115,8 +120,26 @@ export class SessionStore {
   // Only successful appends; later deltas map to byte ranges under the first uuid on disk.
   private references = new Map<string, Map<string, PersistedEventReference>>();
   private failed = new Set<string>();
+  /** Waits between tries of a failed line write: a scanner's or sync tool's brief lock clears within a second. */
+  retryDelaysMs: readonly number[] = [50, 250, 1000];
 
   constructor(private home: NativeHome) {}
+
+  /** One line, tried again after a short wait. The caller's append chain keeps order; a half-written first try is
+   *  closed off by appendSessionLine and reads dedupe by uuid. */
+  private async writeLine(slug: string, sessionId: string, line: unknown): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.home.appendSessionLine(slug, sessionId, line); }
+      catch (error) {
+        const wait = this.retryDelaysMs[attempt];
+        // No waiting on a full or read-only disk, or once this chat already failed: every queued line would wait
+        // again, and closing the chat waits for the queue.
+        const code = (error as NodeJS.ErrnoException)?.code ?? '';
+        if (wait === undefined || this.failed.has(sessionId) || ['ENOSPC', 'EDQUOT', 'EROFS'].includes(code)) throw error;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
 
   // Derived here so slug encoding stays in this file.
   transcriptPath(sessionId: string, cwd: string): string {
@@ -164,7 +187,7 @@ export class SessionStore {
     // Persisted so a reopened chat shows why it ended. A turn boundary, so the open part is flushed
     // first. Whitelisted fields only: never headers, request bodies or keys.
     if (event.type === 'session-error') {
-      const { text, errorCode, errorKind, usage } = event.data ?? ({} as typeof event.data);
+      const { text, errorCode, errorKind, usage, model, providerType } = event.data ?? ({} as typeof event.data);
       // A provider body can be huge.
       const capped = typeof text === 'string' && text.length > SAVED_ERROR_TEXT_MAX
         ? text.slice(0, SAVED_ERROR_TEXT_MAX - 1) + '…' : text;
@@ -174,6 +197,8 @@ export class SessionStore {
           text: capped,
           ...(errorCode ? { errorCode } : {}),
           ...(errorKind ? { errorKind } : {}),
+          ...(model ? { model } : {}),
+          ...(providerType ? { providerType } : {}),
           ...(usage ? { usage } : {}),
         },
       };
@@ -186,7 +211,7 @@ export class SessionStore {
       if (open && event.data.dropPart.partIds.includes(String(open.event.data?.partId))) {
         this.open.delete(event.sessionId);
       }
-      await this.home.appendSessionLine(nativeStoreSlug(cwd), event.sessionId, event);
+      await this.writeLine(nativeStoreSlug(cwd), event.sessionId, event);
       if (event.uuid) this.referenceMap(event.sessionId).set(event.uuid, {
         eventUuid: event.uuid, anchorUuid: event.uuid, type: event.type,
         start: 0, end: JSON.stringify(event.data ?? {}).length,
@@ -241,7 +266,7 @@ export class SessionStore {
     // each append (the host serializes per session).
     await this.flush(event.sessionId);
     try {
-      await this.home.appendSessionLine(slug, event.sessionId, event);
+      await this.writeLine(slug, event.sessionId, event);
       if (event.uuid) this.referenceMap(event.sessionId).set(event.uuid, {
         eventUuid: event.uuid, anchorUuid: event.uuid, type: event.type,
         start: 0, end: JSON.stringify(event.data ?? {}).length,
@@ -276,7 +301,7 @@ export class SessionStore {
     // Delete before the await so a re-entrant append cannot double-flush.
     this.open.delete(sessionId);
     try {
-      await this.home.appendSessionLine(open.slug, sessionId, open.event);
+      await this.writeLine(open.slug, sessionId, open.event);
     } catch (error) {
       // Put the part back so a later flush retries, and mark the session failed so nothing claims
       // it is saved. A half-written retry is harmless: reads dedup by uuid.
@@ -321,9 +346,9 @@ export class SessionStore {
 
   // Async with retries, so a momentary lock does not refuse a resume.
   async readHeaderAsync(sessionId: string, cwd: string): Promise<NativeSessionHeader | null> {
-    let lines: unknown[];
-    try { lines = await this.home.readSessionLinesAsync(nativeStoreSlug(cwd), sessionId); } catch { return null; }
-    return this.validateHeader(lines[0], sessionId);
+    let line: unknown;
+    try { line = await this.home.readSessionFirstLineAsync(nativeStoreSlug(cwd), sessionId); } catch { return null; }
+    return this.validateHeader(line, sessionId);
   }
 
   // Lines 2+, deduped by uuid (the reducer does not). Throws when the file cannot be read:
@@ -337,14 +362,38 @@ export class SessionStore {
     return this.eventsFromLines(await this.home.readSessionLinesAsync(nativeStoreSlug(cwd), sessionId));
   }
 
+  /** The last `turns` user turns ending before byte `before` (null = the end of the file): the same events
+   *  readEvents would give for that stretch, read from the end so the cost does not grow with the chat.
+   *  `start` is the `before` of the next older page; null = nothing older. */
+  async readPageAsync(sessionId: string, cwd: string, before: number | null, turns: number): Promise<{ events: TranscriptEvent[]; start: number | null }> {
+    const newestFirst: unknown[] = [];
+    const userTurns = new Set<string | number>();
+    let boundary = 0;
+    let start: number | null = null;
+    for await (const { offset, value } of this.home.readSessionLinesBackwards(nativeStoreSlug(cwd), sessionId, before)) {
+      if (offset === 0) break; // the header
+      if (!isStoredEvent(value)) continue;
+      // Older events exist only if one is actually found: a header alone is not a page.
+      if (userTurns.size === turns) { start = boundary; break; }
+      newestFirst.push(value);
+      if (value.type === 'user-message') {
+        userTurns.add(value.uuid || offset);
+        boundary = offset;
+      }
+    }
+    return { events: this.dedupEvents(newestFirst.reverse()), start };
+  }
+
   private eventsFromLines(lines: unknown[]): TranscriptEvent[] {
+    return this.dedupEvents(lines.slice(1));
+  }
+
+  private dedupEvents(lines: unknown[]): TranscriptEvent[] {
     const seen = new Set<string>();
     const out: TranscriptEvent[] = [];
-    for (const line of lines.slice(1)) {
-      // Untrusted disk shape.
-      const e = line as TranscriptEvent;
+    for (const e of lines) {
       // Skip stray headers or junk.
-      if (!e || typeof e !== 'object' || typeof e.type !== 'string') continue;
+      if (!isStoredEvent(e)) continue;
       // Events without a uuid cannot be told apart, so keep them all.
       if (e.uuid) {
         if (seen.has(e.uuid)) continue;

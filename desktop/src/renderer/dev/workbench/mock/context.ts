@@ -60,7 +60,7 @@ export function createContext(store: MockStore) {
     && new URLSearchParams(location.search).get('projects') === 'none';
   // The restart asks through the window's own close prompt, as main does.
   const restartAsk: {
-    listener: ((req: { requestId: string; sessions: number; reason?: 'update' }) => void) | null;
+    listener: ((req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => void) | null;
     settle: ((restarting: boolean) => void) | null;
   } = { listener: null, settle: null };
   // Registrars return their unsubscribe synchronously, never a promise. sessionRenamed is registered but

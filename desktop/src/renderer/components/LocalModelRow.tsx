@@ -340,7 +340,7 @@ function ModalityMark({ vision }: { vision: 'ready' | 'available' | 'none' }) {
         ? 'You can attach pictures and screenshots; the model reads them.'
         : vision === 'available'
           ? 'Reads text only for now. Add its vision file below to let it see images.'
-          : 'Reads text only. This model family has no vision file.'}
+          : 'Reads text only. No vision file was found for this model.'}
     </AnchorTip>
   );
 }

@@ -1,7 +1,6 @@
 import XlsxParseWorker from './xlsx-parse.worker?worker';
 import type { XlsxParseReply } from './xlsx-parse.worker';
 import { extractSheets, PlainSheet } from './xlsx-extract';
-import { readWorkbook } from './xlsx-read';
 
 export interface XlsxParseJob { promise: Promise<PlainSheet[]>; cancel: () => void }
 type Spawn = () => Pick<Worker, 'onmessage' | 'onerror' | 'postMessage' | 'terminate'>;
@@ -14,8 +13,10 @@ export class XlsxParseTimeoutError extends Error {
   constructor() { super('spreadsheet reading took longer than the time limit'); this.name = 'XlsxParseTimeoutError'; }
 }
 
-/** Parse on the page: only when the file cannot be handed to a worker at all. */
+/** Parse on the page: only when the file cannot be handed to a worker at all.
+ *  The reader is imported here so the viewer does not load ExcelJS (~1 MB) beside the worker's own copy. */
 async function parseOnPage(bytes: Uint8Array): Promise<PlainSheet[]> {
+  const { readWorkbook } = await import('./xlsx-read');
   return extractSheets(await readWorkbook(bytes)).map((d) => new PlainSheet(d));
 }
 
