@@ -8,7 +8,9 @@ import type { PageFilesDeps } from './page-files';
 const winOf = (sender: unknown) => (sender ? BrowserWindow.fromWebContents(sender as WebContents) : null);
 
 /** `.csv` → `csv`, as the Open window's filter wants them. */
-const filtersOf = (types?: string[]) => (types?.length ? [{ name: 'Files this page uses', extensions: types.map((t) => t.slice(1)) }] : []);
+// `.page` alone is a shared page being saved or added (sharing-service.ts), not one of a page's own files.
+const filtersOf = (types?: string[]) => (types?.length
+  ? [{ name: types.join() === '.page' ? 'YouCoded page' : 'Files this page uses', extensions: types.map((t) => t.slice(1)) }] : []);
 
 export const pageFileDialogs: Pick<PageFilesDeps, 'showOpen' | 'showSave' | 'showFolder' | 'trash'> = {
   async showOpen(sender, opts) {

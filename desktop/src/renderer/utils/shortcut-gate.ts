@@ -9,6 +9,11 @@ export function setGlobalShortcutsBlocked(next: boolean): void {
   blocked = next;
 }
 
+/** A full-screen page is up: the window's shortcuts are off. */
+export function globalShortcutsBlocked(): boolean {
+  return blocked;
+}
+
 const ZOOM_KEYS = new Set(['=', '+', '-', '_', '0']);
 
 /** Exported for the test. */

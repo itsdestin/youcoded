@@ -165,6 +165,8 @@ export interface AutomationsBridge {
   save(job: AutomationSummary): Promise<AutomationSummary[]>;
   setEnabled(id: string, enabled: boolean): Promise<AutomationSummary[]>;
   runNow(id: string): Promise<AutomationSummary[]>;
+  /** Stop the run going now; the automation itself is left as it was. */
+  stop(id: string): Promise<AutomationSummary[]>;
   /** Plan deck S-answer: an answer may carry a note for the assistant; Don't allow needs one, so
    *  the run knows what to do instead rather than trying again. */
   answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]>;

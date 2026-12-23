@@ -9,7 +9,8 @@ import type { CreateSessionOpts } from '../session-manager';
 import type { SessionInfo } from '../../shared/types';
 import type { TranscriptEvent } from '../../shared/transcript-event-types';
 
-export interface PageChatStart { id: string; note: string }
+/** `reopened`: a page's saved chat opened by another door (Welcome back, the Resume list). */
+export interface PageChatStart { id: string; note: string; reopened?: boolean }
 
 /** Before the session is made. The note reaches each assistant its own way: Claude Code as a start-up flag (here),
  *  the built-in one as a prompt part (pageChatStarted), Antigravity as the new conversation's instructions
@@ -18,22 +19,38 @@ export interface PageChatStart { id: string; note: string }
  *  chat starts in the page's project folder (the folder holding Pages/<page>/, so it sits under a real project in
  *  Resume); a resumed one keeps its conversation's own folder. */
 export async function preparePageChat(raw: CreateSessionOpts): Promise<{ opts: CreateSessionOpts; page: PageChatStart | null }> {
-  const { appendSystemPrompt: _callerPrompt, pageId, ...opts } = raw;
-  if (typeof pageId !== 'string' || !pageId || opts.provider === 'shell') return { opts, page: null };
+  const { appendSystemPrompt: _callerPrompt, pageId: asked, ...opts } = raw;
+  if (opts.provider === 'shell') return { opts, page: null };
   const svc = getPagesService();
+  const named = typeof asked === 'string' && asked ? asked : null;
+  // WHY looked up: Welcome back and the Resume list reopen a conversation without saying it is a page's chat. The
+  // page then thought its chat was closed, asked to open it again, and was thrown back to the main chat.
+  const pageId = named ?? (opts.resumeSessionId
+    ? await svc?.assistantChats.pageOfConversation(opts.resumeSessionId).catch(() => null) // benign: it reopens as an ordinary chat
+    : null);
+  if (!pageId) return { opts, page: null };
   const dir = svc ? await svc.store.pageDir(pageId) : null;
   const summary = dir ? (await svc!.store.list()).find((p) => p.id === pageId) : undefined;
-  if (!dir || !summary) throw new Error('This page is no longer in your library.');
+  if (!dir || !summary) {
+    if (!named) return { opts, page: null };
+    throw new Error('This page is no longer in your library.');
+  }
   const cwd = opts.resumeSessionId ? opts.cwd : path.dirname(path.dirname(dir));
   const note = await buildPageAssistantNote(summary, dir, cwd);
-  return { opts: { ...opts, cwd, ...((opts.provider ?? 'claude') === 'claude' ? { appendSystemPrompt: note } : {}) }, page: { id: summary.id, note } };
+  return { opts: { ...opts, cwd, ...((opts.provider ?? 'claude') === 'claude' ? { appendSystemPrompt: note } : {}) }, page: { id: summary.id, note, ...(named ? {} : { reopened: true }) } };
 }
 
 /** Right after the session is made, synchronously, before the nextTick that forwards session-created: every
  *  window sees `pageId` on the first announcement, so none switches to the chat. */
 export function pageChatStarted(info: SessionInfo, page: PageChatStart, resumeSessionId: string | undefined, setNativeNote: (id: string, note: string) => void): void {
-  info.pageId = page.id;
   if (info.provider === 'native') setNativeNote(info.id, page.note);
+  // WHY no pageId on a reopened one: a window that sees it does not switch to the chat, and the person asked for this one.
+  if (page.reopened) {
+    void getPagesService()?.assistantChats.reopened(info.id, resumeSessionId!)
+      .catch((e) => log('WARN', 'Pages', 'could not remember the page chat', { error: String(e) }));
+    return;
+  }
+  info.pageId = page.id;
   const provider = info.provider === 'native' || info.provider === 'antigravity' ? info.provider : 'claude';
   // Claude Code names its conversation later (its first hook event); the other two save theirs under the chat's own id.
   void getPagesService()?.assistantChats.started(page.id, info.id, provider, info.cwd, resumeSessionId ?? (provider !== 'claude' ? info.id : undefined))
