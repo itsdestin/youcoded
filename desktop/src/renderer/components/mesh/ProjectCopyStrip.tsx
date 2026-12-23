@@ -2,7 +2,7 @@
 // Built only from the app's shared parts (StatusStrip with its spinner / resting dot, ProgressBar, ErrorState, Button), like the watch strip it sits beside.
 //   * copying   : line 1 the title, line 2 the standard bar with the sizes in line, Stop at the right. NOTHING under the bar (the owner: "remove the 'you can keep chatting' line").
 //   * waiting   : the same, with a resting dot, the bar kept where it got to, and one line that the other device is off and this carries on by itself.
-//   * done      : NO bar, ONE line: "<Project name> sync is complete. The assistant may now access this project's files".
+//   * done      : NO bar, ONE line: "<Project name> sync is complete. The assistant may now access this project's files", only once the chat can use them.
 //   * stopped   : one grey line. * failed: the app's red notice (specific only for the reasons the engine names).
 // Presentational parts take everything by props (so every state is photographed and tested); `ProjectCopyStrip` follows the store and talks to the engine.
 import { useCallback, useEffect, useState } from 'react';
@@ -31,13 +31,13 @@ function CopyBar({ view }: { view: CopyView }) {
 }
 
 /** The strip for a copy that is running or waiting: title, then the bar with the sizes in line (only while a real total is known), Stop at the right. */
-export function CopyingStrip({ view, onStop }: { view: CopyView; onStop: () => void }) {
+export function CopyingStrip({ view, onStop }: { view: CopyView; /** absent once every file is here: nothing is left to stop */ onStop?: () => void }) {
   const waiting = view.phase === 'waiting';
   const other = view.holderName ?? '';
   const sized = (view.phase === 'downloading' || waiting) && view.bytesTotal > 0;
   return (
     <StatusStrip tone={waiting ? 'idle' : 'busy'}
-      action={<Button variant="secondary" size="sm" className="shrink-0" onClick={onStop}>{C.stop}</Button>}
+      action={onStop ? <Button variant="secondary" size="sm" className="shrink-0" onClick={onStop}>{C.stop}</Button> : undefined}
       detail={waiting && view.holderName ? C.waitingDetail(other) : undefined}>
       {/* WHY two rows inside the one strip: title first, then the standard bar with the sizes in line (the owner's Q-2 / Q-3 pick, "two lines") */}
       <span className="flex flex-col gap-1.5 w-full" data-copy-strip={waiting ? 'waiting' : 'copying'} data-copy-phase={view.phase}>
@@ -63,10 +63,11 @@ export function DoneStrip({ view, onRetrySwitch, onDismiss }: { view: CopyView; 
   // a native chat is not switched by itself (its model is chosen again when it is reopened)
   if (view.switching === 'manual') return <StatusStrip tone="ok" action={dismiss} detail={C.manualDetail}><span data-copy-strip="done">{C.done(name)}</span></StatusStrip>;
   // WHY (two-computer run 5): the project is here but the other device is still writing a reply; the chat moves by itself when it ends. Dismiss gives the wait up (the takeover loop sees the strip gone).
-  if (view.switching === 'waiting-move') return <StatusStrip tone="busy" action={dismiss ?? undefined} detail={MOVE_WAITS_LINE}><span data-copy-strip="done">{C.done(name)}</span></StatusStrip>;
-  // WHY the busy look while the switch runs (D5: up to ~20 s on a loaded machine between this line and Claude's own first question, which looked done-but-dead): the same finished words with the app's spinner, until the switch ends
+  // WHY "sync is complete" is not said yet in the next two: it shows only once the files can really be used, which is after the chat has switched to them
+  if (view.switching === 'waiting-move' || view.switching === 'reply-wait') return <StatusStrip tone="busy" action={dismiss}><span data-copy-strip="waiting-reply">{MOVE_WAITS_LINE}</span></StatusStrip>;
+  if (view.switching === 'waiting-reply' || view.switching === 'switching') return <CopyingStrip view={{ ...view, phase: 'placing' }} />;
   return (
-    <StatusStrip tone={view.switching === 'switching' ? 'busy' : 'ok'} detail={view.switching === 'waiting-reply' ? C.doneLate : view.held.length > 0 ? C.heldAfter : undefined} action={view.held.length > 0 ? dismiss : undefined}>
+    <StatusStrip tone="ok" detail={view.held.length > 0 ? C.heldAfter : undefined} action={view.held.length > 0 ? dismiss : undefined}>
       <span data-copy-strip="done">{C.done(name)}</span>
     </StatusStrip>
   );

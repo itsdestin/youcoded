@@ -275,7 +275,7 @@ describe('Resume for a chat whose device is off', () => {
     await open('off one');
     fireEvent.click(await resumeButton());
     const dlg = await screen.findByRole('dialog', { name: 'Phone is offline' });
-    expect(within(dlg).getByText(/This chat runs on Phone\. Continuing here moves it to this device, and anything Phone has not sent yet shows up as a second version\./)).toBeInTheDocument();
+    expect(within(dlg).getByText(/Continuing here moves it to this device, and anything Phone has not sent yet shows up as a second version\./)).toBeInTheDocument();
     const buttons = within(dlg).getAllByRole('button').map((b) => b.textContent);
     expect(buttons.slice(-2)).toEqual(['Continue here', 'Cancel']);
   });

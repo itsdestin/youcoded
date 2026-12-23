@@ -72,14 +72,16 @@ export function listScreen(p: {
     ? <SwitchRow kind="old" enabled={s.keepOldChats} bytes={s.keepOldChatsBytes} busy={busy} onToggle={() => void run(() => b.setKeepOldChats!(!s.keepOldChats))} /> : null;
   const cache = s.inSet && s.cloudCaching !== undefined && b?.setCloudCaching
     ? <SwitchRow kind="cache" enabled={s.cloudCaching} busy={busy} onToggle={() => void run(() => b.setCloudCaching!(!s.cloudCaching))} /> : null;
+  const direct = s.inSet && s.direct?.available ? <DirectRow enabled={s.direct.enabled} busy={p.directBusy} onToggle={p.onToggleDirect} /> : null;
   const body = (
     <div className="space-y-3">
       {/* the box at the top, only while the engine reports a clock gap; it goes the moment the gap is gone */}
       {s.clockSkew && <Callout tone="warning" title={clockWords.title}>{clockWords.line(s.clockSkew)} {clockWords.fix}</Callout>}
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
-      {s.inSet && s.direct?.available && <DirectRow enabled={s.direct.enabled} busy={p.directBusy} onToggle={p.onToggleDirect} />}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
-      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} {...(old ? { hereExtra: old } : {})} />
+      <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
+      {/* every switch sits under the device lists; only warning boxes go above them */}
+      {(direct || old) && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel><div className="space-y-2">{direct}{old}</div></section>}
       {cache && <section><SectionLabel className="mb-2">{switchWords.allDevices}</SectionLabel>{cache}</section>}
     </div>
   );

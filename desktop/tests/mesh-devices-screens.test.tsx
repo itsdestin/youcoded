@@ -564,7 +564,7 @@ describe('removing a device', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
     expect(await screen.findByText('Remove Laptop?')).toBeInTheDocument();
     expect(screen.getByText(/stops getting new chats/)).toBeInTheDocument();
-    expect(screen.getByText(/It keeps what it has and can be added again/)).toBeInTheDocument();
+    expect(screen.getByText(/Anything it had not sent is lost unless you add it again/)).toBeInTheDocument();
     expect(screen.queryByText(/also added these devices/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: 'Remove Laptop' })).toBeInTheDocument();

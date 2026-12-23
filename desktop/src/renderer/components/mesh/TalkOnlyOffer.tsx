@@ -69,7 +69,8 @@ function Space({ need, free }: { need: number; free: number }) {
 
 /** The confirmation (Q-4 "one card"): where the project is, why it has to be copied, what stays behind, that it stays in sync, the room it needs, two stacked buttons. Only facts the engine reports. */
 function CopyConfirmCard({ facts, busy, waiting, error, onGo, onCancel, onRetry }: { facts: MeshFetchFacts; busy: boolean; waiting: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
-  const f = error ? copyFailure(error, facts.holderName) : null;
+  // the size block above already says how much is free, once
+  const f = error ? copyFailure(error.reason === 'not-enough-space' ? { ...error, freeBytes: undefined } : error, facts.holderName) : null;
   return (
     <OneJobCard actions={(<>
       <Button variant="primary" onClick={onGo} disabled={busy || (!facts.enough && !facts.approx)}>{CW.go}</Button>
@@ -84,7 +85,7 @@ function CopyConfirmCard({ facts, busy, waiting, error, onGo, onCancel, onRetry 
       {waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
       {/* WHY Try again on every notice here: the app's red notice always carries an action, and trying again (asking the engine once more) is the true one for a refusal this early */}
       {/* WHY not when the sizes are an estimate (U4): the engine does not refuse on an estimate, so neither does the card; the real size decides while copying */}
-      {!facts.enough && !facts.approx && <ErrorState message={CW.noSpace(facts.freeBytes)} onRetry={onRetry} />}
+      {!facts.enough && !facts.approx && <ErrorState message={CW.noSpace()} onRetry={onRetry} />}
       {f && (f.message ? <ErrorState message={f.message} onRetry={onRetry} /> : <ErrorState title={f.title} explainer={f.explainer} onRetry={onRetry} />)}
     </OneJobCard>
   );

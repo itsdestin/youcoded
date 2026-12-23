@@ -70,7 +70,8 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   const name = host?.name ?? T.otherDevice;
   const off = watch?.state === 'host-offline';
   // WHY the shared rule: the Resume rows name devices the same way ("This computer" for this device, "(offline)" beside a device that is off).
-  const label = deviceLabel({ name, isThis: !watch, offline: off });
+  // the chip never says "(offline)": the bar above the message box already does
+  const label = deviceLabel({ name, isThis: !watch, offline: false });
   // a device that cannot run this chat is not a choice (the one it runs on stays, chosen)
   const paired = rows!.filter((d) => !d.pending && (d.id === host?.id || !phoneCannotRun(d.platform, meshKindOf(runtime))));
   return (

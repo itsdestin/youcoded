@@ -77,10 +77,11 @@ describe('the device chip in the status bar', () => {
     bar();
     expect(await screen.findByText('Phone')).toBeInTheDocument();
   });
-  it('an off device reads "Phone (offline)"', async () => {
+  it('an off device reads just its name: the bar above the box already says it is offline', async () => {
     watch('host-offline');
     bar();
-    expect(await screen.findByText('Phone (offline)')).toBeInTheDocument();
+    expect(await screen.findByText('Phone')).toBeInTheDocument();
+    expect(screen.queryByText('Phone (offline)')).toBeNull();
   });
   it('is a button that opens the menu of devices (watching deck 2, T-3)', async () => {
     bar();

@@ -88,7 +88,7 @@ export const W = {
   makeMove: (holder: string) => `${holder} is the super-host now. This moves the role here. ${holder} stays paired and keeps its copy.`,
   // the first two lines of makeFirst say what the role can read and what passes through our server: shown whoever held it before
   privacyLines: 2,
-  makeFirst: ['This device reads everything in your set.', 'Messages sent while you are away from home pass through our server and are not kept.', 'This device keeps a full copy.'],
+  makeFirst: ['This device reads everything in your set.', 'Messages sent while you are away from home pass through our server.', 'This device keeps a full copy.'],
   notReachableSince: (when: string) => `Not reachable since ${when}`,
   holdingBox: 'Our server is holding your chats until the super-host is back. Check that it is on and online.',
   notFinished: 'Not finished joining',
@@ -135,7 +135,7 @@ export const W = {
   // C-7, owner note: tighter
   removeTitle: (name: string) => `Remove ${name}?`,
   removeBody: (name: string) => `${name} stops getting new chats. Chats that run on it move to your other devices.`,
-  removeKeeps: () => 'It keeps what it has and can be added again. Anything it had not sent is lost unless you add it again.',
+  removeKeeps: () => 'Anything it had not sent is lost unless you add it again.',
   // C-8, owner notes: nothing ticked; one line of reason
   addedTitle: (name: string) => `${name} also added these devices`,
   addedReason: (name: string) => `If ${name} was lost or stolen, check these are yours. Tick any to remove them too.`,
@@ -148,7 +148,7 @@ export const W = {
   // C-9
   // WHY the name moved into the sentence under the title: the longer title was cut off at phone width ("Tablet has not been on for 34 da…").
   staleTitle: (_name: string, days: number) => `Not on for ${days} days`,
-  staleBody: (name: string, days: number) => `${name} has not been on for ${days} days. Remove it from your devices?`,
+  staleBody: () => 'Remove it from your devices?',
   staleRemove: (name: string) => `Remove ${name}`,
   staleKeep: 'Keep it',
 
@@ -224,7 +224,7 @@ export const copyWords = {
   missing: (deviceName: string) => `This chat's project folder is on ${deviceName}, but is not stored on this device.`,
   why: 'To read and change its files here, the project must first be copied over.',
   after: 'After the first-time download, the project and all of its files will stay in sync between your devices.',
-  stays: 'Secret files, files over 50 MB, and files the project can rebuild stay on the other device.',
+  stays: 'Secret files and files the project can rebuild stay on the other device.',
   go: 'Enable sync and download',
   cancel: 'Cancel',
   // the size block: the engine's own numbers
@@ -239,8 +239,6 @@ export const copyWords = {
   stop: 'Stop',
   // S-4, the owner's own sentence, all on one line, no loading bar
   done: (projectName: string) => `${projectName} sync is complete. The assistant may now access this project's files.`,
-  // S-4 "reply still running", approved slide
-  doneLate: 'The assistant is still replying. Its files switch on when the reply ends.',
   // S-5
   stopped: (deviceName: string) => `Copy stopped. Nothing was kept. The project is still on ${deviceName}.`,
   noSpace: (free?: number) => (free === undefined ? 'Not enough room.' : `Not enough room. ${formatFileSize(free)} free on this device.`),
@@ -497,7 +495,7 @@ export const clockWords = {
 /** The one-time popup after pairing a phone (design-2 S-1, "popup"). All wording is DRAFT. */
 export const batteryWords = {
   title: 'Keep syncing when the app is closed',
-  body: 'Android can stop YouCoded in the background, which pauses syncing between your devices. Allow YouCoded to keep running so your devices stay up to date.',
+  body: 'Allow YouCoded to keep running so your devices stay up to date.',
   allow: 'Allow',
   later: 'Not now',
   stillLimited: "Syncing may still pause when the app is closed. You can change this in Android's battery settings.",
@@ -531,7 +529,6 @@ export const trashWords = {
 /** The same-wifi switch in Devices and the window before the computer's own network question (design-2 S-4 / S-5, "popup"). All wording is DRAFT. */
 export const directWords = {
   title: 'Connect directly on home wifi',
-  description: 'Devices on the same wifi talk to each other directly, without the relay.',
   askTitle: 'Allow YouCoded on your network?',
   askBody: "Your computer is about to ask whether YouCoded may find other devices on your network. Choose Allow, so your devices can connect directly on your wifi.",
   continue: 'Continue',
@@ -566,7 +563,7 @@ export const versionWords = {
   remove: 'Delete',
   cancel: 'Cancel',
   confirmTitle: 'Delete this version?',
-  confirmBody: 'It will be deleted from all of your devices. This can’t be undone. The original conversation isn’t affected.',
+  confirmBody: 'This can’t be undone. The original conversation isn’t affected.',
   subtitle: (device?: string, day?: string) => `Read only.${device && day ? ` ${device}, last updated ${day}.` : ''}`,
 };
 /** The strip above the message box for a chat that moved here and cannot run yet. */

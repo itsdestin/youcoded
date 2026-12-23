@@ -146,7 +146,7 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
     if (!tab || !tab.projectNotHere || !d.owns(tab.id)) { setSwitching(chat, undefined); return 'done'; }
     if (byKind(meshKindOf(tab.provider), { 'claude-code': false, native: true, antigravity: true })) { setSwitching(chat, 'manual'); return 'done'; }
     // WHY only when something really is in progress (D4: the live run said "still replying" with no reply running, while the engine was merely being asked): the sentence is true only then
-    if (d.busy(tab.id)) setSwitching(chat, 'waiting-reply'); else setSwitching(chat, 'switching');
+    if (d.busy(tab.id)) setSwitching(chat, 'reply-wait'); else setSwitching(chat, 'switching');
     if ((await untilIdle(tab.id, d)) === 'gone') { setSwitching(chat, undefined); return 'done'; }
     const r = await d.continueInfo(chat);
     if (!r.ok || !r.resume || !tab.resumeSessionId) { fail(r.ok ? 'no place for the project came back' : r.failure.reason); return 'done'; }

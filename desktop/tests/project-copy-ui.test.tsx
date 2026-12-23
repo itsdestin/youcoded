@@ -194,7 +194,7 @@ describe('the strip', () => {
     expect(screen.getByRole('button', { name: C.stop })).toBeInTheDocument();
   });
   it('done: one line with no bar and no Stop', () => {
-    rememberAndDone();
+    rememberAndDone(); setSwitching(CHAT, undefined);
     strip();
     expect(screen.getByText("Budget sync is complete. The assistant may now access this project's files.")).toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).toBeNull();
@@ -271,7 +271,7 @@ describe('the switch to full abilities', () => {
     const p = runSwitch(CHAT, d);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(d.swap).not.toHaveBeenCalled();
-    expect(getCopy(CHAT)?.switching).toBe('waiting-reply');
+    expect(getCopy(CHAT)?.switching).toBe('reply-wait');
     busy = false; wake();
     await p;
     expect(d.swap).toHaveBeenCalledTimes(1);
@@ -292,7 +292,7 @@ describe('the switch to full abilities', () => {
     // settle: give a wrongly-eager swap the chance to happen before asserting it did NOT
     await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
     expect(d.swap).not.toHaveBeenCalled();                   // busy again after the engine answered: no swap yet
-    expect(getCopy(CHAT)?.switching).toBe('waiting-reply');
+    expect(getCopy(CHAT)?.switching).toBe('reply-wait');
     busy = false; wake();                                    // the second reply ends
     await p;
     expect(asked).toBe(2);
@@ -605,11 +605,21 @@ describe('live fourth-run fixes (D1 and D3 to D6)', () => {
     await runSwitch(CHAT, d);
     expect(seen).toBe('switching');
   });
-  it('D5: while the switch runs the finished line carries the spinner look (existing words only)', () => {
-    rememberAndDone(); setSwitching(CHAT, 'switching');
-    const r = strip();
-    expect(r.container.querySelector('[data-copy-strip="done"]')).toBeTruthy();
-    expect(/[\u2800-\u28ff]/.test(r.container.textContent ?? '')).toBe(true); // the app's braille spinner
+  it('"sync is complete" is not said until the chat has switched: a running bar while it switches, the wait line while a reply runs', () => {
+    rememberAndDone();
+    for (const state of ['waiting-reply', 'switching'] as const) {
+      setSwitching(CHAT, state); strip();
+      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      expect(screen.queryByText(/sync is complete/)).toBeNull();
+      expect(screen.queryByRole('button', { name: C.stop })).toBeNull();
+      cleanup();
+    }
+    setSwitching(CHAT, 'reply-wait'); strip();
+    expect(screen.getByText('The switch waits for a running reply to end.')).toBeInTheDocument();
+    expect(screen.queryByText(/sync is complete/)).toBeNull();
+    cleanup();
+    setSwitching(CHAT, undefined); strip();
+    expect(screen.getByText("Budget sync is complete. The assistant may now access this project's files.")).toBeInTheDocument();
   });
   it('D6: the engine\'s why is carried and the one draft sentence is shown', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
