@@ -641,7 +641,7 @@ describe('the Mesh switch is off', () => {
     // (+3: removed files list, restore, restore all)
     // (+4: battery exemption status, request and the ask-once memory get and set)
     // (+3: super-host phase 2: rename this device, make it the super-host, stop being it)
-    expect(meshChannels.length).toBe(43);
+    expect(meshChannels.length).toBe(45); // +2: the cloud caching and keep-old-chats switches
     for (const n of ['mesh:rename-device', 'mesh:make-super-host', 'mesh:remove-super-host']) expect(meshChannels.find((c) => c.name === n)?.remoteAllowed, n).toBe(false);
     // (+1: back up now, the real push-only GitHub backup, once, right away)
     expect(meshChannels.find((c) => c.name === 'mesh:backup-now')?.remoteAllowed).toBe(false);

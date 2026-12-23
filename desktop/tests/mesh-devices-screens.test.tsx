@@ -452,6 +452,8 @@ describe('Join your devices', () => {
     const combine = { together: [{ name: 'Desktop' }, { name: 'Laptop' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } };
     current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
     await openDevices();
+    expect(calls.filter((c) => c[0] === 'joinDecide')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' })); // the number first, then what each side holds
     expect(screen.getByText('212 chats, 4 projects')).toBeInTheDocument();
     expect(screen.getByText('630 chats, 9 projects')).toBeInTheDocument();
     expect(screen.getByText(/Nothing is deleted/)).toBeInTheDocument();
@@ -468,7 +470,7 @@ describe('Join your devices', () => {
     await openDevices();
     expect(await screen.findByLabelText('Matching number 47 29')).toBeTruthy();
     expect(calls.filter((c) => c[0] === 'joinDecide')).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
   });
   it('the adding device keeps the number up while the new device is asked', async () => {
@@ -481,17 +483,19 @@ describe('Join your devices', () => {
     const one = { together: [{ name: 'Desktop' }], theirs: { chats: 5, projects: 0 }, mine: { chats: 0, projects: 0 } };
     current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine: one } });
     await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
     expect(screen.queryByText(/Both sides/)).toBeNull();
     expect(screen.getByText(/Only one side holds chats or projects/)).toBeInTheDocument();
     cleanup(); forgetMeshAnswer();
     current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine: { ...one, mine: null } } });
     await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
     expect(screen.getByText('Combine your devices?')).toBeInTheDocument(); // not counted yet: asked, never skipped
     expect(calls.filter((c) => c[0] === 'joinDecide')).toHaveLength(0);
   });
 });
 
-describe('the device that is asked "Add this device?"', () => {
+describe('the device that is asked "Pair this device?"', () => {
   const asking = (more = {}) => state([DESKTOP, PHONE], { hosting: { stage: 'asking', code: CODE, expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' }, number: '47 29', id: 'q1', ...more } });
   it('shows the new device\'s name and the number; Cancel (numbers do not match) says no and adds nothing', async () => {
     current = asking();
@@ -502,29 +506,29 @@ describe('the device that is asked "Add this device?"', () => {
     await waitFor(() => expect(calls).toContainEqual(['addDecide', false]));
     expect(calls).not.toContainEqual(['addDecide', true]);
   });
-  it('Add this device is ONE tap: the yes is sent at once, naming the pairing and the number shown, and no other screen comes first', async () => {
+  it('Pair is ONE tap: the yes is sent at once, naming the pairing and the number shown, and no other screen comes first', async () => {
     current = asking();
     await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
     await waitFor(() => expect(calls).toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]));
     expect(screen.queryByText(/Confirm it is you/)).toBeNull();
     expect(calls.filter((c) => c[0] === 'addDecide')).toHaveLength(1);
   });
-  it('two sets joining: Add this device shows the counts first, and Combine everything is the one yes', async () => {
+  it('two sets joining: Pair shows the counts first, and Combine everything is the one yes', async () => {
     const combine = { together: [{ name: 'Tablet' }, { name: 'Slate' }], theirs: { chats: 212, projects: 4 }, mine: { chats: 630, projects: 9 } };
     current = asking({ combine });
     await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
     expect(await screen.findByText('630 chats, 9 projects')).toBeInTheDocument();
     expect(calls).not.toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]);
     fireEvent.click(screen.getByRole('button', { name: 'Combine everything' }));
     await waitFor(() => expect(calls).toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]));
     expect(calls.filter((c) => c[0] === 'addDecide')).toHaveLength(1);
   });
-  it('two sets joining with nothing on either side: Add this device adds at once, with no counts step', async () => {
+  it('two sets joining with nothing on either side: Pair adds at once, with no counts step', async () => {
     current = asking({ combine: { together: [{ name: 'Tablet' }], theirs: { chats: 0, projects: 0 }, mine: { chats: 0, projects: 0 } } });
     await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
     await waitFor(() => expect(calls).toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]));
     expect(screen.queryByText('Combine your devices?')).toBeNull();
   });
@@ -532,7 +536,7 @@ describe('the device that is asked "Add this device?"', () => {
     answers.addDecide = { ok: false, failure: { reason: 'question-changed' } };
     current = asking();
     await openDevices();
-    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
     expect(await screen.findByText('The question changed while you were looking. Check the new one.')).toBeInTheDocument();
   });
   it('after the other person agrees, says the device was added; Done closes the invitation', async () => {

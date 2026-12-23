@@ -11,7 +11,7 @@
 import { MeshCryptoError } from '../crypto/errors';
 
 export type SettingValue = string | boolean;
-export type SettingScope = 'chat' | 'tag-def' | 'project';
+export type SettingScope = 'chat' | 'tag-def' | 'project' | 'set';
 export interface SettingSpec {
   scope: SettingScope;
   type: 'text' | 'bool';
@@ -49,6 +49,8 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   description: { scope: 'project', type: 'text', max: 200, allowEmpty: true, multiline: true, merge: 'newest' },
   stopped: { scope: 'project', type: 'bool', merge: 'sticky' },
   removed: { scope: 'project', type: 'bool', merge: 'sticky' },
+  // the whole set's switch for the relay holding messages for devices that are off ("Enable cloud caching?"); every device applies it, so it reads the same everywhere
+  cloudCaching: { scope: 'set', type: 'bool', merge: 'newest' },
   // a chat's effort level and Fast mode (Claude Code chats only; per chat since 2026-12-18, so they move with the chat and show right on a watching device)
   effort: { scope: 'chat', type: 'text', max: 10, oneOf: EFFORT_LEVELS, merge: 'newest' },
   fast: { scope: 'chat', type: 'bool', merge: 'newest' },
@@ -63,9 +65,12 @@ const RECORD_PREFIX = 'rec:';
 export const isRecordKey = (key: string): boolean => key.startsWith(RECORD_PREFIX);
 export const tagKey = (id: string): string => `${RECORD_PREFIX}tag-def:${id}`;
 export const projectKey = (name: string): string => `${RECORD_PREFIX}project:${name}`;
+/** The one record that belongs to the whole set of devices (not to a chat, tag or project). */
+export const SET_PREFS_KEY = `${RECORD_PREFIX}set:prefs`;
 /** What a key holds: 'chat' for a chat id, the record kind for a record key, null for a malformed record key. */
 export function scopeOfKey(key: string): SettingScope | null {
   if (!isRecordKey(key)) return 'chat';
+  if (key === SET_PREFS_KEY) return 'set';
   if (key.startsWith(RECORD_PREFIX + 'tag-def:') && key.length > RECORD_PREFIX.length + 8) return 'tag-def';
   if (key.startsWith(RECORD_PREFIX + 'project:') && key.length > RECORD_PREFIX.length + 8) return 'project';
   return null;

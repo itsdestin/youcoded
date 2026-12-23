@@ -83,6 +83,8 @@ type ErrorStateCommon = {
   details?: string;
   /** Disables every action while one is running. */
   busy?: boolean;
+  /** `inline` with details: buttons stay on the text's row, Details folds under it. */
+  detailsUnderRow?: boolean;
 };
 
 /**
@@ -154,7 +156,7 @@ export function ErrorState(props: ErrorStateProps) {
   // Retry stays filled: an outline reads as dim on dark themes.
   const block = (props.variant ?? 'block') === 'block';
   return (
-    <Callout tone="danger" role="alert" className={props.className} title={props.title} actions={actions} compact={!block} details={props.details}>
+    <Callout tone="danger" role="alert" className={props.className} title={props.title} actions={actions} compact={!block} details={props.details} detailsUnderRow={props.detailsUnderRow}>
       {body}
     </Callout>
   );
