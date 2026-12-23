@@ -95,6 +95,12 @@ export function superHostPaths(c: CliEnv): { userData: string; socket: string; c
 }
 
 
+/** Why a project is not on this super-host: the sentences the app's own "copy this project" uses (mesh-words.ts). */
+const WAITING: Record<string, string> = {
+  'destination-exists': 'A project with this name is already on this device. Nothing was copied and nothing was changed.',
+  'not-enough-space': 'There is not enough space on this device for the project. Nothing was copied.',
+};
+
 const REASONS: Record<string, string> = {
   'no-chat-store': 'The chat store is not on.',
   'not-in-set': 'This computer is not in your set yet.',
@@ -472,6 +478,7 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
     io.print(s.inSet && !s.alone ? (s.keeper ? 'This computer is your super-host.' : 'This computer is in your set, but is not the super-host.') : `This computer is not in a set yet. Run: ${await commandName(full)} setup`);
     const en = await full.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME]);
     io.print(en.code === 0 ? 'It starts at login.' : 'It does not start at login.');
+    for (const w of s.waiting ?? []) if (WAITING[w.reason]) io.print(`${w.name}: ${WAITING[w.reason]}`);
     for (const l of await selfUpdateLines(full)) io.print(l);
     return 0;
   }

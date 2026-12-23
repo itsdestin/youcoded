@@ -20,7 +20,10 @@ export const KIND_FETCH_END = 'fetch.end';
 export const KIND_FETCH_WORKING = 'fetch.working';
 /** A chat's side files (mesh/side-files): "what is beside this chat?" (no `want`) or "send these". Answered with the same head / pieces / end as a project copy. */
 export const KIND_FETCH_SIDE = 'fetch.side';
-export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_WORKING, KIND_FETCH_SIDE]);
+/** A super-host asks which projects a device shares (mesh/super-host-projects.ts), and the answer. */
+export const KIND_FETCH_LIST = 'fetch.list';
+export const KIND_FETCH_LISTED = 'fetch.listed';
+export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_WORKING, KIND_FETCH_SIDE, KIND_FETCH_LIST, KIND_FETCH_LISTED]);
 
 /** One piece. WHY 256 KiB: a sealed frame must stay well under the relay's 1 MiB, and a smaller piece means a cancel or a lost piece costs little. */
 export const FETCH_CHUNK_LEGACY = 256 * 1024;
@@ -47,6 +50,25 @@ export const CANNOT_SHARE_WHY = ['system-location', 'other-users-home', 'top-of-
 export type CannotShareWhy = (typeof CANNOT_SHARE_WHY)[number];
 const whyOf = (v: unknown): CannotShareWhy => { const s = asText(v, 'why', 32); if (!(CANNOT_SHARE_WHY as readonly string[]).includes(s)) throw new RangeError('why'); return s as CannotShareWhy; };
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
+
+// ---- ask: "which projects do you share?" ------------------------------------------------------------------------------------------
+export interface ListedProject { id: string; name: string; /** where it is on the holder */ folder: string }
+export const MAX_LISTED = 200;
+export const listBody = (b: { id: string }): CborValue => ({ id: b.id });
+export function parseListBody(body: unknown): { id: string } {
+  return guard(() => { const m = asMap(body, 'list'); onlyKeys(m, ['id'], 'list'); return { id: text(m.id, 'id', ID, 64) }; }) as { id: string };
+}
+export const listedBody = (b: { id: string; projects: ListedProject[] }): CborValue => ({ id: b.id, projects: b.projects.slice(0, MAX_LISTED).map((p) => ({ i: p.id, n: p.name, f: p.folder })) });
+export function parseListedBody(body: unknown): { id: string; projects: ListedProject[] } {
+  return guard(() => {
+    const m = asMap(body, 'listed'); onlyKeys(m, ['id', 'projects'], 'listed');
+    const projects = asArray(m.projects, 'projects', MAX_LISTED).map((e) => {
+      const p = asMap(e, 'project'); onlyKeys(p, ['i', 'n', 'f'], 'project');
+      return { id: text(p.i, 'id', PROJECT, 64), name: asText(p.n, 'name', 255), folder: asText(p.f, 'folder', 4096) };
+    });
+    return { id: text(m.id, 'id', ID, 64), projects };
+  }) as { id: string; projects: ListedProject[] };
+}
 
 // ---- ask: "do you have this chat's project?" ------------------------------------------------------------------------------------
 export interface ProbeBody { id: string; chat: string }

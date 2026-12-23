@@ -15,7 +15,7 @@ import type { MeshService } from '../mesh/service';
 /** What pairing needs from a device; the in-process service and the socket client both provide it (superhost-pair.ts). */
 export interface PairTarget {
   /** `alone`: in a set, but a set of only this device (what a fresh box starts as). Pairing joins it to another device's set. */
-  status(): Promise<{ /** The set's statement names THIS device (false after `stop`, even once it runs again). */ holds?: boolean; inSet: boolean; alone: boolean; keeper: boolean; canPair?: boolean; /** The OTHER device that is the super-host, by name (null = none). */ holder?: string | null; /** Connected to the other devices right now. */ online?: boolean; deviceId: string }>;
+  status(): Promise<{ /** Other devices' projects this super-host cannot copy right now. */ waiting?: Array<{ name: string; reason: string }>; /** The set's statement names THIS device (false after `stop`, even once it runs again). */ holds?: boolean; inSet: boolean; alone: boolean; keeper: boolean; canPair?: boolean; /** The OTHER device that is the super-host, by name (null = none). */ holder?: string | null; /** Connected to the other devices right now. */ online?: boolean; deviceId: string }>;
   /** Could a Claude chat run on this device? `refusal` is the same answer a chat move to this device gets (null = yes, or not known). */
   claude(): Promise<{ refusal: string | null }>;
   join(code: string): Promise<{ ok: boolean; error?: string }>;
@@ -34,7 +34,7 @@ const MAX_LINE = 4096;
 /** Run one command against a service (the server's whole behaviour; also what the tests call directly). */
 export function serviceTarget(svc: MeshService, onQuit: () => void = () => undefined): PairTarget {
   return {
-    status: async () => { const s = svc.status(); return { holds: svc.superHostId() === s.deviceId, inSet: s.inSet, alone: s.inSet && svc.isSetOfOne(), keeper: s.keeper, canPair: svc.hasRelayServer(), holder: svc.superHostElsewhere(), online: s.relay === 'ready', deviceId: s.deviceId }; },
+    status: async () => { const s = svc.status(); return { waiting: svc.superHostWaitingProjects(), holds: svc.superHostId() === s.deviceId, inSet: s.inSet, alone: s.inSet && svc.isSetOfOne(), keeper: s.keeper, canPair: svc.hasRelayServer(), holder: svc.superHostElsewhere(), online: s.relay === 'ready', deviceId: s.deviceId }; },
     // WHY the move's own question: setup must not invent a second idea of "signed in"
     claude: async () => ({ refusal: (await moveHost()?.signInRefusal?.('claude-code')) ?? null }),
     join: async (code) => {

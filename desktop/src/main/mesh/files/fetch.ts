@@ -26,6 +26,7 @@ import {
   FETCH_CHUNK_BYTES, FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_WORKING, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, parseWorkingBody, probeBody, workingBody,
   type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
+  KIND_FETCH_LIST, KIND_FETCH_LISTED, listBody, listedBody, parseListBody, parseListedBody, type ListedProject,
   KIND_FETCH_SIDE, parseSideBody, sideBody, type SideBody, type SideWant,
 } from './fetch-wire';
 
@@ -58,6 +59,8 @@ export interface HolderPort {
   /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
   /** For a project that IS shared here: would the share guard still allow sharing it for this chat? Null when yes; else why not (the same answer the later request gets). Writes nothing. */
   heldRefusal?(chat: string, held: HeldProject): Promise<CannotShareWhy | null>;
+  /** May this device be told which projects are shared here, and ask for one without a chat? Only the set's super-host. */
+  isSuperHost?(deviceHex: string): boolean;
   unsharedOfChat(chat: string): Promise<{ id: string; folder: string; name: string } | HolderRefusal | { refusal: 'cannot-share'; why: CannotShareWhy }>;
   /** Register that folder for sharing under `id` (the same step as sharing it any other way: hidden history, first snapshot) and hand back the project. The id is NOT remembered yet (`keep`); registering twice gives the same project. */
   share(folder: string, id: string): Promise<HeldProject>;
@@ -147,8 +150,16 @@ export class FetchHolder {
     const kind = f.header.kind;
     if (kind === KIND_FETCH_SIDE) return this.#o.side ? this.side(sender, parseSideBody(f.body)) : undefined;
     if (this.#o.side && kind !== KIND_FETCH_GET && kind !== KIND_FETCH_END) return;
-    if (kind === KIND_FETCH_PROBE) return this.probe(sender, parseProbeBody(f.body));
-    if (kind === KIND_FETCH_BEGIN) return this.begin(sender, parseBeginBody(f.body));
+    if (kind === KIND_FETCH_LIST) {
+      const b = parseListBody(f.body);
+      const projects = this.#o.port.isSuperHost?.(sender) ? this.#o.port.allProjects().map((h) => ({ id: h.id, name: h.name, folder: h.folder })) : [];
+      this.send(sender, KIND_FETCH_LISTED, listedBody({ id: b.id, projects }));
+      return;
+    }
+    // a project asked for by its own name (not a chat's) is answered to the super-host only: a paired device must not pull any shared project by guessing an id
+    const ref = (b: { chat: string }): boolean => !b.chat.startsWith('project:') || this.#o.port.isSuperHost?.(sender) === true;
+    if (kind === KIND_FETCH_PROBE) { const b = parseProbeBody(f.body); return ref(b) ? this.probe(sender, b) : undefined; }
+    if (kind === KIND_FETCH_BEGIN) { const b = parseBeginBody(f.body); return ref(b) ? this.begin(sender, b) : undefined; }
     if (kind === KIND_FETCH_GET) return this.get(sender, parseGetBody(f.body));
     if (kind === KIND_FETCH_END) { this.end(sender, parseEndBody(f.body).id); return; }
     // info / head / chunk are answers: a holder ignores them
@@ -582,9 +593,23 @@ export class FetchClient {
   readonly #chunks = new Map<string, (index: number, bytes: Buffer) => void>();
   constructor(o: ClientOptions) { this.#o = o; }
 
+  readonly #lists = new Map<string, (p: ListedProject[]) => void>();
+  /** Which projects does `to` share? Null when it does not answer (off, or an older app). */
+  async list(to: string): Promise<ListedProject[] | null> {
+    const id = newId(); const key = `${to}:${id}`; let answer: ListedProject[] | null = null;
+    this.#lists.set(key, (p) => { answer = p; });
+    try {
+      if (!this.send(to, KIND_FETCH_LIST, listBody({ id }))) return null;
+      const until = Date.now() + (this.#o.askWaitMs ?? 6000);
+      while (!answer && Date.now() < until) await sleep(25);
+      return answer;
+    } finally { this.#lists.delete(key); }
+  }
+
   onFrame(f: FetchFrame): void {
     const kind = f.header.kind; const from = f.header.from.toString('hex');
     // WHY the answer is matched on the sender as well as the id: a different device must not be able to answer for the one that was asked
+    if (kind === KIND_FETCH_LISTED) { const b = parseListedBody(f.body); this.#lists.get(`${from}:${b.id}`)?.(b.projects); return; }
     if (kind === KIND_FETCH_INFO) { const b = parseInfoBody(f.body); this.#infos.get(`${from}:${b.id}`)?.(b); }
     else if (kind === KIND_FETCH_WORKING) { const b = parseWorkingBody(f.body); if (this.#infos.has(`${from}:${b.id}`) || this.#heads.has(`${from}:${b.id}`)) this.#alive.add(`${from}:${b.id}`); }
     else if (kind === KIND_FETCH_HEAD) { const b = parseHeadBody(f.body); this.#heads.get(`${from}:${b.id}`)?.(b); }
