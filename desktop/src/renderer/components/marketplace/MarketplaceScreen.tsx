@@ -213,6 +213,10 @@ export default function MarketplaceScreen({
     initialInput: command,
   });
 
+  const showSetupHint = (item: IntegrationCardItem, command: string) => {
+    setSetupHint({ slug: item.slug, displayName: item.displayName, command });
+  };
+
   const installIntegration = async (item: IntegrationCardItem) => {
     if (item.status !== "available") return;
     let result: any;
@@ -220,9 +224,7 @@ export default function MarketplaceScreen({
     catch (e) { announceFailed(`install ${item.displayName}`, e); return; }
     // A refused install is recorded by main and shows on the detail page after the re-read.
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    if (result?.postInstallCommand) {
-      setSetupHint({ slug: item.slug, displayName: item.displayName, command: result.postInstallCommand });
-    }
+    if (result?.postInstallCommand) showSetupHint(item, result.postInstallCommand);
   };
 
   const connectIntegration = async (item: IntegrationCardItem) => {
@@ -232,7 +234,11 @@ export default function MarketplaceScreen({
     // Main does not record a refused connect, so it is said here.
     if (result?.error) announceFailed(`connect ${item.displayName}`, result.error);
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    if (result?.postInstallCommand) openSetupChat(item.displayName, result.postInstallCommand);
+    if (result?.postInstallCommand) {
+      // The new-chat box can be closed without using it, so the page keeps the command too.
+      showSetupHint(item, result.postInstallCommand);
+      openSetupChat(item.displayName, result.postInstallCommand);
+    }
   };
 
   const uninstallIntegration = async (item: IntegrationCardItem) => {
@@ -243,8 +249,16 @@ export default function MarketplaceScreen({
     return true;
   };
 
-  // ESC and Android back exit. An open detail overlay registers later, so it closes first.
-  useEscClose(true, onExit);
+  // ESC and Android back exit. An open detail overlay registers later, so it closes first. A search or
+  // picked filter is cleared by the first press, back to the kind the screen was opened on. One entry for
+  // both: a second one joining when a filter is picked would sit above the phone's open filter sheet.
+  useEscClose(true, () => {
+    const restFilter = { ...emptyFilter(), type: filter.type === initialTypeChip ? initialTypeChip ?? null : null };
+    // Pages only reads the search; a filter left over from another kind is not on screen there.
+    if (onPages) { if (filter.query) setFilter({ ...filter, query: '' }); else onExit(); return; }
+    if (isActive(filter) && JSON.stringify(filter) !== JSON.stringify(restFilter)) setFilter(restFilter);
+    else onExit();
+  });
 
   const mode: "discovery" | "search" = isActive(filter) ? "search" : "discovery";
   // Installed entries may be bare plugin ids or namespaced skills ("plugin:skill" with

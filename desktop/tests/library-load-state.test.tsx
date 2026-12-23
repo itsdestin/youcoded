@@ -125,7 +125,7 @@ describe('LibraryScreen — a load that did not finish is not "nothing installed
   });
 
   // A failed update check must say so, not read as "everything is up to date".
-  it('a failed update check says so, with the reason and Try again, and Try again asks again', async () => {
+  it('a failed update check says so plainly, with the reason under Details, Report bug, and Try again', async () => {
     setupWindowClaude(() => Promise.resolve([]));
     const getPackages = vi.fn()
       .mockRejectedValueOnce(new Error('update service unreachable'))
@@ -133,7 +133,11 @@ describe('LibraryScreen — a load that did not finish is not "nothing installed
     (window as any).claude.marketplace.getPackages = getPackages;
     await renderLibrary();
 
-    expect(await screen.findByText(/Couldn.t check for updates: .*update service unreachable/)).toBeInTheDocument();
+    expect(await screen.findByText('Couldn\u2019t check for updates.')).toBeInTheDocument();
+    expect(screen.queryByText(/update service unreachable/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Report bug' })).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByText('Details')); });
+    expect(screen.getByText(/update service unreachable/)).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
     expect(screen.queryByText(/Couldn.t check for updates/)).toBeNull();
     expect(getPackages).toHaveBeenCalledTimes(2);

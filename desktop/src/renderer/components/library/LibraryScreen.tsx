@@ -21,6 +21,7 @@ import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { setList, useLists } from '../../state/lists-store';
 import { useUpdates } from '../../state/updates-store';
 import UpdateAll from '../marketplace/UpdateAll';
+import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 
 interface Props {
   onExit(): void;
@@ -83,6 +84,7 @@ export default function LibraryScreen({
   const cautions = useUpdates().filter((u) => u.caution);
   const ownVersions = Object.entries(mp.packages ?? {}).filter(([, pkg]) => !!pkg.basedOn);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [report, setReport] = useState<ReportContext | null>(null);
 
   // Count items that have updates available (skills + themes combined).
   const updateCount = useMemo(
@@ -260,8 +262,10 @@ export default function LibraryScreen({
         {mp.packagesError && !mp.loading && (
           <ErrorState
             variant="inline"
-            message={`Couldn't check for updates: ${plainMessage(mp.packagesError)}`}
+            message="Couldn’t check for updates."
+            details={plainMessage(mp.packagesError)}
             onRetry={() => { void mp.refresh(); }}
+            onReportBug={() => setReport({ surface: 'Library', error: mp.packagesError ?? undefined })}
           />
         )}
 
@@ -381,6 +385,7 @@ export default function LibraryScreen({
           onOpenThemeShare={onOpenThemeShare}
         />
       )}
+      <BugReportPopup open={!!report} onClose={() => setReport(null)} context={report ?? undefined} />
       </div>
     </div>
   );
