@@ -349,7 +349,8 @@ export class RemoteServer {
     }
     this.clearTailscaleWait();
     this.bindAddress = ts.ip;
-    return this.listen(this.config.port, '/ws');
+    // A port busy for a moment, or an address not ready yet, gets the same next look.
+    return this.listen(this.config.port, '/ws').catch((err) => { this.waitForTailscale(); throw err; });
   }
 
   private listen(port: number, wsPath: string | undefined): Promise<void> {
