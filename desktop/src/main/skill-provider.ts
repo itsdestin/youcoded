@@ -95,10 +95,25 @@ const LIST_TIMEOUT_MS = 15_000;
 // `etag` is optional: only the catalog cache stores one, every other cache omits it.
 interface CacheMeta { fetchedAt: number; etag?: string; }
 
+const ownSkillsDir = (): string => path.join(os.homedir(), '.claude', 'skills');
+
+/** Changes when a skill folder under ~/.claude/skills appears, goes, or has its SKILL.md rewritten. */
+async function ownSkillsSignature(): Promise<string> {
+  // benign: no folder or no SKILL.md is a signature of its own
+  const names = await fs.promises.readdir(ownSkillsDir()).catch(() => [] as string[]);
+  const stamps = await Promise.all(names.sort().map(async (name) => {
+    const at = await fs.promises.stat(path.join(ownSkillsDir(), name, 'SKILL.md')).then((s) => s.mtimeMs, () => 0); // benign: not a skill (yet)
+    return `${name}:${at}`;
+  }));
+  return stamps.join('|');
+}
+
 export class LocalSkillProvider {
   // Public so ThemeMarketplaceProvider can share the youcoded-skills.json packages map and marketplace IPC can read it.
   public configStore = new SkillConfigStore();
   private installedCache: SkillEntry[] | null = null;
+  // What the person's own skills folder held when the list was last read (ownSkillsSignature).
+  private ownSkillsSeen = '';
   // A list, not one slot: the command drawer and Antigravity's skills sync both listen.
   private cacheInvalidatedListeners: Array<() => void> = [];
   private onCacheInvalidated = (): void => { for (const l of this.cacheInvalidatedListeners) { try { l(); } catch { /* benign: one listener must not stop the rest */ } } };
@@ -249,6 +264,11 @@ export class LocalSkillProvider {
   async getInstalled(): Promise<SkillEntry[]> {
     await this.offSwitch.waitForLaunchCheck();
     const blocked = await this.offSwitch.getList();
+    // WHY: the assistant or the person writes these straight to disk, with nothing to tell the app, so a new
+    // skill stayed unlisted until a restart.
+    const own = await ownSkillsSignature();
+    if (this.installedCache && own !== this.ownSkillsSeen) { this.installedCache = null; this.onCacheInvalidated(); }
+    this.ownSkillsSeen = own;
     if (!this.installedCache) {
       const scanned = scanSkills();
       const privateSkills = this.configStore.getPrivateSkills();
@@ -523,7 +543,8 @@ export class LocalSkillProvider {
     return parentPluginId && installed[parentPluginId] ? parentPluginId : null;
   }
 
-  async uninstall(id: string): Promise<{ type: 'plugin' | 'prompt'; failed?: string; reload?: boolean }> {
+  /** `trash` moves a folder to the system's trash: a skill the person made is their work, never just deleted. */
+  async uninstall(id: string, trash?: (folder: string) => Promise<void>): Promise<{ type: 'plugin' | 'prompt'; failed?: string; reload?: boolean }> {
     const pluginId = await this.resolveUninstallTarget(id);
     if (pluginId) {
       // WHY: without this a plugin's hooks and connected tools outlived Uninstall (see detachPluginExtras).
@@ -547,6 +568,14 @@ export class LocalSkillProvider {
       this.installedCache = null;
       this.onCacheInvalidated();
       return { type: 'plugin' };
+    }
+
+    // A skill written as a folder under ~/.claude/skills: removing the folder is what removes it.
+    const folder = (await this.getInstalled()).find((s) => s.id === id && s.source === 'self')?.skillDir;
+    if (folder && path.dirname(folder) === ownSkillsDir()) {
+      if (!trash) return { type: 'prompt', failed: 'its folder can only be removed from the app on your computer' };
+      try { await trash(folder); }
+      catch (err) { return { type: 'prompt', failed: `its folder could not be moved to the trash (${err instanceof Error ? err.message : String(err)})` }; }
     }
 
     // Fallback: treat as a user-authored prompt skill.

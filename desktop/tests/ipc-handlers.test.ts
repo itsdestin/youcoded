@@ -194,7 +194,7 @@ describe('skills:uninstall bundled-plugin rejection', () => {
       (c: any) => c[0] === 'skills:uninstall',
     )[1];
     await handler({}, { id: 'some-other-plugin' });
-    expect(uninstall).toHaveBeenCalledWith('some-other-plugin');
+    expect(uninstall).toHaveBeenCalledWith('some-other-plugin', expect.any(Function));
   });
 });
 
