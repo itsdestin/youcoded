@@ -358,7 +358,7 @@ function ConnectionForm({ initial, startProgram, programsAllowed, onCancel, onSa
   const onPaste = (e: React.ClipboardEvent) => {
     const text = e.clipboardData.getData('text/plain');
     // A name can start with a program's word ("Docker Hub"): from that box only a website's snippet fills.
-    if (e.currentTarget.id === 'connection-name' && !/^\s*[{"`]/.test(text)) return;
+    if (e.currentTarget.id === 'connection-name' && !/^\s*([{"`]|(\$\s+)?claude\s+mcp\s+add\s)/.test(text)) return;
     const found = initial ? null : parsePastedConnection(text);
     if (!found) return;
     e.preventDefault();
