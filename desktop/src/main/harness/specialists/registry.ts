@@ -5,6 +5,7 @@ export interface SpecialistDefinition {
   id: string;                       // 'explorer' | 'worker' | 'reviewer' | 'researcher' | future file-based ids
   displayName: string;              // "Explorer"
   description: string;              // one-line, model-facing (Task tool enum docs)
+  plainDescription?: string;        // built-ins: the line a person reads in Settings
   systemPrompt: string;             // definition body
   allowedTools: string[];           // native tool names; NEVER includes 'Task' (depth-by-omission)
   charter: 'read-only' | 'read-write';  // renders on the launch card; drives permission cap

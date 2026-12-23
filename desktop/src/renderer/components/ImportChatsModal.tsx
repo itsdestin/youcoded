@@ -140,6 +140,7 @@ export default function ImportChatsModal({ onClose, onDone }: Props) {
                 <li>Choose that file here.</li>
               </ol>
               <p>Each chat becomes a file in a folder called Imported chats. Nothing is uploaded.</p>
+              <p>Only chats come over, not saved memory or custom instructions.</p>
             </OneJobText>
             {step.error && step.error !== 'failed' && <FieldError as="div">{SENTENCE[step.error]}</FieldError>}
           </OneJobCard>

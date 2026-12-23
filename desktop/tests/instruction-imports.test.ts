@@ -96,11 +96,13 @@ describe('following imports', () => {
 describe('what a project file may not pull in', () => {
   it('refuses a file outside the project, even through a link inside it', async () => {
     write(tmp, 'home/elsewhere/private.md', 'PRIVATE NOTES');
-    write(work, 'CLAUDE.md', 'a @~/elsewhere/private.md b @link.md');
-    if (process.platform !== 'win32') fs.symlinkSync(path.join(home, 'elsewhere', 'private.md'), path.join(work, 'link.md'));
+    write(tmp, 'home/elsewhere/diary.md', 'PRIVATE DIARY');
+    write(work, 'CLAUDE.md', 'a @~/elsewhere/private.md b @linked/diary.md');
+    // A folder junction on Windows (no special rights needed), an ordinary link elsewhere.
+    fs.symlinkSync(path.join(home, 'elsewhere'), path.join(work, 'linked'), 'junction');
     const files = await prepareProjectInstructions(work, 20_000);
-    expect(sent(files)).not.toContain('PRIVATE NOTES');
-    expect(skipped(files)).toEqual(process.platform === 'win32' ? [['private.md', 'outside']] : [['private.md', 'outside'], ['link.md', 'outside']]);
+    expect(sent(files)).not.toMatch(/PRIVATE (NOTES|DIARY)/);
+    expect(skipped(files)).toEqual([['private.md', 'outside'], ['diary.md', 'outside']]);
   });
 
   it('says so for a path that reaches out, whatever its ending, but not for a code alias', async () => {

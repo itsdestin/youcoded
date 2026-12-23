@@ -38,7 +38,7 @@ async function shareFile(absolutePath: string, name: string): Promise<void> {
 }
 
 export async function downloadFile(absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }): Promise<void> {
-  const name = absolutePath.split('/').pop() ?? absolutePath;
+  const name = absolutePath.split(/[\\/]/).pop() ?? absolutePath; // a Windows computer's path
   if (fileExit() === 'Share') return shareFile(absolutePath, name);
   const download = window.claude?.artifacts?.download;
   if (typeof download !== 'function') {

@@ -19,6 +19,7 @@ import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/
 import { requestOpenRouterKeyBox } from '../src/renderer/openrouter-key-request';
 import { CLOSE_PROMPT_SUPPRESS_KEY } from '../src/renderer/components/CloseSessionPrompt';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { showOtherAgents } from '../src/renderer/components/linked-agents-nav';
 
 let send: ReturnType<typeof vi.fn>;
 let sendInput: ReturnType<typeof vi.fn>;
@@ -123,6 +124,11 @@ describe('buddy buttons whose screen is in the main window', () => {
     expect(openMain).toHaveBeenLastCalledWith({ show: 'providers', keyBox: false });
     act(() => { openTerminalView('s1'); }); // a card's "Open terminal view"
     expect(openMain).toHaveBeenLastCalledWith({ show: 'terminal' });
+    // A hire card's "Choose specialist models", and the model list's "Set up" for another agent.
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-specialist-settings')); });
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'specialists' });
+    act(() => { showOtherAgents(); });
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'agents' });
   });
 });
 
