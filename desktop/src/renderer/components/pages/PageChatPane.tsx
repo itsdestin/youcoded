@@ -95,7 +95,7 @@ export function PageChatPane({ page, sessionId, chat, sessionName, status, error
       {/* WHY no position class here: the host's layout gives one (relative beside the page, absolute over it);
           two would fight, and `relative` won — the floating card and the phone sheet landed top-left. */}
       <div ref={paneRef} className={`page-chat-pane overflow-hidden select-none ${className}`}
-        style={{ ...style, '--top-chrome-height': `${HEADER_PX}px` } as React.CSSProperties} data-page-chat>
+        style={{ ...style, '--top-chrome-height': `${HEADER_PX}px` } as React.CSSProperties} data-page-chat data-chat-drop>
         {/* WHY the page list's own header, not the buddy's (round 4, Destin: "that's almost worse somehow. we need a
             conversation/chat window that feels native to these screens"): the label is the page list's group label
             (SectionLabel, as "Built in"), naming the conversation, and the buttons are the page list's quiet icon

@@ -609,6 +609,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const longPaste = useLongPaste({
     sessionId,
     enabled: !minimal,
+    box: barRef,
     attach: (id, path) => changeDraft(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, path])] })),
     insert: (id, words) => changeDraft(id, (d) => ({ text: d.text + words, attachments: d.attachments })),
   });
@@ -680,7 +681,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   }, [sessionId, dispatch]);
 
   useEffect(() => {
-    const listener = () => {
+    const listener = (e: Event) => {
+      // Asked on the other box on screen (the chat beside a page): that one takes it.
+      if (e.target instanceof Node && !barRef.current?.contains(e.target)) return;
       // WHY: the context menu identifies a composer-only image paste, while this
       // component keeps ownership of both clipboard serialization and attachments.
       // Same hold as Ctrl+V: a phone or browser has to upload this picture, and the chat on screen may change meanwhile.
@@ -767,6 +770,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     const listener = (e: Event) => {
       const { sessionId: to, ref, path } = (e as CustomEvent<ComposeInsert>).detail ?? {};
+      // Two boxes can be on screen. A side box takes what names its own chat or was asked inside its chat area
+      // (compose-insert.ts); the main one takes everything else.
+      const area = e.target instanceof Element ? e.target.closest('[data-chat-drop]') : null;
+      if (to ? compact && to !== activeSessionRef.current : area ? area !== barRef.current?.closest('[data-chat-drop]') : compact) return;
       // A sender that names its chat (the Browser panel, which reads the page first) may answer after the person
       // has switched: it goes into that chat's saved draft, never the one now on screen.
       if (to && to !== activeSessionRef.current) {
@@ -787,7 +794,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     };
     window.addEventListener(COMPOSE_INSERT, listener);
     return () => window.removeEventListener(COMPOSE_INSERT, listener);
-  }, [insertRefs, addFiles, view, minimal]);
+  }, [insertRefs, addFiles, view, minimal, compact]);
 
   // Comments mode's "Send to assistant" — ONE system with "Ask about this"
   // above (same ComposeRef/pill), but this one calls the composer's normal
@@ -798,7 +805,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ lead?: string; refs?: ComposeRef[] }>).detail;
       const refs = detail?.refs;
-      if (!refs?.length) return;
+      // Comments are only in the main window's own screens, never a side chat's.
+      if (!refs?.length || compact) return;
       endDictation(() => {
         // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
         // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
@@ -816,7 +824,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     };
     window.addEventListener('youcoded:compose-send-comments', listener);
     return () => window.removeEventListener('youcoded:compose-send-comments', listener);
-  }, [insertRefs]);
+  }, [insertRefs, compact]);
 
   // An Antigravity command chosen in the drawer. WHY here: the message box owns sending (bubble, queue strip, refusal handling) and its draft.
   // A command that takes arguments only FILLS an empty box (a draft is never overwritten); one that does not is sent now, as `/name` prompt text.
