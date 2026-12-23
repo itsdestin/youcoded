@@ -49,6 +49,8 @@ vi.mock('../src/main/harness/native-session-host', () => {
 
     async destroyAll() { /* no-op */ }
 
+    async sweepLinkedOrphans() { /* no-op */ } // the startup sweep's timer fires when a test advances the clock
+
     async clear(_id: string) { /* no-op */ }
 
     async compact(_id: string) { /* no-op */ }

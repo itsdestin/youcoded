@@ -191,12 +191,41 @@ describe('a website asking "are you sure?"', () => {
     expect(service.state('s').dialog).toBeNull();
   });
 
+  it('leaving a page with unsaved changes asks the person, and still never holds up the assistant', async () => {
+    const { service, page } = await clicked();
+    const d = { ...question('beforeunload'), message: () => '' };
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    const shown = service.state('s').dialog!;
+    expect(shown).toMatchObject({ kind: 'beforeunload', message: 'Changes may be lost.' });
+    service.answerDialog('s', shown.id, false);
+    expect(d.dismiss).toHaveBeenCalled();
+    const mine = { ...question('beforeunload'), message: () => '' };
+    await service.withSession('s', async () => { page.handlers.dialog(mine); });
+    expect(mine.accept).toHaveBeenCalled();
+  });
+
   it('during the assistant\'s own step it is answered at once, as before', async () => {
     const { service, page } = await clicked();
     const d = question();
     await service.withSession('s', async () => { page.handlers.dialog(d); });
     expect(d.dismiss).toHaveBeenCalled();
     expect(service.state('s').dialog).toBeNull();
+  });
+
+  it.each([
+    ['alert', undefined, undefined],
+    ['prompt', 'Ada', 'Ada'],
+  ])('a %s after the person\'s click reaches them too', async (type, typed, sent) => {
+    const { service, page } = await clicked();
+    const d = { ...question(type), defaultValue: () => 'suggested' };
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    expect(d.dismiss).not.toHaveBeenCalled();
+    const shown = service.state('s').dialog!;
+    expect(shown).toMatchObject({ kind: type, message: 'Delete the draft?', ...(type === 'prompt' ? { value: 'suggested' } : {}) });
+    service.answerDialog('s', shown.id, true, typed);
+    expect(d.accept).toHaveBeenCalledWith(sent);
   });
 
   // Seen on a real Chrome window: it draws its own box while we hold the question, and answering there works.
@@ -224,6 +253,13 @@ describe('an address the person typed that did not load', () => {
     ['net::ERR_NAME_NOT_RESOLVED at https://shop.example/x', 'That address wasn\'t found. Check the spelling.'],
     ['net::ERR_INTERNET_DISCONNECTED', 'This computer isn\'t connected to the internet.'],
     ['net::ERR_CONNECTION_REFUSED', 'The site refused the connection.'],
+    ['net::ERR_CERT_AUTHORITY_INVALID', 'The site\'s security certificate can\'t be trusted, so it wasn\'t opened.'],
+    ['net::ERR_SSL_PROTOCOL_ERROR', 'A secure connection to the site couldn\'t be made.'],
+    ['net::ERR_CONNECTION_TIMED_OUT', 'The site took too long to answer. Try again.'],
+    ['net::ERR_CONNECTION_RESET', 'The connection to the site was cut off. Try again.'],
+    ['net::ERR_EMPTY_RESPONSE', 'The connection to the site was cut off. Try again.'],
+    ['net::ERR_TOO_MANY_REDIRECTS', 'The site kept redirecting in a loop, so it never loaded.'],
+    ['net::ERR_INVALID_AUTH_CREDENTIALS', 'This page asks for a username and password, which this panel can\'t take. Open it in your own web browser.'],
     ['net::ERR_SOMETHING_NEW', 'That page couldn\'t be opened.'],
   ])('%s is said in plain words and the tab stops spinning', async (error, words) => {
     const { result, loading } = await open(error);
@@ -328,5 +364,148 @@ describe('a browser download started while the assistant waits on "no browser"',
     await vi.waitFor(() => expect(answered).toHaveBeenCalled());
     expect(start).toHaveBeenCalled();
     start.mockRestore(); answered.mockRestore();
+  });
+});
+
+describe('the browser itself crashing', () => {
+  function running() {
+    const made = setup();
+    const contexts: Array<{ newPage: () => Promise<any> }> = [];
+    const launch = () => {
+      const ctx = { newPage: async () => fakePage('about:blank'), close: async () => {} };
+      contexts.push(ctx);
+      return ctx;
+    };
+    const svc = made.service as any;
+    svc.context = launch();
+    svc.run = 'running';
+    svc.ensureContext = async () => {
+      if (!svc.context) { svc.context = launch(); svc.run = 'running'; }
+      return svc.context;
+    };
+    return { ...made, svc, contexts };
+  }
+
+  it('opens the pages again once, then says so and keeps them for Try again', async () => {
+    const { service, svc, contexts } = running();
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(service.pages('s')).toHaveLength(1));
+    expect(contexts).toHaveLength(2);
+    expect((service.pages('s')[0] as any).goto).toHaveBeenCalledWith('https://shop.example/', expect.anything());
+    expect(service.takeNotes('s').join(' ')).toContain('started again');
+    // Again straight away: no loop.
+    (service.pages('s')[0] as any).url = () => 'https://shop.example/';
+    svc.onContextClosed(svc.context);
+    expect(contexts).toHaveLength(2);
+    expect(service.state('s')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.' });
+    expect(service.state('s').tabs.map((t) => t.url)).toEqual(['https://shop.example/']);
+  });
+
+  it('keeps the lost tabs for Try again after another chat starts the browser', async () => {
+    const { service, svc } = running();
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(service.pages('s')).toHaveLength(1));
+    (service.pages('s')[0] as any).url = () => 'https://shop.example/';
+    svc.onContextClosed(svc.context);
+    await service.personTab('other', 'new');
+    svc.run = 'running';
+    expect(service.state('s')).toMatchObject({ run: 'error', error: 'The browser stopped unexpectedly.' });
+    expect(service.state('s').tabs.map((t) => t.url)).toEqual(['https://shop.example/']);
+    expect(service.state('other').run).toBe('running');
+    await service.personTab('s', 'new');
+    expect(service.state('s').run).toBe('running');
+  });
+
+  it('brings back only what was open, not what an earlier stop remembered', async () => {
+    const { service, svc } = running();
+    (service as any).entry('old').lastUrls = ['https://old.example/'];
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(service.pages('s')).toHaveLength(1));
+    expect(service.pages('old')).toHaveLength(0);
+    expect(service.lastUrls('old')).toEqual(['https://old.example/']);
+  });
+
+  it('does not start again when stopped while pages are reopening', async () => {
+    const { service, svc, contexts } = running();
+    (service as any).adopt('s', fakePage('https://two.example/'));
+    svc.ensureContext = async () => {
+      if (!svc.context) {
+        const ctx = { newPage: async () => { const p = fakePage('about:blank'); p.goto.mockImplementation(async () => { await service.stop(); return null; }); return p; }, close: async () => {} };
+        contexts.push(ctx);
+        svc.context = ctx; svc.run = 'running';
+      }
+      return svc.context;
+    };
+    svc.onContextClosed(svc.context);
+    await vi.waitFor(() => expect(svc.run).toBe('stopped'));
+    // A settle: nothing more should start.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(contexts).toHaveLength(2);
+  });
+
+  it('is not reopened after a stop on purpose', async () => {
+    const { service, svc, contexts } = running();
+    await service.stop();
+    expect(contexts).toHaveLength(1);
+    expect(svc.run).toBe('stopped');
+  });
+});
+
+describe('a typed address that goes nowhere', () => {
+  it('ends the spinner', async () => {
+    const { service, page } = setup();
+    page.goto.mockRejectedValueOnce(new Error('page.goto: net::ERR_ABORTED'));
+    await expect(service.personOpen('s', 'https://shop.example/a')).rejects.toThrow('ERR_ABORTED');
+    expect(service.state('s').tabs[0].loading).toBe(false);
+  });
+});
+
+describe('Cancel on a download that had just finished', () => {
+  it('still says where the file is', async () => {
+    const { service, page, downloads } = setup();
+    await service.personOpen('s', 'https://shop.example/');
+    let finish!: () => void;
+    page.handlers.download({ suggestedFilename: () => 'a.pdf', cancel: async () => {}, saveAs: (to: string) => new Promise<void>((r) => { finish = () => { fs.writeFileSync(to, 'x'); r(); }; }) });
+    await vi.waitFor(() => expect(finish).toBeTruthy());
+    await service.cancelDownload('s', service.state('s').download!.id);
+    finish();
+    await vi.waitFor(() => expect(service.state('s').download).toMatchObject({ status: 'done', path: path.join(downloads, 'a.pdf') }));
+  });
+});
+
+describe('the browser resting while a download arrives', () => {
+  it('stays up until the download has finished', async () => {
+    const { service, page } = setup({ browserIdleMs: 20 });
+    const svc = service as any;
+    svc.context = { close: vi.fn(async () => {}) };
+    svc.run = 'running';
+    let finish!: () => void;
+    page.handlers.download({ suggestedFilename: () => 'big.iso', saveAs: (to: string) => new Promise<void>((r) => { finish = () => { fs.writeFileSync(to, 'x'); r(); }; }) });
+    // The tab that started it is gone.
+    svc.sessions.get('s').pages = [];
+    const stop = vi.spyOn(service, 'stop').mockResolvedValue(undefined);
+    svc.armBrowserIdle();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(stop).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+  });
+});
+
+describe('cancelling a download from the panel', () => {
+  it('stops it and takes the line away without calling it a failure', async () => {
+    const { service, page } = setup();
+    let fail!: (e: Error) => void;
+    const cancel = vi.fn(async () => { fail(new Error('canceled')); });
+    await service.personOpen('s', 'https://shop.example/');
+    page.handlers.download({ suggestedFilename: () => 'slow.zip', saveAs: () => new Promise<void>((_r, j) => { fail = j; }), cancel });
+    await vi.waitFor(() => expect(fail).toBeTruthy());
+    const { id } = service.state('s').download!;
+    await service.cancelDownload('s', id);
+    expect(cancel).toHaveBeenCalled();
+    const notes: string[] = [];
+    await vi.waitFor(() => { notes.push(...service.takeNotes('s')); expect(notes).toContain('The person cancelled a download.'); });
+    expect(notes.join(' ')).not.toContain('didn\'t finish');
+    expect(service.state('s').download).toBeNull();
   });
 });

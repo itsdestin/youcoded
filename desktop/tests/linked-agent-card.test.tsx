@@ -7,6 +7,7 @@ import { ChatProvider } from '../src/renderer/state/chat-context';
 import { helperAsksOf } from '../src/renderer/utils/specialist-cards';
 import { HelperAsksBelowContext } from '../src/renderer/state/helper-asks-below-context';
 import type { ToolCallState } from '../src/shared/types';
+import { __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 afterEach(cleanup);
 
@@ -16,7 +17,8 @@ const call = (over: Partial<ToolCallState>): ToolCallState => ({
   status: 'complete', ...over,
 } as ToolCallState);
 
-const draw = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>).container;
+// Each draw is a different card under the same id, so it starts closed.
+const draw = (tool: ToolCallState) => { __resetRememberedOpenForTests(); return render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>).container; };
 const open = () => fireEvent.click(screen.getByTestId('tool-card-chevron').closest('button')!);
 
 describe('AskAgent card', () => {

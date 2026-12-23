@@ -15,7 +15,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { atomicWriteSync } from './atomic-write';
-import { keepCopySync, marketplaceHome } from './plugin-files';
+import { copyTreeSync, keepCopySync, marketplaceHome } from './plugin-files';
 import { isRecord, readStoreFile } from './store-file';
 
 /** Claude Code's folder for our marketplace: the plugins' home before the move. */
@@ -77,15 +77,12 @@ function pinOutsideLinks(root: string, dir = root): void {
   }
 }
 
-const copyTree = (from: string, to: string) =>
-  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
-
 /** The move when the two folders are on different disks: copy whole, then swap the old one for the link. */
 function copyAndLink(old: string, dest: string): void {
   const partial = `${dest}.partial`;
   fs.rmSync(partial, { recursive: true, force: true });
   try {
-    copyTree(old, partial);
+    copyTreeSync(old, partial);
     fs.renameSync(partial, dest);
   } catch (e) {
     fs.rmSync(partial, { recursive: true, force: true }); // a full disk must not stay full
@@ -150,7 +147,7 @@ function adopt(old: string, dest: string, isInstalled: (name: string) => boolean
     } else if (downloaded && !isInstalled(entry.name)) continue;
     const partial = path.join(to, `.partial-${entry.name}`);
     fs.rmSync(partial, { recursive: true, force: true });
-    copyTree(src, partial);
+    copyTreeSync(src, partial);
     fs.renameSync(partial, target);
     taken.push(entry.name);
   }

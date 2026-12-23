@@ -354,6 +354,11 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       ...mediaServiceFor(hostOs()),
       // The Read tool shrinks an over-limit picture before it promises it to the model.
       images: imagePreparer,
+      // Read's refusal names the "Add vision" button only when the model's row would show it.
+      localVision: async (modelId) => {
+        const row = (await engineManager.installedModels()).find((m) => m.id === modelId);
+        return row ? { state: row.vision ?? 'none', bytes: row.visionBytes ?? null } : null;
+      },
       // toolWiring() makes this into services.models, so ModelSearch and a per-hire model id can confirm real ids.
       modelCatalog: async () => modelCatalog.get(await providerRegistry.list()),
     },
@@ -582,7 +587,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
 
   // Crash backstop for `agy` tool children, delayed so it never delays the first screen; signals only
   // groups whose leader is gone.
-  setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
+  setTimeout(() => { void agy.sweepOrphans(); void nativeHost.sweepLinkedOrphans(); }, 5000).unref();
 
   // Desktop only (card #231: "dont bother with android"), so a phone's backend counts and reads nothing.
   const usage = hostOs() ? null : new UsageService({

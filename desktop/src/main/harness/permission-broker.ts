@@ -28,7 +28,7 @@ export interface AskRequest {
    *  (ExitPlanMode): the mode Approve goes back to. */
   permissionMode?: NativePermissionMode;
   /** This Bash shell (never PowerShell) reads chains the way the engine does, so the card may offer
-   * "Each part on its own". */
+   * "Each part on its own". False = PowerShell: nor "this website only". Absent = not said. */
   chainsHonoured?: boolean;
   /** A hire only: see automaticDelegatedModels. */
   automaticModels?: { budget?: string; frontier?: string };
@@ -134,7 +134,7 @@ export class PermissionBroker extends EventEmitter {
           ...(req.specialist ? { specialist: req.specialist } : {}),
           // Spread so the CC-path payload stays byte-identical.
           ...(req.permissionMode ? { permissionMode: req.permissionMode } : {}),
-          ...(req.chainsHonoured ? { chainsHonoured: true } : {}),
+          ...(req.chainsHonoured !== undefined ? { chainsHonoured: req.chainsHonoured } : {}),
           ...(req.automaticModels ? { automaticModels: req.automaticModels } : {}),
         },
       };

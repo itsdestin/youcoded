@@ -2,11 +2,13 @@
 // "Build new theme with Claude" runs in the current session as a routed COMMAND, so the
 // slash dispatcher drives native sessions too (guardedPtySend refuses them silently).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MarketplaceProvider } from '../src/renderer/state/marketplace-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import ThemeScreen from '../src/renderer/components/ThemeScreen';
+import { ThemeProvider } from '../src/renderer/state/theme-context';
+import midnight from '../src/renderer/themes/builtin/midnight.json';
 
 beforeEach(() => {
   // jsdom has no ResizeObserver; ThemeScreen's layout hooks construct one.
@@ -66,3 +68,29 @@ describe('ThemeScreen build button', () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+// A theme whose file cannot be read used to vanish from the grid with nothing said.
+describe('ThemeScreen unreadable theme', () => {
+  it('names the theme, keeps the reason under Details, and Try again reads it again', async () => {
+    let broken = true;
+    const claude = (window as any).claude;
+    claude.theme.list = vi.fn(async () => ['sea-glass']);
+    claude.theme.readFile = vi.fn(async () => (broken ? '{ half a file' : JSON.stringify({ ...midnight, slug: 'sea-glass', name: 'Sea Glass' })));
+    claude.appearance.get = vi.fn(async () => null);
+    render(
+      <ThemeProvider>
+        <SkillProvider>
+          <MarketplaceProvider>
+            <ThemeScreen onClose={() => {}} showInfo={false} />
+          </MarketplaceProvider>
+        </SkillProvider>
+      </ThemeProvider>,
+    );
+    expect(await screen.findByText("'sea-glass' couldn't be read")).toBeTruthy();
+    expect(screen.getByText('Details')).toBeTruthy();
+    broken = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText("'sea-glass' couldn't be read")).toBeNull());
+  });
+});
+

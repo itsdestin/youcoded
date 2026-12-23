@@ -97,6 +97,25 @@ describe('Recent (files opened in Office)', () => {
     expect((await recent.list(userData)).map((f) => f.name)).toEqual(['b.docx', 'trip.docx']);
   });
 
+  it('does not let files on an unplugged drive take the places of the ones it can show', async () => {
+    const drive = path.join(dir, 'drive');
+    await mkdir(drive);
+    for (let i = 1; i <= 3; i++) {
+      const p = path.join(drive, `away${i}.docx`);
+      await writeFile(p, 'x');
+      await recent.add(userData, { path: p, name: `away${i}.docx`, kind: 'document', folder: 'drive', at: '2026-09-28T10:00:00.000Z' });
+    }
+    await rename(drive, `${drive}-unplugged`);
+    for (let i = 1; i <= 13; i++) await recent.add(userData, await aFile(`f${i}.docx`));
+    const shown = (await recent.list(userData)).map((f) => f.name);
+    expect(shown).toHaveLength(12);
+    expect(shown[11]).toBe('f2.docx');
+    // Plugged back in: its files are still remembered, and the list still shows twelve.
+    await rename(`${drive}-unplugged`, drive);
+    expect(await recent.list(userData)).toHaveLength(12);
+    expect(await readFile(path.join(userData, 'office-recent.json'), 'utf8')).toContain('away1.docx');
+  });
+
   it('lists a file whose drive does not answer in time, without waiting for it', async () => {
     const a = await aFile('a.docx');
     const slow = await aFile('slow.docx');

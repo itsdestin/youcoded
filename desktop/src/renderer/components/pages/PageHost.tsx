@@ -158,7 +158,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Also closes the library over this view.
   const backToChat = () => dispatch({ type: 'PAGE_VIEW_CLOSED' });
   const managePages = () => dispatch({ type: 'PAGES_VIEW_OPENED' });
-  useEscClose(open && !pagesViewOpen && !settingsOpen, backToChat);
+  useEscClose(open && !pagesViewOpen && !settingsOpen, backToChat, { screen: true });
   // Esc pressed inside the frame is forwarded and dismisses whatever is on top, as the key would.
   const dismissTop = useDismissTop();
   const { pages, loaded, failed, pinnedTotal } = usePages();

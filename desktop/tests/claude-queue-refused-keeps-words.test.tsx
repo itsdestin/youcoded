@@ -75,13 +75,13 @@ describe('a refused queue send', () => {
     expect(ids).toHaveLength(3);
   });
 
-  it('an unanswered send stays saved for the later check and draws no second copy', async () => {
+  it('an unanswered send stays saved for the later check, with one "not sure" bubble while the box cannot take the words', async () => {
     const restored = vi.fn();
     window.addEventListener(RESTORE_UNSENT_EVENT, restored);
     const dispatch = send(async (_s, a) => { if (a.kind === 'identity') return identity; throw new Error('lost ack'); });
-    await vi.waitFor(() => expect(restored).toHaveBeenCalled());
+    await vi.waitFor(() => expect(retained(dispatch)).toHaveLength(1));
     window.removeEventListener(RESTORE_UNSENT_EVENT, restored);
-    expect(retained(dispatch)).toHaveLength(0);
+    expect(retained(dispatch)[0]).toMatchObject({ note: 'unsure' });
     expect(allPendingQueueSends()).toHaveLength(1);
   });
 });

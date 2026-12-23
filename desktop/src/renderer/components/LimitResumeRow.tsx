@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from './ui';
+import { ChatNoticeShell } from './ChatNoticeBubble';
 import { useLimitResume } from '../state/limit-resume-store';
 import { announce, announceFailed } from '../utils/announce';
 import type { LimitResumeAction } from '../../shared/session-live-types';
@@ -55,27 +56,25 @@ export function LimitResumeRow({ sessionId, visible, underLimitCard = false }: {
 
   if (!view) return null;
   return (
-    <div className="flex items-center gap-2 px-4 py-1.5 in-view">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-inset rounded-2xl rounded-bl-sm px-4 py-2.5">
-        {view.phase === 'offer' && (
-          <>
-            {!underLimitCard && <span className="text-sm text-fg-2">Usage limit reached.</span>}
-            <Button size="sm" onClick={() => act('arm')}>Continue when it resets ({untilLabel(view.resetsAt, Date.now())})</Button>
-          </>
-        )}
-        {view.phase === 'waiting' && (
-          <>
-            <span className="text-sm text-fg-2">Continuing when your limit resets, {untilLabel(view.resetsAt, Date.now())}.</span>
-            <Button size="sm" variant="secondary" onClick={() => act('cancel')}>Cancel</Button>
-          </>
-        )}
-        {view.phase === 'missed' && (
-          <>
-            <span className="text-sm text-fg-2">Your limit has reset.</span>
-            <Button size="sm" onClick={() => act('continue')}>Continue</Button>
-          </>
-        )}
-      </div>
-    </div>
+    <ChatNoticeShell className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      {view.phase === 'offer' && (
+        <>
+          {!underLimitCard && <span className="text-sm text-fg-2">Usage limit reached.</span>}
+          <Button size="sm" onClick={() => act('arm')}>Continue when it resets ({untilLabel(view.resetsAt, Date.now())})</Button>
+        </>
+      )}
+      {view.phase === 'waiting' && (
+        <>
+          <span className="text-sm text-fg-2">Continuing when your limit resets, {untilLabel(view.resetsAt, Date.now())}.</span>
+          <Button size="sm" variant="secondary" onClick={() => act('cancel')}>Cancel</Button>
+        </>
+      )}
+      {view.phase === 'missed' && (
+        <>
+          <span className="text-sm text-fg-2">Your limit has reset.</span>
+          <Button size="sm" onClick={() => act('continue')}>Continue</Button>
+        </>
+      )}
+    </ChatNoticeShell>
   );
 }

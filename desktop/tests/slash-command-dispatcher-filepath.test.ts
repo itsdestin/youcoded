@@ -35,6 +35,21 @@ describe('dispatchSlashCommand — absolute paths are text, not commands', () =>
     });
   }
 
+  // Card #62(h): a path at the top level, or one with a space in its first folder, has no second '/' in the word.
+  for (const path of ['/README.md', '/My Files/notes.md', '/My Documents/Tax Returns/2025.pdf', '/notes.txt what is this?']) {
+    it(`treats ${path} as plain text`, () => {
+      const r = dispatch(path);
+      expect(r.handled).toBe(false);
+      expect(r.nativeAction).toBeUndefined();
+    });
+  }
+
+  it('a skill or command keeps a path or a dotted word as its arguments', () => {
+    for (const raw of ['/journal docs/notes.md', '/review src/app.ts please', '/deploy.prod now', '/Journal about today']) {
+      expect(dispatch(raw).nativeAction, raw).toMatchObject({ kind: 'invoke-skill' });
+    }
+  });
+
   it('a path with a question after it is still text', () => {
     const r = dispatch('/home/destin/a b.md what does this do?');
     expect(r.handled).toBe(false);

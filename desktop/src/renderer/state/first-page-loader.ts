@@ -9,6 +9,7 @@ import { applyOpenReply } from './session-fill';
  * live conversation blank because that load failed:
  *  - a resume locator that arrives after the first ask is picked up by the running attempt;
  *  - a failed load is forgotten and the next live event asks again (bounded);
+ *  - a reopened chat also asks again by itself before the chat says its messages could not be loaded;
  *  - a renderer rebuilt under running sessions passes `toEnd`, or the page stops where the
  *    live tailer started and messages vanish.
  * The first request is `session:open`, whose answer also carries what only the computer's
@@ -26,6 +27,8 @@ export type PageHint = Partial<PageLocator> & { toEnd?: boolean; /** Reopened, s
  *  counting the first. Bounded so a session that never gets a transcript (a
  *  plain shell) cannot keep asking on every event. */
 export const FIRST_PAGE_MAX_RUNS = 4;
+/** Tries a reopened chat gets by itself after a failed load, before the chat says so. */
+const AUTO_RETRIES = 2;
 
 export interface FirstPageLoaderDeps {
   /** `session:open`. Rejects, or answers undefined, on a bridge with no host record to fill from (the Android app's own runtime). */
@@ -74,6 +77,7 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   /** Loads that did not succeed, awaiting a live event to try again. */
   const failed = new Set<string>();
   const runs = new Map<string, number>();
+  const autoRetries = new Map<string, number>();
   const hints = new Map<string, PageHint>();
   /** The run in flight per session: a caller that orders work after the page
    *  must wait for it, not resolve at once. */
@@ -89,9 +93,17 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   const fail = (sid: string): FillOutcome => {
     // WHY only a reopened chat: a new chat or a terminal has no transcript yet, which is not a failure to show.
     const h = hints.get(sid);
-    deps.dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: sid, ...(h?.claudeSessionId || h?.resumed ? { lost: true } : {}) });
+    const reopened = !!(h?.claudeSessionId || h?.resumed);
+    // Its own count, not `runs`: a dropped connection gives a run back and would retry for ever.
+    const tried = autoRetries.get(sid) ?? 0;
+    const again = reopened && tried < AUTO_RETRIES && (runs.get(sid) ?? 0) < FIRST_PAGE_MAX_RUNS;
     busyOrDone.delete(sid);
     failed.add(sid);
+    if (again) {
+      autoRetries.set(sid, tried + 1);
+      void sleep(FIRST_PAGE_RETRY_MS * 3 * (tried + 1)).then(() => { if (failed.has(sid)) void load(sid); });
+    }
+    deps.dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: sid, ...(again ? { retrying: true } : reopened ? { lost: true } : {}) });
     return 'failed';
   };
 
@@ -143,7 +155,7 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
     if (reply && !reply.ok && reply.gone) {
       // An ended conversation is an answer, not a failure.
       deps.gone?.(sid);
-      inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid);
+      inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid); autoRetries.delete(sid);
       return 'ok';
     }
     if (!reply || !reply.ok) return bad();
@@ -203,7 +215,7 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   const abandon = (sid: string): void => {
     // Only a fill still running is abandoned; a finished one is a conversation this page holds and resumes from its cursor.
     if (!inflight.has(sid)) return;
-    inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid);
+    inflight.delete(sid); busyOrDone.delete(sid); failed.delete(sid); runs.delete(sid); autoRetries.delete(sid);
   };
 
   return {
@@ -211,12 +223,13 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
     refill,
     watch,
     abandon,
-    retry: (sid) => { if (!busyOrDone.has(sid)) runs.delete(sid); return load(sid); },
+    // One attempt per press: the person is watching, so a failure is said at once.
+    retry: (sid) => { if (!busyOrDone.has(sid)) { runs.delete(sid); autoRetries.set(sid, AUTO_RETRIES); } return load(sid); },
     // One Set lookup per live event — the hot path pays nothing else.
     noteLiveActivity: (sid) => { if (failed.has(sid)) void load(sid); },
     retainOnly: (liveIds) => {
       for (const id of failed) if (!liveIds.has(id)) failed.delete(id);
-      for (const map of [busyOrDone, runs, hints, inflight]) for (const id of map.keys()) if (!liveIds.has(id)) map.delete(id);
+      for (const map of [busyOrDone, runs, hints, inflight, autoRetries]) for (const id of map.keys()) if (!liveIds.has(id)) map.delete(id);
     },
   };
 }
