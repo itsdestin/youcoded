@@ -22,7 +22,8 @@ export function sameEndpoint(a: string, b: string): boolean {
 
 // This computer, the home network and Tailscale's range: servers there rarely speak https.
 // Number ranges count only as a whole IP address: 10.example.com is a public name, and http would send its key unencrypted.
-const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|0\.0\.0\.0|\[.*\]|[^.]+|(127\.\d+|10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d+\.\d+)$/i;
+// An IPv6 address counts only when it is this computer (::1, ::) or private (fc/fd, fe80).
+const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|0\.0\.0\.0|\[::1?\]|\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):.*\]|[^.:]+|(127\.\d+|10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d+\.\d+)$/i;
 
 /** A typed address with the scheme people leave off, or null when it is not a web address. */
 export function completeAddress(typed: string): string | null {
