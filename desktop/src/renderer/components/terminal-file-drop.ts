@@ -8,7 +8,8 @@ const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).i
 export function typedPath(path: string, windows: boolean): string | null {
   // eslint-disable-next-line no-control-regex
   if (/[\x00-\x1f\x7f]/.test(path)) return null;
-  if (/^[\w./\\:-]+$/.test(path)) return path;
+  // A backslash is a folder separator on Windows only; anywhere else a shell swallows it unquoted.
+  if ((windows ? /^[\w./\\:-]+$/ : /^[\w./:-]+$/).test(path)) return path;
   // Windows double quotes still expand $ and ` in PowerShell.
   if (windows) return /[$`]/.test(path) ? `'${path.replace(/'/g, "''")}'` : `"${path}"`;
   return `'${path.replace(/'/g, "'\\''")}'`;
