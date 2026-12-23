@@ -65,7 +65,7 @@ export interface EraseDeps {
   chatFiles(chat: string): Promise<string[]>;
   /** Helper and result files in the runtime's folders: key -> file. */
   sideFiles(chat: string, file: string | null): Promise<Map<string, string>>;
-  inUse(chat: string, file: string): boolean;
+  inUse(chat: string): boolean;
   /** Read what the chat files hold into the store first. */
   catchUp(): Promise<void>;
   /** The feed must look up which copy it writes again. */
@@ -213,7 +213,8 @@ export class Eraser {
         if (from.length) { for (const v of from) await d.setFlag(chat, keptFlag(v, Math.max(lines.length, erasedUpTo(flags, v)! + 1))); return this.#apply(chat); }
       }
       // the one file of the person's runtime this removes: only when every line in it is known, whole and readable, and nothing has it open
-      const sure = lines.every((l) => l[l.length - 1] === 10 && isObject(l) && (!countsForCombine(l) || gone.has(mark(l)) || kept.has(mark(l)))) && !d.inUse(chat, file);
+      const sure = lines.every((l) => l[l.length - 1] === 10 && isObject(l) && (!countsForCombine(l) || gone.has(mark(l)) || mainMarks.has(mark(l)))) && !d.inUse(chat);
+      // (a line only some OTHER copy holds also leaves the file: it may be newer words than were compared)
       if (!sure) keptText.push(...lines.filter((l) => !gone.has(mark(l))).map((l) => l.toString('utf8')));
       files.push({ file, sig: `${before.size}:${before.mtimeMs}`, remove: sure });
     }

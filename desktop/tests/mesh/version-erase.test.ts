@@ -2,9 +2,11 @@
 // later. Real MeshServices, synthetic lines, temporary folders.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
+import { sideChatDir } from '../../src/main/mesh/old-chats-size';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
@@ -35,7 +37,7 @@ function marked(dir: string): string[] {
 
 async function world(names: string[], extra: Record<string, object> = {}) {
   W = serviceWorld(names);
-  const roots = (n: string) => ({ chatRoots: [{ runtime: 'claude-code' as const, dir: path.join(W.dirs[n], 'home', '.claude', 'projects') }], ...extra[n] });
+  const roots = (n: string) => ({ chatRoots: [{ runtime: 'claude-code' as const, dir: path.join(W.dirs[n], 'home', '.claude', 'projects') }], chatInUse: () => false, ...extra[n] });
   for (const n of names) await W.boot(n, roots(n));
   await W.devs[names[0]].svc.createSet();
   for (const n of names.slice(1)) await W.pair(names[0], n);
@@ -53,6 +55,8 @@ async function twoVersions(names: string[]) {
   fs.writeFileSync(helperIn(B.home), nl({ type: 'user', uuid: 'h1', message: { role: 'user', content: `${MARK} helper work` } }));
   await B.svc.chatFeedPoke();
   await W.until(async () => (await Promise.all(names.map(row))).every((r) => r?.versions.length === 2 && r.versions.every((v) => v.lines === (v.version === r.mainVersion ? 8 : 4))), 'every device holds both', 90_000);
+  // the helper's file has travelled too
+  await W.until(() => names.every((n) => marked(W.dirs[n]).some((f) => f.includes(AGENT))), 'every device holds the helper file', 90_000, 500);
   const r = (await row('A'))!;
   return r.versions.find((v) => v.version !== r.mainVersion)!.version;
 }
@@ -61,6 +65,15 @@ const settled = async (names: string[], what = 'the words are gone everywhere'):
   try { await W.until(gone(names), what, 120_000, 500); }
   catch (e) { throw new Error(`${String(e).slice(0, 300)}\n${names.map((n) => `${n}: ${marked(W.dirs[n]).join(' ')}`).join('\n')}`); }
 };
+
+/** A kept copy of a file a message of `chat` attached under `recorded`. */
+function keptAttachment(n: string, chat: string, recorded: string, name: string): string {
+  const f = path.join(W.dirs[n], 'mesh', 'side', 'files', sideChatDir(chat), 'att', createHash('sha256').update(recorded).digest('hex').slice(0, 16), '1-00000000-000000000000', name);
+  fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `${name} bytes`);
+  return f;
+}
+const versionText = async (n: string, version: string): Promise<string> => Buffer.concat(await W.devs[n].svc.chatLines(version, 0, await lineCount(n, version))).toString('utf8');
+const lineCount = async (n: string, version: string): Promise<number> => (await row(n))?.versions.find((v) => v.version === version)?.lines ?? 0;
 
 describe('delete this version', () => {
   it('removes its words from every device, one of them away at the time, and leaves the chat as it was', async () => {
@@ -85,5 +98,99 @@ describe('delete this version', () => {
     fs.writeFileSync(fileIn(W.devs.B.home, '-restored'), Buffer.concat(OTHER));
     await W.devs.B.svc.chatFeedPoke();
     await settled(['A', 'B', 'C'], 'a restored copy goes again');
+  }, 600_000);
+
+  it('removes attached copies only the deleted lines name, and leaves a resumed chat whole', async () => {
+    await world(['A', 'B'], { A: { projectIsHere: async () => true } });
+    const version = await twoVersions(['A', 'B']);
+    const only = `/tmp/nowhere/${MARK}.png`;
+    for (const n of ['A', 'B']) keptAttachment(n, CHAT, only, `${MARK}.png`);
+    const resumed = await W.devs.A.svc.resumeVersion(CHAT, version);
+    if (!resumed.ok) throw new Error(resumed.why);
+    const newId = resumed.chat.split(':')[1];
+    const newFiles = (): string[] => marked(W.dirs.A).filter((f) => f.includes(newId) || f.includes(sideChatDir(resumed.chat))).sort();
+    await W.until(async () => (await W.devs.A.svc.chats()).some((c) => c.chatId === resumed.chat), 'the resumed chat is listed', 60_000);
+    await W.elapse(30_000);
+    const before = newFiles().map((f) => [f, fs.readFileSync(path.join(W.dirs.A, f), 'utf8')]);
+    expect(before.length, 'the resumed chat has its own copy of the words, helper and attachment').toBeGreaterThanOrEqual(3);
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await W.elapse(120_000);
+    for (const [f, text] of before) expect(fs.readFileSync(path.join(W.dirs.A, f), 'utf8'), f).toBe(text);
+    const resumedRow = (await W.devs.A.svc.chats()).find((c) => c.chatId === resumed.chat)!;
+    expect(Buffer.concat(await W.devs.A.svc.chatLines(resumedRow.mainVersion!, 0, resumedRow.versions[0].lines)).toString()).toContain(`${MARK} reply`);
+    // what still holds the words belongs to the resumed chat and nothing else
+    for (const n of ['A', 'B']) expect(marked(W.dirs[n]).filter((f) => f.includes(sideChatDir(CHAT)) || f.includes(ID) || f.includes(`versions/${version}`)), n).toEqual([]);
+  }, 600_000);
+
+  for (const order of [['B', 'C'], ['C', 'B']]) {
+    it(`keeps a version written on by a device that was away (${order.join(' then ')} returns)`, async () => {
+      const roots = await world(['A', 'B', 'C']);
+      const version = await twoVersions(['A', 'B', 'C']);
+      await W.stop('B'); await W.stop('C');
+      expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+      await settled(['A']);
+      // B never heard of it, and someone carried on there
+      fs.appendFileSync(fileIn(W.devs.B.home), Buffer.concat(turn('y', 'carried on anyway')));
+      for (const n of order) { await W.boot(n, roots(n)); await W.elapse(60_000); }
+      await W.until(async () => (await Promise.all(['A', 'B', 'C'].map((n) => lineCount(n, version)))).every((l) => l === 6), `all six lines back everywhere: ${await Promise.all(['A', 'B', 'C'].map((n) => lineCount(n, version)))}`, 180_000, 500);
+      for (const n of ['A', 'B', 'C']) expect(await versionText(n, version), n).toContain('carried on anyway');
+      // and it can be deleted again, now that the new words have been seen
+      expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+      await settled(['A', 'B', 'C'], 'deleted again');
+    }, 600_000);
+  }
+
+  for (const where of ['A', 'B']) for (const at of ['before-note', 'noted', 'file-removed', 'side-removed', 'sides-done', 'copy-erased', 'done']) {
+    if (where === 'A' && at === 'file-removed') continue;   // A has no file of the deleted version
+    it(`finishes after ${where} is killed at "${at}"`, async () => {
+      let armed = false; let hit = false;
+      const roots = await world(['A', 'B'], { [where]: { eraseStep: (n: string) => { if (armed && n === at) { hit = true; armed = false; throw new Error('killed'); } } } });
+      const version = await twoVersions(['A', 'B']);
+      const before = fs.readFileSync(fileIn(W.devs.A.home));
+      armed = true;
+      await W.devs.A.svc.deleteVersion(CHAT, version).catch(() => undefined);
+      await W.until(() => hit, `the kill at ${at}`, 60_000, 100);
+      await W.stop(where);
+      await W.boot(where, { ...roots(where), eraseStep: undefined });
+      await settled(['A', 'B']);
+      expect(fs.readFileSync(fileIn(W.devs.A.home)).equals(before)).toBe(true);
+      for (const n of ['A', 'B']) expect((await row(n))!.versions.map((v) => v.lines), n).toEqual([8]);
+    }, 600_000);
+  }
+
+  it('leaves a chat file it is not sure of, never reads it back, and removes it once it is closed', async () => {
+    let open = true;
+    await world(['A', 'B'], { B: { chatInUse: () => open } });
+    const version = await twoVersions(['A', 'B']);
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await W.elapse(120_000);
+    expect(fs.existsSync(fileIn(W.devs.B.home)), 'open: left').toBe(true);
+    for (const n of ['A', 'B']) expect((await row(n))!.versions.map((v) => v.lines), n).toEqual([8]);
+    expect(marked(W.dirs.A), 'the device that pressed has nothing').toEqual([]);
+    expect(marked(W.dirs.B), 'only the open file').toEqual([path.relative(W.dirs.B, fileIn(W.devs.B.home))]);
+    open = false;
+    await settled(['A', 'B'], 'closed: removed');
+  }, 600_000);
+
+  it('never removes a file holding a line it cannot read', async () => {
+    await world(['A', 'B']);
+    const version = await twoVersions(['A', 'B']);
+    fs.appendFileSync(fileIn(W.devs.B.home), 'not a line the runtime writes\n');
+    const before = fs.readFileSync(fileIn(W.devs.B.home));
+    await W.devs.B.svc.chatFeedPoke();
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await W.elapse(180_000);
+    expect(fs.readFileSync(fileIn(W.devs.B.home)).equals(before)).toBe(true);
+    for (const n of ['A', 'B']) expect((await row(n))!.versions.map((v) => v.lines), n).toEqual([8]);
+  }, 600_000);
+
+  it('never says "kept" for a device that was only away', async () => {
+    const roots = await world(['A', 'B', 'C']);
+    const version = await twoVersions(['A', 'B', 'C']);
+    await W.stop('B'); await W.stop('C');
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    for (const n of ['C', 'B']) { await W.boot(n, roots(n)); await W.elapse(60_000); }
+    await settled(['A', 'B', 'C']);
+    for (const n of ['A', 'B', 'C']) expect(Object.keys((await row(n))!.flags).filter((f) => f.startsWith('kept:')), n).toEqual([]);
   }, 600_000);
 });
