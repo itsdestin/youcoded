@@ -4,6 +4,7 @@ import { chatReducer } from '../../state/chat-reducer';
 import { serializeChatState, type ChatState, type SerializedChatState } from '../../state/chat-types';
 import { loadFixture } from './fixture-loader';
 import { setMediaJobs } from '../../state/media-jobs-store';
+import { setLimitResume } from '../../state/limit-resume-store';
 import { VIDEO_IDS } from './fixtures/media/media-mock';
 import type { SessionTotals } from '../../state/session-totals';
 import type { ScenarioId } from './scenarios';
@@ -171,6 +172,11 @@ export function buildHydratePayload(): SerializedChatState {
   if (bubbleName === 'media-video-making') setMediaJobs('wb-2', [{ mediaId: VIDEO_IDS.making, state: 'making', progress: 0.4, etaSec: 120 }]);
   if (bubbleName === 'media-video-making-quiet') setMediaJobs('wb-2', [{ mediaId: VIDEO_IDS.making, state: 'making' }]);
 
+  // `?limitResume=offer|waiting|missed`: the "continue when my limit resets" row, under wb-3 (the ChatGPT plan limit, with `?planLimit=1`).
+  const limitPhase = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('limitResume');
+  // 30 s past the minute, so the countdown reads the same however long the page takes to draw.
+  if (limitPhase === 'offer' || limitPhase === 'waiting' || limitPhase === 'missed') setLimitResume('wb-3', { phase: limitPhase, resetsAt: Date.now() + 2 * 3_600_000 + 10 * 60_000 + 30_000 });
+
   for (const [name, raw, sessionId] of sources) {
     // `?seed=none`: empty, so a filmed loop starts with the user's first message.
     if (name === 'site' && seed === 'none') continue;
@@ -179,7 +185,7 @@ export function buildHydratePayload(): SerializedChatState {
       continue;
     }
 
-    const { actions, error } = loadFixture(name, raw, sessionId, { includeStalled: stalledRequested(), includePlanLimit: planLimitRequested(), providerError: providerErrorRequested(), includeContextChain: typeof location !== 'undefined' && new URLSearchParams(location.search).get('contextChain') === '1' });
+    const { actions, error } = loadFixture(name, raw, sessionId, { includeStalled: stalledRequested(), includePlanLimit: planLimitRequested(), providerError: providerErrorRequested(), includeContextChain: typeof location !== 'undefined' && new URLSearchParams(location.search).get('contextChain') === '1', yours: typeof location !== 'undefined' ? new URLSearchParams(location.search).get('yours') : null });
     if (error) { console.warn(`[workbench] ${error}`); continue; }
 
     state = chatReducer(state, { type: 'SESSION_INIT', sessionId });

@@ -87,6 +87,8 @@ export interface ListingView {
 /** `listing: null` = the marketplace does not know this page right now (not accepted yet, or no connection and nothing saved):
  *  the screen then opens the listing's web address instead, as it did before the catalog existed. */
 export type ListingAnswer = { ok: true; listing: ListingView | null } | PageShareFailure;
+/** The marketplace's Pages tab. `pages: null`: the marketplace has no list of pages yet. */
+export type BrowseAnswer = { ok: true; pages: ListingView[] | null; offline: boolean } | PageShareFailure;
 export interface UpdateChangedEntry { pageId: string; contentId: string; changed: boolean }
 
 export type KeepChangesAction = 'pending' | 'check' | 'keep' | 'put-back';
@@ -113,6 +115,7 @@ export interface PageShareChannelTypes {
   'pageshare:updates': { request: void; response: UpdateChangedEntry[] };
   'pageshare:state': { request: { pageId: string }; response: ShareStateAnswer };
   'pageshare:listing': { request: { pageId: string }; response: ListingAnswer };
+  'pageshare:browse': { request: undefined; response: BrowseAnswer };
   'pageshare:update-apply': { request: { pageId: string; choice: UpdateChoiceRequest; contentId?: string }; response: UpdateApplyAnswer };
   'pageshare:keep-changes': { request: { pageId: string; action: KeepChangesAction }; response: KeepChangesAnswer };
   'pageshare:notes': { request: { pageId: string }; response: PageNotesAnswer };
@@ -133,6 +136,7 @@ export interface PageShareBridge {
   updates(): Promise<UpdateChangedEntry[]>;
   state(pageId: string): Promise<ShareStateAnswer>;
   listing(pageId: string): Promise<ListingAnswer>;
+  browse(): Promise<BrowseAnswer>;
   updateApply(pageId: string, choice: UpdateChoiceRequest, contentId?: string): Promise<UpdateApplyAnswer>;
   keepChanges(pageId: string, action: KeepChangesAction): Promise<KeepChangesAnswer>;
   notes(pageId: string): Promise<PageNotesAnswer>;

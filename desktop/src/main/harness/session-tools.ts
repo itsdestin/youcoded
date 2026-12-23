@@ -6,8 +6,10 @@ import type { HarnessSessionOpts } from './harness-session';
 import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
+import { syncPlanTool } from './tools/exit-plan';
 import { syncDocumentTool } from './tools/make-document';
 import { syncNotifyTool } from './tools/notify-user';
+import { syncLinkedAgentTool } from './tools/linked-agent';
 import { createSkillTool } from './tools/skill';
 import { createTaskTool } from './tools/task';
 import { ModelSearchTool } from './tools/model-search';
@@ -29,7 +31,7 @@ export class SessionTools {
 
   // `opts` is the session's own object (setMcpServers replaces a field); `profile` is read live.
   constructor(private opts: HarnessSessionOpts, private profile: () => CapabilityProfile) {
-    this.byName = new Map((opts.tools ?? []).map((t) => [t.name, t]));
+    this.byName = new Map((opts.tools ?? []).filter((t) => !opts.blockedTools?.has(t.name)).map((t) => [t.name, t]));
   }
 
   // Re-sync on next build.
@@ -43,7 +45,7 @@ export class SessionTools {
     const catalog = this.opts.skillCatalog ?? createSkillCatalog();
     const allow = this.opts.harness.skills;
     return allow
-      ? { list: () => catalog.list().filter((s) => allow.includes(s.id)), load: (id) => catalog.load(id), scopeOf: catalog.scopeOf ? (id) => catalog.scopeOf?.(id) : undefined }
+      ? { list: () => catalog.list().filter((s) => allow.includes(s.id)), load: (id) => catalog.load(id), scopeOf: catalog.scopeOf ? (id) => catalog.scopeOf?.(id) : undefined, refresh: catalog.refresh ? async () => { await catalog.refresh?.(); } : undefined }
       : catalog;
   }
 
@@ -72,7 +74,7 @@ export class SessionTools {
 
   // Whole servers in registry order, stopping at the first over budget.
   private syncMcpTools(): void {
-    const rawServers = this.opts.mcpServers;
+    const rawServers = this.opts.noConnectedServices ? undefined : this.opts.mcpServers;
     const budget = this.profile().mcpToolBudgetTokens;
     // Compare rawServers: a fresh `[]` default never equals itself.
     if (this.mcpSyncedFor && this.mcpSyncedFor.budget === budget && this.mcpSyncedFor.servers === rawServers) return;
@@ -121,10 +123,14 @@ export class SessionTools {
     syncBrowserTools(this.byName, !!this.opts.toolServices?.browser && fullSession);
     syncNotifyTool(this.byName, !this.opts.isSpecialistChild && this.profile().runsHere === false);
     syncMediaTools(this.byName, !!this.opts.toolServices?.media && fullSession);
+    syncLinkedAgentTool(this.byName, this.opts.isSpecialistChild ? [] : this.opts.toolServices?.linkedAgents?.enabled() ?? []);
     // An assistant that may not write files may not make documents either.
     syncDocumentTool(this.byName, !!this.opts.toolServices?.documents && fullSession && this.byName.has('Write'));
     this.syncMcpTools();
     this.syncPageTools(!this.opts.isSpecialistChild && (this.profile().maxToolPresentation !== 'simplified' || !!this.opts.pageChat));
+    syncPlanTool(this.byName, !this.opts.isSpecialistChild && !!this.opts.plan?.active());
+    // Last, so nothing added above survives being switched off. A tool that is not here cannot be called either.
+    for (const name of this.opts.blockedTools ?? []) this.byName.delete(name);
     // Small models get shorter wording.
     const simplified = this.profile().maxToolPresentation === 'simplified';
     const out: Record<string, any> = {};

@@ -70,13 +70,16 @@ export function discoveredFileRecord(relPath: string, lastModified: string): Art
   };
 }
 
-export function discoverProjectFiles(projectRoot: string): Promise<DiscoveryResult> {
+// countOnly skips the file dates (most of the cost). Such a walk is never cached or shared, since a list needs the
+// dates; a cached or running list walk does serve a count.
+export function discoverProjectFiles(projectRoot: string, opts?: { countOnly?: boolean }): Promise<DiscoveryResult> {
   const key = canonicalize(projectRoot, null);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return Promise.resolve(hit.result);
   const running = walking.get(key);
   if (running) return running;
-  const walk: Promise<DiscoveryResult> = walkProject(projectRoot).then((result) => {
+  if (opts?.countOnly) return walkProject(projectRoot, false);
+  const walk: Promise<DiscoveryResult> = walkProject(projectRoot, true).then((result) => {
     // A walk invalidated while it ran answers its callers but is not kept.
     if (walking.get(key) === walk) { walking.delete(key); cache.set(key, { ts: Date.now(), result }); }
     return result;
@@ -85,7 +88,7 @@ export function discoverProjectFiles(projectRoot: string): Promise<DiscoveryResu
   return walk;
 }
 
-async function walkProject(projectRoot: string): Promise<DiscoveryResult> {
+async function walkProject(projectRoot: string, withDates: boolean): Promise<DiscoveryResult> {
   const now = Date.now();
   const files: ArtifactRecord[] = [];
   let dirs = 0;
@@ -124,7 +127,7 @@ async function walkProject(projectRoot: string): Promise<DiscoveryResult> {
         found.push({ full, record });
       }
     }
-    await mapLimit(found, 32, async ({ full, record }) => {
+    if (withDates) await mapLimit(found, 32, async ({ full, record }) => {
       try { record.lastModified = (await fs.promises.stat(full)).mtime.toISOString(); } catch { /* leave blank */ }
     });
   }

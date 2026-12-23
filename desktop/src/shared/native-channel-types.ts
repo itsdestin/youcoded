@@ -1,9 +1,10 @@
 // Request/response rows of the native:*, permission(s):*, specialists:*, model:* and handoff:* channels;
 // ChannelTypes extends this. Push channels are not rows: they have no request.
 import type {
-  NativeSendResult, NativeSwitchResult, NativeContextSizeResult, NativeEffortResult, SessionContextText, SpecialistsListResult, DelegatedModelsView,
+  NativeSendResult, NativeSwitchResult, NativeContextSizeResult, NativeEffortResult, SessionContextText, SpecialistsListResult, DelegatedModelsView, SpecialistSaveRequest, SpecialistSaveResult, SpecialistReadResult,
   HandoffAttemptResult, HandoffCreateParams,
 } from './types';
+import type { AssistantDraft, AssistantRemoveResult, AssistantSaveResult, AssistantsList } from './assistant-types';
 import type { NativePermissionMode, PermissionRule, StoredProject } from './permission-types';
 import type { ContextMode, ContextPreferences } from './context-preferences';
 import type { ChatEffort } from './reasoning-types';
@@ -13,7 +14,7 @@ import type { NativeSessionHost } from '../main/harness/native-session-host';
 /** A model a native session is bound to: which provider row, which model on it. */
 type ModelBinding = { providerId: string; modelId: string };
 /** What compact / clear / invoke-skill answer: done, or a coded reason the screen can explain. */
-type NativeActionResult = { ok: true } | { ok: false; reason: string; detail?: string };
+type NativeActionResult = { ok: true } | { ok: false; reason: string; detail?: string; /** a command file that could not be read */ file?: string };
 type SpecialistsWriteResult = { ok: true } | { ok: false; error: string };
 
 export interface NativeChannelTypes {
@@ -58,6 +59,13 @@ export interface NativeChannelTypes {
   'specialists:delegated-set': { request: { tier: 'budget' | 'frontier'; binding: ModelBinding | null }; response: SpecialistsWriteResult };
   'specialists:steer': { request: { sessionId: string; childId: string; text: string }; response: SpecialistsWriteResult };
   'specialists:interrupt': { request: { sessionId: string; childId: string }; response: SpecialistsWriteResult };
+  // The person's own assistants: list is for every screen; save and delete are the computer's.
+  'assistants:list': { request: void; response: AssistantsList };
+  'assistants:save': { request: AssistantDraft; response: AssistantSaveResult };
+  'assistants:remove': { request: { id: string }; response: AssistantRemoveResult };
+  'specialists:read': { request: { id: string; cwd?: string }; response: SpecialistReadResult };
+  'specialists:save': { request: SpecialistSaveRequest; response: SpecialistSaveResult };
+  'specialists:delete': { request: { id: string; cwd?: string }; response: SpecialistsWriteResult };
   // The last-used model choice for new Claude Code sessions, and the model a transcript last ran on.
   'model:get-preference': { request: void; response: string };
   'model:set-preference': { request: { model: string }; response: boolean };

@@ -28,7 +28,13 @@ import { isPhoneDeniedPath } from '../harness/tools/credential-paths';
 
 /** Case-insensitive file systems compare paths without case (Windows, macOS default). */
 const FOLD_CASE = process.platform === 'win32' || process.platform === 'darwin';
-const fold = (p: string) => (FOLD_CASE ? p.toLowerCase() : p);
+/** A Mac also reads the two ways of writing an accent (one character, or letter + mark) as the same name. */
+const fold = (p: string) => {
+  const n = process.platform === 'darwin' ? p.normalize('NFC') : p;
+  return FOLD_CASE ? n.toLowerCase() : n;
+};
+/** `inside` below `root`, by whole segments. WHY not a slice by length: the two spellings differ in length. */
+const below = (inside: string, root: string) => inside.split('/').slice(root.replace(/\/+$/, '').split('/').length).join('/');
 
 /** `child` is `root` or inside it. Both canonical. */
 function within(child: string, root: string): boolean {
@@ -58,7 +64,8 @@ const WINDOWS_DEVICES = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 /** One path segment a person or a page may name. */
 export function badSegment(seg: string): boolean {
   return seg === '' || seg === '.' || seg === '..' || seg.length > 255 || /[\0:\\/]/.test(seg)
-    || /[. ]$/.test(seg) || WINDOWS_DEVICES.test(seg) || seg.normalize('NFC') !== seg;
+    // No rule on how accents are written: a Mac's own files often use letter + mark, and refusing that hid them from pages.
+    || /[. ]$/.test(seg) || WINDOWS_DEVICES.test(seg);
 }
 
 /** A path relative to a folder ("Photos/2026/a.jpg") as segments, or null. */
@@ -79,7 +86,7 @@ export function cleanUnderHome(raw: unknown, home: string): string[] | null {
   const h = home.replace(/\/+$/, '');
   if (fold(abs) === fold(h)) return [];
   if (!within(abs, h)) return null;
-  return cleanRelative(abs.slice(h.length + 1));
+  return cleanRelative(below(abs, h));
 }
 
 // ── Deny lists ──────────────────────────────────────────────────────────────────────
@@ -90,7 +97,8 @@ const FILES_READ_DENY_EXTENSIONS = ['.keystore', '.jks', '.ovpn', '.kdb', '.asc'
 const FILES_READ_DENY_BASENAMES = new Set(['wallet.dat', '.bashrc', '.zshrc', '.profile', '.bash_profile', '.zprofile', '.zshenv', 'config.fish']);
 
 export function isReadDenied(canonical: string, ctx: GuardContext): boolean {
-  if (isPhoneDeniedPath(canonical, ctx.home)) return true;
+  const nfc = (p: string) => (process.platform === 'darwin' ? p.normalize('NFC') : p);
+  if (isPhoneDeniedPath(nfc(canonical), nfc(ctx.home))) return true;
   // YouCoded's own folders (its settings, other pages' folders and data) are never read by a
   // page either, not only never written (code review 1, finding 3).
   if (ctx.protectedRoots.some((r) => within(canonical, r))) return true;
@@ -126,7 +134,7 @@ export function isWriteDenied(canonical: string, ctx: GuardContext, level: Write
   if (isReadDenied(canonical, ctx)) return true;
   if (ctx.protectedRoots.some((r) => within(canonical, r))) return true;
   if (!within(canonical, ctx.home)) return level !== 'chosen';
-  const rel = canonical.slice(ctx.home.replace(/\/+$/, '').length + 1).toLowerCase();
+  const rel = fold(below(canonical, ctx.home)).toLowerCase();
   if (WRITE_DENY_UNDER_HOME.some((p) => (p.endsWith('/') ? `${rel}/`.startsWith(p) : rel === p || rel.startsWith(`${p}/`)))) return true;
   // Every hidden folder or file directly under home is configuration (.vimrc, .bash_logout,
   // .config…): never written, at any level — a Save window included (code review 1, finding 2).
@@ -143,7 +151,7 @@ export function folderChoiceProblem(canonical: string, ctx: GuardContext): strin
   if (isReadDenied(canonical, ctx) || ctx.protectedRoots.some((r) => within(canonical, r) || within(r, canonical))) {
     return 'That folder holds passwords, keys or YouCoded’s own files, so a page cannot be given it.';
   }
-  const rel = canonical.slice(ctx.home.replace(/\/+$/, '').length + 1).toLowerCase();
+  const rel = fold(below(canonical, ctx.home)).toLowerCase();
   if (rel.split('/')[0]?.startsWith('.')) return 'Pick an ordinary folder, not a hidden settings folder.';
   return null;
 }

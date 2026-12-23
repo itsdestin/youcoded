@@ -39,6 +39,7 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
   const desktop = ctx.door === 'desktop';
   const accounts = await s.readAloud.accounts();
   const pick = await s.readAloud.choose(settings);
+  if (desktop) getTtsService().watch(windowOf(ctx));
   return {
     settings,
     basic: desktop ? getTtsService().voiceState() : null,

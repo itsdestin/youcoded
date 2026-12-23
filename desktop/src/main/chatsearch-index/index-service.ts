@@ -14,6 +14,8 @@ export { refreshChatsearchIndex, resolveTranscriptPathTwoStep } from './refresh-
 
 /** Coalesce bursts of metadata changes into one refresh. */
 const META_DEBOUNCE_MS = 3_000;
+/** A search re-reads transcripts only when the last read is older than this. */
+const FRESH_MS = 60_000;
 
 let started = false;
 let debounceTimer: NodeJS.Timeout | null = null;
@@ -21,6 +23,10 @@ let unsubscribeMeta: (() => void) | null = null;
 let inFlight = false;
 // A trigger arrived while a cycle was running.
 let pendingRerun = false;
+// For search: whether the first read since launch has finished, and how the last one went.
+let firstCycleDone = false;
+let lastDoneAt = 0;
+let lastError: string | null = null;
 
 let generation = 0;
 const runner = createIndexWorkerRunner({ onIdle: () => {
@@ -40,7 +46,8 @@ async function refreshFromLiveState(): Promise<void> {
     return;
   }
   const store = getConversationStore();
-  if (!store) return; // store unavailable this launch — nothing to index
+  // Store unavailable this launch: nothing to index, and search must not wait for it.
+  if (!store) { firstCycleDone = true; return; }
 
   inFlight = true;
   const cycle = generation;
@@ -55,11 +62,14 @@ async function refreshFromLiveState(): Promise<void> {
     // list() and parsing grow with history and would freeze main.
     if (!started || cycle !== generation) return;
     await runner.run({ homeRoot: os.homedir(), storeRoot: store.root(), tagsRoot });
-  } catch {
-    // The previous index stays; the CLI's age banner shows staleness.
+    lastError = null;
+  } catch (e) {
+    // The previous index stays; the CLI's age banner shows staleness. Search says this when there is no index at all.
+    lastError = e instanceof Error ? e.message : String(e);
   } finally {
     perfMark('bg:chatsearch-refresh:done');
     inFlight = false;
+    if (cycle === generation) { firstCycleDone = true; lastDoneAt = Date.now(); }
     if (started && pendingRerun && !runner.busy()) {
       pendingRerun = false;
       void refreshFromLiveState();
@@ -75,6 +85,18 @@ export function requestChatsearchRefresh(): void {
   debounceTimer.unref?.();
 }
 
+export function chatsearchIndexState(): { building: boolean; error: string | null } {
+  return { building: started && !firstCycleDone, error: lastError };
+}
+
+/** A search wants recent messages too; open sessions have not been read since they started. Returns whether a
+ *  read was asked for. */
+export function freshenChatsearchIndex(): boolean {
+  if (!started || !firstCycleDone || Date.now() - lastDoneAt <= FRESH_MS) return false;
+  requestChatsearchRefresh();
+  return true;
+}
+
 export function startChatsearchIndex(): void {
   stopChatsearchIndex();
   started = true;
@@ -87,6 +109,9 @@ export function stopChatsearchIndex(): void {
   started = false;
   generation++;
   pendingRerun = false;
+  firstCycleDone = false;
+  lastDoneAt = 0;
+  lastError = null;
   runner.stop();
   if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
   unsubscribeMeta?.();

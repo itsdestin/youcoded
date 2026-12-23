@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { decidePermission } from '../src/main/harness/permission-engine';
+import { readAssistantManifest } from '../src/main/harness/preset-store';
+import { presetFromAssistant } from '../src/main/harness/preset-registry';
 import { CLOUD_DEFAULT } from '../src/main/harness/capability-profile';
 import { rulesForMode } from '../src/shared/permission-types';
 import { setPersonalPagesRoot } from '../src/main/claude-code-pages-mcp';
@@ -67,6 +69,14 @@ describe('page data tools on the app’s own models', () => {
     expect(offered({ profile: small })).toEqual([]);
     expect(offered({ profile: small, pageChat: true })).toEqual(PAGE_TOOLS);
     expect(offered({ profile: CLOUD_DEFAULT, isSpecialistChild: true })).toEqual([]);
+  });
+
+  it('can be read while planning but not changed, and a person’s read-only assistant cannot change it either', () => {
+    const layers = { presetRules: [], modeRules: rulesForMode('ask'), denyList: [], rememberedRules: [], planning: true };
+    expect(PAGE_TOOLS.map((t) => decidePermission(t, undefined, layers).action)).toEqual(['allow', 'allow', 'deny']);
+    const readOnly = readAssistantManifest('quiet', { name: 'Quiet', systemPrompt: 'x', tools: ['Read'] });
+    if (!('manifest' in readOnly)) throw new Error(readOnly.error);
+    expect(offered({ profile: CLOUD_DEFAULT, blockedTools: presetFromAssistant(readOnly.manifest).blockedTools })).toEqual(PAGE_TOOLS.slice(0, 2));
   });
 
   it('is taken away when the same chat moves to a small model', () => {

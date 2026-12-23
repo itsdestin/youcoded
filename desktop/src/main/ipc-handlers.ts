@@ -12,7 +12,7 @@ import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
 import { sessionDiscovery } from './session-discovery';
 import { timeSessionSetup } from './session-setup-timing';
-import { SessionManager } from './session-manager';
+import { SessionManager, prepareTerminalSession } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
 import { snapshotResumeBoundary } from './transcript-page-source';
 import { createTranscriptPager } from './transcript-pager';
@@ -48,6 +48,7 @@ import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
 import { AgyCreateError, shouldTearDownAfterFailedStart } from './agy/manager';
 import { formatAgyError } from '../shared/agy-errors';
 import { bindSessionOps } from './ipc/session';
+import { wireLimitResume } from './limit-resume-wiring';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
@@ -269,7 +270,14 @@ export function registerIpcHandlers(
     peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
   claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
-  runtime.records.onScreenNeedChange((id) => screens.refresh(id));
+  // "Continue when my limit resets": the computer's one timer, for every screen.
+  const limitResume = wireLimitResume({
+    userData: app.getPath('userData'), publish, records: runtime.records, sessions: sessionManager, claudeIds: sessionIdMap, screens,
+    claudeQueue: claudeQueues ? (id, action) => claudeQueues!.action(id, action) : undefined,
+    nativeContinue: (id) => runtime.nativeHost.continueTurn(id),
+    chatgptStatus: () => runtime.chatgptAuth?.status() ?? null,
+  });
+  runtime.records.onScreenNeedChange((id) => { screens.refresh(id); limitResume.refresh(id); });
   // Phone terminal replay keeps at most 4M units while remote is on; the host screen/input gate always receives every live chunk.
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
 
@@ -304,7 +312,7 @@ export function registerIpcHandlers(
 
   // The shared config store: theme installs are recorded for update tracking.
   const themeMarketplace = new ThemeMarketplaceProvider(skillProvider.configStore);
-  bindSkillsDeps({ skillProvider, sessionManager });
+  bindSkillsDeps({ skillProvider, sessionManager, themeUpdates: () => themeMarketplace.listUpdates() });
   bindThemeMarketplace(themeMarketplace);
   // Integrations install as plugins, so it needs the marketplace lookup.
   const integrationInstaller = new IntegrationInstaller({
@@ -320,7 +328,9 @@ export function registerIpcHandlers(
 
   // Forwarded on nextTick so SESSION_CREATE can run assignSession first; otherwise a session made in window 2 lands
   // in window 1. assignSession must stay before the handler's first await (ipc-handlers-create-ownership.test.ts).
+  const startedIn = new Map<string, string>(); // each chat's folder, for the exit below: the record is gone by then
   sessionManager.on('session-created', (info) => {
+    startedIn.set(info.id, info.cwd);
     // Synchronous, so the record exists before any of the session's events.
     runtime.records.begin(info.id);
     if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
@@ -358,6 +368,12 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts = resolveNoFolderCwd(rawOpts, app.getPath('userData'));
+    if (opts.provider === 'shell') {
+      // Second check beside the channel's phone guard: a terminal is only opened from this computer's own windows.
+      if (!event) throw new Error('A terminal session can only be opened from the app itself.');
+      opts = await prepareTerminalSession(opts);
+      checkWindow();
+    }
     // A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts has WHY).
     if ((opts.provider ?? 'claude') === 'claude' && opts.cwd && opts.cwd !== rawOpts.cwd && path.basename(opts.cwd) === NO_FOLDER_DIR_NAME) {
       await trustAppOwnedFolder(opts.cwd);
@@ -380,6 +396,8 @@ export function registerIpcHandlers(
       if (refusal) throw new Error(refusal);
       checkWindow();
     }
+    // A resume, or a quick New conversation, never passes the model picker's "Claude Code not installed" row.
+    if (providerOrLegacyClaude(opts.provider) === 'claude') { await sessionManager.ensureClaudeCode?.(); checkWindow(); }
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
@@ -532,6 +550,7 @@ export function registerIpcHandlers(
         checkWindow();
         // The resolved preset id (a stored legacy id maps to the current one), for the badge and resume rows.
         info.harnessId = nativeHost.getHarnessId(info.id) ?? undefined;
+        info.harnessName = nativeHost.getHarnessName(info.id) ?? undefined;
         // So a new session's first render knows whose plan it spends.
         info.providerType = bindingToPortableModel(nativeHost.getBinding(info.id), await providerRegistry.list())?.providerType;
 
@@ -617,6 +636,8 @@ export function registerIpcHandlers(
     return started ? result : { ...result, reused: true as const };
   };
 
+  // Chats whose program ended with an error: still on screen, and theirs to close.
+  const crashedChats = new Set<string>();
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
@@ -653,6 +674,9 @@ export function registerIpcHandlers(
       sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, 0]);
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
+      untrackWelcomeBack(sessionId);
+    } else if (crashedChats.delete(sessionId)) {
+      // Closing a chat that already crashed: the person is done with it.
       untrackWelcomeBack(sessionId);
     }
     return result;
@@ -720,7 +744,15 @@ export function registerIpcHandlers(
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
-    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    // WHY the ids ride along on a crash: the screen keeps that chat and offers Resume, and only this process knows its
+    // conversation (a later listener drops it).
+    const conversation = sessionIdMap.get(sessionId);
+    const projectPath = startedIn.get(sessionId);
+    startedIn.delete(sessionId);
+    if (exitCode !== 0) crashedChats.add(sessionId);
+    const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
+    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
+    limitResume.forget(sessionId); // a closed chat cancels its wait
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');
     mediaSupport.chatKeys.forget(sessionId);
@@ -968,6 +1000,7 @@ export function registerIpcHandlers(
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     if (event.type === 'background-task') runningWork.noteEnded(event.sessionId, event.data.backgroundTask?.taskIds ?? [], event.data.backgroundTask?.status);
     liveFacts.noteTranscript(event.sessionId, event); // a refused /model, a card Claude Code has moved past (R5-4a)
+    limitResume.noteTranscript(event);
     // Live events only (history is paged), so an old "login expired" line never marks today's login refused.
     noteAuthFailureFromEvent(claudeAccount, event);
     // The store is keyed by CLAUDE id. Skipped until a hook event maps it; the reconciler backfills.
@@ -1009,6 +1042,7 @@ export function registerIpcHandlers(
   // consumes an identical event shape regardless of runtime.
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    limitResume.noteTranscript(event);
     notePageRequest(event); // a page chat's request saves the page first (page-assistant-session.ts)
     noteAutomationProposal(event);
     // The turn resets on every screen; the divider itself comes only from the record's own `clear` line.
@@ -1414,6 +1448,7 @@ export function registerIpcHandlers(
     catch { return false; }
   };
   const cleanup = function cleanup(): Promise<void> {
+    limitResume.stop(); // first: chats closing on quit must not erase a saved wait
     stopClaudeControlReceipts();
     stopThemeWatcher();
     statusFeed.stop();
@@ -1434,7 +1469,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, limitResume, handStatusTo: statusFeed.handTo,
     naming,
   });
   // Last, so a table entry can never shadow a hand-written handler (Electron throws on a second one at startup).

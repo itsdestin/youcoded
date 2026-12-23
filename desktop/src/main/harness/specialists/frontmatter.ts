@@ -94,6 +94,28 @@ export function parseFrontmatter(
   return { data, body };
 }
 
+export type FrontmatterBlock = { key: string | null; lines: string[] };
+
+/** The frontmatter as raw per-key runs of lines (same grouping as above) and the untouched body, so an edit
+ *  can rewrite one key and keep every other byte. Null when there is no frontmatter. */
+export function splitFrontmatter(raw: string): { blocks: FrontmatterBlock[]; body: string } | null {
+  const lines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  if (lines[0]?.trim() !== '---') return null;
+  const close = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+  if (close === -1) return null;
+  const blocks: FrontmatterBlock[] = [];
+  for (const line of lines.slice(1, close)) {
+    const last = blocks[blocks.length - 1];
+    if (last && (line.trim() === '' || indentOf(line) > 0)) {
+      last.lines.push(line);
+      continue;
+    }
+    const colon = line.indexOf(':');
+    blocks.push({ key: colon === -1 || indentOf(line) > 0 ? null : line.slice(0, colon).trim(), lines: [line] });
+  }
+  return { blocks, body: lines.slice(close + 1).join('\n') };
+}
+
 // Joins lines with spaces; a blank line becomes a single newline paragraph break.
 function foldParagraphs(lines: string[]): string {
   let out = '';

@@ -539,6 +539,60 @@ describe('SessionManager', () => {
     expect(told).toContain('NotifyUser');
   });
 
+  // The "System prompt" box writes settings.json `systemPrompt`, which Claude Code itself never reads.
+  it('passes the System prompt preference to a new Claude Code chat, in the one --append-system-prompt', async () => {
+    const settings = path.join(os.homedir(), '.claude', 'settings.json');
+    const before = fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : null;
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, JSON.stringify({ systemPrompt: 'Always answer in French.' }));
+    try {
+      await manager.primeStartMode(tmpDir);
+      manager.createSession({ name: 'mine', cwd: tmpDir, skipPermissions: false });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      expect(args.filter((a) => a === '--append-system-prompt')).toHaveLength(1);
+      const told = args[args.indexOf('--append-system-prompt') + 1];
+      expect(told).toContain('NotifyUser');
+      expect(told).toContain('Always answer in French.');
+    } finally {
+      if (before === null) fs.rmSync(settings, { force: true }); else fs.writeFileSync(settings, before);
+      await manager.primeStartMode(tmpDir);
+    }
+  });
+
+  it('keeps a page’s note on one line on Windows too, and short enough to start the chat', () => {
+    const platform = process.platform;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      manager.createSession({ name: 'page', cwd: tmpDir, skipPermissions: false, appendSystemPrompt: 'The page "Money".\n\n' + 'x'.repeat(40_000) });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      const told = args[args.indexOf('--append-system-prompt') + 1];
+      expect(told).not.toMatch(/[\r\n"]/);
+      expect(told.length).toBeLessThanOrEqual(28_000);
+    } finally { Object.defineProperty(process, 'platform', { value: platform }); }
+  });
+
+  // Windows re-joins the arguments, and an npm-installed claude.cmd cuts the line at a break.
+  it('keeps the appended prompt on one line on Windows', async () => {
+    const settings = path.join(os.homedir(), '.claude', 'settings.json');
+    const before = fs.existsSync(settings) ? fs.readFileSync(settings, 'utf8') : null;
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, JSON.stringify({ systemPrompt: 'Be "brief".\nAnswer in French.' }));
+    const platform = process.platform;
+    try {
+      await manager.primeStartMode(tmpDir);
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      manager.createSession({ name: 'mine', cwd: tmpDir, skipPermissions: false });
+      const args: string[] = mockWorker.send.mock.calls[0][0].args;
+      const told = args[args.indexOf('--append-system-prompt') + 1];
+      expect(told).not.toMatch(/[\r\n"]/);
+      expect(told).toContain("Be 'brief'. Answer in French.");
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      if (before === null) fs.rmSync(settings, { force: true }); else fs.writeFileSync(settings, before);
+      await manager.primeStartMode(tmpDir);
+    }
+  });
+
   // The doc-comments MCP server rides the SAME two flags, one occurrence each (both are variadic;
   // youcoded/docs/cc-dependencies.md). The `mcpServers` key is a fresh random id per deployment, so it is
   // read back from the config file.
@@ -594,6 +648,18 @@ describe('SessionManager', () => {
     const configs = args.slice(args.indexOf('--mcp-config') + 1, args.indexOf('--allowedTools'));
     expect(configs).toHaveLength(tools.mcpConfigPaths.length);
     expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--allowedTools') + 1 + tools.allowedToolNames.length)).toEqual(tools.allowedToolNames);
+  });
+
+  // Pages are not offered on an iPhone (App Store rule), so a Claude Code chat there gets no page tools either.
+  it('gives an iPhone chat no Pages tools, and every other device the Pages tools', () => {
+    const tools = () => JSON.stringify(manager.attachAppTools('agy-1', tmpDir, 'node'));
+    expect(tools()).toContain('youcoded-pages');
+    process.env.YOUCODED_HOST_OS = 'ios';
+    try {
+      expect(tools()).not.toContain('youcoded-pages');
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
+      expect(JSON.stringify(mockWorker.send.mock.calls[0][0].args)).not.toContain('youcoded-pages');
+    } finally { delete process.env.YOUCODED_HOST_OS; }
   });
 
   // Card 267: media making is offered to Claude Code chats only. The shared set-up must not carry it, or Antigravity would be handed

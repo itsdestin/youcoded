@@ -18,7 +18,7 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import type { ProposalContext } from '../../../shared/propose-automation';
 import type {
   PrepareAnswer, PublishAnswer, PackageBytesAnswer, SaveFileAnswer, ChooseFileAnswer, UploadAnswer, InspectAnswer, AddAnswer,
-  UpdateApplyAnswer, UpdateChangedEntry, ShareStateAnswer, PageNotesAnswer, ListingAnswer, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
+  UpdateApplyAnswer, UpdateChangedEntry, ShareStateAnswer, PageNotesAnswer, BrowseAnswer, ListingAnswer, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
 } from '../../../shared/page-share-types';
 import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
@@ -438,6 +438,22 @@ export class PageSharingService {
     let forkedFrom: string | undefined;
     if (row.basedOnId) { const base = await catalog.lookup(row.basedOnId).catch(() => null); forkedFrom = base?.name; } // benign: no name, no line
     return { ok: true, listing: { id: row.id, name: row.name, description: row.description, owner: row.owner, version: row.version, icon: row.icon, installs, connections: row.connections, programs: row.programs, ...(forkedFrom ? { forkedFrom } : {}) } };
+  }
+
+  /** Every published page, for the marketplace's Pages tab. No list on the server is said as such, never as "no pages". */
+  async browse(): Promise<BrowseAnswer> {
+    const catalog = this.deps.catalog;
+    const r = await catalog?.read();
+    if (!catalog || !r || (!r.ok && r.missing)) return { ok: true, pages: null, offline: false };
+    if (!r.ok) return fail('OFFLINE', 'The marketplace could not be reached.');
+    // The first count fetches the public numbers once; the rest read that copy.
+    if (r.pages[0]) await catalog.installs(r.pages[0].id).catch(() => null); // benign: the count is only a nicety
+    const pages = await Promise.all(r.pages.map(async (row) => {
+      const installs = await catalog.installs(row.id).catch(() => null); // benign: the count is only a nicety
+      const forkedFrom = row.basedOnId ? r.pages.find((p) => p.id === row.basedOnId)?.name : undefined;
+      return { id: row.id, name: row.name, description: row.description, owner: row.owner, version: row.version, icon: row.icon, installs, connections: row.connections, programs: row.programs, ...(forkedFrom ? { forkedFrom } : {}) };
+    }));
+    return { ok: true, pages, offline: r.offline };
   }
 
   private applyDeps(): ApplyDeps & ChatDeps {

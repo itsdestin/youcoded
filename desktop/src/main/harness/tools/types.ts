@@ -63,6 +63,9 @@ export type SpecialistResumeOutcome =
 // Structural, so tests inject fakes and tools never import the implementations.
 export interface ToolServices {
   search?: { search(query: string, signal: AbortSignal): Promise<{ results: Array<{ title: string; url: string; snippet?: string }>; source: string }> };
+  /** Keeps the content a Write or Edit is about to replace (artifacts/file-versions.ts). Never rejects.
+   *  Desktop and the phone app; absent in tests and evals. */
+  fileVersions?: { keep(absPath: string, before: Buffer, sessionId: string): Promise<void> };
   /** Picture preparation (image-prepare.ts), called before Read promises an
    *  over-limit image. Absent in tests; the reader's pixel gate still holds. */
   images?: ImagePreparerLike;
@@ -125,6 +128,11 @@ export interface ToolServices {
       parentToolCallId: string;
       reservation: SpecialistReservation;
     }): Promise<SpecialistResumeOutcome>;
+  };
+  /** Outside agents (tools/linked-agent.ts): the ones switched on, and a hand-off to one. Root chats only. */
+  linkedAgents?: {
+    enabled(): Array<{ id: string; name: string }>;
+    run(req: { sessionId: string; agentId: string; prompt: string; cwd: string; toolCallId: string; signal: AbortSignal }): Promise<{ text: string; isError?: boolean }>;
   };
   /** The catalog fetch injected by ipc-handlers.ts; NativeSessionHost.toolWiring()
    *  merges it into `services.models`, which is what tools read. */
@@ -189,6 +197,9 @@ export interface ToolContext {
   /** Whether the SESSION's current model can see images (profile.supportsVision).
    *  Optional so test/one-off contexts default to the conservative false. */
   supportsVision?: boolean;
+  /** toolOutputScale() of the session's context window: Read, Bash, Grep and Glob size their output
+   *  limits by it. Absent → 1. */
+  outputScale?: number;
   /** The session's picture limits (profile.imageLimits); Read prepares against them. Absent → prepare uses IMAGE_LIMITS_DEFAULT. */
   imageLimits?: ImageLimits;
   /** This session's background shell registry. Absent → Bash refuses
@@ -254,6 +265,9 @@ export interface NativeTool<A = any> {
    *  askUser() — guards/decide are skipped (asking permission to ask a question
    *  is absurd) and execute() never runs. */
   interactive?: boolean;
+  /** Every call asks the person, whatever the mode or a saved rule says (a deny still denies), and no "Always allow"
+   *  is ever kept. */
+  alwaysAsk?: boolean;
   /** Set on tools whose output comes from outside the machine (web, MCP): a non-error
    *  result is wrapped in <untrusted-content source="…">, since WebFetch/WebSearch
    *  need no permission and a page saying "run this" must read as data. */

@@ -11,6 +11,13 @@ describe('durable queued clipboard files',()=>{
    expect(await readFile(accepted[0],'utf8')).toBe('accepted');expect(await readdir(join(root,'queue-files',id))).toHaveLength(1);
   }finally{await rm(root,{recursive:true,force:true,maxRetries:5});}
  });
+ it('refuses a missing attachment at once and says which one, but takes a folder',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'queue-files-'));try{
+   const gone=join(root,'report.pdf');
+   await expect(retainQueueAttachments(root,randomUUID(),[gone],join(root,'clipboard'))).rejects.toMatchObject({missingFile:gone});
+   expect(await retainQueueAttachments(root,randomUUID(),[root],join(root,'clipboard'))).toEqual([root]);
+  }finally{await rm(root,{recursive:true,force:true,maxRetries:5});}
+ });
  it('retains the app-owned expiring paste across source removal, without redirecting project edit targets',async()=>{
   const root=await mkdtemp(join(tmpdir(),'queue-files-'));
   try{const clipboard=join(root,'clipboard');await mkdir(clipboard);const paste=join(clipboard,'paste-123.png'),project=join(root,'project.png');await writeFile(paste,'clipboard-image');await writeFile(project,'project-image');const id=randomUUID();

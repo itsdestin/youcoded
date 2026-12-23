@@ -220,6 +220,15 @@ describe('TtsService', () => {
     expect(t.pushed).toContainEqual([1, { type: 'done', readId: 'r1' }]);
   });
 
+  it('a window that asks for the status during a download gets its progress too', async () => {
+    const t = build({ installed: false });
+    const done = t.svc.download(1);
+    t.svc.watch(2);
+    t.progress()({ phase: 'downloading', receivedBytes: 1, totalBytes: 2, percent: 50 });
+    expect(t.pushed.filter(([id]) => id === 2).map(([, e]) => e)).toContainEqual({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 50 } });
+    t.finish();
+    await done;
+  });
   it('download progress goes to every window that is waiting for it', async () => {
     const t = build({ installed: false });
     const a = t.svc.download(1);
