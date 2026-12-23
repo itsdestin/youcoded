@@ -1,7 +1,8 @@
 // "Welcome back": sessions open this run, and conversations to offer at next launch
 // (<userData>/welcome-back.json). Per-install and deliberately not synced. fs is injected for tests.
 import type { ReopenEntry, SessionProvider } from '../shared/types';
-import { parseStoreText } from './store-file';
+import path from 'path';
+import { isRecord, keepDamagedCopy, parseStoreText } from './store-file';
 import { log } from './logger';
 
 /** `shell` sessions have no conversation id. */
@@ -151,9 +152,15 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
   async function load(): Promise<WelcomeBackState> {
     for (let attempt = 0; ; attempt++) {
       try {
+        const text = await fs.readFile(filePath, 'utf8');
         // Undefined: empty, or damaged and copied aside (the app's "a file was damaged" notice names it).
-        const parsed = parseStoreText<Partial<WelcomeBackState>>(filePath, await fs.readFile(filePath, 'utf8'));
-        return parsed ? parseState(parsed) : emptyState();
+        const parsed = parseStoreText<unknown>(filePath, text, () => true);
+        if (parsed === undefined) return emptyState();
+        if (isRecord(parsed)) return parseState(parsed);
+        // WHY not left alone like a settings file: the app only writes an object here, and leaving anything else
+        // would keep the reopen offer off for good.
+        keepDamagedCopy(filePath, text, path.dirname(filePath));
+        return emptyState();
       } catch (e) {
         if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return emptyState();
         if (attempt >= READ_RETRY_MS.length) {

@@ -424,4 +424,21 @@ describe('a list that cannot be read is never written over', () => {
       expect(takeSetAsideFile('window')).toMatchObject({ file });
     } finally { await realFs.rm(dir, { recursive: true, force: true }); vi.restoreAllMocks(); }
   });
+
+  // The app only ever writes an object, so anything else must not keep the reopen offer off for good.
+  it('sets aside a file holding some other kind of value, and saves again', async () => {
+    const dir = await realFs.mkdtemp(path.join(os.tmpdir(), 'welcome-back-'));
+    try {
+      const file = path.join(dir, 'welcome-back.json');
+      await realFs.writeFile(file, '[]');
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const store = createWelcomeBackStore(file, realFs);
+      await store.startup();
+      store.track('d1', 'c1', 'claude');
+      await store.flush();
+      expect(JSON.parse(await realFs.readFile(file, 'utf8')).open.d1.conversationId).toBe('c1');
+      const copy = (await realFs.readdir(dir)).find((n) => n.startsWith('welcome-back.json.damaged-'))!;
+      expect(await realFs.readFile(path.join(dir, copy), 'utf8')).toBe('[]');
+    } finally { await realFs.rm(dir, { recursive: true, force: true }); vi.restoreAllMocks(); }
+  });
 });
