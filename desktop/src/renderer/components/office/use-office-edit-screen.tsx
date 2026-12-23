@@ -1,6 +1,6 @@
 // Office hooks for the file panels (SessionDrawer, FilesTab), kept out of those files for their
 // line budgets. Also the photo-only `chat/files/edit/<id>` screen (a file put straight into Edit).
-import React, { type RefObject } from 'react';
+import React, { useState, type RefObject } from 'react';
 import { PageGlyph } from '../pages/page-icons';
 import { useScreenOpen } from '../../shoot-mode';
 import type { ActiveArtifactHandle } from '../artifact-views/ActiveArtifactView';
@@ -8,6 +8,7 @@ import { OFFICE_PAGE_ID } from '../../../shared/pages-types';
 import { isOfficeEditable, officeFileFor } from './office-files';
 import { flushOffice, inlineCopyFor, openDoc } from './office-store';
 import { officeAvailableNow, useOfficeAvailable } from './office-availability';
+import { VersionsDialog } from './OfficeVersionsDialog';
 
 export function useOfficeEditScreen(
   editRef: RefObject<ActiveArtifactHandle | null>,
@@ -58,4 +59,19 @@ export function officeHeaderAction(
       });
     },
   };
+}
+
+/** A file panel's "Earlier versions" for an Office file (Office keeps its own). `open` is null for other
+ *  files or where the editors cannot run. */
+export function useOfficeVersions(absolutePath: string | null | undefined, onRestored: () => void): { open: (() => void) | null; dialog: React.ReactNode } {
+  const available = useOfficeAvailable();
+  // The file asked about, so switching files closes the window.
+  const [shownFor, setShownFor] = useState<string | null>(null);
+  const target = absolutePath && available && isOfficeEditable(absolutePath) ? absolutePath : null;
+  const open = target ? () => setShownFor(target) : null;
+  const dialog = target && shownFor === target
+    // After "Save a copy…" the edit lives in the copy, so those are the versions meant.
+    ? <VersionsDialog file={officeFileFor(inlineCopyFor(target) ?? target)} shown onClose={() => setShownFor(null)} onRestored={onRestored} />
+    : null;
+  return { open, dialog };
 }
