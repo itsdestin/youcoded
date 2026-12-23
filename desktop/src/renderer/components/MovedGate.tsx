@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { AppIcon, ThemeMascot } from './Icons';
 import { Button } from './ui';
 
@@ -14,27 +15,45 @@ interface Props {
   canResume?: boolean;
 }
 
-export default function MovedGate({ device, onExit, onResume, canResume = true }: Props) {
+function Gate({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
       <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
-      <p className="text-sm text-fg font-medium mb-1">
-        This session was taken over on {device ?? 'another device'}.
-      </p>
-      <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">
-        Claude Code ended here when the conversation moved. You can resume it on this
-        device, or close it out.
-      </p>
-      <div className="flex gap-3">
-        <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
-          Exit session
-        </Button>
-        {canResume && (
-          <Button size="lg" onClick={onResume} className="py-1.5">
-            Resume on this device
-          </Button>
-        )}
-      </div>
+      <p className={`text-sm text-fg font-medium ${detail ? 'mb-1' : 'mb-6'}`}>{title}</p>
+      {detail && <p className="text-xs text-fg-muted mb-6 max-w-sm text-center">{detail}</p>}
+      <div className="flex gap-3">{children}</div>
     </div>
+  );
+}
+
+export default function MovedGate({ device, onExit, onResume, canResume = true }: Props) {
+  return (
+    <Gate
+      title={`This session was taken over on ${device ?? 'another device'}.`}
+      detail="Claude Code ended here when the conversation moved. You can resume it on this device, or close it out."
+    >
+      <Button variant="secondary" size="lg" onClick={onExit} className="py-1.5">
+        Exit session
+      </Button>
+      {canResume && (
+        <Button size="lg" onClick={onResume} className="py-1.5">
+          Resume on this device
+        </Button>
+      )}
+    </Gate>
+  );
+}
+
+/** The same cover for a chat that crashed or could not start. `talked`: there is a conversation to reopen. */
+export function EndedGate({ talked, onClose, onAgain }: { talked: boolean; onClose: () => void; onAgain: () => void }) {
+  return (
+    <Gate title="Session ended unexpectedly.">
+      <Button variant="secondary" size="lg" onClick={onClose}>
+        Close
+      </Button>
+      <Button size="lg" onClick={onAgain}>
+        {talked ? 'Resume' : 'Try again'}
+      </Button>
+    </Gate>
   );
 }

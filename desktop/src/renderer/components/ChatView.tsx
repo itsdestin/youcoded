@@ -109,6 +109,8 @@ interface Props {
   /** The buddy's chat window hosts this view. No room for a side pane, so it never opens the files drawer or a
    *  game, and a Preview card asks the main window. Spacing is the buddy's own CSS (buddy.css), not this flag. */
   compact?: boolean;
+  /** Set when this chat crashed: Close and Resume for its 'Session ended unexpectedly.' notice. */
+  ended?: React.ComponentProps<typeof AttentionBanner>['ended'];
 }
 
 // Memoised at the bottom of the file (WHY there).
@@ -123,7 +125,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -551,8 +553,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || (e.key !== 'f' && e.key !== 'F')) return;
       if (e.defaultPrevented) return;
+      // Projects and a page cover the chat (App marks its column): a search box opened under them is never seen.
+      if (document.querySelector('[data-screen-open="true"]')) return;
       const drawer = document.querySelector('.framed-shell .drawer-pane');
-      if (drawer && drawer.matches(':hover')) return; // drawer owns find when hovered
+      // The drawer owns find while pointed at, or typed in with a file open (its list alone has no search).
+      if (drawer && (drawer.matches(':hover') || document.activeElement?.closest('.drawer-pane [data-find-owner]'))) return;
       e.preventDefault();
       setFindOpen(true);
     };
@@ -970,6 +975,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 return (
                   <AttentionBanner
                     state={state.attentionState}
+                    ended={ended}
                     anthropicRequestId={lastTurnRequestId}
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}

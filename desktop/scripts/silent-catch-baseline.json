@@ -6,8 +6,7 @@
   },
   "main/artifacts/artifact-store.ts": {
     "seedSharedSidecar": 1,
-    "repairRelativeExternals": 1,
-    "renameArtifact": 1
+    "repairRelativeExternals": 1
   },
   "main/artifacts/cas-write.ts": {
     "acquireLock": 1,
@@ -756,7 +755,6 @@
     "finish": 1
   },
   "main/pages/page-program.ts": {
-    "kill": 1,
     "run": 1
   },
   "main/pages/page-socket.ts": {
@@ -1521,7 +1519,6 @@
     "writeDesktopPlace": 1
   },
   "renderer/state/doc-comments-store.ts": {
-    "hydrate": 1,
     "subscribeKey": 2
   },
   "renderer/state/draft-recovery.ts": {
