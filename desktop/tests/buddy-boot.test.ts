@@ -68,6 +68,18 @@ describe('bootBuddyOnLaunch', () => {
     expect(localStorage.getItem(ENABLED)).toBe('1');
   });
 
+  it('leaves a buddy hidden with "Hide buddy" hidden when another window opens', async () => {
+    const { bootBuddyOnLaunch } = await loadApp();
+    const calls = installFakeClaude();
+    (window as any).claude.buddy.getStatus = async () => ({ dismissed: true, visible: false });
+    localStorage.setItem(ENABLED, '1');
+
+    await bootBuddyOnLaunch();
+
+    expect(calls.show).toBe(0);
+    expect(localStorage.getItem(ENABLED)).toBe('1');
+  });
+
   it('clears the stored preference when the desktop says no', async () => {
     // Otherwise Settings → Buddy floater reads "On" with nothing on the desktop.
     const { bootBuddyOnLaunch } = await loadApp();

@@ -1051,7 +1051,7 @@ interface SessionBridge {
  *  return a handle for `off()`. */
 interface BridgeListeners {
   sessionCreated(cb: (info: any) => void): BridgeHandler;
-  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null) => void): BridgeHandler;
+  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;
   ptyOutputForSession(sessionId: string, cb: (data: string) => void): () => void;
   ptyResetForSession(sessionId: string, cb: () => void): () => void;
@@ -1417,7 +1417,7 @@ interface ClaudeApi {
     clear: (sessionId: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
     // /skill-name: loads a skill's instructions as a turn, which works on every model (small windows get no Skill tool).
     // `reason`: not-a-skill | unreadable | turn-in-flight | not-live | queue-full | error.
-    invokeSkill: (sessionId: string, skill: string, args?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string }>;
+    invokeSkill: (sessionId: string, skill: string, args?: string) => Promise<{ ok: true } | { ok: false; reason: string; detail?: string; file?: string }>;
     setBinding: (sessionId: string, binding: { providerId: string; modelId: string }) => Promise<boolean>;
     // Switches only if the chat fits the model; else 'needs-summary' (nothing changed) until summarize=true.
     switchModel: (sessionId: string, binding: { providerId: string; modelId: string; /** Antigravity only: set the thinking level (modelId ''). */ effort?: string; /** Antigravity only: set its mode (modelId ''). */ mode?: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
