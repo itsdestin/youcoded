@@ -17,6 +17,7 @@ const TTL_MS = 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 15_000;
 // A custom endpoint's own /models: one server, a short list.
 const ENDPOINT_TIMEOUT_MS = 8_000;
+const ENDPOINT_RETRY_MS = 30_000;
 const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
 const MODELSDEV_URL = 'https://models.dev/api.json';
 
@@ -101,6 +102,8 @@ export class ModelCatalog {
   // Custom endpoints' /models answers, in memory only.
   private endpointCache = new Map<string, { at: number; rows: CatalogModel[] }>();
   private endpointInflight = new Map<string, Promise<{ rows: CatalogModel[]; ok: boolean }>>();
+  // When an ask last failed, so a dead server does not cost its timeout on every picker open.
+  private endpointFailedAt = new Map<string, number>();
   // Served only while its own fetchedAt is inside the TTL: partial or failed refreshes keep an old
   // stamp so the next call retries. Deleting the cache file alone forces no refetch, since this
   // is consulted before disk.
@@ -147,16 +150,16 @@ export class ModelCatalog {
     }
   }
 
-  /** Fresh-or-refetched cache plus the sources that failed on this call; never throws. `force` skips the
-   *  freshness checks. Single-flight, so a refresh click and a picker read share one fetch.
+  /** The cache plus the sources that failed on this call; never throws. An expired copy holding both
+   *  sources is returned at once and refetched behind it; with less than that the caller waits. `force`
+   *  always waits for a new one. Single-flight, so a refresh click and a picker read share one fetch.
    *  The cache-file write stays in this function: the main-blocking allowlist names it. */
   private async ensureFresh(opts?: { force?: boolean }): Promise<{ shape: CacheShape; failed: string[] }> {
     if (!opts?.force && this.memo && Date.now() - this.memo.fetchedAt < this.ttlMs) return { shape: this.memo, failed: [] };
-    if (this.fetching) return this.fetching;
-    // A forced refresh's memo is the newest copy, so skip the disk read.
-    const stale = opts?.force && this.memo ? this.memo : (this.readCache() ?? this.memo);
+    // A forced refresh's memo is the newest copy, and a running fetch started from it: skip the disk read.
+    const stale = this.memo && (opts?.force || this.fetching) ? this.memo : (this.readCache() ?? this.memo);
     if (!opts?.force && stale && Date.now() - stale.fetchedAt < this.ttlMs) { this.memo = stale; return { shape: stale, failed: [] }; }
-    const run = this.fetchBoth(stale).then((r) => {
+    const run: Promise<{ shape: CacheShape; failed: string[] }> = this.fetching ?? this.fetchBoth(stale).then((r) => {
       if (r.write) {
         // No tmp+rename: a torn file reads as corrupt and is refetched.
         // Write failures (read-only disk) are absorbed.
@@ -170,6 +173,7 @@ export class ModelCatalog {
       return { shape: r.shape, failed: r.failed };
     }).finally(() => { if (this.fetching === run) this.fetching = null; });
     this.fetching = run;
+    if (!opts?.force && stale?.openrouter && stale.modelsdev) { this.memo ??= stale; return { shape: stale, failed: [] }; }
     return run;
   }
 
@@ -264,7 +268,7 @@ export class ModelCatalog {
   }
 
   /** An endpoint's own /models. `ok` false = the ask failed and `rows` is the previous answer or [].
-   *  `cacheOnly` never asks. Keyed by address and key fingerprint so an edit never serves another
+   *  `cacheOnly` never asks; an expired answer is returned at once and re-asked behind it. Keyed by address and key fingerprint so an edit never serves another
    *  list. Memory only: a file write would block the main process. Never throws. */
   private async endpointModels(p: ProviderStatus, opts?: { force?: boolean; cacheOnly?: boolean }): Promise<{ rows: CatalogModel[]; ok: boolean }> {
     const base = p.baseUrl ? normalizeEndpoint(p.baseUrl) : null;
@@ -276,10 +280,21 @@ export class ModelCatalog {
     const hit = this.endpointCache.get(cacheKey);
     if (opts?.cacheOnly) return { rows: hit?.rows ?? [], ok: true };
     if (hit && !opts?.force && Date.now() - hit.at < this.ttlMs) return { rows: hit.rows, ok: true };
+    const failedJustNow = Date.now() - (this.endpointFailedAt.get(cacheKey) ?? -Infinity) < ENDPOINT_RETRY_MS;
+    if (!opts?.force && failedJustNow) return { rows: hit?.rows ?? [], ok: false };
     // Shared even when forced: an ask already in flight is at least as new as the click.
-    const running = this.endpointInflight.get(cacheKey);
-    if (running) return running;
-    const url = `${p.baseUrl.replace(/\/+$/, '')}/models`;
+    const running = this.endpointInflight.get(cacheKey) ?? this.askEndpoint(p, cacheKey, key);
+    return hit && !opts?.force ? { rows: hit.rows, ok: true } : running;
+  }
+
+  /** The person just tested or saved this provider: ask it again now rather than sit out the wait. */
+  retryEndpoint(providerId: string): void {
+    for (const k of this.endpointFailedAt.keys()) if (k.startsWith(`${providerId}\0`)) this.endpointFailedAt.delete(k);
+  }
+
+  private askEndpoint(p: ProviderStatus, cacheKey: string, key: string | undefined): Promise<{ rows: CatalogModel[]; ok: boolean }> {
+    const hit = this.endpointCache.get(cacheKey);
+    const url = `${p.baseUrl!.replace(/\/+$/, '')}/models`;
     const ask = (async () => {
       try {
         const res = await this.fetchImpl(url, {
@@ -292,8 +307,10 @@ export class ModelCatalog {
         if (!list) throw new Error('no list');
         const rows = list.map((r: unknown) => openrouterRow(r, p.id)).filter((r: CatalogModel | null): r is CatalogModel => r !== null);
         this.endpointCache.set(cacheKey, { at: Date.now(), rows });
+        this.endpointFailedAt.delete(cacheKey);
         return { rows, ok: true };
       } catch {
+        this.endpointFailedAt.set(cacheKey, Date.now());
         return { rows: hit?.rows ?? [], ok: false };
       } finally {
         this.endpointInflight.delete(cacheKey);
@@ -309,9 +326,9 @@ export class ModelCatalog {
     // Gate the network: ensureFresh() does not memoize a total failure, so an offline local-only user
     // would otherwise stall on two doomed fetches at every session create, resume and model swap.
     const cache = !needsNetwork(providers) ? EMPTY_CACHE : opts?.cacheOnly ? (this.memo ?? EMPTY_CACHE) : (await this.ensureFresh()).shape;
-    const out: CatalogModel[] = [];
-    for (const p of providers) {
-      if (!p.enabled) continue;
+    // Side by side, so one slow custom service does not hold up the next.
+    const lists = await Promise.all(providers.filter((p) => p.enabled).map(async (p): Promise<CatalogModel[]> => {
+      const out: CatalogModel[] = [];
       if (p.type === 'openrouter') {
         out.push(...this.openrouterModels(cache.openrouter, p.id));
       } else if (isDirectProvider(p.type)) {
@@ -330,8 +347,9 @@ export class ModelCatalog {
         // own computer, not the internet.
         else out.push(...(await this.endpointModels(p, { cacheOnly: opts?.cacheOnly })).rows);
       }
-    }
-    return out;
+      return out;
+    }));
+    return lists.flat();
   }
 
   /** The loaded model lists, waiting only briefly for them: a usage screen must not sit behind two slow fetches. */
@@ -408,13 +426,10 @@ export class ModelCatalog {
           failed.push(...r.failed);
           modelsdev = r.shape.modelsdev;
         }
-        for (const p of providers) {
-          if (!p.enabled || p.type !== 'openai-compatible') continue;
-          if (this.modelsdevKeyForAddress(modelsdev, p.baseUrl)) continue;
-          const r = await this.endpointModels(p, { force: true });
-          if (!r.ok) failed.push(p.label);
-        }
-        // The plan's retry spacing may make this a no-op.
+        const asked = providers.filter((p) => p.enabled && p.type === 'openai-compatible'
+          && !this.modelsdevKeyForAddress(modelsdev, p.baseUrl));
+        const answers = await Promise.all(asked.map((p) => this.endpointModels(p, { force: true })));
+        asked.forEach((p, i) => { if (!answers[i].ok) failed.push(p.label); });
         try { await this.refreshChatgpt?.(); } catch { /* reported nowhere: the plan keeps its list */ }
         const after = keys(await this.get(providers, { cacheOnly: true }));
         let added = 0;

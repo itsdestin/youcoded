@@ -580,12 +580,13 @@ export function classifyErrorBody(input: ClassifyErrorInput): ClassifiedError {
   }
   if (status === 401) return { kind: 'expired' };
   if (status === 403) {
-    // Raw body only if it reads as a sentence: a proxy can answer with an HTML page, and this text is
+    // A block is saved and hides every ChatGPT model, so it needs a reason. A proxy or firewall page,
+    // or an empty body, fails only this reply. Raw text counts only if it reads as a sentence: it is
     // shown on the card and saved.
     const fromOpenAi = asString(err?.message) ?? asString(json?.detail) ?? asString(json?.message);
     const looksLikeProse = text.length > 0 && text.length <= 300 && !/[<>]/.test(text);
-    const reason = fromOpenAi ?? (looksLikeProse ? text : `OpenAI refused this account's requests (HTTP ${status}).`);
-    return { kind: 'blocked', reason: reason.trim() };
+    const reason = (fromOpenAi ?? (looksLikeProse ? text : '')).trim();
+    return reason ? { kind: 'blocked', reason } : { kind: 'other' };
   }
   return { kind: 'other' };
 }

@@ -1,4 +1,5 @@
 import { formatAgyError } from '../../../../shared/agy-errors';
+import { setLimitResume } from '../../../state/limit-resume-store';
 import type { TranscriptEvent } from '../../../../shared/types';
 import { resolveFixture } from '../fixtures/chatsearch';
 import type { MockState, MockSessionMeta } from '../scenarios';
@@ -217,6 +218,12 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
     // Titles for the session codes in the sample cross-session messages (main/peer-sessions.ts).
+    // The row's buttons move its own state, as the computer would (main/limit-resume.ts).
+    limitResume: async (sessionId: string, action: 'arm' | 'cancel' | 'continue') => {
+      const resetsAt = Date.now() + 2 * 3_600_000 + 10 * 60_000;
+      setLimitResume(sessionId, action === 'continue' ? null : { phase: action === 'arm' ? 'waiting' : 'offer', resetsAt });
+      return { ok: true };
+    },
     peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // No Claude process: take the scripted fallback. `?autoFit=busy` refuses the size change mid-reply.
     control: async (_sessionId, request) => (request.kind === 'command' && request.command === 'autocompact'

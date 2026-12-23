@@ -29,7 +29,7 @@ import { decidePermission, decideChainParts } from './permission-engine';
 import { splitChain, plainCdTarget } from '../../shared/bash-chain';
 import { readOnlyChecksFor } from './tools/readonly-guard';
 import { getShell } from './tools/bash';
-import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule } from '../../shared/permission-types';
+import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule, type WorkingPermissionMode } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
 import { everyProjectInstructionsPath, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
@@ -50,7 +50,7 @@ import { LinkedAgents } from '../acp/linked-agents';
 import { LinkedRuns } from '../acp/linked-run';
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
-import { PermissionModeStore } from './permission-mode-store';
+import { PermissionModeStore, PlanReturnMemory, parseSavedMode, type SavedPermissionMode } from './permission-mode-store';
 import type { ReasoningFacts } from '../../shared/reasoning-types';
 import { isChatEffort } from '../../shared/reasoning-types';
 import { type ContextMode } from '../../shared/context-preferences';
@@ -239,6 +239,7 @@ export class NativeSessionHost extends EventEmitter {
   // Read fresh on every tool call; a user's choice is also saved so resume restores it.
   private modeFor = new Map<string, NativePermissionMode>();
   private modeStore?: PermissionModeStore;
+  private readonly planReturn = new PlanReturnMemory();
   // Each chat's context size and thinking level.
   private readonly settings: ChatModelSettings;
   // "Always allow" rules remembered this session. Memory is the truth here: the disk write is async, so it can fail or
@@ -593,22 +594,48 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Throws on an unknown mode (a wiring bug). Pending asks are untouched; the next tool reads the new mode. */
   setPermissionMode(sessionId: string, mode: NativePermissionMode): NativePermissionMode {
-    const VALID: NativePermissionMode[] = ['ask', 'auto-edit', 'full-auto'];
+    const VALID: NativePermissionMode[] = ['ask', 'auto-edit', 'plan', 'full-auto'];
     if (!VALID.includes(mode)) {
       throw new Error(`Unknown native permission mode: ${String(mode)} (expected one of ${VALID.join(', ')}).`);
     }
-    this.modeFor.set(sessionId, mode);
-    this.emitMode(sessionId);
-    // Best-effort: a failed save only means a resume starts from the preset default.
-    this.modeStore?.set(sessionId, () => this.modeFor.get(sessionId) ?? mode).catch((err) => {
-      log('WARN', 'NativeSessionHost', 'could not save the permission mode; a resume will start from the preset default', { sessionId, error: String(err) });
-    });
+    this.planReturn.leaving(sessionId, this.modeFor.get(sessionId));
+    this.applyMode(sessionId, mode);
     return mode;
   }
 
+  private applyMode(sessionId: string, mode: NativePermissionMode): void {
+    this.modeFor.set(sessionId, mode);
+    this.emitMode(sessionId);
+    // Best-effort: a failed save only means a resume starts from the preset default.
+    this.modeStore?.set(sessionId, () => this.savedMode(sessionId, mode)).catch((err) => {
+      log('WARN', 'NativeSessionHost', 'could not save the permission mode; a resume will start from the preset default', { sessionId, error: String(err) });
+    });
+  }
+
+  private savedMode(sessionId: string, fallback: NativePermissionMode): SavedPermissionMode {
+    const mode = this.modeFor.get(sessionId) ?? fallback;
+    return mode === 'plan' ? `plan:${this.planReturn.returnTo(sessionId)}` : mode;
+  }
+
+  /** The person approved the plan: back to the mode they planned from. A mode they already switched
+   *  to by hand is kept. Returns the mode now in force. */
+  private approvePlan(sessionId: string): NativePermissionMode {
+    if (this.getPermissionMode(sessionId) !== 'plan') return this.getPermissionMode(sessionId);
+    const back = this.planReturn.returnTo(sessionId);
+    this.planReturn.used(sessionId, back);
+    this.applyMode(sessionId, back);
+    return back;
+  }
+
   /** A choice already made wins. Pushed because the chip's pull can run before the mode exists. */
-  private seedMode(sessionId: string, fallback: NativePermissionMode): void {
-    if (!this.modeFor.has(sessionId)) this.modeFor.set(sessionId, fallback);
+  private seedMode(sessionId: string, fallback: WorkingPermissionMode, saved?: SavedPermissionMode | null): void {
+    if (!this.modeFor.has(sessionId)) {
+      const { mode, returnTo } = parseSavedMode(saved ?? fallback);
+      this.modeFor.set(sessionId, mode);
+      // A saved choice is one that was in use; the preset's default is only the floor to start from.
+      if (saved) this.planReturn.used(sessionId, returnTo);
+    }
+    this.planReturn.seed(sessionId, fallback);
     this.emitMode(sessionId);
   }
 
@@ -656,13 +683,16 @@ export class NativeSessionHost extends EventEmitter {
       scope === undefined ? r.specialist === undefined : (r.specialist === undefined || r.specialist === scope)
     );
     return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => {
-      const mode = this.modeFor.get(sessionId) ?? 'ask';
+      const chosen = this.modeFor.get(sessionId) ?? 'ask';
+      // Planning reads under the mode it goes back to, so it can never be allowed more than that mode.
+      const planning = chosen === 'plan';
+      const mode = chosen === 'plan' ? this.planReturn.returnTo(sessionId) : chosen;
       // Disk plus this session's memory, so a new grant works before the save finishes.
       const rememberedRules = [...await this.permissionStore.rulesFor(cwd), ...(this.rememberedFor.get(sessionId) ?? [])].filter(inScope);
       // File-level checks for the built-in read-only list, judged from where the shell is now.
       const readOnlyChecks = tool === 'Bash' && subject !== undefined && mode !== 'full-auto'
         ? await readOnlyChecksFor(subject, where?.shellCwd ?? cwd, getShell().label === 'PowerShell', where?.envChanged === true, where?.work) : undefined;
-      const layers = { presetRules, modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules };
+      const layers = { planning, presetRules, modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules };
       const powershell = getShell().label === 'PowerShell';
       let decision = decidePermission(tool, subject, layers, { powershell: getShell().label === 'PowerShell', readOnlyChecks, cwd }, where?.work);
       // A chain is allowed when every part is. Judged here because each part's file checks are async and depend on
@@ -744,7 +774,7 @@ export class NativeSessionHost extends EventEmitter {
       : this.skillCatalog ?? createSkillCatalog(undefined, cwd));
   }
 
-  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService' | 'spendPause'> {
+  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'plan' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService' | 'spendPause'> {
     return {
       // Root chats only: buildSpecialistSession does not use this.
       spendPause: () => this.readSpendPause(),
@@ -764,7 +794,9 @@ export class NativeSessionHost extends EventEmitter {
       skillCatalog,
       decide: this.buildDecide(sessionId, cwd, preset.presetRules),
       // The mode is read at ask time: the Full Auto footer keys on it.
-      askUser: (req) => this.broker.ask({ ...req, permissionMode: this.modeFor.get(sessionId) ?? 'ask', chainsHonoured: getShell().label !== 'PowerShell' }),
+      // A plan ask carries the mode Approve goes back to, which its card names.
+      askUser: (req) => this.broker.ask({ ...req, permissionMode: req.toolName === 'ExitPlanMode' ? this.planReturn.returnTo(sessionId) : this.getPermissionMode(sessionId), chainsHonoured: getShell().label !== 'PowerShell' }),
+      plan: { active: () => this.getPermissionMode(sessionId) === 'plan', approve: () => this.approvePlan(sessionId) },
       // `specialists` is always present; the session itself decides whether the Task tool is attached.
       toolServices: {
         ...(this.toolServices ?? {}),
@@ -926,6 +958,8 @@ export class NativeSessionHost extends EventEmitter {
     session.on('transcript-event', (event: TranscriptEvent) => {
       // Counted at the injection itself, as proof it happened.
       if (event.type === 'user-message' && event.data.injected) entry.noticeReceipts = (entry.noticeReceipts ?? 0) + 1;
+      // A message of the person's own shows which mode is really in use (what Approve goes back to).
+      if (event.type === 'user-message' && !event.data.injected) this.planReturn.used(sessionId, this.getPermissionMode(sessionId));
       if (event.type === 'user-message' && event.data.injected === 'specialist-report') {
         const meta = event.data.injectedMeta;
         if (meta && 'childId' in meta) (entry.injectedReports ??= new Set()).add(reportKey(meta.childId, meta.parentToolCallId, meta.runNumber));
@@ -1170,6 +1204,8 @@ export class NativeSessionHost extends EventEmitter {
   interruptSpecialist(parentId: string, childId: string): SpecialistManageOutcome { return this.delegations.interruptSpecialist(parentId, childId); }
   interruptFromUser(parentId: string, childId: string): ReturnType<Delegations['interruptFromUser']> { return this.delegations.interruptFromUser(parentId, childId); }
   resumeSpecialist(parentId: string, opts: Parameters<Delegations['resumeSpecialist']>[1]): Promise<SpecialistResumeOutcome> { return this.delegations.resumeSpecialist(parentId, opts); }
+  /** The chat a person knows: a helper's own id resolves to the chat that hired it. */
+  rootChatOf(sessionId: string): string { return this.specialistMetaByChildId.get(sessionId)?.parentId ?? sessionId; }
   spawnSpecialist(parentId: string, opts: SpecialistSpawnOpts): Promise<{ childId: string; report: string }> { return this.delegations.spawnSpecialist(parentId, opts); }
   spawnSpecialistBackground(parentId: string, opts: SpecialistSpawnOpts): ReturnType<Delegations['spawnSpecialistBackground']> { return this.delegations.spawnSpecialistBackground(parentId, opts); }
   specialistRunsFor(sessionId: string): SpecialistRunView[] { return this.delegations.specialistRunsFor(sessionId); }
@@ -1389,7 +1425,7 @@ export class NativeSessionHost extends EventEmitter {
     this.settings.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
     this.assertStartup(start);
     // The saved mode wins over the preset's, so "Ask first" survives a resume.
-    this.seedMode(sessionId, this.modeStore?.get(sessionId) ?? preset.defaultMode);
+    this.seedMode(sessionId, preset.defaultMode, this.modeStore?.get(sessionId));
     // As in create().
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(cwd));
     await this.linkedAgents?.load();

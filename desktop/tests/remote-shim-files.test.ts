@@ -184,6 +184,34 @@ describe('remote-shim — downloads', () => {
       expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(false);
     });
 
+    it('a file another phone app shared is uploaded to the computer, not sent as a phone path', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const fetched = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['hello'], { type: 'text/plain' }) }));
+      vi.stubGlobal('fetch', fetched);
+      const pending = (window as any).claude.android.sharedPaths([{ path: '/data/x/a.txt', name: 'a.txt', url: '/shared/id1' }]);
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      expect(fetched).toHaveBeenCalledWith('/shared/id1');
+      expect(req.payload.name).toBe('a.txt');
+      expect(Buffer.from(req.payload.data, 'base64').toString()).toBe('hello');
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/u/a.txt' } });
+      await expect(pending).resolves.toEqual(['/tmp/u/a.txt']);
+      vi.unstubAllGlobals();
+    });
+
+    it('a shared file that cannot be read is said by name, and left out', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+      const toast = vi.fn();
+      window.addEventListener('youcoded:notice', toast as any);
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await expect((window as any).claude.android.sharedPaths([{ path: '/data/x/a.txt', name: 'a.txt', url: '/shared/gone' }])).resolves.toEqual([]);
+      expect(toast.mock.calls[0][0].detail.message).toBe("Couldn't attach a.txt.");
+      window.removeEventListener('youcoded:notice', toast as any);
+      expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(false);
+      vi.unstubAllGlobals();
+    });
+
     it('encodes a large file correctly without a per-character loop', async () => {
       const ws = await loadShim('ws://100.64.0.9:9900/ws');
       const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 31) & 255);
