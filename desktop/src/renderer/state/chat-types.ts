@@ -255,6 +255,8 @@ export interface SessionChatState {
   stallWarning: { retryInMs: number; willRetry: boolean; reason?: string } | null;
   /** When the stalled card first showed, on this client's clock. Later heartbeats leave it alone. */
   stalledSince: number | null;
+  /** A saved reply that never finished (state/unfinished-reply.ts); `after` = the key of the entry it followed. */
+  unfinishedReply?: { kind: import('./unfinished-reply').UnfinishedKind; after: string | null };
   /** Helper run records that arrived before their card, by childId (latest only). Never serialized. */
   parkedSpecialistRuns?: Map<string, SpecialistRunView>;
   /** Background-shell records that arrived before their Bash card, by toolUseId (latest only):
@@ -556,6 +558,11 @@ export type ChatAction =
     }
   | {
       // Native only: a provider or stream failure ended the turn ('session-error' transcript event).
+      type: 'NATIVE_REPLY_UNFINISHED';
+      sessionId: string;
+      kind: import('./unfinished-reply').UnfinishedKind;
+    }
+  | {
       type: 'NATIVE_SESSION_ERROR';
       sessionId: string;
       message: string;
@@ -1011,6 +1018,7 @@ interface SerializedSessionChatState {
   // Serialized: a parked turn is the host's condition, so a reconnecting phone still sees the
   // card. Clock skew makes the elapsed time approximate there.
   stalledSince?: number | null;
+  unfinishedReply?: SessionChatState['unfinishedReply'];
   lastBufferActivityAt: number;
   compactionPending: { id?: string; startedAt: number; beforeContextTokens: number | null; awaitsResult?: boolean; hostOwned?: boolean } | null;
   // Serialized: it describes the session's window, not one client's view.
@@ -1062,6 +1070,7 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         errorKind: s.errorKind,
         stallWarning: s.stallWarning,
         stalledSince: s.stalledSince,
+        ...(s.unfinishedReply ? { unfinishedReply: s.unfinishedReply } : {}),
         lastBufferActivityAt: s.lastBufferActivityAt,
         compactionPending: s.compactionPending,
         contextUsedOverride: s.contextUsedOverride,
@@ -1114,6 +1123,7 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       errorKind: ser.errorKind ?? null,
       stallWarning: ser.stallWarning ?? null,
       stalledSince: ser.stalledSince ?? null,
+      ...(ser.unfinishedReply ? { unfinishedReply: ser.unfinishedReply } : {}),
       browserAsk: ser.browserAsk ?? null,
       mediaAsk: ser.mediaAsk ?? null,
       // Not serialized: a hydrating client is not mid-prefill, and nothing would clear a stale

@@ -5,6 +5,7 @@ import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
 import { NotSavedNotice } from './NotSavedNotice';
+import { unfinishedToShow } from '../state/unfinished-reply';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -1005,6 +1006,14 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                       : undefined}
                   />
                 );
+              }
+              // Reopened: the last reply failed for a passing reason, or the app closed under it.
+              const unfinished = provider === 'native' ? unfinishedToShow(state) : null;
+              if (unfinished) {
+                return <KeepGoingRow
+                  line={unfinished === 'app-closed' ? 'Stopped when the app closed.' : "This reply didn't finish."}
+                  button={unfinished === 'app-closed' ? 'Keep going' : 'Try again'}
+                  onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
               }
               // The newest turn stopped at its step limit and nothing is running: Keep going continues the task.
               const lastEntry = state.timeline[state.timeline.length - 1];
