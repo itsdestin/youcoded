@@ -1,3 +1,4 @@
+import { findWord } from '../../shared/word-match';
 // Pure filter / group / sort helpers for the Resume Browser.
 
 // Structurally compatible with ResumeBrowser.tsx's types.
@@ -32,11 +33,13 @@ export const PINNED_FILTER = 'flag:priority';
 /** Does the search match what the list already holds: name, folder, note or tag labels? */
 function matchesDetails(s: PastSessionLike, search: string, tagLabelById: Record<string, string>): boolean {
   const q = search.toLowerCase();
-  if (s.name.toLowerCase().includes(q)) return true;
+  const says = (text: string) => !!findWord(text, q);
+  if (says(s.name)) return true;
+  // A folder path is typed in pieces, so any part of it counts.
   if (s.projectPath.toLowerCase().includes(q)) return true;
-  if ((s.note ?? '').toLowerCase().includes(q)) return true;
+  if (says(s.note ?? '')) return true;
   // Applied tag labels.
-  return (s.tags ?? []).some((id) => (tagLabelById[id] ?? '').toLowerCase().includes(q));
+  return (s.tags ?? []).some((id) => says(tagLabelById[id] ?? ''));
 }
 
 // Show complete, sticky, project, tags, then search (name, path, note, tag labels, or a content hit).
@@ -68,13 +71,14 @@ export function splitSearchResults<T extends PastSessionLike>(
   sortDir: 'asc' | 'desc',
   search: string,
   tagLabelById: Record<string, string>,
-  contentHits: ReadonlyMap<string, { tier: number }>,
+  contentHits: ReadonlyMap<string, { tier: number; partial?: boolean; reply?: boolean }>,
 ): { details: T[]; inside: T[] } {
+  const rank = (id: string) => { const hit = contentHits.get(id); return hit ? hit.tier + (hit.partial ? 10 : 0) + (hit.reply ? 100 : 0) : 999; };
   const sorted = sortSessions(filtered, sortDir);
   const details = sorted.filter((s) => matchesDetails(s, search, tagLabelById));
   const inside = sorted
     .filter((s) => !matchesDetails(s, search, tagLabelById))
-    .sort((a, b) => (contentHits.get(a.sessionId)?.tier ?? 9) - (contentHits.get(b.sessionId)?.tier ?? 9));
+    .sort((a, b) => rank(a.sessionId) - rank(b.sessionId));
   return { details, inside };
 }
 

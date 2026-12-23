@@ -6,6 +6,7 @@ import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
 import type { PillTone } from "../ui/Pill";
 import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
+import { useOfflineInstall } from './InstallFavoriteCorner';
 import { copyText } from '../context-menu/clipboard';
 import { announceFailed } from '../../utils/announce';
 
@@ -40,13 +41,14 @@ export function IntegrationDetailOverlay({
   // Precedence: platform-blocked > planned > deprecated > install-error > install state. The
   // first three get no button: the status pill says it.
   const s = item.state;
+  const offlineInstall = useOfflineInstall();
   const blocked = platformBlocked && !!platformBlockedName;
   const unavailable = blocked || item.status !== 'available';
   let actions: React.ReactNode = null;
   if (!unavailable) {
     if (!s.installed) {
       // While failed, the notice below carries Try again.
-      if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }}>Install</Button></DetailActions>;
+      if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }} {...offlineInstall}>Install</Button></DetailActions>;
     } else if (!s.connected) {
       actions = (
         <DetailActions>

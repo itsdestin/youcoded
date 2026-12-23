@@ -26,6 +26,7 @@ import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSe
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
+import { useOfflineInstall } from './InstallFavoriteCorner';
 import { openUrl } from '../../open-url';
 import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
@@ -241,6 +242,7 @@ function SkillDetail({
   // Reads the local install first, the remote raw URL as fallback.
   const [fileTarget, setFileTarget] = useState<FileViewerTarget | null>(null);
   const pagePart = useDrawnSlot('plugin-page');
+  const offlineInstall = useOfflineInstall();
   const stats = useMarketplaceStats().plugins[entry.id];
   const catalog = entry.catalog;
   const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : "Plugin";
@@ -271,7 +273,7 @@ function SkillDetail({
           {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
         </Button>
         {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
-        {partial && onInstallRest && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} disabled={busy === 'update'}>Install the rest</Button>}
+        {partial && onInstallRest && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} {...offlineInstall} disabled={busy === 'update' || offlineInstall.disabled}>Install the rest</Button>}
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
       </DetailActions>
     );
@@ -293,8 +295,8 @@ function SkillDetail({
   } else if (!installError) {
     actions = (
       <DetailActions>
-        {onInstallPart && <Button size="lg" onClick={onInstallPart}>Install just this</Button>}
-        <Button size="lg" variant={onInstallPart ? 'secondary' : 'primary'} onClick={onInstall}>{onInstallPart ? 'Install all of it' : 'Install'}</Button>
+        {onInstallPart && <Button size="lg" onClick={onInstallPart} {...offlineInstall}>Install just this</Button>}
+        <Button size="lg" variant={onInstallPart ? 'secondary' : 'primary'} onClick={onInstall} {...offlineInstall}>{onInstallPart ? 'Install all of it' : 'Install'}</Button>
       </DetailActions>
     );
   }
@@ -514,6 +516,7 @@ function ThemeDetail({
   onShare?(): void;
 }) {
   const themeStats = useMarketplaceStats().themes[entry.slug];
+  const offlineInstall = useOfflineInstall();
   const likes = themeStats?.likes ?? 0;
   const installed = !!entry.installed;
   // Seeded from stats, then updated by the heart (optimistically).
@@ -537,7 +540,7 @@ function ThemeDetail({
   } else if (busy && busy !== 'update') {
     actions = <DetailActions><InstallingButton op={busy} /></DetailActions>;
   } else if (!installed) {
-    if (!installError) actions = <DetailActions><Button size="lg" onClick={onInstall}>Install</Button></DetailActions>;
+    if (!installError) actions = <DetailActions><Button size="lg" onClick={onInstall} {...offlineInstall}>Install</Button></DetailActions>;
   } else {
     // installTheme overwrites an installed slug in place, so it is also the update.
     actions = (

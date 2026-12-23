@@ -14,7 +14,7 @@ import { bindOpenAIContinuationModel } from '../src/main/harness/openai-continua
 import { chatGptMiddleware } from '../src/main/providers/chatgpt-model';
 import { mirrorIn } from '../src/main/conversations/transcript-mirror';
 import { readSessionTranscriptMeta } from '../src/main/session-browser';
-import { extractNativeUserTurns } from '../src/main/chatsearch-index/index-core';
+import { extractNativeUserTurns, extractNativeReplies } from '../src/main/chatsearch-index/index-core';
 import { readTranscriptPage } from '../src/main/transcript-page';
 import { completed, sse } from './helpers/responses-fakes';
 
@@ -194,6 +194,10 @@ describe('accepted history privacy sentinels', () => {
 
     // ---- Reader 5: the chatsearch parsers and the conversation preview, over the same file ----------
     expect(JSON.stringify(extractNativeUserTurns(jsonl, sessionId, 0, true))).not.toContain(SENTINEL);
+    const replies = JSON.stringify(extractNativeReplies(jsonl, sessionId, 0, true));
+    expect(replies).toContain('answered');
+    expect(replies).not.toContain(SENTINEL);
+    expect(replies).not.toContain(TOOL_INPUT_SENTINEL);
     expect(JSON.stringify(await readTranscriptPage({ jsonlPath: transcriptPath, sessionId, endOffset: null, format: 'native' }))).not.toContain(SENTINEL);
 
     // Reader 6 (diagnostics must not name userData) is the ast-grep rules private-continuation-dir-single-owner
