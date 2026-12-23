@@ -12,7 +12,7 @@ vi.mock('../src/renderer/components/InputBar', async () => {
 });
 vi.mock('../src/renderer/components/ChatView', async () => {
   const { useCompactSurface } = await import('../src/renderer/state/compact-surface-context');
-  return { default: (props: any) => { seen.chat = props; seen.surfaces.push(useCompactSurface()); return null; } };
+  return { default: function ChatViewStub(props: any) { seen.chat = props; seen.surfaces.push(useCompactSurface()); return null; } };
 });
 
 import { PageChatPane } from '../src/renderer/components/pages/PageChatPane';
