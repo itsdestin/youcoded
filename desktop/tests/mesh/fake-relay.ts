@@ -134,7 +134,10 @@ export class FakeRelay {
       this.handle(c, u.header as Record<string, unknown> & { op: string; id?: string }, Buffer.from(u.payload));
     });
   }
+  /** How many messages of each kind the relay has been sent (for measurements). */
+  readonly ops: Record<string, number> = {};
   private handle(c: Conn, h: Record<string, any>, payload: Buffer): void {
+    this.ops[h.op] = (this.ops[h.op] ?? 0) + 1;
     const room = this.room(c.room);
     const id = h.id ? { id: h.id } : {};
     if (c.dev === null) {

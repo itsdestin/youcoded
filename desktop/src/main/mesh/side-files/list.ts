@@ -4,6 +4,9 @@
 // (`validKey`), which each device turns into a path of its OWN (place.ts `placeOf`). The same check runs on both ends. Links are never followed or listed.
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
+import * as os from 'node:os';
+import { isPhoneDeniedFile } from '../../phone-read-deny';
+import { isPhoneDeniedPath } from '../../harness/tools/credential-paths';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { clampUploadName, originalFileName } from '../../../shared/upload-name';
@@ -20,6 +23,18 @@ export type SideList = Map<string, SideFile>;
 export const safeName = (s: string): boolean => s !== '' && !s.startsWith('.') && !/[\u0000-\u001f/\\<>:"|?*]|[. ]$/.test(s) && Buffer.byteLength(s) <= 200;
 /** A project folder name made from a folder path: one plain name, never a way up or down. */
 export const safeFolder = (s: string): boolean => s !== '' && s !== '.' && s !== '..' && !/[/\\\0]/.test(s) && Buffer.byteLength(s) <= 255;
+// The folders this run keeps attached files under, so the app's file viewers may read one (artifacts/read-service.ts).
+const keptIn = new Set<string>();
+export const keepsAttachmentsIn = (filesDir: string): void => { keptIn.add(filesDir); };
+/** Is `real` (links resolved) one kept copy of an attached file, and nothing else under the Mesh's folder? */
+export async function isKeptAttachment(real: string): Promise<boolean> {
+  for (const dir of keptIn) {
+    const base = await fsp.realpath(dir).catch(() => null /* benign: nothing kept yet */);
+    const [chat, ...key] = base ? path.relative(base, real).split(path.sep) : [];
+    if (chat && /^[0-9a-f]{40}$/.test(chat) && key[0] === 'att' && validKey('native', key.join('/'))) return true;
+  }
+  return false;
+}
 const DEPTH = 6;
 const MAX_FILES = 50_000;
 /** WHY not existsSync: the app has one thread, and these look through every project folder. */
@@ -29,15 +44,39 @@ const SIDECARS = ['delegations.json', 'plans.json', 'shells.json'];
 // A file attached to a message: att/<the path the chat names>/<when>-<which computer>-<what content>/<name>. Every device makes the first part from the same chat text, so it
 // looks its own copy up and the other computer's path is never asked for or written to. A path attached again with other content, or on another computer, is another version.
 const ATT_VERSION = /^[0-9a-z]{1,12}-[0-9a-f]{8}-[0-9a-f]{12}$/;
+/** In place of a version's content: an empty file saying "what was attached then is not kept here", so that an older version is never opened as if it were it. It travels like one. */
+export const NOT_KEPT = '000000000000';
 /** The folder of every version attached under the path `recorded`. */
 export const attachmentFolder = (recorded: string): string => `att/${createHash('sha256').update(recorded).digest('hex').slice(0, 16)}`;
+// WHY stripped and short: the name reaches the assistant in its instructions, and it may come from another device: no line breaks, control or invisible characters.
+const UNPRINTABLE = /[\p{C}\p{Zl}\p{Zp}]/gu;
+/** Is the file attached under `recorded` one a phone is refused (keys, sign-ins, .env)? Such a file is never kept or handed out. WHY more than one home: the path may be another
+ *  device's, and the rules about folders are relative to its owner's home. */
+export async function isPrivateAttachment(recorded: string): Promise<boolean> {
+  if (await isPhoneDeniedFile(recorded)) return true;
+  const typed = recorded.replace(/\\/g, '/');
+  const theirs = /^(?:[A-Za-z]:)?\/(?:home|Users)\/[^/]+|^\/root/.exec(typed)?.[0];
+  return !!theirs && isPhoneDeniedPath(typed, theirs);
+}
+/** The same judged on a copy's name alone, which is all another device sends: its leading dot was made `_`. */
+export const isPrivateCopyName = (name: string): boolean => isPhoneDeniedPath(`/h/${name}`, '/h') || (name.startsWith('_') && isPhoneDeniedPath(`/h/.${name.slice(1)}`, '/h'));
+/** May a copy of `file` be given up for room, the file itself being enough? Only a file of the person's own in their home: temporary, upload, hidden and app folders are cleaned. */
+export async function isLastingFile(file: string): Promise<boolean> {
+  const real = await fsp.realpath(file).catch(() => null /* benign: gone */); if (!real) return false;
+  const under = async (dir: string): Promise<string | null> => {
+    const rel = path.relative(await fsp.realpath(dir).catch(() => dir /* benign: compared as named */), real);
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : null;
+  };
+  const rel = await under(os.homedir());
+  return !!rel && !(await under(os.tmpdir())) && !rel.split('/').some((seg) => seg.startsWith('.')) && !/^(?:AppData|Library)\//i.test(rel) && !/(?:^|\/)(?:image-cache|queue-files|tmp|temp|cache)(?:\/|$)/i.test(rel);
+}
 export function attachmentName(recorded: string): string {
-  return clampUploadName(originalFileName(recorded)).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
+  return clampUploadName(originalFileName(recorded).replace(UNPRINTABLE, ''), 100).replace(/^\./, '_').replace(/[. ]+$/, '') || 'file';
 }
 
 export function validKey(runtime: RuntimeKind, key: string): boolean {
   const [area, ...rest] = key.split('/'); const name = rest[0] ?? '';
-  if (area === 'att') return rest.length === 3 && /^[0-9a-f]{16}$/.test(name) && ATT_VERSION.test(rest[1]) && safeName(rest[2]);
+  if (area === 'att') return rest.length === 3 && /^[0-9a-f]{16}$/.test(name) && ATT_VERSION.test(rest[1]) && safeName(rest[2]) && rest[2].length <= 100 && !rest[2].match(UNPRINTABLE);
   if (runtime === 'claude-code') {
     if (area === 'side') return rest.length >= 1 && rest.length <= DEPTH && rest.every(safeName);
     if (area === 'task') return rest.length === 1 && (name === '.highwatermark' || (safeName(name) && name.endsWith('.json')));

@@ -13,7 +13,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { readRange, type Entry } from './bundle';
-import { safeName, safeFolder, validKey, isRewritable, exists, entries, attachmentFolder, attachmentName, type SideList } from './list';
+import { safeName, safeFolder, validKey, isRewritable, exists, entries, attachmentFolder, attachmentName, NOT_KEPT, type SideList } from './list';
 import { keepAside } from './aside';
 import { versionOfFile, type Lineage } from './lineage';
 import { isHelperHeader } from './helper-header';
@@ -91,7 +91,11 @@ async function duplicate(c: ChatPlace, from: string, to: string, mayCopy: () => 
   await fsp.copyFile(from, to);
   return 'copied';
 }
-const sameFile = (a: fs.Stats, b: fs.Stats): boolean => a.ino !== 0 && a.ino === b.ino && a.dev === b.dev;
+// WHY bigint: a Windows file id is 64 bits, and two different files would compare equal once rounded to a JavaScript number
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [x, y] = [await fsp.lstat(a, { bigint: true }), await fsp.lstat(b, { bigint: true })];
+  return Boolean(x.ino) && x.ino === y.ino && x.dev === y.dev;
+}
 
 /** Make the folders down to `dir`, refusing a link or a file anywhere on the way below `base`. */
 async function realFolders(base: string, dir: string): Promise<boolean> {
@@ -190,17 +194,16 @@ async function firstLine(file: string): Promise<Buffer> {
 }
 
 /** This device's runtime folders -> the Mesh's copy. One file that cannot be read never stops the others: it is counted and tried again. `runsHere`: the chat is this device's, so its
- *  own file wins a disagreement. */
-export async function capture(c: ChatPlace, list: SideList, recs: Recs, runsHere: boolean, tasks: string | null, mayCopy: () => Promise<boolean>): Promise<{ changed: number; failed: number; noRoom: number }> {
+ *  own file wins a disagreement. `refreshOnly`: files the Mesh has no copy of yet are left where they are (a phone, where a copy takes the space twice). */
+export async function capture(c: ChatPlace, list: SideList, recs: Recs, runsHere: boolean, tasks: string | null, mayCopy: () => Promise<boolean>, refreshOnly = false): Promise<{ changed: number; failed: number; noRoom: number }> {
   const out = { changed: 0, failed: 0, noRoom: 0 };
   for (const [key, f] of list) {
     try {
       const to = path.join(c.mirror, key); const rec = recs[key]; const kept = await statOrNull(to);
-      if (kept && equal(rec?.r, f)) continue;
+      if ((kept && equal(rec?.r, f)) || (!kept && refreshOnly)) continue;
       out.changed++;
       if (!(await realFolders(c.mirror, path.dirname(to)))) { out.failed++; continue; }
-      const own = kept ? await fsp.lstat(f.file) : null;
-      if (kept && own && sameFile(own, kept)) {
+      if (kept && await sameFile(f.file, to)) {
         // one file under two names, changed in place: already ours; only its version is new
         const v = isRewritable(key) ? await versionOfFile(key, to) : undefined;
         if (v !== undefined) await c.lineage.observe(c.chat, key, v);
@@ -209,14 +212,7 @@ export async function capture(c: ChatPlace, list: SideList, recs: Recs, runsHere
       }
       const temp = await tempFor(c, to);
       try {
-        // WHY a file that only grew gets just its new part where a new copy would be a full one
-        if (kept && !isRewritable(key) && f.size > kept.size && (await duplicate(c, f.file, temp, async () => false)) === 'no-room' && (await startsWith(f.file, to, kept.size))) {
-          const src = await fsp.open(f.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)); const app = await fsp.open(to, 'r+');
-          try { let at = kept.size; await readRange(src, kept.size, f.size, async (b) => { await app.write(b, 0, b.length, at); at += b.length; }); } finally { await app.close(); await src.close(); }
-          recs[key] = { r: pair(f), m: pair(await fsp.stat(to)) };
-          continue;
-        }
-        if (!(await exists(temp)) && (await duplicate(c, f.file, temp, mayCopy)) === 'no-room') { out.noRoom++; continue; }
+        if ((await duplicate(c, f.file, temp, mayCopy)) === 'no-room') { out.noRoom++; continue; }
         const v = isRewritable(key) ? await versionOfFile(key, temp) : undefined;
         if (kept && v !== undefined && rec?.v === v) { recs[key] = { ...rec, r: pair(f) }; continue; }      // only touched since the two agreed
         const agreed = rec?.v !== undefined && !!kept && (await versionOfFile(key, to)) === rec.v;
@@ -234,19 +230,68 @@ export async function capture(c: ChatPlace, list: SideList, recs: Recs, runsHere
   return out;
 }
 
+/** Whether the file now at `file` still holds what the travelled copy `copy` holds (its version folder ends with the content). False when it cannot be read. */
+export async function holdsSame(file: string, copy: string): Promise<boolean> {
+  const st = await fsp.stat(file).catch(() => null /* benign: not there */);
+  if (!st?.isFile() || st.size !== (await fsp.stat(copy)).size) return false;
+  return path.basename(path.dirname(copy)).endsWith(`-${(await shaOf(file, st.size)).slice(0, 12)}`);
+}
+
+/** This device's newest version of the file attached as `recorded`: the name of its folder. */
+async function newestOwn(c: ChatPlace, recorded: string, device: string): Promise<string | undefined> {
+  const mine = (await entries(path.join(c.mirror, attachmentFolder(recorded)))).filter((e) => e.name.split('-')[1] === device.slice(0, 8));
+  return mine.sort((a, b) => parseInt(a.name, 36) - parseInt(b.name, 36)).at(-1)?.name;
+}
+
+/** Is what `recorded` holds now already this device's newest kept version? Nothing needs room for it then. */
+export async function alreadyKept(c: ChatPlace, recorded: string, device: string): Promise<boolean> {
+  const copy = await newestOwn(c, recorded, device);
+  if (!copy || copy.endsWith(`-${NOT_KEPT}`)) return false;
+  return holdsSame(recorded, path.join(c.mirror, attachmentFolder(recorded), copy, attachmentName(recorded)));
+}
+
 /** Keep a copy of a file attached to a message, as one more version under the path the chat names. Written once, never changed; never a link to the person's own file, which they may
- *  go on editing. False: not a plain file, too large, over the chat's limit, or no real folder to put it in. */
-export async function keepCopy(c: ChatPlace, recorded: string, device: string, maxBytes: number): Promise<boolean> {
+ *  go on editing. Answers the copy's key; null when it is not a plain file, too large, or there is no real folder to put it in. */
+export async function keepCopy(c: ChatPlace, recorded: string, device: string, maxBytes: number): Promise<string | null> {
   const st = await fsp.stat(recorded).catch(() => null /* benign: already gone */);
-  if (!st?.isFile() || st.size > maxBytes) return false;
-  const folder = path.join(c.mirror, attachmentFolder(recorded));
+  if (!st?.isFile() || st.size > maxBytes) return null;
   const content = (await shaOf(recorded, st.size)).slice(0, 12);
-  if ((await entries(folder)).some((e) => e.name.endsWith(`-${device.slice(0, 8)}-${content}`))) return true;
-  const to = path.join(folder, `${Date.now().toString(36)}-${device.slice(0, 8)}-${content}`, attachmentName(recorded));
-  if (!(await realFolders(c.mirror, path.dirname(to)))) return false;
+  const key = `${attachmentFolder(recorded)}/${Date.now().toString(36)}-${device.slice(0, 8)}-${content}/${attachmentName(recorded)}`;
+  const to = path.join(c.mirror, key);
+  if (!(await realFolders(c.mirror, path.dirname(to)))) return null;
   const temp = await tempFor(c, to);
   try { await clone(recorded, temp); await fsp.rename(temp, to); } finally { await fsp.rm(temp, { force: true }); }
-  return true;
+  return key;
+}
+
+async function marker(c: ChatPlace, key: string): Promise<void> {
+  const to = path.join(c.mirror, key);
+  if (await realFolders(c.mirror, path.dirname(to))) await fsp.writeFile(to, '', { mode: 0o600 });
+}
+/** Note that what was attached now could not be kept (NOT_KEPT). */
+export async function markNotKept(c: ChatPlace, recorded: string, device: string): Promise<void> {
+  if ((await newestOwn(c, recorded, device))?.endsWith(`-${NOT_KEPT}`)) return;
+  await marker(c, `${attachmentFolder(recorded)}/${Date.now().toString(36)}-${device.slice(0, 8)}-${NOT_KEPT}/${attachmentName(recorded)}`);
+}
+/** Remove every kept copy of one attached path from this chat, leaving markers. For files that should never have been kept. */
+export async function dropAll(c: ChatPlace, folder: string): Promise<void> {
+  for (const v of await entries(path.join(c.mirror, folder))) {
+    const [when, by, content] = v.name.split('-'); if (content === NOT_KEPT) continue;
+    for (const f of await entries(path.join(c.mirror, folder, v.name))) await marker(c, `${folder}/${when}-${by}-${NOT_KEPT}/${f.name}`);
+    // DESTRUCTIVE-OK(private-copy): a copy of a file that holds keys or sign-ins, which the app never keeps; the person's own file is not touched
+    await fsp.rm(path.join(c.mirror, folder, v.name), { recursive: true, force: true });
+  }
+}
+/** Give up one kept copy whose original still holds the same content, leaving its marker at the same moment in the version order. Answers the bytes freed. */
+export async function dropCopy(c: ChatPlace, key: string, original: string): Promise<number> {
+  const copy = path.join(c.mirror, key);
+  if (!(await exists(copy)) || !(await holdsSame(original, copy))) return 0;
+  const { size } = await fsp.stat(copy);
+  const [att, at, version, name] = key.split('/'); const [when, by] = version.split('-');
+  await marker(c, `${att}/${at}/${when}-${by}-${NOT_KEPT}/${name}`);
+  // DESTRUCTIVE-OK(redundant-copy): the person's own file at the path the chat names was just found to hold exactly these bytes
+  await fsp.rm(path.dirname(copy), { recursive: true, force: true });
+  return size;
 }
 
 /** The folder a helper's files are in: where its own conversation file already is. */

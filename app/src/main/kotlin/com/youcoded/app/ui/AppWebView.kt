@@ -61,8 +61,10 @@ object AppWebView {
             addJavascriptInterface(host, "YouCodedHost")
 
             val urlRouter = WebViewUrlRouter(object : WebViewUrlRouter.Actions {
-                override fun download(url: String, fileName: String) {
+                // WHY the permission first: Android 9 refuses to queue into Downloads without it (later versions answer yes unasked).
+                override fun download(url: String, fileName: String) = host.ensureSavePermission { granted ->
                     try {
+                        if (!granted) throw SecurityException("not allowed to write into Downloads")
                         val request = android.app.DownloadManager.Request(Uri.parse(url))
                             .setTitle(fileName)
                             .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

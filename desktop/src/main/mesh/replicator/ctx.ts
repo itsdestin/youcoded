@@ -57,6 +57,8 @@ export interface VRun {
   lastHead: { lines: number; incarnation: number };
   /** When this process last saw this copy's line count change (set by `checkRepair`; 0: never). The start-over leftover waits for the fresh copy to stop growing (replicator.ts `candidateSettled`). */
   grewAt: number;
+  /** When a line was last added here to a chat that already had lines (0 or absent: not in this process). */
+  appendedAt?: number; introAlong?: boolean;
   recopies: number;
   /** Peers asked to restart from line 0 after a chain mismatch whose base was my own store (once each until the next hello). */
   rewanted: Set<string>;
@@ -149,7 +151,9 @@ export interface RepCtx {
   bump(counter: string): void;
   sendLive(kind: string, body: CborValue, to?: Buffer): boolean;
   /** Ask `peer` for lines after what I hold (receiver-driven). */
-  want(wire: Buffer, peer: PeerInfo, opts?: { haveLines?: number; through?: number | null; restart?: boolean }): Promise<void>;
+  want(wire: Buffer, peer: PeerInfo, opts?: { haveLines?: number; through?: number | null; restart?: boolean; /** a line was just written there: not held behind the pacing of old chats */ urgent?: boolean }): Promise<void>;
+  /** When this chat last had a line (ms, 0 unknown). */
+  recency(wire: Buffer): number;
   /** Re-judge a version against what every peer last said, and ask for what is missing. */
   reconsider(wire: Buffer): Promise<void>;
   advertise(): void;

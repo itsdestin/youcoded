@@ -11,6 +11,8 @@ interface Props {
   variant?: 'pill' | 'inline';
   /** Text for the 'inline' variant. Defaults to the basename. */
   label?: string;
+  /** A message's own attachment chip: the message's time, so the version attached then opens. */
+  attachedAt?: number;
 }
 
 // Inline SVG so the icon inherits currentColor.
@@ -47,7 +49,7 @@ function resolveForMenu(p: string, cwd?: string): string {
   return p;
 }
 
-export function FilepathToken({ path, sessionId, variant = 'pill', label }: Props) {
+export function FilepathToken({ path, sessionId, variant = 'pill', label, attachedAt }: Props) {
   // Optional: rendered without ArtifactProvider too, where a click is a no-op.
   // Narrow selector: only this session's cwd.
   const sessionCwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
@@ -58,7 +60,7 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
 
   // Shared with DeliverablesCard.
   const openFile = useOpenFilepath(sessionId);
-  const onClick = () => { void openFile(path); };
+  const onClick = () => { void openFile(path, attachedAt); };
 
   if (variant === 'inline') {
     return (

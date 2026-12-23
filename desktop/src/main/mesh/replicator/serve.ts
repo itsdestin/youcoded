@@ -194,7 +194,7 @@ function shareOf(ctx: RepCtx, peer: string): number {
 function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): boolean {
   // (a want started FROM the queue already holds one of the `starting` places: it must not count itself)
   const begun = Math.max(0, (starting.get(ctx) ?? 0) - (fromQueue ? 1 : 0));
-  if (mayStartNow(ctx, peer.hex, begun, fromQueue ? 1 : 0)) return true;
+  if (mayStartNow(ctx, peer.hex, begun, fromQueue ? 1 : 0, w.version)) return true;
   // (no slot, or this peer is past its share while another waits: the want waits its turn)
   const k = `${peer.hex}/${w.version.toString('hex')}`; const have = ctx.serveQueue.findIndex((q) => `${q.peer.hex}/${q.w.version.toString('hex')}` === k);
   if (have >= 0) { ctx.serveQueue[have] = { peer, w, at: ctx.clock.now() }; return false; }              // the same ask again: refreshed, not doubled
@@ -211,21 +211,28 @@ function releaseSession(ctx: RepCtx, key: string): void {
   if (s && p) { p.heldMs = heldNow(p, now) + Math.max(0, now - s.startedAt); p.heldAt = now; }   // (what the device held the place for is counted against it when it gives the place up)
   ctx.sessions.delete(key); serveNext(ctx);
 }
+/** How long a chat counts as being typed in. */
+const FRESH_MS = 30_000;
+/** A place held this long is a big copy; a chat being typed in then gets one more place beside it. */
+const SLOW_MS = 3_000;
 /** The one rule for starting a session now: a free place, fewer than MAX_SESSIONS_PER_PEER of this peer's own, and not past its share while another device waits. */
-function mayStartNow(ctx: RepCtx, peerHex: string, begun: number, own = 0): boolean {
+function mayStartNow(ctx: RepCtx, peerHex: string, begun: number, own = 0, wire?: Buffer): boolean {
   const mine = sessionsOf(ctx, peerHex) + startingOf(ctx, peerHex) - own; const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peerHex);
-  return ctx.sessions.size + begun < MAX_SESSIONS && mine < MAX_SESSIONS_PER_PEER && !(othersWaiting && mine >= shareOf(ctx, peerHex));
+  // WHY one place more for a chat being typed in: otherwise a new line waits for a big old chat to finish
+  const now = ctx.clock.now();
+  const extra = wire && now - (ctx.runOf(wire).appendedAt ?? -Infinity) < FRESH_MS && [...ctx.sessions.values()].some((s) => s.peer === peerHex && now - s.startedAt >= SLOW_MS) ? 1 : 0;
+  return ctx.sessions.size + begun < MAX_SESSIONS + extra && mine < MAX_SESSIONS_PER_PEER + extra && !(othersWaiting && mine >= shareOf(ctx, peerHex));
 }
 function serveNext(ctx: RepCtx): void {
   const now = ctx.clock.now();
   { const kept = ctx.serveQueue.filter((q) => now - q.at <= ctx.serveLimits.ttlMs); if (kept.length < ctx.serveQueue.length) ctx.bump('serve-queue-expired'); ctx.serveQueue = kept; }
-  while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) < MAX_SESSIONS) {
+  while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) <= MAX_SESSIONS) {
     // WHY the device that has held places LEAST, not the first waiting entry (review 10, finding 1): a device that asks continuously keeps its queued entries old (a repeat refreshes in place and keeps the position), so "the
     // first that may start" always chose one of four such devices and an honest device that asked late waited behind all of them. Among the wants that may start now (by the SAME rule `admit` applies, so a want taken from
     // the queue can never be put straight back) the place goes to the device that has recently held places for the least time (a decaying sum, halving each minute); first come among equals. It counts TIME held, not turns:
     // a device that never acknowledges holds each place for the full 30 s, one that acknowledges holds it for a second, so by turns alone the honest device got one chat a minute (measured) and by time it is served at once.
-    let best = -1; let bestHeld = Infinity; const nowP = ctx.clock.now();
-    for (let i = 0; i < ctx.serveQueue.length; i++) { const q = ctx.serveQueue[i]; if (!mayStartNow(ctx, q.peer.hex, starting.get(ctx) ?? 0)) continue; const hm = heldNow(q.peer, nowP); if (hm < bestHeld) { best = i; bestHeld = hm; } }
+    let best = -1; let bestHeld = Infinity; let bestNew = -1; const nowP = ctx.clock.now();
+    for (let i = 0; i < ctx.serveQueue.length; i++) { const q = ctx.serveQueue[i]; if (!mayStartNow(ctx, q.peer.hex, starting.get(ctx) ?? 0, 0, q.w.version)) continue; const hm = heldNow(q.peer, nowP); const at = ctx.recency(q.w.version); if (hm < bestHeld || (hm === bestHeld && at > bestNew)) { best = i; bestHeld = hm; bestNew = at; } }
     if (best < 0) return;
     const [e] = ctx.serveQueue.splice(best, 1);
     starting.set(ctx, (starting.get(ctx) ?? 0) + 1); bumpStarting(ctx, e.peer.hex, 1);
@@ -345,6 +352,9 @@ export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
       if (!step || 'nak' in step.r) return;
       if (!ctx.pushRate.take()) { ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((e: unknown) => noteFailure(ctx, { what: 'push new chat lines', cause: e, where: 'mesh.replicator' })); }, Math.max(20, ctx.pushRate.retryInMs)); return; }
       run.pushedThrough = step.r.end;
+      // WHY the announcement goes along: a device that has not heard of this chat yet would only ask about it, and then wait behind the announcements of older ones
+      const intro = !run.introAlong && [...ctx.peers.values()].some((p) => !p.heads.has(wire.toString('hex'))) ? ctx.directory.intro(wire) : null;
+      if (intro) { run.introAlong = true; ctx.sendLive(KIND_INTRO, introBodyOf(intro)); }
       try { await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r); pushFails.delete(run); }
       catch (e) {
         // WHY the position goes back and a retry is scheduled (review of the third live run, S4): the link gives a refused frame up after a bounded number of tries (HoldRefused), but `pushedThrough` had already moved past these

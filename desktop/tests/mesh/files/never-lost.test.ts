@@ -50,6 +50,50 @@ describe('a drive mounted inside a project', () => {
     expect(fs.readdirSync(drive).sort()).toEqual(['a.txt', 'keep.txt', 'new.txt']);
     spy.mockRestore();
   }, 600_000);
+
+  /** A drive with four files in device A's project, and ways to take it out, move its folder here for good, and put it in again. */
+  const drives = async (): Promise<{ w: FilesWorld; drive: string; unplug: () => void; moveHere: (keep: string[]) => void; plug: () => void; end: () => void }> => {
+    let mounted = true; let drive = '';
+    const devOf = async (dir: string): Promise<number> => { const real = (await fs.promises.stat(dir)).dev; return mounted && (dir === drive || dir.startsWith(`${drive}/`)) ? real + 1 : real; };
+    const w = new FilesWorld(['A', 'B']); await w.device('A', { devOf }); await w.device('B');
+    drive = path.join(root(w, 'A'), 'drive'); const shelf = `${root(w, 'A')}-disk`;
+    const rename = fs.promises.rename.bind(fs.promises);
+    const onDrive = (p: unknown): boolean => mounted && String(p).startsWith(`${drive}/`);
+    const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (a, b) => { if (onDrive(a) !== onDrive(b)) throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); await rename(a, b); });
+    for (const f of ['a', 'b', 'c', 'd']) w.write('A', `drive/${f}.txt`, `${f} v1\n`);
+    await settle(w);
+    return {
+      w, drive,
+      unplug: () => { fs.renameSync(drive, shelf); fs.mkdirSync(drive); mounted = false; },
+      moveHere: (keep) => { for (const f of keep) fs.copyFileSync(path.join(shelf, f), path.join(drive, f)); },
+      // (a mount hides what the folder itself holds)
+      plug: () => { fs.renameSync(drive, `${drive}-hidden-${Date.now()}`); fs.renameSync(shelf, drive); mounted = true; },
+      end: () => spy.mockRestore(),
+    };
+  };
+
+  it('a folder moved for good onto this disk syncs again, deleting nothing; the drive put in again later deletes nothing either', async () => {
+    const d = await drives(); const { w } = d;
+    d.unplug(); await settle(w);
+    w.write('B', 'drive/a.txt', 'a from B, longer\n'); await settle(w);
+    d.moveHere(['a.txt', 'b.txt', 'c.txt']); await settle(w);   // d.txt did not come with it
+    expect(await w.devs.get('A')!.project.away('drive/a.txt')).toBe(false);
+    for (const n of ['A', 'B']) { expect(w.read(n, 'drive/a.txt')).toBe('a from B, longer\n'); expect(w.read(n, 'drive/d.txt')).toBe('d v1\n'); }
+    w.write('A', 'drive/new.txt', 'n\n'); w.rm('A', 'drive/b.txt'); await settle(w);
+    expect(w.read('B', 'drive/new.txt')).toBe('n\n'); expect(w.read('B', 'drive/b.txt')).toBeNull();
+    // the old drive again: it has none of what happened since
+    d.plug(); await settle(w);
+    for (const f of ['a.txt', 'c.txt', 'd.txt', 'new.txt']) expect(w.read('B', `drive/${f}`), f).not.toBeNull();
+    d.end();
+  }, 600_000);
+
+  it('a folder holding few of the files is still a drive that is out', async () => {
+    const d = await drives(); const { w } = d;
+    d.unplug(); d.moveHere(['a.txt']); await settle(w);
+    expect(await w.devs.get('A')!.project.away('drive/a.txt')).toBe(true);
+    for (const f of ['b', 'c', 'd']) expect(w.read('B', `drive/${f}.txt`)).toBe(`${f} v1\n`);
+    d.end();
+  }, 600_000);
 });
 
 describe('a folder that was copied or put back', () => {

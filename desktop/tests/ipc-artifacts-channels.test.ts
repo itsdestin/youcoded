@@ -577,14 +577,18 @@ describe('import-file', () => {
 });
 
 describe('resolve-path and a file attached on another device', () => {
-  it('the computer\'s own window is offered the copy this computer holds; a visiting phone never is', async () => {
+  it('a screen is offered the copy held of the version that message sent, from that chat only; with no folder the path is not looked at', async () => {
     const { activeMeshUi, setActiveMeshUi } = await import('../src/main/mesh/active');
-    const before = activeMeshUi(); setActiveMeshUi({ attachmentCopy: async () => '/mesh/copy/shot.png' } as never);
+    const before = activeMeshUi(); const asked: unknown[] = [];
+    setActiveMeshUi({ chatKeyFor: (kind: string, id: string) => `${kind}:${id}`, attachmentCopy: async (_p: string, o: { at?: number }) => { asked.push(o); return { copy: `/mesh/copy/${o.at ?? 'newest'}.png`, use: true }; } } as never);
     try {
       const c = chan(IPC.ARTIFACTS_RESOLVE_PATH);
       m.resolveArtifactPath.mockResolvedValue({ ok: false, error: 'outside-project' });
-      expect(await c.handler({ projectRoot: '/p', path: '/not/here/shot.png' }, desktopCtx())).toEqual({ ok: false, error: 'outside-project', copy: '/mesh/copy/shot.png', gone: true });
-      expect(await c.handler({ projectRoot: '/p', path: '/not/here/shot.png' }, remoteCtx())).toEqual({ ok: false, error: 'outside-project' });
+      expect(await c.handler({ projectRoot: '/p', path: '/not/here/shot.png', at: 7 }, desktopCtx())).toEqual({ ok: false, error: 'outside-project', copy: '/mesh/copy/7.png', use: true });
+      m.resolveArtifactPath.mockClear();
+      expect(await c.handler({ projectRoot: '', path: '/not/here/shot.png', sessionId: 'preview:abc' }, remoteCtx())).toEqual({ ok: false, error: 'not-found', copy: '/mesh/copy/newest.png', use: true });
+      expect(m.resolveArtifactPath).not.toHaveBeenCalled();
+      expect(asked.at(-1)).toMatchObject({ lookAtPath: false, chats: expect.arrayContaining(['claude-code:abc', 'native:abc']) });
     } finally { setActiveMeshUi(before as never); }
   });
 });

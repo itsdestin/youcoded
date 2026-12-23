@@ -296,7 +296,7 @@ export function registerIpcHandlers(
   sessionManager.setChunkNoter((id, data) => (remoteServer?.isRunning() ? runtime.records.notePty(id, data) : null));
 
   // Returned from this function for the chatsearch outbox, which changes flags and tags outside any window's request.
-  const broadcastSessionMeta = (sessionId: string, payload: { flag: string; value: boolean } | { note: string }): void => {
+  const broadcastSessionMeta = (sessionId: string, payload: { flag: string; value: boolean } | { note: string } | { title: string }): void => {
     // Windows get (sessionId, change); phones get {sessionId, ...change} — the two shapes the pair always sent.
     publish(sessionId, IPC.SESSION_META_CHANGED, { sessionId, ...payload }, { windowArgs: [sessionId, payload], everyPhone: true });
   };
@@ -490,12 +490,13 @@ export function registerIpcHandlers(
       } catch (cause) { modeUnread = true; log('ERROR', 'IPC', 'could not apply the permission mode the chat had; it starts the way this device starts any chat', { error: String(cause) }); /* benign: the safe direction */ }
       checkWindow();
     }
+    opts = { ...opts, readDirs: undefined };   // only this function names them: never what a screen sent
     // WHY after the permission mode is decided: that step reads `contextNote` as "this is a moved or chat-only start", which this note does not make it
     if (opts.resumeSessionId && sharesWithDevices(opts.provider)) {
       // a reminder that cannot be made never fails a start
       try {
         const attached = await activeMeshUi()?.attachedNote(meshKindOf(opts.provider), opts.resumeSessionId);
-        if (attached) opts = { ...opts, contextNote: [opts.contextNote, attached].filter(Boolean).join('\n\n') };
+        if (attached) opts = { ...opts, contextNote: [opts.contextNote, attached.note].filter(Boolean).join('\n\n'), ...(attached.dir ? { readDirs: [attached.dir] } : {}) };
       } catch (cause) { log('WARN', 'IPC', 'could not list the files attached on another device', { error: String(cause) }); }
       checkWindow();
     }
@@ -1208,7 +1209,10 @@ export function registerIpcHandlers(
 
   // Native transcript events ride the SAME channel as CC's — the reducer
   // consumes an identical event shape regardless of runtime.
-  setTravelledCopy(async (p) => (await activeMeshUi()?.attachmentCopy?.(p)) ?? null);
+  setTravelledCopy(async (p, sessionId) => {
+    const ui = activeMeshUi(); if (!ui?.attachmentCopy) return null;
+    return (await ui.attachmentCopy(p, { chats: [ui.chatKeyFor('native', sessionId)], lookAtPath: false }))?.copy ?? null;
+  });
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     // WHY both lists: the chat names the file as attached, and the model's history is rebuilt from the shrunk copy when there is one
@@ -1675,7 +1679,14 @@ export function registerIpcHandlers(
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus), closeChat: (chat, instances) => remote.closeChat(chat, instances), endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),
+      // one chat, one name (2026-12-23): a name that arrives from the other devices reaches every open tab of the chat, the ones it runs here and the ones only watching it
+      renameTabsOf: (chat, title, how) => {
+        remote.renameWatchesOf(chat, title);
+        const here = meshHost()?.sessionIdForChat(chat);
+        // a tab running here keeps its own automatic name unless the chat had none under this id
+        if (here && (how.renamed || how.adopted) && sessionManager.getSession(here)?.name !== title) { sendForSession(here, IPC.SESSION_RENAMED, [here, title]); broadcastRename(here, title); }
+      }, closeChat: (chat, instances) => remote.closeChat(chat, instances), endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
       publish(ended, IPC.SESSION_HANDED_OVER, { oldId: ended, newId: focus }, { everyPhone: true, windows: () => undefined }); } });
   }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {

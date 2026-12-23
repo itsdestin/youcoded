@@ -1,4 +1,12 @@
 import { announce } from '../../utils/announce';
+import { phoneOs } from '../../android-page';
+import { deviceNoun, isRemoteMode } from '../../platform';
+
+/** The Android app on its own: the file is on this phone already, and Download copies it into the phone's Downloads. */
+// (deviceNoun also answers for the practice app's Android switch, which photos use; the iPhone app has no saving yet)
+const savesToThisPhone = (): boolean => deviceNoun() === 'phone' && phoneOs() !== 'ios';
+/** Where a Download button is shown: on a screen looking at another device's files, and in the Android app on its own. */
+export const canDownload = (): boolean => isRemoteMode() || savesToThisPhone();
 
 // Save a copy of a file to THIS device; one helper so the places offering it cannot drift.
 // The channel resolves when the host accepts; the browser's own download shows progress, so
@@ -24,13 +32,17 @@ export async function downloadFile(absolutePath: string, opts?: { projectRoot?: 
     return;
   }
   try {
+    const here = savesToThisPhone();
+    // WHY said first here: the phone answers only once the file is written, which takes a while for a big one
+    if (here) announce(`Saving ${name} to this device…`);
     const res = await download(absolutePath, opts);
     if (res && res.ok) {
-      announce(`Saving ${name} to this device…`);
+      announce(here ? `Saved to Downloads/${res.name ?? name}` : `Saving ${name} to this device…`);
     } else {
       // An unknown host string is technical text: log it, do not show it.
       const code = typeof res?.error === 'string' ? res.error : null;
-      const reason = code ? (REFUSALS[code] ?? null) : null;
+      // the reasons are written for another device's screen
+      const reason = code && !here ? (REFUSALS[code] ?? null) : null;
       if (code && !reason) console.warn('[download] refused:', code);
       announce(reason ? `Couldn’t download ${name}: ${reason}` : `Couldn’t download ${name}.`, { durationMs: 5000 });
     }

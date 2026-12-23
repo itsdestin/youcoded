@@ -54,7 +54,7 @@ export interface ControlStoreLike {
 }
 /** The part of the link this service uses (the replicator's `ReplicatorLink` is the same shape). */
 interface ControlLink {
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean }): boolean;
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean; keep?: string }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }>;
   follow(group: string): void;
 }
@@ -91,6 +91,8 @@ export class ControlLog {
 
   constructor(o: ControlLogOptions) { this.#o = o; this.#group = controlGroup(o.setId, o.scope?.name); }
   /** Does this key belong to this log? (The chat log owns every key that is not a record's.) */
+  /** When this chat last had a line, as far as entries already read say (0 = not known). */
+  lastLineAt(chat: string): number { return this.#cache.get(chat)?.chat.summary?.lastLineAt ?? 0; }
   private owns(key: string): boolean { return this.#o.scope ? this.#o.scope.owns(key) : true; }
   private async ownedChats(): Promise<string[]> { return (await this.#o.store.controlChats()).filter((c) => this.owns(c)); }
 
@@ -226,13 +228,14 @@ export class ControlLog {
   }
 
   /** Tell peers (one, or all) which chats this device holds and a fingerprint of each; they ask for whatever differs. Live and best effort: it is repeated. */
-  announce(to?: Buffer): Promise<void> {
+  /** `ask`: also ask the others to say what they hold (a device that holds nothing has nothing to announce, and would wait for their next round). */
+  announce(to?: Buffer, ask = false): Promise<void> {
     return this.serial(async () => {
       const chats = await this.ownedChats();
       for (let i = 0; i < chats.length || i === 0; i += MAX_CHATS_PER_SUM) {
         const page: CborValue[] = [];
         for (const chat of chats.slice(i, i + MAX_CHATS_PER_SUM)) { const c = await this.load(chat); page.push({ chat, n: c.parsed.length, digest: Buffer.from(c.digest, 'hex') }); }
-        this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_SUM, body: { chats: page }, ...(to ? { to } : {}), yields: true });
+        this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_SUM, body: { chats: page, ...(ask && i === 0 ? { ask: true } : {}) }, ...(to ? { to } : {}), yields: true, keep: `sum/${this.#o.scope?.name ?? ''}/${to?.toString('hex') ?? ''}/${i}` });
       }
     });
   }
@@ -261,7 +264,7 @@ export class ControlLog {
   }
 
   private async onSum(from: Buffer, body: unknown): Promise<void> {
-    const sums = guard(() => { const m = asMap(body, 'ctl.sum'); onlyKeys(m, ['chats'], 'ctl.sum'); return asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'sum'); onlyKeys(c, ['chat', 'n', 'digest'], 'sum'); return { chat: asText(c.chat, 'chat', MAX_CHAT), n: asUint(c.n, 'n'), digest: asBytes(c.digest, 'digest', 32).toString('hex') }; }); });
+    const sums = guard(() => { const m = asMap(body, 'ctl.sum'); onlyKeys(m, ['chats', 'ask'], 'ctl.sum'); return asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'sum'); onlyKeys(c, ['chat', 'n', 'digest'], 'sum'); return { chat: asText(c.chat, 'chat', MAX_CHAT), n: asUint(c.n, 'n'), digest: asBytes(c.digest, 'digest', 32).toString('hex') }; }); });
     await this.serial(async () => {
       const differing: Array<{ chat: string; c: Cached }> = [];
       for (const s of sums) {
@@ -271,13 +274,14 @@ export class ControlLog {
       }
       this.sendHaves(differing, true, from);
     });
+    if ((body as { ask?: unknown }).ask === true) await this.announce(from);
   }
 
   /** "These are the entry ids I hold", for many chats at once. WHY on the live lane only: the next announcement asks again, so keeping them would only pile the same question up behind itself. */
   private sendHaves(chats: Array<{ chat: string; c: Cached }>, ask: boolean, to: Buffer): void {
     let page: CborValue[] = []; let ids = 0;
     const flush = (): void => {
-      if (page.length) this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_HAVE, body: { chats: page, ask }, to, yields: true });
+      if (page.length) this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_HAVE, body: { chats: page, ask }, to, yields: true, keep: `have/${this.#o.scope?.name ?? ''}/${to.toString('hex')}/${ask}/${(page[0] as { chat: string }).chat}` });
       page = []; ids = 0;
     };
     for (const { chat, c } of chats) {

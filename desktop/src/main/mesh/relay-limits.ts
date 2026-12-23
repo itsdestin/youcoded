@@ -24,4 +24,4 @@ export const RELAY_BULK_MAX = Math.round(RELAY_MAX_MESSAGES * RELAY_BULK_SHARE);
 /** File pieces sent per window however busy the connection is. WHY: with none guaranteed, steady chatter above 12 messages a second stopped a project copy for as long as it lasted. These come out of the 90 of headroom above. */
 export const RELAY_BULK_FLOOR = 12;
 /** Stored messages sent per window however many live ones filled it. WHY: live messages are counted first and are not held back, and with enough of them nothing durable (a device list, a chat line) left at all. */
-export const RELAY_HOLD_FLOOR = 10;
+export const RELAY_HOLD_FLOOR = 25;

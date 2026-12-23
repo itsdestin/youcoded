@@ -18,7 +18,7 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
 
     static let types: [String] = [
         "android:get-about", "android:get-paired-devices",
-        "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
+        "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-download",
         "android:tailscale-status", "android:open-tailscale",
         "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
         // The same list Android declares, so one page serves both.
@@ -83,6 +83,9 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
             guard let ui else { reply(id, ["url": NSNull()]); return }
             ui.scanQr { [weak self] text in self?.reply(id, ["url": text.map { $0 as Any } ?? NSNull()]) }
 
+        // The page asks only the Android app for this; it is here so both phones answer one list.
+        case "android:save-download":
+            reply(id, nil, error: "The iPhone app can't save downloads.")
         case "android:pick-files":
             guard let ui else { reply(id, ["paths": [String]()]); return }
             ui.pickFiles { [weak self] urls in

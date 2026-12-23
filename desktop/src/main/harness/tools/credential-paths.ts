@@ -170,7 +170,7 @@ export function isPrivatePath(canonical: string, home: string): boolean {
 /** The app's own data folder (any `youcoded-<profile>` too): sign-ins, cookies and page storage under names no list can keep up with. */
 const APP_DATA_FOLDER = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*(?:\/|$)/;
 /** What a chat shows from inside it. */
-const APP_DATA_SHOWN = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*\/(?:no folder|image-cache|queue-files)(?:\/|$)/;
+const APP_DATA_SHOWN = /^(?:\.config|library\/application support|appdata\/(?:roaming|local))\/youcoded[^/]*\/(?:no folder|image-cache|queue-files|mesh\/side\/files\/[0-9a-f]{40}\/att)(?:\/|$)/;
 /** Where programs keep their own data; a browser's sign-in files count under any of them, listed browser or not. */
 const PROGRAM_DATA = /^(?:\.config|\.var\/app|snap|\.mozilla|library\/application support|appdata)\//;
 /** Password and private-message apps, by their folder there (`Signal`, `com.slack.Slack`); a project of the same name is unaffected. */
@@ -200,6 +200,9 @@ const COPY_ENDING = /(?:[.](?:bak|backup|old|orig|save|swp|tmp|copy|\d+)|~)$/i;
 
 /** True when a phone must be refused this file; same arguments as isPrivatePath. */
 export function isPhoneDeniedPath(canonical: string, home: string): boolean {
+  // WHY: a kept copy of an attached file cannot start with a dot (mesh side-files/list.ts), so `.env` is kept as `_env`
+  const kept = /\/mesh\/side\/files\/[0-9a-f]{40}\/att\/(?:[^/]+\/){2}_([^/]*)$/.exec(canonical);
+  if (kept && isPhoneDeniedPath(`${home.replace(/\/$/, '')}/.${kept[1]}`, home)) return true;
   const original = canonical.split('/').map((seg) => seg.replace(COPY_ENDING, '') || seg).join('/');
   if (original !== canonical && isPhoneDeniedPath(original, home)) return true;
   if (isPrivatePath(canonical, home)) return true;

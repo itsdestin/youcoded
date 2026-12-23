@@ -8,34 +8,40 @@ import { serviceWorld } from './service-world';
 import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
 import { createTagRegistry } from '../../src/main/conversations/tag-registry';
 import { createConversationStore } from '../../src/main/conversations/conversation-store';
+import { createNamingStore } from '../../src/main/conversations/naming-store';
+import { chatFacts } from '../../src/main/mesh/chat-facts';
 import { emitLocalRecordChange, onLocalRecordChange, type RecordChange } from '../../src/main/conversations/record-changes';
 import { markProjectRemoved, readProjectRegistry, readRemovedProjects, setProjectDescription, setProjectDisplayName, setProjectStopped, ensureProjectEntry } from '../../src/main/sync-spaces/project-registry';
 import { projectKey, tagKey } from '../../src/main/mesh/control/settings';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { told.length = 0; for (const k of Object.keys(sides)) { sides[k].stop(); delete sides[k]; } await W?.stopAll(); });
+afterEach(async () => { told.length = 0; shown.length = 0; for (const k of Object.keys(placedHere)) delete placedHere[k]; for (const k of Object.keys(generated)) delete generated[k]; for (const k of Object.keys(sides)) { sides[k].stop(); delete sides[k]; } await W?.stopAll(); });
 
 const SESSION = '1c9a3e52-6c1e-4f0a-9d57-3a1c2e4b7f11';
 const CHAT = `claude-code:${SESSION}`;
 /** The file a device placed a chat in under a fresh name ("device:chat" -> session id), as a takeover does. */
 const placedHere: Record<string, string> = {};
 const REPO = (n: string): string => `repo-${n}`;
+/** The names each device's bridge asked its open tabs to show. */
+/** A generated (not typed) chat name to answer with, where a test has no chat files to make a real one. */
+const generated: Record<string, string> = {};
+const shown: Array<{ name: string; chat: string; title: string; renamed: boolean }> = [];
 
 /** One device's side of the app: its own Personal folder, its own conversation records, a bridge to its service. Two devices share one process, so each edit is announced only to the bridge of the device making it. */
 let current = '';
 /** What each device's bridge told its screens after a change from the other device. */
 const told: Array<{ name: string; what: string; detail?: unknown }> = [];
-const sides: Record<string, { personal: string; tags: ReturnType<typeof createTagRegistry>; store: ReturnType<typeof createConversationStore>; stop: () => void; wrote: number; ready: Promise<void>; modes: Record<string, { effort?: string; fast?: boolean }> }> = {};
+const sides: Record<string, { personal: string; tags: ReturnType<typeof createTagRegistry>; store: ReturnType<typeof createConversationStore>; naming: ReturnType<typeof createNamingStore>; stop: () => void; wrote: number; ready: Promise<void>; modes: Record<string, { effort?: string; fast?: boolean }> }> = {};
 function attach(name: string, svc: RecordsMesh): void {
   sides[name]?.stop();
   const personal = sides[name]?.personal ?? path.join(W.dirs[name], 'Personal');
   fs.mkdirSync(personal, { recursive: true });
   const store = sides[name]?.store ?? createConversationStore(path.join(personal, 'Conversations'));
-  const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, wrote: 0, stop: () => undefined as void, ready: Promise.resolve(), modes: sides[name]?.modes ?? {} };
+  const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, naming: sides[name]?.naming ?? createNamingStore(path.join(personal, 'Names')), wrote: 0, stop: () => undefined as void, ready: Promise.resolve(), modes: sides[name]?.modes ?? {} };
   // counts the entries this device really made (a value the Mesh already held writes none): the no-echo guard
-  const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), flagsOf: (c) => svc.flagsOf(c), flagTimesOf: (c) => (svc as Required<RecordsMesh>).flagTimesOf(c), flagChat: (c, n, o, at) => svc.flagChat(c, n, o, at), knowsChat: (c) => svc.knowsChat(c), placedSessionOf: (c) => placedHere[`${name}:${c}`] ?? null, holdsChatFile: (c) => `${name}:${c}` in placedHere || (svc as Required<RecordsMesh>).holdsChatFile(c),
+  const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), flagsOf: (c) => svc.flagsOf(c), flagTimesOf: (c) => (svc as Required<RecordsMesh>).flagTimesOf(c), flagChat: (c, n, o, at) => svc.flagChat(c, n, o, at), knowsChat: (c) => svc.knowsChat(c), nameOfChat: async (c) => (generated[c] ? { title: generated[c], renamed: false, at: 0 } : (svc as Required<RecordsMesh>).nameOfChat(c)), renameChat: (c, t) => (svc as Required<RecordsMesh>).renameChat(c, t), titleGenerated: (c, t) => (svc as Required<RecordsMesh>).titleGenerated(c, t), chatKeyFor: (kind, id) => Object.entries(placedHere).find(([k, v]) => v === id && k.startsWith(`${name}:`))?.[0].slice(name.length + 1) ?? `${kind}:${id}`, placedSessionOf: (c) => placedHere[`${name}:${c}`] ?? null, holdsChatFile: (c) => `${name}:${c}` in placedHere || (svc as Required<RecordsMesh>).holdsChatFile(c),
     settingTimesOf: (k) => svc.settingTimesOf(k), setSetting: async (k, f, v, at, keep) => { const r = await svc.setSetting(k, f, v, at, keep); if (r) side.wrote++; return r; } };
-  const b = startRecordsBridge(counted, { refreshed: (what, detail) => { told.push({ name, what, detail }); }, personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }),
+  const b = startRecordsBridge(counted, { refreshed: (what, detail) => { told.push({ name, what, detail }); }, personalRoot: () => personal, store: () => store, naming: side.naming, shown: (chat, title, how) => { shown.push({ name, chat, title, renamed: how.renamed }); }, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }),
     // each device keeps its own chat settings (two devices share one process, so the app's real file would be shared)
     chatModes: { of: async (id) => ({ ...(side.modes[id] ?? {}) }), apply: async (id, p) => { const b = side.modes[id] ?? {}; const n = { ...b, ...(p.effort !== undefined ? { effort: p.effort } : {}), ...(p.fast !== undefined ? { fast: p.fast } : {}) }; const changed = JSON.stringify(n) !== JSON.stringify(b); side.modes[id] = n; return changed; } } });
   side.stop = b.stop; side.ready = b.ready; sides[name] = side;
@@ -391,4 +397,77 @@ describe('a newer value on this device is not undone by an older one from the Me
     await W.devs.B.svc.chatFeedPoke();
     await W.until(async () => (await sides.B.store.get('claude', SESSION))?.flags['tag:tag_c']?.value === true, 'B records the tag', 30_000);
   }, 180_000);
+});
+
+describe('one chat keeps one name, note and tags, whatever id it runs under on a device', () => {
+  // B placed the chat beside an older file, so it runs under PLACED there; A knows it by its own id
+  const PLACED = '7f3d1b90-0a4e-4b8e-8d0c-5a9f2c6e1d44';
+  const rec = (n: string, id: string, title = '') => sides[n].store.upsert({ id, provider: 'claude', projectName: 'p', originalPath: '/p', title, lastActive: new Date().toISOString() });
+  async function moved(): Promise<void> {
+    await twoDevices();
+    await W.devs.A.svc.setSetting(CHAT, 'effort', 'high');   // the Mesh knows the chat
+    await W.until(async () => W.devs.B.svc.knowsChat(CHAT), 'B knows the chat', 20_000);
+    await rec('A', SESSION, 'plan'); await rec('B', SESSION, 'plan'); await rec('B', PLACED);
+    placedHere[`B:${CHAT}`] = PLACED;
+  }
+  it('a note written on the other device reaches the record the chat runs under after a move', async () => {
+    await moved();
+    await W.devs.A.svc.setSetting(CHAT, 'note', 'from the desktop');
+    await W.until(async () => (await sides.B.store.get('claude', PLACED))?.note === 'from the desktop', 'the placed record on B gets the note', 20_000);
+    expect((await sides.B.store.get('claude', SESSION))?.note).toBe('from the desktop');
+    expect(told.filter((t) => t.name === 'B' && t.what === 'notes').map((t) => t.detail)).toContainEqual({ sessionId: PLACED, note: 'from the desktop' });
+  }, 120_000);
+  it('a name given on one device is the name of every record of the chat on the other, and its open tabs are told', async () => {
+    await moved();
+    await W.devs.A.svc.renameChat(CHAT, 'Seed order');
+    await W.until(async () => (await sides.B.naming.get('claude', PLACED))?.manual === 'Seed order', 'B takes the name under the id it runs', 20_000);
+    expect((await sides.B.naming.get('claude', SESSION))?.manual).toBe('Seed order');
+    expect((await sides.B.store.get('claude', PLACED))?.title).toBe('Seed order');
+    expect(shown.filter((x) => x.name === 'B')).toContainEqual({ name: 'B', chat: CHAT, title: 'Seed order', renamed: true });
+    expect(told.filter((t) => t.name === 'B' && t.what === 'names').map((t) => t.detail)).toContainEqual({ sessionId: PLACED, title: 'Seed order' });
+    // a later rename wins everywhere
+    await W.devs.B.svc.renameChat(CHAT, 'Seed order, spring');
+    await W.until(async () => (await sides.A.naming.get('claude', SESSION))?.manual === 'Seed order, spring', 'A takes the later name', 20_000);
+  }, 120_000);
+  it('an open chat list is told the new name of a chat this device keeps no record of', async () => {
+    await twoDevices();
+    await W.devs.A.svc.setSetting(CHAT, 'effort', 'high');
+    await W.until(async () => W.devs.B.svc.knowsChat(CHAT), 'B knows the chat', 20_000);
+    await W.devs.A.svc.renameChat(CHAT, 'Seed order');
+    await W.until(() => told.some((t) => t.name === 'B' && t.what === 'names'), 'B\'s screens are told', 20_000);
+    expect(told.filter((t) => t.name === 'B' && t.what === 'names').map((t) => t.detail)).toEqual([{ sessionId: SESSION, title: 'Seed order' }]);
+    expect(await sides.B.store.get('claude', SESSION)).toBeNull();
+  }, 120_000);
+  it('a chat placed under a new id starts with the name the chat already has, not the first words typed after the move', async () => {
+    await moved();
+    generated[CHAT] = 'Alpha reply';
+    await W.devs.A.svc.setSetting(CHAT, 'fast', true);   // any news of the chat
+    await W.until(async () => (await sides.B.store.get('claude', PLACED))?.title === 'Alpha reply', 'the placed record takes the chat\'s name', 20_000);
+    expect((await sides.B.naming.get('claude', PLACED))?.manual).toBeFalsy();   // still an automatic name: a person's rename beats it
+  }, 120_000);
+});
+
+describe('an automatic name', () => {
+  // two-computer run: the running computer showed its own name for a new chat, every other computer showed Claude's. The app names a chat at its first message, before the Mesh has claimed it, and that name was dropped.
+  it('given before the Mesh had claimed the chat is still the name the other device shows', async () => {
+    await twoDevices();
+    await sides.A.store.upsert({ id: SESSION, provider: 'claude', projectName: 'p', originalPath: '/p', title: 'Opening words', lastActive: new Date().toISOString() });
+    await sides.A.naming.mutate('claude', SESSION, (cur) => ({ ...cur, auto: 'Opening words', autoAt: new Date().toISOString() }));
+    await W.devs.A.svc.titleGenerated(CHAT, 'Opening words');   // what the app does as it names the chat: nothing is claimed yet
+    const dir = path.join(W.devs.A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([cc.user('first words', { sessionId: SESSION }), cc.block('n1', 'end_turn', 'text', { sessionId: SESSION })]));
+    await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => (await W.devs.B.svc.nameOfChat(CHAT))?.title === 'Opening words', 'B shows the name A shows', 30_000);
+  }, 120_000);
+});
+
+describe('a chat with no message yet', () => {
+  it('is not listed on the other device (on its own device it is not in the Resume list either)', async () => {
+    await twoDevices();
+    await W.devs.A.svc.setSetting(CHAT, 'effort', 'high');   // all the Mesh has of a new, empty chat
+    await W.until(async () => W.devs.B.svc.knowsChat(CHAT), 'B hears of it', 20_000);
+    const rows = await W.devs.B.svc.chatList();
+    const facts = chatFacts(rows, { self: W.devs.B.svc.status().deviceId, online: new Set([W.devs.A.svc.status().deviceId]), names: new Map() });
+    expect(facts).toEqual([]);
+  }, 120_000);
 });

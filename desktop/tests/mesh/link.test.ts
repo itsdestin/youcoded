@@ -78,6 +78,15 @@ describe('link: delivery', () => {
     await settle();
     expect(devs.B.got).toEqual(['one', 'c']);
   });
+  it('a yielding live message with a keep key that found no room is sent later, only the newest one', async () => {
+    const { devs } = await world(['A', 'B']);
+    const room = devs.A.link.budget.tryMessage.bind(devs.A.link.budget); let full = true;
+    devs.A.link.budget.tryMessage = () => (full ? false : room());
+    const say = (t: string) => devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody(t), yields: true, keep: 'news' });
+    expect([say('a'), say('b')]).toEqual([false, false]);
+    full = false;
+    await vi.waitFor(async () => { await settle(); expect(devs.B.got).toEqual(['b']); }, { timeout: 15_000 });
+  }, 30_000);
   it('a sealed frame from A is received, verified and delivered once on B and C; A does not see its own', async () => {
     const { devs, hub } = await world(['A', 'B', 'C']);
     await send(devs.A, 'hello everyone');

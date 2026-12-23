@@ -31,8 +31,8 @@ import { DiscardConfirmDialog } from './git/DiscardConfirmDialog';
 import { runGuardedDiscard } from './git/discard-guard';
 import { fileTypeGroup } from '../../shared/artifacts/categorization';
 import type { FileTypeGroup } from '../../shared/artifacts/categorization';
-import { getCapabilities, isRemoteMode } from '../platform';
-import { downloadFile } from './artifact-views/download-file';
+import { getCapabilities } from '../platform';
+import { canDownload, downloadFile } from './artifact-views/download-file';
 import { formatRelativeTime } from '../utils/format-time';
 import { Button, CloseButton, Dialog, EmptyState, ErrorState, FieldError, Pill, SearchFilterPill, SectionLabel, Tooltip } from './ui';
 import { FileFilterPopover } from './project-view/FileFilterPopover';
@@ -1014,7 +1014,7 @@ const LocalSessionDrawer = React.memo(function LocalSessionDrawer({ sessionId, p
             onOpenExternal={handleOpenExternal}
           />
         )}
-        {active && isRemoteMode() && <IconBtn name="download" title="Download" onClick={handleDownload} />}
+        {active && canDownload() && <IconBtn name="download" title="Download" onClick={handleDownload} />}
         {active && <IconBtn name={copiedPath ? 'check' : 'copypath'} title={copiedPath ? 'Copied' : 'Copy path'} onClick={handleCopyPath} />}
         {active && canOpenInOs && <IconBtn title="Reveal in folder" glyph={<RevealFolderIc />} onClick={handleReveal} />}
         {/* Expand is a no-op at phone width (the drawer is the whole screen), so it is not offered. */}

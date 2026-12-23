@@ -30,6 +30,7 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
+import { holdsSame } from './side-files/place';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
@@ -57,7 +58,7 @@ import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
-import { SideFiles, type SideChat, type SideResult, type SideStatus } from './side-files/sync';
+import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
 import { oldChatsBytes } from './old-chats-size';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
@@ -800,7 +801,7 @@ export class MeshService {
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
-      this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+      this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(true); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
       this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); this.#files?.large.retry(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
@@ -1096,6 +1097,7 @@ export class MeshService {
       crypto: { self: id.deviceId, sign: (m) => signWith(id, m), knows: (d) => this.roster.knownSignKeyFor(d) !== undefined, verify: (d, m, sig) => { const k = this.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); }, verifyFormer: (d, m, sig) => { const k = this.roster.knownSignKeyFor(d); return !!k && verifySig(k, m, sig); } },
       devices: () => this.roster.activeDevices().map((d) => d.deviceId).filter((d) => !d.equals(id.deviceId)), 
       discoveryMs: this.o.headsEveryMs,
+      recencyOf: (chat) => this.#ctl?.lastLineAt(chat) ?? 0,
       clock: this.#clock,
       // the writer's own chat file is the last source for lines that its copy lost and no other device holds
       sourceRefill: (wire, from, to) => (this.#feed ? this.#feed.resupply(wire, from, to) : Promise.resolve(null)),
@@ -1139,6 +1141,8 @@ export class MeshService {
     await this.loadSettings();
     this.startStorageNow(link, store);
     this.startWatchingNow(link);
+    // WHY here too: a device that has just joined holds no names, and with the relay already connected nothing else asks until the next round
+    this.announceControl(true);
     if (this.o.files?.env.YOUCODED_MESH_FILES === '1') {
       // WHY skipped, not failed: without programs there is no git, and project history and copies are built on it (no git-free way to keep a project's files in step exists in this design).
       // The reason is recorded so "why are project files off here" has an answer; every other part of the Mesh keeps running.
@@ -1708,11 +1712,23 @@ export class MeshService {
     await this.#side?.placeHere(chat, stop);
   }
   /** A message with attached files went into a chat of this device: keep copies for the other devices. */
-  attachmentCopy(recorded: string): Promise<string | null> { return this.#side?.attachment(recorded) ?? Promise.resolve(null); }
+  /** The copy held here of a file attached under `recorded`, when the path itself should not be opened: nothing is there, or (for a message's own chip, `at`) it has changed since. */
+  async attachmentCopy(recorded: string, o: { at?: number; chats?: string[]; lookAtPath?: boolean } = {}): Promise<{ copy?: string; use?: boolean; arriving?: boolean } | null> {
+    const { at } = o;
+    // the wait is cut short of a phone's time limit for one answer; the screen asks again
+    const copy = await this.#side?.attachment(recorded, { at, chats: o.chats, waitMs: 10_000 }); if (!copy) return null;
+    if (copy === 'arriving') return { arriving: true };
+    if (o.lookAtPath === false) return { copy, use: true };
+    const there = await fs.promises.stat(recorded).then(() => true, () => false /* benign: not here: that is the point */);
+    return { copy, use: !there || (at !== undefined && !(await holdsSame(recorded, copy))) };
+  }
+  attachmentDir(chat: string): string | null { return this.#side?.attachmentDir(chat) ?? null; }
+  fetchAttached(chat: string): Promise<void> { return this.#side?.fetchAttached(chat) ?? Promise.resolve(); }
   attachedElsewhere(chat: string): Promise<Array<{ name: string; file: string }>> { return this.#side?.attachedElsewhere(chat) ?? Promise.resolve([]); }
   keepAttachments(chat: string, paths: string[]): Promise<void> { return this.#side?.attach(chat, paths) ?? Promise.resolve(); }
   /** For the app's own resume (every door), before the program starts: give a chat that runs here its own file and the files beside it back. Local disk only, never longer than `limitMs`, never throws. */
   async restoreBeforeStart(chat: string, limitMs = 2_000): Promise<void> {
+    if (limitMs <= 0) return; // WHY a zero timer fires a moment late, and a quick write would slip in ahead of it
     const limit = AbortSignal.timeout(limitMs);
     const late = new Promise<void>((done) => limit.addEventListener('abort', () => done(), { once: true }));
     // WHY the limit is also asked before every write: past it the program is starting, and nothing may be written under it
@@ -2545,8 +2561,8 @@ export class MeshService {
   placedSessionOf(chat: string): string | null { return this.#chatFile.resumeId(chat); }
   chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
-  private announceControl(): void { if (this.#ctl) this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce());
-    if (this.#records) this.bg('tell the other devices which tag and project records are held (repeated on the timer)', this.#records.announce()); }
+  private announceControl(ask = false): void { if (this.#ctl) this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce(undefined, ask));
+    if (this.#records) this.bg('tell the other devices which tag and project records are held (repeated on the timer)', this.#records.announce(undefined, ask)); }
   /** First time this device writes a chat into the store: say "I host it" and give it a title. Skipped when this device's claim already exists (a restart). No chat text is logged. */
   /** WHY told: a chat's file appearing here is when its pin, complete, tags and note can be written into its record, though nothing about it changed in the log. */
   private async recordChatAndTell(c: { chatId: string; path: string; head: { lines: number; hash: string } }): Promise<void> { await this.recordChat(c); this.tellRecordListeners(c.chatId); }
@@ -2687,6 +2703,11 @@ export class MeshService {
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
+  /** The one name the chat has on every device, or null when it has none. */
+  async nameOfChat(chatId: string): Promise<{ title: string; renamed: boolean; at: number } | null> {
+    const row = this.#ctl ? await this.#ctl.row(chatId) : null;
+    return row?.title ? { title: row.title, renamed: row.titleSource === 'renamed', at: row.titleAt } : null;
+  }
   /** WHY (2026-12-17, names that did not sync): does the control log hold anything for this chat? A rename or flag of a chat nobody here knows must not invent log entries for it, so callers that only have an id ask first. */
   async knowsChat(chatId: string): Promise<boolean> { return !!this.#ctl && (await this.#ctl.row(chatId)).entryCount > 0; }
   /**
@@ -2804,8 +2825,6 @@ export class MeshService {
   }
   /** THE MOVE'S STEP (side-files/sync.ts `fetchSideFiles`): after the chat's file is placed here, before its program starts. `signal` = "go on without". */
   async fetchSideFiles(chat: string, from: string, o?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<SideResult> { return this.#side ? this.#side.fetchSideFiles(chat, from, o) : { ok: false, reason: 'error', missing: { files: 0, bytes: 0 } }; }
-  /** For a screen: is the work beside this chat here, and if not, which device has it. */
-  async sideStatus(chat: string): Promise<SideStatus | null> { return this.#side ? this.#side.status(chat) : null; }
   async sideSweep(): Promise<void> { await this.#side?.sweep(); }
 
   // ---------------------------------------------------------------- incoming frames

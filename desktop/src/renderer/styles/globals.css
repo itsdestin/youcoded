@@ -409,6 +409,12 @@ html {
   background-color: var(--canvas);
 }
 
+/* The theme's text colour for everything, popups included: they are drawn straight into <body>, outside the app shell's
+   `text-fg`, and would otherwise get the browser's own colour: black on a community dark theme (unreadable). */
+body {
+  color: var(--fg);
+}
+
 /* App chrome is not selectable or copyable; message words are, and `select-text` opts a button back in. MUST stay in
    @layer base: unlayered it beats Tailwind utilities and defeats that opt-in. Text fields re-enable only while focused
    (always-on made Ctrl+A paint the empty placeholder). */

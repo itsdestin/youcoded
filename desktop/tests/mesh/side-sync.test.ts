@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SideFiles, type SideChat, type SideFilesOptions } from '../../src/main/mesh/side-files/sync';
-import { CC_CHAT, CC_ID, NATIVE_CHAT, PROJECT, claudeChat, home, nativeChat, put, type Home } from './side-kit';
+import { CC_CHAT, CC_ID, NATIVE_CHAT, PROJECT, claudeChat, home, nativeChat, put, type Home, stateOf } from './side-kit';
 import { A_HEX, B_HEX, lane } from './side-lane';
 import { tmp } from './helpers';
 
@@ -35,7 +35,7 @@ describe('when side files are asked for', () => {
     await B.placeHere(CC_CHAT);
     expect(fs.readFileSync(side(w.b, 'subagents/agent-a1.jsonl'), 'utf8')).toBe('{"a":1}\n');
     expect(fs.existsSync(task(w.b))).toBe(true);
-    expect((await B.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B, CC_CHAT)).state).toBe('here');
     const before = w.l.bytes;
     await B.sweep();                                   // nothing new was said: nothing is asked
     expect(w.l.bytes).toBe(before);
@@ -51,13 +51,13 @@ describe('when side files are asked for', () => {
     const phone = home(); const P = w.device(B_HEX, phone, { phone: true });
     await P.sweep();
     expect(fs.existsSync(side(phone, 'subagents/agent-a1.jsonl'))).toBe(false);
-    expect(await P.status(CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX, fromName: 'Desktop' });
+    expect(await stateOf(P, CC_CHAT)).toMatchObject({ state: 'missing', from: A_HEX });
     w.l.off.add(A_HEX);
     await P.opened(CC_CHAT);
-    expect((await P.status(CC_CHAT)).state).toBe('missing');       // the other computer is off: it is known what is missing
+    expect((await stateOf(P, CC_CHAT)).state).toBe('missing');       // the other computer is off: it is known what is missing
     w.l.off.delete(A_HEX);
     await P.opened(CC_CHAT);
-    expect((await P.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(P, CC_CHAT)).state).toBe('here');
 
     w.chats[0].lastUsedMs = Date.now() - 31 * DAY;
     const plain = home(); let keep = false; const Q = w.device(B_HEX, plain, { keepsOld: async () => keep });
@@ -81,13 +81,13 @@ describe('when side files are asked for', () => {
     w.l.off.add(A_HEX); w.chats[0].host = B_HEX;                        // the chat was continued here
     const r = await B.fetchSideFiles(CC_CHAT, A_HEX);
     expect(r).toMatchObject({ ok: false, reason: 'offline' });
-    expect(await B.status(CC_CHAT)).toMatchObject({ state: 'missing', fromName: 'Desktop' });
+    expect(await stateOf(B, CC_CHAT)).toMatchObject({ state: 'missing' });
     put(w.b.claude, `tasks/${CC_ID}/1.json`, '{"id":"1","status":"newer, written here"}');
     w.l.off.delete(A_HEX);
     await B.sweep();
     expect(fs.existsSync(side(w.b, 'tool-results/toolu_01.txt'))).toBe(true);
     expect(fs.readFileSync(task(w.b), 'utf8')).toContain('newer');
-    expect((await B.status(CC_CHAT)).state).toBe('here');
+    expect((await stateOf(B, CC_CHAT)).state).toBe('here');
   }, 60_000);
 
   it('"go on without" stops a move\'s download, and progress is told in bytes', async () => {
@@ -97,7 +97,7 @@ describe('when side files are asked for', () => {
     const r = await B.fetchSideFiles(CC_CHAT, A_HEX, { signal: stop.signal, onProgress: (done, total) => { seen.push([done, total]); if (done > 0) stop.abort(); } });
     expect(r).toMatchObject({ ok: false, reason: 'cancelled' });
     expect(seen.at(-1)![1]).toBeGreaterThan(3 * 1024 * 1024);
-    expect((await B.status(CC_CHAT)).state).toBe('missing');
+    expect((await stateOf(B, CC_CHAT)).state).toBe('missing');
     expect((await B.fetchSideFiles(CC_CHAT, A_HEX)).ok).toBe(true);
   }, 60_000);
 

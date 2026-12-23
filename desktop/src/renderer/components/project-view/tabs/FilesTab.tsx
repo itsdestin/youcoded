@@ -28,8 +28,8 @@ import {
 
 // Compact relative time for the meta strip.
 import { formatRelativeTime as relTime } from '../../../utils/format-time';
-import { getCapabilities, isRemoteMode } from '../../../platform';
-import { downloadFile } from '../../artifact-views/download-file';
+import { getCapabilities } from '../../../platform';
+import { canDownload, downloadFile } from '../../artifact-views/download-file';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 
 // Internal files are relative to the project.
@@ -1071,7 +1071,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
         </>
       )}
       {/* A phone gets Download instead of Open and Reveal. */}
-      {isRemoteMode() && (
+      {canDownload() && (
         <Tooltip text="Download">
           <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleDownload} aria-label="Download">
             <DownloadIcon size={13} />
