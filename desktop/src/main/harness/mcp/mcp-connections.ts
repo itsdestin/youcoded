@@ -78,6 +78,26 @@ export function notOnPath(command: string, env?: Record<string, string>): boolea
   return !(which as any).sync(command, { nothrow: true, path: own });
 }
 
+/** Puts each hidden argument's real text back. Two can look alike (`--token x --api-key y` both show as
+ *  dots), so the one before it decides, then order; when neither can, the person types it again. */
+function unmaskArgs(typed: readonly string[], before: readonly string[]): string[] {
+  const masked = maskArgs(before);
+  return typed.map((a, j) => {
+    if (!a.includes(MASK)) return a;
+    let from = masked.flatMap((m, i) => (m === a ? [i] : []));
+    let asked = typed.flatMap((t, i) => (t === a ? [i] : []));
+    const after = from.filter((i) => masked[i - 1] === typed[j - 1]);
+    if (after.length) {
+      from = after;
+      asked = asked.filter((i) => typed[i - 1] === typed[j - 1]);
+    }
+    const oneAnswer = new Set(from.map((i) => before[i])).size === 1;
+    if (oneAnswer) return before[from[0]];
+    if (from.length && from.length === asked.length) return before[from[asked.indexOf(j)]];
+    throw new Error("Type that argument again in full: the hidden parts can't be filled back in.");
+  });
+}
+
 export class McpConnections {
   private readonly signer: McpSignIn;
   private readonly checking = new Map<string, Promise<McpCheck>>();
@@ -151,7 +171,8 @@ export class McpConnections {
       fallbackName = url.hostname;
       const key = text(input.key).trim();
       // A saved key belongs to the site it was typed for: a new site never receives it.
-      const sameSite = !!old && webAddress(old).origin === url.origin;
+      // A hand-written address may not parse at all: it names no site, and must still be correctable.
+      const sameSite = !!old && URL.canParse(old) && new URL(old).origin === url.origin;
       if (sameSite && !input.removeKey) headerRefs = { ...existing!.headerRefs };
       if (key) {
         const names = Object.keys(headerRefs);
@@ -167,13 +188,7 @@ export class McpConnections {
       const command = text(input.program).trim();
       if (!command) throw new Error('Enter the program to run.');
       const before = existing ? argsOf(existing.transport) : [];
-      const masked = maskArgs(before);
-      const args = (Array.isArray(input.args) ? input.args : []).filter((a): a is string => typeof a === 'string' && a !== '').map((a) => {
-        if (!a.includes(MASK)) return a;
-        const i = masked.indexOf(a);
-        if (i < 0) throw new Error("Type that argument again in full: the hidden parts can't be filled back in.");
-        return before[i];
-      });
+      const args = unmaskArgs((Array.isArray(input.args) ? input.args : []).filter((a): a is string => typeof a === 'string' && a !== ''), before);
       const cwd = existing?.transport.type === 'stdio' ? existing.transport.cwd : undefined;
       transport = { type: 'stdio', command, ...(args.length ? { args } : {}), ...(cwd ? { cwd } : {}) };
       fallbackName = [...args].reverse().find((a) => !a.startsWith('-'))?.split(/[\\/]/).pop() || command;

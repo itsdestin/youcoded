@@ -16,6 +16,7 @@ import type { AutomationSummary, AutomationTool } from '../../../shared/automati
 import { Button, Callout, CARD_LEVEL_2, CloseButton, InputGroup, Menu, MenuItem, MenuNote, MenuRadioItem, PillButton, SettingRow } from '../ui';
 import { FolderField } from '../pages/page-connections';
 import { getCapabilities } from '../../platform';
+import { isWorkbenchDocument } from '../../workbench-mode';
 
 /** What the by-hand form is collecting; `describe-result` shows what the assistant wrote. */
 export type AddStep = null | 'folder-read' | 'folder-change' | 'command' | 'site' | 'describe' | 'describe-result';
@@ -103,8 +104,12 @@ export function PermissionsField({ tools, unlisted, onChange, onUnlisted, menuOp
           <MenuItem onSelect={() => begin('command')}>Run a command…</MenuItem>
           <MenuNote><span className="text-2xs text-fg-muted">Internet</span></MenuNote>
           <MenuItem onSelect={() => begin('site')}>Visit a website…</MenuItem>
-          <MenuNote><span className="text-2xs text-fg-muted">Something else</span></MenuNote>
-          <MenuItem onSelect={() => begin('describe')}>Describe it…</MenuItem>
+          {/* Only in the workbench until something can write one: the screen behind it answers every description
+              with the same sample permission. */}
+          {isWorkbenchDocument() && (<>
+            <MenuNote><span className="text-2xs text-fg-muted">Something else</span></MenuNote>
+            <MenuItem onSelect={() => begin('describe')}>Describe it…</MenuItem>
+          </>)}
         </Menu>
       ) : (
         // One shape for every kind (round 4: the first forms were each a different stack of fields and buttons;

@@ -105,6 +105,27 @@ describe('the agent asking to do something', () => {
     expect(String(asks[0].toolInput.details)).toContain('/w');
   });
 
+  it('keeps the change on the card when the question adds only other fields', async () => {
+    const { asks } = await run('permission-diff', { behavior: 'allow' });
+    const details = String(asks[0].toolInput.details);
+    expect(details).toContain('replaced');
+    expect(details).toContain('tidy up');
+  });
+
+  it('never drops a field it already showed when a later question carries fewer or other ones', async () => {
+    const { asks } = await run('permission-raw', { behavior: 'allow' });
+    expect(String(asks[0].toolInput.details)).toContain('replaced');
+    expect(String(asks[1].toolInput.details)).toContain('replaced');
+    expect(String(asks[1].toolInput.details)).toContain('tidy up');
+  });
+
+  it('counts what a very large change hides, and still shows the other fields', async () => {
+    const { asks } = await run('permission-huge', { behavior: 'allow' });
+    const details = String(asks[0].toolInput.details);
+    expect(Number(/(\d+) more characters not shown/.exec(details)?.[1])).toBeGreaterThan(79_000);
+    expect(details).toContain('tidy up');
+  });
+
   it('allows one step only, even when the person’s Yes could be stretched to "always"', async () => {
     expect((await run('permission', { behavior: 'allow', always: true })).answer).toEqual({ outcome: { outcome: 'selected', optionId: 'yes' } });
     expect((await run('permission-no-once', { behavior: 'allow' })).answer).toEqual({ outcome: { outcome: 'cancelled' } });

@@ -293,7 +293,8 @@ export class PageFiles {
         const t = r as Exclude<typeof r, Refused>;
         if (!t.exists) no('REFUSED', 'That file is not there any more.');
         if (isWriteDenied(t.real, ctx, level)) no('REFUSED', 'Pages cannot change that file or folder.');
-        const st = await fs.promises.lstat(t.real);
+        // The name the page gave, not where it leads: removing a shortcut must never bin what it points to.
+        const st = await fs.promises.lstat(path.join(root, ...segs));
         if (!st.isFile() && !st.isDirectory()) no('REFUSED', 'Only ordinary files and folders can be removed by a page.');
         // To the bin, never gone for good: the card's "cannot be undone" stays true for YouCoded,
         // and the person can still get it back.
@@ -413,8 +414,14 @@ export class PageFiles {
       const buf = await this.withBudget(opened.size, async () => {
         // Read at most limit + 1 bytes: a file that grew since it was measured is still caught.
         const b = Buffer.alloc(Math.min(opened.size, limit) + 1);
-        const { bytesRead } = await opened.fh.read(b, 0, b.length, 0);
-        return b.subarray(0, bytesRead);
+        // One read may return only part (a network folder).
+        let filled = 0;
+        while (filled < b.length) {
+          const { bytesRead } = await opened.fh.read(b, filled, b.length - filled, filled);
+          if (bytesRead === 0) break;
+          filled += bytesRead;
+        }
+        return b.subarray(0, filled);
       });
       if (buf.length > limit) no('TOO_BIG', `That file is larger than ${Math.round(limit / MB)} MB, which is more than a page may open.`);
       return { data: encoding === 'text' ? buf.toString('utf8') : buf.toString('base64'), encoding };
@@ -445,7 +452,7 @@ export class PageFiles {
       if ('refused' in opened) no('REFUSED', opened.refused);
       const o = opened as Opened;
       if (o.created) {
-        try { await o.fh.write(data, 0, data.length, 0); await o.fh.close(); }
+        try { await o.fh.writeFile(data); await o.fh.close(); }
         catch { await o.fh.close().catch(() => {}); await fs.promises.unlink(o.real).catch(() => {}); no('FAILED', 'The file could not be saved.'); } // benign: cleanup after a failed save; the failure itself is returned on this line
         return;
       }
@@ -456,7 +463,7 @@ export class PageFiles {
       const tmp = path.join(path.dirname(o.real), `.${path.basename(o.real)}.youcoded-${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
       try {
         const t = await fs.promises.open(tmp, 'wx', mode0 !== undefined ? mode0 & 0o777 : 0o644);
-        try { await t.write(data, 0, data.length, 0); await t.sync().catch(() => {}); } finally { await t.close().catch(() => {}); } // benign: sync and close are best-effort; a failed write throws on this line
+        try { await t.writeFile(data); await t.sync().catch(() => {}); } finally { await t.close().catch(() => {}); } // benign: sync and close are best-effort; a failed write throws on this line
         await fs.promises.rename(tmp, o.real);
       } catch {
         await fs.promises.unlink(tmp).catch(() => {}); // benign: the temporary file may already be renamed or gone
