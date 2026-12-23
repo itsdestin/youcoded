@@ -16,6 +16,7 @@ import type { RosterStore } from './roster-store';
 import type { Decision, DecisionTools, NoticeRow } from './control';
 import { noticesFor } from './control';
 import { scanCombine, scanPrefix, type LineSource } from './control/combine-chain';
+import { kindOfChatId, type MeshChatKind } from '../../shared/mesh-chat-kind';
 
 interface ChatVersionRow {
   /** Version id, hex. */
@@ -41,7 +42,7 @@ interface ChatVersionRow {
 }
 export interface ChatRow {
   chatId: string;
-  runtime: 'claude-code' | 'native';
+  runtime: MeshChatKind;
   title: string | null;
   /** True when the title is a person's rename (not a generated or first-message name). */
   titleIsRename?: boolean;
@@ -81,7 +82,7 @@ const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
-  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string } | null }>>();
+  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: MeshChatKind; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string } | null }>>();
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
     if (!desc) continue;
@@ -170,7 +171,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     const shown = mainCopy ?? main;
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
     const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
-    const runtime = main?.runtime ?? (chatId.startsWith('native:') ? 'native' : 'claude-code');
+    const runtime = main?.runtime ?? kindOfChatId(chatId);
     out.push({
       chatId, runtime, title: dec?.control.title ?? main?.title ?? null, ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
       // the running copy's own message time only (an old copy of an earlier host must not make the chat look newer); none known = the list falls back to its own file's time

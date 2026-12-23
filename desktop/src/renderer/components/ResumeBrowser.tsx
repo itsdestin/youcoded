@@ -1154,7 +1154,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // a Mesh chat whose project is not on this device: the offer, never a start in the home folder
     // WHY only the 'normal' route (Y1, live run 17): a chat that RUNS ON AN ONLINE DEVICE opens to watch and type like any other (approved design "looks and works like any other"); the offer used to come first and hid that.
     // The offline / away routes reach the same offer through handleMeshContinue when Continue here answers project-missing.
-    if (s.mesh && s.missingProject && resumeRoute(s.mesh) === 'normal') { setOffer({ target: { chatId: s.mesh.chatId }, rowId: s.sessionId }); return; }
+    if (s.mesh && s.mesh.runtime !== 'antigravity' && s.missingProject && resumeRoute(s.mesh) === 'normal') { setOffer({ target: { chatId: s.mesh.chatId }, rowId: s.sessionId }); return; }
     if (s.mesh && await handleMeshResume(s)) return;
     // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
     // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.

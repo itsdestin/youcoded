@@ -14,6 +14,7 @@
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { runImport, type ImportOptions, type ImportReport } from './import';
+import { type MeshChatKind, byKind } from '../../../shared/mesh-chat-kind';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- the gate
 export type Visibility = 'private' | 'public' | 'unknown';
@@ -42,9 +43,10 @@ export function laneStatus(lastOkMs: number | null, nowMs: number): LaneStatus {
 /** GitHub's file cap in today's sync (`guards.ts`, 50 MiB): such a chat was never uploaded, so the restore must say it is missing. */
 const GITHUB_FILE_CAP = 50 * 1024 * 1024;
 /** The chat ids on this device whose file is over the cap (read only; ids, never text). `roots` are the chat folders as the chat feed has them. */
-export async function chatsOverUploadCap(roots: Array<{ runtime: 'claude-code' | 'native'; dir: string }>, cap = GITHUB_FILE_CAP): Promise<string[]> {
+export async function chatsOverUploadCap(roots: Array<{ runtime: MeshChatKind; dir: string }>, cap = GITHUB_FILE_CAP): Promise<string[]> {
   const out: string[] = [];
   for (const root of roots) {
+    if (byKind(root.runtime, { 'claude-code': false, native: false, antigravity: true })) continue;   // never sent to GitHub at any size, so nothing is "missing" there
     let dirs; try { dirs = await fsp.readdir(root.dir, { withFileTypes: true }); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) continue; throw e; }
     for (const d of dirs) {
       if (!d.isDirectory()) continue;
@@ -92,7 +94,7 @@ export async function runRestore(o: Omit<ImportOptions, 'roots'> & { chatRoots: 
   return out;
 }
 
-async function listIdsIn(root: string, runtime: 'claude-code' | 'native'): Promise<string[]> {
+async function listIdsIn(root: string, runtime: MeshChatKind): Promise<string[]> {
   const ids: string[] = [];
   let dirs; try { dirs = await fsp.readdir(root, { withFileTypes: true }); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return ids; throw e; }
   for (const d of dirs) {

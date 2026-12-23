@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AgyStore, type AgySessionHeader } from '../src/main/agy/store';
+import { ignoredInText } from '../src/main/agy/lane-file';
+import { readTranscriptPage } from '../src/main/transcript-page';
+import { extractNativeUserTurns } from '../src/main/chatsearch-index/index-core';
 import type { TranscriptEvent } from '../src/shared/types';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-store-'));
@@ -32,7 +35,7 @@ describe('AgyStore', () => {
     expect(await store.readEvents('/work/proj', 'a')).toEqual(events);
   });
 
-  it('a header change can carry one event line, written in the same replace', async () => {
+  it('a settings change can carry one event line, added in the same write', async () => {
     const store = fresh();
     await store.create(header('a'));
     const [one, clear] = [ev('user-message', { text: 'one' }), ev('context-clear', {})];
@@ -45,7 +48,7 @@ describe('AgyStore', () => {
 
   const typesOnDisk = async (store: AgyStore) => (await store.readEvents('/work/proj', 'a')).map((e) => (e.data as { text?: string }).text ?? e.type);
   const failReplace = (times: number) => {
-    const spy = vi.spyOn(fs.promises, 'rename');
+    const spy = vi.spyOn(fs.promises, 'appendFile');
     for (let i = 0; i < times; i++) spy.mockRejectedValueOnce(Object.assign(new Error('no space left'), { code: 'ENOSPC' }));
     return spy;
   };
@@ -67,10 +70,11 @@ describe('AgyStore', () => {
     const store = fresh();
     await store.create(header('a'));
     await store.append('/work/proj', says('old'));
-    const spy = failReplace(3);
+    const spy = failReplace(5); // each message also retries the owed line once by itself
     await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' }, ev('context-clear', {})).catch(() => undefined);
-    await store.append('/work/proj', says('one'));
-    await store.append('/work/proj', says('two'));
+    // Refused to the caller (it logs), but kept: they are waiting behind the Clear.
+    await expect(store.append('/work/proj', says('one'))).rejects.toThrow('no space left');
+    await expect(store.append('/work/proj', says('two'))).rejects.toThrow('no space left');
     await store.updateHeader('/work/proj', 'a', { title: 'T' });
     await store.append('/work/proj', says('three'));
     spy.mockRestore();
@@ -115,6 +119,69 @@ describe('AgyStore', () => {
     const file = store.pathFor('/work/proj', 'a');
     expect(fs.statSync(file).mode & 0o077).toBe(0);
     expect(fs.statSync(path.dirname(file)).mode & 0o077).toBe(0);
+  });
+
+  // These files sync between devices, where a changed line 1 would count as a whole new copy of the chat.
+  it('only ever adds to the file: names, settings, a Clear and a withdrawn message are new lines', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    const file = store.pathFor('/work/proj', 'a');
+    const one = says('one');
+    let before = fs.readFileSync(file, 'utf8');
+    const grew = () => { const now = fs.readFileSync(file, 'utf8'); expect(now.startsWith(before)).toBe(true); const added = now.slice(before.length); before = now; return added; };
+    await store.append('/work/proj', one); grew();
+    await store.updateHeader('/work/proj', 'a', { title: 'Named', model: 'm', effort: 'high', mode: 'plan' });
+    expect(grew()).toContain('"agy-set"');
+    await store.updateHeader('/work/proj', 'a', { mode: 'plan' });
+    expect(grew()).toBe('');
+    await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' }, ev('context-clear', {})); grew();
+    await store.retract('/work/proj', 'a', one.uuid);
+    expect(grew()).toContain('"agy-ignore"');
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ title: 'Named', model: 'm', effort: 'high', mode: 'plan', acpSessionId: 'ACP-2' });
+    expect((await store.readEvents('/work/proj', 'a')).map((e) => e.type)).toEqual(['context-clear']);
+    expect((await store.list())[0]).toMatchObject({ title: 'Named', acpSessionId: 'ACP-2' });
+    expect(before).not.toContain('ACP-');
+    // the history pager and search leave the withdrawn message out too, even from a page that ends before the line saying so
+    const all = await readTranscriptPage({ jsonlPath: file, sessionId: 'a', endOffset: null, format: 'native' });
+    expect(all.events.map((e) => e.type)).toEqual(['context-clear']);
+    const older = await readTranscriptPage({ jsonlPath: file, sessionId: 'a', endOffset: before.indexOf('{"type":"agy-ignore"'), format: 'native' });
+    expect(older.events.map((e) => e.type)).toEqual(['context-clear']);
+    expect(extractNativeUserTurns(before, 'a', 1, true, ignoredInText(before)).turns).toEqual([]);
+  });
+
+  const oldFile = (store: AgyStore, id = 'a') => {
+    const file = store.pathFor('/work/proj', id);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify({ ...header(id), title: 'Old' })}\n${JSON.stringify(says('kept'))}\n`);
+    return file;
+  };
+
+  it('opens a file from before this change as it was, and moves agy’s id out of it without losing anything', async () => {
+    const store = fresh();
+    const file = oldFile(store);
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1', title: 'Old' });
+    expect(fs.readFileSync(file, 'utf8')).toContain('ACP-1'); // reading changes nothing
+    expect(await store.convertAll()).toEqual({ failed: 0 });
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('acpSessionId');
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1', title: 'Old', cwd: '/work/proj' });
+    expect(await typesOnDisk(store)).toEqual(['kept']);
+    const once = fs.readFileSync(file, 'utf8');
+    await store.convertAll();
+    expect(fs.readFileSync(file, 'utf8')).toBe(once);
+  });
+
+  it('a conversion that stops before the new file is in place leaves the old one whole, and the next one finishes', async () => {
+    const store = fresh();
+    const file = oldFile(store);
+    const before = fs.readFileSync(file, 'utf8');
+    const real = fs.promises.rename;
+    const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { if (String(to) === file) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); return real(from, to); });
+    expect(await store.convertAll()).toEqual({ failed: 1 });
+    spy.mockRestore();
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    expect(fs.readdirSync(path.dirname(file))).toEqual(['a.jsonl']);
+    expect(await store.convertAll()).toEqual({ failed: 0 });
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-1' });
   });
 
   it('merges streamed text of one part into one line, in screen order', async () => {

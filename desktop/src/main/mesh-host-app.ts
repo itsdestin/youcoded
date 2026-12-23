@@ -11,6 +11,7 @@ import { storeUpload, uploadDir } from './upload-store';
 import { isPhoneDeniedFile } from './phone-read-deny';
 import { isSensitivePath } from './artifacts/read-binary-access';
 import { canonicalize } from '../shared/artifacts/canonicalize';
+import { byKind, isMeshChatKind, travellingKind } from '../shared/mesh-chat-kind';
 
 export interface MeshHostAppDeps {
   /** Is this app session alive (not destroyed)? */
@@ -52,15 +53,25 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     sessionIdForChat(chatId) {
       const i = chatId.indexOf(':'); if (i < 0) return null;
       const kind = chatId.slice(0, i); const id = chatId.slice(i + 1);
-      if (kind === 'native') return d.isLive(id) && d.providerOf(id) === 'native' ? id : null;
-      // WHY a positive test (Destin: Antigravity chats stay on one device): their ids sit in the same map as Claude Code's, and `!== 'native'` took one for a Claude Code chat.
-      for (const [desktopId, claudeId] of d.claudePairs()) if (claudeId === id && d.isLive(desktopId) && isClaudeCode(d.providerOf(desktopId))) return desktopId;
-      return null;
+      // (their conversation id IS the app's session id)
+      if (!isMeshChatKind(kind)) return null;
+      const own = (): string | null => (d.isLive(id) && d.providerOf(id) === kind ? id : null);
+      return byKind<() => string | null>(kind, {
+        native: own, antigravity: own,
+        'claude-code': () => {
+          // WHY a positive test: the other kinds' ids sit in the same map as Claude Code's, and `!== 'native'` took one for a Claude Code chat.
+          for (const [desktopId, claudeId] of d.claudePairs()) if (claudeId === id && d.isLive(desktopId) && isClaudeCode(d.providerOf(desktopId))) return desktopId;
+          return null;
+        },
+      })();
     },
     chatIdForSession(sessionId) {
       if (!d.isLive(sessionId)) return null;
-      if (d.providerOf(sessionId) === 'native') return `native:${sessionId}`;
-      if (!isClaudeCode(d.providerOf(sessionId))) return null;   // no Mesh id: nothing about this chat is listed, sent or moved
+      const provider = d.providerOf(sessionId);
+      const kind = travellingKind(provider);
+      if (!kind) return null;   // no Mesh id: nothing about this session is listed or sent
+      // (the assistant's and Antigravity's conversation id IS the app's session id)
+      if (byKind(kind, { 'claude-code': false, native: true, antigravity: true })) return `${kind}:${sessionId}`;
       const claude = d.claudeIdOf(sessionId);
       return claude ? `claude-code:${claude}` : null;
     },

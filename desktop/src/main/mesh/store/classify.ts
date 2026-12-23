@@ -12,6 +12,7 @@
 //    `bridge-session` in T21.
 import { createHash } from 'node:crypto';
 import type { RuntimeKind } from './chain';
+import { writtenByYouCoded } from '../../../shared/mesh-chat-kind';
 
 /** Design 5.3: a line over 64 MB is stored raw and flagged, never parsed whole. */
 const MAX_PARSE_BYTES = 64 * 1024 * 1024;
@@ -112,7 +113,7 @@ function analyseLineFresh(runtime: RuntimeKind, line: Uint8Array): LineInfo {
   const info: LineInfo = { ...EMPTY, kind: 'bookkeeping', conversation: false, type };
   if (typeof o.cwd === 'string') info.cwd = o.cwd;
 
-  if (runtime === 'native') {
+  if (writtenByYouCoded(runtime)) {
     if (type !== null && NATIVE_CONVERSATION_TYPES.has(type)) {
       info.conversation = true;
       info.kind = type === 'user-message' || type === 'user-interrupt' ? 'user' : 'assistant';
@@ -162,7 +163,7 @@ export interface ReplyEndOptions {
 export function replyEndStep(runtime: RuntimeKind, rs: ReplyState | null, info: LineInfo, lineNo: number,
   opts: ReplyEndOptions = {}): { rs: ReplyState; confirmed: number[] } {
   const state: ReplyState = rs ?? initialReplyState();
-  if (runtime === 'native') return { rs: state, confirmed: info.nativeEnd ? [lineNo] : [] };
+  if (writtenByYouCoded(runtime)) return { rs: state, confirmed: info.nativeEnd ? [lineNo] : [] };
   const apiOk = opts.apiErrorsEndReplies ?? true;
   const confirmed: number[] = [];
   let cur = state;

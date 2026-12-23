@@ -144,11 +144,16 @@ the turn after `CANCEL_WAIT_MS` (10 s), `host.cancelTurn` ends it as stopped and
 the same conversation. On every screen the Stop button stays marked until the turn ends; after 20 s a "couldn't confirm" notice may
 show (`renderer/state/phone-actions.ts`). Compact's limit uses the same fallback.
 
-## Storage, and why chats do not sync in v1
+## Storage, and what syncs
 
 - YouCoded's own copy, the source of truth for display, search and Resume: `~/.youcoded/antigravity-sessions/<slug>/<id>.jsonl`
-  (`store.ts`; header = agy's conversation id, model, thinking level, mode, title). agy's private store is never read.
-- **No sync in v1** (`syncsTranscript: false`): no copy at turn end, no flush, no sweep, no materialize. Nothing about the chat leaves the
+  (`store.ts`). The file is ADD-ONLY: line 1 is written once; a new title, model, thinking level or mode is an `agy-set` line, a refused
+  message an `agy-ignore` line, a Clear a `context-clear` event (`lane-file.ts` is how every reader applies them). agy's own conversation id
+  is per device, in `~/.youcoded/antigravity-ids/<id>.json`, never in the file. A file from before this is converted (written beside, renamed
+  over) before the Mesh first reads it, or at its next write. agy's private store is never read.
+- **With the Mesh on, these files sync like the assistant's chats** (chat kind `antigravity`, `shared/mesh-chat-kind.ts`): listed, watched and
+  typed into from another device. They do NOT move between devices yet (no move, no Continue here).
+- **The old GitHub sync and the backups never carry them** (`syncsTranscript: false`): no copy at turn end, no flush, no sweep, no materialize. Nothing about the chat leaves the
   computer through sync: its record (folder, tags, note) in `~/YouCoded/Personal/Conversations/antigravity/`, its name in
   `ConversationNames/antigravity/` and any `Handoffs/antigravity/` are kept out of the Personal space's git and out of the daily cloud backup
   (`sync-spaces/guards.ts` `PERSONAL_KEPT_HERE`, `daily-backup.ts` `backupExcludes`). Files an earlier build already sent are taken out of the

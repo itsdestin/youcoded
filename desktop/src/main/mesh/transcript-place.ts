@@ -15,6 +15,7 @@ import * as fsNode from 'node:fs';
 import { mkdirDurable, type Fs } from './store/fsio';
 import type { RuntimeKind } from './store/chain';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
+import { byKind, isMeshChatKind } from '../../shared/mesh-chat-kind';
 
 export interface ChatRootLike { runtime: RuntimeKind; dir: string }
 
@@ -23,7 +24,7 @@ export function splitChatId(chat: string): { runtime: RuntimeKind; id: string } 
   const i = chat.indexOf(':'); if (i < 1) return null;
   const runtime = chat.slice(0, i); const id = chat.slice(i + 1);
   // WHY the pattern: the id becomes a file name inside the app's folder; it must never contain a separator, a dot-dot or an empty name
-  if ((runtime !== 'claude-code' && runtime !== 'native') || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) || id.includes('..')) return null;
+  if (!isMeshChatKind(runtime) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) || id.includes('..')) return null;
   return { runtime, id };
 }
 
@@ -43,7 +44,7 @@ export async function findChatFile(fs: Fs, roots: ChatRootLike[], chat: string):
 /** The folder name the app's runtime uses for a project folder (Claude Code's rule, or YouCoded's own for native chats). Null when the chat's project is not known. */
 export function defaultProjectFolder(runtime: RuntimeKind, cwd: string | null): string | null {
   if (!cwd) return null;
-  return runtime === 'claude-code' ? ccProjectSlug(cwd) : nativeStoreSlug(cwd);
+  return byKind(runtime, { 'claude-code': ccProjectSlug, native: nativeStoreSlug, antigravity: nativeStoreSlug })(cwd);
 }
 
 /** Remove the leftovers of an earlier, interrupted placement of this file (only `<file>.tmp-<pid>-<n>` beside it). */

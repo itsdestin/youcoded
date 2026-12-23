@@ -84,7 +84,7 @@ describe('Antigravity permission card', () => {
   it('does not offer "this website only" for a download that follows links: here nothing checks where they lead', async () => {
     renderCard({ ...ask(['agy:always-allow']), input: { command: 'curl -L https://github.com/a' } } as ToolCallState);
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
-    await screen.findByText('curl -L https://github.com/a');
+    await screen.findAllByText('curl -L https://github.com/a');
     expect(document.body.textContent).not.toMatch(/github\.com only|must stay on/);
     cleanup();
     renderCard({ ...ask(['agy:always-allow']), input: { command: 'curl https://github.com/a' } } as ToolCallState);
@@ -119,16 +119,16 @@ describe('Antigravity question card', () => {
     const respond = vi.fn().mockResolvedValue(true);
     (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
     const question = (options: string[]) => ({ question: 'Which one?', header: '', multiSelect: false, options: options.map((label) => ({ label })) });
-    const tool = { toolUseId: 'call_1', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: 'agy:s1:1', input: { questions: [question(['red', 'blue']), question(['small', 'large'])] } } as unknown as ToolCallState;
+    const tool = { toolUseId: 'call_1', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: 'agy-s1-1', input: { questions: [question(['red', 'blue']), question(['small', 'large'])] } } as unknown as ToolCallState;
     render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
     fireEvent.click(screen.getByRole('button', { name: 'blue' }));
     fireEvent.click(screen.getByRole('button', { name: 'small' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
-    expect(respond.mock.calls[0]).toMatchObject(['agy:s1:1', { decision: { behavior: 'allow', updatedInput: { orderedAnswers: [{ answer: 'blue' }, { answer: 'small' }] } } }]);
+    expect(respond.mock.calls[0]).toMatchObject(['agy-s1-1', { decision: { behavior: 'allow', updatedInput: { orderedAnswers: [{ answer: 'blue' }, { answer: 'small' }] } } }]);
   });
 
-  it.each([['agy:s1:1', true], ['native-1', false], ['cc-1', false]])('%s: ticked options and typed text are sent apart only for Antigravity', async (requestId, apart) => {
+  it.each([['agy-s1-1', true], ['native-1', false], ['cc-1', false]])('%s: ticked options and typed text are sent apart only for Antigravity', async (requestId, apart) => {
     const respond = vi.fn().mockResolvedValue(true);
     (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
     const input = { questions: [{ question: 'Which?', header: '', multiSelect: true, options: [{ label: 'Red' }, { label: 'Red, Blue' }] }] };

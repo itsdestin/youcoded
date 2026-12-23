@@ -1,20 +1,24 @@
-// YouCoded's append-only copy of every Antigravity chat: header line, then TranscriptEvents (native SessionStore's shape). It is
-// the source for display and search; agy's private store is never read (Terms). Its own folder, a sibling of `sessions/`, so it
-// is never listed as a native chat.
+// YouCoded's add-only copy of every Antigravity chat: header line, then TranscriptEvents (native SessionStore's shape) and the
+// change lines of lane-file.ts. It is the source for display and search; agy's private store is never read (Terms). Its own folder,
+// a sibling of `sessions/`, so it is never listed as a native chat. These files sync between a person's devices, so nothing in
+// them may name anything that belongs to one device: agy's own conversation id is kept beside them, in `antigravity-ids/`.
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
 import { nativeStoreSlug } from '../slug-encoding';
+import { AGY_IGNORE, AGY_SET, AGY_SETTINGS, laneEvents, laneSettings, type AgySettings } from './lane-file';
 import type { TranscriptEvent } from '../../shared/types';
 
 export const AGY_LANE_DIR = 'antigravity-sessions';
+/** One small file per chat holding this device's agy conversation id. Never synced. */
+const AGY_ID_DIR = 'antigravity-ids';
 
 export interface AgySessionHeader {
   v: 1;
   provider: 'antigravity';
   /** YouCoded's own chat id (also the file name). */
   sessionId: string;
-  /** What `session/resume` takes; null until the first handshake. */
+  /** What `session/resume` takes on THIS device; null until the first handshake here. Read from `antigravity-ids/`, not the file. */
   acpSessionId: string | null;
   cwd: string;
   /** Absent = agy's default. */
@@ -71,17 +75,24 @@ function asHeader(value: unknown, sessionId?: string): AgySessionHeader | null {
 }
 
 export class AgyStore {
-  /** Per-file write queue: appends and the header rewrite never interleave. */
+  /** Per-file write queue. */
   private readonly chains = new Map<string, Promise<unknown>>();
   /** The streamed part being merged, per chat; flushed at any other event so disk order is screen order. */
   private readonly open = new Map<string, TranscriptEvent>();
-
-  /** A Clear whose write failed: retried later, else a reopen brings back what was cleared. `above` keeps the line's place. */
-  private readonly owed = new Map<string, { patch: HeaderPatch; line: TranscriptEvent; above: number | null }>();
+  /** Lines of a Clear whose write failed: written ahead of the next line, else a reopen brings back what was cleared. */
+  private readonly owed = new Map<string, unknown[]>();
+  /** Conversation ids this device has not managed to save yet; tried again with the next line. */
+  private readonly unsavedIds = new Map<string, string | null>();
+  /** Files already known to be in today's format. */
+  private readonly converted = new Set<string>();
 
   /** `homeRoot` is the user's home. */
-  constructor(homeRoot: string) { this.dir = path.join(homeRoot, '.youcoded', AGY_LANE_DIR); }
+  constructor(homeRoot: string) {
+    this.dir = path.join(homeRoot, '.youcoded', AGY_LANE_DIR);
+    this.idDir = path.join(homeRoot, '.youcoded', AGY_ID_DIR);
+  }
   private readonly dir: string;
+  private readonly idDir: string;
 
   get root(): string { return this.dir; }
   pathFor(cwd: string, sessionId: string): string { return path.join(this.dir, nativeStoreSlug(cwd), `${sessionId}.jsonl`); }
@@ -94,8 +105,14 @@ export class AgyStore {
     return next;
   }
 
-  /** A torn file without a final newline gets one first. */
-  private async appendLine(file: string, value: unknown): Promise<void> {
+  /** One write, owed lines first. A torn file without a final newline gets one. */
+  private async appendLines(file: string, values: unknown[]): Promise<void> {
+    await this.convert(file);
+    const sessionId = path.basename(file, '.jsonl');
+    if (this.unsavedIds.has(sessionId)) await this.writeAcpId(sessionId, this.unsavedIds.get(sessionId)!).catch(() => undefined /* benign: still held here, and tried again with the next line */);
+    const owed = this.owed.get(file);
+    const all = [...(owed ?? []), ...values];
+    if (all.length === 0) return;
     // Owner-only: whole conversations.
     await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     let prefix = '';
@@ -110,7 +127,72 @@ export class AgyStore {
         }
       } finally { await fh.close(); }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    await fs.promises.appendFile(file, prefix + JSON.stringify(value) + '\n', { encoding: 'utf8', mode: 0o600 });
+    try { await fs.promises.appendFile(file, prefix + all.map((v) => `${JSON.stringify(v)}\n`).join(''), { encoding: 'utf8', mode: 0o600 }); }
+    catch (error) {
+      // Lines said after an owed Clear wait behind it, so they are not lost and land below it.
+      if (owed) this.owed.set(file, all);
+      throw error;
+    }
+    this.owed.delete(file);
+  }
+
+  private idFile(sessionId: string): string { return path.join(this.idDir, `${sessionId}.json`); }
+
+  /** undefined = nothing recorded on this device. */
+  private async readAcpId(sessionId: string): Promise<string | null | undefined> {
+    if (this.unsavedIds.has(sessionId)) return this.unsavedIds.get(sessionId);
+    try {
+      const id = (JSON.parse(await fs.promises.readFile(this.idFile(sessionId), 'utf8')) as { acpSessionId?: unknown }).acpSessionId;
+      return typeof id === 'string' ? id : null;
+    } catch { return undefined; /* benign: no record (or an unreadable one): a resume then starts a new agy conversation from the saved copy */ }
+  }
+
+  private async writeAcpId(sessionId: string, acpSessionId: string | null): Promise<void> {
+    this.unsavedIds.set(sessionId, acpSessionId);
+    await fs.promises.mkdir(this.idDir, { recursive: true, mode: 0o700 });
+    await atomicWrite(this.idFile(sessionId), JSON.stringify({ acpSessionId }), { mode: 0o600 });
+    this.unsavedIds.delete(sessionId);
+  }
+
+  /**
+   * A file from before line 1 stopped holding agy's conversation id: record the id here, then write the file without it beside
+   * the old one and rename over it (atomicWrite). Stopping between the two leaves the old file whole, and the next try finishes.
+   */
+  private async convert(file: string): Promise<void> {
+    if (this.converted.has(file)) return;
+    let raw: string;
+    try { raw = await fs.promises.readFile(file, 'utf8'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+    const nl = raw.indexOf('\n');
+    let first: Record<string, unknown> | null = null;
+    try { first = JSON.parse(nl < 0 ? raw : raw.slice(0, nl)) as Record<string, unknown>; } catch { /* benign: a torn line 1 is not ours to repair */ }
+    const header = asHeader(first);
+    if (first && header && 'acpSessionId' in first) {
+      // A record already here is newer than line 1.
+      if (header.acpSessionId && await this.readAcpId(header.sessionId) === undefined) await this.writeAcpId(header.sessionId, header.acpSessionId);
+      const { acpSessionId: _moved, ...kept } = first;
+      await rewriteKeepingAppends(file, raw, JSON.stringify(kept) + (nl < 0 ? '\n' : raw.slice(nl)));
+    }
+    this.converted.add(file);
+  }
+
+  private async files(): Promise<Array<{ file: string; sessionId: string }>> {
+    const out: Array<{ file: string; sessionId: string }> = [];
+    let slugs: string[];
+    try { slugs = await fs.promises.readdir(this.dir); } catch { return out; }
+    for (const slug of slugs) {
+      let names: string[];
+      try { names = await fs.promises.readdir(path.join(this.dir, slug)); } catch { continue; }
+      for (const name of names) if (name.endsWith('.jsonl')) out.push({ file: path.join(this.dir, slug, name), sessionId: name.slice(0, -'.jsonl'.length) });
+    }
+    return out;
+  }
+
+  /** Every saved chat, before the files are offered to other devices. One that cannot be converted is left as it was. */
+  async convertAll(): Promise<{ failed: number }> {
+    let failed = 0;
+    for (const { file } of await this.files()) await this.enqueue(file, () => this.convert(file)).catch(() => { failed++; });
+    return { failed };
   }
 
   /** Never overwrites an existing chat. */
@@ -119,7 +201,9 @@ export class AgyStore {
     return this.enqueue(file, async () => {
       // Async: the main process never blocks.
       if (await fs.promises.access(file).then(() => true, () => false)) return;
-      await this.appendLine(file, header);
+      const { acpSessionId, ...line } = header;
+      if (acpSessionId) await this.writeAcpId(header.sessionId, acpSessionId);
+      await this.appendLines(file, [line]);
     });
   }
 
@@ -142,7 +226,7 @@ export class AgyStore {
     }
     // Both enqueued synchronously, or a later flush slips in first.
     const flushed = this.flush(cwd, event.sessionId);
-    const written = this.enqueue(file, async () => { await this.payOwed(file, event.sessionId); await this.appendLine(file, event); });
+    const written = this.enqueue(file, () => this.appendLines(file, [event]));
     // `written` cannot go unhandled: enqueue already observes it (pinned in agy-store.test.ts).
     return flushed.then(() => written);
   }
@@ -151,83 +235,91 @@ export class AgyStore {
   flush(cwd: string, sessionId: string): Promise<void> {
     const open = this.open.get(sessionId);
     const file = this.pathFor(cwd, sessionId);
-    // "flush returned" must mean every accepted write landed.
-    if (!open && this.owed.has(file)) return this.enqueue(file, () => this.payOwed(file, sessionId));
+    // "flush returned" must mean every accepted write landed. A still-owed Clear's failure was logged by its caller.
+    if (!open && this.owed.has(file)) return this.enqueue(file, () => this.appendLines(file, []).catch(() => undefined /* benign: still owed */));
     if (!open) return (this.chains.get(file) ?? Promise.resolve()).then(() => undefined);
     this.open.delete(sessionId);
-    return this.enqueue(file, async () => { await this.payOwed(file, sessionId); await this.appendLine(file, open); });
+    return this.enqueue(file, () => this.appendLines(file, [open]));
   }
 
-  /** Atomic rewrite of header fields; `line` is appended in the same replace (a Clear). */
+  /**
+   * Change the chat's settings, by adding lines; `line` (a Clear) goes in the same write. agy's conversation id is recorded on
+   * this device only. False = no such chat.
+   */
   updateHeader(cwd: string, sessionId: string, patch: HeaderPatch, line?: TranscriptEvent): Promise<boolean> {
     const file = this.pathFor(cwd, sessionId);
     // A part still merging belongs above the line.
     if (line) void this.flush(cwd, sessionId).catch(() => { /* benign: the part's own append already holds this rejection */ });
-    return this.enqueue(file, () => this.replaceFile(file, sessionId, patch, line));
+    return this.enqueue(file, async () => {
+      let lines: unknown[] = [];
+      let idFailure: unknown;
+      try {
+        await this.convert(file);
+        lines = await this.parse(file);
+        const header = asHeader(lines[0], sessionId);
+        if (!header) return false;
+        // WHY the id first: stopping in between must forget a cleared conversation, never keep agy remembering it.
+        if (patch.acpSessionId !== undefined && patch.acpSessionId !== await this.readAcpId(sessionId)) await this.writeAcpId(sessionId, patch.acpSessionId).catch((error) => { idFailure = error; });
+        const now: AgySettings = { ...header, ...laneSettings(lines) };
+        const set: AgySettings = {};
+        for (const key of AGY_SETTINGS) if (patch[key] !== undefined && patch[key] !== now[key]) set[key] = patch[key];
+        await this.appendLines(file, [...(line ? [line] : []), ...(Object.keys(set).length ? [{ type: AGY_SET, set, at: Date.now() }] : [])]);
+        if (idFailure) throw idFailure;
+        return true;
+      } catch (error) {
+        // Not when the line itself is already on disk (only the id failed, and that is held separately).
+        if (line && error !== idFailure && !this.owed.get(file)?.includes(line)) this.owed.set(file, [...(this.owed.get(file) ?? []), line]);
+        throw error;
+      }
+    });
   }
 
-  /** Runs in the file's queue; also carries an owed Clear. */
-  private async replaceFile(file: string, sessionId: string, patch: HeaderPatch, line?: TranscriptEvent): Promise<boolean> {
-    let above: number | null = null;
-    try {
-      let raw: string;
-      try { raw = await fs.promises.readFile(file, 'utf8'); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-      const [first, ...lines] = raw.split('\n');
-      if (lines.at(-1) === '') lines.pop();
-      above = lines.length;
-      const header = asHeader((() => { try { return JSON.parse(first); } catch { return null; } })(), sessionId);
-      if (!header) return false;
-      const owed = this.owed.get(file);
-      if (owed) lines.splice(owed.above ?? lines.length, 0, JSON.stringify(owed.line));
-      if (line) lines.push(JSON.stringify(line));
-      await rewriteKeepingAppends(file, raw, [JSON.stringify({ ...header, ...owed?.patch, ...patch }), ...lines].map((l) => `${l}\n`).join(''));
-      this.owed.delete(file);
-      return true;
-    } catch (error) {
-      if (line) this.owed.set(file, { patch, line, above }); // a second Clear replaces an owed one: it is the one that counts
-      throw error;
-    }
-  }
-
-  // A failure stays owed.
-  private async payOwed(file: string, sessionId: string): Promise<void> {
-    if (this.owed.has(file)) await this.replaceFile(file, sessionId, {}).catch(() => undefined /* benign: still owed; the Clear's own failure was logged by its caller */);
-  }
-
-  /** Remove the user's line agy refused, by uuid. */
+  /** Leave out the user's line agy refused, by uuid. */
   async retract(cwd: string, sessionId: string, uuid: string): Promise<boolean> {
     await this.flush(cwd, sessionId);
     const file = this.pathFor(cwd, sessionId);
     return this.enqueue(file, async () => {
-      let raw: string;
-      try { raw = await fs.promises.readFile(file, 'utf8'); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-      const lines = raw.split('\n');
-      const kept = lines.filter((l) => { try { return (JSON.parse(l) as { uuid?: unknown }).uuid !== uuid; } catch { return true; } });
-      if (kept.length === lines.length) return false;
-      await rewriteKeepingAppends(file, raw, kept.join('\n'));
+      const there = laneEvents<{ uuid?: unknown }>((await this.parse(file)).slice(1)).some((l) => l.uuid === uuid);
+      if (!there) return false;
+      await this.appendLines(file, [{ type: AGY_IGNORE, uuid, at: Date.now() }]);
       return true;
     });
   }
   // Readers: a torn line is skipped, a missing file is "no chat".
 
-  /** Every event line after the header, in order. WHY it flushes first: a history page asked mid-reply must include the part still being merged. */
+  /** The events of one saved file (locate()'s `path`): its folder is not always the one its line 1 names. */
+  async eventsIn(file: string): Promise<TranscriptEvent[]> {
+    return laneEvents<TranscriptEvent>((await this.readLines(file)).slice(1));
+  }
+
+  /** The chat's events in order. WHY it flushes first: a history page asked mid-reply must include the part still being merged. */
   async readEvents(cwd: string, sessionId: string): Promise<TranscriptEvent[]> {
     await this.flush(cwd, sessionId);
-    const lines = await this.readLines(this.pathFor(cwd, sessionId));
-    return lines.slice(1).filter((l): l is TranscriptEvent => !!l && typeof (l as { type?: unknown }).type === 'string');
+    return laneEvents<TranscriptEvent>((await this.readLines(this.pathFor(cwd, sessionId))).slice(1));
   }
 
   async readHeader(cwd: string, sessionId: string): Promise<AgySessionHeader | null> {
-    return asHeader((await this.readLines(this.pathFor(cwd, sessionId)))[0], sessionId);
+    return this.headerOf(await this.readLines(this.pathFor(cwd, sessionId)), sessionId);
+  }
+
+  /** Line 1, with the later changes and this device's agy conversation id applied. */
+  private async headerOf(lines: unknown[], sessionId: string): Promise<AgySessionHeader | null> {
+    const header = asHeader(lines[0], sessionId);
+    if (!header) return null;
+    const id = await this.readAcpId(sessionId);
+    // No record: only a file not yet converted still says it on line 1.
+    return { ...header, ...laneSettings(lines), acpSessionId: id === undefined ? header.acpSessionId : id };
+  }
+
+  private async parse(file: string): Promise<unknown[]> {
+    try { return parseLaneLines(await fs.promises.readFile(file, 'utf8')); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
   }
 
   private async readLines(file: string): Promise<unknown[]> {
     // A read must see every write already accepted.
     await (this.chains.get(file) ?? Promise.resolve());
-    try { return parseLaneLines(await fs.promises.readFile(file, 'utf8')); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+    return this.parse(file);
   }
 
   /** Find a chat by id alone (callers such as the Resume click know the id, not always the folder). Null when no such chat. */
@@ -245,20 +337,12 @@ export class AgyStore {
     return best;
   }
 
-  /** Newest first; reads only line 1 of each file. */
+  /** Newest first. */
   async list(): Promise<AgyStoreEntry[]> {
     const out: AgyStoreEntry[] = [];
-    let slugs: string[];
-    try { slugs = await fs.promises.readdir(this.dir); } catch { return out; }
-    for (const slug of slugs) {
-      let files: string[];
-      try { files = await fs.promises.readdir(path.join(this.dir, slug)); } catch { continue; }
-      for (const name of files) {
-        if (!name.endsWith('.jsonl')) continue;
-        const file = path.join(this.dir, slug, name);
-        const entry = await this.entryFor(file, name.slice(0, -'.jsonl'.length));
-        if (entry) out.push(entry);
-      }
+    for (const { file, sessionId } of await this.files()) {
+      const entry = await this.entryFor(file, sessionId);
+      if (entry) out.push(entry);
     }
     return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
   }
@@ -266,17 +350,13 @@ export class AgyStore {
   private async entryFor(file: string, sessionId: string): Promise<AgyStoreEntry | null> {
     try {
       const fh = await fs.promises.open(file, 'r');
-      try {
-        const st = await fh.stat();
-        const buf = Buffer.alloc(Math.min(st.size, 65536));
-        const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-        const head = buf.toString('utf8', 0, bytesRead);
-        const nl = head.indexOf('\n');
-        // A header longer than the window is treated as not ours.
-        if (nl < 0 && bytesRead < st.size) return null;
-        const header = asHeader(JSON.parse(nl < 0 ? head : head.slice(0, nl)), sessionId);
-        return header ? { ...header, mtimeMs: st.mtimeMs, sizeBytes: st.size, path: file } : null;
-      } finally { await fh.close(); }
+      let st: fs.Stats; let text: string;
+      try { st = await fh.stat(); text = await fh.readFile('utf8'); } finally { await fh.close(); }
+      // Only line 1 and the change lines are parsed: the list reads every chat.
+      const rows = text.split('\n');
+      const lines = parseLaneLines([rows[0], ...rows.slice(1).filter((l) => l.startsWith(`{"type":"${AGY_SET}"`))].join('\n'));
+      const header = await this.headerOf(lines, sessionId);
+      return header ? { ...header, mtimeMs: st.mtimeMs, sizeBytes: st.size, path: file } : null;
     } catch { return null; /* benign: a torn or foreign file is simply not a listed chat */ }
   }
 }

@@ -159,14 +159,21 @@ describe('Resume on Next Launch', () => {
 });
 
 describe('an Antigravity chat with the Mesh on', () => {
-  // Destin: these chats stay on one device. A stand-in Mesh that writes down every question it is asked: starting one must ask none.
+  // A stand-in Mesh that writes down every question it is asked: reopening one asks what an assistant chat's reopening asks.
   afterEach(() => setActiveMeshUi(null));
-  it('is reopened without asking the Mesh anything', async () => {
-    const asked: string[] = [];
-    setActiveMeshUi(new Proxy({}, { get: (_t, name) => (name === 'then' ? undefined : (...args: unknown[]) => { asked.push(String(name)); return name === 'chatKeyFor' ? `claude-code:${String(args[1])}` : Promise.resolve(null); }) }) as never);
+  const standIn = (answers: Record<string, unknown>, asked: unknown[][]) => setActiveMeshUi(new Proxy({}, { get: (_t, name) => (name === 'then' ? undefined : (...args: unknown[]) => { asked.push([String(name), ...args]); return Promise.resolve(answers[String(name)] ?? null); }) }) as never);
+
+  it('is reopened only after asking whether another device has it, under its own kind of id', async () => {
+    const asked: unknown[][] = [];
+    standIn({}, asked);
     const { failed } = await openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } });
     expect(failed).toBeUndefined();
-    expect(asked).toEqual([]);
+    expect(asked[0]).toEqual(['chatElsewhere', 'antigravity', CHAT]);
+  });
+
+  it('is not started here while another device has it', async () => {
+    standIn({ chatElsewhere: `antigravity:${CHAT}` }, []);
+    await expect(openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } })).rejects.toThrow(`mesh-chat-elsewhere:antigravity:${CHAT}`);
   });
 });
 

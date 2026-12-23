@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import { parseTranscriptLine, emptyTurnUsageTally } from './transcript-watcher';
 import { SubagentIndex } from './subagent-index';
 import { SubagentWatcher } from './subagent-watcher';
+import { ignoredInText } from './agy/lane-file';
 import type { PageCursor, TranscriptEvent, TranscriptPageResult } from '../shared/types';
 
 /**
@@ -119,6 +120,15 @@ export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPage
     }
     const hasMore = startByte > 0;
 
+    // Antigravity's add-only files withdraw a message with a later line, which can sit just past an older page's end.
+    let ignored = new Set<string>();
+    // AGY-SILENT-DEFAULT: a file format, not a provider: Antigravity's saved file is read as 'native', and agy has no other
+    if (format === 'native') {
+      const after = Buffer.alloc(Math.max(0, Math.min(size - end, 256 * 1024)));
+      if (after.length) await handle.read(after, 0, after.length, end);
+      ignored = ignoredInText(`${lines.map((l) => l.text).join('\n')}\n${after.toString('utf8')}`);
+    }
+
     // --- 2. Parse [startByte, end) forward --------------------------------
     // Dedup as the live tailer does: CC rewrites a uuid as a message grows, so repeats skip assistant-text only.
     const events: TranscriptEvent[] = [];
@@ -135,7 +145,7 @@ export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPage
       if (!line) continue;
       // 'recorded': history keeps its own times, not the read time.
       const parsed = format === 'native' ? nativeLineEvents(line, sessionId) : parseTranscriptLine(line, sessionId, pageUsage, 'recorded');
-      if (parsed.length === 0) continue;
+      if (parsed.length === 0 || ignored.has(parsed[0].uuid)) continue;
       const lineUuid = parsed[0].uuid;
       const isRepeat = !!lineUuid && seenUuids.has(lineUuid);
       // A repeated native line is a duplicate write.

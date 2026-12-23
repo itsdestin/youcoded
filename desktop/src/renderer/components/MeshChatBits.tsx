@@ -15,6 +15,7 @@ import { deviceLabel, failureWords, watchWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
+import { canMove } from '../../shared/mesh-chat-kind';
 
 /** What the chip says. WHY one shared rule (mesh-words `deviceLabel`): the status-bar chip and this row must name this device and the others the same way. */
 const rowLabel = (f: MeshChatFact): string => deviceLabel({ name: f.deviceName, isThis: f.isThisDevice, offline: !f.deviceOnline });
@@ -92,8 +93,9 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   useEscClose(!!prompt, onClose);
   if (!prompt) return null;
   const { fact, busy, failure } = prompt;
-  const away = prompt.kind === 'away';
-  const name = away ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
+  // An Antigravity chat cannot move between devices yet, so like a chat that is not here it can only be waited for.
+  const away = prompt.kind === 'away' || !canMove(fact.runtime);
+  const name = prompt.kind === 'away' ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
   return (
     <Dialog open onClose={onClose} layer={3} size="panel" title={`${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (

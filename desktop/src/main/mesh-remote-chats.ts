@@ -23,6 +23,7 @@ import { WATCH_CALLS, type MeshWatchCallResult } from '../shared/mesh-watch-type
 import { PROMPT_REFUSAL_COPY, type PromptAnswerRequest, type PromptAnswerResult, type PromptRefusal } from '../shared/prompt-answer-types';
 import type { AudienceFills } from './audience-fill';
 import type { ProxyState, SessionProxy } from './mesh/watch/proxy';
+import { canMove, meshKindOf } from '../shared/mesh-chat-kind';
 
 /** What a window is told about a watched chat's connection. DATA only (the screens that draw it come from approved designs later). */
 export interface WatchStateEvent {
@@ -39,6 +40,8 @@ export interface WatchStateEvent {
   refused?: { what: string; reason: string };
   /** Destin, watching deck W-13: full parity. The chat's OWN numbers as the device running it reads them (context %, usage windows, git branch, session stats). Absent until the first set has arrived: a screen never shows this device's numbers for this chat. */
   status?: Record<string, unknown>;
+  /** True for a chat that cannot move to another device yet (Antigravity): no screen offers to carry it on here. */
+  stays?: true;
 }
 
 export interface RemoteChatsDeps {
@@ -150,7 +153,7 @@ export class RemoteChats {
    * Show a chat that runs on another device in a window: waits for the host's first fill, then announces the chat to the window as an ordinary new session. Fails by name
    * when the host will not serve it (not hosted, gone, too old, unreachable) and closes the proxy so nothing keeps listening.
    */
-  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native'; replacesTab?: string; /** asked once the device answered: false = the open is no longer wanted */ stillWanted?: () => boolean } = {}): Promise<ShowResult> {
+  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' | 'antigravity'; replacesTab?: string; /** asked once the device answered: false = the open is no longer wanted */ stillWanted?: () => boolean } = {}): Promise<ShowResult> {
     const windowId = o.windowId ?? this.#d.defaultWindowId();
     if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
     // WHY first (one tab per chat): the watching client hands out the SAME proxy for a version it already watches. A second show of it ("Open chat" and the automatic open of a moved chat racing) would wait for a fill that never comes again, and must never announce a second tab.
@@ -570,7 +573,7 @@ if (r.state === 'sent') {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(canMove(meshKindOf(e.info.provider)) ? {} : { stays: true as const }), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
   private onStatus(e: Entry, s: unknown): void {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
     // WHY: the device running the chat bumps `metaRev` when its pin / complete / tags / note change; the window's Session details reads them again (it listens for this same event a local change sends).

@@ -17,7 +17,7 @@ export function bindPermissionHooks(relay: HookRelay | undefined): void { hookRe
 /** Answer one ask on THIS device: the native broker first, then the Claude Code hook relay. The one body of `permission:respond`, also used when a card answered from another device is carried out here (mesh-prompt-answer.ts). */
 export function respondToAsk(requestId: string, decision: object, ctx: { runtime?: { nativeHost: { respondPermission(id: string, d: Record<string, unknown>): boolean }; agy?: { respondPermission(id: string, d: Record<string, unknown>): boolean } } | null }): boolean {
   if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
-  // Antigravity asks ('agy:<chat id>:<ask id>', unique across chats, so routing is exact) answer through their own manager before the hook relay is tried.
+  // Antigravity asks ('agy-<random>', unique across chats, so routing is exact) answer through their own manager before the hook relay is tried.
   if (ctx.runtime?.agy?.respondPermission(requestId, decision as Record<string, unknown>)) return true;
   // An outside-file comment answer may carry "Allow for this chat"; it is recorded and stripped here, since
   // Claude Code's hook answer has no such field.
