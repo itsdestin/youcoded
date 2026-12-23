@@ -307,6 +307,7 @@ export class ChatFeed {
       reportFailure({ what: 'look at a chat file', cause: e, where: 'mesh.chat-feed' }); return;
     }
     if (!st.isFile()) return;                            // a link or anything else is never followed
+    if (this.#o.ignore?.(file, st.size, st.mtimeMs)) return;
     const chatId = this.#o.binding?.chatOf(file) ?? `${root.runtime}:${path.basename(file, '.jsonl')}`;
     // WHY the older file of a bound chat is skipped: this device resumes the chat from the file it was bound to; the older one differs from the chat and must stay untouched and unread
     const boundTo = this.#o.binding?.fileFor(chatId) ?? null;

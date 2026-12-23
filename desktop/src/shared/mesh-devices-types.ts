@@ -396,6 +396,7 @@ export interface MeshChannelTypes {
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
   'mesh:unsent': { request: MeshUnsentRequest; response: MeshUnsentRow[] };
   'mesh:resume-second-version': { request: MeshResumeVersionRequest; response: MeshContinueResult };
+  'mesh:delete-second-version': { request: MeshResumeVersionRequest; response: MeshAck };
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };

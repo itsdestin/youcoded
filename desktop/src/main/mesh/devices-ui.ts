@@ -6,6 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import { erasedUpTo } from './version-erase';
 import { stillListed } from './version-done';
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
@@ -357,7 +358,7 @@ export class MeshDevicesUi {
       const row = rows.find((r) => r.chatId === f.chatId);
       const others: NonNullable<typeof row>['versions'] = [];
       for (const v of row?.mainVersion ? row.versions : []) {
-        if (v.version !== row!.mainVersion && v.lines > 0 && (await stillListed(row!.flags, row!.runtime, v, (from, to) => svc.chatLines(v.version, from, to)))) others.push(v);
+        if (v.version !== row!.mainVersion && v.lines > 0 && erasedUpTo(row!.flags, v.version) === null && (await stillListed(row!.flags, row!.runtime, v, (from, to) => svc.chatLines(v.version, from, to)))) others.push(v);
       }
       if (others.length) f.secondVersions = others.map((v) => ({ version: v.version, ...(v.writerName ? { deviceName: v.writerName } : {}) }));
     }
@@ -561,6 +562,12 @@ export class MeshDevicesUi {
     const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
     const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: f.model } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
+  }
+
+  /** "Delete this version". */
+  async deleteSecondVersion(chatId: string, version: string): Promise<MeshAck> {
+    const r = await this.#svc.deleteVersion(chatId, version);
+    return r.ok ? { ok: true } : { ok: false, failure: { reason: r.why } };
   }
 
   /** "Resume conversation" on another version: the new chat, and what the window needs to open it. */
