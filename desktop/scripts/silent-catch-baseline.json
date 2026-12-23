@@ -1085,7 +1085,6 @@
   "main/update-installer.ts": {
     "cleanupActive": 2,
     "startDownload": 1,
-    "cancelDownload": 1,
     "cleanupStaleDownloads": 1,
     "findCachedDownload": 1,
     "spawnDetached": 2

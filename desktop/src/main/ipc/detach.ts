@@ -185,6 +185,8 @@ function makeOps(deps: DetachDeps) {
 
   // Drop landed on another window's SessionStrip — move ownership there.
   const dragDropped = (evt: Evt, payload: { sessionId: string; targetWindowId: number; insertIndex: number }): void => {
+    // Without this a crashed tab dragged away closes its own window: it owns no live chat.
+    if (ended(payload.sessionId)) { stopCursorTicker(); return; }
     transferOwnership(payload.sessionId, evt.sender.id, payload.targetWindowId, /*freshWindow*/ false);
     maybeAutoCloseEmpty(evt.sender.id);
     stopCursorTicker();

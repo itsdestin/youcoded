@@ -30,9 +30,9 @@ export function setSessionLostListener(fn: SessionLostListener | null): void { s
  *  in" with every call failing. Never silent. Logs and notifies once per burst (only the first
  *  finds a token). A sign-out the person chose does not come through here. */
 export function clearSessionAfter401(store: MarketplaceAuthStore, surface: string, serverMessage: string): void {
-  const hadSession = store.getToken() !== null;
+  // No token also covers a sign-in file that could not be read just then; writing over it would sign the person out.
+  if (store.getToken() === null) return;
   store.signOut();
-  if (!hadSession) return;
   log('WARN', 'Auth', 'account session cleared — a call came back 401', {
     surface,
     // Capped: a non-JSON body (a captive portal's HTML page) arrives whole and would flood the log.
