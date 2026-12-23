@@ -30,7 +30,9 @@ android.openTailscale |  | {"opened":false} | {"opened":false} | {"opened":false
 android.removePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.savePairedDevice |  | "<undefined>" | "<undefined>" | "<undefined>"
 android.scanQr |  | null | null | null
+android.sharedPaths |  | [] | [] | []
 android.tailscaleStatus |  | {"on":null} | {"on":null} | {"on":null}
+android.takeShared |  | null | null | null
 antigravity.cancelSignIn | antigravity:cancel-sign-in "<undefined>" wait 30000 | = | = | reject unsupported
 antigravity.install#0 | antigravity:install "<undefined>" wait 30000 | = | = | reject unsupported
 antigravity.install#1 | antigravity:install "s0" wait 30000 | = | = | reject unsupported
