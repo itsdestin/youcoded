@@ -24,6 +24,12 @@ function toolResult(toolUseId: string, opts: { isError?: boolean; sessionId?: st
     { sessionId: opts.sessionId ?? 'sess-1', uuid: `r-${toolUseId}`, timestamp: Date.now() });
 }
 
+/** A call and its successful answer: a change is recorded only once it happened. */
+function ran(tracker: { handle: (e: ReturnType<typeof ev>) => void }, i: number, opts: Parameters<typeof toolUse>[1] = {}) {
+  tracker.handle(toolUse(i, opts));
+  tracker.handle(toolResult(opts.toolUseId ?? `toolu_${i}`, { sessionId: opts.sessionId }));
+}
+
 function makeTracker(overrides: Partial<Parameters<typeof createArtifactToolUseTracker>[0]> = {}) {
   const appendVersion = vi.fn().mockResolvedValue({ ok: true });
   const listSession = vi.fn().mockResolvedValue({ ok: true, artifacts: [{ id: 'a1' }] });
@@ -47,7 +53,7 @@ afterEach(() => { vi.useRealTimers(); });
 describe('artifact tool-use tracker', () => {
   it('a 1,000-event replay burst refreshes the session drawer ONCE, not 1,000 times', async () => {
     const { tracker, appendVersion, listSession, onSessionArtifacts } = makeTracker();
-    for (let i = 0; i < 1000; i++) tracker.handle(toolUse(i));
+    for (let i = 0; i < 1000; i++) ran(tracker, i);
     // Every event still records its version (main coalesces those)...
     expect(appendVersion).toHaveBeenCalledTimes(1000);
     // ...but the drawer refresh waits for the burst to settle.
@@ -61,7 +67,7 @@ describe('artifact tool-use tracker', () => {
 
   it('every append carries the transcript toolUseId — the replay-dedupe key main uses', () => {
     const { tracker, appendVersion } = makeTracker();
-    tracker.handle(toolUse(1, { tool: 'Write', toolUseId: 'toolu_abc' }));
+    ran(tracker, 1, { tool: 'Write', toolUseId: 'toolu_abc' });
     expect(appendVersion).toHaveBeenCalledWith(ROOT, 'sess-1', expect.objectContaining({
       type: 'create',
       toolUseId: 'toolu_abc',
@@ -71,7 +77,7 @@ describe('artifact tool-use tracker', () => {
 
   it('refreshes each session separately when a burst spans two sessions', async () => {
     const { tracker, listSession } = makeTracker();
-    for (let i = 0; i < 20; i++) tracker.handle(toolUse(i, { sessionId: i % 2 ? 'sess-1' : 'sess-2' }));
+    for (let i = 0; i < 20; i++) ran(tracker, i, { sessionId: i % 2 ? 'sess-1' : 'sess-2' });
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(2);
     expect(listSession.mock.calls.map((c) => c[0]).sort()).toEqual(['sess-1', 'sess-2']);
@@ -79,26 +85,26 @@ describe('artifact tool-use tracker', () => {
 
   it('a steady trickle refreshes again after each quiet period (debounce, not throttle-once)', async () => {
     const { tracker, listSession } = makeTracker();
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(1);
-    tracker.handle(toolUse(2));
+    ran(tracker, 2);
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(2);
   });
 
   it('a failed append still schedules the refresh (the drawer must not go stale on one error)', async () => {
     const { tracker, listSession } = makeTracker({ appendVersion: vi.fn().mockRejectedValue(new Error('nope')) });
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(1);
   });
 
   it('dispose() cancels a pending refresh and ignores later events', async () => {
     const { tracker, appendVersion, listSession } = makeTracker();
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     tracker.dispose();
-    tracker.handle(toolUse(2));
+    ran(tracker, 2);
     await vi.advanceTimersByTimeAsync(300);
     expect(appendVersion).toHaveBeenCalledTimes(1);
     expect(listSession).not.toHaveBeenCalled();
@@ -109,14 +115,14 @@ describe('artifact tool-use tracker', () => {
   it('a refresh that lands after its tab closed is dropped; a resumed tab with the same id still loads', async () => {
     let sessions = [{ id: 'sess-1', cwd: ROOT }];
     const { tracker, listSession, onSessionArtifacts } = makeTracker({ getSessions: () => sessions });
-    tracker.handle(toolUse(1));
+    ran(tracker, 1);
     sessions = []; // the tab closes before the debounced refresh runs
     await vi.advanceTimersByTimeAsync(300);
     expect(listSession).toHaveBeenCalledTimes(1);
     expect(onSessionArtifacts).not.toHaveBeenCalled();
 
     sessions = [{ id: 'sess-1', cwd: ROOT }]; // resumed, same id
-    tracker.handle(toolUse(2));
+    ran(tracker, 2);
     await vi.advanceTimersByTimeAsync(300);
     expect(onSessionArtifacts).toHaveBeenCalledWith('sess-1', [{ id: 'a1' }]);
   });
@@ -144,11 +150,20 @@ describe('artifact tool-use tracker', () => {
 
     it('maps Write → create and Edit/MultiEdit → edit', () => {
       const { tracker, appendVersion } = makeTracker();
-      tracker.handle(toolUse(1, { tool: 'Write' }));
-      tracker.handle(toolUse(2, { tool: 'Edit' }));
-      tracker.handle(toolUse(3, { tool: 'MultiEdit' }));
+      ran(tracker, 1, { tool: 'Write' });
+      ran(tracker, 2, { tool: 'Edit' });
+      ran(tracker, 3, { tool: 'MultiEdit' });
       expect(appendVersion.mock.calls.map((c) => c[2].type)).toEqual(['create', 'edit', 'edit']);
     });
+  });
+
+  it.each(['Write', 'Edit', 'MultiEdit'])('%s is listed only once it worked: a refused or failed one leaves no trace', (tool) => {
+    const { tracker, appendVersion } = makeTracker();
+    tracker.handle(toolUse(1, { tool, toolUseId: 'refused', path: `${ROOT}/never.md` }));
+    expect(appendVersion).not.toHaveBeenCalled();
+    tracker.handle(toolResult('refused', { isError: true }));
+    tracker.handle(toolResult('refused'));
+    expect(appendVersion).not.toHaveBeenCalled();
   });
 
   it('MakeDocument is recorded as a new file only once it worked', () => {

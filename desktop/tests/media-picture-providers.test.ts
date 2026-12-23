@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { makePicture as orPicture } from '../src/main/media/providers/openrouter';
 import { makePicture as oaiPicture } from '../src/main/media/providers/openai';
 import { makePicture as gPicture } from '../src/main/media/providers/google';
-import { MediaProviderError, MediaAbortError } from '../src/main/media/errors';
+import { MediaProviderError, MediaKeyError, MediaAbortError } from '../src/main/media/errors';
 import { sendOnce, sendOnceBytes, PAID_REQUEST_TIMEOUT_MS } from '../src/main/media/providers/common';
 import { pngBytes, jpegBytes, b64 } from './media-image-fixtures';
 
@@ -322,5 +322,22 @@ describe('a paid request that never gets an answer', () => {
   });
   it('is generous: longer than the slowest picture the services take (about two minutes)', () => {
     expect(PAID_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(240_000);
+  });
+});
+
+describe('a key the service turns away', () => {
+  const badGoogle = { error: { code: 400, message: 'API key not valid.', details: [{ reason: 'API_KEY_INVALID' }] } };
+  it.each([
+    ['OpenRouter', () => orPicture({ ...base, model: 'black-forest-labs/flux-3-image', fetch: fx(json(401, { error: { message: 'No auth' } })) as any })],
+    ['OpenAI', () => oaiPicture({ ...base, model: 'gpt-image-2', fetch: fx(json(401, { error: { message: 'Incorrect API key' } })) as any })],
+    ['Google', () => gPicture({ ...base, model: 'gemini-3-image', fetch: fx(json(400, badGoogle)) as any })],
+  ])('%s is "not set up" and says it was the key', async (service, run) => {
+    const e = await fails(run());
+    expect(e).toBeInstanceOf(MediaKeyError);
+    expect(e.kind).toBe('not-set-up');
+    expect(e.message).toBe(`${service} didn't accept your key.`);
+  });
+  it('OpenRouter 403 stays unknown: it can mean moderation', async () => {
+    expect((await fails(orPicture({ ...base, model: 'black-forest-labs/flux-3-image', fetch: fx(json(403, { error: { message: 'no' } })) as any }))).kind).toBe('unknown');
   });
 });

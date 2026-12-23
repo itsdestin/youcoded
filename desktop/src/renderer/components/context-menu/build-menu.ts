@@ -1,4 +1,4 @@
-import { getCapabilities, isAndroid } from '../../platform';
+import { getCapabilities } from '../../platform';
 import { openFile } from '../../utils/open-file';
 import { LONG_PASTE_CHARS } from '../../../shared/pasted-text';
 import { PASTE_TEXT_EVENT } from '../composer/use-long-paste';
@@ -6,7 +6,7 @@ import { readAloud } from '../read-aloud/instance';
 import { speakableFromElement } from '../read-aloud/speakable';
 import { getSheetSelectionText } from '../artifact-views/artifact-find-bridge';
 import { copyText, readText, canCopyImageHere, copyImageFromPage } from './clipboard';
-import { canCopyMadePicture, canOpenMedia, canRevealMedia, copyMadePicture, openMedia, revealMedia, saveMadePicture } from '../media/media-actions';
+import { canCopyMadePicture, canOpenMedia, canRevealMedia, canSaveMadeCopy, copyMadePicture, openMedia, revealMedia, saveMadePicture } from '../media/media-actions';
 import { announce } from '../../utils/announce';
 import { chipPathOf, selectionTextWithChipPaths, FORMULA_SELECTOR } from './chip-copy';
 import { editorViewFor } from '../artifact-views/cm/editor-registry';
@@ -319,8 +319,8 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
     const name = img.getAttribute('data-media-name') || 'picture.png';
     const done = (ok: boolean, what: string) => { if (!ok) announce(`Couldn't ${what} that picture.`); };
     if (canCopyMadePicture()) entries.push({ type: 'item', id: 'copy-image', label: 'Copy image', icon: 'copy', disabled: !src, run: async () => done(await copyMadePicture(src), 'copy') });
-    // Not in the Android app: its web view ignores a download of the page's own bytes. Open file's viewer saves it.
-    if (!isAndroid()) entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: async () => done(await saveMadePicture(madeSession, madeId, src, name), 'save') });
+    // Open file's viewer can save it in the Android app, where a Save row would do nothing.
+    if (canSaveMadeCopy()) entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: async () => done(await saveMadePicture(madeSession, madeId, src, name), 'save') });
     if (canOpenMedia()) entries.push({ type: 'item', id: 'open-file', label: 'Open file', icon: 'open', run: async () => done(await openMedia(madeSession, madeId), 'open') });
     // Computer only: a phone has no folder to open.
     if (getCapabilities().openInOs && canRevealMedia()) entries.push({ type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: async () => done(await revealMedia(madeSession, madeId), 'show') });

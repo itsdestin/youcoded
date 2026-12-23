@@ -18,7 +18,7 @@ function install(query = '/', scenario: 'default' | 'empty' | 'stress' = 'defaul
   return window.claude as Window['claude'] & { voiceVocabulary: { get: () => Promise<string[]>; save: (phrases: string[]) => Promise<void> } };
 }
 function mount(phase: 'idle' | 'listening' = 'idle') {
-  const handlers = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn() };
+  const handlers = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onCancelDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn() };
   render(<EscCloseProvider><VoiceButton phase={phase} readiness={{ state: 'ready', engine: 'Parakeet' }} level={0} seconds={0} error={null} {...handlers} /></EscCloseProvider>);
   return handlers;
 }
@@ -192,5 +192,20 @@ describe('Voice vocabulary preview', () => {
     mount();
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Speak your message' }));
     expect(screen.queryByRole('dialog', { name: 'Voice vocabulary' })).toBeNull();
+  });
+});
+
+describe('a word the recogniser cannot take', () => {
+  it.each(['AC/DC', 'note: later', 'x'.repeat(257)])('%s stays in the box with the rule, and is never saved', async (bad) => {
+    const claude = install('/', 'empty');
+    const save = vi.spyOn(claude.voiceVocabulary, 'save');
+    const field = await open();
+    add(field, bad);
+    expect((field as HTMLInputElement).value).toBe(bad);
+    expect(screen.getByText('A word can’t contain / or : and can be up to 256 characters.')).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    add(field, 'Parakeet');
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.arrayContaining(['Parakeet'])));
+    expect(save.mock.calls[0][0]).not.toContain(bad);
   });
 });

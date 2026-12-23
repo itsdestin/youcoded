@@ -107,3 +107,29 @@ describe('the floor stop carries the right kind', () => {
   });
   it('other tools are not stopped', () => { expect(protectedConfigStop('Read', path.join(HOME, '.youcoded', 'permissions.json'), CWD, false)).toBeUndefined(); });
 });
+
+// WHY: an automation's run works in ~/.youcoded/automations/work/<id>. Without this every file it wrote there,
+// its own notes included, stopped the run to ask the person.
+describe('an automation run\'s own work folder', () => {
+  const home = os.homedir();
+  const own = path.join(home, '.youcoded', 'automations', 'work', 'job-1');
+  const stop = (tool: string, subject: string, cwd = own) => protectedConfigStop(tool, subject, cwd, tool === 'Bash');
+
+  it('is its to write in', () => {
+    expect(stop('Write', 'note.txt')).toBeUndefined();
+    expect(stop('Edit', path.join(own, 'sub', 'list.md'))).toBeUndefined();
+    expect(stop('Bash', 'echo morning > out.txt')).toBeUndefined();
+  });
+
+  it('opens nothing else under .youcoded', () => {
+    // The permission list, another run's folder, and the brief and server list beside the folders.
+    for (const p of ['../../jobs.json', '../job-2/x', '../job-1.brief.txt', '../job-1.mcp.json', path.join(home, '.youcoded', 'permissions.json')]) {
+      expect(stop('Write', p)).toBe('protected-config');
+    }
+    expect(stop('Write', '.git/hooks/pre-commit')).toBe('protected-config');
+    expect(stop('Write', '.claude/settings.json')).toBe('protected-config');
+    expect(stop('Bash', 'echo x > ../../jobs.json')).toBe('protected-config');
+    // A chat somewhere else gets no such door.
+    expect(stop('Write', path.join(own, 'note.txt'), path.join(home, 'projects'))).toBe('protected-config');
+  });
+});
