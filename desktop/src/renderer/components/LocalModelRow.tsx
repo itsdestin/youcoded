@@ -21,7 +21,7 @@ function percentOf(onDisk: number, total: number | null): number | null {
 }
 
 /** Name without the quality tag and split marker (-00001-of-00004). */
-function displayName(model: InstalledLocalModel): string {
+export function displayName(model: InstalledLocalModel): string {
   let name = stripSplitSuffix(model.id);
   if (model.quant) {
     const at = name.toLowerCase().lastIndexOf(`-${model.quant.toLowerCase()}`);

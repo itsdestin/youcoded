@@ -1076,3 +1076,28 @@ describe('ModelPicker — placed in the visible area when a keyboard shortens it
     } finally { spy.mockRestore(); }
   });
 });
+
+// First run: the model just chosen is still downloading, so no model can be picked yet.
+describe('ModelPicker — a model that is still downloading', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('is listed with its progress, instead of "no providers set up"', async () => {
+    let progress: (p: any) => void = () => {};
+    const download = { downloadId: 'd1', repo: 'a/9b', quant: 'Q4', state: 'downloading', receivedBytes: 38, totalBytes: 100, parts: 1, currentPart: 1 };
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn(async () => []), catalog: vi.fn(async () => []) },
+      models: {
+        onDownloadProgress: (cb: any) => { progress = cb; return () => {}; },
+        installed: vi.fn(async () => [{ id: 'Qwen3.5-9B-Q4', quant: 'Q4', status: 'unfinished', download }]),
+      },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    expect(await screen.findByText('Downloading 38%')).toBeInTheDocument();
+    expect(screen.getByText('Qwen3.5-9B')).toBeInTheDocument();
+    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    act(() => progress({ ...download, receivedBytes: 40 }));
+    expect(screen.getByText('Downloading 40%')).toBeInTheDocument();
+  });
+});
