@@ -2,12 +2,13 @@
 // The Browser's ask card in the chat: one card for both session kinds, with the
 // buttons each kind of ask offers and the answer each sends back.
 import '@testing-library/jest-dom/vitest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import BrowserAskCard, { browserCardCopy } from '../src/renderer/components/browser/BrowserAskCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { isBrowserPaneOpen, setBrowserState } from '../src/renderer/state/browser-store';
 import { browserState, installBrowserBridge } from './helpers/browser-bridge';
+import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 
 afterEach(() => cleanup());
 
@@ -18,6 +19,40 @@ function show(prompt: Parameters<typeof browserCardCopy>[0], over = {}) {
   render(<ChatProvider><BrowserAskCard sessionId="s1" /></ChatProvider>);
   return b;
 }
+
+// A press the computer never got must not just un-grey the button: the assistant is still waiting.
+describe('Browser ask card when the press does not get through', () => {
+  const said: string[] = [];
+  const hear = (e: Event) => said.push((e as CustomEvent).detail.message);
+  beforeEach(() => { said.length = 0; window.addEventListener(APP_NOTICE_EVENT, hear); });
+  afterEach(() => window.removeEventListener(APP_NOTICE_EVENT, hear));
+  const down = () => Promise.reject(new Error('timed out'));
+
+  it('says so for the hand-off buttons', async () => {
+    const b = show({ kind: 'handoff', id: 'p2', message: 'Sign in' } as never, { windowShown: false });
+    b.bridge.answer.mockImplementation(down);
+    b.bridge.openWindowForHandoff.mockImplementation(down);
+    for (const name of ["I'm done", "I can't do this", 'Show window']) {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    }
+    expect(said).toEqual(["Couldn't send your answer.", "Couldn't send your answer.", "Couldn't show the window."]);
+  });
+
+  it('says so when the download cannot be cancelled', async () => {
+    const b = show(null as never, { downloadPercent: 40 });
+    b.bridge.cancelDownload.mockImplementation(down);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+    expect(said).toEqual(["Couldn't cancel the download."]);
+  });
+
+  it('leaves a permission ask to the card\'s own line, said once', async () => {
+    const b = show({ kind: 'site', id: 'p1', host: 'x.example', allowAlways: false, message: 'Question?' });
+    b.bridge.answer.mockImplementation(down);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes' })); });
+    expect(screen.getByRole('alert').textContent).toContain("couldn't confirm your answer");
+    expect(said).toEqual([]);
+  });
+});
 
 describe('Browser ask card', () => {
   it('draws nothing when the browser is not asking', () => {

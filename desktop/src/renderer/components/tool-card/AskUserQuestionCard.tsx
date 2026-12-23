@@ -39,6 +39,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
   const [answers, setAnswers] = useState<Record<string, Set<string>>>({});
   const [text, setText] = useState<Record<string, string>>({});
   const textRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const cardRef = useRef<HTMLDivElement>(null);
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   const unconfirmed = failure !== null;
   // Track which question is "active" for keyboard nav, and which option is focused
@@ -153,13 +154,15 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
         e.preventDefault();
         const next = e.key === 'ArrowDown' ? (focusedOption + 1) % optionCount : (focusedOption - 1 + optionCount) % optionCount;
         setFocusedOption(next);
-        // A clicked option keeps DOM focus, and Enter goes to the focused one: take focus along, or drop it
-        // when the next option is not drawn (the buddy shows one question at a time).
+        // Focus goes along with the highlight, as on a permission card: the message box takes an Enter that reaches
+        // the page, so only a focused option hears it. Another card's focused option is left to that card.
         const held = document.activeElement as HTMLElement | null;
-        if (held?.dataset.askOption !== undefined) {
-          const target = held.closest('[data-ask-card]')?.querySelector<HTMLElement>(`[data-ask-option="${next}"]`);
-          if (target) target.focus(); else held.blur();
-        }
+        const onOption = held?.dataset.askOption !== undefined;
+        const card = cardRef.current ?? (onOption ? held!.closest('[data-ask-card]') : null);
+        if (onOption && !card?.contains(held)) return;
+        const target = card?.querySelector<HTMLElement>(`[data-ask-option="${next}"]`);
+        // Not drawn (the buddy shows one question at a time): drop focus rather than leave it on the old option.
+        if (target) target.focus(); else if (onOption) held!.blur();
       } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
         // A focused Submit, Dismiss or option gets its own Enter.
         if (isInteractiveTarget(e.target as Element)) return;
@@ -194,7 +197,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
   }
 
   return (
-    <div data-ask-card className="border-t border-edge px-3 py-2 space-y-3">
+    <div ref={cardRef} data-ask-card className="border-t border-edge px-3 py-2 space-y-3">
       {questions.map((q, qi) => (
         <div key={qi}>
           <div className="text-xs font-medium text-fg-2 mb-1">

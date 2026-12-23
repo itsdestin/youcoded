@@ -69,6 +69,20 @@ export function fileNameOf(path: string): string {
   return path.replace(/\\/g, '/').split('/').pop() || path;
 }
 
+/** The bytes of an attached picture as an address an <img> can show; null when the computer will not give them. */
+async function readAttachedPicture(path: string): Promise<string | null> {
+  const ext = fileExtension(path);
+  const type = `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+  try {
+    const res = await window.claude?.artifacts?.readBinary?.(path, { raw: true, attachment: true });
+    if (!res?.ok) return null;
+    if (res.bytes instanceof Uint8Array) return URL.createObjectURL(new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type }));
+    return typeof res.base64 === 'string' ? `data:${type};base64,${res.base64}` : null;
+  } catch {
+    return null; // benign: the card falls back to the file's icon
+  }
+}
+
 /** Fallback preview: type glyph and extension. */
 function GlyphPreview({ path }: { path: string }) {
   const ext = fileExtension(path);
@@ -84,18 +98,27 @@ function GlyphPreview({ path }: { path: string }) {
 function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
   const kind = previewKind(path);
   const [imgFailed, setImgFailed] = useState(false);
+  const [fetched, setFetched] = useState<string | null>(null);
+  const asked = useRef(false);
+  useEffect(() => () => { if (fetched?.startsWith('blob:')) URL.revokeObjectURL(fetched); }, [fetched]);
+  // The page could not open the picture (the Android app and dev copies cannot open file://): ask for it, once.
+  const onPictureError = () => {
+    if (asked.current) { setImgFailed(true); return; }
+    asked.current = true;
+    readAttachedPicture(path).then((url) => { if (url) setFetched(url); else setImgFailed(true); });
+  };
   const head = useFileHead(path, kind === 'markdown' || kind === 'text');
 
   if (kind === 'image' && !imgFailed) {
     return (
       <img
         // A phone-picked picture shows from the browser's own copy.
-        src={imageSrc ?? attachmentPreviewFor(path) ?? fileUrlFromPath(path)}
+        src={fetched ?? imageSrc ?? attachmentPreviewFor(path) ?? fileUrlFromPath(path)}
         alt=""
         loading="lazy"
         className="w-full h-full object-cover"
         // Never show a broken-image icon.
-        onError={() => setImgFailed(true)}
+        onError={onPictureError}
       />
     );
   }
