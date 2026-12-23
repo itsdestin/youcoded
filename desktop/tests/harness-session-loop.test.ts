@@ -2,6 +2,8 @@
 // permission sequencing (validate → doom → guards → decide → ask → execute),
 // step budgets, doom-loop detection, step retry and interrupt. max_steps and
 // doom_loop surface as permission asks, never as new event types.
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createOpenAI } from '@ai-sdk/openai';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { z } from 'zod';
 import * as fs from 'fs';
@@ -4074,6 +4076,26 @@ describe('HarnessSession recovers from a reply cut off at the output limit', () 
       await session.send('go');
       expect((events.filter(e => e.type === 'turn-complete').at(-1) as any).data.stopReason, finish).toBe(expected);
     }
+  });
+
+  it.each(['openai', 'anthropic'] as const)('%s: a stream that closes before the provider says it finished reads as stopped partway', async (kind) => {
+    // The real providers: neither raises an error for this, and both report 'other' with no finish word.
+    const sse = kind === 'openai'
+      ? [{ type: 'response.created', response: { id: 'r', created_at: 0, model: 'gpt-5' } },
+        { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'm' } },
+        { type: 'response.output_text.delta', item_id: 'm', delta: 'Half an ans' }]
+      : [{ type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', content: [], model: 'claude', usage: { input_tokens: 1, output_tokens: 1 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half an ans' } }];
+    const fetch = (async () => new Response(sse.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof globalThis.fetch;
+    const model = kind === 'openai'
+      ? createOpenAI({ apiKey: 'x', fetch }).responses('gpt-5')
+      : createAnthropic({ apiKey: 'x', fetch })('claude-sonnet-4-5');
+    const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, contextLength: 128_000 }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect((events.filter(e => e.type === 'turn-complete').at(-1) as any).data.stopReason).toBe('error');
   });
 
   it('stops recovering after two attempts — the turn ends with the truncation footer as before', async () => {

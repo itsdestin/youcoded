@@ -260,7 +260,7 @@ interface StepResult {
   measuredUsage?: StepUsage;
   /** Both totals are known. */
   completeMeasuredUsage?: boolean;
-  finishReason: string | undefined; interrupted: boolean;
+  finishReason: string | undefined; rawFinishReason?: string; interrupted: boolean;
   /** So the turn loop can tell the capture what became of the attempt. */
   attempt: AttemptId;
   /** The SDK's assistant messages (Responses models only). */
@@ -285,13 +285,14 @@ interface StepResult {
 
 const NO_TOOLS_NOTE = 'This model has no tools here: you cannot read or change files, run commands or search. Answer in text, and say so if asked to do one of those.';
 
-function mapStopReason(finishReason: string | undefined): string {
+function mapStopReason(finishReason: string | undefined, raw: string | undefined): string {
   switch (finishReason) {
     case 'stop': return 'end_turn';
     case 'length': return 'max_tokens';
     case 'content-filter': return 'refusal';
-    // Some servers send these for complete answers (an empty step is caught before this).
-    case 'other': case 'unknown': case undefined: return 'end_turn';
+    // Some servers end a complete answer with their own word (an empty step is caught before this). With NO word at
+    // all the stream closed before the provider said it was done (OpenAI and Anthropic raise no error): half an answer.
+    case 'other': case 'unknown': case undefined: return raw ? 'end_turn' : 'error';
     default: return finishReason;
   }
 }
@@ -1676,7 +1677,7 @@ export class HarnessSession extends EventEmitter {
             }
           }
           if (background) continue turnLoop;
-          stopReason = mapStopReason(step.finishReason);
+          stopReason = mapStopReason(step.finishReason, step.rawFinishReason);
           break;
         }
 
@@ -2002,6 +2003,7 @@ export class HarnessSession extends EventEmitter {
     const providerCostUsd = providerCostFromMetadata(providerMetadata);
     const servedBy = servedByFromMetadata(providerMetadata);
     const finishReason = await result.finishReason;
+    const rawFinishReason = await result.rawFinishReason;
     const reasoningTokens = usage?.outputTokenDetails?.reasoningTokens;
     // If the account changed mid-stream, its ids, ciphertext and calls are not reused.
     const acceptanceBinding = this.continuationKey(model);
@@ -2054,6 +2056,7 @@ export class HarnessSession extends EventEmitter {
       } } : {}),
       completeMeasuredUsage: usage?.inputTokens != null && usage?.outputTokens != null,
       finishReason,
+      rawFinishReason,
       interrupted: false,
       // Absent, not undefined: reporting steps are counted.
       ...(providerCostUsd === undefined ? {} : { providerCostUsd }),
