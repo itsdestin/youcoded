@@ -32,6 +32,7 @@ describe('a call the person said no to', () => {
   it('leaves a command that ran and failed as it was', () => {
     const { container } = render(<ChatProvider><ToolCard sessionId="s1" tool={call({ error: 'exit 1' })} /></ChatProvider>);
     expect(container.textContent).toContain('Ran a command');
+    fireEvent.click(screen.getAllByRole('button')[0]);
     expect(container.textContent).toContain('Failed');
   });
 });
