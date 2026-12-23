@@ -103,8 +103,12 @@ export class SessionTools {
   // The app's own, like the Browser's: outside the person's MCP servers and their budget. A helper has none, and
   // an automation's run (also a child) is given its own, limited to the pages it is linked to.
   private syncPageTools(on: boolean): void {
-    const server = on ? this.opts.toolServices?.pages?.server(this.opts.cwd) : null;
-    for (const t of server ? mcpToolsFor(server) : []) this.byName.set(t.name, t);
+    const server = this.opts.toolServices?.pages?.server(this.opts.cwd);
+    // Taken away again too: the chat may have switched to a small model since the last request.
+    for (const t of server ? mcpToolsFor(server) : []) {
+      if (on) this.byName.set(t.name, t);
+      else this.byName.delete(t.name);
+    }
   }
 
   // No `execute`: we own the loop.

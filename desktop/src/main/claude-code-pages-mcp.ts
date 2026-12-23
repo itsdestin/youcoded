@@ -87,6 +87,17 @@ function text(id, t, isError) { replyResult(id, { content: [{ type: 'text', text
 function readJson(file) {
   return fsp.readFile(file, 'utf8').then(function (raw) { try { return JSON.parse(raw); } catch (e) { return null; } }, function () { return null; });
 }
+// A name and a description are the page author's own words: one line each, so they cannot pose as more.
+function oneLine(v, max) { return String(v).replace(/\s+/g, ' ').trim().slice(0, max); }
+// The page sharing record (sharing/share-record.ts pageTrust, ported): no .share folder is the person's own page.
+function fromSomeoneElse(dir) {
+  return fsp.readFile(path.join(dir, '.share', 'record.json'), 'utf8').then(function (t) {
+    try { var r = JSON.parse(t); return !(r.origin === 'local' && r.foreign !== true); } catch (e) { return true; }
+  }, function (e) {
+    if (e.code !== 'ENOENT') return true;
+    return fsp.stat(path.join(dir, '.share')).then(function () { return true; }, function () { return false; });
+  });
+}
 function listPages() {
   var out = [];
   return ROOTS.reduce(function (p, root, ri) {
@@ -99,7 +110,7 @@ function listPages() {
             // dataHelp: the page's own note on how its saved data is shaped (a string, or a list of lines), so a change
             // can match it even when a list is still empty and there is no example to copy.
             var help = Array.isArray(j.dataHelp) ? j.dataHelp.filter(function (x) { return typeof x === 'string'; }).join('\n') : typeof j.dataHelp === 'string' ? j.dataHelp : '';
-            out.push({ id: (ri === 0 ? '' : 'project:') + e.name, slug: e.name, dir: dir, name: typeof j.name === 'string' ? j.name : e.name, description: typeof j.description === 'string' ? j.description : '', help: help.slice(0, 4000) });
+            out.push({ id: (ri === 0 ? '' : 'project:') + e.name, slug: e.name, dir: dir, name: oneLine(typeof j.name === 'string' ? j.name : e.name, 80), description: oneLine(typeof j.description === 'string' ? j.description : '', 200), help: help.slice(0, 4000) });
           });
         }));
       }, function () { /* no Pages folder here */ });
@@ -258,10 +269,15 @@ function callTool(id, params) {
   if (name === 'ReadPageData') {
     return findPage(a.page).then(function (p) {
       if (!p) return text(id, 'No page called "' + String(a.page) + '". Use ListPages to see them.', true);
-      return readData(p.dir).then(function (d) {
+      return Promise.all([readData(p.dir), fromSomeoneElse(p.dir)]).then(function (got) {
+        var d = got[0], theirs = got[1];
         var at = Array.isArray(a.path) && a.path.length ? getAt(d, a.path) : d;
+        var body = JSON.stringify(trimmed(at === undefined ? null : at), null, 1);
+        // WHY: someone else's data guide is their words, which the person has not approved, so it is never
+        // presented as something to follow (their notes wait for an Allow; this must not be a way round it).
+        if (theirs && p.help) return text(id, framed('How the page says its data is laid out:\n' + p.help + '\n\nData:\n' + body));
         var guide = p.help ? 'How this page keeps its data (from the page itself; follow it when changing anything):\n' + p.help + '\n\nData:\n' : '';
-        text(id, guide + framed(JSON.stringify(trimmed(at === undefined ? null : at), null, 1)));
+        text(id, guide + framed(body));
       });
     }).catch(function (e) { text(id, 'Could not read that page: ' + messageOf(e), true); });
   }

@@ -60,19 +60,21 @@ function NotesDialog({ control, open, onClose }: { control: NotesControl; open: 
   );
 }
 
+/** What each running chat was started with: the answer as it stood when the chat was first shown. WHY outside the
+ *  strip: hiding the chat unmounts it, and the chat is still running on what it was started with. */
+const startedWith = new Map<string, boolean>();
+
 /** The strip above the page chat's message box. A chat is given its instructions when it starts, so an answer
  *  given while one is open applies to the next one; the strip says so and offers it. */
 export function PageNotesStrip({ control, sessionId, onNewChat }: { control: NotesControl; sessionId: string | null; onNewChat: () => void }) {
   const [reading, setReading] = useState(false);
   const { notes } = control;
-  // What the chat on screen was started with: the answer as it stood when this chat was first shown.
-  const [started, setStarted] = useState<{ sessionId: string; used: boolean } | null>(null);
   const used = notes?.state === 'allowed';
   useEffect(() => {
-    if (sessionId && notes && started?.sessionId !== sessionId) setStarted({ sessionId, used });
-  }, [sessionId, notes, used, started]);
+    if (sessionId && notes && !startedWith.has(sessionId)) startedWith.set(sessionId, used);
+  }, [sessionId, notes, used]);
   if (!notes || notes.state === 'none' || !sessionId) return null;
-  const stale = started?.sessionId === sessionId && started.used !== used;
+  const stale = (startedWith.get(sessionId) ?? used) !== used;
   if (notes.state === 'allowed' && !stale) return null;
   const words = notes.state === 'waiting'
     ? (notes.changed ? 'The notes for the assistant changed.' : 'This page came with notes for the assistant.')
@@ -114,9 +116,9 @@ export function PageNotesSetting({ pageId }: { pageId: string }) {
       <div className={`${CARD_LEVEL_1} p-3`}>
         <SettingRow variant="item" title="Use the page’s notes"
           description={on ? 'Allowed. The assistant reads them in this page’s chat.' : 'Not used. The assistant does not read them.'}
-          control={<div className="flex flex-row-reverse items-center gap-2">
-            <Toggle checked={on} onChange={(v) => { void control.answer(v); }} aria-label="Use the page’s notes" />
+          control={<div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => setReading(true)}>Read</Button>
+            <Toggle checked={on} onChange={(v) => { void control.answer(v); }} aria-label="Use the page’s notes" />
           </div>} />
       </div>
       <NotesDialog control={control} open={reading} onClose={() => setReading(false)} />

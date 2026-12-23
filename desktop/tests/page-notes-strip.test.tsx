@@ -33,9 +33,20 @@ describe('notes that came with a page, in its chat', () => {
     expect(newChat).toHaveBeenCalled();
   });
 
+  it('still says so after the chat was hidden and shown again', async () => {
+    host('?shareNotes=waiting');
+    const first = render(<Strip sessionId="chat-hidden" />);
+    await settle();
+    await press('Allow');
+    first.unmount();
+    render(<Strip sessionId="chat-hidden" />);
+    await settle();
+    expect(screen.getByText('The assistant reads this page’s notes in your next new chat.')).toBeTruthy();
+  });
+
   it('says they are not used after Don’t use, with a way back', async () => {
     host('?shareNotes=waiting');
-    render(<Strip sessionId="chat-1" />);
+    render(<Strip sessionId="chat-2" />);
     await settle();
     await press('Don’t use');
     expect(screen.getByText('The assistant is not using this page’s notes.')).toBeTruthy();
@@ -44,7 +55,7 @@ describe('notes that came with a page, in its chat', () => {
 
   it('shows the notes in full from Read', async () => {
     host('?shareNotes=changed');
-    render(<Strip sessionId="chat-1" />);
+    render(<Strip sessionId="chat-3" />);
     await settle();
     expect(screen.getByText('The notes for the assistant changed.')).toBeTruthy();
     await press('Read');
@@ -53,7 +64,7 @@ describe('notes that came with a page, in its chat', () => {
 
   it('shows nothing for a page with no question to ask, or notes the chat already has', async () => {
     host('?shareNotes=allowed');
-    const { container } = render(<Strip sessionId="chat-1" />);
+    const { container } = render(<Strip sessionId="chat-4" />);
     await settle();
     expect(container.textContent).toBe('');
   });

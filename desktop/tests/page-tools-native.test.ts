@@ -68,4 +68,13 @@ describe('page data tools on the app’s own models', () => {
     expect(offered({ profile: small, pageChat: true })).toEqual(PAGE_TOOLS);
     expect(offered({ profile: CLOUD_DEFAULT, isSpecialistChild: true })).toEqual([]);
   });
+
+  it('is taken away when the same chat moves to a small model', () => {
+    const session = new HarnessSession(makeOpts({ cwd: base, tools: [], profile: CLOUD_DEFAULT, toolServices: { pages: pageToolsService(path.join(base, 'program')) } } as never), async () => ({}) as never);
+    const s = session as unknown as { buildAiTools(): object; profile: unknown };
+    const names = () => Object.keys(s.buildAiTools()).filter((n) => n.includes('youcoded-pages'));
+    expect(names()).toEqual(PAGE_TOOLS);
+    s.profile = { ...CLOUD_DEFAULT, maxToolPresentation: 'simplified' };
+    expect(names()).toEqual([]);
+  });
 });
