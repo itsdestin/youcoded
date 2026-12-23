@@ -314,11 +314,11 @@ describe('Resume for a chat whose device is off', () => {
     expect(onResume).not.toHaveBeenCalled();
   });
   it('a refusal stays in the popup, says only what is known, and resumes nothing', async () => {
-    const { onResume } = mount([row('a', 'off one', { deviceOnline: false })], { continueHere: vi.fn().mockResolvedValue({ ok: false, failure: { reason: 'chat-arriving' } }) });
+    const { onResume } = mount([row('a', 'off one', { deviceOnline: false })], { continueHere: vi.fn().mockResolvedValue({ ok: false, failure: { reason: 'chat-too-big' } }) });
     await open('off one');
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-    expect(await screen.findByText('The chat is still arriving here. Try again in a moment.')).toBeInTheDocument();
+    expect(await screen.findByText('This chat is too big to bring to this device.')).toBeInTheDocument();
     expect(onResume).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Continue here' })).toBeEnabled();
   });
