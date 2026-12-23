@@ -190,7 +190,11 @@ export class FrameRefused extends Error { constructor(why: string) { super(`hold
 export class HoldRefused extends Error { constructor(readonly why: string) { super(`hold refused: ${why}`); this.name = 'HoldRefused'; } }
 /** How many times a key's refusal is offered again (1 s, 2 s, 4 s ... capped) before every frame waiting on that key is given up on. About 30 s of trying; a quota that has not cleared by then will not on its own. */
 const QUOTA_MAX_TRIES = 6;
-interface Outgoing { group: string; kind: string; body: CborValue; replaces?: string; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
+/** Stored messages wait in three lanes that take turns, so none can hold another up for ever: what someone is waiting for now (device lists, a line just typed), chat names, and copying what is old. */
+export type Lane = 'live' | 'names' | 'history';
+const TURNS: readonly Lane[] = ['live', 'names', 'live', 'history'];
+const laneOf = (kind: string): Lane => (kind.startsWith('ctl.') ? 'names' : kind.startsWith('files.') ? 'history' : 'live');
+interface Outgoing { group: string; kind: string; body: CborValue; replaces?: string; lane: Lane; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
@@ -226,6 +230,7 @@ export class Link {
   readonly #gaveUp = new Set<string>();
   #blockWake = false;
   #flushing = false;
+  #turn = 0;
   #retryTries = 0;       // consecutive carrier failures (grows the wait, reset by any success)
   #retryWaiting = false; // one retry timer at a time, however many failures pile up
   #stopped = false;
@@ -289,11 +294,11 @@ export class Link {
   isFollowing(group: string): boolean { return this.#cursors.has(group); }
 
   // ---------------------------------------------------------------- sending
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** a frame that says everything an earlier unsent one with this name said */ replaces?: string }): Promise<{ counter: number }> {
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** a frame that says everything an earlier unsent one with this name said */ replaces?: string; lane?: Lane }): Promise<{ counter: number }> {
     // WHY (review): a set of one has nobody to deliver to; keeping every frame here grew the outbox for as long as the app ran, and every one was then rejected when a device was added
     if (this.#o.carrier.standIn) return Promise.resolve({ counter: 0 });
     return new Promise((resolve, reject) => {
-      const o: Outgoing = { ...a, resolve, reject };
+      const o: Outgoing = { ...a, lane: a.lane ?? laneOf(a.kind), resolve, reject };
       // WHY in the old one's place: repeated announcements otherwise pile up behind the send limit, and every other message waits behind all of them
       const i = a.replaces ? this.#outbox.findIndex((x) => x.replaces === a.replaces && !x.sealed) : -1;
       if (i < 0) this.#outbox.push(o);
@@ -313,7 +318,7 @@ export class Link {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ yields?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     try {
-      const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, resolve: () => {}, reject: () => {} });
+      const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, lane: 'live', resolve: () => {}, reject: () => {} });
       const secret = this.#o.secrets().get(gen) as Buffer;
       const wire = this.#sender.seal({ secret, gen, group: a.group, kind: a.kind, body: a.body, to: a.to ?? null });
       // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
@@ -424,8 +429,12 @@ export class Link {
     try {
       while (this.#outbox.length && this.#o.carrier.connected && !this.#stopped) {
         const t = this.now();
-        const head = this.#outbox.find((o) => { const b = this.#blocked.get(outKey(o)); return !b || b.until <= t; });
+        const free = (o: Outgoing): boolean => { const b = this.#blocked.get(outKey(o)); return !b || b.until <= t; };
+        // WHY a sealed frame goes first: it holds its place in the send count already (a retry after carrier trouble)
+        let head = this.#outbox.find((o) => o.sealed && free(o)); let taken = 0;
+        for (let k = 0; !head && k < TURNS.length; k++) { const lane = TURNS[(this.#turn + k) % TURNS.length]; head = this.#outbox.find((o) => o.lane === lane && free(o)); taken = k + 1; }
         if (!head) break;
+        this.#turn = (this.#turn + taken) % TURNS.length;
         const done = (): void => { const i = this.#outbox.indexOf(head); if (i >= 0) this.#outbox.splice(i, 1); };
         try {
           if (!head.sealed) {

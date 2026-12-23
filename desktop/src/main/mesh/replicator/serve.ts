@@ -78,12 +78,12 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
   if (b.lines.length === 1 && b.lines[0].length > PAYLOAD_BUDGET_BYTES) {
     const l = b.lines[0]; const of = Math.ceil(l.length / PART_BYTES);
     for (let i = 0; i < of; i++) {
-      await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: [l.subarray(i * PART_BYTES, (i + 1) * PART_BYTES)], head: b.head, part: { index: i, of, totalBytes: l.length } }) });
+      await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, ...(to ? { to, lane: 'history' as const } : {}), body: linesBody({ version: wire, from, lines: [l.subarray(i * PART_BYTES, (i + 1) * PART_BYTES)], head: b.head, part: { index: i, of, totalBytes: l.length } }) });
       progress?.();                                                                      // WHY: a part leaving is progress; a session still sending a big line must not be released by the stall timer (review 9, finding 3)
     }
     return;
   }
-  await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: b.lines, head: b.head }) });
+  await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, ...(to ? { to, lane: 'history' as const } : {}), body: linesBody({ version: wire, from, lines: b.lines, head: b.head }) });
 }
 
 /** May I answer this peer's ask now? WHY each asker has its OWN share (review 8): one global bucket for answers was emptied by a hostile device at the start of every tick, so an honest asker's one ask, a moment later, always found it empty and one chat never finished. The answers this device gives per second are ANSWERS_PER_SECOND, divided by the devices
