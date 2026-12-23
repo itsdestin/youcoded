@@ -65,6 +65,7 @@ interface Props {
   onStart: () => void;
   onStop: () => void;
   onDownload: () => void;
+  onCancelDownload: () => void;
   /** Answers whether the mic can listen now. */
   onRecheck: () => void | Promise<boolean>;
   /** The mic itself was refused, missing or busy (not: this computer has no speech engine). */
@@ -148,7 +149,7 @@ function ErrorDetails({ text, className = '' }: { text: string; className?: stri
   );
 }
 
-export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, startFailed = false, disabled, onStart, onStop, onDownload, onRecheck, micBlocked = false, onClearError, onReady, onAttachRecording }: Props) {
+export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, startFailed = false, disabled, onStart, onStop, onDownload, onCancelDownload, onRecheck, micBlocked = false, onClearError, onReady, onAttachRecording }: Props) {
   const [open, setOpen] = useState(false);
   // Shares the cards' position, click-away and Escape handling.
   const [menu, setMenu] = useState(false);
@@ -350,6 +351,9 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         <p className="text-xs font-semibold text-fg mb-1.5">Getting voice ready</p>
         <ProgressBar percent={readiness.percent} showLabel aria-label="Voice download" />
         <p className="text-2xs text-fg-muted mt-2">About 650 MB, once. You can keep typing; the mic wakes up when it is done.</p>
+        <div className="flex justify-end mt-3">
+          <Button variant="secondary" size="sm" onClick={onCancelDownload}>Cancel</Button>
+        </div>
       </>
     );
   } else if (state === 'unpacking') {

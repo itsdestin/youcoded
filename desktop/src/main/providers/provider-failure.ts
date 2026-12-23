@@ -169,7 +169,8 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   const codeField = typeof err?.code === 'string' ? err.code : typeof err?.status === 'string' ? err.status : undefined;
   const message = String(err?.message ?? body?.message ?? e.message ?? '');
   const orType = typeof err?.metadata?.error_type === 'string' ? err.metadata.error_type : undefined;
-  const retryAfterSec = retryAfterSeconds(e);
+  const google = status === 429 ? googleQuota(e) : undefined;
+  const retryAfterSec = retryAfterSeconds(e) ?? google?.retryAfterSec;
   const temporary = (code: string): ProviderFailure => ({
     // Longer than a turn should sit: not retried, and the card says when.
     kind: 'temporary', code: (retryAfterSec ?? 0) * 1000 > MAX_RETRY_AFTER_MS ? 'long-wait' : code,
@@ -196,8 +197,11 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   // Spend caps and empty quota arrive as 429 or 400, so they are read before the rate-limit rules.
   if (err?.details?.error_code === 'enforced_spend_limit_reached') return { kind: 'account', code: 'spend-limit' };
   if (/^You have reached your specified (workspace )?API usage limits/.test(message)) return { kind: 'account', code: 'spend-limit' };
+  if (google?.usedUp) return { kind: 'account', code: 'quota-exhausted' };
   if (codeField === 'insufficient_quota' || type === 'insufficient_quota') return { kind: 'account', code: 'quota-exhausted' };
   if (status === 402 || type === 'billing_error') return { kind: 'account', code: 'out-of-credits' };
+  // Anthropic answers an unfunded key with a plain 400 invalid_request_error: only its sentence tells it apart.
+  if (status === 400 && message.startsWith('Your credit balance is too low')) return { kind: 'account', code: 'out-of-credits' };
   // The raw body: the AI SDK's parsed `data` drops Google's details.
   if (status === 400 && typeof e.responseBody === 'string' && e.responseBody.includes('API_KEY_INVALID')) {
     try { if (isGoogleBadKey(JSON.parse(e.responseBody))) return { kind: 'account', code: 'key-rejected' }; } catch { /* benign: not JSON, so not Google's shape */ }
@@ -214,6 +218,8 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   }
 
   // ── Temporary ─────────────────────────────────────────────────────────
+  // openRouterTurnFetch sends this 402 on as a 429 so it is retried; it is credit, not sending speed.
+  if (status === 429 && err?.metadata?.limit_source === 'openrouter_in_flight_budget') return temporary('credit-held');
   if (status === 529 || type === 'overloaded_error') return temporary('overloaded');
   if (status === 429 || type === 'rate_limit_error' || codeField === 'RESOURCE_EXHAUSTED') return temporary('rate-limited');
   if (status === 408 || status === 409) return temporary('provider-timeout');
@@ -234,6 +240,19 @@ export function classifyFailure(error: unknown, providerType?: string): Provider
   if (e.message === 'Response stream ended without a finish reason.') return temporary('unfinished');
 
   return { kind: 'unknown', code: 'unknown' };
+}
+
+/** Google's 429 names the quota and the wait in error.details, read from the raw body (the SDK's parsed `data`
+ *  drops them). A daily quota, or one of zero, will not come back by retrying. */
+function googleQuota(e: any): { usedUp: boolean; retryAfterSec?: number } | undefined {
+  if (typeof e?.responseBody !== 'string' || !e.responseBody.includes('google.rpc.')) return undefined;
+  let details: any;
+  try { details = JSON.parse(e.responseBody)?.error?.details; } catch { return undefined; } // benign: not Google's shape
+  if (!Array.isArray(details)) return undefined;
+  const usedUp = details.some((d) => Array.isArray(d?.violations)
+    && d.violations.some((v: any) => String(v?.quotaId ?? '').includes('PerDay') || v?.quotaValue === '0'));
+  const wait = parseFloat(details.find((d) => typeof d?.retryDelay === 'string')?.retryDelay ?? '');
+  return { usedUp, ...(wait > 0 && wait < 86_400 ? { retryAfterSec: wait } : {}) };
 }
 
 /** Google answers a mistyped key with 400, not 401; only this reason code tells it apart. */

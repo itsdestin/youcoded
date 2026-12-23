@@ -117,7 +117,7 @@ export function DetailIdentity({
   actions?: React.ReactNode;
   /** `row`: icon | name + description | buttons on one centre line. `top`: icon beside the name. */
   iconLayout?: 'top' | 'row';
-  /** Keep quick actions on the name's line in the narrow column; the name wraps between words. */
+  /** Keep quick actions on the name's line in the narrow column while they fit; the name wraps between words. */
   quickActionsOnTitle?: boolean;
 }) {
   const phone = useNarrowViewport();
@@ -157,9 +157,10 @@ export function DetailIdentity({
   }
   return (
     <div className={`${CARD_LEVEL_1} p-4 space-y-3`} data-detail-identity>
-      <div className="flex gap-3 items-start">
+      {/* On the name's line, the icons drop under it when the longest word leaves them no room, rather than over it. */}
+      <div className={`flex gap-3 items-start ${quickActionsOnTitle ? 'flex-wrap' : ''}`}>
         {icon}
-        <div className="min-w-0 flex-1 space-y-1">{nameLine}</div>
+        <div className={`${quickActionsOnTitle ? 'min-w-min' : 'min-w-0'} flex-1 space-y-1`}>{nameLine}</div>
         {quick}
       </div>
       {chipRow}

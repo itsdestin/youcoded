@@ -218,6 +218,9 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       }
       /** Delete this run's saved session and its notes. */
       async function removeSession(): Promise<void> {
+        const file = sessionId ? claudeSessionFile(projectsDir, workDir, sessionId) : null;
+        // WHY a copy first: the session is deleted so a run never shows as a chat, but the run list still opens it.
+        if (file) await whileAlive(() => fs.copyFile(file, idFile.replace(/\.claude-session$/, '.claude.jsonl')));
         if (sessionId) await removeClaudeSession(projectsDir, workDir, sessionId);
         await fs.rm(idFile, { force: true }).catch(() => {}); // benign: already gone
         await fs.rm(allowedFile, { force: true }).catch(() => {}); // benign: already gone

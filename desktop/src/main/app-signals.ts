@@ -29,3 +29,15 @@ export function setForgetSessionAttention(fn: (sessionId: string) => void): void
 export function forgetSessionAttention(sessionId: string): void {
   forgetAttention(sessionId);
 }
+
+let untrackChat: (sessionId: string) => void = () => {};
+
+/** ipc-handlers.ts installs its own Welcome back untrack, which also forgets that the chat was already recorded. */
+export function setUntrackClosedChat(fn: (sessionId: string) => void): void {
+  untrackChat = fn;
+}
+
+/** Called by main.ts when a window closes and its chats are not to be offered again. */
+export function untrackClosedChat(sessionId: string): void {
+  untrackChat(sessionId);
+}

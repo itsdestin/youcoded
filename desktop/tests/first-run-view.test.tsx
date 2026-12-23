@@ -106,6 +106,35 @@ it('a reopened setup tells the app it is not a new install', async () => {
   } finally { vi.useRealTimers(); }
 });
 
+describe('the Installing Antigravity screen', () => {
+  it('has a Cancel that returns to the choices, and a later finish does not start the Google sign-in', async () => {
+    let finish!: (r: unknown) => void;
+    const startAuth = vi.fn();
+    const install = vi.fn(() => new Promise((r) => { finish = r; }));
+    const antigravity = { status: async () => ({ state: 'not-installed', installHere: true }), install };
+    await view({}, { startAuth });
+    // The bridge the screen reads is the one view() built; add Antigravity and draw it again.
+    cleanup();
+    (window as any).claude.antigravity = antigravity;
+    render(<FirstRunView onComplete={() => {}} />);
+    await act(async () => {});
+    const press = async () => {
+      if (!screen.queryByRole('button', { name: /Google Antigravity/ })) fireEvent.click(screen.getByRole('button', { name: /A plan you already pay for/ }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Google Antigravity/ })); });
+    };
+    await press();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Installing Antigravity…')).toBeNull();
+    // Pressing it again goes back to the same download rather than starting a second.
+    await press();
+    expect(screen.getByText('Installing Antigravity…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => { finish({ success: true }); });
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(startAuth).not.toHaveBeenCalled();
+  });
+});
+
 describe('signing in again on an existing install', () => {
   const line = 'Nothing is ready to answer you. Choose one to keep chatting.';
 

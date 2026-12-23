@@ -45,6 +45,7 @@ export function useRemoteAccess(open: boolean) {
   const passwordResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(passwordResetTimer.current), []);
   const [loading, setLoading] = useState(true);
+  const [readFailed, setReadFailed] = useState(false);
   const [showAddDevice, setShowAddDevice] = useState(false);
   const [showSetupQR, setShowSetupQR] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -53,7 +54,7 @@ export function useRemoteAccess(open: boolean) {
   const [setupDetails, setSetupDetails] = useState<string | undefined>();
   const [setupCheck, setSetupCheck] = useState<SetupCheck | null>(null);
   const [enableError, setEnableError] = useState('');
-  const { toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, enabledNotice, keepAwakeNotice } = useRemoteSaves(open, config, setConfig, setEnableError);
+  const { toggleEnabled: handleToggleEnabled, turnOn: switchOn, turnOnNotice, setKeepAwake: handleSetKeepAwake, enabledNotice, keepAwakeNotice } = useRemoteSaves(open, config, setConfig, setEnableError);
   const [passwordFailed, setPasswordFailed] = usePasswordFailed(open);
   useEffect(() => { if (!open) { setNewPassword(''); setConfirmPassword(''); } }, [open]); // a typed password never lingers after close
   // Editing drops the last attempt's errors: they are about other text, and Try again must not
@@ -85,18 +86,21 @@ export function useRemoteAccess(open: boolean) {
   function loadRemotePanel() {
     const claude = (window as any).claude;
     if (!claude?.remote) return;
-    Promise.all([
+    // Settled one by one: a failed read must not throw away the others, or pass for "off".
+    Promise.allSettled([
       claude.remote.getConfig(),
       claude.remote.detectTailscale(),
       claude.remote.devices?.list?.() ?? [],
       claude.remote.getStatus?.() ?? null,
-    ]).then(([cfg, ts, cls, st]: [RemoteConfig, TailscaleInfo, RemoteDeviceRow[], RemoteStatus | null]) => {
-      setConfig(cfg);
-      setTailscale(ts);
-      setClients(cls);
-      setRemoteStatus(st);
+    ]).then(([cfg, ts, cls, st]) => {
+      if (cfg.status === 'fulfilled') setConfig(cfg.value);
+      if (ts.status === 'fulfilled') setTailscale(ts.value);
+      if (cls.status === 'fulfilled') setClients(cls.value as RemoteDeviceRow[]);
+      if (st.status === 'fulfilled') setRemoteStatus(st.value as RemoteStatus | null);
+      for (const r of [cfg, ts, cls, st]) if (r.status === 'rejected') console.warn('[remote] reading the remote access settings failed:', r.reason);
+      setReadFailed(cfg.status === 'rejected' || ts.status === 'rejected');
       setLoading(false);
-    }).catch(() => setLoading(false));
+    });
   }
   useOnRemoteReconnect(() => { if (open) loadRemotePanel(); });
 
@@ -139,14 +143,32 @@ export function useRemoteAccess(open: boolean) {
     setSetupCheck(null);
   }, []);
 
+  const readStatus = async (): Promise<RemoteStatus | null> => {
+    // benign: no status reads as not listening
+    const st: RemoteStatus | null = await (window as any).claude?.remote?.getStatus?.().catch(() => null) ?? null;
+    if (st) setRemoteStatus(st);
+    return st;
+  };
+  const handleTurnOn = useCallback(async () => { await switchOn(); await readStatus(); }, [switchOn]);
+
   /** Reports what the listener is doing; cannot prove the other device works. */
   const runSetupCheck = useCallback(async () => {
     setSetupStatus('checking');
     const remote = (window as any).claude?.remote;
     const ts = await remote?.detectTailscale?.().catch(() => null);
     if (ts) setTailscale(ts);
-    const st: RemoteStatus | null = await remote?.getStatus?.().catch(() => null) ?? null;
-    if (st) setRemoteStatus(st);
+    // A switched-off server is nothing to diagnose: go back to the card, whose button says it turns it on.
+    // benign: unread settings leave the check to the status below
+    const cfg = await remote?.getConfig?.().catch(() => null);
+    if (cfg) setConfig(cfg);
+    if (cfg && !cfg.enabled) { setSetupStatus('idle'); return; }
+    let st = await readStatus();
+    // Switched on before Tailscale was ready, so it never bound: start it now rather than wait for the retry.
+    if (cfg && st && st.state !== 'listening') {
+      // benign: the status read next carries the reason
+      await remote?.setConfig?.({ enabled: true }).catch(() => null);
+      st = await readStatus();
+    }
     setSetupCheck({
       listening: st?.state === 'listening',
       address: ts?.url ?? null,
@@ -238,15 +260,19 @@ export function useRemoteAccess(open: boolean) {
   }, [tailscale]);
 
   return {
+    // Only while there is nothing to show: a failed refresh keeps the last answer.
+    unread: readFailed && (!config || !tailscale),
+    retryRead: () => { setLoading(true); loadRemotePanel(); },
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword: editPassword,
     confirmPassword, setConfirmPassword: editConfirm, passwordStatus, copied,
     showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
     saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed
         ? <ErrorState variant="inline" message="Couldn't set the password." details={passwordFailed.details} onRetry={handleSetPassword} />
         : null,
+      turnOn: turnOnNotice,
       unpair: clients.map((c) => <Fragment key={c.id}>{unpairNotice(`unpair:${c.id}`, 'mt-2')}</Fragment>),
     },
-    toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
+    toggleEnabled: handleToggleEnabled, turnOn: handleTurnOn, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
     runSetup: handleRunSetup, cancelSetup: handleCancelSetup, confirmSetup: handleConfirmSetup,
     unpairDevice: handleUnpairDevice, copyLink: handleCopyLink,
   };

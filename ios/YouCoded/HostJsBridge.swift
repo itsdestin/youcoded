@@ -12,14 +12,16 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
         func scanQr(_ done: @escaping (String?) -> Void)
         /// Show the attach menu (photos or files); `done` gets the chosen files (empty: cancelled).
         func pickFiles(_ done: @escaping ([URL]) -> Void)
+        /// Offer a text the page built as a file (the share sheet, which has "Save to Files").
+        func saveTextFile(name: String, text: String, done: @escaping (_ saved: Bool, _ error: String?) -> Void)
         func setBackStackEmpty(_ empty: Bool)
         func showToast(_ text: String)
     }
 
     static let types: [String] = [
         "android:get-about", "android:get-paired-devices",
-        "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
-        "android:tailscale-status", "android:open-tailscale", "android:take-shared",
+        "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
+        "android:tailscale-status", "android:open-tailscale", "android:take-shared", "android:share-file",
         "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
         // The same list Android declares, so one page serves both.
         "recording:ensure-mic", "speech:status", "speech:speak", "speech:stop",
@@ -30,8 +32,16 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
     var expectedToken = ""
 
     private var voice: VoiceRecognizer?
+    private var phoneVoice: PhoneVoice?
     private var pendingSession: String?
     private let io = DispatchQueue(label: "com.youcoded.host-bridge", qos: .userInitiated)
+
+    private func speaking() -> PhoneVoice {
+        if let phoneVoice { return phoneVoice }
+        let made = PhoneVoice { [weak self] event in self?.push("speech:event", event) }
+        phoneVoice = made
+        return made
+    }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         // Only the app's own page, in the main frame. (The object is injected into the main frame only, and the
@@ -111,9 +121,20 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
                 }
             }
 
+        // "Save as document": the page builds the words; only the app can hand them to Files.
+        case "android:save-text-file":
+            guard let ui else { reply(id, ["saved": false]); return }
+            ui.saveTextFile(name: p["name"] as? String ?? "Chat.md", text: p["text"] as? String ?? "") { [weak self] saved, error in
+                if let error { self?.reply(id, nil, error: error) } else { self?.reply(id, ["saved": saved]) }
+            }
+
         // Sharing into the app is Android only so far (no iPhone share extension), so nothing ever waits here.
         case "android:take-shared":
             reply(id, nil)
+
+        // Sharing a file out is Android only so far; the iPhone page never offers it (capability shareFiles).
+        case "android:share-file":
+            reply(id, ["ok": false])
 
         // A tapped "needs you" alert: the page asks once for the session to open (and the phone forgets it).
         case "android:take-pending-session":
@@ -158,14 +179,16 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
                 self?.reply(id, ["granted": granted])
             }
 
-        // Read aloud with the phone's own voice (docs/android-runtime.md, "Device voice host contract").
-        // WHY it answers "not available" for now: the AVSpeechSynthesizer engine is not built into this app yet. Saying so plainly lets the page offer the
-        // computer or cloud voice instead of failing in the middle of a reading. Replace these three answers when the engine lands.
+        // Read aloud with the phone's own voice (docs/android-runtime.md, "Device voice host contract"; PhoneVoice.swift).
         case "speech:status":
-            reply(id, ["available": false, "reason": "This phone's own voice is not built into the iPhone app yet.", "voices": [[String: Any]]()])
+            reply(id, speaking().status())
         case "speech:speak":
-            reply(id, nil, error: "This phone's own voice is not built into the iPhone app yet.")
+            let refusal = speaking().speak(readId: p["readId"] as? String ?? "", sentences: p["sentences"] as? [String] ?? [],
+                                           from: (p["from"] as? NSNumber)?.intValue ?? 0, voice: p["voice"] as? String,
+                                           rate: (p["rate"] as? NSNumber)?.doubleValue ?? 1)
+            if let refusal { reply(id, nil, error: refusal) } else { reply(id, ["ok": true]) }
         case "speech:stop":
+            phoneVoice?.stop()
             reply(id, ["ok": true])
 
         default:
@@ -187,6 +210,8 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
     func release() {
         voice?.release()
         voice = nil
+        phoneVoice?.stop()
+        phoneVoice = nil
     }
 
     // MARK: - Saved computers

@@ -9,6 +9,7 @@ import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
 import { BugReportPopup } from './development/BugReportPopup';
+import { EndedReport } from './MovedGate';
 import { ChatNoticeBubble, ChatNoticeShell, NOTICE_RING } from './ChatNoticeBubble';
 import { NoInternetNotice, ProviderSignInCard } from './SignInNotices';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
@@ -60,13 +61,14 @@ interface Props {
   /** A summary is running: Try again, Summarise and Restart engine would be refused, so they are not offered. */
   summarising?: boolean;
   /** Local engine card: restart it, then try the reply again. */
-  onRestartEngine?: () => void;
+  /** Returns when the engine is up (or was refused): the button shows the wait. */
+  onRestartEngine?: () => void | Promise<unknown>;
   /** Which runtime the session runs. Only 'native' changes anything: the
    *  'stuck' line drops its "check Terminal view" pointer, because a native
    *  session has no Terminal view. Anything else keeps the pointer. */
   provider?: SessionProvider;
   /** A chat whose program is gone: its two ways out, on the 'session-died' notice. */
-  ended?: { talked: boolean; onClose: () => void; onAgain: () => void };
+  ended?: { talked: boolean; said?: string; onClose: () => void; onAgain: () => void };
 }
 
 // Which failures get which button: read from the session-error event's `errorCode`. The field is optional,
@@ -119,6 +121,11 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
+/** A used-up plan window on any route that has its own card here. */
+export function isPlanLimitMessage(message: string | null | undefined): boolean {
+  return isChatGptLimitMessage(message) || isChatGptAppLimitMessage(message) || isAgyLimitMessage(message);
+}
+
 export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider, modelChanged, ended }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
@@ -146,6 +153,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType, modelChanged) : null;
   if (sorted) return <SortedErrorCard copy={sorted} providerType={providerType ?? null} anthropicRequestId={anthropicRequestId}
     rawError={errorMessage ?? ''} handlers={{ onOpenProviderSettings, onSwitchProviders, ...(summarising ? {} : { onRetry, onSummarise, onRestartEngine }) }} />;
+
+  if (state === 'session-died' && ended) return <EndedNotice ended={ended} anthropicRequestId={anthropicRequestId} />;
 
   const destructive = DESTRUCTIVE.includes(state);
   // attention-bubble: a hook for the buddy's small window, which wraps the buttons under the sentence (buddy.css).
@@ -197,7 +206,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // cap may be YouCoded's share, which the user can raise there.
   const appLimit = state === 'error' && isChatGptAppLimitMessage(errorMessage);
   // Antigravity's used-up plan: same card, minus the plan links (we know of no upgrade page to send anyone to).
-  const planLimit = codexLimit || appLimit || (state === 'error' && isAgyLimitMessage(errorMessage));
+  const planLimit = state === 'error' && isPlanLimitMessage(errorMessage);
   const showSwitch = planLimit && !!onSwitchProviders;
   const showUpgrade = codexLimit && !!accountLinks;
   const showManageUsage = appLimit && !!accountLinks;
@@ -238,16 +247,6 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
           Stop
         </Button>
       )}
-      {state === 'session-died' && ended && (
-        <>
-          <Button size="sm" variant="secondary" onClick={ended.onClose} className="ml-auto shrink-0">
-            Close
-          </Button>
-          <Button size="sm" onClick={ended.onAgain} className="shrink-0">
-            {ended.talked ? 'Resume' : 'Try again'}
-          </Button>
-        </>
-      )}
       {showUpgrade && (
         // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
         <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
@@ -286,6 +285,23 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   );
 }
 
+/** A chat whose program is gone: what it printed, and the ways on. */
+function EndedNotice({ ended, anthropicRequestId }: { ended: NonNullable<Props['ended']>; anthropicRequestId?: string | null }) {
+  const [reporting, setReporting] = React.useState(false);
+  return (
+    <>
+      <ChatNoticeBubble tone="danger" line={COPY['session-died']} details={ended.said}
+        footer={anthropicRequestId ? <div className="text-3xs text-fg-muted font-mono mt-1 select-text">Request ID: {anthropicRequestId}</div> : undefined}
+        buttons={<>
+          <Button size="sm" variant="secondary" onClick={() => setReporting(true)}>Report bug</Button>
+          <Button size="sm" variant="secondary" onClick={ended.onClose}>Close</Button>
+          <Button size="sm" onClick={ended.onAgain}>{ended.talked ? 'Resume' : 'Try again'}</Button>
+        </>} />
+      <EndedReport open={reporting} onClose={() => setReporting(false)} talked={ended.talked} said={ended.said} />
+    </>
+  );
+}
+
 const ACTION_LABEL: Record<ErrorCardAction, string> = {
   'open-settings': 'Open settings', 'add-credit': 'Add credit', 'billing': 'Open billing',
   'switch-model': 'Switch model', 'summarise': 'Summarise and continue', 'report-bug': 'Report bug', 'restart-engine': 'Restart engine', 'try-again': 'Try again',
@@ -296,15 +312,19 @@ const ACTION_LABEL: Record<ErrorCardAction, string> = {
  *  the last one filled — the card's main action (guide: Status and notices). */
 function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, handlers }: {
   copy: ReturnType<typeof errorCardCopy> & object; providerType: string | null; anthropicRequestId?: string | null; rawError: string;
-  handlers: { onRetry?: () => void; onOpenProviderSettings?: () => void; onSwitchProviders?: () => void; onSummarise?: () => void; onRestartEngine?: () => void };
+  handlers: { onRetry?: () => void; onOpenProviderSettings?: () => void; onSwitchProviders?: () => void; onSummarise?: () => void; onRestartEngine?: () => void | Promise<unknown> };
 }) {
   const billing = billingUrl(providerType);
   // The card opens its own bug report, carrying the provider's exact words (as
   // EngineCard does), so App wires nothing.
   const [reporting, setReporting] = React.useState(false);
+  // A booting engine takes up to half a minute and ignores further presses, so say it is under way.
+  const [restarting, setRestarting] = React.useState(false);
+  const restart = handlers.onRestartEngine;
   const press: Partial<Record<ErrorCardAction, (() => void) | undefined>> = {
     'try-again': handlers.onRetry, 'open-settings': handlers.onOpenProviderSettings, 'switch-model': handlers.onSwitchProviders,
-    'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true), 'restart-engine': handlers.onRestartEngine,
+    'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true), 
+    'restart-engine': restart ? () => { setRestarting(true); void Promise.resolve(restart()).finally(() => setRestarting(false)); } : undefined,
     'billing': billing ? openPage(billing) : undefined,
   };
   // An action whose handler this screen lacks (a phone without the picker, say) is left out, never a dead button.
@@ -312,8 +332,9 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
   const buttons = actions.length > 0 ? (
     <>
       {actions.map((a, i) => (
-        <Button key={a} size="sm" variant={i === actions.length - 1 ? 'primary' : 'secondary'} onClick={press[a]}>
-          {ACTION_LABEL[a]}
+        <Button key={a} size="sm" variant={i === actions.length - 1 ? 'primary' : 'secondary'} onClick={press[a]}
+          disabled={restarting && (a === 'restart-engine' || a === 'try-again')}>
+          {restarting && a === 'restart-engine' ? 'Restarting…' : ACTION_LABEL[a]}
         </Button>
       ))}
     </>

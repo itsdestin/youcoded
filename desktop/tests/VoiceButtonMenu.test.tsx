@@ -8,7 +8,7 @@ import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 function mic(extra: Record<string, unknown> = {}) {
-  const h = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn(), onAttachRecording: vi.fn() };
+  const h = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onCancelDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn(), onAttachRecording: vi.fn() };
   render(<EscCloseProvider><VoiceButton phase="idle" readiness={{ state: 'ready', engine: 'x' }} level={0} seconds={0} error={null} {...h} {...extra} /></EscCloseProvider>);
   return { ...h, button: screen.getByRole('button', { name: /Speak your message|Stop listening/ }) };
 }
@@ -91,7 +91,7 @@ describe('the microphone menu', () => {
 describe('the card after voice typing failed', () => {
   const open = (extra: Record<string, unknown>) => {
     const m = { onStart: vi.fn(), onClearError: vi.fn() };
-    render(<EscCloseProvider><VoiceButton phase="idle" readiness={{ state: 'ready', engine: 'x' }} level={0} seconds={0} onStop={vi.fn()} onDownload={vi.fn()} onRecheck={vi.fn()} error="Voice is already listening in another YouCoded window." {...m} {...extra} /></EscCloseProvider>);
+    render(<EscCloseProvider><VoiceButton phase="idle" readiness={{ state: 'ready', engine: 'x' }} level={0} seconds={0} onStop={vi.fn()} onDownload={vi.fn()} onCancelDownload={vi.fn()} onRecheck={vi.fn()} error="Voice is already listening in another YouCoded window." {...m} {...extra} /></EscCloseProvider>);
     return m;
   };
   it('a start that was refused says why, and Try again starts again', () => {
@@ -114,7 +114,7 @@ describe('the voice download with no internet', () => {
   const needs = { state: 'needs-download', engine: 'x', sizeMb: 650 };
   const open = (extra: Record<string, unknown> = {}) => {
     const onDownload = vi.fn();
-    render(<EscCloseProvider><VoiceButton phase="idle" readiness={needs as never} level={0} seconds={0} error={null} onStart={vi.fn()} onStop={vi.fn()} onDownload={onDownload} onRecheck={vi.fn()} onClearError={vi.fn()} onAttachRecording={vi.fn()} {...extra} /></EscCloseProvider>);
+    render(<EscCloseProvider><VoiceButton phase="idle" readiness={needs as never} level={0} seconds={0} error={null} onStart={vi.fn()} onStop={vi.fn()} onDownload={onDownload} onCancelDownload={vi.fn()} onRecheck={vi.fn()} onClearError={vi.fn()} onAttachRecording={vi.fn()} {...extra} /></EscCloseProvider>);
     if (!extra.error) fireEvent.click(screen.getByRole('button', { name: 'Speak your message (one-time download)' }));
   };
   const SENTENCE = "You're offline. Voice needs a one-time 650 MB download first.";

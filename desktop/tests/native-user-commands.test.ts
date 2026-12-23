@@ -113,13 +113,13 @@ describe('which file a command name means', () => {
 
   it('lists and runs the commands of a plugin in the app\'s own marketplace folder, whose old address is only a link', async () => {
     const home = os.homedir();
-    const real = path.join(home, '.youcoded', 'marketplace', 'plugins', 'moved');
-    const old = path.join(home, '.claude', 'plugins', 'marketplaces', 'youcoded', 'plugins', 'moved');
-    write(path.join(home, '.youcoded', 'marketplace', 'home.json'), '{}');
+    const mine = path.join(home, '.youcoded', 'marketplace', 'claude-code');
+    const real = path.join(mine, 'plugins', 'moved');
+    const old = path.join(home, '.claude', 'plugins', 'marketplaces', 'youcoded');
     write(path.join(real, 'commands', 'hi.md'), 'HI');
-    write(path.join(home, '.youcoded', 'marketplace', 'plugins', '.upgrade-moved', 'commands', 'hi.md'), 'HALF');
+    write(path.join(mine, 'plugins', '.upgrade-moved', 'commands', 'hi.md'), 'HALF');
     fs.mkdirSync(path.dirname(old), { recursive: true });
-    fs.symlinkSync(real, old, 'junction');
+    fs.symlinkSync(mine, old, 'junction');
     const listed = (await new CommandProvider(async () => [], () => null).getCommands()).map((c) => c.name);
     expect(listed).toContain('/moved:hi');
     expect(listed.filter((n) => n.endsWith(':hi'))).toEqual(['/moved:hi']);

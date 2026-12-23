@@ -86,15 +86,16 @@ export const remoteAdminChannels: MainChannelDef[] = [
         throw err;
       }
 
-      // main.ts starts the server only at boot, so the toggle must start or stop it here.
-      const toggled = typeof updates.enabled === 'boolean' && updates.enabled !== wasEnabled;
-      if (toggled && remoteServer) {
+      // main.ts starts the server only at boot, so the toggle must start or stop it here. Asking for "on" again also
+      // starts it: one switched on before Tailscale was ready may not be listening (start() is a no-op if it is).
+      const apply = typeof updates.enabled === 'boolean' && (updates.enabled || updates.enabled !== wasEnabled);
+      if (apply && remoteServer) {
         if (remoteConfig.enabled) {
           try {
             await remoteServer.start();
           } catch (err: any) {
-            // Roll back, or the toggle reads "on" against a dead server.
-            remoteConfig.enabled = false;
+            // Roll back, or the toggle reads "on" against a dead server. One already on stays on.
+            remoteConfig.enabled = wasEnabled;
             remoteConfig.save();
             // The real OS error, never a guessed cause.
             const detail = err?.message ? String(err.message) : String(err);

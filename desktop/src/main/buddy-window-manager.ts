@@ -306,6 +306,8 @@ export class BuddyWindowManager {
    * own and never says where. Every window is forced, hidden ones too (unchanged titles don't move).
    */
   screenChanged(): void {
+    // Taskbar style has no mascot to regroup from: the icon is the anchor.
+    if (this.tray) { this.placeByTray(true); return; }
     const win = this.mascot;
     if (!win || win.isDestroyed()) return;
     if (this.dragging) return; // the drag's own release settles the group
@@ -508,7 +510,7 @@ export class BuddyWindowManager {
     };
   }
 
-  /** Hide-for-this-run (bar hide button). Preference untouched. */
+  /** Hide-for-this-run (bar hide button, or the buddy was lost). Preference untouched. */
   dismiss(): void {
     this.hide();
     this.dismissed = true;
@@ -576,6 +578,7 @@ export class BuddyWindowManager {
         this.applyChatSize(chat, layout.chat);
         this.raiseSatellites();
         this.glideGroup(layout.mascot);
+        this.placeByTray();
         chat.webContents.send(IPC_CHAT_STATE, { visible: true, resize: 'in', mascot: mascotSide(layout) });
       }, CHAT_RESIZE_FADE_MS);
     }
@@ -647,6 +650,14 @@ export class BuddyWindowManager {
     const icon = this.tray?.bounds() ?? null;
     const display = icon ? (screen.getDisplayMatching(icon) ?? screen.getPrimaryDisplay()) : screen.getPrimaryDisplay();
     return computeTrayLayout(icon, this.workAreaFor(display), this.sizeOf('chat'));
+  }
+
+  /** Taskbar style: put the chat and its button row by the icon. With no mascot nothing else moves the row. */
+  private placeByTray(force = false): void {
+    if (!this.tray) return;
+    const { chat, bar } = this.trayLayout();
+    this.place('chat', this.chat, chat, force);
+    this.place('bar', this.bar, bar, force);
   }
 
   /** Move the chat's subscription from the previous session to the new one. */
@@ -802,9 +813,11 @@ export class BuddyWindowManager {
     return computeBarPosition(mb, this.workAreaFor(display));
   }
 
+  // A crash dismisses (not just hides) in all three: Settings then says "Hidden until restart" with Show now,
+  // where hide() alone left it saying "on" with no buddy.
   private wireBarLifecycle(win: BrowserWindow): void {
     win.webContents.on('render-process-gone', (_evt, details) => {
-      if (details.reason !== 'clean-exit') this.hide();
+      if (details.reason !== 'clean-exit') this.dismiss();
     });
     win.on('closed', () => { this.bar = null; });
   }
@@ -867,7 +880,7 @@ export class BuddyWindowManager {
     // should NOT trigger hide(), otherwise the buddy vanishes on every hot
     // reload in dev mode.
     win.webContents.on('render-process-gone', (_evt, details) => {
-      if (details.reason !== 'clean-exit') this.hide();
+      if (details.reason !== 'clean-exit') this.dismiss();
     });
     // OS-level close (force-quit via Task Manager or app exit). Clear our
     // ref so show() doesn't try to operate on a destroyed BrowserWindow and
@@ -880,7 +893,7 @@ export class BuddyWindowManager {
     // read — the chat is always re-anchored to the mascot on show. Dead
     // code removed; persistence keys narrowed to 'mascot' in the deps.
     win.webContents.on('render-process-gone', (_evt, details) => {
-      if (details.reason !== 'clean-exit') this.hide();
+      if (details.reason !== 'clean-exit') this.dismiss();
     });
     win.on('closed', () => {
       this.chat = null;

@@ -17,9 +17,13 @@ export function setBuddyHelperLostHandler(fn: (() => void) | null): void {
 }
 
 export async function refreshBuddyHelperStatus(): Promise<HelperStatus> {
+  const previous = cache;
   const wasLive = cache?.needed === true && cache.installed === true;
   try {
     cache = await helperStatus();
+    // No answer is not "gone" (a busy desktop just after login): a working buddy stays as he was, and
+    // the next check decides.
+    if (cache.unanswered && wasLive) cache = previous!;
   } catch (err) {
     // `needed` cannot change while the app runs, so a previous answer keeps that half and only drops "installed".
     // With no previous answer, say not needed: refusing would take a working buddy from people who never needed one.

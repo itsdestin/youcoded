@@ -1,8 +1,11 @@
 // The four naming channels' bodies (table entries in ipc/session.ts). A `sessionId` is a live desktop id or
 // a saved conversation id; storeIdOf resolves the first and passes the second through.
+import fs from 'fs';
+import path from 'path';
 import type { ModelBinding } from '../shared/provider-types';
 import type { NativeRuntime } from './create-runtime';
 import { checkNamingModel } from './naming-model-check';
+import { normalizeManualName } from './conversations/naming-core';
 import { sessionProviderFor } from './ipc/session';
 import { emitConversationMetaChanged, resolveSessionName, setManualSessionName } from './conversations/service';
 
@@ -10,11 +13,15 @@ export interface NamingOpsDeps {
   runtime: Pick<NativeRuntime, 'namingSettings' | 'modelCatalog' | 'providerRegistry' | 'sessionNamer' | 'queueTitle' | 'publishNamingMode'>;
   /** The id the chat is saved under; null when it ended before it had one. */
   storeIdOf: (sessionId: string) => string | null;
+  /** A plain terminal: no conversation, so nothing of it is ever saved. */
+  isShell: (sessionId: string) => boolean;
   /** Paint a new name on every screen, under the DESKTOP id the rows are keyed by. */
   onRenamed: (desktopId: string, name: string) => void;
+  /** ~/.claude/topics: Claude Code's terminal status line reads a chat's name from here. */
+  topicDir: string;
 }
 
-export function createSessionNamingOps({ runtime, storeIdOf, onRenamed }: NamingOpsDeps) {
+export function createSessionNamingOps({ runtime, storeIdOf, isShell, onRenamed, topicDir }: NamingOpsDeps) {
   const { namingSettings, modelCatalog, providerRegistry, sessionNamer, queueTitle, publishNamingMode } = runtime;
 
   const get = async () => {
@@ -59,7 +66,25 @@ export function createSessionNamingOps({ runtime, storeIdOf, onRenamed }: Naming
     return { title: name, manual };
   };
 
+  // Without this the status line keeps the old automatic name: it never reads the app's store.
+  const writeTopic = async (claudeId: string, name: string) => {
+    if (!/^[\w-]+$/.test(claudeId)) return; // the id comes from a screen and becomes a file name
+    try {
+      await fs.promises.mkdir(topicDir, { recursive: true });
+      await fs.promises.writeFile(path.join(topicDir, `topic-${claudeId}`), `${name}\n`);
+    } catch {
+      // benign: the name is saved; only the terminal's status line stays behind
+    }
+  };
+
   const rename = async (sessionId: string, title: string) => {
+    // A terminal has no conversation: a stored name would become a Resume row that can never be opened.
+    if (isShell(sessionId)) {
+      const name = normalizeManualName(String(title ?? ''));
+      if (!name) return { ok: false, error: 'Enter a name.' };
+      onRenamed(sessionId, name);
+      return { ok: true, name };
+    }
     // The store is keyed by the resolved id, the broadcast by the id the screen asked with; they differ for Claude Code.
     const resolved = storeIdOf(sessionId);
     if (resolved === null) return { ok: false, error: "This session ended before anything was saved, so it can't be renamed." };
@@ -73,6 +98,7 @@ export function createSessionNamingOps({ runtime, storeIdOf, onRenamed }: Naming
         if (!res.ok) return res;
         onRenamed(sessionId, res.name);
         emitConversationMetaChanged();
+        if (provider === 'claude') await writeTopic(resolved, res.name);
         return { ok: true, name: res.name };
       } catch (e: any) {
         return { ok: false, error: e?.message || 'The name was not saved.' };

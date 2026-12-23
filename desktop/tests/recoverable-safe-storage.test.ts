@@ -3,7 +3,13 @@ import { performance } from 'node:perf_hooks';
 import { log } from '../src/main/logger';
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
+import { classifyFailure } from '../src/main/providers/provider-failure';
 import { RecoverableSafeStorage } from '../src/main/providers/recoverable-safe-storage';
+import * as os from 'node:os';
+import { KeychainTransportError } from '../src/main/providers/keychain-client';
+import { NoSecureStorageError } from '../src/main/providers/keychain-launch';
+import { SecretsStore } from '../src/main/providers/secrets-store';
+import { SECRET_STORAGE_UNAVAILABLE_MESSAGE } from '../src/main/providers/secret-storage-errors';
 
 function setup(platform: NodeJS.Platform = 'linux') {
   const native = {
@@ -103,5 +109,22 @@ describe('the helper takes the first, slow wallet call on Linux', () => {
     expect(await h.storage.encryptString('private')).toEqual(Buffer.from('v11'));
     expect(h.native.encryptString).not.toHaveBeenCalled();
     expect(h.native.isEncryptionAvailable).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Linux computer with no keyring', () => {
+  it('says to install one, not to unlock a keychain that does not exist', async () => {
+    const h = setup();
+    const why = new NoSecureStorageError().message;
+    // What KeychainClient rejects with when the helper cannot be started for that reason.
+    h.helper.request.mockRejectedValue(new KeychainTransportError(why));
+    const store = new SecretsStore(os.tmpdir(), h.storage);
+    await expect(store.set('sk-test')).rejects.toThrow(why);
+    // Sorted as the keychain, not as an unknown provider failure.
+    expect(classifyFailure(await store.set('sk-test').catch((e) => e))).toEqual({ kind: 'account', code: 'keychain' });
+    expect(classifyFailure(new KeychainTransportError(why))).toEqual({ kind: 'account', code: 'keychain' });
+    // A later answer that names no reason goes back to the general sentence.
+    h.helper.request.mockResolvedValue(false);
+    await expect(store.assertAvailable()).rejects.toThrow(SECRET_STORAGE_UNAVAILABLE_MESSAGE);
   });
 });

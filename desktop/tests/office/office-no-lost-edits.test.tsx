@@ -175,6 +175,41 @@ describe('when an Office save fails', () => {
     expect(screen.getByRole('button', { name: 'Close without saving' })).toBeInTheDocument();
   });
 
+  const kept = [{ id: 'k', name: 'plan.docx', docType: 'word', modifiedMs: 1 }];
+  const noCopy = () => vi.fn(async () => ({ ok: true as const, possible: false }));
+
+  it('can close and keep the changes for later when no copy can be made', async () => {
+    const invoke = vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_candidates' ? kept : null));
+    await failedTab({ saveCopy: noCopy(), invoke: invoke as never });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close and keep changes for later' }));
+    await waitFor(() => expect(officeDocFor(FILE.path)).toBeNull(), { timeout: 3000 });
+    // The recovery copy is what brings them back.
+    expect(invoke.mock.calls.map((c) => c[1])).not.toContain('recovery_discard');
+  });
+
+  it('stays open when there is no recovery copy to keep the changes in', async () => {
+    const invoke = vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_candidates' ? [] : null));
+    await failedTab({ saveCopy: noCopy(), invoke: invoke as never });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close and keep changes for later' }));
+    expect(await screen.findByText("Office couldn't keep your changes for later, so this stays open.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(officeDocFor(FILE.path)).not.toBeNull();
+  });
+
+  it('stays open when the recovery copy is missing edits', async () => {
+    const invoke = vi.fn(async (_t: string, cmd: string) => (cmd === 'recovery_candidates' ? [{ ...kept[0], partial: true }] : null));
+    await failedTab({ saveCopy: noCopy(), invoke: invoke as never });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close and keep changes for later' }));
+    expect(await screen.findByText("Office couldn't keep your changes for later, so this stays open.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(officeDocFor(FILE.path)).not.toBeNull();
+  });
+
+  it('offers Report bug only when the reason is not known', async () => {
+    await failedTab({ saveCopy: noCopy() });
+    expect(screen.queryByRole('button', { name: 'Report bug' })).toBeNull();
+    act(() => markFailed(FILE.path, "Office couldn't save this file."));
+    expect(await screen.findByRole('button', { name: 'Report bug' })).toBeInTheDocument();
+  });
+
   it('does not offer Save a copy… when a copy cannot succeed', async () => {
     const saveCopy = vi.fn(async () => ({ ok: true as const, possible: false }));
     await failedTab({ saveCopy });
@@ -516,7 +551,7 @@ describe('the kept, hidden Office view', () => {
     rerender(host(false));
     act(() => closeDoc(FILE.path));
     send({ yc: 'rpc', id: 2, cmd: 'save_file', args: { data: '' } });
-    expect(await screen.findByText("An Office document couldn't be saved.")).toBeInTheDocument();
+    expect(await screen.findByText("Office couldn't save plan.docx.")).toBeInTheDocument();
     expect(officeDocFor(FILE.path)).toMatchObject({ closing: false });
   });
 });
@@ -840,7 +875,8 @@ describe('two editors on one document when a restore lands', () => {
     await waitFor(() => { from({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } }); expect(saveStateFor(FILE.path).phase).toBe('unsaved'); });
     act(() => push!({ path: FILE.path, token: 't1' }));
     expect(saveStateFor(FILE.path)).toMatchObject({ keptAfterRestore: true });
-    act(() => ref.current!.discard());
+    // Braces: discard() returns a promise, and handing it to act() leaves React unable to render in every later test.
+    act(() => { void ref.current!.discard(); });
     expect(saveCopy).toHaveBeenCalledWith('t1', 'release');
     const invoke = vi.mocked(office.invoke);
     invoke.mockClear();
@@ -861,5 +897,12 @@ describe('the "Saved a copy" note', () => {
     expect(saveStateFor(FILE.path).copiedTo).toBe('Documents');
     vi.advanceTimersByTime(5_000);
     expect(saveStateFor(FILE.path).copiedTo).toBeUndefined();
+  });
+});
+
+describe('after the restore tests', () => {
+  it('React still renders', () => {
+    const r = render(<div data-testid="after">x</div>);
+    expect(r.queryByTestId('after')).not.toBeNull();
   });
 });

@@ -98,10 +98,15 @@ async function addNow(userData: string, file: OfficeFile, opts: RecentOptions): 
     // Pruned here too, or deleted files keep taking places. Only files surely gone: one on an unplugged drive is
     // hidden by list() but comes back with the drive.
     const files = await keeping(onDisk.filter((f) => f.path !== file.path), async (p) => !(await surelyGone(p)), opts);
+    // Twelve that can be shown (the new one is the first), and up to twelve hidden ones beside them: a hidden file
+    // must not take a shown one's place.
+    const here = new Set(await stillThere(files, opts));
+    let shown = 1, hidden = 0;
+    const room = files.filter((f) => (here.has(f) ? ++shown <= RECENT_MAX : ++hidden <= RECENT_MAX));
     const next: Stored = {
       // Unique within a millisecond.
       updatedAt: `${new Date().toISOString()}#${process.pid}.${Math.random().toString(36).slice(2, 10)}`,
-      files: [file, ...files].slice(0, RECENT_MAX),
+      files: [file, ...room],
     };
     const r = await casWrite(target(userData), expect, JSON.stringify(next, null, 2), extractUpdatedAt);
     if (r.committed) return;
@@ -110,7 +115,7 @@ async function addNow(userData: string, file: OfficeFile, opts: RecentOptions): 
 }
 
 export async function list(userData: string, opts: RecentOptions = {}): Promise<OfficeFile[]> {
-  return stillThere((await read(userData)).files, opts);
+  return (await stillThere((await read(userData)).files, opts)).slice(0, RECENT_MAX);
 }
 
 /** Not pruned: rename and forget touch only their entry. */

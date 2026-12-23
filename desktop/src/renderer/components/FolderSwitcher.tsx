@@ -10,6 +10,7 @@ import { FIELD_TRIGGER_STATES } from './ui/field';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { NO_FOLDER_CWD, NO_FOLDER_DIR_NAME } from '../../shared/no-folder';
 import { POPOVER_Z } from './overlays/Overlay';
+import { reportFailure } from '../utils/report-failure';
 
 interface SavedFolder {
   path: string;
@@ -33,6 +34,8 @@ interface Props {
   /** Assistant settings only: the list matches the control's width and rows are
    *  one line. Elsewhere a fixed 320px, centred and overhanging its host. */
   panelMatchesTrigger?: boolean;
+  /** Told the chosen folder while it is missing, else null, so a form can hold back Create. */
+  onMissing?: (path: string | null) => void;
 }
 
 // Status colours are theme-independent.
@@ -42,7 +45,7 @@ const DOT_CLASS: Record<'green' | 'red' | 'gray', string> = {
   gray: 'bg-fg-faint',
 };
 
-export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false }: Props) {
+export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false, onMissing }: Props) {
   const [folders, setFolders] = useState<SavedFolder[]>([]);
   // The last read failed. Shown only when there is no list to show (see the panel below).
   const [loadFailed, setLoadFailed] = useState(false);
@@ -175,6 +178,8 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
 
   // Find nickname for current value
   const currentFolder = folders.find(f => f.path === value);
+  const missingPath = currentFolder?.exists === false ? value : null;
+  useEffect(() => { onMissing?.(missingPath); }, [missingPath, onMissing]);
   const displayLabel = currentFolder
     ? currentFolder.nickname
     : value === NO_FOLDER_CWD
@@ -334,14 +339,14 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                 onClick={async () => {
                   try {
                     const folder = await window.claude.dialog.openFolder();
-                    if (folder) {
-                      await window.claude.folders.add(folder);
-                      await load();
-                      onChange(folder);
-                      setOpen(false);
-                    }
-                  } catch {
-                    // Cancel resolves to null above; a thrown error is a no-op.
+                    if (!folder) return; // Cancel
+                    // Picked first: saving it to the list can fail on its own and must not lose the pick.
+                    onChange(folder);
+                    setOpen(false);
+                    // The list is read again the next time it opens, so no reload is needed here.
+                    await window.claude.folders.add(folder);
+                  } catch (e) {
+                    reportFailure({ what: 'add that folder to your list', cause: e, where: 'FolderSwitcher.browse', show: 'toast' });
                   }
                 }}
                 className="w-full px-2.5 py-2 text-xs text-fg-dim hover:bg-inset hover:text-fg transition-colors flex items-center justify-center gap-1.5"

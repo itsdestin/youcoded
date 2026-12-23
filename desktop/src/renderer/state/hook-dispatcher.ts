@@ -62,7 +62,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
         floorStop,
         permissionMode,
         // Only a literal true counts.
-        chainsHonoured: payload.chainsHonoured === true ? true : undefined,
+        chainsHonoured: typeof payload.chainsHonoured === 'boolean' ? payload.chainsHonoured : undefined,
         specialist,
       };
     }

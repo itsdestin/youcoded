@@ -113,4 +113,14 @@ describe('ModelLoadingBar across a retried load', () => {
     rerender(at('loading', 3 * GB, true));           // a later send
     expect(fill(container)).toBe(10);
   });
+
+  it('says why the model is not loaded when it was not to save memory', () => {
+    render(
+      <ModelLoadingBar modelState="unloaded" modelInfo={info} loadedBytes={null} unloadReason="The local engine stopped unexpectedly."
+        everResident isThinking={false} onReload={() => {}} />,
+    );
+    expect(screen.getByText('The local engine stopped unexpectedly.')).toBeTruthy();
+    expect(screen.queryByText(/save memory/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reload model' })).toBeTruthy();
+  });
 });

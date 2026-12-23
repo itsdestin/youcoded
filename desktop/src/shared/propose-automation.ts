@@ -128,6 +128,9 @@ export interface ProposalContext {
   page?: AutomationLink;
 }
 
+/** The model an automation starts on when nothing says which: a new one, and a proposal from an unknown chat. */
+export const DEFAULT_AUTOMATION_MODEL: ProposalContext['model'] = { name: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true };
+
 /** Turn what the assistant proposed into a draft for the check popup, or say what is wrong with it. */
 export function draftFromProposal(raw: unknown, ctx: ProposalContext): { ok: true; draft: AutomationSummary } | { ok: false; message: string } {
   const r = (raw ?? {}) as Record<string, unknown>;

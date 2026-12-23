@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 
-const m = vi.hoisted(() => ({ gets: 0, mode: 'bad' as 'bad' | 'redirect-stall', redirectReq: null as any }));
+const m = vi.hoisted(() => ({ log: vi.fn(), gets: 0, mode: 'bad' as 'bad' | 'redirect-stall', redirectReq: null as any }));
 vi.mock('electron', () => ({
   app: { isPackaged: true, getVersion: () => '1.0.0', getPath: () => '/tmp', getAppPath: () => '/unused', quit: vi.fn(), relaunch: vi.fn() },
   BrowserWindow: { getAllWindows: () => [] },
@@ -12,6 +12,7 @@ vi.mock('../src/main/update-settings', () => ({ UpdateSettings: class {
   async readAsync() { return { betaChannel: null, autoInstall: false }; }
   read() { return { betaChannel: null, autoInstall: false }; }
 } }));
+vi.mock('../src/main/logger', () => ({ log: m.log }));
 vi.mock('../src/main/native-home', () => ({ NativeHome: class {} }));
 vi.mock('../src/main/linux-install-kind', () => ({ linuxInstallKind: () => 'deb', primeLinuxInstallKind: async () => {} }));
 vi.mock('https', () => ({ default: { get: (_u: string, _o: unknown, cb: (r: unknown) => void) => {
@@ -32,7 +33,7 @@ vi.mock('https', () => ({ default: { get: (_u: string, _o: unknown, cb: (r: unkn
 } } }));
 
 describe('update status poll throttle', () => {
-  beforeEach(() => { vi.resetModules(); m.gets = 0; m.mode = 'bad'; vi.useFakeTimers(); });
+  beforeEach(() => { vi.resetModules(); m.log.mockClear(); m.gets = 0; m.mode = 'bad'; vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
   it('does not start a new release request on every status poll while checks keep failing', async () => {
@@ -42,6 +43,13 @@ describe('update status poll throttle', () => {
     await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
     s.getUpdateStatus();
     expect(m.gets).toBe(2);
+  });
+
+  it('writes a failing check to the log once, not on every retry (card #238)', async () => {
+    const s = (await import('../src/main/update-service')).getUpdateService();
+    await s.fetchLatestRelease();
+    await s.fetchLatestRelease();
+    expect(m.log.mock.calls.filter((c) => c[2] === 'release check failed')).toEqual([['WARN', 'update', 'release check failed', { current: '1.0.0', channel: 'stable', reason: 'HTTP 502' }]]);
   });
 
   it('gives up on a stalled redirect hop and closes its socket', async () => {

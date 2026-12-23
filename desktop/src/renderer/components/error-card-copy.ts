@@ -82,6 +82,7 @@ function cardFor(kind: string | null | undefined, code: string | null | undefine
       const line = code === 'local-unreachable' ? `${localDown(providerType)}.`
         : code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
+        : code === 'credit-held' ? `${who} credit is still held by requests that are running.`
         // No "check your internet": the app just did, and an offline computer gets its own card.
         : code === 'network' ? `Couldn't reach ${whoMid}.`
         : code === 'provider-timeout' || code === 'upstream-error' ? `${who} didn't finish answering.`
@@ -92,6 +93,8 @@ function cardFor(kind: string | null | undefined, code: string | null | undefine
     case 'account': {
       // No key, switched off or removed: main's own sentence already says which.
       if (code === 'not-set-up') return plain(words || `${who} isn't set up.`, ['switch-model', 'open-settings']);
+      // The computer's password store: main's sentence says what to do.
+      if (code === 'keychain') return plain(words || "The saved key couldn't be read.", ['open-settings', 'try-again']);
       if (code === 'key-rejected') return plain(`${who} didn't accept your API key.`, ['open-settings']);
       // ChatGPT has no key, and a 403 with no reason may be a firewall: say only that it refused.
       if (code === 'no-access' && providerType === 'chatgpt') return plain(`${who} refused this request.`, ['switch-model', 'try-again']);
@@ -104,6 +107,7 @@ function cardFor(kind: string | null | undefined, code: string | null | undefine
       return plain(`${who} refused this request because of your account.`, ['switch-model', 'open-settings']);
     }
     case 'model-load': {
+      if (code === 'engine-outdated') return plain('The local engine is out of date. Update it in Assistant settings → Local models.', ['switch-model', 'open-settings']);
       // Say only what the engine's words establish; no Try again where it can't help.
       const line = code === 'newer-engine' ? "This model needs a newer version of the local engine than YouCoded has."
         : code === 'drive-away' ? "This model is on a drive that isn't connected."
@@ -139,6 +143,7 @@ export function retryWaitLine(code: string | null | undefined, providerType: str
   const reason = code === 'local-unreachable' ? localDown(providerType)
     : code === 'overloaded' ? `${who} is overloaded`
     : code === 'rate-limited' ? `${who} is limiting requests`
+    : code === 'credit-held' ? `${who} credit is held by running requests`
     : code === 'network' ? `Can't reach ${who === 'The provider' ? 'the provider' : who}`
     : code ? `${who} had a problem` : null;
   if (!reason) return null;

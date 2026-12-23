@@ -7,7 +7,7 @@ import { LINKED_STEP_TOOL, linkedStoppedText } from '../../shared/linked-agents'
 import { isInheritedSessionVar } from '../inherited-session-env';
 import { log } from '../logger';
 import { isRecord } from '../store-file';
-import { AcpStdioClient, AcpProcessError, type AcpAgentRequest, type AcpNotification } from './stdio-client';
+import { AcpStdioClient, AcpProcessError, type AcpAgentRequest, type AcpGroupRecorder, type AcpNotification } from './stdio-client';
 import { AcpRpcError } from './rpc';
 import type { LinkedAgentSpec } from './linked-agents';
 
@@ -22,6 +22,8 @@ export function buildLinkedEnv(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export interface LinkedRunDeps {
+  /** Crash backstop for the agent's process group (linked-orphans.ts). Absent = none. */
+  groups?: AcpGroupRecorder;
   ask(req: AskRequest): Promise<AskDecision>;
   /** Cancels every open ask this run raised. */
   cancelAsks(raisedBy: string): void;
@@ -155,7 +157,7 @@ export class LinkedRuns {
 
     const client = new AcpStdioClient({
       name, program, args: agent.args, cwd: req.cwd, env: buildLinkedEnv((this.deps.env ?? (() => process.env))()),
-      handshakeTimeoutMs: timeouts.handshakeMs ?? HANDSHAKE_MS, closeGraceMs: timeouts.closeGraceMs,
+      handshakeTimeoutMs: timeouts.handshakeMs ?? HANDSHAKE_MS, closeGraceMs: timeouts.closeGraceMs, groups: this.deps.groups,
     });
 
     client.on('notification', (n: AcpNotification) => {

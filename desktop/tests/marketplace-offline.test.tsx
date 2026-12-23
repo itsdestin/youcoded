@@ -4,9 +4,11 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import InstallFavoriteCorner from '../src/renderer/components/marketplace/InstallFavoriteCorner';
 import UpdateButton from '../src/renderer/components/marketplace/UpdateButton';
+import UpdateAll from '../src/renderer/components/marketplace/UpdateAll';
 
 const update = vi.fn();
 vi.mock('../src/renderer/state/marketplace-context', () => ({ useMarketplace: () => ({ update }) }));
+vi.mock('../src/renderer/state/updates-store', () => ({ useUpdates: () => [{ id: 'x', kind: 'skill', name: 'X' }] }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -38,5 +40,13 @@ describe('the Update button', () => {
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('Update all', () => {
+  it('is greyed while offline', () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    render(<UpdateAll />);
+    expect((screen.getByRole('button', { name: 'Update all' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

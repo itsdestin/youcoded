@@ -9,9 +9,18 @@ export class MediaProviderError extends Error {
     /** The service's status and words. Never contains the key. */
     readonly serviceDetail: string,
     readonly billingUrl?: string,
+    /** Asking again cannot help (a free GET that was refused). */
+    readonly permanent = false,
   ) {
     super(message);
     this.name = 'MediaProviderError';
+  }
+}
+
+/** The saved key was turned away. 'not-set-up', so the card offers Cloud providers. */
+export class MediaKeyError extends MediaProviderError {
+  constructor(service: string, serviceDetail: string) {
+    super('not-set-up', `${service} didn't accept your key.`, serviceDetail);
   }
 }
 

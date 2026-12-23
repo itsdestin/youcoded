@@ -15,6 +15,27 @@ const reportUrl = (error: Error) =>
   `https://github.com/itsdestin/youcoded/issues/new?title=${encodeURIComponent('YouCoded stopped working')}` +
   `&body=${encodeURIComponent(withoutUserName(error.stack ?? error.message).slice(0, 1500))}`;
 
+// The computer asks the page before closing over running chats, and the dialog that answers is inside what
+// crashed. Unanswered, the X did nothing however often it was pressed.
+function CrashClosePrompt() {
+  const [req, setReq] = React.useState<{ requestId: string; sessions: number; reason?: string } | null>(null);
+  React.useEffect(() => window.claude?.window?.onCloseRequest?.(setReq) ?? undefined, []);
+  if (!req) return null;
+  const answer = (close: boolean) => {
+    void window.claude?.window?.answerClose?.(close ? { requestId: req.requestId, close, reopen: true } : { requestId: req.requestId, close });
+    setReq(null);
+  };
+  return (
+    <div role="alertdialog" style={{ marginTop: 20, fontSize: 12, color: '#ccc' }}>
+      <div>{`${req.sessions} conversation${req.sessions === 1 ? '' : 's'} will stop and remain available to reopen.`}</div>
+      <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 8 }}>
+        <button style={BUTTON} onClick={() => answer(false)}>Cancel</button>
+        <button style={BUTTON} onClick={() => answer(true)}>{req.reason ? 'Restart YouCoded' : 'Close window'}</button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Outermost error boundary — renders without any provider context.
  * Inline styles only so it works even if CSS/themes fail to load.
@@ -57,6 +78,7 @@ export class RootErrorBoundary extends React.Component<
             <button style={BUTTON} onClick={() => location.reload()}>Reload</button>
             <button style={BUTTON} onClick={() => { void window.claude?.shell?.openExternal(reportUrl(this.state.error!)); }}>Report bug</button>
           </div>
+          <CrashClosePrompt />
           <WindowStrip />
         </div>
       );

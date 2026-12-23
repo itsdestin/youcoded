@@ -141,11 +141,11 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/permissions/skip-confirm', 'dialog'),
   settings('settings/assistant/specialists', 'dialog'),
   // Other agents sit under the specialists, so each of these scrolls down to them.
-  { ...settings('settings/assistant/specialists#other-agents', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }] },
-  { ...settings('settings/assistant/specialists#other-agents-add', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Add a command', { do: 'scroll', dir: 'down', times: 4 }] },
-  { ...settings('settings/assistant/specialists#other-agents-none', 'dialog'), params: { linked: 'none' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
-  { ...settings('settings/assistant/specialists#other-agents-failed', 'dialog', 'error-state'), params: { fail: 'linkedAgents.list' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
-  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-add', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }, 'Add a command', { do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#other-agents-none', 'dialog'), params: { linked: 'none' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-failed', 'dialog', 'error-state'), params: { fail: 'linkedAgents.list' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   // The editor. The buttons sit under the tier rows, so scroll to them first.
   { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }] },
@@ -205,6 +205,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/sync/remove-backend', 'dialog'),
   settings('settings/remote', 'dialog'),
   { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access server enabled' } }], mark: 'settings/remote' },
+  { ...settings('settings/remote#off', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' } },
+  { ...settings('settings/remote#turned-on', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' }, open: [{ do: 'click', target: { role: 'button', label: 'Turn on and show QR code' } }] },
   { ...settings('settings/remote#devices', 'dialog'), params: { remoteDevices: 'paired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#devices-expired', 'dialog'), params: { remoteDevices: 'expired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#password-mismatch', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired' }, open: [

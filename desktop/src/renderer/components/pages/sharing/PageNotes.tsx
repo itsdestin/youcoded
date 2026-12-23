@@ -23,6 +23,7 @@ export function usePageNotes(pageId: string | null, refreshKey?: unknown): Notes
   const [tick, setTick] = useState(0);
   const retry = useCallback(() => { setError(null); setTick((t) => t + 1); }, []);
   usePageShareSignal(pageId, retry);
+  useEffect(() => { setError(null); }, [pageId]);
   useEffect(() => {
     if (pageId === null) return;
     let live = true;

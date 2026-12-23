@@ -14,7 +14,7 @@ const HOME_FILES = [
   '.docker/config.json',
   '.gem/credentials',
   '.config/hub',
-  '.claude.json',              // holds decrypted MCP env/headers
+  '.claude.json',              // hand-written MCP entries may hold keys
   '.cargo/credentials',
   '.cargo/credentials.toml',
   '.terraform.d/credentials.tfrc.json',
@@ -57,6 +57,8 @@ const BROWSER_CRED_BASENAMES = new Set([
 export const APP_SECRET_BASENAMES: readonly string[] = [
   'native-secrets.json', 'chatgpt-account.json', '.claude.json', '.remote-tokens.json',
   'github-token.json', 'marketplace-auth.json', 'search-providers.json', 'page-connections.json',
+  // Saved connection keys: the running app hands them to whoever holds this token or runs this script.
+  'youcoded-key-handout.json', 'youcoded-key-helper.cjs',
 ];
 const HOME_BASENAMES = new Set(APP_SECRET_BASENAMES);
 

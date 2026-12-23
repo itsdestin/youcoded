@@ -342,6 +342,8 @@ describe('abandon (the phone stopped watching while its open was still running)'
   });
 });
 
+const settle = () => new Promise((res) => setTimeout(res, 0));
+
 describe('first-page loader: a resumed conversation whose history cannot be read', () => {
   const failures = (r: ReturnType<typeof rig>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED') as any[];
 
@@ -349,14 +351,49 @@ describe('first-page loader: a resumed conversation whose history cannot be read
     const r = rig(() => Promise.reject(new Error('read failed')));
     await r.loader.load('fresh');
     expect(failures(r).at(-1).lost).toBeUndefined();
-    for (let i = 0; i < FIRST_PAGE_MAX_RUNS; i++) await r.loader.load('old', LOC);
+    for (let i = 0; i < FIRST_PAGE_MAX_RUNS; i++) { await r.loader.load('old', LOC); await settle(); }
     await r.loader.load('native', { resumed: true });
+    await settle();
     expect(failures(r).at(-1).lost).toBe(true);
     const before = r.opens.length;
     await r.loader.load('old');
     expect(r.opens.length).toBe(before); // the limit holds for automatic asks
     await r.loader.retry('old');
-    expect(r.opens.length).toBe(before + 1);
+    await settle();
+    expect(r.opens.length).toBe(before + 1); // one press, one try: no automatic run behind it
     expect(failures(r).at(-1)).toMatchObject({ sessionId: 'old', lost: true });
+  });
+});
+
+describe('first-page loader: a reopened chat is asked again by itself before it is marked lost', () => {
+  const failures = (r: ReturnType<typeof rig>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED') as any[];
+
+  it('tries twice more, says it is retrying meanwhile, then says lost', async () => {
+    for (const hint of [LOC, { resumed: true }]) {
+      const r = rig(() => Promise.reject(new Error('no')));
+      await r.loader.load('s', hint);
+      await settle();
+      expect(r.opens).toHaveLength(3);
+      expect(failures(r).map((a) => [!!a.retrying, !!a.lost])).toEqual([[true, false], [true, false], [false, true]]);
+    }
+  });
+
+  it('a new chat is asked once and never marked: an unfound transcript is normal there', async () => {
+    const r = rig(() => Promise.reject(new Error('no')));
+    await r.loader.load('s');
+    await settle();
+    expect(r.opens).toHaveLength(1);
+    expect(failures(r)).toMatchObject([{ sessionId: 's' }]);
+    expect(failures(r)[0]).not.toHaveProperty('lost');
+    expect(failures(r)[0]).not.toHaveProperty('retrying');
+  });
+
+  it('an automatic try that works shows the history and marks nothing', async () => {
+    let n = 0;
+    const r = rig(() => (++n === 1 ? (Promise.reject(new Error('no')) as any) : real));
+    await r.loader.load('s', { resumed: true });
+    await settle();
+    expect(r.types()).toContain('HISTORY_PAGE_LOADED');
+    expect(failures(r).filter((a) => a.lost)).toHaveLength(0);
   });
 });

@@ -1,0 +1,38 @@
+// @vitest-environment jsdom
+// The REAL App: resuming a chat that another window is showing. That window is brought forward; this one adds no tab,
+// because a second tab would never update and its X would end the chat running over there.
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, waitFor } from '@testing-library/react';
+
+vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
+vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
+vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
+vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
+const seam = vi.hoisted(() => ({ sessions: [] as any[] }));
+vi.mock('../src/renderer/components/SessionStrip', async (importOriginal) => {
+  const real = await importOriginal<any>(); const Real = real.default;
+  return { ...real, default: (props: any) => { seam.sessions = props.sessions; return <Real {...props} />; } };
+});
+
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
+import { AGY_ID, mountAgyApp } from './helpers/mount-agy-app';
+
+beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
+vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
+budgetCpuPerTest();
+afterEach(cleanup);
+
+describe('resuming a chat open in another window', () => {
+  it.each([{ elsewhere: true, tabs: [AGY_ID] }, { elsewhere: false, tabs: [AGY_ID, 'there'] }])('elsewhere: $elsewhere', async ({ elsewhere, tabs }) => {
+    const create = vi.fn(async () => ({ id: 'there', name: 'Over there', cwd: '/p', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: 1, provider: 'claude', reused: true, ...(elsewhere ? { elsewhere: true } : {}) }));
+    await mountAgyApp({ beforeRender: () => {
+      const { session } = window.claude as any;
+      window.claude.session = new Proxy(session, { get: (t, k) => (k === 'create' ? create : Reflect.get(t, k)) });
+    } });
+    await waitFor(() => expect(seam.sessions.map((s) => s.id)).toEqual([AGY_ID]));
+    await act(async () => { window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'there', projectSlug: 'p', projectPath: '/p' } })); });
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    await act(async () => {});
+    expect(seam.sessions.map((s) => s.id)).toEqual(tabs);
+  });
+});

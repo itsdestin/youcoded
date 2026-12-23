@@ -743,7 +743,7 @@ async function askUser(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'BrowserA
  *  metadata/link-local never. A tab no conversation owns yet gets no private
  *  address at all. Requests a page's scripts and images make are not covered
  *  (stated in the spec): only documents, which carry readable page text. */
-export async function navigationVerdict(env: RunnerEnv, sessionId: string | null, url: string): Promise<'allow' | 'block'> {
+export async function navigationVerdict(env: RunnerEnv, sessionId: string | null, url: string): Promise<'allow' | 'block' | 'block-home'> {
   if (!/^https?:/i.test(url)) {
     // An allow-list of non-web addresses: anything else would let file:, data: and browser pages load.
     if (/^(about:blank|about:srcdoc|blob:|chrome-error:)/i.test(url.trim())) return 'allow';
@@ -759,7 +759,8 @@ export async function navigationVerdict(env: RunnerEnv, sessionId: string | null
       ? `The browser stopped the page (or a part of it) from loading ${key}, a special network address that is never opened.`
       : `The browser stopped the page (or a part of it) from loading ${key}, an address on this computer or the home network. To open it, use BrowserNavigate with that address — the user will be asked.`);
   }
-  return 'block';
+  // Told apart so the panel can say why, and what to do, to a person who followed the link.
+  return cls === 'private' ? 'block-home' : 'block';
 }
 
 /** My Chrome only: the same check for one of the assistant's tabs, through CDP
@@ -818,6 +819,13 @@ export function personLoadError(err: unknown): string | null {
   if (/ERR_NAME_NOT_RESOLVED/.test(m)) return 'That address wasn\'t found. Check the spelling.';
   if (/ERR_INTERNET_DISCONNECTED/.test(m)) return 'This computer isn\'t connected to the internet.';
   if (/ERR_CONNECTION_REFUSED/.test(m)) return 'The site refused the connection.';
+  if (/ERR_CERT_/.test(m)) return 'The site\'s security certificate can\'t be trusted, so it wasn\'t opened.';
+  if (/ERR_SSL_/.test(m)) return 'A secure connection to the site couldn\'t be made.';
+  if (/ERR_(CONNECTION_)?TIMED_OUT/.test(m)) return 'The site took too long to answer. Try again.';
+  if (/ERR_(CONNECTION_RESET|CONNECTION_CLOSED|EMPTY_RESPONSE)/.test(m)) return 'The connection to the site was cut off. Try again.';
+  if (/ERR_TOO_MANY_REDIRECTS/.test(m)) return 'The site kept redirecting in a loop, so it never loaded.';
+  // The browser's own sign-in box (routers, home servers): a hidden page has nowhere to draw it.
+  if (/ERR_INVALID_AUTH_CREDENTIALS/.test(m)) return 'This page asks for a username and password, which this panel can\'t take. Open it in your own web browser.';
   return 'That page couldn\'t be opened.';
 }
 
