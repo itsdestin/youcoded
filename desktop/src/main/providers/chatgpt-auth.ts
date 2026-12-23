@@ -1131,6 +1131,7 @@ export class ChatGptAuth {
       const acct = this.signedInAccount();
       const token = await this.accessToken();
       const r = await this.realFetch(CHATGPT_USAGE_URL, {
+        signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
         headers: { authorization: `Bearer ${token}`, 'chatgpt-account-id': acct.accountId, accept: 'application/json' },
       });
       if (!r.ok) {
@@ -1246,9 +1247,12 @@ export class ChatGptAuth {
     try {
       const acct = this.signedInAccount();
       const token = await this.accessToken();
+      // One refresh is in flight at a time and pressing again joins it, so a stalled connection must end.
+      const signal = AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS);
       const r = this.route === 'official'
-        ? await this.realFetch(CHATGPT_OFFICIAL_MODELS_URL, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } })
+        ? await this.realFetch(CHATGPT_OFFICIAL_MODELS_URL, { signal, headers: { authorization: `Bearer ${token}`, accept: 'application/json' } })
         : await this.realFetch(chatGptModelsUrl(this.appVersion), {
+            signal,
             headers: { authorization: `Bearer ${token}`, 'chatgpt-account-id': acct.accountId, accept: 'application/json' },
           });
       if (!r.ok) {
