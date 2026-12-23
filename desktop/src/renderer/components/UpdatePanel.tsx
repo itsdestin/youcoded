@@ -75,6 +75,7 @@ interface UpdateStatus {
   managed_by_other_package?: boolean;
   /** A quit really would install it (staged, not refused, under the failure limit). */
   installs_on_quit?: boolean;
+  failed_before?: boolean;
 }
 
 // Mirrors ChangelogIpcResult (preload.ts) and ChangelogResult (changelog-service.ts): edit all.
@@ -459,6 +460,13 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
                 aria-label="Download progress"
                 className="w-full mb-2"
               />
+            )}
+            {/* Otherwise the app just reopens old, with the same offer and no word why. */}
+            {updateStatus.failed_before && (installState.kind === 'idle' || installState.kind === 'ready') && (
+              <Callout compact tone="warning" className="mb-2"
+                actions={<Button size="sm" variant="secondary" onClick={handleFallbackBrowser}>Open in browser instead</Button>}>
+                The last install of this update didn't finish.
+              </Callout>
             )}
             {/* A failed update: notice box in the button's place. No browser fallback for a
                 damaged download (see below). */}

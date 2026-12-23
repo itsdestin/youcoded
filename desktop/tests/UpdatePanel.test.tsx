@@ -595,6 +595,17 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     act(() => clearQuitRefused());
   });
 
+  it('says the last install did not finish, with the browser as the other way', async () => {
+    mountApi({ supported: true, enabled: true });
+    const view = render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
+    await screen.findByRole('button', { name: /restart to update/i });
+    expect(screen.queryByText("The last install of this update didn't finish.")).toBeNull();
+    view.rerender(<UpdatePanel open onClose={() => {}} updateStatus={{ ...(READY as object), failed_before: true } as never} />);
+    expect(screen.getByText("The last install of this update didn't finish.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open in browser instead' }));
+    expect((window as any).claude.shell.openExternal).toHaveBeenCalledWith('http://x');
+  });
+
   it('a Restart that cannot check the release says that, with no bug report, and Try again restarts', async () => {
     const restartToUpdate = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'update:restart-to-update': Error: unconfirmed: could not confirm this release is still current"));
     mountApi({ supported: true, enabled: true }, { restartToUpdate });

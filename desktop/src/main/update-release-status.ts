@@ -39,6 +39,8 @@ export interface UpdateStatus {
   managed_by_other_package?: boolean;
   /** A person's quit would install it: staged, not refused, under the failure limit. */
   installs_on_quit?: boolean;
+  /** Installing this version was tried and the app came back older. Present only when true. */
+  failed_before?: boolean;
 }
 
 /** The file a Linux install of each kind can actually apply to itself. */
