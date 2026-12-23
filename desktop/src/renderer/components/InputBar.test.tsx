@@ -231,7 +231,7 @@ describe('InputBar — context-menu image paste', () => {
     const box = renderComposer();
     const file = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
     fireEvent.paste(box, { clipboardData: { items: [{ type: 'image/png', kind: 'file', getAsFile: () => file }], getData: () => '' } });
-    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file, expect.any(Function)));
     expect(await screen.findByRole('button', { name: 'Remove phone.png' })).toBeInTheDocument();
   });
 

@@ -1501,6 +1501,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         <Dialog screen="chat/resume/organize" open onClose={() => { setOrganizeId(null); setCloneOrganizeId(null); }} title="Session details" size="panel">
           <SessionDetails
             name={organizeTarget.name || 'Untitled'}
+            chat={{ sessionId: organizeTarget.sessionId, provider: organizeTarget.provider, projectSlug: organizeTarget.projectSlug }}
             // A phone has no hover, so the exact date lives here.
             lastActive={organizeTarget.lastModified}
             onRename={() => setRenameSession(organizeTarget)}

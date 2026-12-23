@@ -314,7 +314,7 @@ export function NativeExtras({ nb, preset, onPreset }: {
       {/* Preset: Assistant (asks first) vs Coder (auto-edits); same tools, different prompt and
           permission posture. */}
       <div>
-        <label className="text-xs font-medium text-fg-muted mb-1 block">Preset</label>
+        <label className="text-xs font-medium text-fg-muted mb-1 block">Assistant</label>
         <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto scroll-mask">
           {[...PRESETS, ...own].map((p) => (
             <button

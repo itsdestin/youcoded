@@ -70,6 +70,7 @@ import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStoppableCompaction, useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
+import { usePendingUploads } from './composer/use-pending-uploads';
 import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
 import { newSendId } from '../state/send-ids';
 
@@ -221,7 +222,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Where the listening feedback lives (see VoiceStyle).
   const voiceStyle = useContext(VoiceStyleContext);
   // Recordings: the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
-  const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
+  const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addToDraft: (id, path) => returnToDraftRef.current(id, '', [path]), addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
   recordingRef.current = recording;
   // In terminal view on a computer, or under a full-screen page (`covered`), this box is off screen and its Stop
@@ -596,6 +597,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     attach: (id, path) => changeDraft(id, (d) => ({ text: d.text, attachments: [...new Set([...d.attachments, path])] })),
     insert: (id, words) => changeDraft(id, (d) => ({ text: d.text + words, attachments: d.attachments })),
   });
+  const uploads = usePendingUploads();
+  /** A file that arrives later belongs to the chat it was added in, even if another is shown by then. */
+  const addFilesTo = useCallback((id: string, paths: string[]) => {
+    if (activeSessionRef.current === id) addFiles(paths);
+    else returnToDraftRef.current(id, '', paths);
+  }, [addFiles]);
   const [openPaste, setOpenPaste] = useState<string | null>(null);
   useEffect(() => { setOpenPaste(null); }, [sessionId]);
 
@@ -659,15 +666,17 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = () => {
       // WHY: the context menu identifies a composer-only image paste, while this
       // component keeps ownership of both clipboard serialization and attachments.
-      void window.claude.dialog.saveClipboardImage().then((saved) => {
-        if (saved) addFiles([saved]);
+      // Same hold as Ctrl+V: a phone or browser has to upload this picture, and the chat on screen may change meanwhile.
+      let uploaded: (() => void) | undefined;
+      void window.claude.dialog.saveClipboardImage(undefined, () => { uploaded = uploads.start(sessionId); }).then((saved) => {
+        if (saved) addFilesTo(sessionId, [saved]);
         // WHY silent on null/undefined: the menu fires this whenever the clipboard has no words, not knowing a picture is there,
         // so null is usually "nothing to paste"; undefined = a phone cannot paste a picture. Only a call that breaks is announced.
-      }, (err) => announceFailed('attach the pasted image', err));
+      }, (err) => announceFailed('attach the pasted image', err)).finally(() => uploaded?.());
     };
     window.addEventListener('youcoded:composer-paste-image', listener);
     return () => window.removeEventListener('youcoded:composer-paste-image', listener);
-  }, [addFiles]);
+  }, [addFilesTo, sessionId, uploads.start]);
 
   // External "insert a reference token into the composer" entry point ('youcoded:compose-insert', e.g. "Ask
   // about this"). Appended at the END of the draft, never prepended.
@@ -1050,8 +1059,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const send = useCallback((force = false) => {
     // The recording attaches only once it is saved and written out; sending now would leave it behind.
     if (recordingRef.current) return;
-    // A long paste is still being saved: sending now would leave it behind.
-    if (longPaste.busy(sessionId)) return;
+    // A long paste or an upload is still on its way: sending now would leave it behind.
+    if (longPaste.busy(sessionId) || uploads.busy(sessionId)) return;
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
@@ -1091,7 +1100,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   // The phone's terminal view: the line goes straight into the terminal, with no bubble.
   const sendFromTerminalView = () => {
-    if (recordingRef.current) return; // as send()
+    if (recordingRef.current || uploads.busy(sessionId)) return; // as send()
     // Ask canSend first: over remote access session:input is refused while the connection is down, and clearing the box
     // then loses the words (R2).
     if (window.claude.session.canSend?.() === false) {
@@ -1124,16 +1133,18 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text, endDictation);
 
   const handleAttachClick = useCallback(async () => {
+    let uploaded: (() => void) | undefined;
     try {
-      const paths = await window.claude.dialog.openFile();
+      // Called by a phone or browser once files are picked; a computer's own picker has nothing to upload.
+      const paths = await window.claude.dialog.openFile(() => { uploaded = uploads.start(sessionId); });
       if (paths.length > 0) {
-        addFiles(paths);
+        addFilesTo(sessionId, paths);
       }
     } catch (err) {
       // A console line alone would leave Attach silently doing nothing.
       announceFailed('open the file picker', err);
-    }
-  }, [addFiles]);
+    } finally { uploaded?.(); }
+  }, [addFilesTo, sessionId, uploads.start]);
 
   // Files handed over by a drop or a paste.
   const attachFiles = useCallback((files: File[]) => {
@@ -1146,16 +1157,18 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if (paths.length > 0) { addFiles(paths); return; }
     // A browser gives no path: upload instead. Each file goes to the chat it was dropped on, even if another is shown by then.
     const upload = window.claude?.dialog?.uploadFile;
-    if (!upload) return;
+    if (!upload || files.length === 0) return;
+    const done = uploads.start(sessionId);
     void (async () => {
-      for (const file of files) {
-        const uploaded = await upload(file);
-        if (!uploaded) continue;
-        if (activeSessionRef.current === sessionId) addFiles([uploaded]);
-        else returnToDraftRef.current(sessionId, '', [uploaded]);
-      }
+      try {
+        for (const file of files) {
+          const uploaded = await upload(file);
+          if (uploaded) addFilesTo(sessionId, [uploaded]);
+        }
+      } catch (err) { announceFailed('attach the file', err); }
+      finally { done(); }
     })();
-  }, [addFiles, sessionId]);
+  }, [addFiles, addFilesTo, sessionId, uploads.start]);
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
     if (!e.clipboardData) return;
@@ -1176,12 +1189,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // first await (the browser empties clipboardData once the event ends). Desktop ignores it.
     const pastedFile = Array.from(e.clipboardData.items ?? []).find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile?.() ?? undefined;
     // The clipboard said it held an image, so "nothing came back" or a rejection is a real failure to report.
+    let uploaded: (() => void) | undefined;
     try {
-      const saved = await window.claude.dialog.saveClipboardImage(pastedFile);
-      if (saved) addFiles([saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
+      const saved = await window.claude.dialog.saveClipboardImage(pastedFile, () => { uploaded = uploads.start(sessionId); });
+      if (saved) addFilesTo(sessionId, [saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
       // undefined = nothing to attach (phone without a readable picture, or an upload that already announced its refusal): silent.
     } catch (err) { announceFailed('attach the pasted image', err); }
-  }, [addFiles, attachFiles, longPaste.take]);
+    finally { uploaded?.(); }
+  }, [addFilesTo, attachFiles, longPaste.take, sessionId, uploads.start]);
 
   // WHY (decisions "Applied from earlier rules"): a file dragged in gets the session-tab drop
   // highlight. Only drags carrying Files light it (a session pill carries none); the depth
@@ -1269,7 +1284,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {chipChoice.strip}
       {!minimal && !compact && <QuickChips onChipTap={chipChoice.onChip} />}
 
-      {(attachments.length > 0 || longPaste.busy(sessionId)) && (
+      {(attachments.length > 0 || longPaste.busy(sessionId) || uploads.busy(sessionId)) && (
         <div className="scroll-mask-x flex gap-2 px-3 py-2 overflow-x-auto">
           {/* The card lives in AttachmentChip.tsx; the mock-up page renders the same component. */}
           {attachments.map((att) => (
@@ -1285,6 +1300,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           {longPaste.busy(sessionId) && (
             <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
               Adding {PASTED_TEXT_LABEL.toLowerCase()}…
+            </div>
+          )}
+          {uploads.busy(sessionId) && (
+            <div role="status" className="shrink-0 w-32 h-24 rounded-md border border-edge bg-panel flex items-center justify-center px-2 text-center text-xs text-fg-muted">
+              Adding file…
             </div>
           )}
         </div>
@@ -1537,6 +1557,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               onStart={startVoice}
               onStop={() => { void voice.stop(); }}
               onDownload={() => { void voice.download(); }}
+              onCancelDownload={() => { void voice.cancelDownload(); }}
               micBlocked={voice.micBlocked}
               onRecheck={voice.recheck}
               onClearError={voice.clearError}
@@ -1559,7 +1580,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             type="submit"
             size="icon"
             aria-label="Send message"
-            disabled={disabled || sendBlocked || recording || longPaste.busy(sessionId) || (!minimal && !text.trim() && attachments.length === 0)}
+            disabled={disabled || sendBlocked || recording || longPaste.busy(sessionId) || uploads.busy(sessionId) || (!minimal && !text.trim() && attachments.length === 0)}
             className="shrink-0 disabled:opacity-30"
           >
             <svg className="w-4 h-4 text-on-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

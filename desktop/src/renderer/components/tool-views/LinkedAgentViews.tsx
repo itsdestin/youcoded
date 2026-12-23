@@ -11,7 +11,7 @@ import { BugReportPopup } from '../development/BugReportPopup';
 function Exact({ label, text }: { label?: string; text: string }) {
   return (
     <div>
-      {label && <div className="text-3xs uppercase tracking-wider text-fg-muted mb-0.5">{label}</div>}
+      {label && <div className="text-3xs text-fg-muted mb-0.5">{label}</div>}
       <pre className="text-xs font-mono text-fg-2 bg-canvas rounded-sm border border-edge-dim p-2 whitespace-pre-wrap break-words max-h-48 overflow-auto scroll-mask">{text}</pre>
     </div>
   );

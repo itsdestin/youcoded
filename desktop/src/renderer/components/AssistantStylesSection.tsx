@@ -96,7 +96,8 @@ export default function AssistantStylesSection() {
         {list.skipped.map((s) => (
           <Callout key={s.file} tone="warning" compact><span className="break-all">{s.file}</span> is not being used. {s.error}</Callout>
         ))}
-        {canManage && <Button size="sm" variant="ghost" onClick={() => setEditing({ ...BLANK })}>+ New assistant</Button>}
+        {/* A full-width outlined button, the same as "New specialist": bare text did not look clickable. */}
+        {canManage && <Button variant="secondary" className="w-full" onClick={() => setEditing({ ...BLANK })}>New assistant</Button>}
       </div>
 
       {editing && <AssistantForm start={editing} askDelete={askDelete} onClose={() => { setEditing(null); setAskDelete(false); }}

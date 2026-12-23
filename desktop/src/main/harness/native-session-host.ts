@@ -18,7 +18,7 @@ import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts } from './harness-session';
 import { withLiveCompactionOperation } from './compaction-record';
 import { PAGE_TURNS } from '../transcript-page';
-import type { ModelAttachment } from './busy-message-boundary';
+import { userMessageData, type ModelAttachment } from './busy-message-boundary';
 import { SessionStore, type NativeSessionHeader, type NativeSessionListEntry } from './session-store';
 import { PermissionBroker, type AskDecision, type AskRequest } from './permission-broker';
 import { AdminPasswordService, type AdminPasswordServiceLike } from './admin-password-service';
@@ -33,7 +33,7 @@ import { getShell } from './tools/bash';
 import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule, type WorkingPermissionMode } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
 import { everyProjectInstructionsPath, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
-import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
+import { refusedTools, resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
 import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
 import { timeSessionSetup } from '../session-setup-timing';
@@ -177,10 +177,15 @@ export interface LiveEntry {
   handoffPersistenceFailed?: boolean;
   // The parent entry itself, not a session id that could be reused.
   handoffParentEntry?: LiveEntry;
+  /** The system's words for the first write that could not be saved. The chat says so once. */
+  notSaved?: string;
   handoffChildDrains?: Set<Promise<void>>;
   // Messages sent while a turn ran, oldest first; dropped with the entry. `modelAttachments` are the resized copies
   // the model reads: dropping them would resend the oversized original.
   queue: { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; ready?: boolean; /** when it was queued (ms), for the strip */ at?: number }[];
+  /** The last reply failed, so waiting messages stay in the strip: sent now they would fail the same way. Lifted by
+   *  a reply that finishes, or by the person (Try again, a new message, Send now). */
+  queueHeld?: boolean;
   // True from dispatch until the last queued turn ends.
   inFlight: boolean;
   // Manual compaction is not a turn but owns the abort controller, so send() must refuse rather than drop.
@@ -426,9 +431,9 @@ export class NativeSessionHost extends EventEmitter {
     private contextAndSlotsFor: (binding: ModelBinding, mode?: ContextMode) => Promise<{ contextLength: number | null; totalSlots: number | null; onThisComputer?: boolean; maxOutputTokens?: number | null; contextMode?: ContextMode }>,
     // Null = unknown provider, which gets the cloud-safe profile.
     private providerTypeFor: (binding: ModelBinding) => Promise<ProfileProviderType | null>,
-    // Vision support from the catalog's input modalities (OpenRouter, local engine). Null = no answer: the profile
-    // default applies. Never throws.
-    private visionSupportFor: (binding: ModelBinding) => Promise<boolean | null>,
+    // What the catalog says the model takes: pictures (OpenRouter, local engine) and tools. Null = no answer: the
+    // profile defaults apply. Never throws.
+    private catalogSupportFor: (binding: ModelBinding) => Promise<{ vision?: boolean; tools?: boolean } | null>,
     // Null = no published price. Never zero, which would show a metered turn as free.
     private pricingFor: (binding: ModelBinding) => Promise<ModelPricing | null> = async () => null,
     // Saved "Always allow" rules per project; the default keeps tests off disk.
@@ -479,7 +484,7 @@ export class NativeSessionHost extends EventEmitter {
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
     this.settings = new ChatModelSettings(nativeHome, (sessionId) => this.live.has(sessionId), reasoningFactsLookup);
     this.continuation = continuation;
-    this.history = new ChatHistory({ store: this.store, continuation, get: (sessionId) => this.live.get(sessionId) });
+    this.history = new ChatHistory({ store: this.store, continuation, get: (sessionId) => this.live.get(sessionId), notSaved: (sessionId, entry, error) => this.noteNotSaved(sessionId, entry, error) });
     this.deliveries = new ParentDeliveries({
       get: (sessionId) => this.live.get(sessionId),
       has: (sessionId) => this.live.has(sessionId),
@@ -765,9 +770,10 @@ export class NativeSessionHost extends EventEmitter {
     const type = (await this.providerTypeFor(binding)) ?? 'openrouter';     // unknown → cloud-safe default
     // The registry ceiling is for local models only: a hosted id can match a local family and be wrongly capped.
     const contextLength = type === 'local-engine' ? effectiveContextForModel(raw, binding.modelId) : raw;
-    const discoveredVision = (await this.visionSupportFor(binding)) ?? undefined;
+    const support = await this.catalogSupportFor(binding);
     const profile = resolveProfile({
-      providerType: type, modelId: binding.modelId, contextLength, supportsVision: discoveredVision, maxOutputTokens,
+      providerType: type, modelId: binding.modelId, contextLength, supportsVision: support?.vision, maxOutputTokens,
+      supportsTools: refusedTools(binding) ? false : support?.tools,
       // Undefined for every non-local binding.
       totalSlots: discoveredSlots,
       onThisComputer,
@@ -991,7 +997,10 @@ export class NativeSessionHost extends EventEmitter {
     this.retainModel(sessionId, session.binding.modelId); // ref-count this model
     // 'remember-rule' is a plain emitter event, not a transcript event.
     session.on('remember-rule', (rule: PermissionRule) => this.rememberRule(sessionId, cwd, rule));
+    session.on('tools-refused', () => this.republishWindow(sessionId, entry));
     session.on('transcript-event', (event: TranscriptEvent) => {
+      if (event.type === 'session-error') entry.queueHeld = true;
+      else if (event.type === 'turn-complete') entry.queueHeld = false;
       // Counted at the injection itself, as proof it happened.
       if (event.type === 'user-message' && event.data.injected) entry.noticeReceipts = (entry.noticeReceipts ?? 0) + 1;
       // A message of the person's own shows which mode is really in use (what Approve goes back to).
@@ -1061,7 +1070,21 @@ export class NativeSessionHost extends EventEmitter {
       skillsOffered: inv.skillsOffered,
       tools: inv.toolNames,
       droppedMcpServers: inv.droppedMcpServers,
+      ...(session.profileSnapshot.supportsTools ? {} : { noTools: true as const }),
+      ...(entry.notSaved ? { notSaved: entry.notSaved } : {}),
     };
+  }
+
+  /** Rides the session context: it already reaches every screen, including one that opens later. */
+  private noteNotSaved(sessionId: string, entry: LiveEntry, error: unknown): void {
+    // A helper has no screen of its own: its failed write is reported in the chat that hired it.
+    const parent = entry.parentSessionId ? this.live.get(entry.parentSessionId) : undefined;
+    if (parent) this.noteNotSaved(entry.parentSessionId!, parent, error);
+    if (entry.notSaved) return;
+    entry.notSaved = error instanceof Error ? error.message : String(error);
+    if (!entry.sessionContext) return;
+    entry.sessionContext = { ...entry.sessionContext, notSaved: entry.notSaved };
+    this.emit('session-context', { sessionId, context: entry.sessionContext });
   }
 
   /** After a model switch, re-pushes the record with the new name and window. Everything else describes what was given
@@ -1069,8 +1092,9 @@ export class NativeSessionHost extends EventEmitter {
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
-    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
-    if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
+    const noTools = entry.session.profileSnapshot.supportsTools ? undefined : true as const;
+    const next: SessionContext = { ...prev, noTools, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+    if (next.noTools === prev.noTools && next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
       && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)
       && JSON.stringify(next.effort) === JSON.stringify(prev.effort)) return;
     entry.sessionContext = next;
@@ -1188,6 +1212,7 @@ export class NativeSessionHost extends EventEmitter {
     decide: (tool: string, subject: string | undefined) => Promise<PermissionDecision>;
     askUser: (req: AskRequest) => Promise<AskDecision>;
     onStepUsage: (u: { tokens: number; costUsd: number | null }) => Promise<void>;
+    onToolRuns: (toolCallId: string) => Promise<void>;
     mcpServers?: ReadyServer[];
   }): Promise<{ session: HarnessSession; dispose: () => Promise<void> }> {
     const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(opts.binding);
@@ -1217,6 +1242,7 @@ export class NativeSessionHost extends EventEmitter {
         decideJudgesOutsidePaths: true,
         askUser: opts.askUser,
         onStepUsage: opts.onStepUsage,
+        onToolRuns: opts.onToolRuns,
         ...(this.toolServices ? { toolServices: this.toolServices } : {}),
         // Borrowed for two effects a run needs: it can never start helpers of its own, and it never
         // "parks" on a slow model (a parked run would wait forever with nobody watching).
@@ -1453,6 +1479,9 @@ export class NativeSessionHost extends EventEmitter {
     // A helper must never resume as a root chat: it would get the preset's prompt and the Task tool.
     if (header.sessionKind === 'specialist') return false;
     start.value.connect();
+    // Before the history is rebuilt or any screen reads it.
+    await this.history.endCutOffReply(sessionId, cwd);
+    this.assertStartup(start);
     // Unknown or legacy ids map to Assistant; the header is not rewritten.
     const preset = await this.resumedPreset(header);
     this.assertStartup(start);
@@ -1532,12 +1561,14 @@ export class NativeSessionHost extends EventEmitter {
     if (entry.quiescing) return { status: 'failed', reason: 'not-live' };
     // A summary has no queue drainer, so a message accepted now would be lost.
     if (entry.compacting) return { status: 'failed', reason: 'compacting' };
-    if (entry.inFlight) {
+    // Behind the held messages, never ahead of them.
+    if (entry.inFlight || (entry.queueHeld && entry.queue.length > 0)) {
       if (entry.queue.length >= SEND_QUEUE_LIMIT) return { status: 'failed', reason: 'queue-full' };
       const queueId = randomUUID();
       // The head stays unready until the IPC reply has had a macrotask to flush.
       const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ready: false, at: Date.now() };
       entry.queue.push(queued);
+      if (!entry.inFlight) entry.queueHeld = false;
       this.announceQueue(sessionId); // every screen shows it, not only the sender's
       setImmediate(() => {
         queued.ready = true;
@@ -1585,7 +1616,9 @@ export class NativeSessionHost extends EventEmitter {
     item.ready = true; // its IPC ack flushed long before a button could be pressed
     entry.queue.unshift(item);
     this.announceQueue(sessionId); // "send now" moves it to the front
+    entry.queueHeld = false;
     this.interrupt(sessionId);
+    this.kickReadyQueue(sessionId, entry); // idle when the queue was held: no running turn will drain it
     return true;
   }
 
@@ -1594,7 +1627,7 @@ export class NativeSessionHost extends EventEmitter {
     { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.session !== session || entry.parentSessionId || !entry.inFlight ||
-        entry.quiescing || entry.compacting || entry.queue[0]?.ready === false) return;
+        entry.quiescing || entry.compacting || entry.queueHeld || entry.queue[0]?.ready === false) return;
     const item = entry.queue.shift();
     if (!item) return;
     this.announceQueue(sessionId);
@@ -1606,13 +1639,14 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Never bypasses an unready head. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
-    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !entry.queue[0] || entry.queue[0].ready === false) return;
+    if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || entry.queueHeld || !entry.queue[0] || entry.queue[0].ready === false) return;
     this.startTurns(sessionId, entry, IDLE_PASS);
   }
 
   /** The only way a turn starts. `inFlight` is claimed at once, so a send in the same tick queues. Dispatch waits one
    *  macrotask so the IPC reply beats the turn's first event (else a duplicate bubble); a Stop in that gap is lost. */
   private startTurns(sessionId: string, entry: LiveEntry, first: SendUnit | (() => Promise<void>)): void {
+    if (first !== IDLE_PASS) entry.queueHeld = false;
     entry.inFlight = true;
     entry.running = new Promise<void>((resolve) => {
       setImmediate(() => { void this.runTurns(sessionId, entry, first).then(resolve, resolve); });
@@ -1654,7 +1688,7 @@ export class NativeSessionHost extends EventEmitter {
             if (this.live.get(sessionId) !== entry) return;
           }
           // An unready head blocks; its readiness restarts the pass.
-          next = entry.quiescing || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+          next = entry.quiescing || entry.queueHeld || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
           if (next !== undefined) this.announceQueue(sessionId); // it is being sent now, no longer waiting
         }
         // Stop parks reports, never submitted messages.
@@ -1663,7 +1697,7 @@ export class NativeSessionHost extends EventEmitter {
         if (this.live.get(sessionId) !== entry || entry.quiescing) return;
         // Revisit only for new arrivals, so a failing report cannot spin.
         if (!entry.holdDeliveries && entry.deliveryVersion !== drainedVersion) continue;
-        next = entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
+        next = entry.queueHeld || entry.queue[0]?.ready === false ? undefined : entry.queue.shift();
         if (next === undefined) break;
         this.announceQueue(sessionId);
       }
@@ -1681,7 +1715,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down: nothing may append after the flush.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A refused request must not publish start/end, which would cancel the real one on other screens.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || this.aboutToSend(entry)) return { ok: false, reason: 'turn-in-flight' };
     // Claimed before any await, so a simultaneous send is refused.
     entry.compacting = true;
     // So quiesce() can wait for a summary like a turn.
@@ -1722,7 +1756,7 @@ export class NativeSessionHost extends EventEmitter {
     // A takeover is winding down.
     if (entry.quiescing) return { ok: false, reason: 'not-live' };
     // A summary owns the history.
-    if (entry.inFlight || entry.compacting || entry.queue.length > 0) return { ok: false, reason: 'turn-in-flight' };
+    if (entry.inFlight || entry.compacting || this.aboutToSend(entry)) return { ok: false, reason: 'turn-in-flight' };
     const result = entry.session.clearHistory();
     if (result.ok) this.history.publish(sessionId, entry, 'clear');
     return result;
@@ -1825,6 +1859,7 @@ export class NativeSessionHost extends EventEmitter {
     // Refuses sends until destroyed: a send during any await below would run a turn after the handoff began.
     // endQuiesce() lifts it.
     entry.quiescing = true;
+    this.saveHeld(sessionId, entry);
     entry.queue.length = 0;                        // (1) no post-flush turn can start
     this.announceQueue(sessionId);                 // (the strip empties on every screen)
     // Helpers would keep appending and keep the parent's Task call pending.
@@ -1834,6 +1869,16 @@ export class NativeSessionHost extends EventEmitter {
     entry.session.interrupt();                      //     abort the in-flight turn
     try { await entry.running; } catch { /* runTurns never rejects; belt-and-suspenders */ } // (4)
     await this.drain(sessionId);                    // (5) flush already-enqueued appends
+  }
+
+  /** Messages held after a failed reply live only in memory, and they can wait a long time: a close or quit saves
+   *  their words in the chat rather than dropping them. */
+  private saveHeld(sessionId: string, entry: LiveEntry): void {
+    if (!entry.queueHeld) return;
+    for (const item of entry.queue.splice(0)) {
+      this.history.persist(sessionId, entry.cwd, entry, { type: 'user-message', sessionId, uuid: randomUUID(), timestamp: Date.now(),
+        data: userMessageData(item.text, item.attachments, item.modelAttachments) }, 'could not save a waiting message');
+    }
   }
 
   /** Only for a takeover that did not finish. */
@@ -2021,7 +2066,12 @@ export class NativeSessionHost extends EventEmitter {
     const entry = this.live.get(sessionId);
     if (!entry) return false;
     // A summary counts as busy.
-    return !entry.inFlight && !entry.compacting && entry.queue.length === 0;
+    return !entry.inFlight && !entry.compacting && !this.aboutToSend(entry);
+  }
+
+  /** Messages that will go out by themselves; held ones will not. */
+  private aboutToSend(entry: LiveEntry): boolean {
+    return entry.queue.length > 0 && !entry.queueHeld;
   }
 
   /** Waits for pending appends. */
@@ -2043,10 +2093,10 @@ export class NativeSessionHost extends EventEmitter {
     const parentCwd = this.live.get(sessionId)?.cwd;
     for (const childId of [...children]) {
       this.interrupt(childId);
-      // Marks still-running helpers interrupted; updateUnlessCompleted keeps a finished one's outcome. Not awaited, so
-      // a locked ledger cannot stall teardown.
+      // Marks still-running helpers interrupted and cut off; one already finished or stopped on purpose keeps its
+      // outcome. Not awaited, so a locked ledger cannot stall teardown.
       if (this.ledger && parentCwd) {
-        this.ledger.updateUnlessCompleted(parentCwd, sessionId, childId, { status: 'interrupted', endedAt: Date.now() })
+        this.ledger.updateIfRunning(parentCwd, sessionId, childId, { status: 'interrupted', endedAt: Date.now(), cutOff: true })
           .catch((e) => log('ERROR', 'NativeSessionHost', 'failed to record an interrupted delegation', { childId, parentId: sessionId, error: String(e) }));
       }
       const child = this.live.get(childId);
@@ -2113,6 +2163,7 @@ export class NativeSessionHost extends EventEmitter {
     // Cancel pending asks before the stream goes.
     this.broker.cancelSession(sessionId);
     const modelId = entry.session.binding.modelId; // capture before teardown
+    this.saveHeld(sessionId, entry);
     entry.session.destroy();             // abort stream + remove our listener → no new appends
     await entry.appendChain;             // drain already-enqueued appends
     // Only after the appends, so a late publish cannot refill it.

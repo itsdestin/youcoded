@@ -14,7 +14,7 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import { AnchorTip, Button, Callout, Chip, EmptyState, ErrorState, LoadingState, Pill, Toggle, Tooltip } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
 import { ScreenMark } from '../../shoot-mode';
-import { automationsBridge, publishAutomations, refreshAutomations, useAutomations } from './use-automations';
+import { automationsBridge, handToBuilder, publishAutomations, refreshAutomations, useAutomations, useBuilderDraft } from './use-automations';
 import { OUTCOME, scheduleWords } from './automation-words';
 import { AutomationDetails, JobGlyph, blankAutomation, type DetailsTab } from './AutomationDetails';
 import type { AddStep } from './AutomationPermissions';
@@ -56,6 +56,16 @@ export function AutomationsView({ visible }: { visible: boolean }) {
     }
     setPending(null);
   }, [pending, loaded, jobs]);
+  // "Edit all settings" on the chat's check popup: its draft opens here, to be checked and created.
+  const handed = useBuilderDraft();
+  useEffect(() => {
+    if (!handed) return;
+    setOpen({ job: handed, isNew: true, tab: 'settings' });
+    handToBuilder(null);
+  }, [handed]);
+  // Deleted somewhere else (a phone, the page's own delete) while open: close. An edit would bring it back.
+  const gone = !!open && !open.isNew && loaded && !failed && !jobs.some((j) => j.id === open.job.id);
+  useEffect(() => { if (gone) setOpen(null); }, [gone]);
 
   if (!loaded) return <LoadingState what="automations" />;
   if (failed) return <div className="p-6 max-w-xl mx-auto"><ErrorState message="Your automations couldn't be read." onRetry={() => void refreshAutomations()} /></div>;

@@ -49,6 +49,7 @@ import { setSyncService } from './sync-state';
 import {
   startCoreServices, runLaunchChores, startAnnouncements, startAccountServices,
   createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
+  installBuiltInsWhenSetupEnds,
 } from './launch-chores';
 import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal } from './window-hardening';
@@ -61,10 +62,10 @@ import { flushOfficeComments } from './office/office-comments';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
-import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit } from './app-restart';
+import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit, requestRestart } from './app-restart';
 import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
-import { createRestartToUpdate } from './update-restart';
+import { createRestartNow, createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
 import { reportLaunchFailure } from './launch-failure';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
@@ -294,6 +295,7 @@ function registerFirstRunIpc(
     } catch {}
   });
 
+  installBuiltInsWhenSetupEnds(firstRunManager, skillProvider);
   // Only signals completion; creating a session here would race the first-run screen's transition.
   firstRunManager.on('launch-wizard', () => {
     log('INFO', 'FirstRun', 'First-run complete, transitioning to normal app');
@@ -465,6 +467,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
         manager.on('state-changed', (state) => {
           try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.FIRST_RUN_STATE, state); } catch { /* benign: the window is closing */ }
         });
+        installBuiltInsWhenSetupEnds(manager, skillProvider);
         manager.on('launch-wizard', () => {
           log('INFO', 'FirstRun', 'Late first-run complete, transitioning to normal app');
         });
@@ -548,22 +551,27 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
 function bindWindowPlumbing() {
   // The renderer's answer to a window:close-request push. closeRequests routes by requestId, so one hand-over serves every window.
   bindWindow({ answerClose: (answer) => closeRequests.answer(answer.requestId, { close: answer.close, reopen: answer.reopen }) });
-  // The restart question has its own request key, never sharing a slot with a window's close prompt.
+  // The restart questions have their own request key, never sharing a slot with a window's close prompt.
+  const allSessionIds = () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id));
+  const askToRestart = (reason: 'update' | 'restart') => async (count: number, from?: number) => {
+    // The window whose button was pressed, or the question waits behind it. WHY pickLiveWindow: window 1 may be
+    // closed while another stays open; the dead reference hid the prompt.
+    const win = pickLiveWindow(from === undefined ? null : webContents.fromId(from), mainWindow);
+    if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    updateAskedIn = win.webContents.id;
+    updatePromptTracker.shownIn(win.webContents.id);
+    return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason });
+  };
+  bindApp({ restartNow: createRestartNow({
+    allSessionIds, ask: askToRestart('restart'), shuttingDown: () => !!shuttingDown,
+    restart: (untrack) => requestRestart(() => app.quit(), untrack),
+  }) });
   bindUpdateRestart(createRestartToUpdate({
     service: () => getUpdateService(),
-    allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
-    ask: async (count, from) => {
-      // The window whose button was pressed, or the question waits behind it. WHY pickLiveWindow: window 1 may be
-      // closed while another stays open; the dead reference hid the prompt.
-      const win = pickLiveWindow(from === undefined ? null : webContents.fromId(from), mainWindow);
-      if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-      updateAskedIn = win.webContents.id;
-      updatePromptTracker.shownIn(win.webContents.id);
-      return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
-    },
+    allSessionIds, ask: askToRestart('update'),
     shuttingDown: () => !!shuttingDown,
     quitForUpdate: (untrack, installsAtExit) => requestInstallRestart(() => app.quit(), untrack, installsAtExit),
   }));
