@@ -6,7 +6,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { readFoldersForUpdate, writeFolders, homeIsAppPrivate, withoutPrivateHome, pathKey, type SavedFolder } from './saved-folders';
+import { readFoldersForUpdate, readSavedList, writeFolders, homeIsAppPrivate, withoutPrivateHome, pathKey, type SavedFolder } from './saved-folders';
 import { folderUsage, noteProjectUsed } from './folder-usage';
 import { getManagedRoots, isRemovedProject } from './sync-spaces/service';
 import { PROJECT_DESCRIPTION_MAX } from '../shared/artifacts/types';
@@ -38,8 +38,10 @@ export function isRemovedFromLists(folderPath: string, saved: SavedFolder[]): bo
 export function listPickerFolders(file?: string): PickerFolder[] {
   let folders: SavedFolder[] = [];
   try {
-    folders = readFoldersForUpdate(file);
-    if (folders.length === 0 && !homeIsAppPrivate()) {
+    const stored = readSavedList(file);
+    folders = stored ?? [];
+    // First use only: a list the person emptied stays empty.
+    if (!stored && !homeIsAppPrivate()) {
       folders = [{ path: os.homedir(), nickname: 'Home', addedAt: Date.now() }];
       writeFolders(folders, file);
     }
@@ -119,7 +121,10 @@ export function addFolder(folderPath: string, nickname: string | undefined, file
 }
 
 export function removeFolder(folderPath: string, file?: string): boolean {
-  const folders = readFoldersForUpdate(file);
+  const stored = readSavedList(file);
+  const folders = stored ?? [];
+  // Home is shown before any list exists (Project View): removing it then writes the empty list.
+  if (!stored && pathKey(folderPath) === pathKey(os.homedir())) { writeFolders([], file); return true; }
   // pathKey: Project View passes `c:\…` while the store holds `C:\…`.
   const samePath = (a: string, b: string) => pathKey(a) === pathKey(b);
   const normalized = path.resolve(folderPath);

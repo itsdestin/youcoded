@@ -198,28 +198,28 @@ describe('an older page that could not be read', () => {
 });
 
 describe('ChatView: a saved conversation that could not be loaded', () => {
-  const show = (firstLoad?: 'failed' | 'retrying', onRetryHistory = vi.fn()) => {
-    mocks.state = { ...emptySessionState(), history: { cursor: null, hasMore: false, loading: false, firstLoad } };
+  const show = (history: { failed?: boolean; retrying?: boolean }, onRetryHistory = vi.fn()) => {
+    mocks.state = { ...emptySessionState(), history: { cursor: null, hasMore: false, loading: false, ...history } };
     return { onRetryHistory, ...render(<ChatView sessionId="s1" visible={true} sessionActive={true} onRetryHistory={onRetryHistory} />) };
   };
 
   it('says so with Try again instead of inviting a new conversation', () => {
-    const r = show('failed');
+    const r = show({ failed: true });
     expect(r.queryByText(/Start a conversation/)).toBeNull();
-    expect(r.getByRole('alert').textContent).toContain("Couldn't load this conversation.");
+    expect(r.getByRole('alert').textContent).toContain("Couldn't load this conversation's messages.");
     fireEvent.click(r.getByText('Try again'));
     expect(r.onRetryHistory).toHaveBeenCalledWith('s1');
   });
 
-  it('shows that it is loading while another try runs', () => {
-    const r = show('retrying');
+  it('shows that it is loading while it tries again by itself', () => {
+    const r = show({ retrying: true });
     expect(r.queryByText(/Start a conversation/)).toBeNull();
     expect(r.queryByRole('alert')).toBeNull();
     expect(r.getByText('Loading conversation…')).toBeTruthy();
   });
 
   it('an ordinary empty chat still invites one', () => {
-    const r = show();
+    const r = show({});
     expect(r.queryByRole('alert')).toBeNull();
     expect(r.getByText(/Start a conversation/)).toBeTruthy();
   });

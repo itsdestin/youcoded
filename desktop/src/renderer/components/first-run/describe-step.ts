@@ -41,7 +41,9 @@ export function describeStep(state: FirstRunState, isMac: boolean = onMac()): { 
       return { heading: 'Getting things ready', line: active?.name === 'git' && isMac ? MAC_GIT_LINE : INSTALL_LINE };
     }
     case 'AUTHENTICATE':
-      return { heading: 'Choose how your assistant runs', line: null };
+      // Reopened: a long-time user landed here unasked, so say why. Only what the check knows: nothing can answer
+      // (a sign-in ran out, or a key or model was removed), so no cause is named.
+      return { heading: 'Choose how your assistant runs', line: state.reopened ? 'Nothing is ready to answer you. Choose one to keep chatting.' : null };
     case 'LAUNCH_WIZARD':
     case 'COMPLETE':
       return { heading: "You're all set", line: null };

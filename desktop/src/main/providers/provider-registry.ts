@@ -1,6 +1,7 @@
 // ProviderRegistry: CRUD over ~/.youcoded/providers.json (secretRef pointers only, never keys), key
 // management, and the model factory the harness calls. Thrown messages surface directly in the UI
 // error banner, so write them in plain language that says what to do.
+import { driveAwayFailure, loadFailureError } from '../engine/load-failure';
 import { ulid } from 'ulid';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -61,7 +62,7 @@ const CHATGPT_ORIGINATOR = 'youcoded';
 // OpenRouter asks apps to identify themselves and shows these on its app leaderboard
 // (see docs/provider-dependencies.md).
 const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://youcoded.ai', 'X-Title': 'YouCoded' };
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 // fetch() throws before sending a key with a line break or a pasted '…' in it, which would read as
 // "could not be checked" and let a key that can never work be saved.
 const UNSENDABLE_KEY = /[^\x20-\x7e]/;
@@ -71,6 +72,16 @@ const UNSENDABLE_KEY_ANSWER = {
 };
 // Connection probes fail fast rather than hang the Providers panel.
 const TEST_TIMEOUT_MS = 10_000;
+
+/** How many models a /models answer lists; null when the answer is not a model list at all. */
+async function modelCount(res: Response): Promise<number | null> {
+  const body: any = await res.json().catch(() => null); // benign: an unreadable body is not a model list
+  if (Array.isArray(body)) return body.length;
+  if (!body || typeof body !== 'object') return null;
+  if (Array.isArray(body.data)) return body.data.length;
+  // Ollama with nothing downloaded answers {"object":"list","data":null}.
+  return body.data === null || body.object === 'list' ? 0 : null;
+}
 
 interface ProvidersFile { v: 1; providers: ProviderConfig[]; }
 
@@ -262,10 +273,36 @@ export class ProviderRegistry {
     return this.endpointKey(id);
   }
 
+  /** For a watcher that must tell "gone" from "could not read": undefined only when the row or
+   *  its saved key is absent; a failed read throws. */
+  async savedKey(id: string): Promise<string | undefined> {
+    const p = this.readAll().find((x) => x.id === id);
+    return p ? this.keyFor(p) : undefined;
+  }
+
   private async keyFor(p: ProviderConfig): Promise<string | undefined> {
     if (!p.secretRef) return undefined;
     // The AI SDK factories read undefined as "no key configured".
     return (await this.secrets.get(p.secretRef)) ?? undefined;
+  }
+
+  /** A direct key's chat requests also say what the key is worth, or Settings keeps reading "Connected" for one
+   *  chat has just refused (OpenRouter does the same in openRouterTurnFetch). */
+  private keyVerdictFetch(ref: string | undefined, key: string, google = false): typeof fetch {
+    // A chat keeps the key it started with: once that key is replaced, its answers say nothing about the new one.
+    const generation = ref ? this.health?.keyGeneration(ref) : undefined;
+    return (async (input: any, init?: any) => {
+      const res = await fetch(input, init);
+      if (ref && this.health?.keyGeneration(ref) !== generation) return res;
+      // Google answers a mistyped key with 400, not 401.
+      const refused = res.status === 401 || (google && res.status === 400
+        // benign: a body that is not JSON is not Google's bad-key shape
+        && isGoogleBadKey(await res.clone().json().catch(() => null)));
+      if (ref && refused) this.health?.recordCheck(ref, key, 'rejected');
+      // A reply that got through clears a refusal; nothing else needs writing on every turn.
+      else if (ref && res.ok && this.health?.get(ref)?.verdict === 'rejected') this.health.recordCheck(ref, key, 'verified');
+      return res;
+    }) as typeof fetch;
   }
 
   /** THE factory. `serialToolCalls` applies to local-engine only. `cacheKey` (harness session id)
@@ -302,7 +339,10 @@ export class ProviderRegistry {
         // Every local send crosses here; ensureServable re-scans once and is false only when the router
         // listed its models without this one.
         if (!(await this.localEngine.ensureServable(binding.modelId))) {
-          throw new Error(
+          // An unplugged drive's models are not listed either, and only need plugging in.
+          const drive = await this.localEngine.awayDrive?.(binding.modelId);
+          if (drive) throw loadFailureError(driveAwayFailure(drive, ''));
+          throw notSetUp(
             `The local engine could not find the model file for '${binding.modelId}'. `
             + 'It may have been deleted, moved, or renamed — re-download it in Assistant settings → Local models.',
           );
@@ -380,22 +420,23 @@ export class ProviderRegistry {
         if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
         // The SDK's option schema lacks Sonnet 5.5's "off" (between_tools): anthropicBodyFixup
         // (reasoning/wire.ts) rewrites the `disabled` it is asked for.
+        const send = this.keyVerdictFetch(p.secretRef, apiKey);
         return cached('anthropic', createAnthropic({
           apiKey,
           fetch: (async (input: any, init?: any) => (typeof init?.body === 'string'
-            ? fetch(input, { ...init, body: anthropicBodyFixup(init.body, binding.modelId) })
-            : fetch(input, init))) as typeof fetch,
+            ? send(input, { ...init, body: anthropicBodyFixup(init.body, binding.modelId) })
+            : send(input, init))) as typeof fetch,
         })(binding.modelId));
       }
       case 'openai': {
         const apiKey = await this.keyFor(p);
         if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
-        return cached('openai', createOpenAI({ apiKey })(binding.modelId));
+        return cached('openai', createOpenAI({ apiKey, fetch: this.keyVerdictFetch(p.secretRef, apiKey) })(binding.modelId));
       }
       case 'google': {
         const apiKey = await this.keyFor(p);
         if (!apiKey) throw notSetUp(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
-        return createGoogleGenerativeAI({ apiKey })(binding.modelId);
+        return createGoogleGenerativeAI({ apiKey, fetch: this.keyVerdictFetch(p.secretRef, apiKey, true) })(binding.modelId);
       }
       case 'chatgpt': {
         // Normally the virtual row, but a corrupt providers.json could carry this type too.
@@ -469,7 +510,9 @@ export class ProviderRegistry {
   }
 
   /** The cheapest real call per type. NEVER throws: the panel relies on { ok, message }. */
-  async testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked' }> {
+  async testConnection(id: string, candidateKey?: string): Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked';
+    /** Custom endpoints only, when it answered: how many models it lists (null = not a model list), or the HTTP status. */
+    models?: number | null; status?: number }> {
     // Everything, including the file read and injected engine calls, stays inside the try
     // so nothing throws past the contract.
     let p: ProviderConfig | undefined;
@@ -565,20 +608,35 @@ export class ProviderRegistry {
         if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, verdict);
         return verdict;
       };
-      if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}) };
+      if (res.ok) {
+        return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}),
+          ...(p.type === 'openai-compatible' ? { models: await modelCount(res) } : {}) };
+      }
+      // A custom address also reports its status, so setup can tell "something else answered" from "nothing did".
+      const answered = p.type === 'openai-compatible' ? { status: res.status } : {};
       // benign: a body that is not JSON is not Google's bad-key shape; the status message below covers it
       const badGoogleKey = p.type === 'google' && res.status === 400 && isGoogleBadKey(await res.json().catch(() => null));
-      if (res.status === 401 || res.status === 403 || badGoogleKey) {
-        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
+      // Not 403: a right key without a permission, an API switched off or a blocked region answers that too.
+      if (res.status === 403) {
+        // benign: with no readable body the status is all there is to say
+        const body: any = await res.json().catch(() => null);
+        const said = body?.error?.message ?? body?.message;
+        return { ok: false, message: typeof said === 'string' && said.trim()
+          ? `${p.label} refused the check. It said: “${said.trim()}”` : `${p.label} refused the check (HTTP 403).`, ...answered };
       }
-      if (res.status === 429 || res.status >= 500) {
-        return { ok: false, message: `${p.label} couldn't be checked just now (HTTP ${res.status}). Try again in a moment.` };
+      if (res.status === 401 || badGoogleKey) {
+        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}), ...answered };
+      }
+      if (res.status === 408 || res.status === 429 || res.status >= 500) {
+        // Says nothing about the key, so setup keeps a typed or saved one (as when nothing answers). Not recorded.
+        return { ok: false, message: `${p.label} couldn't be checked just now (HTTP ${res.status}). Try again in a moment.`,
+          ...(usedKey || typed ? { verdict: 'unchecked' as const } : {}), ...answered };
       }
       // A mistyped path answers 404 too, so this must not read as connected.
       if (res.status === 404 && p.type === 'openai-compatible') {
-        return { ok: false, message: `${p.label} returned no model list (HTTP 404). Check the address.` };
+        return { ok: false, message: `${p.label} returned no model list (HTTP 404). Check the address.`, ...answered };
       }
-      return { ok: false, message: `The provider responded with HTTP ${res.status}.` };
+      return { ok: false, message: `The provider responded with HTTP ${res.status}.`, ...answered };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never
       // lets that overwrite a real answer.

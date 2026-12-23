@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The message box listens for Enter anywhere in the window. It takes the key only when it has something to send and is
-// on screen: otherwise Enter belongs to the card waiting in the chat, or to nothing.
+// The message box listens for Enter anywhere in the window. With nothing to send it does nothing (and still keeps the key
+// from a waiting card), and off screen it never sends the hidden draft.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
@@ -42,14 +42,14 @@ function chatWithCard(onSelect: () => void, onSendBlocked: () => void) {
 }
 
 describe('Enter with an empty message box', () => {
-  it('presses the waiting card when nothing is focused, without a "couldn\'t take your message" notice', async () => {
+  // A stray Enter must never approve what a card is asking: only a focused or arrowed-to button answers it.
+  it('presses nothing when nothing is focused, and raises no "couldn\'t take your message" notice', async () => {
     const onSelect = vi.fn(); const onSendBlocked = vi.fn();
     render(chatWithCard(onSelect, onSendBlocked));
     (document.activeElement as HTMLElement)?.blur();
     await enter(document.body);
-    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
     expect(onSendBlocked).not.toHaveBeenCalled();
-    expect(document.activeElement).not.toBe(box());
   });
 
   it('says nothing when pressed inside the box', async () => {

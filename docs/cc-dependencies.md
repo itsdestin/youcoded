@@ -91,6 +91,11 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Depends on:** JSONL entries in `~/.claude/projects/<hash>/*.jsonl` with fields `type`, `message.role`, `message.content[]` (including `text`, `tool_use`, `tool_result`, `thinking` block shapes), `message.usage`, `requestId`, `stop_reason`, and per-turn heartbeats for extended-thinking models
 - **Break symptom:** Transcript events stop dispatching; chat UI goes silent while CC still runs. Per-turn metadata (model, usage, requestId, stopReason) disappears from turn bubbles and attention banners.
 
+### Usage totals read from Claude Code's records
+- **Files:** `desktop/src/main/usage-claude-scan.ts`
+- **Depends on:** `~/.claude/projects/**/*.jsonl` (helpers under `<chat>/subagents/`) holding `type: "assistant"` lines with `timestamp`, `requestId`, `message.id`, `message.model` and `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`); one request written as several lines repeats its usage.
+- **Break symptom:** the Usage window's Claude Code tab shows nothing new, or counts each reply several times.
+
 ### Queued messages, slash-command lines and image placeholders
 - **Files:** `desktop/src/main/transcript-watcher.ts` (`queuedPromptText`, `slashCommandText`), `desktop/src/renderer/state/reducer/turns.ts` (`sameUserMessage`, `slashCommand` on `TRANSCRIPT_USER_MESSAGE`)
 - **Depends on:** (1) a message typed while a turn is running is written ONLY as `{type:"attachment", attachment:{type:"queued_command", prompt, commandMode:"prompt", origin:{kind:"human"}}}`. Measured 2026-09-11 on the 400 newest local transcripts: 84 such lines (82 `origin.kind:"human"`, 2 `"peer"` sent by another Claude Code session), 1,218 `commandMode:"task-notification"`, and no ordinary user line repeating a queued message within three lines. (2) a slash command is a `type:"user"` line with `promptId` whose content is `<command-name>/name</command-name><command-message>…</command-message><command-args>…</command-args>`. (3) a pasted image is recorded as `[Image #N]` in the user line's text.
@@ -261,6 +266,11 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Files:** `desktop/src/main/claude-code-registry.ts`, `desktop/src/main/plugin-installer.ts` (shared by desktop and Android)
 - **Depends on:** Exact file format of (a) `~/.claude/settings.json` `enabledPlugins` entry key shape `"<id>@<marketplace>": true`, (b) `~/.claude/plugins/installed_plugins.json` v2 entry schema with absolute `installPath`, (c) `~/.claude/plugins/known_marketplaces.json`, (d) `~/.claude/plugins/marketplaces/<marketplace>/.claude-plugin/marketplace.json`
 - **Break symptom:** Installed plugins invisible to CC loader; skill marketplace installs report success but `/reload-plugins` shows "0 new plugins".
+
+### Marketplace folder moved out of Claude Code's, one link at the old address
+- **Files:** `desktop/src/main/plugin-home.ts`
+- **Depends on:** (measured 2.1.170-2.1.356) a plugin folder that is itself a link is REFUSED ("does not stay inside its marketplace directory"), for a `directory` and a `github` source alike; a marketplace folder that is one link, holding real plugin folders, loads from either address; `plugin marketplace update` re-clones (deleting every plugin) a `github` entry's real folder inside `~/.claude/plugins/marketplaces`; on the link it refuses from 2.1.300 on, while 2.1.170-2.1.250 swap the link for a clone and keep the linked files (the move then takes that folder back in without letting it replace anything); a `directory` source is read in place; `marketplace remove` deletes the link only.
+- **Break symptom:** every marketplace plugin shows "failed to load", or vanishes after a marketplace update. Check with `claude plugin list` under a throwaway HOME.
 
 ### MCP configuration schema
 - **Files:** `desktop/src/main/mcp-reconciler.ts`
@@ -562,6 +572,13 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Depends on:** (1) the Workflow launch receipt names its run folder: "Transcript dir: <conversation>/subagents/workflows/wf_<id>". (2) that folder's `journal.jsonl` gains `{"type":"started",key,agentId,label,phase}` as a helper starts, `{"type":"result",key,agentId,…}` when it finishes and `{"type":"failed",…}` when it fails; each helper writes `agent-<id>.jsonl` (first line carries its start `timestamp`). (3) a **stopped** run writes NO journal line for its unfinished helpers; Claude Code writes `<conversation>/workflows/wf_<id>.json` once the run ends, with `status` `completed` / `failed` / `killed`. (4) the script's `export const meta = { name, description, phases: [{title}] }` and `agent(prompt, { label, phase })` / `phase('X')` calls are what Claude Code's own approval dialog lists. (5) Stop: typing `/workflows` + Enter (as its own write) opens, with one run, that run's page (name under the rule, "N/M agents · Ns", a "╭ Phases" box, hint "x to stop workflow · … · Esc to close"); with several, a list headed "Dynamic workflows" whose rows are `❯ ● name   Ns · N agents` (● running, ✘ stopped) and hint "x to stop · … · Esc to close" — the "x to stop" part goes once nothing runs. `x` stops the highlighted run at once with no question; the page then reads "· stopped". Esc closes the screen and leaves a running reply alone. Works while Claude is mid-reply. (6) a helper ends with a `SubagentHandback` tool call whose `input.message` is its answer; the card shows that answer's first line, never the tool's name. (7) a stopped run's task-notification summary reads 'Task "<description>" was stopped by the user'; the card shows its own approved wording instead. (8) the approval dialog fires the PermissionRequest hook, so the chat's approval card appears (auto mode may approve it without asking). Proven end to end in a run-dev test copy 2026-12-09: approval card, live steps, the step-N-of-M chip and Stop on a real Haiku workflow.
 - **Break symptom:** the workflow card shows "Starting…" forever or no steps; Stop says it couldn't find the workflow or Claude Code didn't react.
 - **Review trigger:** CC CHANGELOG entries touching dynamic workflows, `/workflows`, or the workflow journal / summary files.
+
+### Saved connection keys handed over at use (Desktop)
+
+- **What:** a tool connection's saved key or value is never written into `~/.claude.json`. `connection-key-handout.ts` serves it over a private socket; the entry `mcp-reconciler.ts` writes starts a small script instead (a program connection), or names it as `headersHelper` (a web connection).
+- **Depends on (checked 2026-12-22, CC 2.1.353 and 2.1.356):** CC running `headersHelper` for a user-scope server in `~/.claude.json`, reading its stdout as a JSON object of headers, and putting the server's name in its `CLAUDE_CODE_MCP_SERVER_NAME`. Pinned by `tests/mcp-key-handout.test.ts` (our side only). The saved token and script are on the secret-file list (`credential-paths.ts`).
+- **If it changes:** keyed web connections fail to connect in Claude Code chats; program connections and the app's own assistant are unaffected.
+- **Review trigger:** CC CHANGELOG entries touching `headersHelper` or MCP server configuration.
 
 ### Claude Code in "the box" on an iPhone (iPhone)
 - **Files:** `ios/runtime/box/` (`bridge.ts`, `register.ts`, `node-pty-box.ts`, `page/host-worker.mjs`), `desktop/src/main/claude-box.ts`.

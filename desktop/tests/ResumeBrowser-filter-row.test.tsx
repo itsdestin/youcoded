@@ -158,3 +158,18 @@ describe('desktop width', () => {
     expect(chip('Tags').textContent?.replace(/\s+/g, ' ').trim()).toBe('Tags 2');
   });
 });
+
+// Searching for a finished chat by name used to say it did not exist.
+describe('a search that only finishes chats hidden by Complete', () => {
+  beforeEach(() => { narrow = false; });
+
+  it('says how many are hidden and shows them on request', async () => {
+    (window as any).claude.session.browse.mockResolvedValue([SESSIONS[0], { ...SESSIONS[1], flags: { complete: true } }]);
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
+    await screen.findByText('Alpha');
+    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'Beta' } });
+    expect(await screen.findByText('1 completed session is hidden.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show complete' }));
+    expect(await screen.findByText('Beta')).toBeInTheDocument();
+  });
+});

@@ -59,8 +59,11 @@ describe('MCP keychain recovery', () => {
     expect(fresh.mcpServers?.protected).toBeUndefined();
     expect(fresh.mcpServers?.free).toBeDefined();
     h.unlock();
-    const recovered = projectToClaudeJson(out, await h.registry.resolveAllEnabled());
+    const helper = { nodePath: '/usr/bin/node', scriptPath: '/app/key-helper.cjs' };
+    const recovered = projectToClaudeJson(out, await h.registry.resolveAllEnabled(), helper);
     expect(recovered.skippedCollisions).toEqual([]);
-    expect(recovered.claudeJson.mcpServers?.protected).toMatchObject({ env: { TOKEN: 'private-token' } });
+    // Recovered to an entry that asks the app for the key: neither the old key nor the new one is written.
+    expect(recovered.claudeJson.mcpServers?.protected).toEqual({ type: 'stdio', command: '/usr/bin/node', args: ['/app/key-helper.cjs', 'run', 'protected', 'protected-command'] });
+    expect(JSON.stringify(recovered.claudeJson)).not.toMatch(/(private|prior)-token/);
   });
 });

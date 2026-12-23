@@ -10,6 +10,7 @@ import { FIELD_TRIGGER_STATES } from './ui/field';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { NO_FOLDER_CWD, NO_FOLDER_DIR_NAME } from '../../shared/no-folder';
 import { POPOVER_Z } from './overlays/Overlay';
+import { reportFailure } from '../utils/report-failure';
 
 interface SavedFolder {
   path: string;
@@ -33,6 +34,8 @@ interface Props {
   /** Assistant settings only: the list matches the control's width and rows are
    *  one line. Elsewhere a fixed 320px, centred and overhanging its host. */
   panelMatchesTrigger?: boolean;
+  /** Told the chosen folder while it is missing, else null, so a form can hold back Create. */
+  onMissing?: (path: string | null) => void;
 }
 
 // Status colours are theme-independent.
@@ -42,7 +45,7 @@ const DOT_CLASS: Record<'green' | 'red' | 'gray', string> = {
   gray: 'bg-fg-faint',
 };
 
-export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false }: Props) {
+export default function FolderSwitcher({ value, onChange, autoSelect = true, onManageProjects, panelMatchesTrigger = false, onMissing }: Props) {
   const [folders, setFolders] = useState<SavedFolder[]>([]);
   // The last read failed. Shown only when there is no list to show (see the panel below).
   const [loadFailed, setLoadFailed] = useState(false);
@@ -61,9 +64,10 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
       if (!Array.isArray(list)) throw new Error('folders.list did not answer a list');
       setFolders(list);
       setLoadFailed(false);
-      // Auto-select the first folder (home) when no value is set
-      if (autoSelect && !value && list.length > 0) {
-        onChange(list[0].path);
+      // Auto-select the first folder (home) when no value is set. Never a missing one: a new chat there is refused.
+      const first = list.find((f: SavedFolder) => f.exists !== false);
+      if (autoSelect && !value && first) {
+        onChange(first.path);
       }
     } catch {
       // Keep any list shown, and say it failed: an empty picker looks like no projects.
@@ -154,16 +158,28 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
   // Escape goes through the central useEscClose stack.
   const handleEscClose = useCallback(() => {
     setOpen(false);
+    triggerRef.current?.focus();
   }, []);
   useEscClose(open, handleEscClose);
 
   const handleSelect = useCallback((path: string) => {
     onChange(path);
     setOpen(false);
+    triggerRef.current?.focus();
   }, [onChange]);
+
+  // The list is portaled to the end of the page, out of Tab's reach from the field: opening it moves focus onto the chosen row.
+  const shownPanel = open && !!panelPos;
+  useEffect(() => {
+    if (!shownPanel) return;
+    const rows = panelRef.current;
+    (rows?.querySelector<HTMLElement>('[aria-current="true"]') ?? rows?.querySelector<HTMLElement>('button'))?.focus();
+  }, [shownPanel]);
 
   // Find nickname for current value
   const currentFolder = folders.find(f => f.path === value);
+  const missingPath = currentFolder?.exists === false ? value : null;
+  useEffect(() => { onMissing?.(missingPath); }, [missingPath, onMissing]);
   const displayLabel = currentFolder
     ? currentFolder.nickname
     : value === NO_FOLDER_CWD
@@ -184,6 +200,8 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
         </svg>
         <span className="flex-1 truncate">{displayLabel}</span>
+        {/* Said on the closed field too: the list is usually never opened. */}
+        {currentFolder?.exists === false && <Pill tone="warning">Missing</Pill>}
         <svg className={`w-3 h-3 shrink-0 text-fg-faint transition-transform ${open ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
         </svg>
@@ -204,10 +222,12 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
           {/* "No folder" is always first; main swaps the sentinel for the app-owned
               empty folder (shared/no-folder.ts), on the phone too. */}
           <div className="py-1 border-b border-edge-dim">
-            <div
+            <button
+              type="button"
               onClick={() => handleSelect(NO_FOLDER_CWD)}
               data-no-folder-row=""
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
+              aria-current={value === NO_FOLDER_CWD || undefined}
+              className={`w-full text-left flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
                 value === NO_FOLDER_CWD ? 'bg-accent/10 text-fg' : 'text-fg-2 hover:bg-inset hover:text-fg'
               }`}
             >
@@ -218,7 +238,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                 <div className="text-xs truncate">{NO_FOLDER_DIR_NAME}</div>
                 <div className="text-3xs text-fg-muted truncate">Just chat — no files, no instructions</div>
               </div>
-            </div>
+            </button>
           </div>
           {loadFailed && folders.length === 0 && (
             <div className="p-2">
@@ -236,10 +256,12 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                 const shown = ((findSpaceFor(f.path, syncStatus) as any)?.displayName as string | undefined) || f.nickname;
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={f.path}
                     onClick={() => handleSelect(f.path)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                    aria-current={isSelected || undefined}
+                    className={`w-full text-left flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
                       isSelected
                         ? 'bg-accent/10 text-fg'
                         : f.exists
@@ -293,7 +315,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                       />
                       </Tooltip>
                     )}
-                  </div>
+                  </button>
                 );
               })}
               </div>
@@ -317,14 +339,14 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                 onClick={async () => {
                   try {
                     const folder = await window.claude.dialog.openFolder();
-                    if (folder) {
-                      await window.claude.folders.add(folder);
-                      await load();
-                      onChange(folder);
-                      setOpen(false);
-                    }
-                  } catch {
-                    // Cancel resolves to null above; a thrown error is a no-op.
+                    if (!folder) return; // Cancel
+                    // Picked first: saving it to the list can fail on its own and must not lose the pick.
+                    onChange(folder);
+                    setOpen(false);
+                    // The list is read again the next time it opens, so no reload is needed here.
+                    await window.claude.folders.add(folder);
+                  } catch (e) {
+                    reportFailure({ what: 'add that folder to your list', cause: e, where: 'FolderSwitcher.browse', show: 'toast' });
                   }
                 }}
                 className="w-full px-2.5 py-2 text-xs text-fg-dim hover:bg-inset hover:text-fg transition-colors flex items-center justify-center gap-1.5"

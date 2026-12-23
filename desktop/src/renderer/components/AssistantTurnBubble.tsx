@@ -1,5 +1,6 @@
 import React from 'react';
 import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
+import { ReplyCopyButton, replyText } from './ReplyCopyButton';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -24,6 +25,8 @@ import { ProviderIcon } from './ProviderIcon';
 import { toolOutcome } from '../utils/tool-outcome';
 import { Tooltip } from './ui';
 import { ClaudeSignInNotice, ClaudeConnectionNotice } from './SignInNotices';
+import { ClaudeErrorNotice } from './ClaudeErrorNotice';
+import { NOTICE_RING } from './ChatNoticeBubble';
 import { formatUsd } from './media/media-copy';
 
 interface Props {
@@ -48,6 +51,8 @@ function stopReasonCopy(reason: string, provider: SessionProvider | undefined, s
     max_tokens: `Response truncated — ${name} hit the output token limit.`,
     stop_sequence: 'Response stopped at a configured stop sequence.',
     refusal: `${name} declined to respond.`,
+    // The provider flagged its own reply as failed, with no reason given.
+    error: 'The answer stopped partway.',
     pause_turn: 'Extended thinking paused mid-turn.',
     interrupted: 'Interrupted.',
     // A dismissed question otherwise looks the same as a session that silently died.
@@ -393,6 +398,9 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
     && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning)));
   if (shown.length === 0 && turnSkills.length > 0 && toolMode !== 'hidden') shown = withFiles.slice(-1);
 
+  // The copy button waits for the reply to finish; a reply of tool work only has no words to copy.
+  const copyable = React.useMemo(() => !streaming && replyText(segments) !== '', [segments, streaming]);
+
   // A turn with zero bubbles but an abnormal stopReason still gets a footer row, without a bubble shell.
   if (shown.length === 0) {
     if (!abnormalStopReason(turn.stopReason)) return null;
@@ -416,7 +424,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
       {shown.map(({ bubble, sentFiles, media }, i) => {
         // A reply Claude Code wrote when sign-in expired becomes the sign-in card, chosen by CC's label, never its words.
         if (bubble.text?.apiError === 'authentication_failed' && bubble.toolGroupIds.length === 0) {
-          return <ClaudeSignInNotice key={bubble.key} latest={!!latest} />;
+          return <ClaudeSignInNotice key={bubble.key} latest={!!latest} words={bubble.text.content} />;
         }
         // A notifications-only group draws nothing, so it must not change spacing.
         const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);
@@ -426,6 +434,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         const toolsOnly = hasTools && !hasContent && !hasReasoning;
         const reasoningOnly = hasReasoning && !hasContent && !hasTools;
         const isLastBubble = i === shown.length - 1;
+        const showCopy = isLastBubble && copyable;
         const extras = (<>
           {hasTools && (
             <ToolGroupInline
@@ -452,13 +461,18 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
             </div>
           )}
         </>);
-        const normal = (
+        // Claude Code's other error replies on the LATEST turn get the error card: nothing else offers a way on. A plan
+        // limit is left to LimitResumeRow.
+        const apiError = bubble.text?.apiError;
+        const failed = !!latest && isLastBubble && !hasTools && !!apiError && apiError !== 'rate_limit' && !/^you.ve hit your\b/i.test(bubble.text!.content);
+        const reply = (errorCard: boolean) => (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text && !errorCard} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${errorCard ? `${NOTICE_RING.danger} ` : ''}${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
               {bubble.reasoning && (
                 <ReasoningSection id={`${sessionId}:${bubble.key}`} content={bubble.reasoning.content} />
               )}
-              {bubble.text && (
+              {errorCard && <ClaudeErrorNotice sessionId={sessionId} words={bubble.text!.content} findIndex={bubble.text!.findIndex} />}
+              {bubble.text && !errorCard && (
                 // This is the ONE place a `conversations` fence becomes live Preview/Resume rows; elsewhere the ids could be from
                 // another device and resolve to nothing.
                 <SessionRefsEnabled.Provider value={true}>
@@ -482,19 +496,21 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               {isLastBubble && showTurnMetadata && <TurnMetadataStrip turn={turn} />}
               {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} spentUsd={turn.usage?.spendPausedUsd} />}
               {showTimestamps && isLastBubble && turn.timestamp && (
-                <div data-no-read /* Read aloud skips the time. */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
+                // The time steps left of the copy button, which sits in the corner.
+                <div data-no-read /* Read aloud skips the time. */ className={`bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none${showCopy ? ' pr-4' : ''}`}>
                   {formatBubbleTime(turn.timestamp)}
                 </div>
               )}
+              {showCopy && <ReplyCopyButton segments={segments} />}
             </ReadAloudShell>
           </div>
         );
-        // Claude Code's own connection-error reply on the LATEST turn becomes the No internet card only if the connection
-        // check confirms offline.
-        const connectionError = bubble.text?.apiError === 'server_error' || bubble.text?.apiError === 'unknown';
-        return connectionError && latest
-          ? <ClaudeConnectionNotice key={bubble.key} fallback={normal} />
-          : normal;
+        if (!failed) return reply(false);
+        const card = reply(true);
+        // A connection error becomes the No internet card only if the connection check confirms offline.
+        return apiError === 'server_error' || apiError === 'unknown'
+          ? <ClaudeConnectionNotice key={bubble.key} fallback={card} />
+          : card;
       })}
     </>
   );

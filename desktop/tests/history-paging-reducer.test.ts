@@ -204,18 +204,16 @@ describe('history paging reducer', () => {
     expect(st.get('s')!.totals.outputTokens).toBe(65);
   });
 
-  it('a blank first load is remembered through another try, and cleared once a page lands', () => {
+  it('a retry in progress is remembered while it loads, and cleared once it gives up or a page lands', () => {
     let st = withSession('s');
+    st = chatReducer(st, { type: 'HISTORY_PAGE_FAILED', sessionId: 's', retrying: true });
     st = chatReducer(st, { type: 'HISTORY_PAGE_REQUESTED', sessionId: 's' });
-    expect(st.get('s')!.history.firstLoad).toBeUndefined();
-    st = chatReducer(st, { type: 'HISTORY_PAGE_FAILED', sessionId: 's', blank: true });
-    expect(st.get('s')!.history.firstLoad).toBe('failed');
-    st = chatReducer(st, { type: 'HISTORY_PAGE_REQUESTED', sessionId: 's' });
-    expect(st.get('s')!.history.firstLoad).toBe('retrying');
-    st = chatReducer(st, { type: 'HISTORY_PAGE_FAILED', sessionId: 's' });
-    expect(st.get('s')!.history.firstLoad).toBe('retrying');
+    expect(st.get('s')!.history.retrying).toBe(true);
+    st = chatReducer(st, { type: 'HISTORY_PAGE_FAILED', sessionId: 's', lost: true });
+    expect(st.get('s')!.history).not.toHaveProperty('retrying');
+    expect(st.get('s')!.history.failed).toBe(true);
     st = chatReducer(st, { type: 'HISTORY_PAGE_LOADED', sessionId: 's', events: [], cursor: null, hasMore: false });
-    expect(st.get('s')!.history.firstLoad).toBeUndefined();
+    expect(st.get('s')!.history).not.toHaveProperty('failed');
   });
 
   it('HISTORY_PAGE_FAILED clears loading and keeps the cursor', () => {

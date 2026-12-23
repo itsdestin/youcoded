@@ -342,33 +342,50 @@ describe('abandon (the phone stopped watching while its open was still running)'
   });
 });
 
-// A chat opened from a saved conversation must not sit there blank after a failed load.
-describe('a saved conversation whose first load fails', () => {
-  const settle = () => new Promise((res) => setTimeout(res, 0));
-  const failing = () => {
-    let down = true;
-    const r = rig(() => (down ? (Promise.reject(new Error('no')) as any) : real));
-    return { ...r, up: () => { down = false; } };
-  };
-  const blanks = (r: ReturnType<typeof failing>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED' && a.blank);
+const settle = () => new Promise((res) => setTimeout(res, 0));
 
-  it('is asked twice more by itself, then marked so the empty chat says so', async () => {
+describe('first-page loader: a resumed conversation whose history cannot be read', () => {
+  const failures = (r: ReturnType<typeof rig>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED') as any[];
+
+  it('is marked lost, a brand new chat is not, and Try again works past the run limit', async () => {
+    const r = rig(() => Promise.reject(new Error('read failed')));
+    await r.loader.load('fresh');
+    expect(failures(r).at(-1).lost).toBeUndefined();
+    for (let i = 0; i < FIRST_PAGE_MAX_RUNS; i++) { await r.loader.load('old', LOC); await settle(); }
+    await r.loader.load('native', { resumed: true });
+    await settle();
+    expect(failures(r).at(-1).lost).toBe(true);
+    const before = r.opens.length;
+    await r.loader.load('old');
+    expect(r.opens.length).toBe(before); // the limit holds for automatic asks
+    await r.loader.retry('old');
+    await settle();
+    expect(r.opens.length).toBe(before + 1); // one press, one try: no automatic run behind it
+    expect(failures(r).at(-1)).toMatchObject({ sessionId: 'old', lost: true });
+  });
+});
+
+describe('first-page loader: a reopened chat is asked again by itself before it is marked lost', () => {
+  const failures = (r: ReturnType<typeof rig>) => r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED') as any[];
+
+  it('tries twice more, says it is retrying meanwhile, then says lost', async () => {
     for (const hint of [LOC, { resumed: true }]) {
-      const r = failing();
+      const r = rig(() => Promise.reject(new Error('no')));
       await r.loader.load('s', hint);
       await settle();
       expect(r.opens).toHaveLength(3);
-      expect(blanks(r)).toHaveLength(1);
-      expect(r.actions.at(-1)).toMatchObject({ type: 'HISTORY_PAGE_FAILED', blank: true });
+      expect(failures(r).map((a) => [!!a.retrying, !!a.lost])).toEqual([[true, false], [true, false], [false, true]]);
     }
   });
 
-  it('a new chat is never marked: an unfound transcript is normal there', async () => {
-    const r = failing();
+  it('a new chat is asked once and never marked: an unfound transcript is normal there', async () => {
+    const r = rig(() => Promise.reject(new Error('no')));
     await r.loader.load('s');
     await settle();
     expect(r.opens).toHaveLength(1);
-    expect(blanks(r)).toHaveLength(0);
+    expect(failures(r)).toMatchObject([{ sessionId: 's' }]);
+    expect(failures(r)[0]).not.toHaveProperty('lost');
+    expect(failures(r)[0]).not.toHaveProperty('retrying');
   });
 
   it('an automatic try that works shows the history and marks nothing', async () => {
@@ -377,16 +394,6 @@ describe('a saved conversation whose first load fails', () => {
     await r.loader.load('s', { resumed: true });
     await settle();
     expect(r.types()).toContain('HISTORY_PAGE_LOADED');
-    expect(r.actions.filter((a) => a.type === 'HISTORY_PAGE_FAILED' && a.blank)).toHaveLength(0);
-  });
-
-  it('Try again asks again, past the run limit', async () => {
-    const r = failing();
-    await r.loader.load('s', { resumed: true });
-    await settle();
-    for (let i = 0; i < FIRST_PAGE_MAX_RUNS * 2; i++) { r.loader.noteLiveActivity('s'); await settle(); }
-    r.up();
-    await r.loader.retry('s');
-    expect(r.types()).toContain('HISTORY_PAGE_LOADED');
+    expect(failures(r).filter((a) => a.lost)).toHaveLength(0);
   });
 });

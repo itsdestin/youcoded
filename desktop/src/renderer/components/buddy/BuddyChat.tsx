@@ -22,9 +22,12 @@ import { useBlockedSend } from '../../hooks/useBlockedSend';
 import { useChatDispatch, useChatStore } from '../../state/chat-context';
 import { createConversationQueueActions } from '../../state/conversation-queue-actions';
 import { showRoutineToast } from '../../state/floating-notices';
-import { announceFailed } from '../../utils/announce';
+import { announce, announceFailed } from '../../utils/announce';
 import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
+import { OPEN_TERMINAL_VIEW_EVENT } from '../../utils/open-terminal-view';
 import type { SessionChatState } from '../../state/chat-types';
+import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
+import { withReason } from '../../utils/ipc-error';
 
 function attachPicture(filePath: string): void {
   window.dispatchEvent(new CustomEvent('buddy:attach-file', { detail: { filePath } }));
@@ -120,22 +123,32 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     return m;
   }, [summary]);
 
-  const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> => {
-    const info = await createWithAgyNotice(buildSessionCreateArgs({
-      // The buddy's forms offer Antigravity too.
-      name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' || provider === 'shell' ? provider : 'claude', model, skipPermissions: dangerous, binding, preset,
-    })).catch((e: unknown) => { if (e instanceof AgyNoticeDeclined) return 'declined' as const; throw e; });
-    if (info === 'declined') return 'declined'; // cancelled: the form comes back
-    if (info?.id) select(info.id);
+  const createSession = useCallback(async function create(cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> {
+    try {
+      const info = await createWithAgyNotice(buildSessionCreateArgs({
+        // The buddy's forms offer Antigravity too.
+        name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' || provider === 'shell' ? provider : 'claude', model, skipPermissions: dangerous, binding, preset,
+      }));
+      if (info?.id) select(info.id);
+    } catch (e) {
+      if (e instanceof AgyNoticeDeclined) return 'declined'; // cancelled: the form comes back
+      // The strip's menu has already closed, so the reason floats over the chat, as in the main window.
+      const agy = agyErrorCopy(e instanceof Error ? e.message : String(e));
+      announce(agy ? agyNoticeText(agy) : withReason('start the session', e), {
+        untilClosed: true, tone: 'error', action: { label: 'Try again', onClick: () => { void create(cwd, dangerous, model, provider, _newWindow, binding, preset); } },
+      });
+    }
     return undefined;
   }, [select]);
   // Ask first, as the main window does, unless "Don't show again" is set (one stored setting for both).
   const [closePromptFor, setClosePromptFor] = useState<string | null>(null);
   const destroySession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  const chatStore = useChatStore();
   const closeSession = useCallback((id: string) => {
-    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') destroySession(id);
+    // Waiting messages are lost with the chat, so it asks even with "Don't show again" on.
+    if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1' && !chatStore.getState().get(id)?.queuedMessages.length) destroySession(id);
     else setClosePromptFor(id);
-  }, [destroySession]);
+  }, [destroySession, chatStore]);
   // These screens exist only in the main window, so the buddy brings it up with that screen open.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
   const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
@@ -145,6 +158,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     window.addEventListener('youcoded:open-model-providers', openProviders);
     return () => window.removeEventListener('youcoded:open-model-providers', openProviders);
   }, [openProviders]);
+  // A card's "Open terminal view": there is no terminal here, so the main window opens it.
+  useEffect(() => {
+    const open = () => { void window.claude.buddy?.openMain?.({ show: 'terminal' }); };
+    window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+    return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+  }, []);
 
   // Escape closes the window unless something inside used it.
   useEffect(() => {
@@ -164,7 +183,6 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   // The same blocked-send gate as App.tsx: never type into a Claude Code menu. With no terminal
   // here, the toast's terminal action opens the main window.
-  const chatStore = useChatStore();
   const chatStateRef = useRef<Map<string, SessionChatState>>(chatStore.getState());
   useEffect(() => {
     chatStateRef.current = chatStore.getState();
@@ -242,6 +260,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <CloseChatPrompt
           chatId={closePromptFor}
           name={sessions.find((s) => s.id === closePromptFor)?.name}
+          waitingMessages={closePromptFor ? chatStore.getState().get(closePromptFor)?.queuedMessages.length : 0}
           onDismiss={() => setClosePromptFor(null)}
           onClose={destroySession}
         />

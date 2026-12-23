@@ -75,6 +75,8 @@ describe('arrow keys on the chat screen', () => {
     await down();
     expect(focused()).toBe('1');
     expect(scrollBy).not.toHaveBeenCalled();
+    // Focus goes with it, so the Enter that follows chooses it rather than going to the message box.
+    expect(document.activeElement?.getAttribute('data-ask-option')).toBe('1');
   });
 
   it('scroll again once the card has been scrolled out of view', async () => {
@@ -100,7 +102,27 @@ describe('arrow keys on the chat screen', () => {
   });
 
   it('leave the hidden chat alone while a page or project screen covers it', async () => {
-    render(chat(<div data-screen-open="true" />));
+    render(<EscCloseProvider><div data-screen-open="true"><ChatView sessionId="s1" visible sessionActive /></div></EscCloseProvider>);
+    await down();
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  // The open page is on the Escape stack and marks the main column: its own chat pane is beside it, not under it.
+  const Page = () => { useEscClose(true, () => {}, { screen: true }); return null; };
+  const OverIt = () => { useEscClose(true, () => {}); return null; };
+  const pane = (over?: boolean) => (
+    <EscCloseProvider><Page /><div data-screen-open="true" /><div data-page-chat><ChatView sessionId="s1" visible sessionActive compact /></div>{over && <OverIt />}</EscCloseProvider>
+  );
+
+  it('scroll the chat pane beside an open page', async () => {
+    render(pane());
+    await down();
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+  });
+
+  it('leave that pane alone while a popup is open over the page', async () => {
+    const view = render(pane());
+    view.rerender(pane(true));
     await down();
     expect(scrollBy).not.toHaveBeenCalled();
   });

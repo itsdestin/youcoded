@@ -5,6 +5,10 @@ import { LimitResumeRow } from './LimitResumeRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
+import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
+import { NotSavedNotice } from './NotSavedNotice';
+import { unfinishedToShow } from '../state/unfinished-reply';
+import { isPastTabId } from '../state/past-chat-reader';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -21,7 +25,7 @@ import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
 import { MediaAskCard } from './media/MediaAskCard';
 import { PendingAskBubble } from './PendingAskBubble';
 import { browserSupported } from '../state/browser-store';
-import AttentionBanner from './AttentionBanner';
+import AttentionBanner, { isPlanLimitMessage } from './AttentionBanner';
 import ModelLoadingBar from './ModelLoadingBar';
 import { useObservedRef } from '../hooks/use-observed-ref';
 import { useReturnWarm } from '../hooks/use-return-warm';
@@ -70,9 +74,9 @@ import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
 import { summariseAndContinue, restartEngineAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker } from './HistoryTopMarker';
-import { ErrorState } from './ui';
 import { useOlderHistory } from './chat/use-older-history';
 import ErrorBoundary from './ErrorBoundary';
+import { ErrorState } from './ui';
 
 
 interface Props {
@@ -102,6 +106,8 @@ interface Props {
   onOpenProviderSettings?: () => void;
   /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
   onSwitchProviders?: () => void;
+  /** Try again for a reopened chat whose messages could not be read. */
+  onRetryHistory?: (sessionId: string) => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
   accountLinks?: boolean;
   // App owns the native:queue-remove invoke, the QUEUED_MESSAGE_REMOVED dispatch, the toast and the input-bar ref
@@ -124,8 +130,6 @@ interface Props {
   compact?: boolean;
   /** Set when this chat crashed: Close and Resume for its 'Session ended unexpectedly.' notice. */
   ended?: React.ComponentProps<typeof AttentionBanner>['ended'];
-  /** Try again for a saved conversation whose history could not be loaded. */
-  onRetryHistory?: (sessionId: string) => void;
 }
 
 // Memoised at the bottom of the file (WHY there).
@@ -145,7 +149,7 @@ function whenConnected(send: () => void): void {
   if (!refusedWhileDisconnected()) send();
 }
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended, onRetryHistory }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onRetryHistory, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -153,6 +157,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const native = provider === 'native';
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
+  useNoToolsNotice(sessionId, state.sessionContext);
   const dispatch = useChatDispatch();
   // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
   // A ref, not a new subscription, so no row re-renders.
@@ -520,7 +525,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       // This pane stays mounted and visible behind Settings, the Marketplace, pages and popups: keys pressed there
       // are not the chat's, and taking them would scroll it unseen and stop it following new replies.
-      if (popupOpen({ coveringOnly: true }) || document.querySelector('[data-screen-open="true"]')) return;
+      // A page's own chat pane sits on that page's screen: only what is over the screen covers it.
+      const inPagePane = !!scrollContainerRef.current?.closest('[data-page-chat]');
+      if (popupOpen({ coveringOnly: true, aboveScreen: inPagePane }) || scrollContainerRef.current?.closest('[data-screen-open="true"]')) return;
       // PageUp/PageDown/Home/End/Space scroll natively (no wheel, touch or arrow),
       // so say so: they lift a quote-chip / Find hold, so reaching the bottom with
       // End re-arms following. The upward ones also un-pin, like ArrowUp.
@@ -838,22 +845,19 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {/* A saved conversation that could not be loaded: an invitation to start one would read as lost history. */}
-          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && history.firstLoad === 'failed' && (
-            <div
-              className="absolute inset-x-0 z-10 flex items-center justify-center px-4"
-              style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}
-            >
-              <ErrorState variant="inline" message="Couldn't load this conversation." onRetry={() => onRetryHistory?.(sessionId)} />
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && state.history?.failed && onRetryHistory && (
+            // WHY instead of the hint: "Start a conversation" over a reopened chat reads as its history being gone.
+            <div className="absolute inset-x-0 flex items-center justify-center px-4" style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}>
+              <ErrorState variant="inline" message="Couldn't load this conversation's messages." busy={state.history.loading} onRetry={() => onRetryHistory(sessionId)} />
             </div>
           )}
-          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && history.firstLoad !== 'failed' && (
+          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && !(state.history?.failed && onRetryHistory) && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
               style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}
             >
-              {history.firstLoad === 'retrying' ? 'Loading conversation…' : `Start a conversation with ${assistantName(provider)}`}
+              {state.history?.retrying ? 'Loading conversation…' : `Start a conversation with ${assistantName(provider)}`}
             </div>
           )}
           {/* Chat-history find bar: a sibling of the scroll container so its own text isn't matched, in its own ROW
@@ -986,6 +990,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 ends — endTurn() clears isThinking — so they must render even
                 when !isThinking. 'stuck' only occurs mid-thinking, so it stays
                 gated on the thinking area. */}
+            {state.sessionContext?.notSaved && <NotSavedNotice error={state.sessionContext.notSaved} />}
             {(() => {
               const thinkingArea = state.isThinking && !hasAwaitingApproval && !hasRunningTools;
               // 'stalled' is here not because it is terminal (the turn is alive) but because it must render even
@@ -1021,7 +1026,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}
                     errorKind={state.errorKind}
-                    providerType={activeProviderType}
+                    // An error card keeps naming the provider that failed, not the one switched to since.
+                    providerType={(state.attentionState === 'error' && state.errorFrom?.providerType) || activeProviderType}
+                    modelChanged={!!state.errorFrom && !!model && model !== state.errorFrom.model}
                     stalledSince={state.stalledSince}
                     // Native sessions get the stuck line without the
                     // "check Terminal view" pointer — they have no Terminal.
@@ -1050,6 +1057,15 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                   />
                 );
               }
+              // Reopened: the last reply failed for a passing reason, or was cut off. Not on a past-chat preview: no
+              // live chat stands behind it, so the button would do nothing.
+              const unfinished = native && !isPastTabId(sessionId) ? unfinishedToShow(state) : null;
+              if (unfinished) {
+                return <KeepGoingRow
+                  line="This reply didn't finish."
+                  button={unfinished === 'cut-off' ? 'Keep going' : 'Try again'}
+                  onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
+              }
               // The newest turn stopped at its step limit and nothing is running: Keep going continues the task.
               const lastEntry = state.timeline[state.timeline.length - 1];
               const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
@@ -1060,7 +1076,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             })()}
             {/* A plan limit stopped this chat: offer to continue at the reset (outside the block above, so it
                 sits under the limit's own error card too). */}
-            <LimitResumeRow sessionId={sessionId} visible={visible} />
+            <LimitResumeRow sessionId={sessionId} visible={visible}
+              underLimitCard={state.attentionState === 'error' && isPlanLimitMessage(state.errorMessage)} />
             {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
                 "needs you", download). Reads only this conversation's slice. */}
             {browserSupported() ? <BrowserAskCard sessionId={sessionId} />
@@ -1094,7 +1111,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             {...(demoLoading
               ? MODEL_LOADING_DEMOS[demoLoading] ?? MODEL_LOADING_DEMOS['1']
               : { modelState: state.modelState, modelInfo: state.modelInfo, loadedBytes: state.modelLoadedBytes,
-                loadExpectedMs: state.modelLoadExpectedMs, everResident: state.modelEverResident, isThinking: state.isThinking })}
+                loadExpectedMs: state.modelLoadExpectedMs, unloadReason: state.modelUnloadReason, everResident: state.modelEverResident, isThinking: state.isThinking })}
             onReload={(modelId) => { void Promise.resolve(window.claude.models.load(modelId, sessionId)).catch((e) => announceFailed('reload the model', e)); }}
           />
         </div>

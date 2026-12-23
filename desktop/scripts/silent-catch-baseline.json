@@ -11,7 +11,6 @@
   "main/artifacts/cas-write.ts": {
     "acquireLock": 1,
     "sweepStaleTmp": 2,
-    "atomicWrite": 1,
     "readComparand": 1
   },
   "main/artifacts/folder-listing.ts": {
@@ -325,9 +324,7 @@
   },
   "main/engine/engine-manager.ts": {
     "notePresetInForce": 1,
-    "installAndVerify": 1,
     "refreshModels": 2,
-    "undoSwitch": 1,
     "installedModels": 4,
     "deleteModel": 1
   },
@@ -357,7 +354,6 @@
   "main/first-run.ts": {
     "stoppedForNoInternet": 1,
     "isFirstRun": 1,
-    "handleConnectLocalApp": 2,
     "handleSetupDownloadProgress": 1,
     "cancelAuth": 1
   },
@@ -773,7 +769,7 @@
     "stop": 2
   },
   "main/pages/pages-store.ts": {
-    "list": 3,
+    "list": 1,
     "inForce": 1,
     "codeMovedSince": 1,
     "setPinned": 1,
@@ -805,9 +801,6 @@
     "fetchBlocklist": 1,
     "saveBlocklist": 1,
     "enforce": 1
-  },
-  "main/plugin-home.ts": {
-    "movePlugins": 1
   },
   "main/plugin-installer.ts": {
     "walk": 2,
@@ -1085,7 +1078,6 @@
   "main/update-installer.ts": {
     "cleanupActive": 2,
     "startDownload": 1,
-    "cancelDownload": 1,
     "cleanupStaleDownloads": 1,
     "findCachedDownload": 1,
     "spawnDetached": 2
@@ -1119,7 +1111,6 @@
     "removeStaleGoFiles": 2
   },
   "main/upload-store.ts": {
-    "uploadFolderBytes": 1,
     "sweepOldUploads": 1
   },
   "main/voice/voice-assets.ts": {
@@ -1167,9 +1158,6 @@
   },
   "renderer/components/DeliverablesCard.tsx": {
     "SentLinkTile": 1
-  },
-  "renderer/components/FolderSwitcher.tsx": {
-    "FolderSwitcher": 1
   },
   "renderer/components/HelpPopup.tsx": {
     "writeTipsArmed": 1
@@ -1242,7 +1230,7 @@
     "<top-level>": 1
   },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
-    "<top-level>": 3
+    "<top-level>": 2
   },
   "renderer/components/artifact-views/CodeEditorView.tsx": {
     "CodeEditorView": 1
@@ -1332,7 +1320,7 @@
     "useAvailabilityData": 1
   },
   "renderer/components/office/EditorFrame.tsx": {
-    "<top-level>": 3,
+    "<top-level>": 2,
     "canSaveCopy": 1,
     "answerRecoverOffer": 1
   },

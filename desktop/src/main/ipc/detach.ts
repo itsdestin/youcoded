@@ -7,6 +7,7 @@ import type { SessionOwnershipAcquired } from '../../shared/types';
 import { validateHandoffDraft, type DetachedHandoffDraft } from '../../shared/handoff-draft';
 import type { PendingAcquireQueue } from '../pending-acquire';
 import { markRendererReady, sendToRenderer } from '../renderer-recovery';
+import { bringForward } from '../live-window';
 import type { AudienceFills } from '../audience-fill';
 import type { WindowRegistry } from '../window-registry';
 import type { SessionManager } from '../session-manager';
@@ -185,6 +186,8 @@ function makeOps(deps: DetachDeps) {
 
   // Drop landed on another window's SessionStrip — move ownership there.
   const dragDropped = (evt: Evt, payload: { sessionId: string; targetWindowId: number; insertIndex: number }): void => {
+    // Without this a crashed tab dragged away closes its own window: it owns no live chat.
+    if (ended(payload.sessionId)) { stopCursorTicker(); return; }
     transferOwnership(payload.sessionId, evt.sender.id, payload.targetWindowId, /*freshWindow*/ false);
     maybeAutoCloseEmpty(evt.sender.id);
     stopCursorTicker();
@@ -224,7 +227,7 @@ function makeOps(deps: DetachDeps) {
     const info = sessionManager.getSession(sessionId);
     const win = windowFromWcId(windowId);
     if (!win || !info) return;
-    win.focus();
+    bringForward(win);
     // refocusOnly tells the target its state already has this session — just switch active.
     win.webContents.send(IPC.SESSION_OWNERSHIP_ACQUIRED, { sessionId, sessionInfo: info, freshWindow: false, refocusOnly: true });
   };

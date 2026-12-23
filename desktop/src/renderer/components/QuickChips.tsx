@@ -4,7 +4,7 @@ import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react'
 import { createPortal } from 'react-dom';
 import { useSkills } from '../state/skill-context';
 import type { ChipConfig } from '../../shared/types';
-import { Button, CARD_LEVEL_1, Dialog, FieldError, InputGroup, SectionLabel, SettingRow, TextInput, Textarea, Toggle } from './ui';
+import { Button, CARD_LEVEL_1, Dialog, ErrorState, FieldError, InputGroup, SectionLabel, SettingRow, TextInput, Textarea, Toggle } from './ui';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useScreenOpen } from '../shoot-mode';
@@ -121,19 +121,28 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
   const [tried, setTried] = useState(false);
   // Remove asks first, in place.
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const toList = useCallback(() => setView({ kind: 'list' }), []);
+  // The change that could not be saved, and where it came from.
+  const [failed, setFailed] = useState<{ next: ChipConfig[]; fromForm: boolean } | null>(null);
+  const toList = useCallback(() => { setFailed(null); setView({ kind: 'list' }); }, []);
+  useEffect(() => { if (!open) setFailed(null); }, [open]); // an old failure does not greet the next opening
+  // Every write: the page stays where it is until the save has really happened.
+  const commit = useCallback(async (next: ChipConfig[], fromForm = false) => {
+    setFailed(null);
+    try { await setChips(next); toList(); }
+    catch (err) { console.error('Saving quick chips failed:', err); setFailed({ next, fromForm }); }
+  }, [setChips, toList]);
 
   const beginEdit = useCallback((idx: number) => {
     const chip = chips[idx];
     if (!chip) return;
     setLabel(chip.label); setPrompt(chip.prompt); setShown(!chip.hidden);
-    setTried(false); setConfirmRemove(false);
+    setTried(false); setConfirmRemove(false); setFailed(null);
     setView({ kind: 'edit', idx });
   }, [chips]);
   // `name` carries what was typed in "Add a chip".
   const beginAdd = useCallback((name = '') => {
     setLabel(name); setPrompt(''); setShown(true);
-    setTried(false); setConfirmRemove(false);
+    setTried(false); setConfirmRemove(false); setFailed(null);
     setView({ kind: 'add' });
   }, []);
 
@@ -144,23 +153,20 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
     const fields = { label: label.trim(), prompt: prompt.trim(), hidden: shown ? undefined : true };
     if (view.kind === 'edit') {
       // Spread keeps skillId: uninstall cascade matches on it.
-      setChips(chips.map((c, i) => (i === view.idx ? clean({ ...c, ...fields }) : c)));
+      void commit(chips.map((c, i) => (i === view.idx ? clean({ ...c, ...fields }) : c)), true);
     } else if (view.kind === 'add' && chips.length < MAX_CHIPS) {
-      setChips([...chips, clean(fields)]);
-    }
-    toList();
-  }, [canSave, label, prompt, shown, view, chips, setChips, toList]);
+      void commit([...chips, clean(fields)], true);
+    } else toList();
+  }, [canSave, label, prompt, shown, view, chips, commit, toList]);
 
   const remove = useCallback((idx: number) => {
-    setChips(chips.filter((_, i) => i !== idx));
-    toList();
-  }, [chips, setChips, toList]);
+    void commit(chips.filter((_, i) => i !== idx));
+  }, [chips, commit]);
 
   const addFromSkill = useCallback((skill: import('../../shared/types').SkillEntry) => {
     if (chips.length >= MAX_CHIPS) return;
-    setChips([...chips, { skillId: skill.id, label: skill.displayName || skill.id, prompt: skill.prompt || `/${skill.id}` }]);
-    toList();
-  }, [chips, setChips, toList]);
+    void commit([...chips, { skillId: skill.id, label: skill.displayName || skill.id, prompt: skill.prompt || `/${skill.id}` }]);
+  }, [chips, commit]);
 
   // Skills not already on a chip.
   const chipSkillIds = useMemo(() => new Set(chips.map(c => c.skillId).filter(Boolean)), [chips]);
@@ -176,9 +182,14 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
 
   // Esc closes from any page (the Dialog owns it).
 
-  const drag = useChipDrag(chips, setChips);
+  const drag = useChipDrag(chips, commit);
 
   if (!open) return null;
+
+  // Try again from a form saves what the form holds now, not what it held when it failed.
+  const error = failed && (
+    <ErrorState message="Couldn't save your quick chips." onRetry={failed.fromForm ? save : () => void commit(failed.next)} />
+  );
 
   if (view.kind !== 'list') {
     const editing = view.kind === 'edit' ? chips[view.idx] : null;
@@ -201,6 +212,7 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
           </div>
           <SettingRow header variant="item" title="Show above the message box" description="Off keeps it here, set aside"
             control={<Toggle checked={shown} onChange={setShown} aria-label="Show above the message box" />} />
+          {error}
           {view.kind === 'edit' && confirmRemove ? (
             // Destructive confirm: red button takes Save's place.
             <div className="flex items-center gap-2">
@@ -295,6 +307,7 @@ function ChipEditorPopup({ open, chips, setChips, installed, screenSub, onClose 
           </p>
         ))}
         {renderShelf(true, 'Set aside', 'Drag a chip here to keep it without showing it')}
+        {error}
       </Dialog>
       {drag.ghost && (
         <div className="fixed z-[9999] pointer-events-none rounded-md px-2.5 h-7 inline-flex items-center bg-inset border border-edge shadow-lg shadow-black/40 text-2xs font-medium text-fg"

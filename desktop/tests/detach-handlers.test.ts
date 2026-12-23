@@ -17,6 +17,10 @@ type FakeWin = {
   id: number;
   closed: boolean;
   focused: boolean;
+  minimized: boolean;
+  isMinimized(): boolean;
+  restore(): void;
+  show(): void;
   sent: Array<{ channel: string; payload: any }>;
   positions: Array<[number, number]>;
   ignoreMouse: boolean[];
@@ -39,7 +43,10 @@ const sessions: Record<string, any> = { s1: { id: 's1', cwd: '/p' }, s2: { id: '
 
 function fakeWindow(id: number): FakeWin {
   const w: FakeWin = {
-    id, closed: false, focused: false, sent: [], positions: [], ignoreMouse: [],
+    id, closed: false, focused: false, minimized: false,
+    isMinimized: () => w.minimized,
+    restore() { w.minimized = false; },
+    show() {}, sent: [], positions: [], ignoreMouse: [],
     js: async () => false,
     webContents: {
       id,
@@ -134,6 +141,16 @@ describe('detach: dragging a conversation into a window of its own', () => {
     registry.assignSession('s1', 2);
     call(IPC.SESSION_DETACH_START, { sessionId: 's1', screenX: 0, screenY: 0 }, 1);
     expect(registry.getOwner('s1')).toBe(2);
+  });
+
+  // A crashed chat keeps its tab, but the computer no longer has it: moving it must not flash up a window or close this one.
+  it('leaves every window as it was when the conversation has ended', () => {
+    const src = fakeWindow(1); fakeWindow(2);
+    call(IPC.SESSION_DETACH_START, { sessionId: 'crashed', screenX: 0, screenY: 0 }, 1);
+    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 'crashed' }, 1);
+    call(IPC.SESSION_DRAG_DROPPED, { sessionId: 'crashed', targetWindowId: 2, insertIndex: 0 }, 1);
+    expect(created).toEqual([]);
+    expect(src.closed).toBe(false);
   });
 
   it('keeps the source window open when it still holds another conversation', () => {
@@ -271,7 +288,10 @@ describe('live tear-off: the new window follows the cursor until release', () =>
 
   it('focus-and-switch focuses the window and tells it to switch, only when both exist', () => {
     const w = fakeWindow(1);
+    w.minimized = true;
     call(IPC.WINDOW_FOCUS_AND_SWITCH, { windowId: 1, sessionId: 's1' });
+    // focus() alone leaves a minimized window in the taskbar, so the pick would seem to do nothing.
+    expect(w.minimized).toBe(false);
     expect(w.focused).toBe(true);
     expect(acquired(w)[0].payload).toMatchObject({ sessionId: 's1', refocusOnly: true, freshWindow: false });
     const w2 = fakeWindow(2);

@@ -77,8 +77,7 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
     case 'HISTORY_PAGE_REQUESTED': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      const again = session.history.firstLoad === 'failed' ? { firstLoad: 'retrying' as const } : {};
-      next.set(action.sessionId, { ...session, history: { ...session.history, ...again, loading: true } });
+      next.set(action.sessionId, { ...session, history: { ...session.history, loading: true } });
       return next;
     }
 
@@ -86,8 +85,8 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       // Keep the cursor: the sentinel retries on scroll.
       const session = next.get(action.sessionId);
       if (!session) return state;
-      const blank = action.blank ? { firstLoad: 'failed' as const } : {};
-      next.set(action.sessionId, { ...session, history: { ...session.history, ...blank, loading: false } });
+      const { retrying: _was, ...kept } = session.history;
+      next.set(action.sessionId, { ...session, history: { ...kept, loading: false, ...(action.lost ? { failed: true } : {}), ...(action.retrying ? { retrying: true } : {}) } });
       return next;
     }
 
@@ -183,6 +182,10 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
           && session.attentionState === 'ok' && !session.isThinking
           ? { attentionState: 'error' as const, errorMessage: viewOnly.errorMessage,
               errorCode: viewOnly.errorCode, errorKind: viewOnly.errorKind }
+          : {}),
+        // Carried like the error above: from the newest page of a freshly reopened chat.
+        ...(viewOnly.unfinishedReply && session.timeline.length === 0 && !session.isThinking
+          ? { unfinishedReply: viewOnly.unfinishedReply }
           : {}),
         history: { cursor: action.cursor, hasMore: action.hasMore, loading: false },
       });

@@ -107,6 +107,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-speed', 'dialog'), open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], sameAs: { name: 'settings/assistant/general#read-aloud-voice', why: 'the Talking speed slider sits in the closed voice card' } },
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),
+  { ...settings('settings/assistant/cloud/usage', 'dialog'), params: { openrouter: 'verified' } },
+  { ...settings('settings/assistant/cloud/usage#empty', 'dialog'), mark: 'settings/assistant/cloud/usage', scenario: 'empty' },
+  { ...settings('settings/assistant/cloud/usage#failed', 'dialog', 'error-state'), mark: 'settings/assistant/cloud/usage', params: { fail: 'usage.history' } },
   // Scroll first: shoot scrolls to the page's mark, and the plan bars push the form below the first screenful.
   { ...settings('settings/assistant/cloud/add-provider', 'dialog') },
   { ...settings('settings/assistant/cloud/add-provider#search', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }] },
@@ -138,11 +141,11 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/permissions/skip-confirm', 'dialog'),
   settings('settings/assistant/specialists', 'dialog'),
   // Other agents sit under the specialists, so each of these scrolls down to them.
-  { ...settings('settings/assistant/specialists#other-agents', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }] },
-  { ...settings('settings/assistant/specialists#other-agents-add', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Add a command', { do: 'scroll', dir: 'down', times: 4 }] },
-  { ...settings('settings/assistant/specialists#other-agents-none', 'dialog'), params: { linked: 'none' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
-  { ...settings('settings/assistant/specialists#other-agents-failed', 'dialog', 'error-state'), params: { fail: 'linkedAgents.list' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
-  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-add', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }, 'Add a command', { do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#other-agents-none', 'dialog'), params: { linked: 'none' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-failed', 'dialog', 'error-state'), params: { fail: 'linkedAgents.list' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   // The editor. The buttons sit under the tier rows, so scroll to them first.
   { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }] },

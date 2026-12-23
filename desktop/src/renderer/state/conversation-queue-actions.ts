@@ -28,15 +28,17 @@ export function createConversationQueueActions(o: Options) {
  // The computer's error text goes to the console; the person sees one plain sentence in
  // the chat the queued message belongs to, not whichever chat is open.
  const failure = (sid: string, e: unknown) => { console.warn('[queue-action] not confirmed:', e); raiseNotice(sid,'warn','queue-action-unconfirmed',QUEUE_ACTION_UNSURE); };
+ const DRAFT_IN_THE_WAY = 'Finish or clear your current draft first.';
  // Antigravity never reaches here: its waiting rows have no Cancel / Edit / Send now.
  // Not a failure to confirm: the computer answered that the message already left the queue. Same place (the chat's strip), true words.
  const tooLate = (sid: string, words: string) => raiseNotice(sid,'warn','queue-action-unconfirmed',words);
- // Takes the row down unless the computer never answered. False = it was already on its way (or the chat is gone).
+ // The built-in assistant's Cancel and Edit: true = taken off the queue, false = it was already sending, null = no answer.
  const removeNative = async (sid: string, id: string): Promise<boolean | null> => {
-   let ok: boolean;
-   try { ok = await window.claude.native.queueRemove(sid,id); } catch (e) { failure(sid,e); return null; }
-   o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});
-   return ok;
+  let ok: boolean | null = null;
+  try { ok = (await window.claude.native.queueRemove(sid, id)) ?? null; } catch (e) { failure(sid, e); return null; }
+  if (ok === null) failure(sid, 'native queueRemove: no answer');
+  else o.dispatch({ type: 'QUEUED_MESSAGE_REMOVED', sessionId: sid, queueId: id });
+  return ok;
  };
  // Each refuses while disconnected: the bridge would hold the press and run it on reconnect, long after.
  return {
@@ -53,23 +55,25 @@ export function createConversationQueueActions(o: Options) {
   edit: async (sid: string,id: string,text: string) => {
    if(refusedWhileDisconnected())return;
    if(o.provider(sid)==='native'){
-    // Words or files, in this chat's box: the queued ones must not join a half-written message.
-    const before=o.composer()?.queueDraftSnapshot();
-    if(before&&(before.sessionId!==sid||!before.empty)){o.toast('Finish or clear your current draft first.');return;}
+    if(o.composer()?.hasDraft()){o.toast(DRAFT_IN_THE_WAY);return;}
     // The strip's text has file paths joined in front: split them so files return as chips.
     const draft=nativeQueuedDraft(text,o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.attachments);
-    const ok=await removeNative(sid,id);if(ok===null)return;if(!ok){o.toast('Already sending — too late to edit.');return;}
-    // The answer can be slow: another chat shown or new typing by now means merging into this chat's own draft.
-    const now=o.composer()?.queueDraftSnapshot();
-    if(now&&(now.sessionId!==sid||!now.empty)){o.composer()?.returnToDraft(sid,draft.paths.length?draft.text:text,draft.paths);return;}
-    if(draft.paths.length)o.composer()?.fillDraft(draft.text,draft.paths);else o.composer()?.fillDraft(text);return;
+    const words=draft.paths.length?draft.text:text;
+    const before=o.composer()?.queueDraftSnapshot?.();
+    const ok=await removeNative(sid,id);
+    if(ok===false){o.toast('Already sending — too late to edit.');return;}
+    const composer=o.composer();const now=composer?.queueDraftSnapshot?.();
+    // No answer (it may be gone already), another chat on screen, or something typed meanwhile: hand the words
+    // back to that chat's own box rather than lose them or write over what is there.
+    if(ok===null||(now&&(now.sessionId!==sid||now.revision!==before?.revision))){composer?.returnToDraft(sid,words,draft.paths);return;}
+    if(draft.paths.length)composer?.fillDraft(words,draft.paths);else composer?.fillDraft(words);return;
    }
    const item=o.session(sid)?.queuedMessages.find(q=>q.queueId===id);
    const epoch=(item as {sendEpoch?:string}|undefined)?.sendEpoch;
    const outcome=await edits.edit(sid,id,epoch);
    if(outcome==='edited')return;
    if(outcome==='unknown')o.toast({message:QUEUE_EDIT_UNSURE,durationMs:15000,actions:[{label:'Try again',onClick:()=>{void edits.edit(sid,id,epoch).then(r=>o.toast(r==='edited'?QUEUE_EDIT_DONE:QUEUE_EDIT_UNSURE));}}]});
-   else o.toast(outcome==='draft-busy'||outcome==='draft-changed'?'Your draft changed. It was not overwritten.':'The queued message could not be edited.');
+   else o.toast(outcome==='draft-busy'?DRAFT_IN_THE_WAY:outcome==='draft-changed'?'Your draft changed. It was not overwritten.':'The queued message could not be edited.');
   },
   sendNow: async (sid: string,id: string) => {
    if(refusedWhileDisconnected())return;

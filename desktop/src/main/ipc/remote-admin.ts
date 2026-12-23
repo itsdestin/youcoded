@@ -18,7 +18,7 @@ const hostAdminRefusal = { kind: 'reply' as const, payload: { ok: false, error: 
 interface RemoteAdminDeps {
   config: RemoteConfig | undefined;
   server: RemoteServer | undefined;
-  applyKeepAwake(hours: number): void;
+  applyKeepAwake(hours: number, until?: number): void;
 }
 let deps: RemoteAdminDeps | null = null;
 export function bindRemoteAdmin(next: RemoteAdminDeps): void { deps = next; }
@@ -60,6 +60,7 @@ export const remoteAdminChannels: MainChannelDef[] = [
       const remoteServer = deps?.server;
       const wasEnabled = remoteConfig.enabled;
       const wasKeepAwake = remoteConfig.keepAwakeHours;
+      const wasUntil = remoteConfig.keepAwakeUntil;
       // applyKeepAwake stays inside the try: anything that throws while applying or saving must restore
       // the previous values, and the original error reaches the screen.
       let touchedKeepAwake = false;
@@ -76,7 +77,10 @@ export const remoteAdminChannels: MainChannelDef[] = [
         remoteConfig.enabled = wasEnabled;
         if (touchedKeepAwake) {
           remoteConfig.keepAwakeHours = wasKeepAwake;
-          try { deps?.applyKeepAwake(wasKeepAwake); } catch { /* the original error is the one to report */ }
+          try {
+            if (wasUntil) deps?.applyKeepAwake(wasKeepAwake, wasUntil); // the old end time, not a fresh count
+            else deps?.applyKeepAwake(wasKeepAwake);
+          } catch { /* the original error is the one to report */ }
         }
         try { console.error('[remote] saving the remote access settings failed:', err instanceof Error ? err.message : err); } catch { /* same */ }
         throw err;

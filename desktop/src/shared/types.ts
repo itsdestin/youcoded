@@ -136,7 +136,7 @@ export interface SessionInfo {
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).
-export type SessionCreateResult = (SessionInfo & { reused?: true }) | { status: 'lease-denied'; device?: string };
+export type SessionCreateResult = (SessionInfo & { reused?: true; /** Another window shows this chat. */ elsewhere?: true }) | { status: 'lease-denied'; device?: string };
 
 // Only admitted attempts carry a real session; saved-copy is consent, not confirmation.
 export type HandoffAttemptResult =
@@ -592,6 +592,10 @@ export interface SessionContext {
   skills?: SessionContextSkill[] | null;
   /** Whether the model was told its skills exist (false below the catalog threshold; /name still works). */
   skillsOffered?: boolean;
+  /** YouCoded's engine only: this model takes no tools, so the chat says it can only talk. */
+  noTools?: true;
+  /** YouCoded's engine only: part of this chat could not be written to disk; the system's words for why. */
+  notSaved?: string;
   /** Tools available to the assistant this session. */
   tools?: string[] | null;
   /** MCP servers dropped at session start to fit the tools budget. */
@@ -1018,7 +1022,7 @@ export interface BuddyShowResult {
 }
 
 /** A screen only the main window has, asked for from a buddy button. */
-type BuddyScreen = 'resume' | 'providers' | 'model';
+type BuddyScreen = 'resume' | 'providers' | 'model' | 'terminal';
 /** `keyBox`: open the OpenRouter key box too ("Paste a new key").
  *  @public (app-channel-types.ts and preload.ts, by import()) */
 export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
@@ -1106,6 +1110,8 @@ export interface SessionMetaResult {
   supported?: boolean;
   /** Why writes are unsupported, from the answering backend; hosts differ. */
   unsupportedReason?: string;
+  /** Unsupported, but the name can still be changed (a terminal's tab). */
+  renamable?: boolean;
   /** Tags/note could NOT be read. WHY separate from `supported`: read as "no note", a later write would replace the
    *  real one. */
   unreadable?: string;

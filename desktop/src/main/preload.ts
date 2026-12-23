@@ -395,8 +395,9 @@ function officePush<A extends unknown[]>(channel: string, cb: (...args: A) => vo
 
 function unwrapInvokeError<T>(p: Promise<T>): Promise<T> {
   return p.catch((e: unknown) => {
-    if (e instanceof Error && INVOKE_ERROR_PREFIX.test(e.message)) {
-      throw new Error(e.message.replace(INVOKE_ERROR_PREFIX, ''));
+    const message = (e as { message?: unknown } | null)?.message;
+    if (typeof message === 'string' && INVOKE_ERROR_PREFIX.test(message)) {
+      throw new Error(message.replace(INVOKE_ERROR_PREFIX, ''));
     }
     throw e;
   });
@@ -444,7 +445,7 @@ contextBridge.exposeInMainWorld('claude', {
     // begin returns a pending token at once; wait is a separate bounded call.
     handoff: shared.session.handoff,
     create: (opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string }) =>
-      ipcRenderer.invoke(IPC.SESSION_CREATE, opts),
+      unwrapInvokeError(ipcRenderer.invoke(IPC.SESSION_CREATE, opts)),
     // The ONE way a conversation is filled (main/session-open.ts). Apply the answer, then `play` its pushes; main
     // holds live pushes until then, so there is no overlap or gap.
     open: (req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }) =>
@@ -780,8 +781,8 @@ contextBridge.exposeInMainWorld('claude', {
     },
     getId: (): Promise<number> => ipcRenderer.invoke(IPC.WINDOW_GET_ID),
     // In-app close warning when the window owns sessions. Electron only.
-    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' }) => void) => {
-      const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' }) => cb(req);
+    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => void) => {
+      const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => cb(req);
       ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST, wrapped);
       return () => ipcRenderer.removeListener(IPC.WINDOW_CLOSE_REQUEST, wrapped);
     },
@@ -1007,6 +1008,7 @@ contextBridge.exposeInMainWorld('claude', {
   tts: {
     status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
     download: (lang?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, { lang }),
+    cancelDownload: (lang?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, { lang, cancel: true }),
     speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
     stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
     ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),
@@ -1070,6 +1072,12 @@ contextBridge.exposeInMainWorld('claude', {
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CHATGPT_SIGN_OUT)),
+  },
+  // What was used, by day, provider and model (usage view). The computer's window only.
+  usage: {
+    supported: true,
+    history: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_HISTORY)),
+    accounts: () => unwrapInvokeError(ipcRenderer.invoke(IPC.USAGE_ACCOUNTS)),
   },
   // Like `chatgpt`; follows the native runtime. The key never crosses to the renderer.
   openrouter: {
@@ -1136,6 +1144,7 @@ contextBridge.exposeInMainWorld('claude', {
   voice: {
     status: (): Promise<unknown> => ipcRenderer.invoke(IPC.VOICE_STATUS),
     download: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_DOWNLOAD),
+    cancelDownload: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_DOWNLOAD, { cancel: true }),
     start: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_START),
     stop: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_STOP),
     cancel: (): Promise<void> => ipcRenderer.invoke(IPC.VOICE_CANCEL),
@@ -1182,6 +1191,7 @@ contextBridge.exposeInMainWorld('claude', {
     runNow: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_RUN_NOW, { id }),
     answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => ipcRenderer.invoke(IPC.AUTOMATIONS_ANSWER, { id, allow, note, fromNowOn }),
     remove: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_REMOVE, { id }),
+    transcript: (id: string, runId: string, before?: number) => ipcRenderer.invoke(IPC.AUTOMATIONS_TRANSCRIPT, { id, runId, before }),
     pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => ipcRenderer.invoke(IPC.AUTOMATIONS_PAGE_START, { pageId, ...how }),
     onChanged: (cb: (jobs: any[]) => void) => {
       const handler = (_e: any, jobs: any[]) => cb(jobs);
@@ -1197,7 +1207,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Shape: shared/pages-types.ts PagesBridge.
   pages: {
     list: () => ipcRenderer.invoke(IPC.PAGES_LIST),
-    get: (id: string) => ipcRenderer.invoke(IPC.PAGES_GET, { id }),
+    get: (id: string, opts?: { dataOnly?: boolean }) => ipcRenderer.invoke(IPC.PAGES_GET, { id, ...(opts?.dataOnly ? { dataOnly: true } : {}) }),
     setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke(IPC.PAGES_SET_PINNED, { id, pinned }),
     setData: (id: string, data: unknown, edit?: unknown) => ipcRenderer.invoke(IPC.PAGES_SET_DATA, { id, data, edit }),
     onChanged: (cb: (pages: any[]) => void) => {

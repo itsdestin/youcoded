@@ -17,6 +17,7 @@ import { randomBytes as nodeRandomBytes, randomUUID } from 'crypto';
 import { SECRET_STORAGE_UNAVAILABLE_MESSAGE } from './secret-storage-errors';
 import type { CatalogModel } from '../../shared/provider-types';
 import type { ChatGptAccountStatus, ChatGptUsage, ChatGptUsageWindow } from '../../shared/chatgpt-types';
+import type { ChatGptUsageExtras } from '../../shared/usage-types';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import type { SecretsStore } from './secrets-store';
 import {
@@ -116,6 +117,8 @@ export interface ChatGptAccountFile {
   plan: string;
   blocked?: { reason: string; at: string };
   usage?: ChatGptUsage & { at: string };
+  /** Extra credits and per-model limits from the last usage poll (usage view). */
+  usageExtras?: ChatGptUsageExtras;
   models?: { rows: CatalogModel[]; at: string; format?: number };
   // Durable identity for OpenAI continuation state, new on every sign-in (`generation` restarts per
   // process). Optional: older rows lack it.
@@ -492,6 +495,18 @@ export class ChatGptAuth {
     return Object.keys(out).length ? out : null;
   }
 
+  /** Extra credits and per-model limits, minus limits that have reset. Null when ChatGPT reported neither. */
+  extrasForStatus(): ChatGptUsageExtras | null {
+    const x = this.account?.usageExtras;
+    if (!x || !this.isSignedIn()) return null;
+    const modelLimits = x.modelLimits?.filter((w) => windowIsLive(w, this.now()));
+    const out: ChatGptUsageExtras = {
+      ...(x.credits ? { credits: x.credits } : {}),
+      ...(modelLimits?.length ? { modelLimits } : {}),
+    };
+    return out.credits || out.modelLimits ? out : null;
+  }
+
   // ----- the sign-in round --------------------------------------------------
 
   /** Returns true once the browser is asked to open, not when sign-in finishes. Throws only for keychain
@@ -516,7 +531,7 @@ export class ChatGptAuth {
     // Check the keychain BEFORE opening a browser. Ask the store: a direct Electron probe can keep Linux's
     // "unavailable at startup" after the wallet unlocks.
     if (this.isEncryptionAvailable) {
-      if (!await this.isEncryptionAvailable()) throw new Error(CHATGPT_KEYCHAIN_UNAVAILABLE_MESSAGE);
+      if (!await this.isEncryptionAvailable()) throw new Error(this.secrets.unavailableMessage());
     } else {
       await this.secrets.assertAvailable();
     }
@@ -1131,6 +1146,7 @@ export class ChatGptAuth {
       const acct = this.signedInAccount();
       const token = await this.accessToken();
       const r = await this.realFetch(CHATGPT_USAGE_URL, {
+        signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
         headers: { authorization: `Bearer ${token}`, 'chatgpt-account-id': acct.accountId, accept: 'application/json' },
       });
       if (!r.ok) {
@@ -1161,7 +1177,7 @@ export class ChatGptAuth {
     await this.mutate((cur) => {
       if (!cur || generation !== this.generation) return null;
       const usage = { ...toChatGptUsage(parsed), at: new Date(this.now()).toISOString() };
-      return { ...cur, usage, ...(parsed.plan ? { plan: parsed.plan } : {}) };
+      return { ...cur, usage, ...(parsed.extras ? { usageExtras: parsed.extras } : {}), ...(parsed.plan ? { plan: parsed.plan } : {}) };
     });
   }
 
@@ -1246,9 +1262,12 @@ export class ChatGptAuth {
     try {
       const acct = this.signedInAccount();
       const token = await this.accessToken();
+      // One refresh is in flight at a time and pressing again joins it, so a stalled connection must end.
+      const signal = AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS);
       const r = this.route === 'official'
-        ? await this.realFetch(CHATGPT_OFFICIAL_MODELS_URL, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } })
+        ? await this.realFetch(CHATGPT_OFFICIAL_MODELS_URL, { signal, headers: { authorization: `Bearer ${token}`, accept: 'application/json' } })
         : await this.realFetch(chatGptModelsUrl(this.appVersion), {
+            signal,
             headers: { authorization: `Bearer ${token}`, 'chatgpt-account-id': acct.accountId, accept: 'application/json' },
           });
       if (!r.ok) {

@@ -9,21 +9,18 @@
 // to run it on (Destin's ruling, see App.handleResumeSession: never launch a binding nobody chose on this
 // device), and that ask is the main window's. Earlier chats opens such a chat there instead.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PageAssistantChat, PageSummary, PagesBridge } from '../../../shared/pages-types';
+import type { PageAssistantChat, PageSummary } from '../../../shared/pages-types';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
 import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
+import { pagesBridge as bridge } from './pages-bridge';
 
 export type PageAssistantStatus = 'idle' | 'starting' | 'ready' | 'failed';
 
 const HELD_ELSEWHERE = 'This chat is open on another device. Start a new chat here, or close it there first.';
 const NO_MODEL = 'Choose a model in Assistant settings first: new chats use the one you picked last.';
 const START_FAILED = 'The chat could not be started.';
-
-function bridge(): PagesBridge | undefined {
-  return (window as unknown as { claude?: { pages?: PagesBridge } }).claude?.pages;
-}
 
 /** The chat each page showed last, for this window's run: reopening a page's chat is instant, with no lookup. */
 const shownChat = new Map<string, string>();

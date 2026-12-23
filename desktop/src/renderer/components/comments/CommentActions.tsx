@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { FIELD_SIZE, FIELD_TEXT } from '../ui/field';
 import { Tooltip } from '../ui';
+import { useEscInField } from '../../hooks/use-esc-close';
 
 /** The app's inline-icon convention (menu-icons.tsx, detail-tool-icons.tsx). */
 function IconSvg({ children, className = 'w-3.5 h-3.5' }: { children: React.ReactNode; className?: string }) {
@@ -127,12 +128,19 @@ export function InlineEditField({ text, onSave, onCancel, onRequestDelete, class
   const [value, setValue] = useState(text);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  // Only while focus is in this box: left open beside the chat, Escape there is not ours.
+  const [within, setWithin] = useState(false);
+  useEscInField(within, onCancel);
   const isEmpty = value.trim().length === 0;
   const save = () => { if (!isEmpty) onSave(value.trim()); };
   const submit = () => { if (isEmpty) onRequestDelete(); else save(); };
   return (
     // One bordered box with both buttons inside. Not InputGroup: it allows only one action.
-    <div className={`${className} w-full rounded-lg border border-edge-dim bg-inset focus-within:border-accent`}>
+    <div
+      className={`${className} w-full rounded-lg border border-edge-dim bg-inset focus-within:border-accent`}
+      onFocus={() => setWithin(true)}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setWithin(false); }}
+    >
       <textarea
         ref={ref}
         rows={2}

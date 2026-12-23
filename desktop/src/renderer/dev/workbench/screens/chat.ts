@@ -5,6 +5,9 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // The copy button on a finished reply: under the pointer on a computer, always there (faint) on a phone.
+  { ...chat('chat#reply-copy', 'view'), session: 'wb-1', open: [{ do: 'hover', target: { role: 'button', label: 'Copy reply' } }] },
+  { ...chat('chat#reply-copy-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 } },
   // The message box's "@" file list and the card a very long paste becomes.
   chat('chat/at-files', 'view'),
   { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },
@@ -166,8 +169,14 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/tags#note-typing', 'dialog'), open: ['+ Add a note', { do: 'type', target: { role: 'textbox', label: 'Note' }, text: 'Pick this up after the release' }] },
   { ...chat('chat/tags#tag-edit', 'dialog'), open: ['Edit work'] },
   { ...chat('chat/tags#new-tag', 'dialog'), open: ['+ New tag'] },
+  { ...chat('chat/tags#save-failed', 'dialog', 'error-state'), params: { fail: 'session.exportDocument' }, open: ['Save'] },
+  { ...chat('chat/tags#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
+  // Usage: what a usage or cost chip opens, one account per tab.
+  ...(['', '/chatgpt', '/openrouter', '/24h'] as const).map((k) => ({ ...chat(`chat/usage${k}`, 'dialog'), params: { planUsage: '1', openrouter: 'verified' } })),
+  { ...chat('chat/usage#failed', 'dialog', 'error-state'), mark: 'chat/usage', params: { planUsage: '1', fail: 'usage.history' } },
+  { ...chat('chat/usage#phone', 'dialog', 'narrow'), params: { planUsage: '1', openrouter: 'verified' }, viewport: { width: 390, height: 844 } },
   chat('chat/context', 'dialog'),
   ...(['standard', 'other', 'small', 'off', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#auto-${z}`, 'dialog'), session: 'wb-1', params: { autoCompact: z } })),
   { ...chat('chat/context#auto-phone', 'dialog', 'narrow'), session: 'wb-1', params: { autoCompact: 'standard' }, viewport: { width: 390, height: 844 } },

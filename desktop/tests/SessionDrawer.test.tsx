@@ -15,12 +15,13 @@ import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 // theme-context reads localStorage / matchMedia / queryLocalFonts on mount and
 // doesn't export its raw Context, so mock the hook to the fields SessionDrawer
 // actually consumes.
+const showDeleted = vi.hoisted(() => vi.fn());
 vi.mock('../src/renderer/state/theme-context', () => ({
   useTheme: () => ({
     hideCodeAndConfigs: false,
     setHideCodeAndConfigs: vi.fn(),
     showDeletedArtifacts: false,
-    setShowDeletedArtifacts: vi.fn(),
+    setShowDeletedArtifacts: showDeleted,
     drawerWidth: 420,
     setDrawerWidth: vi.fn(),
     resetDrawerWidth: vi.fn(),
@@ -671,5 +672,23 @@ describe('SessionDrawer — Escape beside the chat', () => {
     expect(dispatch).toHaveBeenCalledTimes(3);
     expect(stop).not.toHaveBeenCalled();
     off();
+  });
+});
+
+describe('SessionDrawer when every file of the chat is gone', () => {
+  it('says so and offers to show them, never that none were written', async () => {
+    const gone: ArtifactRecord = {
+      id: 'g', path: 'out/gone.md', kind: 'internal', absolutePath: null,
+      lastModified: new Date().toISOString(), status: 'deleted', versions: [], comments: [], tags: [],
+    };
+    const state = { ...initialArtifactState, sessionArtifacts: { sess: [gone] }, drawerOpenBySession: { sess: true }, activeArtifactBySession: {} };
+    (window as any).claude = { artifacts: { get: vi.fn(), checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }) } };
+    render(<ArtifactContext.Provider value={{ state, dispatch: vi.fn() }}>
+      <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="proj-1" projectName="proj" />
+    </ArtifactContext.Provider>);
+    expect(await screen.findByText('This chat’s files were moved or deleted.')).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show deleted' }));
+    expect(showDeleted).toHaveBeenCalledWith(true);
   });
 });

@@ -515,6 +515,7 @@ describe('EngineManager — on a temp home', () => {
         },
         refreshModels: async () => {},
         unloadModel: async () => {},
+        answeringFor: () => 0,
         authedFetch: async () => ({ ok: true, status: 200 }),
       };
       (mgr as any).refreshModels = async () => {};
@@ -962,6 +963,47 @@ describe('EngineManager — on a temp home', () => {
       return { calls, fetchImpl };
     }
 
+    it('switching graphics support waits for the reply that is streaming before stopping the engine', async () => {
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 5 });
+      stubDownload(mgr, { devices: [ROCM_DEVICE] });
+      stubBoots(mgr);
+      let streaming = true;
+      (mgr as any).supervisor = { busy: () => streaming, stop: async () => {}, status: () => 'running' };
+      (mgr as any).supervisorBinary = 'the-old-build';
+      const seen: string[] = [];
+      mgr.on('install-progress', (p: { kind: string }) => seen.push(p.kind));
+      const boot = vi.mocked((mgr as any).verifyBoot);
+      const done = mgr.setBackend('rocm').catch(() => {});
+      await vi.waitFor(() => expect(seen).toContain('waiting'));
+      expect(boot).not.toHaveBeenCalled();
+      streaming = false;
+      await vi.waitFor(() => expect(boot).toHaveBeenCalled());
+      await done;
+    });
+
+    it('while an update waits for a reply, the model list and local requests keep the running engine', async () => {
+      // The revealed build is already what currentInstall() names, so any ordinary caller used to stop the busy one.
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999, { configApplyPollMs: 5 });
+      stubDownload(mgr, { devices: [ROCM_DEVICE] });
+      stubBoots(mgr);
+      let streaming = true;
+      const stop = vi.fn(async () => {});
+      (mgr as any).supervisor = { busy: () => streaming, stop, status: () => 'running', listModels: async () => [], ensureRunning: async () => 'url' };
+      (mgr as any).supervisorBinary = 'the-old-build';
+      const seen: string[] = [];
+      mgr.on('install-progress', (p: { kind: string }) => seen.push(p.kind));
+      const done = mgr.install().catch(() => {});
+      await vi.waitFor(() => expect(seen).toContain('waiting'));
+      await mgr.liveModels();
+      await mgr.catalogModels();
+      await mgr.registryHook().ensureRunning();
+      expect(stop).not.toHaveBeenCalled();
+      streaming = false;
+      await done;
+    });
+
     it('a build that lists no matching device is thrown away, and the sentence names what it DID report', async () => {
       plantInstall('vulkan');
       const mgr = new EngineManager(home, userData, 9999);
@@ -1160,7 +1202,7 @@ describe('EngineManager — on a temp home', () => {
       // boot then fails, that binary is about to be deleted underneath it.
       vi.spyOn(mgr as unknown as { verifyBoot: () => Promise<void> }, 'verifyBoot')
         .mockImplementation(async () => {
-          (mgr as any).supervisor = { status: () => 'running', presetInForce: () => true, presetProblem: () => null, stop };
+          (mgr as any).supervisor = { status: () => 'running', presetInForce: () => true, presetProblem: () => null, retire: stop };
           (mgr as any).supervisorBinary = path.join(ROCM_DIR(), 'llama-server');
           throw new Error('port busy');
         });
@@ -1752,7 +1794,7 @@ describe('EngineManager — on a temp home', () => {
     ].join('\n');
     const routerFails = (id: string) => new Response(JSON.stringify({ error: { code: 500, message: `model name=${id} failed to load`, type: 'server_error' } }), { status: 500 });
     const sendFor = (mgr: any, id: string, log: string) => {
-      mgr.supervisor = { trackedFetch: async () => routerFails(id), loadFailureOutput: () => log };
+      mgr.supervisor = { trackedFetch: async () => routerFails(id), loadFailureOutput: () => log, latestModels: () => null };
       return mgr.registryHook().fetchImpl()('http://x/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: id }) });
     };
 
@@ -1769,7 +1811,7 @@ describe('EngineManager — on a temp home', () => {
 
     it('an error that is not a load failure passes through untouched', async () => {
       const mgr = await mk();
-      (mgr as any).supervisor = { trackedFetch: async () => new Response('{"error":{"message":"the request exceeds the available context size"}}', { status: 400 }), loadFailureOutput: () => '' };
+      (mgr as any).supervisor = { trackedFetch: async () => new Response('{"error":{"message":"the request exceeds the available context size"}}', { status: 400 }), loadFailureOutput: () => '', latestModels: () => null };
       const res = await (mgr as any).registryHook().fetchImpl()('http://x', { method: 'POST', body: JSON.stringify({ model: 'Qwen4' }) });
       expect((await res.json()).error.message).toMatch(/exceeds the available context/);
     });
@@ -1965,6 +2007,20 @@ describe('launch auto-update', () => {
       expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan', 'cpu']);
     });
 
+    // Update on a working graphics engine: a new build that will not start must not swap in the slow one.
+    it.skipIf(process.platform === 'darwin')('a user-pressed update keeps the working graphics engine when the new build will not start', async () => {
+      const oldDir = plant(OLD, 'vulkan');
+      await updateEngineConfig(home, { backend: 'vulkan' });
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = fakeAcquisitionInstall(mgr);
+      vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockRejectedValue(new Error('no Vulkan driver'));
+      await expect(mgr.install()).rejects.toThrow(/Kept the current engine.*no Vulkan driver/s);
+      expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan']);
+      expect(readEngineConfig(home).backend).toBe('vulkan');
+      expect(fs.existsSync(path.join(oldDir, '.complete'))).toBe(true);
+      expect(mgr.status()).toMatchObject({ installedVersion: OLD, backend: 'vulkan' });
+    });
+
     // A dropped download is not a build that will not start: falling back would save the slow build as the choice.
     it.skipIf(process.platform === 'darwin')('a graphics download that fails makes no CPU attempt and saves no backend', async () => {
       const mgr = new EngineManager(home, userData, 9999);
@@ -2134,5 +2190,145 @@ describe('launch auto-update', () => {
       expect(fs.existsSync(archive)).toBe(true);
       expect(fs.existsSync(scratch)).toBe(true);
     });
+  });
+});
+
+describe('a chat on a computer with no engine', () => {
+  it('is told in the not-set-up card, which has Open settings (Try again could never work)', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-none-'));
+    try {
+      const mgr = new EngineManager(new NativeHome(root), path.join(root, 'userData'), 9999);
+      await expect(mgr.registryHook().ensureRunning()).rejects.toMatchObject({ errorCode: 'not-set-up', message: expect.stringMatching(/engine install/) });
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe('why a model is not in memory reaches the chat', () => {
+  it('a failed load is carried on the unloaded model until it loads or is unloaded on purpose', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-reason-'));
+    try {
+      const mgr = new EngineManager(new NativeHome(root), path.join(root, 'userData'), 9999);
+      const row = { id: 'm', sizeBytes: 1, loaded: false, state: 'unloaded' as const };
+      (mgr as any).supervisor = {
+        latestModels: () => [row], unloadModel: async () => {},
+        loadFailureOutput: () => '0.1 E llama_model_load: error loading model: unable to allocate Vulkan0 buffer\nsrv operator(): instance name=m exited with status 1\n',
+      };
+      const seen: any[] = [];
+      mgr.on('models-changed', (m) => seen.push(m[0]));
+      await mgr.explainLoadFailure('m', 500, JSON.stringify({ error: { message: 'model name=m failed to load' } }));
+      const why = "There isn't enough memory to load this model.";
+      expect(seen.at(-1)).toMatchObject({ state: 'unloaded', unloadReason: why });
+      expect(mgr.latestModels()![0].unloadReason).toBe(why);
+      await mgr.unloadModel('m');
+      expect(mgr.latestModels()![0].unloadReason).toBeUndefined();
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
+  });
+});
+
+describe('a new engine is never swapped in under a reply', () => {
+  let root: string;
+  let userData: string;
+  let home: NativeHome;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-busy-'));
+    userData = path.join(root, 'userData');
+    home = new NativeHome(root);
+  });
+  afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });
+
+  function plant(backend: string) {
+    const dir = path.join(userData, 'engine', `${ENGINE_VERSION}-${backend}`);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'llama-server'), 'fake');
+    fs.writeFileSync(path.join(dir, '.complete'), JSON.stringify({ version: ENGINE_VERSION, backend, binaryRelPath: 'llama-server' }));
+    return { version: ENGINE_VERSION, backend: backend as 'cpu', binaryPath: path.join(dir, 'llama-server'), dir };
+  }
+
+  it('an ordinary request keeps a busy engine instead of replacing it', async () => {
+    const mgr = new EngineManager(home, userData, 9999);
+    const stop = vi.fn(async () => {});
+    Object.assign(mgr as any, { supervisor: { busy: () => true, stop }, supervisorBinary: '/old' });
+    await (mgr as any).rebuildSupervisor(plant('cpu'));
+    expect(stop).not.toHaveBeenCalled();
+    expect((mgr as any).supervisorBinary).toBe('/old');
+  });
+
+  it('testing a new engine says it is checking', async () => {
+    const mgr = new EngineManager(home, userData, 9999);
+    const seen: string[] = [];
+    mgr.on('install-progress', (p) => seen.push(p.kind));
+    vi.spyOn(mgr as any, 'rebuildSupervisor').mockImplementation(async () => {
+      (mgr as any).supervisor = { ensureRunning: async () => '' };
+    });
+    await (mgr as any).verifyBoot(plant('cpu'));
+    expect(seen).toEqual(['checking']);
+  });
+
+  // Opening the model picker during the test used to rebuild to the old engine and stop the one being tried.
+  it.skipIf(process.platform === 'darwin')('listing models while a switch is being tested leaves the tested engine alone', async () => {
+    const old = plant('cpu');
+    await updateEngineConfig(home, { backend: 'cpu' });
+    const mgr = new EngineManager(home, userData, 9999);
+    vi.spyOn((mgr as any).acquisition as EngineAcquisition, 'install').mockImplementation(async () => plant('vulkan') as any);
+    const stop = vi.fn(async () => {});
+    let underTest = '';
+    vi.spyOn(mgr as any, 'verifyBoot').mockImplementation(async (i: any) => {
+      underTest = i.binaryPath;
+      Object.assign(mgr as any, { supervisor: { busy: () => false, stop }, supervisorBinary: i.binaryPath });
+      await (mgr as any).rebuildSupervisor(old); // what catalogModels / liveModels do
+    });
+    await mgr.setBackend('vulkan');
+    expect(stop).not.toHaveBeenCalled();
+    expect((mgr as any).supervisorBinary).toBe(underTest);
+  });
+});
+
+describe('a model that is answering cannot be deleted', () => {
+  it('refuses, and leaves the file, instead of cutting the reply off', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-del-'));
+    try {
+      const home = new NativeHome(root);
+      const cacheDir = path.join(root, 'cache');
+      fs.mkdirSync(cacheDir);
+      fs.writeFileSync(path.join(cacheDir, 'M-Q4_K_M.gguf'), 'weights');
+      await updateEngineConfig(home, { cacheDir });
+      const mgr = new EngineManager(home, path.join(root, 'userData'), 9999);
+      (mgr as any).supervisor = { answeringFor: () => 1, status: () => 'running' };
+      await expect(mgr.deleteModel('M-Q4_K_M')).rejects.toThrow('M-Q4_K_M is answering a message right now. Delete it when it has finished.');
+      expect(fs.existsSync(path.join(cacheDir, 'M-Q4_K_M.gguf'))).toBe(true);
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
+  });
+});
+
+describe('a model that needs a newer engine, when an update is waiting', () => {
+  it.each([['b0001', 'engine-outdated'], [ENGINE_VERSION, 'newer-engine']])('installed %s reads as %s', async (version, code) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-old-'));
+    try {
+      const userData = path.join(root, 'userData');
+      const dir = path.join(userData, 'engine', `${version}-cpu`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'llama-server'), 'fake');
+      fs.writeFileSync(path.join(dir, '.complete'), JSON.stringify({ version, backend: 'cpu', binaryRelPath: 'llama-server' }));
+      const mgr = new EngineManager(new NativeHome(root), userData, 9999);
+      (mgr as any).supervisor = { latestModels: () => null, loadFailureOutput: () => "0.1 E llama_model_load: error loading model: unknown model architecture: 'x'\nsrv operator(): instance name=m exited with status 1\n" };
+      const f = await mgr.explainLoadFailure('m', 500, JSON.stringify({ error: { message: 'model name=m failed to load' } }));
+      expect(f?.code).toBe(code);
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
+  });
+});
+
+describe('a saved setting the running engine cannot read', () => {
+  it('is marked as waiting for the next start, not for a reply', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-preset-'));
+    try {
+      const home = new NativeHome(root);
+      const mgr = new EngineManager(home, path.join(root, 'userData'), 9999);
+      await updateModelSettings(home, 'm', { keepLoaded: true, pendingApply: true });
+      expect(mgr.modelSettings('m').presetOff).toBeUndefined();
+      (mgr as any).supervisor = { status: () => 'running', presetInForce: () => false };
+      expect(mgr.modelSettings('m').presetOff).toBe(true);
+      (mgr as any).supervisor = { status: () => 'running', presetInForce: () => true };
+      expect(mgr.modelSettings('m').presetOff).toBeUndefined();
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
   });
 });

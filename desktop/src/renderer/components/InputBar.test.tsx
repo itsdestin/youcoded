@@ -231,7 +231,7 @@ describe('InputBar — context-menu image paste', () => {
     const box = renderComposer();
     const file = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
     fireEvent.paste(box, { clipboardData: { items: [{ type: 'image/png', kind: 'file', getAsFile: () => file }], getData: () => '' } });
-    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file, expect.any(Function)));
     expect(await screen.findByRole('button', { name: 'Remove phone.png' })).toBeInTheDocument();
   });
 
@@ -404,6 +404,17 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(timeline.some((e: any) => e.kind === 'user' && e.pending && e.sendId === held.sendId)).toBe(true);
     expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
     expect(input.value).toBe('');
+  });
+
+  it('on a past chat that cannot continue here, says why and keeps the words', () => {
+    const onToast = vi.fn();
+    render(<ChatProvider><SkillProvider><InputBar sessionId="past:conv-8" provider="claude" onToast={onToast}
+      onSendInstead={() => 'Project folder not on this device'} /></SkillProvider></ChatProvider>);
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onToast).toHaveBeenCalledWith('Project folder not on this device');
+    expect(input.value).toBe('carry on');
   });
 
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {
@@ -720,9 +731,9 @@ describe('InputBar — stop button (Task 10 placement)', () => {
   });
 });
 
-// InputBarHandle, which App's Edit-refill uses: the draft snapshot is checked before removeQueued runs,
+// InputBarHandle, which App's Edit-refill uses: hasDraft is checked before removeQueued runs,
 // fillDraft applied after it succeeds.
-describe('InputBar — InputBarHandle draft snapshot and fillDraft (Task 11)', () => {
+describe('InputBar — InputBarHandle hasDraft/fillDraft (Task 11)', () => {
   beforeEach(() => {
     (global as any).ResizeObserver = NoopResizeObserver;
     (window as any).claude = {
@@ -754,23 +765,29 @@ describe('InputBar — InputBarHandle draft snapshot and fillDraft (Task 11)', (
     return ref;
   }
 
-  it('the draft is empty on an empty composer', () => {
+  it('hasDraft() is false on an empty composer', () => {
     const ref = renderWithRef();
-    expect(ref.current!.queueDraftSnapshot().empty).toBe(true);
+    expect(ref.current!.hasDraft()).toBe(false);
   });
 
-  it('the draft is empty for a whitespace-only draft (trimmed)', () => {
+  it('hasDraft() is false for a whitespace-only draft (trimmed)', () => {
     const ref = renderWithRef();
     const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: '   ' } });
-    expect(ref.current!.queueDraftSnapshot().empty).toBe(true);
+    expect(ref.current!.hasDraft()).toBe(false);
   });
 
-  it('the draft is not empty once the user has typed something', () => {
+  it('hasDraft() is true once the user has typed something', () => {
     const ref = renderWithRef();
     const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'a draft in progress' } });
-    expect(ref.current!.queueDraftSnapshot().empty).toBe(false);
+    expect(ref.current!.hasDraft()).toBe(true);
+  });
+
+  it('hasDraft() counts an attached file with no words', () => {
+    const ref = renderWithRef();
+    act(() => { ref.current!.returnToDraft('sess-1', '', ['/home/u/report.pdf']); });
+    expect(ref.current!.hasDraft()).toBe(true);
   });
 
   it('fillDraft() replaces the composer content and focuses it', () => {
@@ -778,7 +795,7 @@ describe('InputBar — InputBarHandle draft snapshot and fillDraft (Task 11)', (
     const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
     act(() => { ref.current!.fillDraft('the edited queued message'); });
     expect(textarea.value).toBe('the edited queued message');
-    expect(ref.current!.queueDraftSnapshot().empty).toBe(false);
+    expect(ref.current!.hasDraft()).toBe(true);
   });
 
   it('fillDraft() with files puts the words in the box and the files back as chips', () => {
