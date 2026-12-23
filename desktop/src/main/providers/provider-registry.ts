@@ -61,6 +61,13 @@ const CHATGPT_ORIGINATOR = 'youcoded';
 // (see docs/provider-dependencies.md).
 const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://youcoded.ai', 'X-Title': 'YouCoded' };
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+// fetch() throws before sending a key with a line break or a pasted '…' in it, which would read as
+// "could not be checked" and let a key that can never work be saved.
+const UNSENDABLE_KEY = /[^\x20-\x7e]/;
+const UNSENDABLE_KEY_ANSWER = {
+  ok: false, verdict: 'rejected' as const,
+  message: 'The API key has a line break or a symbol that no key contains. Copy it again.',
+};
 // Connection probes fail fast rather than hang the Providers panel.
 const TEST_TIMEOUT_MS = 10_000;
 
@@ -463,6 +470,8 @@ export class ProviderRegistry {
     let p: ProviderConfig | undefined;
     // The saved key this check used, so its verdict can be remembered.
     let usedKey: string | undefined;
+    // A key typed but not saved yet: it gets a verdict, which is never stored.
+    let typed = false;
     try {
       p = this.readAll().find((x) => x.id === id);
       // Kill switch: same wording as the send path, not "not configured".
@@ -497,6 +506,7 @@ export class ProviderRegistry {
             }
           }
           if (!key) return needsKey;
+          if (UNSENDABLE_KEY.test(key)) return UNSENDABLE_KEY_ANSWER;
           if (!this.health) return { ok: false, message: 'Checking OpenRouter keys is not available in this build.' };
           const saved = candidateKey === undefined && p.secretRef ? p.secretRef : undefined;
           const r = await this.health.check(p.baseUrl ?? OPENROUTER_BASE_URL, key, saved);
@@ -520,9 +530,11 @@ export class ProviderRegistry {
         case 'anthropic':
         case 'openai':
         case 'google': {
-          const key = await this.keyFor(p);
+          typed = !!candidateKey?.trim();
+          const key = candidateKey?.trim() || await this.keyFor(p);
           if (!key) return needsKey;
-          usedKey = key;
+          if (UNSENDABLE_KEY.test(key)) return UNSENDABLE_KEY_ANSWER;
+          if (!typed) usedKey = key;
           const [url, headers] = DIRECT_PROBES[p.type](key);
           res = await fetch(url, { headers, signal });
           break;
@@ -548,17 +560,20 @@ export class ProviderRegistry {
         if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, verdict);
         return verdict;
       };
-      if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey ? { verdict: remember('verified') } : {}) };
+      if (res.ok) return { ok: true, message: 'Connected.', ...(usedKey || typed ? { verdict: remember('verified') } : {}) };
       if (res.status === 401 || res.status === 403) {
-        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey ? { verdict: remember('rejected') } : {}) };
+        return { ok: false, message: 'The API key was rejected — check it and try again.', ...(usedKey || typed ? { verdict: remember('rejected') } : {}) };
       }
       return { ok: false, message: `The provider responded with HTTP ${res.status}.` };
     } catch (e: any) {
       // Never throw. Only a check that sent a saved key counts as "unchecked"; recordCheck never
       // lets that overwrite a real answer.
       if (usedKey && p?.secretRef) this.health?.recordCheck(p.secretRef, usedKey, 'unchecked');
-      return { ok: false, message: `Could not reach ${p?.label ?? id}: ${e?.message ?? String(e)}`,
-        ...(usedKey ? { verdict: 'unchecked' as const } : {}) };
+      // fetch's own words for a lost or silent connection ("fetch failed") tell the person nothing.
+      const silent = e?.message === 'fetch failed' || e?.name === 'TimeoutError';
+      return { ok: false, message: `Could not reach ${p?.label ?? id}: ${silent ? 'nothing answered.' : e?.message ?? String(e)}`,
+        // A typed key is "unchecked" (and so saved when offline) only if nothing answered at all.
+        ...(usedKey || (typed && silent) ? { verdict: 'unchecked' as const } : {}) };
     }
   }
 }

@@ -31,7 +31,7 @@ import { readOnlyChecksFor } from './tools/readonly-guard';
 import { getShell } from './tools/bash';
 import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
-import { prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
+import { everyProjectInstructionsPath, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
 import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
@@ -924,7 +924,21 @@ export class NativeSessionHost extends EventEmitter {
   private buildSessionContext(entry: LiveEntry): SessionContext {
     const session = entry.session;
     const inv = session.contextInventory();
-    const files = entry.projectInstructionFiles ?? [];
+    const captured = entry.projectInstructionFiles ?? [];
+    // The every-project file is told apart here: it belongs to the pop-up's Global tab.
+    const files = captured.filter((f) => f.scope !== 'user');
+    const own = captured.find((f) => f.scope === 'user');
+    const ruleFiles = inv.ruleFiles.map((r) => ({
+      name: path.basename(r.path), path: r.path, scope: 'project' as const,
+      when: r.globs.length === 1 ? r.globs[0] : `${r.globs[0]} +${r.globs.length - 1} more`,
+    }));
+    // Helpers from folders, and only when the chat has the tool that starts them. Built-ins are the engine's own.
+    const helperFiles = !inv.toolNames.includes('Task') ? [] : this.specialistCatalog.snapshot(entry.cwd).entries
+      .filter((e) => e.offered && e.source !== 'builtin' && e.path)
+      .map((e) => ({
+        name: e.definition.displayName, path: e.path!, description: e.definition.description,
+        scope: e.definition.grantScope === 'project' ? 'project' as const : 'global' as const,
+      }));
     return {
       modelLabel: session.binding.modelId,
       contextWindowTokens: session.contextWindowTokens,
@@ -936,6 +950,10 @@ export class NativeSessionHost extends EventEmitter {
         ? { path: files[files.length - 1].path, truncated: files[files.length - 1].truncated, note: files[files.length - 1].note ?? null }
         : null,
       projectInstructionFiles: files.map(f => ({ path: f.path, truncated: f.truncated, note: f.note ?? null, ...(f.notUsed ? { notUsed: f.notUsed } : {}) })),
+      userInstructions: own ? { path: own.path, truncated: own.truncated, note: own.note ?? null, ...(own.unreadable ? { unreadable: true } : {}) } : null,
+      userInstructionsPath: everyProjectInstructionsPath(),
+      ...(ruleFiles.length ? { ruleFiles } : {}),
+      ...(helperFiles.length ? { helperFiles } : {}),
       skills: inv.skills.map((s) => ({ id: s.id, label: skillLabel(s.id), description: s.description, ...(s.scope ? { scope: s.scope } : {}) })),
       skillsOffered: inv.skillsOffered,
       tools: inv.toolNames,
@@ -957,15 +975,16 @@ export class NativeSessionHost extends EventEmitter {
   }
 
   /** One file's text for the panel, cut by the same fitter and budget the model gets. */
-  sessionContextText(sessionId: string, kind: 'project' | 'skill', id?: string): SessionContextText | { error: string } {
+  sessionContextText(sessionId: string, kind: 'project' | 'user' | 'skill', id?: string): SessionContextText | { error: string } {
     const entry = this.live.get(sessionId);
     if (!entry) return { error: 'not-live' };
     const budget = entry.session.profileSnapshot.injectionBudgetTokens;
-    if (kind === 'project') {
-      const files = entry.projectInstructionFiles ?? [];
+    if (kind === 'project' || kind === 'user') {
+      const files = (entry.projectInstructionFiles ?? []).filter((f) => (f.scope === 'user') === (kind === 'user'));
       // `id` only selects from the captured list; it is never read as a path.
-      const found = id ? files.find(f => f.path === id) : files[files.length - 1];
+      const found = id && kind === 'project' ? files.find(f => f.path === id) : files[files.length - 1];
       if (!found) return { error: 'not-found' };
+      if (found.unreadable) return { error: 'unreadable' };
       return { path: found.path, text: found.text, full: found.full, truncated: found.truncated };
     }
     if (!id) return { error: 'not-found' };

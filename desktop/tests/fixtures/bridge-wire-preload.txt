@@ -164,6 +164,9 @@ browser.answer#0 | invoke browser:answer {"sessionId":"<undefined>","promptId":"
 browser.answer#1 | invoke browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} | = | = | =
 browser.answer#2 | invoke browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3} | = | = | =
 browser.cancelDownload | invoke browser:cancel-download  | = | = | =
+browser.capture#0 | invoke browser:capture {"sessionId":"<undefined>","picture":"<undefined>"} | = | = | =
+browser.capture#1 | invoke browser:capture {"sessionId":"s0","picture":"s1"} | = | = | =
+browser.capture#2 | invoke browser:capture {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"picture":{"raw":true}} | = | = | =
 browser.checkMyChrome | invoke browser:check-my-chrome  | = | = | =
 browser.clearSignins | invoke browser:clear-signins  | = | = | =
 browser.closeSession#0 | invoke browser:close-session {"sessionId":"<undefined>"} | = | = | =
@@ -384,6 +387,7 @@ firstRun.cancelAuth | invoke first-run:cancel-auth  | = | = | =
 firstRun.connectLocalApp#0 | invoke first-run:connect-local-app {"baseUrl":"<undefined>","name":"<undefined>"} | = | = | =
 firstRun.connectLocalApp#1 | invoke first-run:connect-local-app {"baseUrl":"s0","name":"s1"} | = | = | =
 firstRun.connectLocalApp#2 | invoke first-run:connect-local-app {"baseUrl":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} | = | = | =
+firstRun.continueWithoutGit | invoke first-run:continue-without-git  | = | = | =
 firstRun.getState | invoke first-run:state  | = | = | =
 firstRun.localDownload | invoke first-run:local-download  | = | = | =
 firstRun.localSetup | invoke first-run:local-setup  | = | = | =
@@ -410,9 +414,15 @@ folders.rename#2 | invoke folders:rename {"folderPath":{"sessionId":"s","id":"i"
 folders.setDescription#0 | invoke folders:set-description {"folderPath":"<undefined>","description":"<undefined>"} | = | = | =
 folders.setDescription#1 | invoke folders:set-description {"folderPath":"s0","description":"s1"} | = | = | =
 folders.setDescription#2 | invoke folders:set-description {"folderPath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"description":{"raw":true}} | = | = | =
+fs.findFiles#0 | invoke fs:find-files {"folder":"<undefined>","query":"<undefined>"} | = | = | =
+fs.findFiles#1 | invoke fs:find-files {"folder":"s0","query":"s1"} | = | = | =
+fs.findFiles#2 | invoke fs:find-files {"folder":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"query":{"raw":true}} | = | = | =
 fs.readHead#0 | invoke fs:read-head {"filePath":"<undefined>","maxBytes":"<undefined>"} | = | = | =
 fs.readHead#1 | invoke fs:read-head {"filePath":"s0","maxBytes":"s1"} | = | = | =
 fs.readHead#2 | invoke fs:read-head {"filePath":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"maxBytes":{"raw":true}} | = | = | =
+fs.savePastedText#0 | invoke fs:save-pasted-text {"text":"<undefined>"} | = | = | =
+fs.savePastedText#1 | invoke fs:save-pasted-text {"text":"s0"} | = | = | =
+fs.savePastedText#2 | invoke fs:save-pasted-text {"text":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 getFavorites | invoke favorites:get  | = | = | =
 getIncognito | invoke game:getIncognito  | = | = | =
 getPlatform | invoke platform:get  | = | = | =
