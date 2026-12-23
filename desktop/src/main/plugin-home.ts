@@ -181,9 +181,15 @@ export function moveMarketplace(isInstalled: (name: string) => boolean): boolean
     const at = lstat(old);
     if (at?.isSymbolicLink()) {
       if (leadsTo(old, dest)) return true;
-      // Someone's own link (a dotfiles folder): not ours to move.
-      if (path.resolve(fs.readlinkSync(old)) !== dest) return false;
-      fs.mkdirSync(dest, { recursive: true }); // our link, its folder deleted
+      const target = path.resolve(fs.readlinkSync(old));
+      // A dead link naming our folder under ANOTHER home (~/.claude copied to a new computer or user) is
+      // ours too: left there, every install would fail on it.
+      const stale = target !== dest && !fs.existsSync(old)
+        && target.endsWith(path.sep + path.join('.youcoded', 'marketplace', 'claude-code'));
+      // Any other link is someone's own (a dotfiles folder): not ours to move.
+      if (target !== dest && !stale) return false;
+      fs.mkdirSync(dest, { recursive: true }); // our link, its folder missing
+      if (stale) { fs.unlinkSync(old); makeLink(dest, old); }
     } else if (!at) {
       // Nothing installed yet, the link was removed, or a kill fell between the move and the link.
       const made = !isDir(dest);

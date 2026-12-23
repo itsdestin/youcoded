@@ -169,6 +169,24 @@ describe('moving plugins into the app folder', () => {
     intact(old);
   });
 
+  it('relinks a dead link of ours left by another home (a ~/.claude copied from another computer)', async () => {
+    fs.mkdirSync(path.dirname(oldRoot()), { recursive: true });
+    fs.symlinkSync(path.join(home, 'someone-else', '.youcoded', 'marketplace', 'claude-code'), oldRoot(), 'junction');
+    const reg = await registry();
+    reg.moveToAppHome();
+    expect(fs.realpathSync(oldRoot())).toBe(newRoot());
+    // Installs have somewhere to go again.
+    fs.mkdirSync(path.join(reg.pluginInstallDir('demo')), { recursive: true });
+  });
+
+  it('leaves a dead link somewhere else alone (an unplugged drive)', async () => {
+    fs.mkdirSync(path.dirname(oldRoot()), { recursive: true });
+    fs.symlinkSync(path.join(home, 'usb', 'plugins-here'), oldRoot(), 'junction');
+    (await registry()).moveToAppHome();
+    expect(fs.readlinkSync(oldRoot())).toBe(path.join(home, 'usb', 'plugins-here'));
+    expect(fs.existsSync(newRoot())).toBe(false);
+  });
+
   it('takes in what appeared in a new real folder at the old address, and keeps the whole folder', async () => {
     seedOldHome();
     const reg = await registry();
