@@ -23,13 +23,13 @@ describe('a page program this computer cannot run says so before it is allowed',
   });
   it('python: missing, and the two placeholders that are not Python (Windows Store, bare Mac)', async () => {
     expect(await programProblem('a.py', host())).toBeNull();
-    expect(await programProblem('a.py', host({ find: async () => null }))).toMatch(/Python is not installed/);
+    expect(await programProblem('a.py', host({ find: async () => null }))).toMatch(/Python was not found/);
     const store = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe';
-    expect(await programProblem('a.py', host({ platform: 'win32', find: async () => store, runs: async () => false }))).toMatch(/Python is not installed/);
+    expect(await programProblem('a.py', host({ platform: 'win32', find: async () => store, runs: async () => false }))).toMatch(/Python was not found/);
     expect(await programProblem('a.py', host({ platform: 'win32', find: async () => store }))).toBeNull();
     // A Mac without Apple's developer tools: /usr/bin/python3 only opens an install window. It must not be run to find out.
     const runs = vi.fn(async (cmd: string) => cmd !== 'xcode-select');
-    expect(await programProblem('a.py', host({ platform: 'darwin', find: async () => '/usr/bin/python3', runs }))).toMatch(/Python is not installed/);
+    expect(await programProblem('a.py', host({ platform: 'darwin', find: async () => '/usr/bin/python3', runs }))).toMatch(/Python was not found/);
     expect(runs.mock.calls.map((c) => c[0])).toEqual(['xcode-select']);
   });
   it('a shell script on Windows needs Git Bash, and never the Linux-inside-Windows bash', async () => {

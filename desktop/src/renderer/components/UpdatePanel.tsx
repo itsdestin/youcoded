@@ -45,6 +45,11 @@ function updateErrorMessage(code: string): string {
   // Linux packages need an administrator password.
   if (code === 'install-cancelled') return 'The password prompt was closed, so nothing was installed.';
   if (code === 'install-failed') return "Your package manager wouldn't install the update.";
+  if (code === 'appimage-not-writable') return "YouCoded is in a folder it can't change, so the update couldn't be installed.";
+  // Only that it did not open is known, not that the file is corrupt.
+  if (code === 'dmg-corrupt') return "macOS couldn't open the installer.";
+  if (code === 'file-missing') return 'The downloaded update is no longer on this computer.';
+  if (code === 'unsupported-platform') return "This copy of YouCoded can't install updates itself.";
   return 'Launch failed';
 }
 

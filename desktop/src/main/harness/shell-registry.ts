@@ -11,6 +11,7 @@ import { canRunPrograms } from '../headless/host-bridge';
 import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped, isSpillCapped } from './tools/spill-paths';
 import { ENV_SENTINEL, normalizeNewlines, stripAnsi, stripSentinelLines } from './tools/shell-text';
 import { RunningCalls } from './askpass/running-calls';
+import { inOwnScope } from '../own-scope';
 import { forgetOnCallExit } from './askpass/admin-forget';
 import { OWNER } from './specialists/delegation-ledger';
 import { groupAlive, judgeOrphan, processStartStamp, type PersistedShellRun, type ShellPersistence } from './shell-sidecar';
@@ -187,7 +188,8 @@ export function spawnDetached(cmd: string, args: string[], opts: SpawnOptions): 
     if (!inAppSpawner) throw new Error('this device has no way to run commands');
     return inAppSpawner(args[args.length - 1] ?? '', opts) as ChildProcessWithoutNullStreams;
   }
-  return spawn(cmd, args, { ...opts, windowsHide: true, detached: process.platform !== 'win32' });
+  const [run, runArgs] = inOwnScope(cmd, args, opts.env); // same pid and process group, so killing is unchanged
+  return spawn(run, runArgs, { ...opts, windowsHide: true, detached: process.platform !== 'win32' });
 }
 
 // graceMs 0 = SIGKILL at once. Returns immediately; await `run.exited` for the exit.

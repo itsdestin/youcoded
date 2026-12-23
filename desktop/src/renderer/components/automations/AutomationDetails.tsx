@@ -87,7 +87,7 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
   };
   return (
     <Dialog screen="automations/details" open={job !== null} onClose={onClose} size="wide" title={isNew ? 'New automation' : 'Automation details'}
-      footer={isNew ? <Button variant="primary" className="w-full py-2.5" onClick={() => void create()}>Create</Button> : undefined}>
+      footer={isNew ? <Button variant="primary" size="footer" className="w-full" onClick={() => void create()}>Create</Button> : undefined}>
       {draft && (
         <div className="flex flex-col gap-4" data-automation-details={draft.id}>
           <TopCard job={draft} isNew={isNew} onChange={change} />

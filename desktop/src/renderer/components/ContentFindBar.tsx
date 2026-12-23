@@ -61,7 +61,7 @@ function computeSheetRanges(root: HTMLElement, query: string): Range[] {
   return out;
 }
 
-export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind, initialQuery = '', focusRequest = 0 }: {
+export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind, initialQuery = '', focusRequest = 0, countNote }: {
   containerRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   resetKey: string; // changes when the active artifact changes → reset the search
@@ -78,6 +78,8 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
   // that pushes content down so it never covers a message (chat; `.find-row` sets the offset).
   layout?: 'floating' | 'row';
   chatFind?: ChatFindAdapter;
+  // Shown beside the count when only part of the content was searched.
+  countNote?: string;
   // Open already searching (a file opened from a search result). Does not take focus: on a phone
   // that would raise the keyboard over the match.
   initialQuery?: string;
@@ -421,6 +423,7 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
         placeholder={placeholder}
       />
       <span className="text-2xs text-fg-muted tabular-nums text-center px-1 min-w-[40px]">{shown}</span>
+      {countNote && query && !pending && <span className="text-2xs text-fg-muted whitespace-nowrap">{countNote}</span>}
       <Tooltip text="Previous (Shift+Enter)"><button type="button" onClick={() => go(-1)}
         className="w-6 h-6 rounded-md inline-flex items-center justify-center text-fg-dim hover:text-fg hover:bg-well">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
