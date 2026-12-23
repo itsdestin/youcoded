@@ -7,6 +7,7 @@ import { usePlanMenu, nextTerminalUpdate } from '../hooks/usePlanMenu';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { feedbackOption, type PlanMenu } from '../parser/plan-menu-parser';
 import { answerPlanMenu, sanitizeFeedback, PLAN_TIMING, type PlanAnswer, type PlanAnswerFailure } from '../state/plan-menu-driver';
+import { keepTypedTextOnEsc } from '../utils/is-typing-target';
 
 // ExitPlanMode approval cards. Claude Code's plan menu is not fixed, so each button is a row it is actually showing;
 // answering types that row's number after re-checking the screen. An unreadable menu shows NO buttons: never guess.
@@ -129,7 +130,7 @@ export function PlanApprovalCard({ sessionId, onAnswered }: {
           placeholder={draftInTerminal ? 'Feedback is being typed in terminal view' : fb.label}
           aria-label={draftInTerminal ? 'Feedback is being typed in terminal view' : fb.label}
           onChange={(e) => setFeedback(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
+          onKeyDown={(e) => { keepTypedTextOnEsc(e); if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
         />
         <Button size="sm" disabled={!canSend} onClick={sendFeedback}>
           Send
@@ -192,7 +193,7 @@ export function NativePlanCard({ requestId, returnMode, onResponded, onFailed }:
           placeholder="What to change?"
           aria-label="What to change?"
           onChange={(e) => setFeedback(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
+          onKeyDown={(e) => { keepTypedTextOnEsc(e); if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
         />
         <Button size="sm" disabled={!canSend} onClick={sendFeedback}>
           Send
