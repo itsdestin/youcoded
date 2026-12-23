@@ -13,12 +13,14 @@ export interface OpenAfterMoveDeps {
   /** The person no longer wants it (they started another move, or cancelled). */
   cancelled?: () => boolean;
 }
-export async function openAfterMove(d: OpenAfterMoveDeps, chatId: string): Promise<{ sessionId?: string } | false | 'cancelled'> {
+export async function openAfterMove(d: OpenAfterMoveDeps, chatId: string): Promise<{ sessionId?: string; /** a tab of the chat was already there */ alreadyShown?: true } | false | 'cancelled'> {
   for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
     if (d.cancelled?.()) return 'cancelled';   // WHY checked before every try (review): up to 18 s of retries must not open a tab the person no longer wants
     let r: { ok: true; sessionId?: string } | { ok: false; reason: string };
     try { r = await d.openChat(chatId); } catch { return false; }
     if (r.ok) return { sessionId: r.sessionId };
+    // WHY a success: a tab of the chat is already there (the app's own open after a hand-over got there first: both computers pressed at once)
+    if (r.reason === 'id-clash') return { alreadyShown: true };
     // the engine's list still names the old device for a moment: ask again (these words mean "not there yet").
     // WHY the other three (live bug: after Move to another device this window was left EMPTY, because the old chat was already ended): the new device may still be starting the chat, so it answers 'host-offline' / 'not-hosted' / 'gone' for a few seconds; giving up on the first of those lost the person's only view.
     if (!NOT_YET.has(r.reason)) return false;
