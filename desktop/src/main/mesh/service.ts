@@ -1153,8 +1153,8 @@ export class MeshService {
   private async onControlChanged(chat: string): Promise<void> {
     const hc = this.#hostChange; if (!hc || this.#stopped) return;
     this.o.onChatsChange?.();
-    this.#side?.changed(chat);
     const dec = await hc.decision(chat);
+    this.#side?.changed(chat);
     const mv = dec.versions[dec.main];
     this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);
     await hc.duties(chat);

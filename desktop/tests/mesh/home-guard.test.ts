@@ -32,11 +32,13 @@ describe('no mesh test can write to the real home folder', () => {
     // (a test's redirected HOME, never a path it resolves itself).
     'inbound.ts', 'git-run.ts',
     // mesh/switchover: finds today's sync folders (`~/.claude/projects`, the conversations copy) for the one-time import and the rollback; reached only by the app's switch-over code, and tests give it a temp HOME.
-    'inventory.ts', 'rollback.ts']);
+    'inventory.ts', 'rollback.ts',
+    // side-files/list.ts: a pattern that reads plan names (`.claude/plans/x.md`) out of a chat's own lines; it builds no path from the home folder (every folder comes from the chat roots).
+    'side-files/list.ts']);
   it('the mesh code resolves no other path from the home folder', async () => {
     const fs = await import('node:fs'); const dir = nodePath.join(__dirname, '../../src/main/mesh');
     const hits: string[] = [];
-    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = nodePath.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) && !ALLOWED.has(e.name) && /os\.homedir\(|process\.env\.(HOME|USERPROFILE)\b|\.claude\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(f); } };
+    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = nodePath.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) && !ALLOWED.has(e.name) && !ALLOWED.has(nodePath.relative(dir, f).split(nodePath.sep).join('/')) && /os\.homedir\(|process\.env\.(HOME|USERPROFILE)\b|\.claude\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(f); } };
     walk(dir);
     expect(hits, 'mesh source files that look at the home folder or ~/.claude').toEqual([]);
   });

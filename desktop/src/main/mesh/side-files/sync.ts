@@ -266,8 +266,9 @@ export class SideFiles {
       const listed = await ask();
       if (!listed.ok) return fail(listed.reason);
       const listing = await readListing(listed.file); await fsp.rm(listed.file, { force: true });
+      // (the Mesh's own folder: the runtime's project folder is only needed when the files are put in place)
       const where = mirrorWhere(this.#o.dir, chat);
-      if (!where || !(await this.#where(chat))) return fail('no-folder');
+      if (!where) return fail('no-folder');
       const items = listing.items.filter((i) => validKey(where.runtime, i.key));
       const keys = [...Object.keys(note.seen), ...items.map((i) => i.key)];
       const [kept, here] = [await mirrorList(this.#o.dir, chat, keys), await this.#local(chat, keys)];
