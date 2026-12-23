@@ -327,7 +327,7 @@ class BackendService : Service() {
     private var foregroundWatcher: android.app.Application.ActivityLifecycleCallbacks? = null
 
     private fun buildNotification(text: String = "Your assistant is running"): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Notifier.openApp(this), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("YouCoded")
             .setContentText(text)
