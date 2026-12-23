@@ -2316,6 +2316,9 @@ export class HarnessSession extends EventEmitter {
     // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
+      // Not outside the folder: what is there may not be told to the model before the person agrees.
+      const certain = externalAsk ? null : await tool.refuseBeforeAsking?.(args, { cwd: this.opts.cwd, readRegistry: this.readRegistry });
+      if (certain) return { text: certain, isError: true };
       // An ABSENT handler is a WIRING gap, not a user cancel — surface it as a
       // decline RESULT (the model can't proceed) instead of the 'interrupted'
       // sentinel, so a misconfiguration never masquerades as an ESC/interrupt.
