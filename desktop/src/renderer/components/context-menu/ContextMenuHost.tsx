@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { ContextMenu } from './ContextMenu';
-import { useTouchSelectionMenu } from './use-touch-selection-menu';
+import { TouchSelectionRow } from './TouchSelectionRow';
 import { isPhoneTextHold, lastPressWasTouch } from '../../touch-press';
 import { useScreenOpen } from '../../shoot-mode';
 
@@ -12,7 +12,6 @@ type MenuState = { x: number; y: number; entries: MenuEntry[]; screen?: string; 
 
 export function ContextMenuHost() {
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [selectionMenu, closeSelectionMenu] = useTouchSelectionMenu();
 
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
@@ -57,16 +56,5 @@ export function ContextMenuHost() {
   useScreenOpen('chat/menu/file', () => openOn('.chat-scroll [data-file-path]', 'chat/menu/file', true));
 
   if (menu) return <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} screen={menu.screen} anchor={menu.anchor} onClose={() => setMenu(null)} />;
-  if (!selectionMenu) return null;
-  return (
-    <ContextMenu
-      x={selectionMenu.x}
-      y={selectionMenu.y}
-      selectionTop={selectionMenu.selectionTop}
-      entries={selectionMenu.entries}
-      anchor={selectionMenu.anchor}
-      closeIfAnchorGone
-      onClose={closeSelectionMenu}
-    />
-  );
+  return <TouchSelectionRow />;
 }

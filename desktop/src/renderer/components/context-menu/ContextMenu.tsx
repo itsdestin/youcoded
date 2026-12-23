@@ -26,7 +26,6 @@ export function ContextMenu({
   screen,
   anchor,
   closeIfAnchorGone = false,
-  selectionTop,
 }: {
   x: number;
   y: number;
@@ -37,9 +36,6 @@ export function ContextMenu({
   /** Once `anchor` has left the page, close on ANY scroll. Opt-in (the selection menu): a
    *  streaming reply may redraw what was right-clicked, and chat scroll must not close that. */
   closeIfAnchorGone?: boolean;
-  /** Set for a finger's selection: `y` is its bottom. The menu keeps clear of the handles and
-   *  never takes focus or the selection. */
-  selectionTop?: number;
   /** Photo-only build: names the mark when `shoot` opened this menu. */
   screen?: string;
 }) {
@@ -59,10 +55,9 @@ export function ContextMenu({
     const el = panelRef.current;
     if (!el) return;
     const { width, height } = el.getBoundingClientRect();
-    setPos(placeMenu({ x, y, selectionTop }, { width, height }, visibleArea()));
-  }, [x, y, selectionTop, entries]);
+    setPos(placeMenu({ x, y }, { width, height }, visibleArea()));
+  }, [x, y, entries]);
 
-  const keepsSelection = selectionTop !== undefined;
   const touch = lastPressWasTouch();
 
   // Over a text box, don't take focus. WHY: many boxes treat blur as "done" (rename closes,
@@ -71,8 +66,8 @@ export function ContextMenu({
 
   // Elsewhere focus the CONTAINER for arrow keys, so nothing looks pre-selected.
   useEffect(() => {
-    if (!fieldOwnsFocus && !keepsSelection) menuElRef.current?.focus();
-  }, [fieldOwnsFocus, keepsSelection]);
+    if (!fieldOwnsFocus) menuElRef.current?.focus();
+  }, [fieldOwnsFocus]);
 
   useEscClose(true, onClose);
 
@@ -82,7 +77,7 @@ export function ContextMenu({
       if (panelRef.current?.contains(e.target as Node)) return;
       onClose();
       // A finger's tap outside only puts the menu away; a mouse's click also lands, as it always has.
-      if (keepsSelection || !lastPressWasTouch()) return;
+      if (!lastPressWasTouch()) return;
       e.preventDefault();
       e.stopPropagation();
       swallowNextClick();
@@ -106,7 +101,7 @@ export function ContextMenu({
       window.removeEventListener('resize', onClose);
       window.removeEventListener('blur', onClose);
     };
-  }, [onClose, anchor, fieldOwnsFocus, closeIfAnchorGone, keepsSelection]);
+  }, [onClose, anchor, fieldOwnsFocus, closeIfAnchorGone]);
 
   const run = (entry: MenuEntry) => {
     if (entry.type !== 'item' || entry.disabled) return;
@@ -156,7 +151,7 @@ export function ContextMenu({
       {screen && <ScreenMark name={screen} />}
       {/* Keys on this inner div: OverlayPanel's props don't include onKeyDown. Over a text box,
           preventDefault on mousedown so pressing an item doesn't blur the box. */}
-      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none" onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus || keepsSelection ? (e) => e.preventDefault() : undefined}>
+      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none" onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus ? (e) => e.preventDefault() : undefined}>
       {entries.map((entry, i) => {
         if (entry.type === 'sep') {
           return <div key={`sep-${i}`} className="h-px my-1 mx-1.5" style={{ background: 'var(--edge-dim)' }} role="separator" />;

@@ -72,7 +72,7 @@ describe('whose press-and-hold it is', () => {
   });
 });
 
-describe('the menu beside a finger’s selection', () => {
+describe('the row for a finger’s selection', () => {
   const select = (el: Element) => act(() => {
     getSelection()!.removeAllRanges();
     getSelection()!.selectAllChildren(el);
@@ -86,9 +86,11 @@ describe('the menu beside a finger’s selection', () => {
     select(q('p'));
     expect(labels()).toEqual([]);
     act(() => { vi.advanceTimersByTime(400); });
-    expect(labels()).toEqual(['Ask about this', 'Select message']);
-    // Dragging a handle: out of the way until it stops.
+    expect(labels()).toEqual(['Ask about this', 'Whole message']);
+    // Docked away from the words, so dragging a handle does not make it blink.
     act(() => { document.dispatchEvent(new Event('selectionchange')); });
+    expect(labels()).toEqual(['Ask about this', 'Whole message']);
+    act(() => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); });
     expect(labels()).toEqual([]);
   });
 
@@ -146,11 +148,6 @@ describe('where a menu goes', () => {
     expect(at.left).toBeGreaterThanOrEqual(8);
     expect(at.left + size.width).toBeLessThanOrEqual(382);
     expect(at.top + size.height).toBeLessThanOrEqual(472);
-  });
-
-  it('sits below a selection, clear of its handles, or above it when there is no room', () => {
-    expect(placeMenu({ x: 20, y: 120, selectionTop: 100 }, size, area).top).toBe(160);
-    expect(placeMenu({ x: 20, y: 420, selectionTop: 400 }, size, area).top).toBe(400 - 72 - 150);
   });
 });
 

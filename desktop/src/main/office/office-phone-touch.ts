@@ -1,6 +1,8 @@
 // TRIAL (never merge as is): press-and-hold in the phone's editor. The pages are drawn on a canvas, so the phone has no
 // text to select there; this drives the editor's own selection and offers Cut, Copy and Paste in place of its desktop menu.
 export const PHONE_TOUCH_SCRIPT = `(function(){
+  /* The theme the app sends the editor (office-theme.ts). */
+  var look=null; window.addEventListener('message',function(e){ if(e.source===window.parent&&e.data&&e.data.type==='yc:office-theme') look=e.data.theme; });
   var HOLD=450, SLOP=10, CANVAS=/^(id_viewer_overlay|id_target_cursor|ws-canvas-graphic-overlay)$/;
   function find(w){ try { var a=(w.Asc&&w.Asc.editor)||w.editor; if(a&&a.asc_registerCallback) return {w:w,a:a}; for(var i=0;i<w.frames.length;i++){var r=find(w.frames[i]); if(r) return r;} } catch(e){} return null; }
   function manager(a){ return (a.WordControl&&a.WordControl.MobileTouchManager)||(a.wb&&a.wb.MobileTouchManager)||null; }
@@ -38,6 +40,14 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
         var dx=Math.max(v.left+8-r.left,Math.min(0,v.right-8-r.right)), dy=Math.max(v.top+8-r.top,Math.min(0,v.bottom-8-r.bottom));
         if(dx||dy) el.style.translate=dx+'px '+dy+'px';
         if(r.height>v.height-16){ el.style.maxHeight=(v.height-16)+'px'; el.style.overflowY='auto'; } }); }); },120); }
+    /* The app's own row for a finger's selection (context-menu/TouchSelectionRow.tsx), drawn here because a page may only
+       copy during a press on itself. Docked at the bottom: beside the words it would sit under the finger dragging a handle. */
+    var ICON={Cut:'<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M20 4 8.5 15.5M14.5 14.5 20 20M8 8l4 4"/>',
+      Copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>',
+      Paste:'<rect x="8" y="4" width="8" height="4" rx="1"/><path d="M16 6h2a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/>',
+      'Select all':'<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+      More:'<path d="M5 12h.01M12 12h.01M19 12h.01"/>'};
+    function tok(n,or){ return (look&&look.tokens&&look.tokens[n])||or; }
     function show(x,y){ hide();
       var selected=cell||!!text(), at={identifier:0,target:last&&last.target,pageX:x,pageY:y,clientX:x,clientY:y};
       var items=[];
@@ -46,22 +56,21 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
       if(a.asc_EditSelectAll) items.push(['Select all',function(){ a.asc_EditSelectAll(); setTimeout(function(){ show(x,y); },50); }]);
       items.push(['More',function(){ more(at); }]);
       bar=d.createElement('div'); bar.id='yc-touch-bar'; bar.setAttribute('role','menu');
-      bar.style.cssText='position:fixed;z-index:100000;display:flex;padding:4px;border-radius:12px;white-space:nowrap;font:14px system-ui,sans-serif;'
-        +'background:var(--background-normal,#fff);color:var(--text-normal,#222);border:1px solid var(--border-toolbar,#ccc);box-shadow:0 6px 20px rgba(0,0,0,.3);-webkit-user-select:none;user-select:none';
-      items.forEach(function(it){ var b=d.createElement('button'); b.type='button'; b.setAttribute('role','menuitem'); b.textContent=it[0];
-        b.style.cssText='border:0;background:none;color:inherit;font:inherit;height:40px;padding:0 11px;border-radius:8px';
+      var glass=look&&look.wallpaper, panel=tok('panel','#fff');
+      bar.style.cssText='position:fixed;z-index:100000;display:flex;box-sizing:border-box;padding:4px;overflow-x:auto;scrollbar-width:none;white-space:nowrap;visibility:hidden;-webkit-user-select:none;user-select:none'
+        +';border-radius:'+tok('radius-lg','14px')+';border:1px solid '+tok('edge','#ccc')+';box-shadow:0 8px 32px rgba(0,0,0,.2)'
+        +';background:'+(glass?'color-mix(in srgb,'+panel+' '+(look.panelsOpacity*100)+'%,transparent)':panel)+(glass&&look.panelsBlur?';backdrop-filter:blur('+look.panelsBlur+'px) saturate(1.2)':'');
+      items.forEach(function(it){ var b=d.createElement('button'); b.type='button'; b.setAttribute('role','menuitem');
+        b.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="'+tok('fg-muted','#666')+'" stroke-width="'+(it[0]==='More'?3:2)+'" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICON[it[0]]+'</svg>';
+        b.appendChild(d.createTextNode(it[0]));
+        b.style.cssText='display:flex;flex-shrink:0;align-items:center;gap:8px;border:0;background:none;padding:8px 10px;border-radius:'+tok('radius-md','10px')+';color:'+tok('fg-2','#222')+';font:400 11px/16.5px '+tok('font-sans','system-ui,sans-serif');
         b.addEventListener('mousedown',function(e){ e.preventDefault(); });
         b.addEventListener('click',function(e){ e.preventDefault(); hide(); try{ it[1](); }catch(x){ console.warn('[yc-phone] '+it[0]+' failed: '+x); } });
         bar.appendChild(b); });
       d.body.appendChild(bar);
-      var r=bar.getBoundingClientRect(), top=y-r.height-56, spot=null;
-      /* Above the picked words and their handles, where the editor would put its own. */
-      if(!cell&&text()) try{ spot=m.delegate.GetContextMenuPosition(); }catch(e){}
-      if(spot&&spot.Y>0){ x=spot.X; top=spot.Y-r.height-16; }
-      var el=bar; el.style.visibility='hidden';
-      seen(function(v){ if(top<v.top+8) top=y+48;
-        el.style.left=Math.max(v.left+8,Math.min(x-r.width/2,v.right-r.width-8))+'px';
-        el.style.top=Math.max(v.top+8,Math.min(top,v.bottom-r.height-8))+'px'; el.style.visibility=''; }); }
+      var el=bar;
+      seen(function(v){ var wide=v.right-v.left-16; el.style.maxWidth=wide+'px'; var r=el.getBoundingClientRect();
+        el.style.left=(v.left+(v.right-v.left-r.width)/2)+'px'; el.style.top=(v.bottom-r.height-8)+'px'; el.style.visibility=''; }); }
     function stop(){ if(timer){clearTimeout(timer);timer=null;} }
     d.addEventListener('touchstart',function(e){ if(bar&&bar.contains(e.target)) return; stop(); hide(); held=false; picking=false; start=null;
       if(e.touches.length!==1||!CANVAS.test(e.target.id)) return;
