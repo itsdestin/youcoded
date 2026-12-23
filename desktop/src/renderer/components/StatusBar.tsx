@@ -799,7 +799,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         <Tooltip text="Fast mode on — click to configure">
         <button
           onClick={onOpenModelPicker} data-model-chip=""
-          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-amber-700 cursor-pointer hover:brightness-125 transition-colors"
+          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-warning-fg cursor-pointer hover:brightness-125 transition-colors"
           aria-label="Fast mode on"
         >
           <FastIcon className="w-3 h-3" />

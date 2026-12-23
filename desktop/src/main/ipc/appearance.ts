@@ -49,8 +49,8 @@ function offerStars(slugs: string[]): Promise<void> {
 }
 
 /** The theme folder watcher. A theme built while the app runs arrives here, not through theme:list. */
-export function watchThemes(): () => void {
-  return startThemeWatcher((slug) => void offerStars([slug]));
+export function watchThemes(tellRemote?: (slug: string) => void): () => void {
+  return startThemeWatcher((slug) => { void offerStars([slug]); tellRemote?.(slug); });
 }
 
 const appearancePrefPath = () => path.join(os.homedir(), '.claude', 'youcoded-appearance.json');
