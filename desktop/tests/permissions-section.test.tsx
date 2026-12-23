@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import PermissionsSection from '../src/renderer/components/PermissionsSection';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { CROSS_PROJECT_SLUG } from '../src/shared/permission-types';
 import { PERMISSIONS_EXPLAINER_SECTIONS } from '../src/renderer/components/permissions/permissions-explainer';
 
@@ -393,7 +394,8 @@ describe('PermissionsSection — behavioural contracts', () => {
 
   it('cancels the confirm on Escape', async () => {
     list.mockResolvedValue([{ slug: '-p', cwd: '/p', rules: [{ tool: 'Bash', pattern: 'ls', action: 'allow' }] }]);
-    render(<PermissionsSection />);
+    // The app's one Escape listener, as it runs in the app.
+    render(<EscCloseProvider><PermissionsSection /></EscCloseProvider>);
     await openFolder(/^p/);
     fireEvent.click(screen.getByRole('button', { name: /^Revoke permission:/ }));
     const commit = screen.getByRole('button', { name: /^Confirm revoking permission:/ });

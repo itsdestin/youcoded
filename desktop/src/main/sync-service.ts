@@ -983,7 +983,7 @@ export class SyncService extends EventEmitter {
     if (this.failedInternetProbes >= 2) {
       warnings.push({
         code: 'OFFLINE',
-        level: 'danger',
+        level: 'warn', // not a failure: it says itself that syncing resumes
         title: 'No internet',
         body: "Can't reach the network. Syncing will resume automatically when you're back online.",
         dismissible: true,

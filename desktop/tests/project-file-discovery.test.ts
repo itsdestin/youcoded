@@ -138,3 +138,48 @@ describe('discoverProjectFiles asked twice at once', () => {
     } finally { readdir.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('discoverProjectFiles cost', () => {
+  it('counts without reading file dates, and never hands that dateless walk to a list', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-count-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'a.md'), 'x');
+      fs.writeFileSync(path.join(tmp, 'b.md'), 'x');
+      const stat = vi.spyOn(fs.promises, 'stat');
+      expect((await discoverProjectFiles(tmp, { countOnly: true })).files).toHaveLength(2);
+      expect(stat).not.toHaveBeenCalled();
+      const listed = await discoverProjectFiles(tmp);
+      expect(listed.files.every((f) => f.lastModified !== '')).toBe(true);
+      // The list walk is good enough for a count, so it is reused.
+      expect(await discoverProjectFiles(tmp, { countOnly: true })).toBe(listed);
+    } finally {
+      vi.restoreAllMocks();
+      fs.rmSync(tmp, { recursive: true, force: true });
+      invalidateDiscoveryCache(tmp);
+    }
+  });
+
+  it('reads dates together and keeps listing order', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'disco-once-'));
+    let inFlight = 0;
+    let most = 0;
+    const real = fs.promises.stat.bind(fs.promises);
+    try {
+      for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(tmp, `f${String(i).padStart(2, '0')}.md`), 'x');
+      const stat = vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: fs.PathLike) => {
+        most = Math.max(most, ++inFlight);
+        try { return await real(p); } finally { inFlight--; }
+      }) as typeof fs.promises.stat);
+      const a = await discoverProjectFiles(tmp);
+      expect(stat).toHaveBeenCalledTimes(40);
+      expect(most).toBeGreaterThan(1);
+      expect(most).toBeLessThanOrEqual(32);
+      expect(a.files.map((f) => f.path)).toEqual(fs.readdirSync(tmp));
+      expect(a.files.every((f) => f.lastModified !== '')).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      fs.rmSync(tmp, { recursive: true, force: true });
+      invalidateDiscoveryCache(tmp);
+    }
+  });
+});
