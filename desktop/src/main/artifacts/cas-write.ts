@@ -112,11 +112,12 @@ export async function renameReplacing(
   }
 }
 
-// A settings file kept as a link stays linked, and a private one stays private (atomic-write.ts does both).
-async function replaceFile(target: string, content: string): Promise<void> {
-  const real = await fs.realpath(target).catch(() => target); // benign: no file yet, so nothing is linked
+// A link is replaced, not written through, unless the caller asks: a record kept inside a project folder can be a link
+// to any file on the computer, and a downloaded project must not get that file overwritten. Permissions are kept.
+async function replaceFile(target: string, content: string, followLinks: boolean): Promise<void> {
+  const real = followLinks ? await fs.realpath(target).catch(() => target) : target; // benign: no file yet
   await sweepStaleTmp(dirname(real), basename(real));
-  await atomicWrite(target, content, { fsync: true });
+  await atomicWrite(target, content, { fsync: true, followLinks });
 }
 
 /**
@@ -129,8 +130,9 @@ export async function mutateFileUnderLock(
   mutate: (onDisk: string | null) => string | null | Promise<string | null>,
   // Bounded/fatal-decoding readers must also run inside the lock.
   readCurrent?: (target: string) => Promise<string | null>,
-  // Lets one caller wait longer than LOCK_MAX_WAIT_MS.
-  opts: { maxWaitMs?: number } = {},
+  // maxWaitMs lets one caller wait longer than LOCK_MAX_WAIT_MS. followLinks is only for a file in the user's own
+  // settings folder that they may keep as a link.
+  opts: { maxWaitMs?: number; followLinks?: boolean } = {},
 ): Promise<boolean> {
   await fs.mkdir(dirname(target), { recursive: true });
   const lock = target + '.lock';
@@ -143,7 +145,7 @@ export async function mutateFileUnderLock(
       if (e.code !== 'ENOENT') throw e;
     }
     const next = await mutate(onDisk);
-    if (next !== null) await replaceFile(target, next);
+    if (next !== null) await replaceFile(target, next, opts.followLinks ?? false);
     return true;
   } finally {
     await fs.rm(lock, { recursive: true, force: true });
@@ -213,7 +215,7 @@ export async function casWrite(
       }
     }
 
-    await replaceFile(target, content);
+    await replaceFile(target, content, false);
 
     return { committed: true, actualUpdatedAt: null };
   } finally {

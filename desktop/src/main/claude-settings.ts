@@ -111,7 +111,7 @@ export async function mutateSettings(mutate: (settings: Settings) => void,
     if (!repaired && onDisk !== null && before === after) return null;
     written = true;
     return JSON.stringify(settings, null, 2);
-  }, undefined, { maxWaitMs: opts.lockWaitMs });
+  }, undefined, { maxWaitMs: opts.lockWaitMs, followLinks: true });
   if (!locked) {
     log('WARN', 'ClaudeSettings', 'settings.json is locked by another process — write skipped', { path: p });
     return { written: false, refused: 'locked' };

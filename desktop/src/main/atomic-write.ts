@@ -46,10 +46,10 @@ function existing(target: string, mode?: number): { target: string; mode?: numbe
 }
 
 // The async writer's form: it runs on busy paths, so it must not block.
-async function existingAsync(target: string, mode?: number): Promise<{ target: string; mode?: number }> {
+async function existingAsync(target: string, mode?: number, followLinks = true): Promise<{ target: string; mode?: number }> {
   try {
     const kept = (await fs.promises.stat(target)).mode & 0o777;
-    return { target: await fs.promises.realpath(target), mode: mode ?? kept };
+    return { target: followLinks ? await fs.promises.realpath(target) : target, mode: mode ?? kept };
   } catch {
     return { target, mode }; // benign: no file yet, so there is nothing to keep
   }
@@ -63,9 +63,10 @@ const giveUpKeptMode = (asked: number | undefined) => (err: unknown): void => {
 
 /** Atomic write via temp file + rename; creates the folder, and a failed write removes its temp file.
  *  Mode bits are passed at creation AND chmod'ed: the umask and some filesystems alter the former.
- *  `opts.fsync` flushes file and folder, for documents the person cannot regenerate. */
-export async function atomicWrite(path_: string, content: string | Uint8Array, opts?: { mode?: number; fsync?: boolean }): Promise<void> {
-  const { target, mode } = await existingAsync(path_, opts?.mode);
+ *  `opts.fsync` flushes file and folder, for documents the person cannot regenerate.
+ *  A linked file is written through; `followLinks: false` replaces the link instead. */
+export async function atomicWrite(path_: string, content: string | Uint8Array, opts?: { mode?: number; fsync?: boolean; followLinks?: boolean }): Promise<void> {
+  const { target, mode } = await existingAsync(path_, opts?.mode, opts?.followLinks);
   const tmpPath = tmpPathFor(target);
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   try {
