@@ -666,7 +666,7 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
                 <div className="flex items-center gap-2 text-xs text-fg-muted" data-saved-key-offer>
                   <span>{!askNew(k) ? `Uses your saved ${k.service} key.` : k.keyRefused ? `${k.service} refused your saved key. You'll paste a new one next.` : `You'll paste a different ${k.service} key next.`}</span>
                   {here && (
-                    <Button variant="secondary" size="sm" onClick={() => setDifferentKey((m) => ({ ...m, [c.id]: !askNew(k) }))}>
+                    <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setDifferentKey((m) => ({ ...m, [c.id]: !askNew(k) }))}>
                       {askNew(k) ? 'Use the saved key' : 'Use a different key'}
                     </Button>
                   )}
