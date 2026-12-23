@@ -75,6 +75,9 @@ describe('delete this version, built-in chat', () => {
     fs.mkdirSync(copy, { recursive: true });
     fs.copyFileSync(path.join(folder('B'), `${ID}.jsonl`), path.join(copy, `${ID}.jsonl`));
     fs.copyFileSync(path.join(folder('B'), `${ID}.jsonl`), path.join(copy, `${ID}.jsonl.diverged-1798000000000`));
+    // and the older file a move sets aside
+    fs.mkdirSync(path.join(W.dirs.B, 'mesh', 'replaced'), { recursive: true });
+    fs.copyFileSync(path.join(folder('B'), `${ID}.jsonl`), path.join(W.dirs.B, 'mesh', 'replaced', `${ID}.0123456789abcdef.jsonl`));
     await refreshTurns({ dir: search('B'), provider: 'native', lane: 'native', conversations: [{ id: ID, transcriptPath: path.join(folder('B'), `${ID}.jsonl`) }] });
     expect(fs.readFileSync(turnsPath(search('B'), 'native'), 'utf8')).toContain(MARK);
     await B.svc.keepAttachments(CHAT, [theirs]);

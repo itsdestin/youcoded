@@ -3012,9 +3012,13 @@ export class MeshService {
       chatFiles: own,
       backupFiles: async (chat) => {
         const p = splitChatId(chat); const base = await this.o.transcriptCopies?.(); const lane = p?.runtime === 'claude-code' ? 'claude' : p?.runtime === 'native' ? 'native' : null;
-        if (!p || !base || !lane) return [];
-        const ids = [p.id, ...this.localIdsOf(chat)]; const root = path.join(base, lane, 'transcripts'); const out: string[] = [];
+        if (!p) return [];
+        const ids = [p.id, ...this.localIdsOf(chat)]; const out: string[] = [];
         const list = (dir: string): Promise<string[]> => fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no copies */);
+        // older files set aside when a chat moved here (become-host.ts)
+        for (const f of await list(path.join(this.dir, 'replaced'))) if (ids.some((id) => f.startsWith(`${id}.`))) out.push(path.join(this.dir, 'replaced', f));
+        if (!base || !lane) return out;
+        const root = path.join(base, lane, 'transcripts');
         for (const key of await list(root)) for (const f of await list(path.join(root, key))) if (ids.some((id) => f === `${id}.jsonl` || f.startsWith(`${id}.jsonl.diverged-`))) out.push(path.join(root, key, f));
         return out;
       },
