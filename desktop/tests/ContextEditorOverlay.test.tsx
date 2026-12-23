@@ -18,7 +18,7 @@ it('omits the project-file metadata row but retains its plain edit explanation',
   (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '# Instructions' }) } };
   render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
   const dialog = screen.getByRole('dialog');
-  expect(dialog.textContent).toContain('Project instructions.');
+  expect(dialog.textContent).toContain('Project instructions');
   expect(dialog.textContent).not.toContain('4.1 KB');
   const explanation = screen.getByText(/Editing this changes how your assistant behaves/).closest('div')!;
   expect(explanation.className).not.toContain('bg-inset');
@@ -29,6 +29,15 @@ it('keeps the global-file metadata and warning untouched', () => {
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('4.1 KB');
   expect(dialog.textContent).toContain('Global file — affects every project.');
+});
+
+it('is titled in plain words, with the file name kept small beside them', () => {
+  (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '' }) } };
+  render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+  expect(screen.getByText('CLAUDE.md').parentElement!.textContent).toBe('Project instructions CLAUDE.md');
+  cleanup();
+  render(<ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, scope: 'global', blastRadius: 'global' }} onClose={() => {}} />);
+  expect(screen.getByText('CLAUDE.md').parentElement!.textContent).toBe('Global instructions CLAUDE.md');
 });
 
 // Copy path says so when the copy fails, and ticks "Copied" when it works.

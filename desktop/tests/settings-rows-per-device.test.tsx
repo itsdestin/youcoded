@@ -63,7 +63,7 @@ async function open(d: Device) {
 /** Row titles in order: the first line of every row button under the drawer's scroll body. */
 function rowTitles(container: HTMLElement): string[] {
   const body = container.querySelector('.settings-drawer-scroll')!;
-  const names = ['Sign in', 'Assistant settings', 'Appearance', 'Buddy floater', 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Connect to Desktop', 'Help & feedback', 'Keyboard shortcuts', 'Donate', 'About'];
+  const names = ['Sign in', 'Assistant settings', 'Appearance', 'Buddy floater', 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Connect to Desktop', 'Import chats', 'Help & feedback', 'Keyboard shortcuts', 'Donate', 'About'];
   const found: { name: string; el: Element }[] = [];
   for (const name of names) {
     const el = Array.from(body.querySelectorAll('*')).find((e) => e.children.length === 0 && e.textContent?.trim().startsWith(name));
@@ -79,7 +79,7 @@ const END = ['Donate', 'About'];
 
 const CASES: [string, Device, string[]][] = [
   ['the computer', { platform: 'electron', capabilities: DESKTOP_WINDOW_CAPABILITIES, window: true },
-    [...TOP, 'Buddy floater', 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Help & feedback', 'Keyboard shortcuts', ...END]],
+    [...TOP, 'Buddy floater', 'Notifications', 'Performance', 'Backup & sync', 'Remote access', 'Import chats', 'Help & feedback', 'Keyboard shortcuts', ...END]],
   ['an Android phone', { platform: 'android', capabilities: ANDROID_LOCAL_CAPABILITIES, touch: true },
     [...TOP, 'Performance', 'Backup & sync', 'Connect to Desktop', 'Help & feedback', ...END]],
   ['an iPhone', { platform: 'android', capabilities: IOS_LOCAL_CAPABILITIES, touch: true },
