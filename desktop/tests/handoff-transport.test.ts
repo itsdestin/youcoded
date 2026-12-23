@@ -27,7 +27,7 @@ describe('handoff transport', () => {
     const chosen = { ...create, skipPermissionsChosen: true };
     await route('window:7', 'begin', { conversationId: 'abc', provider: 'native', create: chosen });
     expect(controller.begin).toHaveBeenCalledWith('window:7', 'abc', 'native', chosen);
-    await expect(route('window:7', 'create-params', { id: 'attempt', create: { ...create, skipPermissionsChosen: 'yes' } })).rejects.toThrow('Invalid handoff create parameters');
+    await expect(route('window:7', 'begin', { conversationId: 'abc', provider: 'native', create: { ...create, skipPermissionsChosen: 'yes' } })).rejects.toThrow('Invalid handoff create parameters');
   });
   it('passes the transport owner to every action, never a payload owner', async () => {
     const { controller, route } = fixture();

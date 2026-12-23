@@ -3,6 +3,7 @@
 // The mesh must not import the session manager or the channel table, so this file (outside mesh/) builds the small `MeshHostApp` the mesh asks for. It is bound once
 // by ipc-handlers.ts. Every peer call goes through the CHANNEL TABLE with a `peer` context: only entries marked `peerAllowed` run (channel-table.ts), so the same
 // handlers a window or phone uses answer another device, with the same checks, and nothing else can be reached.
+import { isClaudeCode } from '../shared/session-capabilities';
 import type { RemoteNativeRuntime } from './create-runtime';
 import type { MeshHostApp } from './mesh/watch/app-bridge';
 import { findChannel, serveRemoteChannel } from './ipc/channel-table';
@@ -52,12 +53,14 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
       const i = chatId.indexOf(':'); if (i < 0) return null;
       const kind = chatId.slice(0, i); const id = chatId.slice(i + 1);
       if (kind === 'native') return d.isLive(id) && d.providerOf(id) === 'native' ? id : null;
-      for (const [desktopId, claudeId] of d.claudePairs()) if (claudeId === id && d.isLive(desktopId) && d.providerOf(desktopId) !== 'native') return desktopId;
+      // WHY a positive test (Destin: Antigravity chats stay on one device): their ids sit in the same map as Claude Code's, and `!== 'native'` took one for a Claude Code chat.
+      for (const [desktopId, claudeId] of d.claudePairs()) if (claudeId === id && d.isLive(desktopId) && isClaudeCode(d.providerOf(desktopId))) return desktopId;
       return null;
     },
     chatIdForSession(sessionId) {
       if (!d.isLive(sessionId)) return null;
       if (d.providerOf(sessionId) === 'native') return `native:${sessionId}`;
+      if (!isClaudeCode(d.providerOf(sessionId))) return null;   // no Mesh id: nothing about this chat is listed, sent or moved
       const claude = d.claudeIdOf(sessionId);
       return claude ? `claude-code:${claude}` : null;
     },

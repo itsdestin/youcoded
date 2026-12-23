@@ -30,6 +30,7 @@ import { flushSessionToSpace, getConversationStore, localJsonlPath, startConvers
 import { IPC } from '../src/shared/types';
 import { NEW_SESSION, RESUMING_NATIVE } from '../src/shared/session-title';
 import { bootPreload } from './helpers/preload-vm';
+import { setActiveMeshUi } from '../src/main/mesh/active';
 
 const CHAT = 'chat-under-test';
 let dir: string;
@@ -154,6 +155,18 @@ describe('Resume on Next Launch', () => {
     expect(failed).toBeTruthy();
     expect(welcomeBack.track).toHaveBeenCalledWith(CHAT, CHAT, 'antigravity', false, expect.any(String));
     expect(welcomeBack.untrack).toHaveBeenCalledWith(CHAT);
+  });
+});
+
+describe('an Antigravity chat with the Mesh on', () => {
+  // Destin: these chats stay on one device. A stand-in Mesh that writes down every question it is asked: starting one must ask none.
+  afterEach(() => setActiveMeshUi(null));
+  it('is reopened without asking the Mesh anything', async () => {
+    const asked: string[] = [];
+    setActiveMeshUi(new Proxy({}, { get: (_t, name) => (name === 'then' ? undefined : (...args: unknown[]) => { asked.push(String(name)); return name === 'chatKeyFor' ? `claude-code:${String(args[1])}` : Promise.resolve(null); }) }) as never);
+    const { failed } = await openChat({ resume: { agySessionId: null, via: 'resume' as const, cwd: '/tmp' } });
+    expect(failed).toBeUndefined();
+    expect(asked).toEqual([]);
   });
 });
 

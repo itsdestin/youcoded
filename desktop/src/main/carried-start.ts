@@ -1,6 +1,7 @@
 // carried-start.ts — the ONE place that decides which permission mode a reopened chat starts in, and applies it to the way it starts.
 // WHY (Destin, 2026-12-21: "yes always reopen with same permissions settings"): every resume (Resume list, Welcome back, buddy, phone, a move) comes back in the mode the chat last had, Skip permissions included. No caps (2026-12-19), no notice, no prompt.
 // WHY a file of its own: ipc-handlers.ts is already huge, and the rules here (what the device allows) deserve a test with fakes.
+import { isClaudeCode } from '../shared/session-capabilities';
 import { chooseStartMode, CLAUDE_ORDER, NATIVE_ORDER, type Carried } from './mesh/carried-mode';
 
 export interface CarriedStartDeps {
@@ -8,6 +9,8 @@ export interface CarriedStartDeps {
   setNativeMode(sessionId: string, mode: string | null): Promise<void>;
   log(what: string, fields?: Record<string, unknown>): void;
 }
+/** Only Claude Code and the app's own assistant chats travel between devices. Shell tabs and Antigravity chats stay as the app alone would have them (Destin). */
+export const sharesWithDevices = (provider: string | undefined): boolean => provider === 'native' || isClaudeCode(provider);
 export interface ResumeStartOpts { provider?: string; resumeSessionId?: string; cwd?: string; skipPermissions?: boolean; skipPermissionsChosen?: boolean; startMode?: string }
 
 /** The control log's value and when it was written (the entry's signed time, ms). */
@@ -63,7 +66,7 @@ export async function lastChatMode(native: boolean, from: ResumeModeSources): Pr
 }
 
 export async function resolveResumeMode<T extends ResumeStartOpts>(opts: T, from: ResumeModeSources, d: CarriedStartDeps): Promise<T> {
-  if (opts.provider === 'shell' || !opts.resumeSessionId) return opts;
+  if (!sharesWithDevices(opts.provider) || !opts.resumeSessionId) return opts;
   const carried = await lastChatMode(opts.provider === 'native', from);
   // WHY nothing found changes nothing: the start stays the caller's (the device's default; Welcome back's own remembered switch; an assistant chat's saved mode on this device).
   return carried ? applyCarriedMode(opts, carried, d) : opts;
@@ -74,7 +77,7 @@ export async function resolveResumeMode<T extends ResumeStartOpts>(opts: T, from
  * "bypass" is carried by the existing Skip-permissions switch (the very option a new Skip-permissions chat starts with); every other Claude Code mode is named to Claude Code (`startMode`).
  */
 export async function applyCarriedMode<T extends ResumeStartOpts>(opts: T, carried: Carried | null, d: CarriedStartDeps): Promise<T> {
-  if (opts.provider === 'shell' || (opts.skipPermissionsChosen && opts.skipPermissions)) return opts;
+  if (!sharesWithDevices(opts.provider) || (opts.skipPermissionsChosen && opts.skipPermissions)) return opts;
   const native = opts.provider === 'native';
   const choice = chooseStartMode({ kind: native ? 'native' : 'claude', carried });
   d.log('carried-mode', { kind: native ? 'native' : 'claude', mode: choice.mode, why: choice.why, sealed: carried?.sealed ?? null });
