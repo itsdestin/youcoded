@@ -13,7 +13,7 @@
 // Settings save as you change them (guide "Popups"); a new automation is kept apart until Create.
 import React, { useEffect, useRef, useState } from 'react';
 import type { AutomationDevice, AutomationLink, AutomationRun, AutomationStart, AutomationSummary } from '../../../shared/automation-types';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, ErrorState, LoadingState, Menu, MenuItem, MenuNote, Pill, SectionLabel, SegmentedTabs, Select, SettingRow, Textarea, TextInput, Toggle, Tooltip, TypeableSelect } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { ChipRow } from '../marketplace/FactChips';
@@ -84,6 +84,8 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
   // WHY not while a save is in flight: the list that arrives then is from before the latest keystroke, and
   // copying it in took letters back out from under the person typing.
   const saving = useRef(0);
+  const [saveFailed, setSaveFailed] = useState(false);
+  useEffect(() => setSaveFailed(false), [job?.id]);
   useEffect(() => { if (saving.current === 0 || job?.id !== draft?.id) setDraft(job); }, [job]); // eslint-disable-line react-hooks/exhaustive-deps -- draft is the thing being protected
   const change = (patch: Partial<AutomationSummary>) => {
     if (!draft) return;
@@ -93,13 +95,15 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
     const b = automationsBridge();
     if (!b) return;
     saving.current++;
-    void b.save(next).then((jobs) => { saving.current--; publishAutomations(jobs); }, () => { saving.current--; });
+    void b.save(next).then((jobs) => { saving.current--; setSaveFailed(false); publishAutomations(jobs); }, () => { saving.current--; setSaveFailed(true); });
   };
   const runs = useRuns(isNew ? null : job);
   const [opened, setOpened] = useState<AutomationRun | null>(null);
   const create = async () => {
     const b = automationsBridge();
-    if (b && draft) publishAutomations(await b.save({ ...draft, name: draft.name.trim() || 'New automation' }));
+    setSaveFailed(false);
+    // WHY caught: the popup stays open, and without the notice Create looked like a dead button.
+    try { if (b && draft) publishAutomations(await b.save({ ...draft, name: draft.name.trim() || 'New automation' })); } catch { setSaveFailed(true); return; }
     onClose();
   };
   const remove = async () => {
@@ -109,7 +113,12 @@ export function AutomationDetails({ job, isNew, tab, atEnd = false, openFirst = 
   };
   return (
     <Dialog screen="automations/details" open={job !== null} onClose={onClose} size="wide" title={isNew ? 'New automation' : 'Automation details'}
-      footer={isNew ? <Button variant="primary" size="footer" className="w-full" disabled={!draft?.instruction.trim()} onClick={() => void create()}>Create</Button> : undefined}>
+      footer={(isNew || saveFailed) ? (
+        <div className="flex flex-col gap-2">
+          {saveFailed && <ErrorState variant="inline" message="Couldn’t save this automation." onRetry={() => void (isNew ? create() : change({}))} />}
+          {isNew && <Button variant="primary" size="footer" className="w-full" disabled={!draft?.instruction.trim()} onClick={() => void create()}>Create</Button>}
+        </div>
+      ) : undefined}>
       {draft && (
         <div className="flex flex-col gap-4" data-automation-details={draft.id}>
           <TopCard job={draft} isNew={isNew} onChange={change} />

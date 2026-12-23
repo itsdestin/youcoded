@@ -60,6 +60,30 @@ describe('Check this automation', () => {
   });
 });
 
+describe('a save that fails', () => {
+  const failing = () => { (window as any).claude.automations.save = async () => { throw new Error('disk full'); }; };
+
+  it('says so on Turn on and keeps the popup open', async () => {
+    failing();
+    render(<AutomationCheckDialog />);
+    act(() => propose(job()));
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save this automation.');
+    expect(screen.getByRole('button', { name: 'Turn on' })).toBeInTheDocument();
+  });
+
+  it('says so on Create, and Try again saves', async () => {
+    const good = (window as any).claude.automations.save;
+    failing();
+    render(details(job(), { isNew: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save this automation.');
+    (window as any).claude.automations.save = good;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+  });
+});
+
 describe('Automation details', () => {
   it('counts the runs there really are', async () => {
     render(details(job({ lastRun: run('b') })));
