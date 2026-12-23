@@ -21,7 +21,11 @@ export function useAppPlaces() {
 
   // "Manage models…" deep in the model picker asks by window event.
   useEffect(() => {
-    const open = () => { setProvidersAutoOpen(true); setSettingsOpen(true); };
+    const open = (e: Event) => {
+      // The free choice lives on Local models, not on Cloud providers.
+      if ((e as CustomEvent).detail?.page === 'local') setAssistantPageAutoOpen('local'); else setProvidersAutoOpen(true);
+      setSettingsOpen(true);
+    };
     window.addEventListener('youcoded:open-model-providers', open);
     return () => window.removeEventListener('youcoded:open-model-providers', open);
   }, []);

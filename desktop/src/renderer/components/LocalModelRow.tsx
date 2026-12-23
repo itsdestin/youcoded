@@ -5,12 +5,14 @@ import type { DownloadProgress, InstalledLocalModel } from '../../shared/model-m
 import { plainMessage } from '../utils/ipc-error';
 import { announceFailed } from '../utils/announce';
 import { stripSplitSuffix } from '../../shared/gguf-split';
+import { nativeModelLabel } from '../../shared/native-model-label';
+import { LOCAL_MODELS_CHANGED_EVENT } from '../../shared/model-manager-types';
 import { useScreenOpen } from '../shoot-mode';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { Tooltip } from './ui';
 
-import { gb, LocalBrandMark } from './local-model-fit';
-import { formatGbNumber } from '../../shared/format-bytes';
+import { gb, LocalBrandMark, cancelAndWait } from './local-model-fit';
+import { formatGbNumber, formatMbWhole } from '../../shared/format-bytes';
 import { ModelSettingsDialog } from './LocalModelSettingsDialog';
 
 // ── Local model rows ─────────────────────────────────────────────────────────
@@ -29,7 +31,7 @@ export function displayName(model: InstalledLocalModel): string {
     if (at > 0) name = name.slice(0, at);
   }
   // A model whose whole id is its quant keeps the id.
-  return name || model.id;
+  return nativeModelLabel(name) || model.id;
 }
 
 /* A problem is a notice box inside the row's card, with its options. */
@@ -114,18 +116,10 @@ export function LocalModelRow({
     setActionError(null);
     try {
       // Events lag: cancel a live download and await 'cancelled' before removing .partial.
-      if (live) {
-        await new Promise<void>((resolve) => {
-          const off = window.claude.models.onDownloadProgress((p: DownloadProgress) => {
-            if (p.downloadId === live.downloadId && p.state === 'cancelled') { off(); resolve(); }
-          });
-          window.claude.models.downloadCancel(live.downloadId).catch(() => { off(); resolve(); });
-          // In case the event is lost.
-          setTimeout(() => { off(); resolve(); }, 5000);
-        });
-      }
+      if (live) await cancelAndWait(live.downloadId);
       // main refuses if its fresh file list differs from the one shown.
       await window.claude.models.delete(model.id, model.folder && model.files ? model.files.map((f) => f.name) : undefined);
+      window.dispatchEvent(new Event(LOCAL_MODELS_CHANGED_EVENT));
       setConfirming(false);
       setPopupOpen(false);
       await onRefresh();
@@ -147,7 +141,7 @@ export function LocalModelRow({
   const liveWord = live ? (live.state === 'verifying' ? 'Verifying' : 'Downloading') : null;
   const progressText = showBar
     ? (liveWord ? `${liveWord} · ` : '')
-      + `${pct ?? 0}% — ${formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
+      + `${pct ?? 0}% — ${(total ?? 0) < 1_000_000_000 ? formatMbWhole(onDisk) : formatGbNumber(onDisk)} of ${gb(total ?? 0)}`
       + (live && live.parts > 1 ? ` · part ${live.currentPart} of ${live.parts}` : '')
     : null;
 

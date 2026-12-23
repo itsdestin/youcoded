@@ -799,6 +799,14 @@ describe('AgyManager.modelsNow', () => {
   });
 });
 
+describe('AgyManager.modelsNow with no agy on this computer', () => {
+  it('says not installed on the first answer, so the row is never offered', async () => {
+    const manager = new AgyManager({ resolveCommand: () => 'agy' });
+    await manager.modelsNow();
+    expect(manager.status().state).toBe('not-installed');
+  });
+});
+
 describe('AgyManager.modelsNow backoff and status decay', () => {
   const dir = () => fs.mkdtempSync(path.join(tmp, 'decay-'));
   const noModels = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', configOptions: [] }), out('session/close', 3), res(3));

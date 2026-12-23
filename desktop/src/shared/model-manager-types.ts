@@ -224,3 +224,6 @@ export interface DetectedEndpoint {
 export function quantOptionKey(o: { quant: string; variant?: string }): string {
   return o.variant ? `${o.quant}@${o.variant}` : o.quant;
 }
+
+/** Window event: a model was removed here, so screens already open read their lists again. */
+export const LOCAL_MODELS_CHANGED_EVENT = 'youcoded:local-models-changed';

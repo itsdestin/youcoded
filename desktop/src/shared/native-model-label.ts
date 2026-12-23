@@ -1,9 +1,9 @@
-// src/renderer/components/native-model-label.ts
+// src/shared/native-model-label.ts
 //
 // Short chip label for an arbitrary native model id. A local heuristic because ModelCatalog is
 // network-backed, async, empty without keys and has nothing for custom endpoints. Best-effort:
 // callers must also show the raw id (the chip's `title`).
-import { stripSplitSuffix } from '../../shared/gguf-split';
+import { stripSplitSuffix } from './gguf-split';
 
 /**
  * Quantization suffix. Matched on the whole trailing string because tags contain `_`

@@ -10,7 +10,7 @@ export function ResumeModelDialog({ binding, onBinding, onCancel, onResume, onMa
   onBinding: (binding: ModelBinding) => void;
   onCancel: () => void;
   onResume: (binding: ModelBinding) => Promise<void>;
-  onManageModels: () => void;
+  onManageModels: (page?: 'local') => void;
 }) {
   const [resuming, setResuming] = useState(false);
   return (

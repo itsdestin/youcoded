@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { requestOpenRouterKeyBox } from '../openrouter-key-request';
 import type { BuddyShowRequest } from '../../shared/types';
+import { openModelSettings } from '../components/model/ChooseHowPowered';
 import { SPECIALIST_SETTINGS_EVENT } from '../components/SpecialistModelUnavailable';
 import { showOtherAgents } from '../components/linked-agents-nav';
 import { OPEN_ASSISTANTS_EVENT } from '../components/open-assistants';
@@ -28,6 +29,8 @@ export function useBuddyShow({ sessionId, has, openResume, openModelPicker, open
     else if (pending.show === 'providers') {
       if (pending.keyBox) requestOpenRouterKeyBox();
       window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
+    } else if (pending.show === 'local-models') {
+      openModelSettings('local');
     } else if (pending.show === 'specialists') {
       window.dispatchEvent(new CustomEvent(SPECIALIST_SETTINGS_EVENT));
     } else if (pending.show === 'agents') {
