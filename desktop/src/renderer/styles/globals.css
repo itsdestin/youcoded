@@ -1875,6 +1875,16 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
   background-color: var(--accent);
   color: var(--on-accent);
 }
+/* The searched words in a conversation opened from the Resume search. */
+::highlight(search-match) {
+  background-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+/* The match is mostly in the user's own accent-coloured bubble, where an accent wash cannot be seen. */
+.user-bubble::highlight(search-match),
+.user-bubble ::highlight(search-match) {
+  background-color: var(--on-accent);
+  color: var(--accent);
+}
 
 /* Expanded drawer: it widens and keeps the chrome margins; not a fullscreen overlay. */
 .framed-shell.drawer-expanded > .chat-pane,

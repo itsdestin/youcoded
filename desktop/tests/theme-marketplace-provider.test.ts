@@ -176,6 +176,20 @@ describe('installTheme checks every file before writing any', () => {
     expect(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')).toBe('OLD-MANIFEST');
   });
 
+  it('reads the list again when a file does not match, so a theme just updated in the store installs', async () => {
+    const p = await setup({ [`${ORIGIN}/manifest.json`]: manifest, [`${ORIGIN}/assets/a.svg`]: svg },
+      { 'manifest.json': sha(manifest), 'assets/a.svg': sha('the old picture') });
+    const stale = (p as any).fetchRegistry;
+    let dropped = false;
+    p.invalidateRegistryCache = () => { dropped = true; };
+    (p as any).fetchRegistry = async () => {
+      const index = await stale();
+      if (dropped) index.themes[0].fileHashes = { 'manifest.json': sha(manifest), 'assets/a.svg': sha(svg) };
+      return index;
+    };
+    expect((await p.installTheme('check-me')).status).toBe('installed');
+  });
+
   it('refuses a file hosted anywhere but the theme repo', async () => {
     const evil = 'https://example.com/manifest.json';
     const p = await setup({ [evil]: manifest }, undefined, evil);

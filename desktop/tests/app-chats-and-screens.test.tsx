@@ -9,6 +9,14 @@ vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
+// Counts how often the game pane is built from scratch (kept-pane.test.tsx covers the hook; this covers App using it).
+vi.mock('../src/renderer/components/game/GamePanel', async () => {
+  const { useEffect } = await import('react');
+  return { default: function GameProbe() {
+    useEffect(() => { (window as any).__gameMounts += 1; }, []);
+    return <div data-game-probe />;
+  } };
+});
 // The harness learns which chat is on screen from this probe.
 vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
   const real = await importOriginal<any>();
@@ -27,6 +35,7 @@ beforeAll(async () => {
   await Promise.all([
     import('../src/renderer/components/SettingsPanel'), import('../src/renderer/components/ResumeBrowser'),
     import('../src/renderer/components/marketplace/MarketplaceScreen'), import('../src/renderer/components/library/LibraryScreen'),
+    import('../src/renderer/components/game/GamePanel'),
   ]);
 }, 120_000);
 
@@ -188,6 +197,24 @@ async function expectEachKeeps(want: Record<string, ReturnType<typeof values>>, 
 }
 
 // ── the scenarios ───────────────────────────────────────────────────────────
+describe('App: the game being played', () => {
+  it('is not rebuilt by switching chats or going to the terminal view', async () => {
+    (window as any).__gameMounts = 0;
+    await mount();
+    const [, b, c] = app.sessionIds;
+    await click($('.header-controls-right rect[rx="2.5"]')?.closest('button'), 'Games');
+    const shown = () => $$('[data-game-probe]').length;
+    expect(shown()).toBe(1);
+    await go(b);
+    expect(shown()).toBe(1);
+    await key({ key: '`', ctrlKey: true });
+    expect(shown()).toBe(1);
+    await go(c);
+    expect(shown()).toBe(1);
+    expect((window as any).__gameMounts).toBe(1);
+  });
+});
+
 describe('App: each chat keeps its own values', () => {
   it('model, permission mode, view and draft follow their chat through switching and another chat closing', async () => {
     await mount();
@@ -470,6 +497,29 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
   });
 
+  it('a transcript line still waiting for its frame cannot undo the ended state', async () => {
+    // Every listener for the two events, so both can be fired inside one frame (app.emit waits between calls).
+    const heard: Record<string, Array<(...a: any[]) => void>> = { transcriptEvent: [], sessionDestroyed: [] };
+    await mount(1, (claude) => {
+      const real = claude.on;
+      const on = new Proxy({}, {
+        get: (_t, k: string) => (heard[k] ? (cb: (...a: any[]) => void) => { heard[k].push(cb); return real[k](cb); } : real[k]),
+      });
+      // The harness answers `on` itself, so the bridge is wrapped once more rather than written to.
+      (window as any).claude = new Proxy(claude, { get: (t, k) => (k === 'on' ? on : t[k]) });
+    });
+    const [a] = app.sessionIds;
+    // Already has a message, so the ended state is the notice under the messages, not the cover.
+    await app.emit('transcriptEvent', { type: 'user-message', sessionId: a, uuid: 'first', timestamp: Date.now(), data: { text: 'hello' } });
+    await act(async () => {
+      for (const cb of heard.transcriptEvent) cb({ type: 'assistant-text', sessionId: a, uuid: 'last', timestamp: Date.now(), data: { text: 'last words' } });
+      for (const cb of heard.sessionDestroyed) cb(a, 1);
+    });
+    await app.wait(1000);
+    expect(document.body.textContent).toContain('last words');
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+  });
+
   it('a crashed chat offers to resume its conversation, or to try again when it never had one', async () => {
     const created: any[] = [];
     await mount(3, (claude) => {
@@ -664,6 +714,15 @@ describe('App: screens open, close and take Escape one at a time', () => {
     expect(settingsOpen()).toBe(true);
     await announce('shell-1', { provider: 'shell' });
     await app.wait(500);
+    expect(settingsOpen()).toBe(false);
+  });
+
+  it('Build new theme closes Settings, so the chat it was sent to is seen', async () => {
+    await mount(1);
+    const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
+    await click(button('Settings'), 'settings');
+    await click(button(/^Appearance/), 'appearance row');
+    await click(button(/Build new theme/), 'build new theme');
     expect(settingsOpen()).toBe(false);
   });
 

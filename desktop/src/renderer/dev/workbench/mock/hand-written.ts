@@ -62,7 +62,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'dev.logTail', 'dev.summarizeIssue', 'dev.submitIssue',
   'dev.setupWorkspace', 'dev.setupStatus', 'dev.clearSetupStatus',
   'shell.openPath',
-  'chatsearch.resolve', 'chatsearch.read',
+  'chatsearch.resolve', 'chatsearch.read', 'chatsearch.search',
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',

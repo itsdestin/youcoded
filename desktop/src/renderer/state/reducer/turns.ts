@@ -105,6 +105,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
         } : {}),
         lastActivityAt: Date.now(),
         attentionState,
+        ...(action.turnStarted ? { isThinking: true, errorMessage: null, errorCode: null, errorKind: null } : {}),
         stallWarning: action.stallWarning ?? null,
         // Stamped once, so a repeat heartbeat doesn't restart the count-up. Held only while
         // already 'stalled': many cases set 'ok' without clearing it.

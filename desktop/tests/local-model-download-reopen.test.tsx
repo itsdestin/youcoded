@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+// Local models reopened mid-download, a download refused before its first byte, and the small form and search dead ends.
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
+import { LocalModelBrowser } from '../src/renderer/components/LocalModelBrowser';
+import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
+import { ModelSettingsDialog } from '../src/renderer/components/LocalModelSettingsDialog';
+import { LocalAppConnect } from '../src/renderer/components/first-run/LocalAppConnect';
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const progress = { downloadId: '01A', repo: 'o/M-GGUF', quant: 'Q4_K_M', parts: 1, currentPart: 1, totalBytes: 5e9, receivedBytes: 4e9 };
+
+function claude(installed: unknown[], extra: Record<string, unknown> = {}) {
+  let push: (p: unknown) => void = () => {};
+  (globalThis as any).window.claude = {
+    native: { supported: true },
+    models: {
+      installed: vi.fn().mockResolvedValue(installed),
+      curated: vi.fn().mockResolvedValue([]),
+      onDownloadProgress: vi.fn((cb) => { push = cb; return () => {}; }),
+      ...extra,
+    },
+  };
+  return { push: (p: unknown) => push(p) };
+}
+
+describe('Local models reopened while a download is checking or quiet', () => {
+  it('shows the running download with Pause, not "Download interrupted"', async () => {
+    claude([{
+      id: 'M-Q4_K_M', sizeBytes: 4e9, quant: 'Q4_K_M', quantDescription: null, parts: 1, status: 'unfinished',
+      partsPresent: 0, totalSizeBytes: 5e9, repo: 'o/M-GGUF', download: { ...progress, state: 'verifying' },
+    }]);
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getByText('Pause')).toBeTruthy());
+    expect(screen.getByText(/^Verifying ·/)).toBeTruthy();
+    expect(screen.queryByText('Download interrupted')).toBeNull();
+  });
+});
+
+describe('a download the server refuses before any data', () => {
+  // The rows are what main really returns: its manifest is written before the first byte, so a refused
+  // download is an unfinished row (pinned by tests/model-manager.test.ts).
+  it('says why once, on its Installed row, and the reason does not come back after deleting it', async () => {
+    const row = {
+      id: 'M-Q4_K_M', sizeBytes: 0, quant: 'Q4_K_M', quantDescription: null, parts: 1, status: 'unfinished',
+      partsPresent: 0, totalSizeBytes: 5e9, repo: 'o/M-GGUF',
+    };
+    let rows: unknown[] = [];
+    const c = claude([], {
+      installed: vi.fn(async () => rows),
+      curated: vi.fn().mockResolvedValue([{ id: 'm', label: 'Model M', hfRepo: 'o/M-GGUF', quantDefault: 'Q4_K_M', notes: '' }]),
+      quants: vi.fn().mockResolvedValue([{ quant: 'Q4_K_M', description: '', files: ['M-Q4_K_M.gguf'], totalSizeBytes: 5e9, sha256ByFile: {}, fit: { fit: 'ok', label: 'ok', breakdown: { modelBytes: 5e9, contextBytes: 1, contextLength: 1 } } }]),
+      delete: vi.fn(async () => { rows = []; }),
+    });
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getByText('Download')).toBeTruthy());
+    rows = [row];
+    await act(async () => { c.push({ ...progress, receivedBytes: 0, state: 'error', message: 'Hugging Face responded with HTTP 403.' }); });
+    expect(screen.getAllByText('Hugging Face responded with HTTP 403.')).toHaveLength(1);
+    expect(screen.getByText('Resume')).toBeTruthy();
+    fireEvent.click(screen.getByText('Delete'));
+    await act(async () => { fireEvent.click(screen.getByText('Delete download')); });
+    expect(screen.queryByText('Resume')).toBeNull();
+    expect(screen.queryByText('Hugging Face responded with HTTP 403.')).toBeNull();
+    expect(screen.getByText('Download')).toBeTruthy();
+  });
+});
+
+describe('search and listing dead ends', () => {
+  it('a failed search claims no cause and can be tried again', async () => {
+    const search = vi.fn().mockRejectedValueOnce(new Error('HTTP 500')).mockResolvedValue([{ repo: 'o/Empty-GGUF', downloads: 3 }]);
+    claude([], { search, quants: vi.fn().mockResolvedValue([]) });
+    render(<LocalModelBrowser />);
+    await waitFor(() => expect(screen.getByLabelText('Search models')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Search models'), { target: { value: 'empty' } });
+    await waitFor(() => expect(screen.getByText("Couldn't search Hugging Face.")).toBeTruthy());
+    fireEvent.click(screen.getByText('Try again'));
+    await waitFor(() => expect(screen.getByText('o/Empty-GGUF')).toBeTruthy());
+    // a repo whose file names cannot be read says so instead of opening blank
+    fireEvent.click(screen.getByText('o/Empty-GGUF'));
+    await waitFor(() => expect(screen.getByText("YouCoded can't download any file on this page.")).toBeTruthy());
+  });
+});
+
+describe('typed settings are not lost', () => {
+  it('Escape in a model\'s settings saves what was typed', async () => {
+    const setSettings = vi.fn().mockResolvedValue(null);
+    claude([], {
+      settings: vi.fn().mockResolvedValue({ contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '' }),
+      setSettings,
+    });
+    const onClose = vi.fn();
+    render(<EscCloseProvider><ModelSettingsDialog open modelId="m" name="M" onClose={onClose} /></EscCloseProvider>);
+    await waitFor(() => expect(screen.getByLabelText('Context length for this model')).toBeTruthy());
+    const box = screen.getByLabelText('Context length for this model');
+    fireEvent.change(box, { target: { value: '8192' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Escape' }); });
+    expect(onClose).toHaveBeenCalled();
+    expect(setSettings).toHaveBeenCalledWith('m', { contextLength: 8192 });
+  });
+
+  it('Enter in the local app address box connects', async () => {
+    const connectLocalApp = vi.fn().mockResolvedValue({ ok: true });
+    (globalThis as any).window.claude = { firstRun: { connectLocalApp }, models: { detectEndpoints: vi.fn().mockResolvedValue([]) } };
+    render(<LocalAppConnect onBack={() => {}} />);
+    const box = screen.getByLabelText(/address/i);
+    fireEvent.change(box, { target: { value: 'http://localhost:8080/v1' } });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+    expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:8080/v1', 'http://localhost:8080/v1');
+  });
+});

@@ -212,8 +212,8 @@ export interface CcBackgroundRun {
 }
 
 /**
- * "The page before this one": `offset` is the byte where its page STARTS (native sessions carry an array index; the
- * renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
+ * "The page before this one": `offset` is the byte where its page STARTS (built-in chats with helpers carry an array
+ * index instead, and `path` says which; the renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
  */
 /** Payload for the TRANSCRIPT_PAGE request. `beforeCursor: null` = newest page. */
 export interface TranscriptPageRequest {
@@ -1017,6 +1017,14 @@ export interface BuddyShowResult {
   reason?: string;
 }
 
+/** A screen only the main window has, asked for from a buddy button. */
+type BuddyScreen = 'resume' | 'providers' | 'model';
+/** `keyBox`: open the OpenRouter key box too ("Paste a new key").
+ *  @public (app-channel-types.ts and preload.ts, by import()) */
+export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
+/** What main forwards to the main window for `show`. */
+export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; sessionId: string | null };
+
 /** @public (backend-contract.ts, by import()) */
 export interface BuddyApi {
   // The Linux/KDE helper. Optional because this screen also runs in remote browsers and Android, where `?.()` should
@@ -1039,7 +1047,8 @@ export interface BuddyApi {
   onAttentionSummary(cb: (summary: AttentionSummary) => void): () => void;
   // Main hides, captures, restores and pushes the PNG path on BUDDY_ATTACH_FILE.
   captureDesktop(): Promise<string | null>;
-  onAttachFile(cb: (filePath: string) => void): () => void;
+  /** Null: the capture failed. */
+  onAttachFile(cb: (filePath: string | null) => void): () => void;
   // ── Buddy upgrades (action bar, dismiss, dock/peek) ──
   /** Fire-and-forget: mascot renderer signals drag release (edge-snap check). */
   dragEnded(): void;
@@ -1048,7 +1057,7 @@ export interface BuddyApi {
    *  through to whatever is behind (Windows/macOS). */
   mascotHit(over: boolean): void;
   /** Restore + focus main; a buddy resume is re-resolved through main's admission flow. */
-  openMain(request?: { resume: string }): Promise<void>;
+  openMain(request?: BuddyOpenMainRequest): Promise<void>;
   /** Hide the buddy for this app run only (preference stays enabled). */
   dismiss(): Promise<void>;
   getStatus(): Promise<{ dismissed: boolean; visible: boolean }>;
