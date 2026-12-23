@@ -1,5 +1,5 @@
-// A phone browser's own copy of a picture it uploaded, so its attachment card can show it (file:// only works on desktop).
-// This page load only; nothing is read from the computer.
+// Pictures for attachment cards on a phone browser, where file:// cannot reach the computer: its own copy of one it
+// uploaded, or the one the card asked the computer for. This page load only.
 const previews = new Map<string, string>();
 /** Oldest released past this. */
 const MAX_KEPT = 20;

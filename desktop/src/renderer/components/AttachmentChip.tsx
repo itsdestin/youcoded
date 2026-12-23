@@ -70,13 +70,14 @@ function fileUrl(path: string): string {
   return `file://${path.replace(/\\/g, '/')}`;
 }
 
-async function pictureFromComputer(path: string): Promise<string | undefined> {
+/** Keeps the computer's picture where attachmentPreviewFor finds it; false = not available. */
+async function pictureFromComputer(path: string): Promise<boolean> {
   const res = await window.claude.artifacts.readBinary(path, { raw: true }).catch(() => null); // benign: the card shows the file-type picture instead
   // An older computer sends text instead of bytes; its card keeps the file-type picture.
-  if (!res?.ok || !('bytes' in res) || !res.bytes) return undefined;
+  if (!res?.ok || !('bytes' in res) || !res.bytes) return false;
   const ext = fileExtension(path).toLowerCase();
   rememberAttachmentPreview(path, new Blob([res.bytes as BlobPart], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext}` }));
-  return attachmentPreviewFor(path);
+  return attachmentPreviewFor(path) !== undefined;
 }
 
 /** Fallback preview: type glyph and extension. */
@@ -94,14 +95,14 @@ function GlyphPreview({ path }: { path: string }) {
 function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
   const kind = previewKind(path);
   const [imgFailed, setImgFailed] = useState(false);
-  const [fetched, setFetched] = useState<string | undefined>();
+  const [fetched, setFetched] = useState(false); // the draw after it finds the picture in attachmentPreviewFor
   const head = useFileHead(path, kind === 'markdown' || kind === 'text');
 
   if (kind === 'image' && !imgFailed) {
     return (
       <img
         // A phone-picked picture shows from the browser's own copy.
-        src={imageSrc ?? fetched ?? attachmentPreviewFor(path) ?? fileUrl(path)}
+        src={imageSrc ?? attachmentPreviewFor(path) ?? fileUrl(path)}
         alt=""
         loading="lazy"
         className="w-full h-full object-cover"
@@ -109,7 +110,7 @@ function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
         onError={() => {
           // A paired screen cannot open the computer's file by address, so it asks for the picture itself, once.
           if (fetched || !isRemoteMode()) { setImgFailed(true); return; }
-          void pictureFromComputer(path).then((url) => { if (url) setFetched(url); else setImgFailed(true); });
+          void pictureFromComputer(path).then((got) => { if (got) setFetched(true); else setImgFailed(true); });
         }}
       />
     );
