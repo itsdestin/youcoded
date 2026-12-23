@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import FolderSwitcher from '../src/renderer/components/FolderSwitcher';
 import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
+import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 
 const folders = [{ path: '/home/me/proj', nickname: 'proj', addedAt: 1, exists: true }];
 let list: ReturnType<typeof vi.fn>;
@@ -58,4 +59,20 @@ describe('the project picker never stays silently empty', () => {
     expect(screen.getAllByText('proj').length).toBeGreaterThan(0);
     expect(screen.queryByText("Couldn't load your projects.")).toBeNull();
   });
+});
+
+// Only the buddy window adds a folder from here.
+it('a folder that could not be added says so', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  list.mockResolvedValue(folders);
+  (window as any).claude.dialog = { openFolder: vi.fn(async () => '/home/me/new') };
+  (window as any).claude.folders.add = vi.fn(async () => { throw new Error('disk full'); });
+  const said: string[] = [];
+  const hear = (e: Event) => said.push((e as CustomEvent<{ message: string }>).detail.message);
+  window.addEventListener(APP_NOTICE_EVENT, hear);
+  await mount();
+  await openList();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Browse for folder…' })); });
+  window.removeEventListener(APP_NOTICE_EVENT, hear);
+  expect(said).toEqual(["Couldn't add the folder."]);
 });

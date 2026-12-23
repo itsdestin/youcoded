@@ -10,6 +10,7 @@ import { FIELD_TRIGGER_STATES } from './ui/field';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { NO_FOLDER_CWD, NO_FOLDER_DIR_NAME } from '../../shared/no-folder';
 import { POPOVER_Z } from './overlays/Overlay';
+import { announceFailed } from '../utils/announce';
 
 interface SavedFolder {
   path: string;
@@ -340,8 +341,8 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                       onChange(folder);
                       setOpen(false);
                     }
-                  } catch {
-                    // Cancel resolves to null above; a thrown error is a no-op.
+                  } catch (err) {
+                    announceFailed('add the folder', err); // Cancel resolves to null above, so this is a real failure
                   }
                 }}
                 className="w-full px-2.5 py-2 text-xs text-fg-dim hover:bg-inset hover:text-fg transition-colors flex items-center justify-center gap-1.5"
