@@ -41,7 +41,7 @@ describe.skipIf(process.platform === 'win32')('a delete command', () => {
     expect(r.isError).toBeFalsy();
     await expect(fs.access(path.join(work, 'shopping.md'))).rejects.toThrow();
     expect(r.text).toContain('Kept a copy of 2 deleted files');
-    expect(r.text).toContain('node_modules folders are not copied.');
+    expect(r.text).toContain('node_modules and .git folders are not copied.');
     expect(r.text).toContain('Some deleted files have no copy');
     expect(r.text.trimEnd().endsWith(']')).toBe(true);
 
@@ -66,6 +66,25 @@ describe.skipIf(process.platform === 'win32')('a delete command', () => {
     const r = await BashTool.execute({ command: 'rm --no-such-flag shopping.md' }, ctx());
     expect(r.text).not.toContain('Kept a copy');
     expect((await listSessionFiles('chat1', work)).artifacts).toEqual([]);
+  });
+
+  it('still runs when a name is not a usable pattern', async () => {
+    const r = await BashTool.execute({ command: 'rm -f [z-a] ; rm shopping.md' }, ctx());
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('Kept a copy of 1 deleted file:');
+    await expect(fs.access(path.join(work, 'shopping.md'))).rejects.toThrow();
+  });
+
+  it('never copies git data', async () => {
+    await fs.mkdir(path.join(work, 'repo', '.git'), { recursive: true });
+    await fs.writeFile(path.join(work, 'repo', '.git', 'config'), 'x');
+    await fs.writeFile(path.join(work, 'repo', 'a.txt'), 'a');
+    const kept: string[] = [];
+    const copy = await copyBeforeDelete(namedDeleteTargets('rm -rf repo', { cwd: work, home: tmp }),
+      async (f) => { kept.push(path.basename(f)); return true; });
+    expect(kept).toEqual(['a.txt']);
+    await fs.rm(path.join(work, 'repo'), { recursive: true });
+    expect((await copy.settle()).skippedInternal).toBe(true);
   });
 
   it('follows cd and wildcards', async () => {

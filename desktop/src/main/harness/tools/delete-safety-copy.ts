@@ -110,7 +110,7 @@ function segmentPattern(segment: string): RegExp {
 }
 
 /** The existing paths a wildcard target stands for. */
-async function expand(target: string, limit: number): Promise<string[]> {
+async function expand(target: string, limit: number, deadline: number): Promise<string[]> {
   if (!WILD.test(target)) return [target];
   const root = path.parse(target).root;
   let found = [root];
@@ -119,6 +119,7 @@ async function expand(target: string, limit: number): Promise<string[]> {
     const pattern = segmentPattern(segment);
     const next: string[] = [];
     for (const dir of found) {
+      if (next.length > limit || Date.now() > deadline) break;
       // benign: a folder that cannot be listed matches nothing, so nothing is claimed for it.
       for (const name of await fsp.readdir(dir).catch(() => [] as string[])) {
         if ((name.startsWith('.') && !segment.startsWith('.')) || !pattern.test(name)) continue;
@@ -136,8 +137,8 @@ export interface SafetyCopyResult {
   deleted: string[];
   /** Files that are gone now and have no copy. */
   uncopied: number;
-  /** A node_modules folder was deleted and, on purpose, not copied. */
-  skippedModules: boolean;
+  /** Something in a node_modules or .git folder was deleted and, on purpose, not copied. */
+  skippedInternal: boolean;
 }
 
 /**
@@ -151,7 +152,7 @@ export async function copyBeforeDelete(
   const deadline = Date.now() + max.maxMs;
   const kept: string[] = [];
   const missed: string[] = [];
-  const modules: string[] = [];
+  const internal: string[] = [];
   const seen = new Set<string>();
   let bytes = 0;
   const full = () => seen.size >= max.maxFiles || bytes >= max.maxBytes || Date.now() > deadline;
@@ -161,9 +162,11 @@ export async function copyBeforeDelete(
     const st = await fsp.lstat(file).catch(() => null);
     // A link is removed, never what it points to.
     if (!st || st.isSymbolicLink() || seen.has(file)) return;
+    // Installed packages and git's own data are never copied: not the person's files, and .git/config can hold a token.
+    if (file.split(path.sep).includes('.git')) { internal.push(file); return; }
     if (st.isDirectory()) {
       if (!recursive) return;
-      if (path.basename(file) === 'node_modules') { modules.push(file); return; }
+      if (path.basename(file) === 'node_modules') { internal.push(file); return; }
       // benign: a folder that cannot be listed is one missed item, reported if it goes.
       const names = await fsp.readdir(file).catch(() => null);
       if (!names) { missed.push(file); return; }
@@ -186,7 +189,12 @@ export async function copyBeforeDelete(
   };
 
   for (const t of targets) {
-    for (const file of await expand(t.path, max.maxFiles)) await visit(file, t.recursive);
+    // Never rejects: the command must run whatever a name does to the copying (`[z-a]` is not a pattern).
+    try {
+      for (const file of await expand(t.path, max.maxFiles, deadline)) await visit(file, t.recursive);
+    } catch (e) {
+      log('WARN', 'FileVersions', 'a delete target could not be copied', { error: String((e as Error).message) });
+    }
   }
 
   const gone = async (file: string) => fsp.lstat(file).then(() => false, (e: NodeJS.ErrnoException) => e.code === 'ENOENT');
@@ -199,7 +207,7 @@ export async function copyBeforeDelete(
       return {
         deleted: await onlyGone(kept),
         uncopied: (await onlyGone(missed)).length,
-        skippedModules: (await onlyGone(modules)).length > 0,
+        skippedInternal: (await onlyGone(internal)).length > 0,
       };
     },
   };
@@ -210,7 +218,7 @@ export function safetyCopyNote(r: SafetyCopyResult, listed: boolean): string {
   const lines: string[] = [];
   const n = r.deleted.length;
   if (n && listed) lines.push(`Kept a copy of ${n} deleted file${n === 1 ? '' : 's'}: the person can put ${n === 1 ? 'it' : 'them'} back from Session files (Show deleted).`);
-  if (r.skippedModules) lines.push('node_modules folders are not copied.');
+  if (r.skippedInternal) lines.push('node_modules and .git folders are not copied.');
   if (r.uncopied) lines.push('Some deleted files have no copy (too large, too many, unreadable, or password and key files).');
   return lines.join(' ');
 }

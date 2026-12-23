@@ -13,7 +13,7 @@ const RESTORE_FAILED = "YouCoded couldn't restore this version.";
 
 function why(v: FileVersion): string {
   if (v.reason === 'before-restore') return 'Kept before a restore';
-  if (v.reason === 'deleted') return v.chatName ? `As it was when the chat “${v.chatName}” deleted it` : 'As it was when a command deleted it';
+  if (v.reason === 'deleted') return v.chatName ? `Before the chat “${v.chatName}” ran a delete command` : 'Before a delete command';
   return v.chatName ? `Before the chat “${v.chatName}” changed it` : 'Before the assistant changed it';
 }
 

@@ -4,7 +4,7 @@ export interface FileVersion {
   /** When this content was replaced (ISO). */
   at: string;
   /** 'assistant': kept just before a Write or Edit. 'before-restore': the content a Restore replaced.
-   *  'deleted': the file as it was when a command deleted it. */
+   *  'deleted': the file as it was before a command that names it for deletion. */
   reason: 'assistant' | 'before-restore' | 'deleted';
   bytes: number;
   /** Over the per-file cap: the change is listed, but there is no copy to restore. */
