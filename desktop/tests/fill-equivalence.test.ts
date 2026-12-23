@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { SCENARIOS, runScenario, screenOf } from './helpers/fill-scenarios';
+import { SCENARIOS, runScenario, screenOf, applyPush, newState } from './helpers/fill-scenarios';
 import { fillNew, norm } from './helpers/fill-harness';
 
 const golden = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'fill-golden.json'), 'utf8')) as Record<string, { truth: any; phone: any; window: any }>;
@@ -36,6 +36,11 @@ describe('a screen filled through session:open shows what the old paths showed',
           // Keep the historical golden unchanged; the command now proves its boundary.
           expected.timeline = [...expected.timeline];
           expected.timeline.splice(expected.timeline.indexOf('user: after compaction'), 0, 'marker: Conversation summarized');
+        }
+        if (sc.name === 'native: a provider error ends the turn') {
+          // Deliberate departure from the golden: the half reply is marked Interrupted, on a watching screen and a filled one alike.
+          expected.timeline = expected.timeline.map((l: string) => (l === 'assistant: text(Starting)' ? `${l} [stop=interrupted]` : l));
+          expect(norm(screenOf(run.pushes.reduce(applyPush, newState())))!.timeline).toEqual(expected.timeline);
         }
         expect(got).toEqual(expected);
         // And the old torn-off window: equal wherever it was complete; where it was not, the gap is named (and the new path is the better one).
