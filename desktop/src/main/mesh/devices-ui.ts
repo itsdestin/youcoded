@@ -479,8 +479,10 @@ export class MeshDevicesUi {
     if (before && !before.isThisDevice && before.deviceName) this.#filesOn.set(chatId, before.deviceName);
     const filesOn = this.#filesOn.get(chatId) ?? null;
     // WHY the device the chat runs on gives it away when it is on (only it knows the last line, and whether a reply is being written there). "Continue here" alone takes a chat: the device is off, or nobody runs it.
-    if (before && !before.isThisDevice && before.deviceName && before.deviceOnline) {
-      const r = await svc.moveChatTo(svc.status().deviceId, chatId, false, undefined, { start: false, talk: projectMissing });
+    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, undefined, { start: false, talk: projectMissing }) : null;
+    // WHY 'offline' takes it here after all: nothing could even be sent to that device, so it is silent AND not connected, whatever the list still showed
+    if (before && asked && !(!asked.ok && asked.reason === 'offline')) {
+      const r = asked;
       if (!r.ok) {
         // WHY looked into and not guessed (two devices wanting one chat): the cause is told only when it is KNOWN, i.e. the chat now runs somewhere else than before
         const now = r.reason === 'busy' || r.reason === 'stale' ? (await this.chatFacts())?.find((c) => c.chatId === chatId) : undefined;

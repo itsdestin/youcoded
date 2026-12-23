@@ -130,6 +130,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const lost = new Set<string>();
   const seenBy: Record<string, Set<string>> = {};   // mark -> the devices whose screens showed it (what only one device ever had goes with it)
   const lateMarks = new Set<string>();
+  /** Written after the program had exited, by something it started: kept and shown, but no hand-over written before it can hold it. */
+  const afterExit = new Set<string>();
   const skew = (d: string | undefined): number => seq.skew?.[NAMES.indexOf(d ?? '')] ?? 0;
   /** What broke inside a call into the app (the product swallows a throw there), raised after the step. */
   let broke: Broken | null = null;
@@ -195,7 +197,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
       end();
       if (file) exited = { d, marks: marksOf(fs.readFileSync(file, 'utf8')) };
-      if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { lastWords(d, file); void dev[d].svc.chatFeedPoke(); }, 3_000); }
+      if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; lastWords(d, file); for (const m of written.slice(from)) afterExit.add(m.id); void dev[d].svc.chatFeedPoke(); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1 };
     },
@@ -290,7 +292,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const m of written) if (!exempt.has(m.id) && !all.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'late-write-lost' : m.id[1] === 'p' ? 'message-lost' : 'reply-lost', `${m.id} (written on ${m.on}) is on no screen of ${shown}`);
       // (a reply with no "turn took" line after it cannot be told from one still being written: once a device is cut off it may move to the second version, never out of sight)
       for (const m of inMain) if (!main.has(m) && !(cut && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
-      if (!cut) for (const m of written) if (!main.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
+      if (!cut) for (const m of written) if (!main.has(m.id) && !afterExit.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
       if (app[d].open && host === d && app[d].file && !held(d)) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
       // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)

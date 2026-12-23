@@ -250,18 +250,17 @@ describe('the chat does not start on the device it moved to', () => {
   }, 300_000);
 });
 
-describe('a seal left by a move that failed is not used once the chat has gone on', () => {
+describe('what a failed move leaves behind is not used once the chat has gone on', () => {
   it.each(['closed', 'asleep'] as const)('the holder\'s chat %s: a third device\'s move brings every turn', async (how) => {
     const { all, refusing, running, more, move, mainText } = await world(['A', 'B', 'C']);
     refusing.add('B');
     expect(await move('A', 'B')).toMatchObject({ ok: false, reason: 'project-missing' });
-    expect(await who.run('A', () => all.A.svc.sealOf(CHAT)), 'the failed move left a seal').not.toBeNull();
     refusing.clear();
-    await more('after-the-seal');
+    await more('after-the-failure');
     if (how === 'closed') running.clear(); else { all.A.carrier.setOnline(false); running.clear(); await W.elapse(5_000, 500); }
     expect(await move('C', 'B')).toMatchObject({ ok: true });
     expect([...running]).toEqual(['B']);
-    expect(await mainText('B')).toContain('question after-the-seal');
+    expect(await mainText('B')).toContain('question after-the-failure');
   }, 300_000);
 });
 

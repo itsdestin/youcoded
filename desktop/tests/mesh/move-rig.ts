@@ -70,8 +70,8 @@ export async function rig(names: string[] = ['A', 'B']) {
     const say = async (text: string, midMove?: Dev): Promise<void> => {
       const sid = path.basename(file as string, '.jsonl'); const on = runsOn as Dev;
       fs.appendFileSync(file as string, prompt(sid, `Write about ${text}.`)); replying = true; await on.svc.chatFeedPoke();
-      // WHY in sync first: the device that asks has just taken part in a move; the real world hears the takeover at network speed, this one at the speed of the virtual clock (the seal written before each move adds control traffic that must settle too)
-      if (midMove) { await W.inSync(60_000); await W.until(async () => (await midMove.svc.chats()).find((x) => x.chatId === CHAT)?.hostDeviceName === on.name, `${midMove.name} has heard that ${on.name} runs the chat`, 60_000); const r = await midMove.svc.holdForContinue(CHAT, true); expect(r.refused).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
+      // WHY in sync first: the device that asks has just taken part in a move; the real world hears the takeover at network speed, this one at the speed of the virtual clock (the hand-over is control traffic that must settle too)
+      if (midMove) { await W.inSync(60_000); await W.until(async () => (await midMove.svc.chats()).find((x) => x.chatId === CHAT)?.hostDeviceName === on.name, `${midMove.name} has heard that ${on.name} runs the chat`, 60_000); const r = await midMove.svc.moveChatTo(midMove.svc.status().deviceId, CHAT, false, undefined, { start: false }); expect(r).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
       fs.appendFileSync(file as string, Buffer.concat([reply(sid, text), cc.turnDuration(), cc.bookkeeping('last-prompt')])); replying = false; turns.push(text);
       await on.svc.chatFeedPoke();
     };
