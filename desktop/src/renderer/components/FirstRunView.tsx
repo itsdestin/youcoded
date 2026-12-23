@@ -383,7 +383,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
               sentence={stoppedSentence(state)}
               detail={state.lastError}
               // A failed sign-in's reason is a sentence for the person, except a status read that threw.
-              plain={state.prerequisites.some((p) => p.name === 'auth' && p.status === 'failed') && !state.lastError.startsWith('Login check failed')}
+              plain={state.prerequisites.some((p) => p.name === 'auth' && p.status === 'failed') && !state.lastError.startsWith('Couldn’t check the sign-in')}
               busy={busy}
               onRetry={handleRetry}
               onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')

@@ -203,8 +203,8 @@ describe('a sign-in that failed', () => {
   });
 
   it('keeps a failed status read\'s raw text folded', async () => {
-    await view({ ...failed, lastError: 'Login check failed: spawn claude ENOENT' });
-    expect(screen.queryByText('Login check failed: spawn claude ENOENT')).toBeNull();
+    await view({ ...failed, lastError: 'Couldn’t check the sign-in: spawn claude ENOENT' });
+    expect(screen.queryByText('Couldn’t check the sign-in: spawn claude ENOENT')).toBeNull();
     expect(screen.getByRole('button', { name: 'Show details' })).toBeTruthy();
   });
 

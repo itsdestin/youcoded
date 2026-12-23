@@ -918,7 +918,7 @@ describe('FirstRunView — Retry is offered only when something actually failed'
     await waitFor(() => expect(screen.getByText('Setup stopped')).toBeTruthy());
     expect(screen.getByText("Signing in didn't finish.")).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    showDetails();
+    // A sentence written for the person, so it is shown rather than folded.
     expect(screen.getByText('Sign-in timed out. Try again?')).toBeTruthy();
   });
 
