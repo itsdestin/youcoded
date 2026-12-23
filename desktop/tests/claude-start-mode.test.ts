@@ -70,6 +70,18 @@ describe('auto refused by Claude Code', () => {
   });
 });
 
+// Claude Code 2.1.357 names its ask-first mode in the footer instead of drawing no mode at all.
+describe('the ask-first footer', () => {
+  it('reads "manual mode on" as normal', () => {
+    expect(detectPermissionMode('  \u23f8 manual mode on \u00b7 ? for shortcuts')).toBe('normal');
+    expect(detectPermissionMode('\u23f8\x1b[5Gmanual\x1b[12Gmode\x1b[17Gon (shift+tab to cycle)')).toBe('normal');
+  });
+
+  it('ignores the words in a reply', () => {
+    expect(detectPermissionMode('Turn manual mode on to be asked first.')).toBeNull();
+  });
+});
+
 describe('the badge of a session started in auto', () => {
   function reader(mode: string) {
     const records = new SessionRecords({});
