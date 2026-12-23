@@ -452,7 +452,7 @@ function DeviceAddressField({ c, value, onChange }: { c: PageConnectionStatus & 
  * Shown IN PLACE OF the page until every line is approved. When a key must be typed there are
  * two steps: what the page may do, then the key.
  */
-export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: () => void }) {
+export function PageApproval({ page, onNotNow, startAddresses }: { page: PageSummary; onNotNow: () => void; startAddresses?: Record<string, string> }) {
   const all = page.connections ?? [];
   // WHY (pages sharing, approved first-run warning): a page that came from someone else asks for one tick before its program may run;
   // the person's own pages never do (nothing here says "nobody has reviewed" about a page the assistant just made for them).
@@ -486,9 +486,9 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   // Allowing can fail with no keychain (no approval recorded), so say so.
   const [failure, setFailure] = useState<string | null>(null);
   const here = setUpHere();
-  // Each device line's address as typed, starting from the page's suggestion.
+  // Each device line's address as typed, starting from the one the person had allowed before, else the page's suggestion.
   const [addresses, setAddresses] = useState<Record<string, string>>(() =>
-    Object.fromEntries(asking.filter((c) => c.kind === 'device').map((c) => [c.id, (c as { address: string }).address])));
+    Object.fromEntries(asking.filter((c) => c.kind === 'device').map((c) => [c.id, startAddresses?.[c.id] ?? (c as { address: string }).address])));
 
   // Name the address that will actually be allowed; a refused one becomes '' so the sentence
   // never reads it back.
