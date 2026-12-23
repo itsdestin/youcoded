@@ -41,6 +41,8 @@ export async function setBootService(i: BootServiceInput, on: boolean): Promise<
     if (!(await exists(path.join(userUnits(i), APP_UNIT)))) return true;
     await i.run('systemctl', ['--user', 'disable', APP_UNIT]);
     await uninstallUnit(i.configDir, { name: APP_UNIT });
+    // the unpacked copy this made (hundreds of MB); nothing else uses it
+    for (const p of [path.join(i.userData, 'app'), path.join(i.userData, 'pre-start.sh')]) await fs.promises.rm(p, { recursive: true, force: true });
     await i.run('systemctl', ['--user', 'daemon-reload']);
     return true;
   }

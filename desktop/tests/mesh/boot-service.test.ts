@@ -27,6 +27,7 @@ describe('start after a restart', () => {
     calls.length = 0;
     expect(await setBootService(i, false)).toBe(true);
     expect(fs.existsSync(unit)).toBe(false);
+    expect(fs.existsSync(path.join(i.userData, 'app'))).toBe(false);
     expect(calls[0]).toBe(`systemctl --user disable ${APP_UNIT}`);
   });
 
