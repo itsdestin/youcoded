@@ -133,6 +133,14 @@ describe('file edits on disk and more than one window', () => {
     expect(readRecoveryDraft('file:x')).toBeNull();
   });
 
+  it('does not bring back a file edit the window had to make room by dropping', () => {
+    type('small edit');
+    writeRecoveryDraft('file:big', { text: 'b'.repeat(2_200_000) });
+    flushRecoveryDrafts();
+    anotherWindow();
+    expect(readRecoveryDraft('file:x')).toBeNull();
+  });
+
   it('never leaves an older copy to come back when the newest one cannot be kept', () => {
     type('older');
     type('n'.repeat(2_300_000));

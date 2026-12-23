@@ -164,6 +164,7 @@ function putWithRoom(store: Storage, key: string, record: string, room: number):
   while (older.length && (size > room || older.length >= MAX_ENTRIES || Date.now() - older[0].at > MAX_AGE)) {
     const removed = older.shift()!;
     store.removeItem(removed.key);
+    if (store === window.sessionStorage && isFileOnDisk(removed.key)) dropDiskCopy(removed.key); // or clearing it later would miss that copy
     size -= removed.size;
   }
   store.setItem(key, record);
