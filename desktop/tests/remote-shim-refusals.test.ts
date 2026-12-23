@@ -728,18 +728,32 @@ describe('remote-shim — voice gate', () => {
         expect(FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent.length).toBe(before);
       });
 
-      it('download(), stop() and cancel() refuse too', async () => {
+      it('download() refuses too', async () => {
         await expect(voice.download()).rejects.toThrow(/connected to another computer/);
-        await expect(voice.stop()).rejects.toThrow(/connected to another computer/);
-        await expect(voice.cancel()).rejects.toThrow(/connected to another computer/);
       });
 
-      it('onEvent() subscribes to nothing and still returns a usable unsubscribe', async () => {
+      // Turning the phone's own microphone OFF is never refused (#117): pairing mid-sentence left it open.
+      it('stop() and cancel() still reach the phone, so a mic left open by pairing can be closed', async () => {
+        const calls: string[] = [];
+        (window as any).YouCodedHost = { invoke: (_id: string, type: string) => { calls.push(type); } };
+        try {
+          void voice.stop();
+          void voice.cancel();
+          expect(calls).toEqual(['voice:stop', 'voice:cancel']);
+        } finally {
+          delete (window as any).YouCodedHost;
+        }
+      });
+
+      it('onEvent() hears nothing from the computer, and does hear the phone itself', async () => {
         const seen: unknown[] = [];
         const off = voice.onEvent((e: unknown) => seen.push(e));
         const ws = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
-        ws.receive({ type: 'voice:event', payload: { type: 'final', text: 'hello' } });
+        ws.receive({ type: 'voice:event', payload: { type: 'final', text: 'from the computer' } });
         expect(seen).toEqual([]);
+        // The phone's own recogniser answers through the app, not the socket.
+        (window as any).__youcodedHost.event('voice:event', JSON.stringify({ type: 'final', text: 'from the phone' }));
+        expect(seen).toEqual([{ type: 'final', text: 'from the phone' }]);
         expect(() => off()).not.toThrow();
       });
     });

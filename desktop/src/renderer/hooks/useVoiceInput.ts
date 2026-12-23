@@ -7,7 +7,7 @@ import { MIC_REFUSED_SENTENCE } from '../../shared/voice-types';
 import type { VoiceEvent, VoiceReadiness } from '../../shared/voice-types';
 import { isWorkbenchDocument } from '../workbench-mode';
 import { meterLevel, open as openCapture, probe as probeMic, type CaptureHandle } from '../voice-capture';
-import { deviceNoun } from '../platform';
+import { deviceNoun, onConnectionModeChange } from '../platform';
 
 export type VoicePhase = 'idle' | 'listening' | 'finishing';
 
@@ -231,6 +231,16 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     const off = bridge.onEvent(handleEvent);
     return () => { live = false; off(); };
   }, [bridge, handleEvent, probeMicBlock]);
+
+  // The box stays on screen when the phone connects to a computer or leaves it, and the answer above was for before.
+  useEffect(() => {
+    if (!bridge) return;
+    let live = true;
+    const off = onConnectionModeChange(() => {
+      bridge.status().then((r) => { if (live) setReadiness(r); }).catch((err) => { if (live) setError(describe(err)); });
+    });
+    return () => { live = false; off(); };
+  }, [bridge]);
 
   // A blocked mic comes back by itself when a device is plugged in or removed.
   useEffect(() => {
