@@ -16,9 +16,10 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Chip, SectionLabel, SegmentedTabs } from '../ui';
 import { Dialog } from '../ui/Dialog';
 import { useScreenOpen } from '../../shoot-mode';
-import { announceFailed } from '../../utils/announce';
 import { automationsBridge, publishAutomations } from './use-automations';
-import { startWords } from './automation-words';
+import { scheduleWords, startWords } from './automation-words';
+import { announce, announceFailed } from '../../utils/announce';
+import { hostDrafts, rememberDraft } from './chat-drafts';
 import { JobGlyph } from './AutomationDetails';
 import { NO_CONNECTED_SERVICES } from './AutomationPermissions';
 import { LimitInput } from './CheckedInput';
@@ -42,18 +43,28 @@ function sampleDraft(): AutomationSummary {
 
 // WHY memo: it is mounted always and shown only while a draft is open, so the shell's redraws
 // (a session switch) must not rebuild it closed (performance rule 2; busy-app render budget).
-export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({ onOpenBuilder }: { onOpenBuilder?: (job: AutomationSummary) => void }) {
+export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({ onOpenBuilder, onOpenJob }: {
+  onOpenBuilder?: (job: AutomationSummary) => void;
+  onOpenJob?: (jobId: string) => void;
+}) {
   const [draft, setDraft] = useState<AutomationSummary | null>(null);
   useScreenOpen('chat/automation-check', () => setDraft(sampleDraft()));
   // The assistant proposed one in a chat (main/automations/propose.ts): show it. Nothing is saved until Turn on.
-  useEffect(() => automationsBridge()?.onProposed?.((proposed) => setDraft(proposed)), []);
+  // Every change is kept, so closing loses nothing: the chat's button brings it back.
+  const change = (d: AutomationSummary) => { rememberDraft(d); setDraft(d); };
+  useEffect(() => automationsBridge()?.onProposed?.((proposed) => { rememberDraft(proposed); setDraft(proposed); }), []);
+  useEffect(() => hostDrafts((ask) => { if (ask.kind === 'check') setDraft(ask.draft); else onOpenJob?.(ask.jobId); }), [onOpenJob]);
   const close = () => setDraft(null);
   const turnOn = async () => {
     if (!draft) return;
     const b = automationsBridge();
     // A failure leaves the draft on screen: it exists nowhere else.
-    try { if (b) publishAutomations(await b.save({ ...draft, enabled: true })); }
-    catch (e) { announceFailed('turn on the automation', e); return; }
+    try {
+      if (b) {
+        publishAutomations(await b.save({ ...draft, enabled: true }));
+        announce(`Turned on: ${draft.name}, ${scheduleWords(draft.start)}`, { durationMs: 8000, action: { label: 'Open', onClick: () => onOpenJob?.(draft.id) } });
+      }
+    } catch (e) { announceFailed('turn on the automation', e); return; }
     close();
   };
   return (
@@ -64,7 +75,7 @@ export const AutomationCheckDialog = React.memo(function AutomationCheckDialog({
           <Button variant="secondary" size="footer" className="w-full" onClick={() => { onOpenBuilder?.(draft); close(); }}>Edit all settings</Button>
         </div>
       )}>
-      {draft && <CheckBody draft={draft} onChange={setDraft} />}
+      {draft && <CheckBody draft={draft} onChange={change} />}
     </Dialog>
   );
 });
@@ -87,7 +98,7 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
         </div>
         <div className="text-xs text-fg-2 leading-relaxed">{draft.instruction}</div>
         {/* Said before Turn on, so a reminder is not expected to ring (notifications are not built yet). */}
-        <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. What each run did is listed under Automations.</p>
+        <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. It runs only while YouCoded is open and the computer is on. What each run did is listed under Pages, Automations.</p>
       </div>
 
       <section className="flex flex-col gap-2">

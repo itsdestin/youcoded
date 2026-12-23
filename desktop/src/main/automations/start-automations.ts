@@ -13,6 +13,7 @@ import { getPagesService } from '../pages/pages-service';
 import { PAGES_MCP_SERVER_ID, PAGES_ROOTS_ENV, writePagesMcpServer } from '../claude-code-pages-mcp';
 import { createConnection } from '../harness/mcp/mcp-client';
 import { watchProposals } from './propose';
+import { listProjects } from '../artifacts/central-index';
 import { claudeEngine } from './claude-engine';
 import { initAutomationsService, type AutomationsService } from './automations-service';
 import { nativeEngine, type NativeEngineDeps } from './native-engine';
@@ -63,6 +64,7 @@ export function startAutomations(deps: {
   // no such listener to offer).
   noteProposal = watchProposals({
     pages: async () => (await getPagesService()?.listAndWatch()) ?? [],
+    projects: async () => (await listProjects(path.join(os.homedir(), '.claude'))).map((p) => ({ name: path.basename(p.path), path: p.path })),
     modelFor: (sessionId) => {
       const b = deps.nativeBinding(sessionId);
       // A ChatGPT sign-in is a plan, not a bill (decided per model, never per engine: design-review finding 4).

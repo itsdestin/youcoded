@@ -184,6 +184,13 @@ describe('a run’s saved conversation', () => {
     expect(page.ok && new Set(page.events.map((e) => e.sessionId))).toEqual(new Set(['preview:r1']));
   });
 
+  it('leaves the lines written for the app off the run’s replies', async () => {
+    const say = (text: string, partId: string, n: number) => ev('assistant-text', { text, partId }, n);
+    put('r6.jsonl', [ev('user-message', { text: 'do it' }, 1), say('I wrote the file.\n\nSumm', 'a', 2), say('ary: Wrote it.\nTell them: no', 'a', 3), say('Summary: Nothing else.\nTell them: yes', 'b', 4)]);
+    const page = await svc.transcript('one', 'r6');
+    expect(page.ok && page.events.flatMap((e) => (e.type === 'assistant-text' ? [e.data.text] : []))).toEqual(['I wrote the file.', 'Nothing else.']);
+  });
+
   it('reads the copy kept from Claude Code', async () => {
     put('r2.claude.jsonl', [{ type: 'user', uuid: 'x', promptId: 'p', timestamp: '2026-01-01T00:00:00Z', message: { role: 'user', content: 'do it' } }]);
     const page = await svc.transcript('one', 'r2');

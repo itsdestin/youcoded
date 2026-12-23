@@ -25,7 +25,7 @@ export const PROPOSE_AUTOMATION_DESCRIPTION = [
   'List in `permissions` only what the task needs, each as narrow as it can be: a folder (to look, or to change), one exact command (use * only for the part that changes, such as a file name), one website, or the page’s own information. Set mode "ask" for anything that sends, deletes, pays or cannot be undone, and "allow" for the rest.',
   'Anything not listed is refused during a run, so a missing permission means a skipped step.',
   // True until automation notifications are built.
-  'A run cannot send the person a notification, message or alarm yet. If they want to be reminded or told, say so plainly before proposing it, and that what each run did is listed under Automations.',
+  'A run cannot send the person a notification, message or alarm yet. If they want to be reminded or told, say so plainly before proposing it, and that what each run did is listed under Pages, Automations.',
   'A run cannot search the web: it can only open the websites listed in `permissions`. If the task needs searching (news, research, prices with no known page), say so plainly and agree on the websites to visit before proposing it.',
   'A run cannot use connected services such as a calendar or email. If the task needs one, tell the person that plainly instead of proposing an automation that would run without it.',
 ].join(' ');
@@ -126,6 +126,18 @@ function toolOf(raw: unknown, n: number): AutomationTool | string {
   return 'Each permission needs `kind`: "folder", "command", "site", "page-read" or "page-write".';
 }
 
+/** The draft's id, worked out from the chat's own record of the step, so the chat's button, the popup and the
+ *  saved automation all name the same thing, after a restart too. Some models repeat step ids, hence the words. */
+export function proposalDraftId(toolUseId: string, input: unknown): string {
+  const i = (input ?? {}) as { name?: unknown; instruction?: unknown };
+  let a = 0x811c9dc5, b = 0x01000193;
+  for (const c of `${toolUseId}\n${String(i.name)}\n${String(i.instruction)}`) {
+    a = Math.imul(a ^ c.charCodeAt(0), 16777619);
+    b = Math.imul(b ^ c.charCodeAt(0), 2246822519);
+  }
+  return `job-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+}
+
 export interface ProposalContext {
   /** A fresh id for the draft. */
   id: string;
@@ -133,6 +145,8 @@ export interface ProposalContext {
   model: { name: string; runsOn: NonNullable<AutomationSummary['runsOn']>; subscription: boolean };
   /** The page named by `page`, when it exists in the library. */
   page?: AutomationLink;
+  /** The project whose folder it may change files in. */
+  project?: AutomationLink;
 }
 
 /** The model an automation starts on when nothing says which: a new one, and a proposal from an unknown chat. */
@@ -161,7 +175,7 @@ export function draftFromProposal(raw: unknown, ctx: ProposalContext): { ok: tru
     ok: true,
     draft: {
       id: ctx.id, name, instruction, start, tools,
-      links: ctx.page ? [ctx.page] : [],
+      links: [ctx.page, ctx.project].filter((l): l is AutomationLink => !!l),
       model: ctx.model.name, runsOn: ctx.model.runsOn, subscription: ctx.model.subscription,
       // A new automation's starting settings (plan-b#E-prefill): wait for me until its next run, then skip
       // that step; a missed run runs once on wake; due while running skips the new run; anything unlisted
