@@ -210,6 +210,8 @@ export class BrowserService extends EventEmitter {
   private browserIdleTimer: NodeJS.Timeout | null = null;
   private closingOnPurpose = false;
   private crashReopenedAt = -Infinity;
+  /** Downloads still arriving, by the panel's download id. */
+  private saving = new Map<number, import('playwright-core').Download>();
   private readonly cachedVersions = new Map<string, string | null>();
   private readonly watchers = new Map<string, LiveView>();
   private readonly blankToClose = new Set<Page>();
@@ -378,6 +380,8 @@ export class BrowserService extends EventEmitter {
     if (!this.context || this.openTabCount() > 0) return;
     this.browserIdleTimer = setTimeout(() => {
       this.browserIdleTimer = null;
+      // A download still arriving would be lost with the browser: look again later.
+      if (this.saving.size) return this.armBrowserIdle();
       if (this.openTabCount() === 0 && !this.anyBusy()) void this.stop();
     }, this.opts.browserIdleMs ?? BROWSER_IDLE_MS);
     this.browserIdleTimer.unref?.();
@@ -1212,6 +1216,7 @@ export class BrowserService extends EventEmitter {
       this.emitState(sessionId);
     };
     let reserved: string | undefined;
+    this.saving.set(id, dl);
     try {
       show('saving');
       const dir = theirs ? this.opts.downloadsDir! : path.join(this.opts.rootDir, 'downloads', safeId(sessionId));
@@ -1234,6 +1239,7 @@ export class BrowserService extends EventEmitter {
     } finally {
       // WHY: the file exists on disk now (or the download failed), so the name no longer needs holding.
       if (reserved) reservedDownloadPaths.delete(reserved);
+      this.saving.delete(id);
     }
   }
 

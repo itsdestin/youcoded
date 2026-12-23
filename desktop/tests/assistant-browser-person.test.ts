@@ -408,3 +408,22 @@ describe('the browser itself crashing', () => {
     expect(svc.run).toBe('stopped');
   });
 });
+
+describe('the browser resting while a download arrives', () => {
+  it('stays up until the download has finished', async () => {
+    const { service, page } = setup({ browserIdleMs: 20 });
+    const svc = service as any;
+    svc.context = { close: vi.fn(async () => {}) };
+    svc.run = 'running';
+    let finish!: () => void;
+    page.handlers.download({ suggestedFilename: () => 'big.iso', saveAs: (to: string) => new Promise<void>((r) => { finish = () => { fs.writeFileSync(to, 'x'); r(); }; }) });
+    // The tab that started it is gone.
+    svc.sessions.get('s').pages = [];
+    const stop = vi.spyOn(service, 'stop').mockResolvedValue(undefined);
+    svc.armBrowserIdle();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(stop).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+  });
+});
