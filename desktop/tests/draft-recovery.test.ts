@@ -135,7 +135,7 @@ describe('file edits on disk and more than one window', () => {
 
   it('does not bring back a file edit the window had to make room by dropping', () => {
     type('small edit');
-    writeRecoveryDraft('file:big', { text: 'b'.repeat(2_200_000) });
+    writeRecoveryDraft('file:big', { text: 'b'.repeat(2_249_850) });
     flushRecoveryDrafts();
     anotherWindow();
     expect(readRecoveryDraft('file:x')).toBeNull();
