@@ -1,7 +1,7 @@
 // The synced device list: the "Devices" tab inside Backup & sync.
 import { useState, useCallback, useRef } from 'react';
 import { useEscClose } from '../hooks/use-esc-close';
-import { Button, CARD_LEVEL_2, FieldError, TextInput } from './ui';
+import { Button, CARD_LEVEL_2, ErrorState, FieldError, TextInput } from './ui';
 import { deviceActivityLabel } from './device-activity-label';
 import { Tooltip } from './ui';
 
@@ -28,7 +28,7 @@ export interface DeviceRow {
   self: boolean;
 }
 
-export function DevicesTab({ devices, onRename, onRemove, syncInProgress, lastSyncByDevice, lastSyncEpoch }: { devices: DeviceRow[] | null; onRename: (id: string, name: string) => void; onRemove: (id: string) => Promise<string | null>; syncInProgress: boolean; lastSyncByDevice?: Record<string, number>; lastSyncEpoch: number | null }) {
+export function DevicesTab({ devices, loadFailed, onReload, onRename, onRemove, syncInProgress, lastSyncByDevice, lastSyncEpoch }: { devices: DeviceRow[] | null; loadFailed?: boolean; onReload?: () => void; onRename: (id: string, name: string) => void; onRemove: (id: string) => Promise<string | null>; syncInProgress: boolean; lastSyncByDevice?: Record<string, number>; lastSyncEpoch: number | null }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   // Removal is recoverable (a live device re-registers), so a plain inline confirm.
@@ -60,6 +60,11 @@ export function DevicesTab({ devices, onRename, onRemove, syncInProgress, lastSy
     if (current && current.name === name) return;
     onRename(id, name);
   }, [draft, devices, onRename]);
+
+  // A failed read says so: "No devices yet" would claim the list is empty.
+  if (loadFailed && onReload && !devices?.length) {
+    return <ErrorState variant="inline" message={'Couldn\u2019t load your devices.'} onRetry={onReload} />;
+  }
 
   // null = not loaded; [] = loaded and empty.
   if (devices !== null && devices.length === 0) {

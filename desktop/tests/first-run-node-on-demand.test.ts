@@ -108,6 +108,23 @@ describe('"Log in with Claude" installs Node.js first', () => {
   });
 });
 
+describe('"Log in with Claude" Cancel while Node.js installs', () => {
+  it('does not go on to install Claude Code', async () => {
+    let finish: (r: { success: boolean }) => void = () => {};
+    m.ensureNode.mockReturnValue(new Promise((r) => { finish = r; }) as never);
+    const fr = new FirstRunManager();
+    fr.forceStep('AUTHENTICATE');
+    const p = fr.handleOAuthLogin();
+    await vi.waitFor(() => expect(m.ensureNode).toHaveBeenCalled());
+    await fr.cancelAuth();
+    finish({ success: true });
+    await expect(p).resolves.toEqual({ url: null });
+    expect(m.installClaude).not.toHaveBeenCalled();
+    expect(row(fr, 'claude').status).not.toBe('installing');
+    expect(row(fr, 'node').status).not.toBe('installing');
+  });
+});
+
 describe('"Log in with Claude" waits long enough to make an account', () => {
   it('watches for the finished sign-in for 5 minutes, not 2', async () => {
     m.detectNode.mockResolvedValue({ installed: true, version: 'v22' });

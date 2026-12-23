@@ -189,7 +189,8 @@ export function createSyncMocks(ctx: MockContext) {
   // Shapes: SettingsPanel.tsx RemoteConfig / TailscaleInfo / ClientInfo.
   const remoteClients = remoteSwitch === 'connected'
     ? [{ id: 'c-phone', ip: '100.64.0.74', connectedAt: Date.now() - 600_000 }] : [];
-  let remoteConfig = { enabled: true, port: 7842, hasPassword: true, keepAwakeHours: 4, clientCount: remoteClients.length };
+  // `?remote=off`: set up, but the server is switched off.
+  let remoteConfig = { enabled: remoteSwitch !== 'off', port: 7842, hasPassword: true, keepAwakeHours: 4, clientCount: remoteClients.length };
   // The real setters resolve void; the mock returns the config so the change shows. `?remoteDevices=paired
   // expired`.
   const deviceSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('remoteDevices') : null;
@@ -225,7 +226,7 @@ export function createSyncMocks(ctx: MockContext) {
     setPassword: async () => { remoteConfig = { ...remoteConfig, hasPassword: true }; return remoteConfig; },
     detectTailscale: async () => ({ installed: true, connected: true, ip: '100.64.0.75', hostname: 'demo-laptop', url: 'http://demo-laptop:7842' }),
     getClientCount: async () => remoteClients.length,
-    getStatus: async () => ({ state: 'listening', port: 7842, clientCount: remoteClients.length }),
+    getStatus: async () => ({ state: remoteConfig.enabled ? 'listening' : 'stopped', port: 7842, clientCount: remoteClients.length }),
     onStatus: () => () => {},
     devices: {
       list: async () => deviceSwitch ? pairedDevices : remoteClients.map((c, i) => ({ id: c.id, name: i === 0 ? 'My phone' : 'My tablet', online: i === 0, createdAt: 0, lastSeenAt: 0 })),
