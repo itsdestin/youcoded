@@ -46,11 +46,21 @@ describe('App on a phone: a terminal chat', () => {
     const box = document.querySelector<HTMLTextAreaElement>('textarea.input-bar-textarea')!;
     expect(box).toBeTruthy();
     expect(box.disabled).toBe(false);
+    expect(box.placeholder).toBe('Type a command...');
     expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Esc')).toBe(true);
     expect(document.querySelector('[data-model-chip]')).toBeNull();
     await act(async () => { fireEvent.change(box, { target: { value: 'ls -la' } }); });
     await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
     await app.wait(100);
     expect(sent).toContainEqual(['shell-1', 'ls -la\r']);
+    // A path starts with "/": it is not a command list being opened, in this chat or the next one looked at.
+    await act(async () => { fireEvent.change(box, { target: { value: '/' } }); });
+    await act(async () => { fireEvent.change(box, { target: { value: '/bin/ls' } }); });
+    await act(async () => { fireEvent.keyDown(box, { key: 'Enter' }); });
+    await app.wait(100);
+    expect(sent).toContainEqual(['shell-1', '/bin/ls\r']);
+    await app.switchTo(app.sessionIds[0]);
+    await app.wait(500);
+    expect(document.querySelector('.layer-scrim.opacity-100[data-layer="1"]')).toBeNull();
   });
 });
