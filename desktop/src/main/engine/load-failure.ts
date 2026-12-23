@@ -118,6 +118,18 @@ export function classifyLoadFailure(input: { status: number | null; routerMessag
   return { kind: 'unknown', code: 'unknown-load-failure', plain: words || 'The model could not be loaded.', engineWords: words };
 }
 
+/** A missing drive is a known fact, not inferred from the engine's words. */
+export function driveAwayFailure(drive: string, engineWords: string): LoadFailure {
+  return { kind: 'permanent', code: 'drive-away', plain: `${drive} isn't connected. Plug it in to load this model.`, engineWords };
+}
+
+/** The failure as an error the chat card reads the way it reads the engine's own verdict (classifyFailure). */
+export function loadFailureError(f: LoadFailure): Error {
+  return Object.assign(new Error(f.plain), {
+    data: { error: { type: 'model_load_failed', metadata: { loadFailure: { kind: f.kind, code: f.code, plain: f.plain, words: f.engineWords } } } },
+  });
+}
+
 /** How the failure is stored as a model's `lastLoadError` and shown in model settings: the plain sentence, then the
  *  engine's own words in brackets when they say more than the plain sentence does. */
 export function loadFailureText(f: LoadFailure): string {

@@ -59,6 +59,7 @@ export function SessionTagsChip({ sessionId, sessionName }: { sessionId: string 
       <SessionDetailsDialog open={open} onClose={() => setOpen(false)}>
         <SessionDetails
           name={sessionName || 'Untitled session'}
+          chat={sessionId ? { sessionId } : undefined}
           onRename={sessionId ? () => setRenaming(true) : undefined}
           appliedIds={meta.tags}
           onToggleTag={meta.setTag}

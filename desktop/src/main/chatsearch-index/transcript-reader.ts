@@ -123,8 +123,11 @@ export async function readTranscriptSlice(req: ChatsearchReadRequest, deps: Read
         ...(req.provider === 'claude' ? { subagentsDir: path.join(path.dirname(chosen), req.id, 'subagents') } : {}),
       });
     const result: SliceCacheEntry = { ok: true, ...page };
-    if (deps.cache.size >= CACHE_MAX) deps.cache.delete(deps.cache.keys().next().value as string);
-    deps.cache.set(key, result);
+    // A page that would not open is not remembered, so asking again reads the file.
+    if (!page.unresolved) {
+      if (deps.cache.size >= CACHE_MAX) deps.cache.delete(deps.cache.keys().next().value as string);
+      deps.cache.set(key, result);
+    }
     return result;
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };

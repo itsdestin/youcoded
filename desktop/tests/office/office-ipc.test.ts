@@ -124,6 +124,27 @@ describe('office IPC channels', () => {
     expect(sessions.get(token)?.senderId).toBe(1);
   });
 
+  // Windows and root ignore the mode bits this uses.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says when a document it opens is read-only', async () => {
+    const file = await aDocx();
+    await fsp.chmod(file, 0o444);
+    await expect(call('office:open', win1, file)).resolves.toMatchObject({ ok: true, readOnly: true });
+    await fsp.chmod(file, 0o644);
+    expect(await call('office:open', win1, file)).not.toHaveProperty('readOnly');
+  });
+
+  it('keeps no version of an empty file: there is nothing to restore', async () => {
+    const file = path.join(dir, 'empty.docx');
+    await writeFile(file, '');
+    registerOfficeIpc(ipc, {
+      getSessions: () => registry, available: async () => true, root: ADDON, userData: path.join(dir, 'userData'),
+      convert: (async (_r: string, _i: string, out: string) => { await writeFile(out, 'BIN'); }) as never,
+    });
+    const { token } = (await call('office:open', win1, file)) as { token: string };
+    await call('office:invoke', win1, token, 'open_file', {});
+    await expect(call('office:versions', win1, file)).resolves.toEqual([]);
+  });
+
   it('refuses an editor request from a window that did not open the document', async () => {
     const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
     await expect(call('office:invoke', win2, token, 'get_current_path', {})).rejects.toThrow('refused');
@@ -517,6 +538,14 @@ describe('the editor asks for a file dialog (Insert → Picture)', () => {
     // one file, as Tauri's dialog answers when multiple is off
     const one = await call('office:invoke', win1, token, 'open_dialog', { multiple: false, filters: PICS });
     expect(typeof one).toBe('string');
+  });
+
+  // TIFF cannot be drawn, so it was picked and then silently not inserted.
+  it('does not offer TIFF files', async () => {
+    const pick = withPicker(null);
+    const { token } = (await call('office:open', win1, await aDocx())) as { token: string };
+    await call('office:invoke', win1, token, 'open_dialog', { filters: PICS });
+    expect(pick).toHaveBeenCalledWith(win1, { multiple: false, filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'ico', 'webp'] }] });
   });
 
   it('answers null when the dialog is cancelled', async () => {

@@ -7,6 +7,8 @@ import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { FirstRunState } from '../src/shared/first-run-types';
 
 vi.mock('../src/renderer/components/brand/BrandLockup', () => ({ BrandWordmark: () => null }));
+const phone = vi.hoisted(() => ({ app: false }));
+vi.mock('../src/renderer/device', async (real) => ({ ...(await real<object>()), inPhoneApp: () => phone.app }));
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
 const base: FirstRunState = { currentStep: 'AUTHENTICATE', prerequisites: [], overallProgress: 45, statusMessage: '', authMode: 'none', authComplete: false };
@@ -102,4 +104,90 @@ it('a reopened setup tells the app it is not a new install', async () => {
     act(() => { vi.advanceTimersByTime(1500); });
     expect(done).toHaveBeenCalledWith(true);
   } finally { vi.useRealTimers(); }
+});
+
+describe('the Installing Antigravity screen', () => {
+  it('has a Cancel that returns to the choices, and a later finish does not start the Google sign-in', async () => {
+    let finish!: (r: unknown) => void;
+    const startAuth = vi.fn();
+    const install = vi.fn(() => new Promise((r) => { finish = r; }));
+    const antigravity = { status: async () => ({ state: 'not-installed', installHere: true }), install };
+    await view({}, { startAuth });
+    // The bridge the screen reads is the one view() built; add Antigravity and draw it again.
+    cleanup();
+    (window as any).claude.antigravity = antigravity;
+    render(<FirstRunView onComplete={() => {}} />);
+    await act(async () => {});
+    const press = async () => {
+      if (!screen.queryByRole('button', { name: /Google Antigravity/ })) fireEvent.click(screen.getByRole('button', { name: /A plan you already pay for/ }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Google Antigravity/ })); });
+    };
+    await press();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Installing Antigravity…')).toBeNull();
+    // Pressing it again goes back to the same download rather than starting a second.
+    await press();
+    expect(screen.getByText('Installing Antigravity…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => { finish({ success: true }); });
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(startAuth).not.toHaveBeenCalled();
+  });
+});
+
+describe('signing in again on an existing install', () => {
+  const line = 'Nothing is ready to answer you. Choose one to keep chatting.';
+
+  it('says why the sign-in screen is back', async () => {
+    await view({ reopened: true });
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it('says nothing of the kind to someone setting up for the first time', async () => {
+    await view({});
+    expect(screen.queryByText(line)).toBeNull();
+  });
+});
+
+describe('the last screen only promises a tour that will happen', () => {
+  const promise = /show you around/;
+  afterEach(() => { phone.app = false; });
+
+  it('promises it to a new computer install', async () => {
+    await view({ currentStep: 'COMPLETE' });
+    expect(screen.getByText(promise)).toBeTruthy();
+  });
+
+  it.each([['someone signing in again', { reopened: true }, false], ['the phone app', {}, true]])('not to %s', async (_who, extra, onPhone) => {
+    phone.app = onPhone;
+    await view({ currentStep: 'COMPLETE', ...extra });
+    expect(screen.getByText("You're all set")).toBeTruthy();
+    expect(screen.queryByText(promise)).toBeNull();
+  });
+});
+
+describe('Enter submits setup’s two text fields', () => {
+  it('the API key, once, however often it is pressed', async () => {
+    const submitApiKey = vi.fn(() => new Promise<void>(() => {}));
+    await view({ authMode: 'apikey' }, { submitApiKey });
+    const box = screen.getByLabelText('API key');
+    fireEvent.change(box, { target: { value: 'sk-ant-api03-abcdefgh' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(submitApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('a local app’s address', async () => {
+    const connectLocalApp = vi.fn(async () => ({ ok: true }));
+    await view({}, { connectLocalApp });
+    (window as any).claude.models = { detectEndpoints: async () => [] };
+    fireEvent.click(screen.getByText('Free, on this computer'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use a local model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use an app on this computer' }));
+    await act(async () => {});
+    const box = screen.getByLabelText('Enter the address for your local endpoint');
+    fireEvent.change(box, { target: { value: 'http://localhost:11434' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(connectLocalApp).toHaveBeenCalledWith('http://localhost:11434', 'http://localhost:11434');
+  });
 });

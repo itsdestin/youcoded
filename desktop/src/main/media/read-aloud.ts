@@ -2,8 +2,8 @@
 // reading is ONE charge, settled at what was spoken, so Stop never pays for the rest.
 // The page asks for sentence groups one paid request at a time (which also works for a paired phone, which gets no pushed audio).
 import type { ProviderConfig } from '../../shared/provider-types';
-import { clampSpeed, type ReadAloudSettings, type TtsSpeakRequest, type TtsSpeakResult } from '../../shared/tts-types';
-import { MediaAbortError, MediaProviderError } from './errors';
+import { clampSpeed, type ReadAloudSettings, type TtsSpeakRequest, type TtsSpeakResult, type TtsHelp } from '../../shared/tts-types';
+import { MediaAbortError, MediaKeyError, MediaProviderError } from './errors';
 import { DEFAULT_SOUND_MAKER_ID, estimateSound, getSoundMaker, listSoundMakers, type SoundMaker } from './catalog';
 import { choosePayingRow } from './account';
 import { formatUsd } from './format';
@@ -49,6 +49,11 @@ interface Reading {
 const IDLED_KEEP = 100;
 /** Stop and a request can cross in either order; a late one must not restart a stopped reading. */
 const STOPPED_KEEP_MS = 10 * 60 * 1000;
+
+function helpFor(e: unknown): TtsHelp | undefined {
+  if (e instanceof MediaKeyError) return 'providers';
+  return e instanceof MediaProviderError && e.kind === 'out-of-credit' && e.billingUrl ? { billingUrl: e.billingUrl } : undefined;
+}
 
 /** The service plainly rejected it, so nothing was billed. */
 function definitelyNotBilled(e: unknown): boolean {
@@ -146,7 +151,7 @@ export class CloudReadAloud {
     const pick = req.sample
       ? await this.choose({ makerId: req.sample.makerId, voice: req.sample.voice })
       : await this.choose(settings);
-    if (!pick) return { ok: false, error: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.', kind: 'no-account' };
+    if (!pick) return { ok: false, error: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.', kind: 'no-account', help: 'providers' };
     let chatKey: string | null;
     if (req.sample) chatKey = SAMPLE_CHAT_KEY;
     else {
@@ -214,12 +219,12 @@ export class CloudReadAloud {
       const est = estimateSound(r.maker, text).usd;
       await this.end(readId);
       if (maybe) await this.recordMaybe(chatKey, rowId, est);
-      return { ok: false, kind: 'failed', error: `${user} The part already read was charged (${formatUsd(spent)}).${maybe ? ' The part that failed may have been charged too.' : ''}` };
+      return { ok: false, kind: 'failed', help: helpFor(e), error: `${user} The part already read was charged (${formatUsd(spent)}).${maybe ? ' The part that failed may have been charged too.' : ''}` };
     }
     this.clear(readId, r);
     const res = await this.d.runner.failed(r.chatKey, r.chargeId, { maker: r.maker, row: null, est: null } as never, e);
     const maybe = res.outcome?.charged === 'maybe';
-    return { ok: false, kind: 'failed', error: `${user} ${maybe ? 'It may have been charged.' : 'Nothing was charged.'}` };
+    return { ok: false, kind: 'failed', help: helpFor(e), error: `${user} ${maybe ? 'It may have been charged.' : 'Nothing was charged.'}` };
   }
 
   /** Reserved, sent, then unconfirmed, so Clear can remove exactly it. */

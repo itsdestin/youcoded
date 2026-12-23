@@ -21,16 +21,19 @@ object MediaOpen {
         "mp3" to "audio/mpeg", "wav" to "audio/wav", "ogg" to "audio/ogg", "m4a" to "audio/mp4", "flac" to "audio/flac", "aac" to "audio/aac",
     )
 
-    fun decide(path: String, home: File): Decision {
+    fun decide(path: String, home: File, userData: File): Decision {
         // WHY canonical: it resolves "..", and a link that leads out of the media folder, before any rule below is judged.
         val file = try { File(path).canonicalFile } catch (e: Exception) { return Decision.Refused(GENERAL_REFUSAL) }
         val root = try { home.canonicalFile } catch (e: Exception) { return Decision.Refused(GENERAL_REFUSAL) }
         if (file.isDirectory) return Decision.Refused("The phone cannot show a folder.")
-        if (!file.path.startsWith(root.path + File.separator)) return Decision.Refused(GENERAL_REFUSAL)
+        // WHY "No folder": a new chat on the phone starts there, outside home, and saves what it makes beside itself.
+        val noFolderMedia = try { File(userData, "${NoFolder.DIR_NAME}/Generated Media").canonicalFile } catch (e: Exception) { return Decision.Refused(GENERAL_REFUSAL) }
+        val inHome = file.path.startsWith(root.path + File.separator)
+        if (!inHome && file.parentFile != noFolderMedia) return Decision.Refused(GENERAL_REFUSAL)
         val parent = file.parentFile ?: return Decision.Refused(GENERAL_REFUSAL)
         // WHY the projects folder (the app's real layout, home/YouCoded/Projects/<project>/…/Generated Media): a folder with that name anywhere else in home (.claude, a cloned repo) is not ours.
         val projects = File(root, "YouCoded/Projects").path + File.separator
-        val inMediaFolder = (parent.name == "Generated Media" && parent.path.startsWith(projects)) || parent == File(root, "Pictures/YouCoded")
+        val inMediaFolder = parent == noFolderMedia || (parent.name == "Generated Media" && parent.path.startsWith(projects)) || parent == File(root, "Pictures/YouCoded")
         if (!inMediaFolder) return Decision.Refused(GENERAL_REFUSAL)
         if (!file.isFile) return Decision.Refused("That file is no longer on the phone.")
         val mime = TYPES[file.extension.lowercase()] ?: return Decision.Refused("The phone has no viewer for that kind of file.")

@@ -19,7 +19,7 @@ import { createTranscriptPager } from './transcript-pager';
 import { HookRelay } from './hook-relay';
 import { IPC, type TranscriptEvent, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
 import { conversationModelOf } from '../shared/model-ids';
-import { setPermissionOverrides, forgetSessionAttention } from './app-signals';
+import { setPermissionOverrides, forgetSessionAttention, setUntrackClosedChat } from './app-signals';
 import { LocalSkillProvider } from './skill-provider';
 import { CommandProvider } from './command-provider';
 import { IntegrationInstaller } from './integration-installer';
@@ -28,6 +28,7 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
+import { bringForward } from './live-window';
 import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
@@ -37,6 +38,7 @@ import { bindAppearance, settleThemeDefault } from './ipc/appearance';
 import { bindWindow } from './ipc/window';
 import { bindShell } from './ipc/shell';
 import { bindApp } from './ipc/app';
+import { bindDev } from './ipc/dev';
 import { bindUi } from './ipc/ui';
 import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
@@ -86,7 +88,7 @@ import { getGithubClient } from './github-client';
 import { log } from './logger';
 import { attachStartupDialogLog } from './startup-dialog-log';
 // Analytics opt-out, the saved-folder store, and the description length cap shared with the synced project registry.
-import { setPermissionOverridesSink } from './prefs-service';
+import { setPermissionOverridesSink, readDefaults } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
@@ -625,15 +627,19 @@ export function registerIpcHandlers(
     // A duplicate open is shown by the window that owns it. With no owner (started by a phone or a handoff) its events
     // go to the primary window, so that one is asked; if closed, none is.
     const owner = windowRegistry?.getOwner(result.id);
+    let elsewhere = false;
     if (!started && event) {
       const target = owner != null ? webContents.fromId(owner)
         : (!mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
       if (target) {
         target.send(IPC.SESSION_FOCUS_REQUEST, result.id);
-        BrowserWindow.fromWebContents(target)?.focus();
+        const shownIn = BrowserWindow.fromWebContents(target);
+        if (shownIn) bringForward(shownIn);
+        // Said in the reply so the asking window adds no tab of its own for a chat it will never be sent.
+        elsewhere = target.id !== event.sender.id;
       }
     }
-    return started ? result : { ...result, reused: true as const };
+    return started ? result : { ...result, reused: true as const, ...(elsewhere ? { elsewhere: true as const } : {}) };
   };
 
   // Chats whose program ended with an error: still on screen, and theirs to close.
@@ -835,6 +841,7 @@ export function registerIpcHandlers(
     welcomeBackTracked.delete(desktopId);
     welcomeBackStore?.untrack(desktopId);
   };
+  setUntrackClosedChat(untrackWelcomeBack); // main.ts's window close (app-signals.ts)
   const resumeAdmission = createResumeAdmission<SessionInfo>({
     acquire: (id) => leaseWiring!.client.acquire(id),
     release: (id) => leaseWiring!.client.release(id),
@@ -976,6 +983,20 @@ export function registerIpcHandlers(
     // try/caught inside createHolderTakeover), so void is safe.
     leaseWiring.setHolderTakeover((sid, from, transferNonce) => { void holderTakeover(sid, from, transferNonce); });
   }
+
+  // Ticket rewording without Claude Code: the default model, else an open chat's, else the one that names chats.
+  // Never a provider the person has not picked for something; `onlyDefault` stops at the first of the three.
+  bindDev({
+    ownModel: async (prompt, onlyDefault) => {
+      const start = (await readDefaults()).startModel;
+      // Only a default from the person's own providers carries one; only the app's own chats have a binding.
+      const chosen = start && 'providerId' in start ? { providerId: start.providerId, modelId: start.modelId } : null;
+      const binding = chosen ?? (onlyDefault ? null
+        : sessionManager.listSessions().map((s) => runtime.nativeHost.getBinding(s.id)).reverse().find((b) => !!b)
+          ?? runtime.namingSettings.read().model);
+      return binding ? runtime.generateOnce(binding, prompt, 30_000) : null;
+    },
+  });
 
   // A window reports its sessions' attention state and presence.
   bindApp({
@@ -1169,6 +1190,10 @@ export function registerIpcHandlers(
   }
 
   // Listen for hook events to extract the desktop→claude session ID mapping
+  // Is another live chat writing this conversation? Then it stays open whatever this one does.
+  const writtenElsewhere = (desktopId: string, conversationId: string): boolean =>
+    [...sessionIdMap.entries()].some(([did, cid]) => did !== desktopId && cid === conversationId && !!sessionManager.getSession(did));
+
   if (hookRelay) {
     hookRelay.on('hook-event', (event: { sessionId: string; payload: Record<string, unknown> }) => {
       runningWork.noteHook(event.sessionId, event.payload ?? {});
@@ -1220,6 +1245,8 @@ export function registerIpcHandlers(
 
       writerGenerations.set(desktopId, (writerGenerations.get(desktopId) ?? 0) + 1);
       sessionIdMap.set(desktopId, claudeId);
+      // Nor is the old conversation open any more (unless another chat writes it): other devices' copies may land again.
+      if (current && current !== claudeId && !writtenElsewhere(desktopId, current)) noteSessionEnded(current);
       // A page's chat (pages-finish step 3) learns which saved conversation it is, so the page can reopen it.
       void getPagesService()?.assistantChats.conversationKnown(desktopId, claudeId).catch(() => {}); // benign: only the page's chat list misses this update; the chat itself is unaffected
       welcomeBackStore?.remap(desktopId, claudeId);
@@ -1293,9 +1320,7 @@ export function registerIpcHandlers(
       // after noteSessionEnded's own quiescence-gated materialize.
       requestChatsearchRefresh();
       // Release the lease, unless another live session writes this conversation or a handoff owns the release.
-      const anotherWriter = [...sessionIdMap.entries()].some(([did, cid]) =>
-        did !== sessionId && cid === claudeId && !!sessionManager.getSession(did));
-      if (!anotherWriter && !resumeAdmission.isHandingOff(claudeId)) {
+      if (!writtenElsewhere(sessionId, claudeId) && !resumeAdmission.isHandingOff(claudeId)) {
         // WHY: all destroy callers share this event. Its early emission by
         // SessionManager must not release a transferred writer's hub lease.
         if (!transferredExit.onExit(sessionId, claudeId, stop) && leaseWiring)
@@ -1324,6 +1349,7 @@ export function registerIpcHandlers(
 
   const naming = createSessionNamingOps({
     runtime, storeIdOf,
+    isShell: (id) => sessionManager.getSession(id)?.provider === 'shell',
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
@@ -1397,6 +1423,7 @@ export function registerIpcHandlers(
     localFallbackDir: () => app.getPath('userData'),
     noteOwnWrite,
     automationsForDeletedPage: (pageId, del) => automationsService.pageDeleted(pageId, del),
+    automationsListed: true,
     // Approvals and key POINTERS live beside the model-provider keys in userData, never a sync space (a key is machine-bound ciphertext).
     // officeListed: the built-in Office page is listed and pinnable only where the add-on is installed (pages-store.ts).
     // A page's files (pages-finish step 2): this computer's Open / Save / Choose folder windows and its bin.

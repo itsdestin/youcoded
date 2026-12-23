@@ -8,7 +8,7 @@ import { MediaLedger } from '../src/main/media/ledger';
 import { MediaAsks } from '../src/main/media/ask';
 import { MediaRunner } from '../src/main/media/runner';
 import { CloudReadAloud, groupSentences } from '../src/main/media/read-aloud';
-import { MediaProviderError, MediaAbortError } from '../src/main/media/errors';
+import { MediaProviderError, MediaAbortError, MediaKeyError } from '../src/main/media/errors';
 import type { MediaAskFact } from '../src/shared/media-types';
 import type { ProviderConfig } from '../src/shared/provider-types';
 import type { ReadAloudSettings } from '../src/shared/tts-types';
@@ -166,6 +166,15 @@ describe('a cloud reading', () => {
     // a released charge leaves the record altogether: nothing is held and nothing is spent
     expect(ledger.view(S).charges).toEqual([]);
     expect(ledger.view(S).spentUsd).toBe(0);
+  });
+
+  it('a rejected key or an empty account says where to fix it', async () => {
+    sound.mockRejectedValueOnce(new MediaKeyError('OpenAI', 'HTTP 401'));
+    expect(await reader.speak(req(), settings())).toMatchObject({ ok: false, help: 'providers', error: "OpenAI didn't accept your key. Nothing was charged." });
+    sound.mockRejectedValueOnce(new MediaProviderError('out-of-credit', 'OpenRouter is out of credit.', 'HTTP 402', 'https://openrouter.ai/settings/credits'));
+    expect(await reader.speak(req({ readId: 'r2' }), settings())).toMatchObject({ help: { billingUrl: 'https://openrouter.ai/settings/credits' } });
+    rows.google = []; rows.openai = []; rows.openrouter = [];
+    expect(await reader.speak(req({ readId: 'r3' }), settings())).toMatchObject({ kind: 'no-account', help: 'providers' });
   });
 
   it('a failure after some was spoken settles what was spoken and says so', async () => {

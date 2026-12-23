@@ -29,6 +29,7 @@ const FEATURE_NAMES: Array<[string, string]> = [
   ['syncspaces:', 'Syncing across your devices'],
   ['transcript:', 'Older messages'],
   ['office:', 'Office'],
+  ['account:', 'Changing your account'],
 ];
 
 // Plural names take "work" instead of "works".

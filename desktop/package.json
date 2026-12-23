@@ -16,7 +16,7 @@
     "knip": "knip",
     "hygiene": "node scripts/hygiene-check.mjs",
     "lint": "oxlint --type-aware",
-    "postinstall": "node scripts/patch-node-pty.js && node scripts/patch-xterm-webgl-mipmap.js",
+    "postinstall": "node scripts/patch-node-pty.js && node scripts/patch-xterm-webgl-mipmap.js && node scripts/patch-markdown-speed.js",
     "typecheck": "tsgo --noEmit -p tsconfig.json && tsgo --noEmit -p tsconfig.tests.json",
     "lint:design": "oxlint -c .oxlintrc.design.json --format default --max-warnings 484"
   },
@@ -38,6 +38,7 @@
     "ai": "^7.0.89",
     "bcryptjs": "^3.0.3",
     "chokidar": "^5.0.0",
+    "cross-spawn": "^7.1.2",
     "diff": "^9.0.0",
     "exceljs": "^4.4.0",
     "jpeg-js": "^0.4.4",

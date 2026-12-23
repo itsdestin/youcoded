@@ -11,12 +11,11 @@ function setRootVar(name: string, value: string): void {
 }
 
 // Inside a `hidden` column (Marketplace, Library) every rect reads 0. Writing that restyled the whole
-// page twice per visit, so the last real value stays. A zero-size node that is laid out (terminal
-// view) still has a client rect and still publishes 0px.
+// page twice per visit, so the last real value stays.
 const isLaidOut = (node: Element): boolean => node.getClientRects().length > 0;
 
 // `skipped`: a reading was passed over while hidden. The observer stays silent if the node comes back at
-// the size it had while hidden (the 0x0 terminal bar), so the next commit that finds it shown reads it.
+// the size it had while hidden, so the next commit that finds it shown reads it.
 type Owner<T extends Element> = { node: T; observer: ResizeObserver; skipped: boolean; read: () => void };
 
 function canRead(owner: Owner<Element>): boolean {
@@ -46,7 +45,9 @@ export function useChromeMeasurements(
     if (!bottom) return;
     const update = () => {
       const owner = bottomOwner.current;
-      if (owner?.node !== bottom || !canRead(owner)) return;
+      // WHY inert: a computer's terminal view shrinks the bar to 0x0, and publishing that restyled the whole page on
+      // every chat/terminal switch. What needs zero there takes it from globals.css ("the inert bottom bar").
+      if (owner?.node !== bottom || bottom.hasAttribute('inert') || !canRead(owner)) return;
       setRootVar('--bottom-chrome-height', `${Math.ceil(bottom.getBoundingClientRect().height)}px`);
     };
     const observer = new ResizeObserver(update);
