@@ -274,7 +274,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   // the watching side of each device's app: a tab of the chat as it runs elsewhere (a built-in chat keeps its id there)
   const tabId = (d: string): string => (native ? SESSION : `app-${d}`);
   bindMeshWatcher({
-    show: async (proxy) => {
+    show: async (proxy: { hostDevice: string; close(): void }) => {
       const d = who.getStore()!; const on = names.find((x) => idOf(x) === proxy.hostDevice);
       proxy.close();
       if (!on || !online(on) || !online(d)) return { ok: false, reason: 'host-offline' };
