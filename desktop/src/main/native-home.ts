@@ -51,6 +51,20 @@ const TRANSIENT_READ_ERRORS = new Set(['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'EN
 const SESSION_READ_RETRIES = 2;
 const SESSION_READ_RETRY_MS = 150;
 
+/** Undefined for a missing file. Transient errors (antivirus or backup lock) get two quick retries; others throw
+ *  at once. */
+async function retryingRead<T>(read: () => Promise<T>): Promise<T | undefined> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read();
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') return undefined;
+      if (attempt >= SESSION_READ_RETRIES || !TRANSIENT_READ_ERRORS.has(e?.code)) throw e;
+      await new Promise((r) => setTimeout(r, SESSION_READ_RETRY_MS));
+    }
+  }
+}
+
 export class NativeHome {
   private readonly dir: string;
 
@@ -147,18 +161,28 @@ export class NativeHome {
   /** readSessionLines off the main thread (a sync read freezes every window). Same skip rules. */
   async readSessionLinesAsync(slug: string, sessionId: string): Promise<unknown[]> {
     const p = this.sessionFilePath(slug, sessionId);
-    let raw: string | undefined;
-    // Transient errors (antivirus or backup lock) get two quick retries; others throw at once.
-    for (let attempt = 0; raw === undefined; attempt++) {
+    const raw = await retryingRead(() => fs.promises.readFile(p, 'utf8'));
+    return raw === undefined ? [] : parseSessionLines(raw);
+  }
+
+  /** readSessionLinesAsync(...)[0] (a session's header) without reading the rest of the chat; same retries and
+   *  errors. The window grows because a header can hold an assistant's whole instructions. */
+  async readSessionFirstLineAsync(slug: string, sessionId: string): Promise<unknown> {
+    const p = this.sessionFilePath(slug, sessionId);
+    return retryingRead(async () => {
+      const fh = await fs.promises.open(p, 'r');
       try {
-        raw = await fs.promises.readFile(p, 'utf8');
-      } catch (e: any) {
-        if (e?.code === 'ENOENT') return [];
-        if (attempt >= SESSION_READ_RETRIES || !TRANSIENT_READ_ERRORS.has(e?.code)) throw e;
-        await new Promise((r) => setTimeout(r, SESSION_READ_RETRY_MS));
+        const fileSize = (await fh.stat()).size;
+        for (let window = 64 * 1024; ; window *= 4) {
+          const buf = Buffer.alloc(Math.min(window, fileSize));
+          const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+          const [first] = parseHead(buf, bytesRead, fileSize);
+          if (first !== undefined || window >= fileSize) return first;
+        }
+      } finally {
+        await fh.close();
       }
-    }
-    return parseSessionLines(raw);
+    });
   }
 
   /**

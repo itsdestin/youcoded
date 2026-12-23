@@ -321,9 +321,9 @@ export class SessionStore {
 
   // Async with retries, so a momentary lock does not refuse a resume.
   async readHeaderAsync(sessionId: string, cwd: string): Promise<NativeSessionHeader | null> {
-    let lines: unknown[];
-    try { lines = await this.home.readSessionLinesAsync(nativeStoreSlug(cwd), sessionId); } catch { return null; }
-    return this.validateHeader(lines[0], sessionId);
+    let line: unknown;
+    try { line = await this.home.readSessionFirstLineAsync(nativeStoreSlug(cwd), sessionId); } catch { return null; }
+    return this.validateHeader(line, sessionId);
   }
 
   // Lines 2+, deduped by uuid (the reducer does not). Throws when the file cannot be read:
