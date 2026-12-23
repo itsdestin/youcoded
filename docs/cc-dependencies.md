@@ -586,7 +586,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 
 ### Words of a refused or stopped tool call
 - **Files:** `desktop/src/shared/tool-result-words.ts` (`notRunKind`), read by `desktop/src/renderer/utils/tool-outcome.ts` and the tool cards.
-- **Depends on:** Claude Code records a refused call's result as text starting "The user doesn't want to proceed with this tool use." and a stopped one as "[Request interrupted by user…". A card answered No in YouCoded sends no message, so the PermissionRequest hook's denial is recorded as "Permission denied by PermissionRequest hook" (2.1.357).
+- **Depends on:** Claude Code records a refused call's result as text starting "The user doesn't want to proceed with this tool use." and a stopped one as "[Request interrupted by user…". A card answered No in YouCoded sends our own sentence as the reason (`desktop/src/shared/declined-result.ts`), which Claude Code records as the result; chats from before that carry "Permission denied by PermissionRequest hook" (2.1.357).
 - **Break symptom:** a call you refused or stopped shows as a red failure again, and a refused command reads "Ran a command".
 - **Review trigger:** CC CHANGELOG entries touching permission denials or interrupting a turn.
 
