@@ -57,7 +57,7 @@ const MAX_FIELD = 20_000;
 type Halt = 'stopped' | 'idle';
 class Halted extends Error { constructor(readonly why: Halt) { super(why); } }
 
-interface Step { title: string; kind?: string; command?: string; path?: string; changes?: string; rest?: string; sent?: string; done?: boolean }
+interface Step { title: string; kind?: string; command?: string; path?: string; changes?: string; other?: Record<string, unknown>; sent?: string; done?: boolean }
 
 export class LinkedRuns {
   private readonly active = new Map<() => void, { sessionId: string; done: Promise<unknown> }>();
@@ -129,11 +129,12 @@ export class LinkedRuns {
     };
     const stepId = (callId: string) => `${childId}:${callId}`;
     const inputOf = (callId: string, s: Step): Record<string, unknown> => {
-      const details = [s.changes, s.rest].filter(Boolean).join('\n\n');
+      // Each part is cut on its own: a huge change must not push the other fields off, or miscount what is hidden.
+      const details = [s.changes, s.other && clip(JSON.stringify(s.other, null, 2))].filter(Boolean).join('\n\n');
       return {
         step: callId, title: s.title,
         ...(s.kind ? { kind: s.kind } : {}), ...(s.command ? { command: s.command } : {}),
-        ...(s.path ? { path: s.path } : {}), ...(details ? { details: clip(details) } : {}),
+        ...(s.path ? { path: s.path } : {}), ...(details ? { details } : {}),
       };
     };
     const showStep = (callId: string, s: Step) => {
@@ -153,7 +154,10 @@ export class LinkedRuns {
     const stepFrom = (fields: Record<string, unknown>): [string, Step] => {
       const callId = typeof fields.toolCallId === 'string' ? fields.toolCallId : randomUUID();
       const s = steps.get(callId) ?? { title: 'A step' };
-      Object.assign(s, describeCall(fields));
+      const next = describeCall(fields);
+      // Added to, never replaced: a later message naming fewer fields must not take any off the card.
+      if (next.other) next.other = { ...s.other, ...next.other };
+      Object.assign(s, next);
       steps.set(callId, s);
       return [callId, s];
     };
@@ -308,9 +312,8 @@ function describeCall(fields: Record<string, unknown>): Partial<Step> {
   const rest = raw ? Object.fromEntries(Object.entries(raw).filter(([k]) => !['command', 'cmd', 'file_path', 'filePath', 'path'].includes(k))) : undefined;
   const changes = (Array.isArray(fields.content) ? fields.content : []).filter((c): c is Record<string, unknown> => isRecord(c) && c.type === 'diff')
     .map((c) => `${String(c.path ?? '')}\n--- before\n${String(c.oldText ?? '')}\n+++ after\n${String(c.newText ?? '')}`);
-  // Kept apart: a later message carrying only other fields must not take the change off the card.
   if (changes.length) out.changes = clip(changes.join('\n\n'));
-  if (rest) out.rest = Object.keys(rest).length ? clip(JSON.stringify(rest, null, 2)) : '';
+  if (rest && Object.keys(rest).length) out.other = rest;
   return out;
 }
 
