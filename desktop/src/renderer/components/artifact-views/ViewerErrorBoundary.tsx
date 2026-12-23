@@ -1,11 +1,9 @@
 import React from 'react';
 import { Button } from '../ui';
+import { CODE_NOT_LOADED } from '../../utils/code-not-loaded';
 
 // Catches what <Suspense> cannot: lazy chunk-load failures and render crashes, which would
 // otherwise blank the app. Keyed by artifact, so a file switch retries.
-// Each engine's words for "this piece of the app's code did not load" (Chromium, Firefox, Safari).
-const CODE_NOT_LOADED = /dynamically imported module|Importing a module script failed|Unable to preload CSS/i;
-
 interface Props {
   path: string;
   children: React.ReactNode;

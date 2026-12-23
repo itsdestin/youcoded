@@ -1,11 +1,16 @@
 // The composer's side of recordings: the recorder wired to the attachments row and toasts, and the written copies
 // added to a message as it is sent. Its own file so InputBar (at its size limit) only calls it.
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useRecorder, type RecordingProblem, type RecorderDeps, type SavedRecording } from './useRecorder';
 import { deliveryFor, writtenCopyBlock } from './copy';
+import { addToStoredDraft } from '../components/composer-draft-recovery';
 import { readWrittenCopy, keepWrittenCopy, forgetWrittenCopy } from './written-copies';
 
 interface Attachment { path: string; name: string; isImage: boolean }
+
+// Outside the hook: a message box can go away and come back while its recording is still waiting in the draft.
+// The files a recorder here just made: only these are deleted when taken out of the message box (never a file the person attached themselves).
+const made = new Set<string>();
 
 /** The sentences a person can be shown. Each says what is known and nothing about a cause the app has not seen. */
 function recordingProblemCopy(kind: RecordingProblem, detail?: string): string {
@@ -24,27 +29,31 @@ function recordingProblemCopy(kind: RecordingProblem, detail?: string): string {
 export function useComposerRecording(o: {
   sessionId: string; provider: string | undefined;
   addAttachment: (a: Attachment) => void; onToast?: (m: string) => void;
+  /** For a recording that ended after the box moved on to another chat: put it in that chat's unsent draft. */
+  addToDraft: (sessionId: string, path: string) => void;
   /** Whether the chat's model is known to take sound. Nothing says so today, so it is left undefined and every chat gets the written copy. */
   modelHearsSound?: boolean;
   /** True while voice typing is listening: a recording must not start then. */
   blocked?: boolean;
   deps?: RecorderDeps;
 }) {
-  // The files THIS composer just made: only these are deleted when taken out of the message box (never a file the person attached themselves).
-  const made = useRef(new Set<string>());
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const delivery = deliveryFor({ provider: o.provider ?? 'claude-code', modelHearsSound: o.modelHearsSound });
   const live = useRef(o); live.current = o;
-  const onAttach = useCallback((r: SavedRecording) => {
-    made.current.add(r.path);
+  const onAttach = useCallback((r: SavedRecording, where: string) => {
+    made.add(r.path);
     if (r.writtenCopy) keepWrittenCopy(r.path, r.writtenCopy);
-    live.current.addAttachment({ path: r.path, name: r.name, isImage: false });
+    if (!mounted.current) addToStoredDraft(where, { text: '', attachments: [r.path] });
+    else if (where !== live.current.sessionId) live.current.addToDraft(where, r.path);
+    else live.current.addAttachment({ path: r.path, name: r.name, isImage: false });
   }, []);
   const onProblem = useCallback((k: RecordingProblem, d?: string) => live.current.onToast?.(recordingProblemCopy(k, d)), []);
   const rec = useRecorder({ sessionId: o.sessionId, delivery, onAttach, onProblem, deps: o.deps, blocked: o.blocked });
   /** A recording taken out of the message box before it was sent: its file goes too. */
   const discardRecording = useCallback((path: string) => {
     forgetWrittenCopy(path);
-    if (!made.current.delete(path)) return;
+    if (!made.delete(path)) return;
     void (window as any).claude?.media?.deleteRecording?.(live.current.sessionId, path)?.catch?.(() => {}); // benign: deleting an unused recording file; a leftover is harmless
   }, []);
   /** The message with the written copy of every attached recording after it (only for the chats that are not sent the sound itself). */

@@ -134,3 +134,10 @@ it('keeps what you are typing when the name changes underneath you', async () =>
   await act(async () => {});
   expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('half typed');
 });
+
+it('a name that cannot be read shows the error without a spinner under it', async () => {
+  window.claude = { sessionNaming: { title: vi.fn().mockRejectedValue(new Error('gone')) } } as any;
+  render(<SessionRenameDialog id="broken" name="N" onClose={() => {}} />);
+  await screen.findByText('The session name could not be loaded.');
+  expect(screen.queryByText('Loading')).toBeNull();
+});

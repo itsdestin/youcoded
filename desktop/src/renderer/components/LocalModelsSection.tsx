@@ -38,7 +38,6 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
   const [detecting, setDetecting] = useState(false);
   // A search that failed is not the same as one that found nothing.
   const [failed, setFailed] = useState(false);
-  const [added, setAdded] = useState<Record<string, boolean>>({});
   const [addError, setAddError] = useState<Record<string, string>>({});
   // A second press while the first is saving would add the same app twice.
   const [adding, setAdding] = useState<Record<string, boolean>>({});
@@ -47,7 +46,12 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
     setDetecting(true);
     setFailed(false);
     try { setHits(await window.claude.models.detectEndpoints() as DetectedEndpoint[]); }
-    catch (e) { console.warn('[local-apps] search failed:', e); setHits(null); setFailed(true); }
+    catch (e) {
+      console.warn('[local-apps] search failed:', e);
+      // Rows already found stay; a "none found" line beside the failure would contradict it.
+      setHits((prev) => (prev?.length ? prev : null));
+      setFailed(true);
+    }
     finally { setDetecting(false); }
   };
 
@@ -61,9 +65,13 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
         baseUrl: hit.baseUrl,
         enabled: true,
       });
-      setAdded((prev) => ({ ...prev, [hit.baseUrl]: true }));
       invalidateProviderTypeCache();
       onAdded?.();
+      // Marked at once, so a failed re-check can't empty the list or offer to add it twice. Main's answer then
+      // replaces this: a copy kept here would outlive a removal below.
+      setHits((prev) => prev && prev.map((h) => h.baseUrl === hit.baseUrl ? { ...h, alreadyAdded: true } : h));
+      // benign: the row already says Added
+      await window.claude.models.detectEndpoints().then((next) => setHits(next as DetectedEndpoint[]), () => {});
     } catch (e) {
       setAddError((prev) => ({ ...prev, [hit.baseUrl]: plainMessage(e, 'Could not add this endpoint.') }));
     } finally {
@@ -96,7 +104,7 @@ function OtherLocalApps({ onAdded }: { onAdded?: () => void }) {
         ) : (
           <div className="space-y-2 mt-2">
             {hits.map((hit) => {
-              const isAdded = hit.alreadyAdded || added[hit.baseUrl];
+              const isAdded = hit.alreadyAdded;
               return (
                 <div key={hit.baseUrl} className={`${CARD_LEVEL_2} px-3 py-2.5`}>
                   <div className="flex items-center justify-between gap-3">

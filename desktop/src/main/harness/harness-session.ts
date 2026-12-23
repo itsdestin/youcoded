@@ -1,5 +1,6 @@
 // The native runtime's turn driver: each step is one streamText call; its tool calls run in the model's order; results
 // feed the next step. Only existing TranscriptEventType values are emitted; budget stops are permission asks.
+import { followNotifySentence } from './prompts/shared-doctrine';
 import { guardDownload } from './download-guard';
 import { withChatGptRequest } from '../providers/chatgpt-request-diagnostics';
 import { classifyProviderError } from '../providers/provider-error-code';
@@ -91,6 +92,9 @@ function isExistingFile(absPath: string): boolean {
   try { return fs.statSync(absPath).isFile(); } catch { return false; }
 }
 
+/** What a saved rule can honour in this shell: PowerShell reads neither chains nor a download's website. */
+export const shellGrants = (label: string): { chains: boolean; sites: boolean } => ({ chains: label !== 'PowerShell', sites: label !== 'PowerShell' });
+
 /** The rules an "Always allow" persists. The renderer picks only a width; patterns are re-derived here, since
  *  remembered rules override the deny-list. Empty = remember nothing. Routed helper asks must use this too. */
 export function rememberedRulesFor(
@@ -98,7 +102,7 @@ export function rememberedRulesFor(
   subject: string | undefined,
   scope: GrantScope | undefined,
   cwd?: string,
-  opts: { chains?: boolean } = {},
+  opts: { chains?: boolean; sites?: boolean } = {},
 ): PermissionRule[] {
   toolName = permissionToolName(toolName);
   if (toolName === 'Bash' && typeof subject === 'string') {
@@ -197,6 +201,9 @@ export interface HarnessSessionOpts {
   /** Set ONLY for an automation's run: told what each step used the moment it finishes. Absent for every
    *  chat and helper (their totals still ride `turn-complete`, unchanged). */
   onStepUsage?: (u: { tokens: number; costUsd: number | null }) => Promise<void> | void;
+  /** A step has its OK and is about to run (awaited). Automations write it down, so a run cut off by the app
+   *  closing asks only about steps that had actually begun. */
+  onToolRuns?: (toolCallId: string) => Promise<void> | void;
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
@@ -475,6 +482,8 @@ export class HarnessSession extends EventEmitter {
   private retryDelays: number[];
   // Re-assigned by setBinding.
   private profile: CapabilityProfile;
+  /** Which side of "runs on this computer" the start prompt was written for. */
+  private readonly startedElsewhere: boolean;
   private readonly injectedTriggerIds = new Set<string>();
   private retainedTriggerMessages = new Set<string>();
 
@@ -563,6 +572,7 @@ export class HarnessSession extends EventEmitter {
     this.retryDelays = opts.retryDelays ?? TEMPORARY_RETRY_DELAYS_MS;
     this.tools = new SessionTools(opts, () => this.profile);
     this.profile = opts.profile ?? CLOUD_DEFAULT;
+    this.startedElsewhere = this.profile.runsHere === false;
   }
 
   /** No seed reconstructs; a seed preserves an exact prefix. */
@@ -767,8 +777,21 @@ export class HarnessSession extends EventEmitter {
     this.emitEvent('subagent-usage', data);
   }
 
+  /** A prompt written for a model elsewhere names NotifyUser, one written for this computer does not. After a
+   *  switch across that line the sentence moves with the tool (card #383). */
+  private followModel(text: string): string {
+    const elsewhere = this.profile.runsHere === false;
+    if (elsewhere === this.startedElsewhere || this.opts.isSpecialistChild) return text;
+    return followNotifySentence(text, elsewhere);
+  }
+
+  /** The prompt's labelled pieces as the model gets them now, for the context panel. */
+  private get shownPromptParts(): Array<{ id: string; label: string; text: string }> {
+    return (this.opts.promptParts ?? []).map((p) => (p.id === 'doctrine' ? { ...p, text: this.followModel(p.text) } : p));
+  }
+
   private get systemText(): string {
-    const text = this.opts.systemPrompt ?? this.opts.harness.systemPrompt;
+    const text = this.followModel(this.opts.systemPrompt ?? this.opts.harness.systemPrompt);
     // The prompt is never reassembled, so one written for tools needs telling; else the model pretends to use them.
     return this.profile.supportsTools ? text : `${text}\n\n${NO_TOOLS_NOTE}`;
   }
@@ -894,7 +917,7 @@ export class HarnessSession extends EventEmitter {
     this.buildAiTools();
     return {
       ruleFiles: this.opts.triggers?.rules ?? [],
-      promptParts: this.opts.promptParts ?? [],
+      promptParts: this.shownPromptParts,
       systemPrompt: this.systemText,
       presetName: this.opts.harness.name,
       injectionBudgetTokens: this.profile.injectionBudgetTokens,
@@ -2332,7 +2355,7 @@ export class HarnessSession extends EventEmitter {
         // The card sent a width, not a pattern — rememberedRuleFor derives the
         // rule here, in main. null means this command may not be remembered at
         // any width, so nothing is emitted.
-        for (const rule of rememberedRulesFor(call.toolName, subject, d.grantScope, this.opts.cwd, { chains: getShell().label !== 'PowerShell' })) {
+        for (const rule of rememberedRulesFor(call.toolName, subject, d.grantScope, this.opts.cwd, shellGrants(getShell().label))) {
           this.emit('remember-rule', rule);
           // WHY: they chose "this website only", so this first run is guarded too. (guardDownload re-checks the command's own website.)
           if (rule.match === 'download-host') ask_savedDownloadHost = rule.pattern?.split(' ')[1];
@@ -2367,6 +2390,7 @@ export class HarnessSession extends EventEmitter {
     }
 
     // 5. Execute (defineTool owns truncation + the actionable-error catch).
+    await this.opts.onToolRuns?.(call.toolCallId);
     this.toolCallCount += 1;
     return tool.execute(execArgs, {
       sessionId: this.opts.sessionId,
@@ -2402,7 +2426,9 @@ export class HarnessSession extends EventEmitter {
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),
       todos: this.todos,
       supportsVision: this.profile.supportsVision,
-      ...(this.profile.providerType === 'local-engine' ? { localEngine: true } : {}),
+      ...(this.profile.providerType === 'local-engine'
+        ? { localEngine: true, ...(this.opts.toolServices?.localVision ? { localVision: () => this.opts.toolServices!.localVision!(this.binding.modelId) } : {}) }
+        : {}),
       outputScale: toolOutputScale(this.opts.contextLength ?? this.profile.assumedContextWindow),
       // WHY: Read prepares an over-limit picture against the SAME limits the
       // driver gates with, so its derivative is never refused downstream.

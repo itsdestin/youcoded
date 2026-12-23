@@ -150,6 +150,8 @@ export class SkillConfigStore {
 
   setChips(chips: ChipConfig[]): void {
     const config = this.load();
+    // save() skips silently here; the editor would look saved and the chips be gone at the next launch.
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your quick chips were not saved.');
     config.chips = chips.slice(0, 10); // max 10 chips
     this.save();
   }

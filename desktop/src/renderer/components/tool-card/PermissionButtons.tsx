@@ -134,7 +134,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // only which option was chosen (see alwaysAllowDecision). Only native asks
   // carry a real Bash command — CC asks keep their suggestions-driven behavior.
   const grantOptions = useMemo(
-    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command, agySites) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
+    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command, agySites) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true, sites: chainsHonoured !== false }) : []),
     [isNative, agyGrant, agySites, command, chainsHonoured],
   );
   // A Bash ask whose command yields NO option may not be always-allowed at all

@@ -20,8 +20,10 @@ const IDLE: SignInPhase = { phase: 'idle' };
 const phases = new Map<SignInProvider, SignInPhase>();
 const attempts = new Map<SignInProvider, number>();
 const listeners = new Set<() => void>();
+const released = new Set<SignInProvider>();
 
 function set(provider: SignInProvider, next: SignInPhase) {
+  if (next.phase !== 'idle') released.delete(provider);
   phases.set(provider, next);
   for (const l of listeners) l();
 }
@@ -34,6 +36,17 @@ function subscribe(cb: () => void) {
 /** The snapshot keeps its identity until the store changes. */
 export function useSignInPhase(provider: SignInProvider): SignInPhase {
   return useSyncExternalStore(subscribe, () => phases.get(provider) ?? IDLE, () => IDLE);
+}
+
+/** Stop showing an open sign-in as waiting, without ending it: the browser can still finish it, and the
+ *  button offers it again (main reopens the same round). */
+export function releaseSignIn(provider: SignInProvider): void {
+  released.add(provider);
+  set(provider, IDLE);
+}
+
+export function useSignInReleased(provider: SignInProvider): boolean {
+  return useSyncExternalStore(subscribe, () => released.has(provider), () => false);
 }
 
 /** Forget a finished outcome when a fresh expiry appears, or the old "successful" card
@@ -139,5 +152,6 @@ export function cancelSignIn(provider: SignInProvider): void {
     : provider === 'chatgpt' ? api.chatgpt?.cancelSignIn
     : provider === 'antigravity' ? api.antigravity?.cancelSignIn : api.openrouter?.cancelSignIn;
   void Promise.resolve(cancel?.()).catch(() => {});
+  released.delete(provider);
   set(provider, IDLE);
 }

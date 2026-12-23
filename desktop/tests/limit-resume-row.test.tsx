@@ -43,6 +43,14 @@ describe('LimitResumeRow', () => {
     expect(container.textContent).toBe('');
   });
 
+  it('under the limit card it does not announce the limit a second time', () => {
+    bridge();
+    const { container } = render(<LimitResumeRow sessionId="s" visible underLimitCard />);
+    push({ phase: 'offer', resetsAt: Date.now() + 3_600_000 });
+    expect(container.textContent).not.toContain('Usage limit reached');
+    expect(screen.getByRole('button', { name: /Continue when it resets/ })).toBeTruthy();
+  });
+
   it('typing in the message box while it waits cancels', () => {
     const calls = bridge();
     const box = document.createElement('textarea');

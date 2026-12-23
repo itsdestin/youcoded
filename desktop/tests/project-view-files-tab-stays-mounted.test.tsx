@@ -290,3 +290,18 @@ describe('project counts', () => {
     expect(view.baseElement.querySelector('[data-counts]')).toBeNull();
   });
 });
+
+// "0 files" while still counting read as an empty project.
+describe('the project card while it is still counting', () => {
+  it('shows a dash, not zero', async () => {
+    const never = () => new Promise<never>(() => {});
+    (window as any).claude.artifacts.listAllFiles = never;
+    (window as any).claude.project.listConversations = never;
+    const view = render(<Harness />);
+    await findByHint(view.container, 'notes.md');
+    const hero = view.container.querySelector('[data-guide-anchor="project-hero"]')!;
+    expect(hero.textContent).toContain('— files');
+    expect(hero.textContent).toContain('— conversations');
+    expect(hero.textContent).toContain('— context files');
+  });
+});

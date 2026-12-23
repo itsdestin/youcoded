@@ -98,6 +98,11 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         pendingMic?.invoke(granted); pendingMic = null
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private var pendingDownload: (() -> Unit)? = null
+    private val storagePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        // Refused: the download then fails and says so.
+        pendingDownload?.invoke(); pendingDownload = null
+    }
     private var pendingHostPick: ((List<Uri>) -> Unit)? = null
     // The paperclip's picker (HostJsBridge "android:pick-files"): separate from the WebView's own file chooser below.
     private val hostFilePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -138,6 +143,10 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val state by BackendService.state.collectAsStateWithLifecycle()
                     val s0 = state
+                    // The assistant restarting under a loaded page reloads it: cover it and say so, rather than blink.
+                    LaunchedEffect(s0 is BackendService.State.Starting) {
+                        if (s0 is BackendService.State.Starting && loadedToken != null) pageReady.value = false
+                    }
                     // The page loads UNDER the loading screen, which fades only on pageReady, so no half-drawn frames show.
                     val covered = !pageReady.value && s0 !is BackendService.State.Failed
                     if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -191,7 +200,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 pendingFiles?.onReceiveValue(null)
                 pendingFiles = cb
                 filePicker.launch("*/*")
-            }, ::replaceDeadPage).also { webView = it }
+            }, ::withStorageAccess, ::replaceDeadPage).also { webView = it }
         })
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
@@ -239,7 +248,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             val started = System.currentTimeMillis()
             while (!pageReady.value) {
                 delay(150)
-                webView?.evaluateJavascript("!!window.__ycBootReady") { if (it == "true") pageReady.value = true }
+                // The address check: after a restart the old page is still there, already "ready", until the new one loads.
+                webView?.evaluateJavascript("!!window.__ycBootReady && location.search.includes('bridgeToken=${ready.token}')") { if (it == "true") pageReady.value = true }
                 if (System.currentTimeMillis() - started > 20_000) pageReady.value = true
             }
         }
@@ -256,6 +266,13 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 }
             }
         }
+    }
+
+    /** Android 9 (API 28) needs the storage permission to save into Downloads; later versions need none. */
+    private fun withStorageAccess(then: () -> Unit) {
+        if (Build.VERSION.SDK_INT > 28 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) { then(); return }
+        pendingDownload = then
+        storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
     /** The page's process was killed (low memory) or crashed. The assistant runs on; only the page is rebuilt. */

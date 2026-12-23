@@ -9,9 +9,10 @@ interface Target {
   has: (sessionId: string) => boolean;
   openResume: () => void;
   openModelPicker: () => void;
+  openTerminal: (sessionId: string) => void;
 }
 
-export function useBuddyShow({ sessionId, has, openResume, openModelPicker }: Target): (request: BuddyShowRequest) => void {
+export function useBuddyShow({ sessionId, has, openResume, openModelPicker, openTerminal }: Target): (request: BuddyShowRequest) => void {
   const [pending, setPending] = useState<BuddyShowRequest | null>(null);
   useEffect(() => {
     if (!pending) return;
@@ -25,7 +26,10 @@ export function useBuddyShow({ sessionId, has, openResume, openModelPicker }: Ta
       if (pending.keyBox) requestOpenRouterKeyBox();
       window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
     // A chat another window owns is not on screen here: a picker would change the wrong one.
+    } else if (pending.show === 'terminal') {
+      const chat = theirs ?? sessionId;
+      if (chat && has(chat)) openTerminal(chat);
     } else if (!theirs || theirs === sessionId) openModelPicker();
-  }, [pending, sessionId, has, openResume, openModelPicker]);
+  }, [pending, sessionId, has, openResume, openModelPicker, openTerminal]);
   return useCallback((request: BuddyShowRequest) => setPending(request), []);
 }

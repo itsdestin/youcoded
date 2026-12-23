@@ -7,11 +7,15 @@ import type { SessionOwnershipAcquired } from '../../shared/types';
 import { validateHandoffDraft, type DetachedHandoffDraft } from '../../shared/handoff-draft';
 import type { PendingAcquireQueue } from '../pending-acquire';
 import { markRendererReady, sendToRenderer } from '../renderer-recovery';
+import { bringForward } from '../live-window';
 import type { AudienceFills } from '../audience-fill';
 import type { WindowRegistry } from '../window-registry';
 import type { SessionManager } from '../session-manager';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
+
+/** How long a source window gets to hand over its unsent message before the move goes on without it. */
+const DRAFT_ASK_MS = 1_000;
 
 /** The calling window's web contents, as an ipcMain event carries it. */
 type Evt = { sender: { id: number } };
@@ -35,9 +39,29 @@ function makeOps(deps: DetachDeps) {
     return pendingAcquire.claim(evt.sender.id);
   };
 
+  // The message box lives in the source window, so ask it. WHY here and not at each drag and menu: one place
+  // covers every route, including a chat pulled over from another window.
+  async function draftFrom(srcWindowId: number, sessionId: string): Promise<DetachedHandoffDraft | undefined> {
+    const wc = windowFromWcId(srcWindowId)?.webContents;
+    if (!wc || wc.isDestroyed()) return undefined;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const value = await Promise.race([
+        wc.executeJavaScript(`window.__youcodedMovingDraft?.(${JSON.stringify(sessionId)})`),
+        new Promise((r) => { timer = setTimeout(r, DRAFT_ASK_MS); }),
+      ]);
+      const draft = validateHandoffDraft(value);
+      return draft && (draft.text || draft.attachments.length) ? draft : undefined;
+    } catch (e) {
+      log('WARN', 'Detach', 'Could not read the unsent message', { error: String(e) });
+      return undefined;
+    } finally { clearTimeout(timer); }
+  }
+
   // Move a session between windows; refuses a stale source claim.
-  function transferOwnership(sessionId: string, srcWindowId: number, targetWindowId: number, freshWindow: boolean,
-    draft?: DetachedHandoffDraft): boolean {
+  async function transferOwnership(sessionId: string, srcWindowId: number, targetWindowId: number, freshWindow: boolean,
+    given?: DetachedHandoffDraft): Promise<boolean> {
+    const draft = given ?? await draftFrom(srcWindowId, sessionId);
     const info = sessionManager.getSession(sessionId);
     if (!info) return false;
     // A phone-started chat has no owner: the window the user acted in takes it first,
@@ -49,7 +73,8 @@ function makeOps(deps: DetachDeps) {
     fills?.begin(`w${targetWindowId}`, sessionId);
     const src = windowFromWcId(srcWindowId);
     const tgt = windowFromWcId(targetWindowId);
-    sendToRenderer(src?.webContents, IPC.SESSION_OWNERSHIP_LOST, [{ sessionId }]);
+    // WHY draftMoved: the source forgets its copy only when the words really went along.
+    sendToRenderer(src?.webContents, IPC.SESSION_OWNERSHIP_LOST, [{ sessionId, draftMoved: !!draft }]);
     // Copy: never mutate SessionManager's SessionInfo with the unsent draft.
     const payload = { sessionId, sessionInfo: draft
       ? { ...info, initialInput: draft.text, initialAttachments: draft.attachments } : info, freshWindow };
@@ -104,26 +129,26 @@ function makeOps(deps: DetachDeps) {
   const ended = (sessionId: string) => !sessionManager.getSession(sessionId);
 
   // "Launch in new window", and drops outside any window.
-  const openDetached = (evt: Evt, { sessionId, draft }: { sessionId: string; draft?: unknown }): void => {
+  const openDetached = async (evt: Evt, { sessionId, draft }: { sessionId: string; draft?: unknown }): Promise<void> => {
     // A malformed optional draft must never be silently discarded by a move.
     const safeDraft = draft === undefined ? undefined : validateHandoffDraft(draft);
     if (draft !== undefined && !safeDraft) return;
     if (ended(sessionId)) return;
     const { x, y } = screen.getCursorScreenPoint();
     const newWin = createAppWindow({ x: x - 60, y: y - 40, width: 900, height: 700 });
-    const moved = transferOwnership(sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true, safeDraft ?? undefined);
+    const moved = await transferOwnership(sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true, safeDraft ?? undefined);
     closeIfRefused(moved, newWin);
     maybeAutoCloseEmpty(evt.sender.id);
   };
 
   // Cursor left the source window while dragging.
-  const detachStart = (evt: Evt, payload: { sessionId: string; screenX: number; screenY: number }): void => {
+  const detachStart = async (evt: Evt, payload: { sessionId: string; screenX: number; screenY: number }): Promise<void> => {
     if (ended(payload.sessionId)) return;
     const newWin = createAppWindow({ x: payload.screenX - 60, y: payload.screenY - 40, width: 900, height: 700 });
-    const moved = transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
+    stopCursorTicker(); // before the wait below, so it never stops a later drag's ticker
+    const moved = await transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
     closeIfRefused(moved, newWin);
     maybeAutoCloseEmpty(evt.sender.id);
-    stopCursorTicker();
   };
 
   const detachLive = (evt: Evt, payload: { sessionId: string; offsetX?: number; offsetY?: number }): { windowId: number } => {
@@ -136,15 +161,17 @@ function makeOps(deps: DetachDeps) {
     const newWin = createAppWindow({ x: pos.x, y: pos.y, width: 900, height: 700, inactive: true });
     // Click-through so the source keeps getting pointermove; SESSION_DRAG_ENDED undoes it.
     try { newWin.setIgnoreMouseEvents(true, { forward: true }); } catch { /* older electron */ }
-    liveDragWindowId = newWin.webContents.id;
+    const newId = newWin.webContents.id;
+    liveDragWindowId = newId;
     liveDragSourceId = evt.sender.id;
-    const moved = transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
-    if (!moved) {
+    // WHY not awaited: the move waits for the source's unsent message, and a release that beat this reply counted
+    // as a plain drop and opened a second window.
+    void transferOwnership(payload.sessionId, evt.sender.id, newId, /*freshWindow*/ true).then((moved) => {
+      if (moved) return;
       // Nothing moved, so there is no drag to follow: drop the empty window and its drag bookkeeping.
-      liveDragWindowId = null; liveDragSourceId = null;
+      if (liveDragWindowId === newId) { liveDragWindowId = null; liveDragSourceId = null; }
       closeIfRefused(moved, newWin);
-      return { windowId: newWin.webContents.id };
-    }
+    }).catch((e) => log('ERROR', 'Detach', 'Could not move the chat', { error: String(e) }));
     // maybeAutoCloseEmpty(source) waits for SESSION_DRAG_ENDED: closing it now means no pointerup.
 
     // Once mounted, measure the real first pill and re-anchor the window under the cursor
@@ -184,12 +211,12 @@ function makeOps(deps: DetachDeps) {
   };
 
   // Drop landed on another window's SessionStrip — move ownership there.
-  const dragDropped = (evt: Evt, payload: { sessionId: string; targetWindowId: number; insertIndex: number }): void => {
+  const dragDropped = async (evt: Evt, payload: { sessionId: string; targetWindowId: number; insertIndex: number }): Promise<void> => {
     // Without this a crashed tab dragged away closes its own window: it owns no live chat.
     if (ended(payload.sessionId)) { stopCursorTicker(); return; }
-    transferOwnership(payload.sessionId, evt.sender.id, payload.targetWindowId, /*freshWindow*/ false);
-    maybeAutoCloseEmpty(evt.sender.id);
     stopCursorTicker();
+    await transferOwnership(payload.sessionId, evt.sender.id, payload.targetWindowId, /*freshWindow*/ false);
+    maybeAutoCloseEmpty(evt.sender.id);
   };
 
   // ── 'html-drag' tear-off (Linux/Wayland) ──────────────────────────────────
@@ -197,10 +224,10 @@ function makeOps(deps: DetachDeps) {
   // On Wayland every screen coordinate above is zero, so the pill is a browser-native drag (no
   // webContents.startDrag: see session-drag-model.ts) and the TARGET window claims the session.
   // Security: the source comes from the registry, never the payload.
-  const dragAdopt = (evt: Evt, payload: { sessionId: string }): void => {
+  const dragAdopt = async (evt: Evt, payload: { sessionId: string }): Promise<void> => {
     const from = windowRegistry.getOwner(payload.sessionId);
     if (from == null || from === evt.sender.id) return;
-    transferOwnership(payload.sessionId, from, evt.sender.id, /*freshWindow*/ false);
+    await transferOwnership(payload.sessionId, from, evt.sender.id, /*freshWindow*/ false);
     maybeAutoCloseEmpty(from);
   };
 
@@ -226,7 +253,7 @@ function makeOps(deps: DetachDeps) {
     const info = sessionManager.getSession(sessionId);
     const win = windowFromWcId(windowId);
     if (!win || !info) return;
-    win.focus();
+    bringForward(win);
     // refocusOnly tells the target its state already has this session — just switch active.
     win.webContents.send(IPC.SESSION_OWNERSHIP_ACQUIRED, { sessionId, sessionInfo: info, freshWindow: false, refocusOnly: true });
   };

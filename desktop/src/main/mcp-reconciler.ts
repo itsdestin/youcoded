@@ -11,6 +11,7 @@ import { NativeHome } from './native-home';
 import { getSecretStorage } from './providers/secret-storage';
 import { SecretsStore } from './providers/secrets-store';
 import { McpRegistry, type ResolvedMcpServer } from './harness/mcp/mcp-registry';
+import { startKeyHandout, type KeyHandout } from './connection-key-handout';
 import { log } from './logger';
 
 /**
@@ -133,7 +134,7 @@ export async function readClaudeJsonFrom(filePath: string): Promise<ClaudeJson |
 }
 
 async function writeClaudeJsonAtomic(data: ClaudeJson): Promise<void> {
-  // atomicWrite uses a unique temp name (runs can overlap). 0600: holds decrypted MCP env vars and headers.
+  // atomicWrite uses a unique temp name (runs can overlap). 0600: hand-written entries may hold keys.
   await atomicWrite(CLAUDE_JSON, JSON.stringify(data, null, 2), { mode: 0o600 });
 }
 
@@ -230,21 +231,40 @@ export function applyManifestEntries(
   return { added, skippedPlatform, skippedManual, changed: added > 0 };
 }
 
-/** Convert one RESOLVED registry server (secrets already decrypted) into the
- *  shape Claude Code expects in ~/.claude.json's mcpServers section. Distinct
- *  from buildServerConfig above: that one reads a plugin MANIFEST entry, this
- *  one reads a registry entry — different source shapes, same destination. */
-function buildRegistryServerConfig(server: ResolvedMcpServer): Record<string, unknown> {
+/** What a settings entry needs to fetch its key: the node that runs the script, and the script. */
+interface KeyHelper { nodePath: string; scriptPath: string }
+
+/** Claude Code runs `headersHelper` through a shell. */
+function shellQuote(p: string): string {
+  // Forward slashes work in cmd and Git Bash alike.
+  if (process.platform === 'win32') return `"${p.replace(/\\/g, '/')}"`;
+  return `'${p.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Convert one RESOLVED registry server into the shape Claude Code expects in ~/.claude.json's mcpServers
+ *  section. A saved key or value is NEVER written there: the entry names a script that asks the app for it
+ *  (connection-key-handout.ts). Null = it has a key and no script is available, so leave the file as it is.
+ *  Distinct from buildServerConfig above, which reads a plugin MANIFEST entry. */
+function buildRegistryServerConfig(server: ResolvedMcpServer, helper?: KeyHelper): Record<string, unknown> | null {
+  const has = (o?: Record<string, string>) => !!o && Object.keys(o).length > 0;
   if (server.transport.type === 'http') {
     const config: Record<string, unknown> = { type: 'http', url: server.transport.url };
-    if (server.headers && Object.keys(server.headers).length > 0) config.headers = server.headers;
+    if (!has(server.headers)) return config;
+    if (!helper) return null;
+    // The script learns which connection from Claude Code (CLAUDE_CODE_MCP_SERVER_NAME), so no name from a
+    // synced file is ever part of this shell command.
+    config.headersHelper = `${shellQuote(helper.nodePath)} ${shellQuote(helper.scriptPath)} headers`;
     return config;
   }
   // stdio
-  const config: Record<string, unknown> = { type: 'stdio', command: server.transport.command };
-  if (server.transport.args) config.args = server.transport.args;
-  if (server.transport.cwd) config.cwd = server.transport.cwd;
-  if (server.env && Object.keys(server.env).length > 0) config.env = server.env;
+  const { command, args = [], cwd } = server.transport;
+  let config: Record<string, unknown> = { type: 'stdio', command };
+  if (server.transport.args) config.args = args;
+  if (has(server.env)) {
+    if (!helper) return null;
+    config = { type: 'stdio', command: helper.nodePath, args: [helper.scriptPath, 'run', server.id, command, ...args] };
+  }
+  if (cwd) config.cwd = cwd;
   return config;
 }
 
@@ -256,7 +276,8 @@ function buildRegistryServerConfig(server: ResolvedMcpServer): Record<string, un
  */
 export function projectToClaudeJson(
   claudeJson: ClaudeJson,
-  servers: ResolvedMcpServer[]
+  servers: ResolvedMcpServer[],
+  helper?: KeyHelper
 ): { claudeJson: ClaudeJson; skippedCollisions: string[] } {
   const previouslyOwned = Array.isArray(claudeJson._youcodedOwnedMcpServers)
     ? claudeJson._youcodedOwnedMcpServers
@@ -277,20 +298,21 @@ export function projectToClaudeJson(
   for (const server of servers) {
     // Disabled entries are never projected, even if a caller passes list().
     if (server.enabled === false) continue;
-    if (server.credentialError) {
-      // Keep a working projection while the wallet is inaccessible; never publish partial credentials.
+    const config = server.credentialError ? null : buildRegistryServerConfig(server, helper);
+    if (server.credentialError || (!config && !server.missingSecrets?.length)) {
+      // Keep a working projection while the wallet or the key script is unavailable; never publish partial credentials.
       if (previouslyOwned.includes(server.id) && Object.prototype.hasOwnProperty.call(mcpServers, server.id)) nowOwned.push(server.id);
       continue;
     }
     // Missing secrets (synced from another device): needs setup, not projected.
-    if (server.missingSecrets && server.missingSecrets.length > 0) continue;
+    if (!config || (server.missingSecrets && server.missingSecrets.length > 0)) continue;
     // Collision guard: never take over an entry we did not write.
     const idAlreadyExists = Object.prototype.hasOwnProperty.call(mcpServers, server.id);
     if (idAlreadyExists && !previouslyOwned.includes(server.id)) {
       skippedCollisions.push(server.id);
       continue;
     }
-    mcpServers[server.id] = buildRegistryServerConfig(server);
+    mcpServers[server.id] = config;
     nowOwned.push(server.id);
   }
 
@@ -313,6 +335,25 @@ export interface ReconcileMcpResult {
   skippedCollisions: string[];
   /** True when ~/.claude.json could not be read; nothing was written. */
   aborted: boolean;
+}
+
+const which = require('which') as (command: string) => Promise<string>;
+
+// Started when a saved connection first has a key; it then serves for as long as the app runs.
+let handout: Promise<KeyHandout> | null = null;
+async function keyHelper(registry: McpRegistry): Promise<KeyHelper | undefined> {
+  try {
+    const nodePath = await which('node');
+    handout ??= startKeyHandout({
+      dir: path.join(app.getPath('userData'), 'connection-keys'),
+      resolve: (id) => registry.resolve(id),
+    });
+    return { nodePath, scriptPath: (await handout).scriptPath };
+  } catch (e) {
+    handout = null;
+    log('ERROR', 'mcp-reconciler', 'cannot hand connection keys to Claude Code, so keyed connections are left as they were', { error: String(e) });
+    return undefined;
+  }
 }
 
 // One reconcile at a time, so overlapping runs cannot drop each other's changes.
@@ -375,6 +416,8 @@ async function reconcileMcpNow(): Promise<ReconcileMcpResult> {
   // Resolve secrets BEFORE locking the file: decryption can be slow (a keyring prompt).
   const registry = new McpRegistry(new NativeHome(), new SecretsStore(app.getPath('userData'), getSecretStorage()));
   const resolved = await registry.resolveAllEnabled();
+  const keyed = resolved.some((s) => s.envRefs || s.headerRefs || s.env || s.headers);
+  const helper = keyed ? await keyHelper(registry) : undefined;
 
   let added = 0, skippedPlatform = 0, skippedManual = 0;
   let skippedCollisions: ReconcileMcpResult['skippedCollisions'] = [];
@@ -387,7 +430,7 @@ async function reconcileMcpNow(): Promise<ReconcileMcpResult> {
     claudeJson.mcpServers = servers;
 
     // Then the YouCoded registry on top.
-    const p = projectToClaudeJson(claudeJson, resolved);
+    const p = projectToClaudeJson(claudeJson, resolved, helper);
     skippedCollisions = p.skippedCollisions;
 
     // added/skipped* count the manifest scan only.
