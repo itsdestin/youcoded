@@ -781,8 +781,8 @@ contextBridge.exposeInMainWorld('claude', {
     },
     getId: (): Promise<number> => ipcRenderer.invoke(IPC.WINDOW_GET_ID),
     // In-app close warning when the window owns sessions. Electron only.
-    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' }) => void) => {
-      const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' }) => cb(req);
+    onCloseRequest: (cb: (req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => void) => {
+      const wrapped = (_e: IpcRendererEvent, req: { requestId: string; sessions: number; reason?: 'update' | 'restart' }) => cb(req);
       ipcRenderer.on(IPC.WINDOW_CLOSE_REQUEST, wrapped);
       return () => ipcRenderer.removeListener(IPC.WINDOW_CLOSE_REQUEST, wrapped);
     },

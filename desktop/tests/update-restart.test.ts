@@ -1,6 +1,6 @@
 // Restart to update: the order of steps (design §4 "Restart to update", rev 4 F1/F6/F7).
 import { describe, expect, it, vi } from 'vitest';
-import { createRestartToUpdate, type RestartDeps } from '../src/main/update-restart';
+import { createRestartToUpdate, createRestartNow, type RestartDeps } from '../src/main/update-restart';
 
 type Plan = Awaited<ReturnType<ReturnType<RestartDeps['service']>['planRestart']>>;
 
@@ -134,5 +134,47 @@ describe('Restart to update', () => {
     const t = setup(); t.state.shutdown = true;
     expect(await t.restart()).toEqual({ restarting: false });
     expect(t.svc.planRestart).not.toHaveBeenCalled();
+  });
+});
+
+// "Restart now" after a setting that needs one: it ends every chat, so it asks like the other two ways out.
+describe('Restart now', () => {
+  const run = (o: { sessions?: string[]; answer?: { close: boolean; reopen?: boolean } } = {}) => {
+    const deps = {
+      allSessionIds: () => o.sessions ?? [],
+      ask: vi.fn(async (_n: number) => o.answer ?? { close: true, reopen: true }),
+      shuttingDown: () => false,
+      restart: vi.fn(),
+    };
+    return { deps, restartNow: createRestartNow(deps) };
+  };
+
+  it('restarts straight away when no chat is open', async () => {
+    const t = run();
+    await t.restartNow();
+    expect(t.deps.ask).not.toHaveBeenCalled();
+    expect(t.deps.restart).toHaveBeenCalledWith([]);
+  });
+
+  it('asks while chats are open, and Cancel restarts nothing', async () => {
+    const t = run({ sessions: ['a', 'b'], answer: { close: false } });
+    await t.restartNow();
+    expect(t.deps.ask).toHaveBeenCalledWith(2, undefined);
+    expect(t.deps.restart).not.toHaveBeenCalled();
+  });
+
+  it('asks in the window that pressed it', async () => {
+    const t = run({ sessions: ['a'] });
+    await t.restartNow(7);
+    expect(t.deps.ask).toHaveBeenCalledWith(1, 7);
+  });
+
+  it('honours the answer about resuming them next launch', async () => {
+    const no = run({ sessions: ['a'], answer: { close: true, reopen: false } });
+    await no.restartNow();
+    expect(no.deps.restart).toHaveBeenCalledWith(['a']);
+    const yes = run({ sessions: ['a'], answer: { close: true, reopen: true } });
+    await yes.restartNow();
+    expect(yes.deps.restart).toHaveBeenCalledWith([]);
   });
 });

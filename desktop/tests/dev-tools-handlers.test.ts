@@ -8,6 +8,8 @@ vi.mock('electron', () => ({
   app: { getVersion: vi.fn(() => '2.3.2') },
 }));
 
+// The real log writes through fs, which is replaced below.
+vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 vi.mock('fs', () => ({
   promises: {
     readFile: vi.fn(),
@@ -143,6 +145,39 @@ describe('summarizeIssue', () => {
     expect(out.title).toBe('something'.slice(0, 80));
     expect(out.summary).toBe('something');
     expect(out.flagged_strings).toEqual([]);
+  });
+
+  // ChatGPT, OpenRouter and local-model users have no Claude Code: their own model does the rewrite.
+  it('rewrites with the person\'s own model when Claude Code is missing or fails', async () => {
+    for (const error of [Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' }), new Error('claude -p exited with code 1')]) {
+      vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => makeFakeSpawn({ error }));
+      const ownModel = vi.fn(async (_prompt: string) => '```json\n{"title":"Tidy title","summary":"Tidy words","flagged_strings":[]}\n```');
+      const out = await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+      expect(out).toMatchObject({ assisted: true, title: 'Tidy title', summary: 'Tidy words' });
+      expect(ownModel.mock.calls[0][0]).toContain('something');
+    }
+  });
+
+  it('says plainly that nothing rewrote it, never the command or its output', async () => {
+    const failing = vi.fn(async () => { throw new Error('401 Incorrect API key sk-abc'); });
+    for (const ownModel of [undefined, vi.fn(async () => null), failing]) {
+      vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => makeFakeSpawn({ exitCode: 1 }));
+      const out = await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+      expect(out.assisted).toBe(false);
+      expect(out.unavailable).toBeTruthy();
+      expect(out.unavailable).not.toMatch(/claude -p|code 1|sk-abc/);
+    }
+  });
+
+  // The ticket goes no further than the person's chosen default when Claude Code is there but fails.
+  it('asks only the default model when Claude Code fails, and any own model when it is missing', async () => {
+    const ownModel = vi.fn(async (_prompt: string, _onlyDefault: boolean) => null);
+    vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => makeFakeSpawn({ exitCode: 1 }));
+    await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+    expect(ownModel.mock.calls[0][1]).toBe(true);
+    vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => { throw new Error('spawn claude ENOENT'); });
+    await summarizeIssue({ kind: 'bug', description: 'something' }, ownModel);
+    expect(ownModel.mock.calls[1][1]).toBe(false);
   });
 
   it('falls back (does not crash) when stdin emits an async error', async () => {
