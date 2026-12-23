@@ -18,6 +18,7 @@ import { noteTerminalShown } from '../state/switch-marks';
 import { registerTerminal, unregisterTerminal, notifyBufferReady, noteAtlasClear } from '../hooks/terminal-registry';
 import { createTerminalKeyHandler } from './terminal-key-handler';
 import { useTerminalMenu } from './use-terminal-menu';
+import { terminalFileDrop } from './terminal-file-drop';
 import { attachTerminalLinks } from './terminal-links';
 import { attachRenderPause, type RenderPause } from './xterm-render-pause';
 import { useTheme } from '../state/theme-context';
@@ -662,6 +663,7 @@ function TerminalView({ sessionId, visible }: Props) {
     <div
       className={wrapperClass}
       onContextMenu={menu.onContextMenu}
+      {...terminalFileDrop((text) => { terminalRef.current?.paste(text); terminalRef.current?.focus(); })}
       style={{
         position: 'absolute',
         // Wrapper stays full-bleed so the background runs behind the header; only the xterm content is inset.
