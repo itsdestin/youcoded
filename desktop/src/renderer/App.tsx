@@ -2104,6 +2104,12 @@ function AppInner() {
       window.claude?.session?.switch?.(id);
     });
   }, [noteUserSwitch]);
+  // A Resume search's "Already open" row. A chat in another window is brought forward there.
+  const showOpenChat = useCallback((id: string) => {
+    const other = registry.has(id) ? undefined : windowDirectory?.windows.find((w: any) => w.sessions?.some((x: any) => x.id === id));
+    if (other) window.claude.detach?.focusAndSwitch?.({ windowId: other.window.id, sessionId: id });
+    else handleSelectSession(id);
+  }, [windowDirectory, handleSelectSession]);
   const handleCloseSession = useCallback((id: string, name?: string) => {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
@@ -2777,6 +2783,7 @@ function AppInner() {
         open={resumeRequested}
         onClose={() => setResumeRequested(false)}
         onResume={handleResumeSession}
+        onSwitch={showOpenChat}
         defaultModel={sessionDefaults.model}
         defaultSkipPermissions={sessionDefaults.skipPermissions}
         notice={welcomeBackMode ? null : resumeNotice}

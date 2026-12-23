@@ -25,7 +25,7 @@ import {
   groupSessions,
   getAvailableProjects,
   pickLabel,
-  splitSearchResults,
+  splitSearchResults, withCrossMatches,
   PINNED_FILTER,
   type FilterState,
   type FlagName,
@@ -200,6 +200,9 @@ interface PastSession {
   // into ~/.claude/projects yet (sync in flight). Resume is disabled too —
   // distinct flag so the note can say so accurately.
   notSyncedYet?: boolean;
+  // Open right now, in the chat with this id: listed only for a search, and pressing it switches there.
+  open?: boolean;
+  openSessionId?: string;
   // Portable reference to the model this conversation last ran with: pre-fills the resume selector when it
   // matches a model on THIS device, and drives the model chip. Native rows get it from noteModelUsed
   // (main/conversations/service.ts); Claude Code rows from session-browser's scan of the transcript's
@@ -239,6 +242,8 @@ interface Props {
   // Returns whether a resume actually launched; the browser closes ONLY on success, so a failed create leaves it
   // open to retry. `void` is kept for non-awaiting wiring (defaults to "close").
   onResume: ResumeHandler;
+  /** Show a chat that is already open. Without it, open chats are never listed. */
+  onSwitch?: (sessionId: string) => void;
   defaultModel?: string;
   defaultSkipPermissions?: boolean;
   /** Present = the Welcome back screen: the same browser, limited to the
@@ -325,7 +330,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
   );
 });
 
-function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
+function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
   const wb = welcomeBack;
   // Welcome back: which rows are ticked, and which already launched from this
   // screen (they leave the list — they are open tabs now).
@@ -498,7 +503,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     setLoading(true);
     setLoadError(null);
     editsWhileLoading.current ??= [];
-    window.claude.session.browse()
+    window.claude.session.browse({ includeOpen: true })
       .then((list: PastSession[]) => {
         if (seq !== loadSeq.current) return;
         const next = (editsWhileLoading.current ?? []).reduce((l, edit) => edit(l), list);
@@ -660,11 +665,19 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const contentWords = content.terms.join(' ');
   const tagLabelById = useMemo(() => Object.fromEntries(registry.tags.map((t) => [t.id, t.label])), [registry.tags]);
 
+  // Open chats are listed only when searched for, so the plain list stays "what can be reopened".
+  const closed = useMemo(() => sessions.filter((s) => !s.open), [sessions]);
+  const listed = onSwitch && !wb && search.trim() ? sessions : closed;
+  const contentHits = useMemo(
+    () => withCrossMatches(listed, search, tagLabelById, content.hits, content.partials),
+    [listed, search, tagLabelById, content.hits, content.partials],
+  );
+
   const filtered = useMemo(() => {
     // Welcome back shows exactly the conversations that were open — completed
     // ones included, since marking one complete here must not make it vanish
     // mid-choice — minus any already resumed from this screen.
-    if (wb) return sessions.filter((s) => wb.ids.includes(s.sessionId) && !launched.has(s.sessionId));
+    if (wb) return closed.filter((s) => wb.ids.includes(s.sessionId) && !launched.has(s.sessionId));
     // Filter pipeline lives in resume-browser-filters.ts so it can be unit tested.
     // Order: Show complete + sticky → project → tag → search.
     const state: FilterState = {
@@ -674,10 +687,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       selectedProjects,
       selectedTagIds,
       tagLabelById,
-      contentHits: content.hits,
+      contentHits,
     };
-    return applyFilters(sessions, state);
-  }, [wb, launched, sessions, search, showComplete, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, content.hits]);
+    return applyFilters(listed, state);
+  }, [wb, launched, closed, listed, search, showComplete, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, contentHits]);
 
   // Every resumable row starts ticked (Q-ticks: "All ticked"), once, when the
   // list first arrives. A row that cannot be resumed here (folder not on this
@@ -769,7 +782,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const filtersActive = selectedProjects.size > 0 || selectedTagIds.size > 0;
   // Matches that only "Show complete" is holding back: without saying so, a finished chat looks deleted.
   const hiddenComplete = !wb && !showComplete && filtered.length === 0
-    ? applyFilters(sessions, { search, showComplete: true, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, contentHits: content.hits }).length
+    ? applyFilters(listed, { search, showComplete: true, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, contentHits }).length
     : 0;
   // The way out of an empty list names what emptied it (design guide G-18).
   const emptyAction = hiddenComplete ? { label: 'Show complete', onClick: () => setShowComplete(true) }
@@ -791,12 +804,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
   // Searching: detail matches first, then the chats that only mention it (resume-browser-filters).
   const found = useMemo(
-    () => (search.trim() ? splitSearchResults(filtered, sortDir, search, tagLabelById, content.hits) : null),
-    [filtered, sortDir, search, tagLabelById, content.hits],
+    () => (search.trim() ? splitSearchResults(filtered, sortDir, search, tagLabelById, contentHits) : null),
+    [filtered, sortDir, search, tagLabelById, contentHits],
   );
   const insideHits = useMemo(
-    () => new Map((found?.inside ?? []).map((s) => [s.sessionId, content.hits.get(s.sessionId)])),
-    [found, content.hits],
+    () => new Map((found?.inside ?? []).map((s) => [s.sessionId, contentHits.get(s.sessionId)])),
+    [found, contentHits],
   );
 
   // Both modes flatten into ONE ordered list of headers + rows, so the reveal window is mode-agnostic.
@@ -844,8 +857,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Distinct projects with counts for the Projects dropdown, from the unfiltered list so narrowing never hides a
   // project. Counts follow Show complete: a project with only finished conversations is not offered.
   const countable = useMemo(
-    () => (showComplete ? sessions : sessions.filter((s) => !s.flags?.complete || stickyComplete.has(s.sessionId))),
-    [sessions, showComplete, stickyComplete],
+    () => (showComplete ? closed : closed.filter((s) => !s.flags?.complete || stickyComplete.has(s.sessionId))),
+    [closed, showComplete, stickyComplete],
   );
   const availableProjects = useMemo(() => getAvailableProjects(countable), [countable]);
   const tagCounts = useMemo(() => {
@@ -1009,6 +1022,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // starts on the model THIS conversation last ran on, which only the row
   // knows. See useResumeOptions' modelForRow.
   const handleSelectSession = (s: PastSession) => {
+    if (s.open) {
+      if (s.openSessionId) { onSwitch?.(s.openSessionId); onClose(); }
+      return;
+    }
     // With the panel open, clicking a row PREVIEWS it (and
     // re-clicking the same row does nothing, because collapsing the panel would
     // leave the right half empty for no reason the user asked for). The resume
@@ -1051,12 +1068,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // click that follows finds it ready. Touch has no hover — a finger warms on
     // press instead (warmNow), which still starts the read before the click.
     warmSoon: (s, e) => {
-      if (!previewOn || s.notSyncedYet || e.pointerType === 'touch') return;
+      if (!previewOn || s.open || s.notSyncedYet || e.pointerType === 'touch') return;
       clearWarmTimer();
       warmTimer.current = window.setTimeout(() => { warmTimer.current = null; warmPane(s.sessionId); }, WARM_AFTER_MS);
     },
     warmNow: (s) => {
-      if (!previewOn || s.notSyncedYet) return;
+      if (!previewOn || s.open || s.notSyncedYet) return;
       clearWarmTimer();
       warmPane(s.sessionId);
     },

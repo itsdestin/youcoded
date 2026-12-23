@@ -1,4 +1,5 @@
 import { findWord } from '../../shared/word-match';
+import { contentQueryTerms, type ContentHit, type PartialContentHit } from '../../shared/content-search-types';
 // Pure filter / group / sort helpers for the Resume Browser.
 
 // Structurally compatible with ResumeBrowser.tsx's types.
@@ -39,7 +40,37 @@ function matchesDetails(s: PastSessionLike, search: string, tagLabelById: Record
   if (s.projectPath.toLowerCase().includes(q)) return true;
   if (says(s.note ?? '')) return true;
   // Applied tag labels.
-  return (s.tags ?? []).some((id) => says(tagLabelById[id] ?? ''));
+  if ((s.tags ?? []).some((id) => says(tagLabelById[id] ?? ''))) return true;
+  // Or every word, in any order, across those.
+  const terms = contentQueryTerms(search)?.terms ?? [];
+  return terms.length > 1 && terms.every(detailsSay(s, tagLabelById));
+}
+
+/** Is this one word in the title, folder name, note or a tag label? */
+function detailsSay(s: PastSessionLike, tagLabelById: Record<string, string>): (term: string) => boolean {
+  const texts = [s.name, lastSegment(s.projectPath), s.note ?? '', ...(s.tags ?? []).map((id) => tagLabelById[id] ?? '')];
+  return (term) => texts.some((t) => !!findWord(t, term));
+}
+
+/** The content hits, plus chats whose messages hold the words their title, folder, note and tags do not. */
+export function withCrossMatches(
+  sessions: readonly PastSessionLike[],
+  search: string,
+  tagLabelById: Record<string, string>,
+  hits: ReadonlyMap<string, ContentHit>,
+  partials: readonly PartialContentHit[],
+): ReadonlyMap<string, ContentHit> {
+  const terms = contentQueryTerms(search)?.terms ?? [];
+  if (terms.length < 2 || partials.length === 0) return hits;
+  const byId = new Map(sessions.map((s) => [s.sessionId, s]));
+  const all = new Map(hits);
+  for (const p of partials) {
+    const s = byId.get(p.id);
+    if (!s) continue;
+    const inDetails = detailsSay(s, tagLabelById);
+    if (terms.every((t) => p.found.includes(t) || inDetails(t))) all.set(p.id, p);
+  }
+  return all;
 }
 
 // Show complete, sticky, project, tags, then search (name, path, note, tag labels, or a content hit).

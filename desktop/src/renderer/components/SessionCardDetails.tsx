@@ -63,6 +63,7 @@ export function SessionCardMeta({ session: s, showProject }: { session: PastSess
       ) : (
         <span className="flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden">
           {[
+            s.open ? <span key="open" className="shrink-0 text-fg-2">Already open</span> : null,
             // Same folder glyph as the project picker.
             showProject ? (
               <span key="project" className="flex items-center gap-1 min-w-0">

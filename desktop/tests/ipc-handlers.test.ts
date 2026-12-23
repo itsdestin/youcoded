@@ -1272,6 +1272,15 @@ describe('native session meta through the real store', () => {
       expect(row.tags).toEqual(['tag_physics']);
     });
 
+    it('browse with includeOpen names the open chat to switch to', async () => {
+      const { handler, mockSessionManager } = setup() as any;
+      mockSessionManager.listSessions.mockReturnValue([{ id: NATIVE_ID, provider: 'native' }]);
+
+      const rows = await handler('session:browse')({ sender: { id: 1 } }, { includeOpen: true });
+      expect(rows.find((r: any) => r.sessionId === NATIVE_ID)).toMatchObject({ open: true, openSessionId: NATIVE_ID });
+      expect((await handler('session:browse')()).some((r: any) => r.sessionId === NATIVE_ID)).toBe(false);
+    });
+
     it('note → persist → get-meta returns it for a native session', async () => {
       const { handler } = setup();
 

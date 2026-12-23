@@ -144,3 +144,51 @@ describe('filters and order', () => {
     expect(inside.map((r) => r.sessionId)).toEqual(['phrase', 'spread']);
   });
 });
+
+describe('words split between a chat\'s title and its messages', () => {
+  const partial = (id: string, found: string[]) => ({ ...hit(id, 2), found });
+
+  it('finds the chat, showing the line from the messages', async () => {
+    mock(async () => ({ ok: true, hits: [], partials: [partial('inside', ['printer']), partial('pinned', ['printer'])], building: false }));
+    await open();
+    type('weekend printer');
+    await screen.findByText('Found in messages');
+    // 'Tax notes' holds neither word in its title, so one message word is not enough.
+    expect(names()).toEqual(['Weekend plans']);
+    expect(document.querySelector('[data-search-snippet]')!.textContent).toBe('…the printer jammed in inside');
+  });
+
+  it('finds a title holding every word in another order, with no messages needed', async () => {
+    mock(async () => ({ ok: true, hits: [], building: false }));
+    await open();
+    type('plans weekend');
+    expect(names()).toEqual(['Weekend plans']);
+  });
+});
+
+describe('searching for a chat that is already open', () => {
+  const OPEN = row('live', 'Roof repair quotes', { open: true, openSessionId: 'desk-7' });
+  async function openWith(onSwitch = vi.fn(), onResume = vi.fn(), onClose = vi.fn()) {
+    mock(async () => ({ ok: true, hits: [], building: false }));
+    (window as any).claude.session.browse = vi.fn(async (opts?: { includeOpen?: boolean }) => (opts?.includeOpen ? [...ROWS, OPEN] : ROWS));
+    render(<ResumeBrowser open onClose={onClose} onResume={onResume} onSwitch={onSwitch} />);
+    await screen.findByText('Weekend plans');
+    return { onSwitch, onResume, onClose };
+  }
+
+  it('is left out of the list until searched for', async () => {
+    await openWith();
+    expect(screen.queryByText('Roof repair quotes')).toBeNull();
+  });
+
+  it('shows it marked Already open, and pressing it switches to it', async () => {
+    const { onSwitch, onResume, onClose } = await openWith();
+    type('roof');
+    expect(names()).toEqual(['Roof repair quotes']);
+    expect(screen.getByText('Already open')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Roof repair quotes' })[1]);
+    expect(onSwitch).toHaveBeenCalledWith('desk-7');
+    expect(onClose).toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
+  });
+});
