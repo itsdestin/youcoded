@@ -5,9 +5,12 @@ import type { ToolCallState } from '../../shared/types';
 import type { AssistantTurn } from '../state/chat-types';
 import { waitingAskText } from './tool-card/waiting-ask-text';
 
-// A question card moves with Up and Down and submits its own way, so only approvals name the arrows.
+// Named only where the arrows really answer: not a question (Up and Down), the plan menu, a helper's click-only
+// request (PermissionButtons.noKeyboard) or a card that can no longer be answered.
+const arrowsAnswer = (tool: ToolCallState) =>
+  tool.toolName !== 'AskUserQuestion' && tool.toolName !== 'ExitPlanMode' && !tool.specialist && !tool.expired && !!tool.requestId;
 const spokenAsk = (tool: ToolCallState) =>
-  tool.toolName === 'AskUserQuestion' ? waitingAskText(tool) : `${waitingAskText(tool)}. Use left and right arrows to choose, then Enter`;
+  arrowsAnswer(tool) ? `${waitingAskText(tool)}. Use left and right arrows to choose, then Enter` : waitingAskText(tool);
 
 export function ChatAnnouncer({ visible, asks, thinking, turnId, turns }: {
   visible: boolean;

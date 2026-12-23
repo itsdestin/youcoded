@@ -17,6 +17,16 @@ const turns = new Map([['t', { id: 't', segments: [{ type: 'text', content: 'Don
 const spoken = () => ['reply', 'ask'].map((k) => document.querySelector(`[data-announce="${k}"]`)!.textContent);
 
 describe('ChatAnnouncer', () => {
+  it('names the arrow keys only where they answer the card', () => {
+    const silent = [{ ...write, toolName: 'ExitPlanMode' }, { ...write, specialist: { title: 'Wren' } }, { ...write, expired: true }];
+    for (const ask of silent as unknown as ToolCallState[]) {
+      render(<ChatAnnouncer visible asks={[ask]} thinking={false} turnId={null} turns={turns} />);
+      expect(spoken()[1]).toMatch(/^Approval needed:/);
+      expect(spoken()[1]).not.toContain('arrows');
+      cleanup();
+    }
+  });
+
   it('says a question is waiting, naming the action, and says a reply arrived only once the turn ends', () => {
     const view = (p: Partial<React.ComponentProps<typeof ChatAnnouncer>>) => (
       <ChatAnnouncer visible asks={[]} thinking={false} turnId={null} turns={turns} {...p} />

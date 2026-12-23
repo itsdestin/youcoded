@@ -162,12 +162,34 @@ describe('what is named and said', () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it('the read-aloud card takes focus', async () => {
-    render(<EscCloseProvider><ReadAloudHost sessionId="s1" visible /></EscCloseProvider>);
+  const openCard = async (before: () => void) => {
+    render(<><textarea aria-label="box" /><EscCloseProvider><ReadAloudHost sessionId="s1" visible /></EscCloseProvider></>);
+    before();
     await act(async () => { await readAloud().start('k1', 'Hello.', 's1'); });
     const card = screen.getByRole('dialog', { name: 'Read aloud' });
-    await waitFor(() => expect(document.activeElement).toBe(card));
-    await act(async () => { await readAloud().stop(); });
+    await tick();
+    return card;
+  };
+  const closeCard = () => act(async () => { await readAloud().stop(); });
+
+  it('the read-aloud card takes focus from the keyboard', async () => {
+    const card = await openCard(keyboard);
+    await waitFor(() => expect(card.contains(document.activeElement)).toBe(true));
+    await closeCard();
+  });
+
+  it('the read-aloud card leaves focus alone for a mouse', async () => {
+    const card = await openCard(() => mouse());
+    expect(card.contains(document.activeElement)).toBe(false);
+    await closeCard();
+  });
+
+  it('the read-aloud card never pulls focus out of a text box, nor traps Tab there', async () => {
+    const card = await openCard(() => { keyboard(); screen.getByLabelText('box').focus(); });
+    expect(document.activeElement).toBe(screen.getByLabelText('box'));
+    expect(card.contains(document.activeElement)).toBe(false);
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab' })).toBe(true);
+    await closeCard();
   });
 
   it("names a popup's X once when the title already says Close", () => {

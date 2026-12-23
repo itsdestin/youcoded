@@ -44,6 +44,8 @@ export function useDialogFocus(open: boolean, isTop: () => boolean, external?: R
     const onTab = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || !isTop()) return;
       const at = document.activeElement as HTMLElement | null;
+      // A floating card covers nothing: Tab pressed outside it stays the page's own.
+      if (panel.hasAttribute('data-floating-card') && !panel.contains(at)) return;
       // A menu or list this popup opened is its own surface.
       if (at && at !== document.body && !panel.contains(at) && at.closest('.layer-surface, [role="menu"], [role="listbox"]')) return;
       // The tour's bubble covers nothing and stays usable over a popup, so it is part of the same Tab round.
