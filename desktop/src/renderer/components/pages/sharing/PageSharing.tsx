@@ -149,8 +149,10 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
 
   const saveFile = async () => {
     const s = await saveAsFile(pageId, include);
-    // Closing the Save window is the person's own answer, not a failure.
-    if (!s.ok && !s.cancelled) setError({ message: s.message, again: () => { setError(null); void saveFile(); } });
+    // Closing the Save window is the person's own answer, not a failure, so any notice stays as it was. A saved
+    // file clears it: the red "GitHub is not connected" left standing read as if the save had failed too.
+    if (s.ok) setError(null);
+    else if (!s.cancelled) setError({ message: s.message, again: () => { setError(null); void saveFile(); } });
   };
 
   const loading = !prep && !prepError;

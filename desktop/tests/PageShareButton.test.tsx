@@ -50,5 +50,7 @@ describe('the Share button in the page band', () => {
     fireEvent.click(await screen.findByText('Only people I send it to'));
     fireEvent.click(await screen.findByRole('button', { name: 'Save as a file' }));
     await waitFor(() => expect(saveFile).toHaveBeenCalledWith('p1', false));
+    // Saved: the GitHub notice goes, so it cannot read as the save having failed.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save as a file' })).toBeNull());
   });
 });
