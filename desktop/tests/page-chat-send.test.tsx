@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // A page's chat on the app's own engine or Antigravity has no terminal: its message box must send the way the
 // main window's does, or the words only spin.
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

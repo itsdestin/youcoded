@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // A page's chat is open or closed per page: opening one must not open, or start, a chat on the next page.
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';

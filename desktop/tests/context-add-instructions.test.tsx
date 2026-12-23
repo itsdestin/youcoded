@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // An empty "Project instructions" group offers to write them, where files can be saved.
-import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ContextTab } from '../src/renderer/components/project-view/tabs/ContextTab';
