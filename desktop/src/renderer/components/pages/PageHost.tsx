@@ -729,10 +729,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
         ) : undefined}
         icon={summary ? <PageGlyph icon={summary.icon} customIcon={summary.customIcon} className="w-4 h-4" /> : <PagesIcon className="w-4 h-4" />}
-        // One row with its own gap: a phone's header puts this inside a heading, where the name and its
-        // buttons would otherwise sit inline, touching.
-        title={<span className="flex items-center gap-2 min-w-0">
-          <span className="truncate">{title || 'Pages'}</span>
+        // Its own gap: a phone's header puts this inside a heading, where the name and its buttons would
+        // otherwise sit inline, touching. A phone wraps the buttons under a long name instead of crushing
+        // the name to "Tr…"; the computer's one-line band never wraps.
+        title={<span className={`flex items-center gap-x-2 gap-y-1 min-w-0 ${phoneLayout ? 'flex-wrap' : ''}`}>
+          <span className="truncate max-w-full">{title || 'Pages'}</span>
           {/* Freshness is the app's, not the page's: the app made the request. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
           {summary && !awaitingApproval && <PageCodeChanged page={summary} />}

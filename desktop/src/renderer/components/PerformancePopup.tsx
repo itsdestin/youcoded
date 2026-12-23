@@ -91,9 +91,7 @@ export default function PerformancePopup({
   return (
     <>
       <Dialog screen="settings/performance" open onClose={onClose} title="Performance" size="panel">
-            <div className={`${CARD_LEVEL_1} p-3`}>
-              <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
-            </div>
+            <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
 
             {graphicsChoice && <>
             <section>

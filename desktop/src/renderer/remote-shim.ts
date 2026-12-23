@@ -2336,7 +2336,6 @@ export function installShim(): void {
       get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
     },
     tts: createRemoteTtsBridge({ invoke, addListener, removeListener }),
-    // multiGpuDetected:false hides the section.
     performance: {
       ...shared.performance,
       // Fixed, not invoke: the host's answer is about its own screen.
