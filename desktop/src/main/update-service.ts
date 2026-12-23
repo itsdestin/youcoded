@@ -287,10 +287,10 @@ function createUpdateService() {
       return { code: 'verify-failed' };
     }
   }
-  async function verifyBeforeLaunch(filePath: string): Promise<{ code: UpdateInstallErrorCode | null; transient?: boolean }> {
+  async function verifyBeforeLaunch(filePath: string): Promise<{ code: UpdateInstallErrorCode | null; transient?: boolean; sha256?: string }> {
     const status = cachedUpdateStatus;
     const result = await verifyAgainstRelease(filePath, { tag: status?.tag, manifestUrl: status?.manifest_url, signatureUrl: status?.signature_url });
-    return { code: result.code, transient: (result as { transient?: boolean }).transient };
+    return { code: result.code, transient: result.transient, sha256: result.sha256 };
   }
 
   // --- "Install updates automatically" ---
@@ -396,13 +396,15 @@ function createUpdateService() {
       return { success: true as const, quitPending: false as const, fallback: 'browser' as const };
     }
     // Never run an unverified installer. A failed file is deleted so Retry re-downloads.
-    const { code: verifyError, transient } = await verifyBeforeLaunch(payload.filePath);
+    const { code: verifyError, transient, sha256 } = await verifyBeforeLaunch(payload.filePath);
     if (verifyError) {
       // A network blip must not delete a good download.
       if (!transient && (verifyError === 'verify-failed' || verifyError === 'older-than-installed')) { try { await fs.promises.unlink(payload.filePath); } catch { /* ignore */ } }
       return { success: false as const, error: verifyError };
     }
-    const result = await launchInstaller({ jobId: payload.jobId, filePath: payload.filePath });
+    const result = await launchInstaller({ jobId: payload.jobId, filePath: payload.filePath, sha256 });
+    // The administrator's copy did not match: drop the file, as a failed check above does, so Retry re-downloads.
+    if (!result.success && result.error === 'verify-failed') await fs.promises.rm(payload.filePath, { force: true }).catch(() => {}); // benign: the next launch re-checks it
     if (result.success && result.quitPending && scheduleTheQuit) {
       scheduleQuit();
     }
@@ -1096,11 +1098,12 @@ function createUpdateService() {
     if (rootHelperFor === p.stagedName) return 'started'; // a held Restart already did this
     const staged = stagedPathOf(p)!;
     const bundle = macBundleOf(process.execPath);
-    const req = await runCommand('codesign', ['-d', '-r-', bundle]);
+    // Full path: what this prints is the rule the administrator's helper accepts the new app by.
+    const req = await runCommand('/usr/bin/codesign', ['-d', '-r-', bundle]);
     const requirement = parseDesignatedRequirement(req.stdout + '\n' + req.stderr);
     if (!requirement) return 'failed';
     // Ten minutes: this waits on a person typing a password.
-    const res = await runWithTimeout('osascript', macRootStartArgs({ pid: process.pid, oldBundle: bundle, staged, mode: 'root', requirement, uid: process.getuid?.() ?? 0 }), 10 * 60_000);
+    const res = await runWithTimeout('/usr/bin/osascript', macRootStartArgs({ pid: process.pid, oldBundle: bundle, staged, mode: 'root', requirement, uid: process.getuid?.() ?? 0 }), 10 * 60_000);
     if (res.code === 0) { rootHelperFor = p.stagedName; return 'started'; }
     return /-128|cancel/i.test(res.stderr) ? 'cancelled' : 'failed';
   }

@@ -67,9 +67,10 @@ function unescapeForDisplay(s: string): string {
 
 // Strip CR-prefixed progress lines ("\rUpdating files: 42%…\rUpdating files: 91%…")
 // and keep just the final state of each line group. Common in git / npm output.
-function stripCarriageReturns(s: string): string {
+export function stripCarriageReturns(s: string): string {
   return s.split('\n').map(line => {
-    const parts = line.split('\r');
+    // A return at the END is a Windows (or HTTP header) line ending, not a redraw: keeping "what follows it" left the line blank.
+    const parts = line.replace(/\r+$/, '').split('\r');
     return parts[parts.length - 1];
   }).join('\n');
 }

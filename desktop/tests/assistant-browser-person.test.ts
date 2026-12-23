@@ -1,0 +1,332 @@
+// What happens to the PERSON browsing from the panel (downloads, idle tabs, their pages), over fake pages; the
+// real browser is assistant-browser-live.test.ts.
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { chromium } from 'playwright-core';
+import { BrowserService, type BrowserServiceOptions } from '../src/main/assistant-browser/browser-service';
+import { createBrowserHost } from '../src/main/assistant-browser/browser-host';
+import { BrowserPolicy, openForPerson, type RunnerEnv } from '../src/main/assistant-browser/browser-tool-runners';
+import type { MainToWorker, WorkerToMain } from '../src/main/assistant-browser/browser-protocol';
+import { BrowserInstaller } from '../src/main/assistant-browser/browser-installer';
+
+const roots: string[] = [];
+const services: BrowserService[] = [];
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const s of services.splice(0)) await s.dispose();
+  for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true, maxRetries: 5 });
+});
+
+function fakePage(url = 'https://shop.example/') {
+  const handlers: Record<string, (arg?: any) => void> = {};
+  const page = {
+    handlers,
+    closed: false,
+    on: (event: string, fn: (arg?: any) => void) => { handlers[event] = fn; },
+    url: () => url,
+    title: async () => 'Shop',
+    isClosed: () => page.closed,
+    close: async () => { page.closed = true; handlers.close?.(); },
+    goto: vi.fn(async () => null),
+    reload: vi.fn(async () => null),
+    setViewportSize: async () => {},
+    mainFrame: () => ({}),
+    evaluate: async () => 'complete',
+    mouse: { move: async () => {}, click: async () => {} },
+    keyboard: { press: async () => {}, insertText: async () => {} },
+  };
+  return page;
+}
+
+function setup(over: Partial<BrowserServiceOptions> = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-browser-person-'));
+  roots.push(root);
+  const downloads = path.join(root, 'Downloads');
+  const service = new BrowserService({ rootDir: path.join(root, 'app'), downloadsDir: downloads, chromium, getLaunchConfig: async () => { throw new Error('unused'); }, ...over });
+  services.push(service);
+  const page = fakePage();
+  (service as any).adopt('s', page);
+  return { service, page, root, downloads };
+}
+
+const download = (name: string, fail = false) => ({
+  suggestedFilename: () => name,
+  saveAs: async (to: string) => { if (fail) throw new Error('net::ERR_FAILED'); fs.writeFileSync(to, 'data'); },
+});
+
+describe('a download the person clicked in the Browser panel', () => {
+  it('lands in the computer\'s Downloads folder and shows in the panel', async () => {
+    const { service, page, downloads } = setup();
+    await service.personOpen('s', 'https://shop.example/');
+    page.handlers.download(download('report.pdf'));
+    await vi.waitFor(() => expect(service.state('s').download).toMatchObject({ name: 'report.pdf', status: 'done', path: path.join(downloads, 'report.pdf') }));
+    expect(fs.existsSync(path.join(downloads, 'report.pdf'))).toBe(true);
+    // Never swept with the app's own files.
+    await service.pruneOld(-1);
+    expect(fs.existsSync(path.join(downloads, 'report.pdf'))).toBe(true);
+  });
+
+  it('says when it failed', async () => {
+    const { service, page } = setup();
+    await service.personOpen('s', 'https://shop.example/');
+    page.handlers.download(download('report.pdf', true));
+    await vi.waitFor(() => expect(service.state('s').download).toMatchObject({ name: 'report.pdf', status: 'failed' }));
+  });
+
+  it('the assistant\'s downloads stay in the app\'s own folder, during a call and after it', async () => {
+    const { service, page, root, downloads } = setup();
+    await service.personOpen('s', 'https://shop.example/');
+    await service.withSession('s', async () => {});
+    page.handlers.download(download('quiet.pdf'));
+    await vi.waitFor(() => expect(fs.existsSync(path.join(root, 'app', 'downloads', 's', 'quiet.pdf'))).toBe(true));
+    expect(fs.existsSync(path.join(downloads, 'quiet.pdf'))).toBe(false);
+    expect(service.state('s').download ?? null).toBeNull();
+  });
+});
+
+describe('tabs the person is using are not closed as idle', () => {
+  async function idle() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const made = setup({ sessionIdleMs: 1000 });
+    // An assistant call starts the idle clock.
+    await made.service.withSession('s', async () => {});
+    return made;
+  }
+
+  it('closes them after the quiet time', async () => {
+    const { page } = await idle();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(page.closed).toBe(true);
+  });
+
+  it.each([
+    ['clicking', (s: BrowserService) => s.personInput('s', { type: 'mouse', action: 'down', x: 1, y: 1, clickCount: 1 })],
+    ['reloading', (s: BrowserService) => s.personNav('s', 'reload')],
+    ['typing an address', (s: BrowserService) => s.personOpen('s', 'https://shop.example/a')],
+  ])('%s starts the quiet time again', async (_what, act) => {
+    const { service, page } = await idle();
+    await vi.advanceTimersByTimeAsync(700);
+    await act(service);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(page.closed).toBe(false);
+  });
+
+  it('while the panel is showing them', async () => {
+    const { service, page } = await idle();
+    service.watch('s');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(page.closed).toBe(false);
+    service.unwatch('s');
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(page.closed).toBe(true);
+  });
+});
+
+describe('a computer with no browser', () => {
+  it('says so in the panel\'s state, and finds one installed since', async () => {
+    const { service } = setup({ getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser: null }) });
+    await expect(service.personOpen('none', 'https://shop.example/')).rejects.toThrow('No browser');
+    expect(service.state('none')).toMatchObject({ run: 'error', errorCode: 'no-browser' });
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-browser-host-none-'));
+    roots.push(root);
+    const sent: WorkerToMain[] = [];
+    let receive!: (e: { data: MainToWorker }) => void;
+    const found: any[] = [];
+    createBrowserHost({ postMessage: (m: WorkerToMain) => sent.push(m), on: (_e: string, fn: any) => { receive = fn; } } as any, root, { discover: async () => [...found], cliPath: '' });
+    const info = async (id: number) => {
+      receive({ data: { t: 'cmd', id, command: { cmd: 'info' } } });
+      return vi.waitFor(() => {
+        const reply = sent.find((m) => m.t === 'reply' && m.id === id);
+        expect(reply).toBeDefined();
+        return (reply as any).value;
+      });
+    };
+    expect((await info(1)).browsers).toEqual([]);
+    found.push({ kind: 'chrome', label: 'Google Chrome', executablePath: '/usr/bin/google-chrome' });
+    expect((await info(2)).browsers).toHaveLength(1);
+  });
+});
+
+describe('a website asking "are you sure?"', () => {
+  function question(type = 'confirm') {
+    return { type: () => type, message: () => 'Delete the draft?', accept: vi.fn(async () => {}), dismiss: vi.fn(async () => {}) };
+  }
+  async function clicked(over: Partial<BrowserServiceOptions> = {}) {
+    const made = setup(over);
+    made.service.watch('s');
+    await made.service.personInput('s', { type: 'mouse', action: 'down', x: 1, y: 1, clickCount: 1 });
+    return made;
+  }
+
+  it('after the person\'s click it is shown in the panel and answered as they choose', async () => {
+    const { service, page } = await clicked();
+    const d = question();
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    expect(d.dismiss).not.toHaveBeenCalled();
+    const shown = service.state('s').dialog!;
+    expect(shown.message).toBe('Delete the draft?');
+    service.answerDialog('s', shown.id, true);
+    expect(d.accept).toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  it('is answered Cancel when nobody answers in time', async () => {
+    const { service, page } = await clicked({ dialogMs: 20 });
+    const d = question();
+    page.handlers.dialog(d);
+    await vi.waitFor(() => expect(d.dismiss).toHaveBeenCalled());
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  it('is answered Cancel when the assistant starts to act', async () => {
+    const { service, page } = await clicked();
+    const d = question();
+    page.handlers.dialog(d);
+    await service.withSession('s', async () => {});
+    expect(d.dismiss).toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  it('during the assistant\'s own step it is answered at once, as before', async () => {
+    const { service, page } = await clicked();
+    const d = question();
+    await service.withSession('s', async () => { page.handlers.dialog(d); });
+    expect(d.dismiss).toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+
+  // Seen on a real Chrome window: it draws its own box while we hold the question, and answering there works.
+  it.each(['confirm', 'alert', 'prompt'])('in a shown window a %s is left for the person to answer there', async (type) => {
+    const { service, page } = setup();
+    (service as any).windowShown = true;
+    const d = question(type);
+    page.handlers.dialog(d);
+    expect(d.accept).not.toHaveBeenCalled();
+    expect(d.dismiss).not.toHaveBeenCalled();
+    expect(service.state('s').dialog).toBeNull();
+  });
+});
+
+describe('an address the person typed that did not load', () => {
+  async function open(error: string) {
+    const made = setup();
+    made.page.goto.mockRejectedValue(new Error(`page.goto: ${error}\nCall log:\n  - navigating`));
+    const env = { service: made.service, policy: new BrowserPolicy() } as unknown as RunnerEnv;
+    const result = await openForPerson(env, 's', 'https://shop.example/x');
+    return { ...made, result, loading: made.service.state('s').tabs[0].loading };
+  }
+
+  it.each([
+    ['net::ERR_NAME_NOT_RESOLVED at https://shop.example/x', 'That address wasn\'t found. Check the spelling.'],
+    ['net::ERR_INTERNET_DISCONNECTED', 'This computer isn\'t connected to the internet.'],
+    ['net::ERR_CONNECTION_REFUSED', 'The site refused the connection.'],
+    ['net::ERR_SOMETHING_NEW', 'That page couldn\'t be opened.'],
+  ])('%s is said in plain words and the tab stops spinning', async (error, words) => {
+    const { result, loading } = await open(error);
+    expect(result).toEqual({ ok: false, error: words });
+    expect(loading).toBe(false);
+  });
+
+  it.each([
+    'net::ERR_ABORTED at https://shop.example/x',
+    'Navigation to "https://shop.example/x" is interrupted by another navigation to "https://shop.example/y"',
+  ])('stopping it or typing another is not an error: %s', async (error) => {
+    expect((await open(error)).result).toEqual({ ok: true });
+  });
+
+  it('a link straight to a file is not an error, and the empty tab stops spinning', async () => {
+    const { result, loading } = await open('Download is starting');
+    expect(result).toEqual({ ok: true });
+    expect(loading).toBe(false);
+  });
+
+  it('a slow page is still loading, not an error', async () => {
+    const { result, loading } = await open('Timeout 20000ms exceeded.');
+    expect(result).toEqual({ ok: true });
+    expect(loading).toBe(true);
+  });
+});
+
+describe('a page that crashes', () => {
+  function withBrowser() {
+    const made = setup();
+    const opened: ReturnType<typeof fakePage>[] = [];
+    (made.service as any).context = { newPage: async () => { const p = fakePage('about:blank'); opened.push(p); return p; }, close: async () => {} };
+    return { ...made, opened };
+  }
+
+  it('is reopened once at its address, then says it crashed', async () => {
+    const { service, page, opened } = withBrowser();
+    page.handlers.crash();
+    await vi.waitFor(() => expect(page.closed).toBe(true));
+    expect(opened[0].goto).toHaveBeenCalledWith('https://shop.example/', expect.anything());
+    expect(service.state('s').tabs).toHaveLength(1);
+    expect(service.state('s').tabs[0].crashed).toBeFalsy();
+
+    opened[0].url = () => 'https://shop.example/';
+    opened[0].handlers.crash();
+    expect(service.state('s').tabs[0].crashed).toBe(true);
+    expect(opened).toHaveLength(1);
+    // Try again (reload) opens a fresh tab in its place.
+    await service.personNav('s', 'reload');
+    expect(opened).toHaveLength(2);
+    expect(opened[1].goto).toHaveBeenCalledWith('https://shop.example/', expect.anything());
+    expect(service.state('s').tabs.map((t) => t.crashed ?? false)).toEqual([false]);
+  });
+
+  it('keeps its place and does not take over from the tab being used', async () => {
+    const { service, page, opened } = withBrowser();
+    const second = fakePage('https://other.example/');
+    (service as any).adopt('s', second);
+    page.handlers.crash();
+    await vi.waitFor(() => expect(page.closed).toBe(true));
+    expect((service as any).sessions.get('s').pages).toEqual([opened[0], second]);
+    expect((service as any).sessions.get('s').active).toBe(second);
+  });
+});
+
+describe('the panel\'s live picture', () => {
+  it('can be started again after failing to start', async () => {
+    const { service, page } = setup();
+    let fail = true;
+    const sessions: unknown[] = [];
+    (service as any).context = { close: async () => {}, newCDPSession: async () => {
+      const cdp = { on: vi.fn(), detach: vi.fn(async () => {}), send: vi.fn(async (m: string) => { if (fail && m === 'Page.startScreencast') throw new Error('no picture'); }) };
+      sessions.push(cdp);
+      return cdp;
+    } };
+    service.watch('s');
+    await vi.waitFor(() => expect((sessions[0] as any).detach).toHaveBeenCalled());
+    fail = false;
+    (service as any).retargetWatcher('s');
+    await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    expect(page.closed).toBe(false);
+  });
+});
+
+describe('a browser download started while the assistant waits on "no browser"', () => {
+  it('answers the waiting offer, so the card goes and the assistant hears it', async () => {
+    const { service } = setup();
+    const answer = service.ask('s', { kind: 'no-browser', message: 'Download one?' }, { timeoutMs: 60_000 });
+    service.answerDownloadOffers();
+    expect(await answer).toBe('download');
+    expect(service.state('s').prompt).toBeNull();
+  });
+
+  it('the panel\'s and Settings\' Download button does that', async () => {
+    const start = vi.spyOn(BrowserInstaller.prototype, 'start').mockImplementation(() => {});
+    const answered = vi.spyOn(BrowserService.prototype, 'answerDownloadOffers');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-browser-host-'));
+    roots.push(root);
+    let receive: (e: { data: MainToWorker }) => void = () => {};
+    createBrowserHost({ postMessage: () => {}, on: (_e: string, fn: any) => { receive = fn; } } as any, root, { discover: async () => [], cliPath: '' });
+    receive({ data: { t: 'cmd', id: 1, command: { cmd: 'download' } } });
+    await vi.waitFor(() => expect(answered).toHaveBeenCalled());
+    expect(start).toHaveBeenCalled();
+    start.mockRestore(); answered.mockRestore();
+  });
+});

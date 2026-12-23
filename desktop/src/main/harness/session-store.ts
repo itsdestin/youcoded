@@ -108,6 +108,11 @@ function sortNewestFirst(rows: NativeSessionListEntry[]): NativeSessionListEntry
 /** Cap on saved error text, ellipsis included. */
 const SAVED_ERROR_TEXT_MAX = 2000;
 
+/** A disk line is untrusted: an event has at least a type; a header or junk does not. */
+function isStoredEvent(line: unknown): line is TranscriptEvent {
+  return !!line && typeof line === 'object' && typeof (line as TranscriptEvent).type === 'string';
+}
+
 export class SessionStore {
   // One open streaming part per session. A part still buffered at process exit is lost; every turn
   // ends with a boundary event that flushes it.
@@ -337,14 +342,38 @@ export class SessionStore {
     return this.eventsFromLines(await this.home.readSessionLinesAsync(nativeStoreSlug(cwd), sessionId));
   }
 
+  /** The last `turns` user turns ending before byte `before` (null = the end of the file): the same events
+   *  readEvents would give for that stretch, read from the end so the cost does not grow with the chat.
+   *  `start` is the `before` of the next older page; null = nothing older. */
+  async readPageAsync(sessionId: string, cwd: string, before: number | null, turns: number): Promise<{ events: TranscriptEvent[]; start: number | null }> {
+    const newestFirst: unknown[] = [];
+    const userTurns = new Set<string | number>();
+    let boundary = 0;
+    let start: number | null = null;
+    for await (const { offset, value } of this.home.readSessionLinesBackwards(nativeStoreSlug(cwd), sessionId, before)) {
+      if (offset === 0) break; // the header
+      if (!isStoredEvent(value)) continue;
+      // Older events exist only if one is actually found: a header alone is not a page.
+      if (userTurns.size === turns) { start = boundary; break; }
+      newestFirst.push(value);
+      if (value.type === 'user-message') {
+        userTurns.add(value.uuid || offset);
+        boundary = offset;
+      }
+    }
+    return { events: this.dedupEvents(newestFirst.reverse()), start };
+  }
+
   private eventsFromLines(lines: unknown[]): TranscriptEvent[] {
+    return this.dedupEvents(lines.slice(1));
+  }
+
+  private dedupEvents(lines: unknown[]): TranscriptEvent[] {
     const seen = new Set<string>();
     const out: TranscriptEvent[] = [];
-    for (const line of lines.slice(1)) {
-      // Untrusted disk shape.
-      const e = line as TranscriptEvent;
+    for (const e of lines) {
       // Skip stray headers or junk.
-      if (!e || typeof e !== 'object' || typeof e.type !== 'string') continue;
+      if (!isStoredEvent(e)) continue;
       // Events without a uuid cannot be told apart, so keep them all.
       if (e.uuid) {
         if (seen.has(e.uuid)) continue;

@@ -88,6 +88,12 @@ const acquired = (w: FakeWin) => w.sent.filter((m) => m.channel === IPC.SESSION_
 const lost = (w: FakeWin) => w.sent.filter((m) => m.channel === IPC.SESSION_OWNERSHIP_LOST);
 
 describe('detach: dragging a conversation into a window of its own', () => {
+  it('opens no window for a chat that has ended', () => {
+    fakeWindow(1);
+    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 'gone' }, 1);
+    expect(created).toEqual([]);
+  });
+
   it('opens a new window near the cursor, moves ownership to it, and closes the source window if that left it empty', () => {
     const src = fakeWindow(1); fakeWindow(2); // a peer exists, so the emptied source may close
     registry.assignSession('s1', 1);

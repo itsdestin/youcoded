@@ -541,7 +541,7 @@ describe('NativeSessionHost', () => {
 
   it('an unreadable history makes the page read throw (the caller answers unresolved), never an empty page', async () => {
     await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-    const spy = vi.spyOn((host as any).store, 'readEventsAsync').mockRejectedValue(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }));
+    const spy = vi.spyOn((host as any).store, 'readPageAsync').mockRejectedValue(Object.assign(new Error('EBUSY'), { code: 'EBUSY' }));
     await expect(host.getHistoryPageAsync('s-1', null)).rejects.toThrow('EBUSY');
     spy.mockRestore();
     expect(await host.getHistoryPageAsync('s-1', null)).not.toBeNull();
