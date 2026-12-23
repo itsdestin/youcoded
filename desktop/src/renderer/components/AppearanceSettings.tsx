@@ -38,8 +38,9 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
           </div>
         }
         title="Appearance"
-        // The only place outside the popup that says where text size lives.
-        description={textSize === null ? activeTheme.name : `${activeTheme.name} · Text size ${textSize}%`}
+        // The only place outside the popup that says where text size lives. First, so a long theme name
+        // is what gets cut off.
+        description={textSize === null ? activeTheme.name : `Text size ${textSize}% · ${activeTheme.name}`}
         onClick={() => setOpen(true)}
       // data-guide-anchor (wrapper): the tour's "make it yours" stop presses
       // this row so the theme grid it rings is really open.

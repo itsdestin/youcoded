@@ -29,9 +29,9 @@ describe('Settings: the Appearance row says where text size lives', () => {
   it('names the text size on the computer, and follows the Text size buttons', async () => {
     claude({ zoom: { get: vi.fn(async () => 130), zoomIn: vi.fn(async () => 150) } });
     render(<><ThemeButton /><TextSizeRow /></>);
-    expect(await screen.findByText('YouCoded Night · Text size 130%')).toBeInTheDocument();
+    expect(await screen.findByText('Text size 130% · YouCoded Night')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Bigger text' })); });
-    expect(screen.getByText('YouCoded Night · Text size 150%')).toBeInTheDocument();
+    expect(screen.getByText('Text size 150% · YouCoded Night')).toBeInTheDocument();
   });
   it('shows the theme alone where there is no text size to change', async () => {
     claude({});
