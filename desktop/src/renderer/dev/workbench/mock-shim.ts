@@ -88,8 +88,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       openFolder: async () => null, openSound: async () => null,
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
-    // Only behind ?shared=photo|text: something another phone app shared in (there is no Share menu here).
-    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('shared') ? { android: createSharedMock(new URLSearchParams(location.search).get('shared') === 'text') } : {}),
+    // Only behind ?shared=photo|text: something another phone app shared in (there is no Share menu here). Otherwise
+    // "nothing": the catch-all's `[]` reads as a shared item with no files.
+    android: typeof location !== 'undefined' && new URLSearchParams(location.search).get('shared')
+      ? createSharedMock(new URLSearchParams(location.search).get('shared') === 'text')
+      : { takeShared: async () => null },
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun, alerts: createAlertsMock(),
     artifacts, syncSpaces, sync, project, account, social, appearance, specialists, assistants, linkedAgents, shell,
     // Only the buddy chat view: it draws every dot from main's merged summary; the main window computes its

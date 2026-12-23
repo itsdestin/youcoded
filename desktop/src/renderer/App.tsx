@@ -58,6 +58,8 @@ import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useSharedIntoApp } from './hooks/use-shared-into-app';
 import { useAppScreens } from './shoot-app-screens';
+import { useBuddyShow } from './hooks/useBuddyShow';
+import { useKeptPane } from './components/use-kept-pane';
 import { ScreenMark, useScreenOpen } from './shoot-mode';
 import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
@@ -798,6 +800,7 @@ function AppInner() {
       if (!action) return;
       // The chat/terminal switch is each screen's own: a `switch-view` from elsewhere has no reducer type and is dropped here.
       if (!action.type) return;
+      if (action.type === '_BUDDY_SHOW') { showForBuddy(action); return; }
       if (action.type === '_BUDDY_RESUME' && typeof action.sessionId === 'string') {
         // WHY: resolve on this desktop rather than trusting buddy-supplied
         // project paths; the normal main resume route chooses a native model
@@ -2072,6 +2075,8 @@ function AppInner() {
   // Photo-only build: `shoot` opens these screens by name (shoot-app-screens.ts).
   useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel: welcomeForm.gateSmallModel, gateFullAuto, gateAgyAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
+  // A buddy button whose screen is here (hooks/useBuddyShow.ts; its effect must follow the picker's reset on a chat switch).
+  const showForBuddy = useBuddyShow({ sessionId, has: (id) => registry.has(id), openResume: openResumeBrowser, openModelPicker });
 
   // "Try again" runs the start that failed once more.
   const retryStart = () => {
@@ -2087,6 +2092,16 @@ function AppInner() {
     />
   );
 
+  // The game pane, placed by ChatView or (terminal view) TerminalRightSlot, never both, and moved between them without a
+  // remount, so a game survives a chat or view switch. On a phone it is its own full screen.
+  const gamesFull = phoneLayout;
+  const gameElement = gameState.panelOpen ? (
+    <ErrorBoundary name="Game">
+      <GamePanel load connection={gameConnection} chessConnection={chessConnection} incognito={lobby.incognito} onToggleIncognito={lobby.toggleIncognito} />
+    </ErrorBoundary>
+  ) : null;
+  const gamePaneKept = useKeptPane(gamesFull ? null : gameElement);
+  const activeGamePane = gamePaneKept.slot;
   // Still loading first-run check
   if (isFirstRun === null) {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
@@ -2104,15 +2119,6 @@ function AppInner() {
     );
   }
 
-  // The game pane, placed by ChatView or (terminal view) TerminalRightSlot, never both; the connection lives here, so moving it
-  // is only a remount. On a phone it is its own full screen.
-  const gamesFull = phoneLayout;
-  const gameElement = gameState.panelOpen ? (
-    <ErrorBoundary name="Game">
-      <GamePanel load connection={gameConnection} chessConnection={chessConnection} incognito={lobby.incognito} onToggleIncognito={lobby.toggleIncognito} />
-    </ErrorBoundary>
-  ) : null;
-  const activeGamePane = gamesFull ? null : gameElement;
   // Browser panel when open, else the games pane — one element, placed by ChatView or TerminalRightSlot.
   const sidePaneOpen = browserPaneOpen || gameState.panelOpen;
   const activeSidePane = browserPaneOpen && sessionId ? (
@@ -2133,6 +2139,7 @@ function AppInner() {
           yet, so a remote browser gets "X isn't available via remote access
           yet" instead of a silently empty panel. No-op on desktop. */}
       <RemoteUnsupportedNotice />
+      {gamePaneKept.portal}
       {/* Mount-only: app-wide right-click menu for chat content + the composer
           (copy/paste, Ask about this, file-pill actions). Opens only over
           surfaces it owns; leaves the terminal and other chrome untouched. */}
@@ -2614,6 +2621,8 @@ function AppInner() {
         // Settings' slash commands go through the dispatcher: raw terminal text does nothing in a native chat. They run in the
         // current chat.
         onRunCommand={(command) => {
+          // The command runs in the chat, which Settings would cover.
+          closeSettings();
           if (!sessionId) {
             // With no chat open, the theme builder opens the new-chat dialog with the command waiting.
             if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
@@ -2873,6 +2882,8 @@ export async function bootBuddyOnLaunch(): Promise<void> {
   // show() may refuse (a Wayland desktop without its helper): the stored preference is cleared so Settings does not read "On".
   // The launch path stays silent.
   try {
+    // Every new or reloaded window runs this, and show() undoes "Hide buddy" (until restart).
+    if ((await window.claude.buddy?.getStatus?.())?.dismissed) return;
     // Floating mascot or taskbar icon — whichever Settings last saved.
     const res = await window.claude.buddy?.show?.(readBuddyStyle());
     if (res && res.ok === false) localStorage.setItem('youcoded-buddy-enabled', '0');
