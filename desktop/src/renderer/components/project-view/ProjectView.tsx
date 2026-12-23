@@ -126,7 +126,7 @@ export async function runProjectRemove<P>(steps: {
 export function describeImportFailure(r: { error: string; detail?: string }, source?: string): string {
   const who = source ? baseName(source) : 'That file';
   if (r.error === 'needs-confirm') {
-    return `${who} was NOT imported${r.detail ? ` — ${r.detail} is a protected path` : ' — the destination is a protected path'} (inside .claude/ or a dotenv) that needs explicit confirmation this dialog doesn't ask for.`;
+    return `${who} was NOT imported${r.detail ? ` — ${r.detail} is a protected file` : ' — the destination is protected'}. Settings files like these (.env, or anything in .claude) aren’t added here. Copy it into the folder with your computer’s file manager.`;
   }
   if (r.error === 'MOVE_SOURCE_NOT_REMOVED') {
     return `${who} was copied into the project, but the original could not be removed${r.detail ? ` (${r.detail})` : ''} — both copies exist now.`;
