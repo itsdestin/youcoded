@@ -372,7 +372,8 @@ export class FirstRunManager extends EventEmitter {
         continue;
       }
 
-      if (this.noRoomToDownload()) return;
+      // A failed Git row is what offers "Continue without Git".
+      if (this.noRoomToDownload(name === 'git' ? name : undefined)) return;
 
       this.updatePrereq(name, { status: 'installing' });
       this.updateState({
@@ -543,17 +544,17 @@ export class FirstRunManager extends EventEmitter {
 
 
   /** True, with the disk card shown, when there is too little room for a download about to start. Asked only
-   *  then: an API key or a browser sign-in needs almost no space. `row` = the download a sign-in was about to start. */
-  private noRoomToDownload(row?: 'node' | 'claude'): boolean {
+   *  then: an API key or a browser sign-in needs almost no space. `row` = the download to mark failed. */
+  private noRoomToDownload(row?: 'git' | 'node' | 'claude'): boolean {
     const disk = checkDiskSpace();
     if (disk.sufficient) return false;
     const detail = `Insufficient disk space: ${disk.availableMB} MB available (need >= 500 MB)`;
     if (row) {
       // A failed row is what gives the sign-in step its card and Try again.
       this.updatePrereq(row, { status: 'failed', error: detail });
-      this.updatePrereq('auth', { status: 'waiting' });
+      if (row !== 'git') this.updatePrereq('auth', { status: 'waiting' });
     }
-    this.updateState({ lastError: detail, stopReason: 'disk', ...(row ? { authMode: 'none' as const } : {}) });
+    this.updateState({ lastError: detail, stopReason: 'disk', ...(row && row !== 'git' ? { authMode: 'none' as const } : {}) });
     this.noteSetupFailure('disk');
     return true;
   }

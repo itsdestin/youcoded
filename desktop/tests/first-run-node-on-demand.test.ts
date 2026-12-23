@@ -166,3 +166,14 @@ describe('a Git that will not install does not end setup', () => {
   });
 });
 
+
+describe('too little room to download Git', () => {
+  it('still offers to go on without it', async () => {
+    m.checkDiskSpace.mockReturnValue({ sufficient: false, availableMB: 100 });
+    const fr = new FirstRunManager();
+    await fr.run();
+    expect(m.installGit).not.toHaveBeenCalled();
+    expect(row(fr, 'git').status).toBe('failed'); // the row the "Continue without Git" button hangs on
+    expect(fr.getState().stopReason).toBe('disk');
+  });
+});
