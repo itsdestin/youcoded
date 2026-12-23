@@ -6,15 +6,15 @@ const said: string[] = [];
 vi.mock('../src/renderer/utils/announce', () => ({ announce: (text: string) => said.push(text) }));
 import { canDownload, downloadFile } from '../src/renderer/components/artifact-views/download-file';
 
-const answer = (download: () => Promise<unknown>) => { (globalThis as any).window = { claude: { artifacts: { download } } }; };
+const answer = (download: () => Promise<unknown>) => { (globalThis as any).window = { __PLATFORM__: 'android', claude: { artifacts: { download } } }; };
 const before = (globalThis as any).window;
 beforeEach(() => { said.length = 0; });
 afterEach(() => { (globalThis as any).window = before; });
 
 describe('Download on a phone used by itself', () => {
   it('is offered, and names the file as the phone saved it', async () => {
-    expect(canDownload()).toBe(true);
     answer(async () => ({ ok: true, name: 'Lease (1).pdf' }));
+    expect(canDownload()).toBe(true);
     await downloadFile('/x/Lease.pdf');
     expect(said).toEqual(['Saving Lease.pdf to this device…', 'Saved to Downloads/Lease (1).pdf']);
   });
