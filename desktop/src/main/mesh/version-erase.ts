@@ -83,6 +83,10 @@ export interface EraseDeps {
   chatFiles(chat: string): Promise<string[]>;
   /** Helper and result files in the runtime's folders: key -> file. */
   sideFiles(chat: string, file: string | null): Promise<Map<string, string>>;
+  /** A helper's files in the runtime's folders, by its id: a device's own notes need not list one it was only given. */
+  helperFiles(chat: string, ids: ReadonlySet<string>): Promise<Map<string, string>>;
+  /** Forget what the side-file engine noted about these keys; false when it is not running (tried again). */
+  forgetSide(chat: string, keys: ReadonlySet<string>): Promise<boolean>;
   /** The app's open session of the chat on this device, or null. */
   session(chat: string): Promise<OpenSession | null>;
   /** A file written this short a while ago may belong to a program the app did not start. */
@@ -239,6 +243,8 @@ export class Eraser {
     const add = (k: string, f: string): void => { if (!sides.get(k)?.includes(f)) sides.set(k, [...(sides.get(k) ?? []), f]); };
     for (const f of await walk(mirror)) add(path.relative(mirror, f).split(path.sep).join('/'), f);
     for (const file of [null, ...chatFiles]) for (const [k, f] of await d.sideFiles(chat, file)) add(k, f);
+    const helpers = new Set([...sides.keys()].filter((k) => /^(helper|report)\//.test(k)).map((k) => k.split('/')[1].split('.')[0]));
+    if (helpers.size) for (const [k, f] of await d.helperFiles(chat, helpers)) add(k, f);
     const groups = await groupsOf(sides);
     const idsAt = (att: boolean): Set<string> => new Set([...groups].filter(([n]) => n.startsWith('att:') === att).flatMap(([, g]) => g.ids));
     const refs = new Refs(idsAt(false), idsAt(true));
@@ -309,8 +315,10 @@ export class Eraser {
       const at = await fsp.stat(f).catch(() => null /* benign: gone */);
       const is = !!at && recent(at.mtimeMs); waiting ||= is; return is;
     };
+    if (sideGone.length && !(await d.forgetSide(chat, new Set(sideGone)))) waiting = true;
     for (const k of sideGone) {
-      for (const f of sides.get(k) ?? []) if (!(await busy(f))) await fsp.rm(f, { force: true }); // DESTRUCTIVE-OK(erase): a helper's, result or attachment copy only deleted lines refer to
+      // (the Mesh's own copy goes last: after a kill it is what says the runtime's copy must go too)
+      for (const f of [...sides.get(k) ?? []].reverse()) if (!(await busy(f))) await fsp.rm(f, { force: true }); // DESTRUCTIVE-OK(erase): a helper's, result or attachment copy only deleted lines refer to
       await removeAsideCopies(path.join(d.sideDir, 'aside', sideChatDir(chat)), k);
       step('side-removed');
     }

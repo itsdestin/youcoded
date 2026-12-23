@@ -3008,6 +3008,16 @@ export class MeshService {
       },
       chatFiles: own,
       sideFiles: async (chat, file) => new Map([...(await listSide({ chat, roots, file })).list].map(([k, f]) => [k, f.file])),
+      helperFiles: async (chat, ids) => {
+        const out = new Map<string, string>(); const p = splitChatId(chat); const root = p?.runtime === 'native' ? roots.find((r) => r.runtime === 'native') : undefined;
+        if (!root) return out;
+        const list = (dir: string): Promise<string[]> => fs.promises.readdir(dir).catch(() => [] as string[] /* benign: not a folder */);
+        for (const slug of await list(root.dir)) for (const sub of ['', 'specialist-reports']) for (const f of await list(path.join(root.dir, slug, sub))) {
+          if (ids.has(f.split('.')[0])) out.set(`${sub ? 'report' : 'helper'}/${f}`, path.join(root.dir, slug, sub, f));
+        }
+        return out;
+      },
+      forgetSide: async (chat, keys) => { if (!this.#side) return false; await this.#side.forget(chat, keys); return true; },
       session: async (chat) => {
         const app = this.o.sessions ?? moveHost(); if (!app?.hasSession(chat)) return null;
         const dec = await this.hostChange.decision(chat); const host = dec.versions[dec.main]?.host; const self = toHex(this.id.deviceId);

@@ -52,6 +52,18 @@ export class Lineage {
     return run;
   }
 
+  /** Drop what is remembered of these files (they were deleted for good; a key can hold a file's name). */
+  forget(chat: string, keys: ReadonlySet<string>): Promise<void> {
+    const run = this.#turn.then(async () => {
+      const all = this.#read.get(chat) ?? await fsp.readFile(this.#file(chat), 'utf8').then((s) => JSON.parse(s) as Files).catch(() => null /* benign: nothing remembered */);
+      if (!all || !Object.keys(all).some((k) => keys.has(k))) return;
+      for (const k of keys) delete all[k];
+      this.#read.set(chat, all);
+      await writeFileDurable(this.#file(chat), Buffer.from(JSON.stringify(all)));
+    });
+    this.#turn = run.catch(() => undefined /* benign: the caller gets the failure; tried again */);
+    return run;
+  }
   /** Our copy of `key` is `version` now. Answers the versions it grew from. */
   observe(chat: string, key: string, version: string): Promise<string[]> { return this.#change(chat, key, (e) => ({ h: version, past: e ? [...e.past, e.h] : [] })); }
   /** Our copy became `version`, which grew from `older` (and from whatever ours was). */
