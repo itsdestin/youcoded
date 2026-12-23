@@ -161,7 +161,7 @@ function analyse(source: string, startBase: Folders, ctx: Run, found: { write: b
   const unresolved = (w: { value: string; tilde: boolean }): boolean =>
     resolve(w).length === 0 || /[$`]/.test(expandHome(w.value, w.tilde, ctx.home)); // also `$PWD/x`: this only ever adds a question
   // WHY `climbs`: an automation's own work folder does not count as a control folder, but a program given
-  // "../../jobs.json" in its own code would reach one unseen, so a command with ".." gets no such pass.
+  // a path that climbs out of it, written in its own code, would be reached unseen, so ".." gets no such pass.
   const isControlFolder = (folder: string) => judged(`folder ${folder}`, () => isProtectedConfigDir(folder, ctx.climbs ? path.parse(ctx.cwd).root : ctx.cwd, ctx.homes));
   const markDir = () => { if (bases.some(isControlFolder)) found.inProtectedDir = true; };
 
