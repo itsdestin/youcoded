@@ -137,6 +137,12 @@ export const DEVICE_TABLE: DeviceRow[] = [
     channels: ['pages:choose-folder', 'pages:set-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
 
+  // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
+    channels: ['assistants:save', 'assistants:remove'], apis: [], capability: 'projectWrites',
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
+
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',
     channels: ['specialists:read', 'specialists:save', 'specialists:delete'], apis: [], capability: 'openInOs',

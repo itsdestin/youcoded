@@ -2,6 +2,7 @@
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
 import { announce, announceFailed } from '../../utils/announce';
+import { openFile } from '../../utils/open-file';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
@@ -304,7 +305,7 @@ export function ProjectHero({
           <Tooltip text={canOpenInOs ? 'Open in File Explorer' : project.path}>
             <button
               type="button"
-              onClick={canOpenInOs ? () => void Promise.resolve(window.claude.shell.openPath(project.path)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the folder', err); }, (e) => announceFailed('open the folder', e)) : undefined}
+              onClick={canOpenInOs ? () => openFile(project.path, 'open the folder') : undefined}
               disabled={!canOpenInOs}
               className="inline-flex items-center gap-1 min-w-0 text-fg-muted hover:text-fg-2 transition-colors disabled:cursor-default"
             >

@@ -9,6 +9,8 @@ import { Callout, ErrorState, LoadingState, Dialog } from '../../ui';
 import { useArtifactDispatch } from '../../../state/ArtifactContext';
 import { OPEN_MARKETPLACE_EVENT } from '../../../state/raise-notice';
 import { useScreenOpen } from '../../../shoot-mode';
+import { isAndroid } from '../../../platform';
+import { foreignPageNeedsWall } from '../../wall/use-wall-frame';
 import type { InspectAnswer, InspectRequestSource } from '../../../../shared/page-share-types';
 import { AddConfirm, AddPaste, AddPopupD1 } from './ShareDesignsR2';
 import { pageShareBridge } from './use-page-share';
@@ -161,10 +163,14 @@ export function AddFlow({ onClose, onCreate, onAdded, screens, start, layer }: {
   }
   const same = !start?.own && insp.existing?.relation === 'same-content';
   // Notices the drawings do not have: the app's own Callout and shared loading / error parts, in the place where the lists sit.
+  const already = same ? <Callout tone="info">You already have this page.</Callout>
+    : insp.existing && !start?.own ? <Callout tone="info">You already have a page like this. Adding it makes a second copy.</Callout> : null;
+  // WHY before Add: every page added here is someone else's, and the Android app cannot open those yet (no wall).
+  const computerOnly = isAndroid() && foreignPageNeedsWall(true)
+    ? <Callout tone="info">This page comes from someone else. For now it can only be opened on your computer.</Callout> : null;
   const status = busy === 'add' ? <LoadingState what={insp.name} verb="Adding" variant="inline" />
     : error ? <Failure error={error} />
-    : same ? <Callout tone="info">You already have this page.</Callout>
-    : insp.existing && !start?.own ? <Callout tone="info">You already have a page like this. Adding it makes a second copy.</Callout> : null;
+    : already || computerOnly ? <>{already}{computerOnly}</> : null;
   return <AddConfirm name={insp.name} connects={insp.connects} programs={insp.programs.map((p) => p.file)} screen={screens.confirm} layer={layer}
     onClose={onClose} onAdd={() => { void add(); }} canAdd={!same && busy !== 'add'} status={status} />;
 }

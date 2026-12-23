@@ -7,6 +7,7 @@ import { RESTORE_UNSENT_EVENT } from './submit-outgoing';
 import { nativeQueuedDraft } from '../components/native-send';
 import { raiseNotice } from './raise-notice';
 import { QUEUE_ACTION_UNSURE } from '../utils/notice-words';
+import { copyText } from '../components/context-menu/clipboard';
 interface Options {
  provider(id: string): string | undefined;
  composer(): InputBarHandle | null;
@@ -33,7 +34,7 @@ export function createConversationQueueActions(o: Options) {
     // A dismissed unconfirmed message goes back into this screen's empty message box.
     if(r.restore){const detail:{sessionId:string;text:string;paths:string[];restored?:boolean}={sessionId:sid,text:r.restore.text,paths:[...r.restore.attachments]};window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
      // The box holds a draft (never overwritten): keep the words reachable.
-     if(!detail.restored&&r.restore.text.trim()){void navigator.clipboard?.writeText(r.restore.text).catch(()=>{});o.toast('Your message box wasn\'t empty, so the dismissed message was copied to the clipboard.');}}}catch(e){failure(sid,e);}
+     if(!detail.restored&&r.restore.text.trim()){void copyText(r.restore.text).then((copied)=>o.toast(copied?'Your message box wasn\'t empty, so the dismissed message was copied to the clipboard.':'Your message box wasn\'t empty, and the dismissed message couldn\'t be copied.'));}}}catch(e){failure(sid,e);}
   },
   edit: async (sid: string,id: string,text: string) => {
    if(o.provider(sid)==='native'){

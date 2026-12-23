@@ -1100,6 +1100,7 @@ contextBridge.exposeInMainWorld('claude', {
   arcade: shared.arcade,
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
+  assistants: shared.assistants,
   linkedAgents: shared.linkedAgents,
   specialists: {
     ...shared.specialists,
