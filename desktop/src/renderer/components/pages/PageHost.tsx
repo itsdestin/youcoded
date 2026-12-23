@@ -35,6 +35,7 @@ import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages';
+import { pageChangeNotices } from './page-change-notices';
 import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, savePageNow, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities, isAndroid } from '../../platform';
@@ -331,6 +332,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Office gets the same frost, so no !isOffice.
   const seeThrough = glass;
 
+  const supersededSaves = usePageSaveSuperseded();
+  // The read the loaded document came from, so the effect below does not read the same page again at once.
+  const freshReadRef = useRef<{ page: PageDocument; notices: number; superseded: number } | null>(null);
   // The document is built once per open or rewrite; later theme changes go by postMessage.
   useEffect(() => {
     if (!open) return;
@@ -343,9 +347,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'Pages are not available in this window.' } });
       return;
     }
+    const notices = pageChangeNotices();
     bridge.get(pageId).then((r) => {
       if (cancelled) return;
       if (r.ok) {
+        freshReadRef.current = { page: r.page, notices, superseded: supersededSaves };
         const unsaved = unsavedPageData(pageId);
         const data = unsaved ? unsaved.data : r.page.data;
         try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
@@ -549,11 +555,17 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { window.removeEventListener('message', onMessage); flushPageSave(pageId); };
   }, [load.state, pageId, dismissTop]);
 
-  const supersededSaves = usePageSaveSuperseded();
   // The data can change under the page (another window, sync). Post it in ONLY when it differs
   // from what the frame holds, so the page's own save never loops.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
+    // The first run after a load would re-read what was just read. It still does if a change was announced (or a save
+    // was replaced) since that read was asked for.
+    const fresh = freshReadRef.current;
+    if (fresh?.page === load.page) {
+      freshReadRef.current = null;
+      if (fresh.notices === pageChangeNotices() && fresh.superseded === supersededSaves) return;
+    }
     // An unsaved edit means disk is older than the frame: posting it would undo the screen.
     if (unsavedPageData(pageId)) return;
     const bridge = pagesBridge();
