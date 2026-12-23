@@ -29,6 +29,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
 import { announce, announceFailed } from './utils/announce';
+import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
@@ -93,10 +94,10 @@ const MAX_RECONNECT_ATTEMPTS = 10;
  * the saved key; the others say nothing, so the key must not be deleted for them. */
 export type SignInFailure =
   | { kind: 'refused'; reason: string }
-  | { kind: 'unreachable' | 'closed' };
+  | { kind: 'unreachable' | 'closed' | 'no-answer' };
 export type SavedKeySignInEvent =
   | { type: 'refused'; reason: string }
-  | { type: 'failed'; kind: 'unreachable' | 'closed' };
+  | { type: 'failed'; kind: 'unreachable' | 'closed' | 'no-answer' };
 
 /** Refusals after which the saved key can never work. Not `no-password-configured`: the key works again once
  * remote access is switched back on. */
@@ -409,11 +410,13 @@ function isAndroidLocal(): boolean {
 // Messages sent before auth completes are queued and flushed on auth:ok, or first-mount fetches vanish
 // (empty plugin drawer on Android). Bounded.
 const MAX_QUEUE = 256;
+/** From opening the socket to the sign-in answer. Longer than the longest freeze of a busy computer (50 s). */
+const SIGN_IN_TIMEOUT_MS = 60_000;
 /** How long a request waits, and so how long a queued message has someone waiting. Keep them equal. */
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
-let pendingSendQueue: { data: string; at: number }[] = [];
+let pendingSendQueue: { data: string; at: number; id?: string }[] = [];
 
 function setConnectionState(state: RemoteConnectionState) {
   const was = connectionState;
@@ -524,7 +527,7 @@ function send(msg: any): boolean {
     console.warn('[remote-shim] send queue overflow — dropping oldest');
     pendingSendQueue.shift();
   }
-  pendingSendQueue.push({ data, at: Date.now() });
+  pendingSendQueue.push({ data, at: Date.now(), id: msg.id });
   return true;
 }
 
@@ -682,7 +685,7 @@ async function unwrapRemote(p: Promise<any>): Promise<void> {
   if (!r || r.ok !== true) throw new Error(r?.error || 'That could not be saved.');
 }
 
-function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Promise<any> {
+function invoke(type: string, payload?: any, opts?: { timeoutMs?: number; sendWithinMs?: number }): Promise<any> {
   const timeoutMs = opts?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const id = makeRequestId(connectionGeneration);
@@ -691,9 +694,22 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Pro
       if (!entry) return;
       // The entry stays: it was SENT, so it may have run. Marked and asked about on reconnect, never retried.
       entry.outcomeUnknown = true;
-      reject(unknownOutcomeError(`Request ${type} timed out`));
+      // Screens show this message as it is, so the channel name goes to the console only.
+      console.warn(`[remote-shim] ${type} got no answer in ${timeoutMs} ms`);
+      reject(unknownOutcomeError(`${isAndroidLocal() ? 'This phone' : 'Your computer'} didn't answer in time, so this may or may not have happened.`));
     }, timeoutMs);
     pending.set(id, { resolve, reject, timeout, type, ...(typeof payload?.sendId === 'string' ? { sendId: payload.sendId } : {}) });
+    // A long wait is for the transfer, not for the connection: not sent within the ordinary wait, it never will be.
+    if (opts?.sendWithinMs) {
+      setTimeout(() => {
+        const queued = pendingSendQueue.findIndex((q) => q.id === id);
+        if (queued < 0 || !pending.has(id)) return;
+        pendingSendQueue.splice(queued, 1);
+        clearTimeout(timeout);
+        pending.delete(id);
+        reject(new Error('The connection is unavailable. Try again when connected.'));
+      }, opts.sendWithinMs);
+    }
     // User actions are never queued: reject now and clear the timeout.
     if (!send({ type, id, payload }) && (type.startsWith('handoff:') || type === 'session:queue-action' || type === 'pages:set-data')) {
       clearTimeout(timeout);
@@ -1080,12 +1096,23 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         reject(signInError('Connection timed out', { kind: 'unreachable' }));
       }
     }, 15_000);
+    // An opened connection with no answer to the sign-in would otherwise say "Connecting" for good: nothing
+    // else watches a connection in that state.
+    let signInTimeout: ReturnType<typeof setTimeout> | undefined;
 
     socket.onopen = () => {
       if (!isCurrent()) return;
       didOpen = true;
       markConnection('open');
       clearTimeout(connectTimeout);
+      signInTimeout = setTimeout(() => {
+        if (!isCurrent()) return;
+        console.error('[remote-shim] no answer to the sign-in from', getWsUrl());
+        retireSocket(socket);
+        ws = null;
+        setConnectionState('disconnected');
+        reject(signInError('Your computer didn’t answer the sign-in.', { kind: 'no-answer' }));
+      }, SIGN_IN_TIMEOUT_MS);
       setConnectionState('authenticating');
       if (socket.protocol === TOOK_FRAMES_PROTOCOL) return;   // the computer took them from the opening request
       if (firstFrames) { for (const frame of firstFrames) socket.send(frame); return; }
@@ -1108,6 +1135,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           myDeviceId = msg.deviceId ?? myDeviceId;
           if (typeof msg.deviceId === 'string' && msg.deviceId) rememberDeviceRow(getWsUrl(), msg.deviceId);
           authResolved = true;
+          clearTimeout(signInTimeout);
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
           hostBinaryFrames = msg.binaryFrames === true;
@@ -1176,6 +1204,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         } else if (msg.type === 'auth:failed') {
           if (!isCurrent()) return;
           authResolved = true;
+          clearTimeout(signInTimeout);
           refused = true;
           const reason = String(msg.reason || 'refused');
           console.error('[remote-shim] auth:failed', reason);
@@ -1193,6 +1222,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
 
     socket.onclose = (event) => {
       clearTimeout(connectTimeout);
+      clearTimeout(signInTimeout);
       // A replaced socket must not change the current one's state.
       if (!isCurrent()) return;
       if (!authResolved) {
@@ -1242,7 +1272,10 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         // Unpaired or retired: forget the key and ask once.
         localStorage.removeItem('youcoded-remote-token');
         console.warn('[remote-shim] host refused this device permanently:', event.code, event.reason);
-        noteRefusedAfterConnecting(event.code === 4003 ? 'revoked' : event.code === CLOSE_DEVICE_EXPIRED ? 'expired' : event.code === 4004 ? 'retired' : 'unsupported-version');
+        const why = event.code === 4003 ? 'revoked' : event.code === CLOSE_DEVICE_EXPIRED ? 'expired' : event.code === 4004 ? 'retired' : 'unsupported-version';
+        noteRefusedAfterConnecting(why);
+        // The phone app has no password screen to move to: without this it sits on the computer's dead screens.
+        if (isAndroidAppPage() && targetUrl) fallBackToLocalRuntime(why);
       } else {
         const storedToken = localStorage.getItem('youcoded-remote-token');
         if (storedToken) {
@@ -1283,7 +1316,9 @@ function scheduleReconnect(token: string): void {
   }, reconnectDelay);
 }
 
-function fallBackToLocalRuntime(): void {
+function fallBackToLocalRuntime(reason: string): void {
+  // Falling back is a settled decision (2026-10-22); doing it without a word is not.
+  announce(droppedByComputerNotice(reason), { durationMs: 8000, untilClosed: true });
   // Queued messages were for the computer, and disconnect() is not on this path.
   if (pendingSendQueue.length > 0) {
     console.warn('[remote-shim] discarding', pendingSendQueue.length, 'queued messages on fallback to the local runtime');
@@ -1308,7 +1343,7 @@ function onSavedKeyAttemptFailed(err: unknown, token: string): void {
     if (hasConnectedBefore) noteRefusedAfterConnecting(failure.reason);
     if (isAndroidAppPage() && targetUrl) {
       // Only a key that can never work sends the app home; other refusals (remote access off) keep the pairing.
-      if (KEY_IS_DEAD.has(failure.reason)) fallBackToLocalRuntime();
+      if (KEY_IS_DEAD.has(failure.reason)) fallBackToLocalRuntime(failure.reason);
       else scheduleReconnect(token);
     }
     return;
@@ -1406,16 +1441,20 @@ function probeConnection(timeoutMs: number, why: string): void {
   wakeCheckInFlight = true;
   const generation = connectionGeneration;
   const framesAtSend = framesReceived;
+  // Bytes still waiting to leave (a file): the question queues behind them, so silence proves nothing while they move.
+  const backlog = socket.bufferedAmount || 0;
   const id = makeRequestId(generation);
   const settle = () => { clearTimeout(timeout); clearTimeout(slowTimer); pending.delete(id); wakeCheckInFlight = false; };
   // Say we are waiting without touching the connection.
   const slowTimer = setTimeout(() => {
-    if (generation === connectionGeneration && ws === socket && framesReceived === framesAtSend) setComputerSlow(true);
+    if (generation === connectionGeneration && ws === socket && framesReceived === framesAtSend && !socket.bufferedAmount) setComputerSlow(true);
   }, SLOW_AFTER_MS);
   const timeout = setTimeout(() => {
     settle();
     if (generation !== connectionGeneration || ws !== socket || connectionState !== 'connected') return;
     if (framesReceived > framesAtSend) return;   // the computer is talking: the connection is alive
+    if (backlog > 0 && (socket.bufferedAmount || 0) < backlog) uploadMovingAt = Date.now();
+    if (Date.now() - uploadMovingAt < UPLOAD_TAIL_MS) return;   // a file is still going out
     console.warn(`[remote-shim] no answer ${why}; replacing the connection`);
     abandonSocket(socket);
     if (token) reconnectNow(token);
@@ -1633,7 +1672,12 @@ function fileToBase64(file: Blob): Promise<string> {
   });
 }
 
-const UPLOAD_SLOWEST_BYTES_PER_S = 50_000;
+/** A file goes up as one frame, at whatever speed the link has: a minute, plus room for 25 kB a second. */
+const uploadTimeoutMs = (chars: number) => 60_000 + Math.ceil(chars / 25);
+/** After the last file byte left the page, how long the network's own buffer may still be emptying ahead of
+ *  the heartbeat's question. */
+const UPLOAD_TAIL_MS = 60_000;
+let uploadMovingAt = 0;
 
 /** Upload one File over 'file:upload'; returns the desktop path or null (a refusal is announced). Shared by
  * Attach and paste so both honour the size cap and remember the preview copy. */
@@ -1644,11 +1688,12 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     // FileReader encodes off the script thread; the data: prefix is cut off.
     const base64 = await fileToBase64(file);
     // Longer for a bigger file: an ordinary request's 30 s is not enough to send 25 MB over weak mobile data.
+    uploadMovingAt = Date.now();
     const result = await invoke('file:upload', {
       name: file.name,
       data: base64,
       size: file.size,
-    }, { timeoutMs: REQUEST_TIMEOUT_MS + Math.ceil(base64.length / UPLOAD_SLOWEST_BYTES_PER_S) * 1000 });
+    }, { timeoutMs: uploadTimeoutMs(base64.length), sendWithinMs: REQUEST_TIMEOUT_MS });
     // A refusal comes back as a sentence; show it rather than drop the file silently.
     if (result?.path) { rememberAttachmentPreview(result.path, file); /* the browser's own copy, for the card's picture */ return result.path; }
     if (typeof result?.error === 'string') announce(result.error, { durationMs: 5000 });
@@ -2060,6 +2105,8 @@ export function installShim(): void {
     },
     // Literal 'project:*' strings are required by the IPC parity test.
     project: shared.project,
+    // Refused on a phone: the file and the folder are the computer's.
+    chatImport: shared.chatImport,
     // The server reads named fields, never positional arguments.
     chatsearch: shared.chatsearch,
     // Voice typing, the PHONE's half. Written unconditionally at this indentation because the contract scan
@@ -2362,6 +2409,7 @@ export function installShim(): void {
     },
     arcade: shared.arcade,
     permissions: shared.permissions,
+    assistants: shared.assistants,
     // Object payloads; preload is positional.
     linkedAgents: shared.linkedAgents,
     specialists: {

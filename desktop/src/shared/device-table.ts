@@ -115,6 +115,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'git-review', name: 'See and commit a file\'s Git changes', group: 'Chat, files and projects',
     channels: ['git:'], apis: ['git'], capability: 'git', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
+  { id: 'chat-import', name: 'Bring your ChatGPT or Claude chats in', group: 'Chat, files and projects',
+    channels: ['chat-import:'], apis: ['chatImport'], capability: 'openInOs', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
+    note: 'The export is picked and read on the computer. A phone sees the choice with "This is done in YouCoded on your computer."' },
   { id: 'plain-terminal', name: 'Start a plain terminal from the new-chat form', group: 'Chat, files and projects',
     channels: ['session:terminal-programs'], apis: [], capability: 'nativeWindows', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: true,
     note: '' },
@@ -136,6 +139,12 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'pages-folder', name: 'Choose the folder a page may use', group: 'Chat, files and projects',
     channels: ['pages:choose-folder', 'pages:set-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'Uses the computer\'s own folder chooser, and the folder is on the computer. The phone-app cell is a guess: not tried on a phone.' },
+
+  // ── Your own assistants ────────────────────────────────────────────────────────────────────────────────────────────
+  { id: 'own-assistants', name: 'Make, change and delete your own assistants', group: 'Setup and settings',
+    channels: ['assistants:save', 'assistants:remove'], apis: [], capability: 'projectWrites',
+    doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'The files live on the computer or phone that made them; a paired phone or browser lists and picks them only. Not tried on a phone.' },
 
   // ── Voice ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   { id: 'edit-specialists', name: 'Create, change or delete your own specialists (helpers)', group: 'Setup and settings',

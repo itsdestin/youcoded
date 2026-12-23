@@ -86,7 +86,7 @@ describe('desktop width', () => {
     render(<ResumeBrowser open onClose={onClose} onResume={() => {}} />);
     await screen.findByText('Alpha');
     fireEvent.click(chip('Tags'));
-    expect((await screen.findAllByRole('option')).length).toBe(2);
+    expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
     // Something behind the menu that a click would otherwise reach.
     const behind = vi.fn();
     document.body.addEventListener('click', behind);
@@ -126,7 +126,7 @@ describe('desktop width', () => {
     // WHY: slow press (held past the old 1s timer) must still be swallowed.
     try {
       fireEvent.click(chip('Tags'));
-      expect((await screen.findAllByRole('option')).length).toBe(2);
+      expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
       fireEvent.mouseDown(document.body);
       // settle: hold past the old 1s timer before releasing, then assert the click is still swallowed
       await new Promise((r) => setTimeout(r, 1100));
@@ -136,7 +136,7 @@ describe('desktop width', () => {
       // WHY: scroll-bar press: mousedown but the mouseup never arrives. The
       // next press proves it is over, so that press's click goes through.
       fireEvent.click(chip('Tags'));
-      expect((await screen.findAllByRole('option')).length).toBe(2);
+      expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
       fireEvent.mouseDown(document.body);
       fireEvent.mouseDown(document.body);
       fireEvent.mouseUp(document.body);

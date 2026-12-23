@@ -3,6 +3,7 @@
 //
 // checkImport() is a PRE-FLIGHT, not a gate (TOCTOU): the move must itself tolerate a vanished
 // source, a claimed destination name or a newly opened session.
+import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -87,7 +88,10 @@ export async function checkImport(opts: ImportCheckOpts): Promise<string | null>
   const srcCanon = canonicalize(sourcePath, null);
   const ycCanon = canonicalize(youcodedRoot, null);
   // Refuse a folder already inside ~/YouCoded, or one containing it (it would move into itself).
-  if (isUnder(srcCanon, ycCanon)) return 'This folder is already inside your YouCoded folder';
+  // Except the chat import's folder: it is made there, unsynced, and its project offers "Turn on sync".
+  const importedChats = canonicalize(path.join(youcodedRoot, IMPORTED_CHATS_FOLDER), null);
+  const isImportedChats = isUnder(srcCanon, importedChats) && isUnder(importedChats, srcCanon);
+  if (isUnder(srcCanon, ycCanon) && !isImportedChats) return 'This folder is already inside your YouCoded folder';
   if (isUnder(ycCanon, srcCanon)) return "This folder contains your YouCoded folder, so it can't be moved inside it";
 
   if (await pathExists(path.join(projectsRoot, name))) return 'A project with that name already exists';

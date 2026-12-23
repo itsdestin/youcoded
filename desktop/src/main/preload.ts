@@ -497,10 +497,10 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // focusSessionId only comes from the remote shim.
-    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null) => void) => {
+    // focusSessionId only comes from the remote shim; `resume` (a crashed chat's ids) only from this app.
+    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => void) => {
       // exitCode tells a clean exit from 'session-died'.
-      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0) => cb(id, exitCode);
+      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, resume?: { claudeSessionId: string; projectSlug: string; projectPath: string }) => cb(id, exitCode, undefined, resume);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
       return handler;
     },
@@ -925,14 +925,14 @@ contextBridge.exposeInMainWorld('claude', {
     captureDesktop: (): Promise<string | null> =>
       ipcRenderer.invoke(IPC.BUDDY_CAPTURE_DESKTOP),
     // Paths to attach (screenshots).
-    onAttachFile: (cb: (filePath: string) => void) => {
-      const listener = (_: unknown, filePath: string) => cb(filePath);
+    onAttachFile: (cb: (filePath: string | null) => void) => {
+      const listener = (_: unknown, filePath: string | null) => cb(filePath);
       ipcRenderer.on(IPC.BUDDY_ATTACH_FILE, listener);
       return () => ipcRenderer.removeListener(IPC.BUDDY_ATTACH_FILE, listener);
     },
     dragEnded: () => ipcRenderer.send(IPC.BUDDY_DRAG_ENDED),
     mascotHit: (over: boolean) => ipcRenderer.send(IPC.BUDDY_MASCOT_HIT, { over }),
-    openMain: (request?: { resume: string }): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
+    openMain: (request?: import('../shared/types').BuddyOpenMainRequest): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_OPEN_MAIN, request),
     dismiss: (): Promise<void> => ipcRenderer.invoke(IPC.BUDDY_DISMISS),
     getStatus: (): Promise<{ dismissed: boolean; visible: boolean }> =>
       ipcRenderer.invoke(IPC.BUDDY_GET_STATUS),
@@ -1100,6 +1100,7 @@ contextBridge.exposeInMainWorld('claude', {
   arcade: shared.arcade,
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
+  assistants: shared.assistants,
   linkedAgents: shared.linkedAgents,
   specialists: {
     ...shared.specialists,
@@ -1249,6 +1250,7 @@ contextBridge.exposeInMainWorld('claude', {
     updates: () => ipcRenderer.invoke(IPC.PAGESHARE_UPDATES),
     state: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_STATE, { pageId }),
     listing: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_LISTING, { pageId }),
+    browse: () => ipcRenderer.invoke(IPC.PAGESHARE_BROWSE),
     updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
     keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
     onUpdateChanged: (cb: (list: any[]) => void) => {
@@ -1300,6 +1302,7 @@ contextBridge.exposeInMainWorld('claude', {
     commentsChanged: (token: string) => ipcRenderer.send(IPC.OFFICE_COMMENTS_CHANGED, { token }),
   },
   project: shared.project,
+  chatImport: shared.chatImport,
   chatsearch: shared.chatsearch,
   // `satisfies` (erased at build) keeps this shape in step with remote-shim.ts.
 } satisfies PreloadBridge);

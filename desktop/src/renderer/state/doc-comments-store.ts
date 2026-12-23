@@ -6,6 +6,7 @@
 // changes, so one file's edit does not re-render every open comments pane.
 import { useEffect, useSyncExternalStore } from 'react';
 import { useOnScreen } from './on-screen-context';
+import { isUnsupportedHere } from '../utils/ipc-error';
 import type {
   CommentAuthor as SharedCommentAuthor,
   CellSelector,
@@ -13,6 +14,7 @@ import type {
   PersistedComment,
   TextQuoteSelector,
 } from '../../shared/doc-comments-types';
+import { newId } from '../utils/new-id';
 
 export type CommentAuthor = SharedCommentAuthor;
 
@@ -182,7 +184,7 @@ async function callMutation(fn: () => Promise<unknown>): Promise<MutationResult>
 }
 
 /** Specific where the code names a known cause, general otherwise; never a guessed one. */
-function describeError(res: Exclude<MutationResult, { ok: true }>): string {
+function describeError(res: Exclude<MutationResult, { ok: true }>, fallback = "Error: this comment couldn't be saved."): string {
   switch (res.error) {
     case 'missing-field': return `Something needed to save this comment (${res.field ?? 'a field'}) was missing.`;
     case 'unknown-project-root': return "This folder isn't one YouCoded recognizes yet.";
@@ -235,7 +237,7 @@ function describeError(res: Exclude<MutationResult, { ok: true }>): string {
       return 'This file looks open in another app. Close it there, then try again.';
     case 'not-yet-supported': return "This kind of comment isn't supported yet.";
     case 'not-implemented-on-mobile': return "This isn't available on the phone yet.";
-    default: return "Error: this comment couldn't be saved.";
+    default: return fallback;
   }
 }
 
@@ -257,10 +259,12 @@ interface Snap {
   commentsByKey: Record<string, DocComment[]>;
   focusId: string | null;
   showResolvedByKey: Record<string, boolean>;
+  /** Why a file's comments could not be read, so the panel never shows that as "none yet". */
+  loadErrorByKey: Record<string, string | undefined>;
 }
 
 function emptySnap(): Snap {
-  return { commentsByKey: {}, focusId: null, showResolvedByKey: {} };
+  return { commentsByKey: {}, focusId: null, showResolvedByKey: {}, loadErrorByKey: {} };
 }
 
 let snap: Snap = emptySnap();
@@ -289,6 +293,7 @@ interface KeySnap {
   comments: DocComment[];
   focusId: string | null;
   showResolved: boolean;
+  loadError: string | undefined;
 }
 const keySnapCache = new Map<string, KeySnap>();
 
@@ -296,11 +301,13 @@ function getKeySnapshot(key: string): KeySnap {
   const comments = snap.commentsByKey[key] ?? (EMPTY_COMMENTS as DocComment[]);
   const focusId = snap.focusId != null && commentKeyIndex.get(snap.focusId) === key ? snap.focusId : null;
   const showResolved = snap.showResolvedByKey[key] ?? false;
+  const loadError = snap.loadErrorByKey[key];
   const cached = keySnapCache.get(key);
-  if (cached && cached.comments === comments && cached.focusId === focusId && cached.showResolved === showResolved) {
+  if (cached && cached.comments === comments && cached.focusId === focusId && cached.showResolved === showResolved
+      && cached.loadError === loadError) {
     return cached;
   }
-  const next: KeySnap = { comments, focusId, showResolved };
+  const next: KeySnap = { comments, focusId, showResolved, loadError };
   keySnapCache.set(key, next);
   return next;
 }
@@ -311,6 +318,7 @@ function pruneKeyIfUnused(key: string): void {
   if ((snap.commentsByKey[key]?.length ?? 0) > 0) return;
   keySnapCache.delete(key);
   keyGeneration.delete(key);
+  setLoadError(key, undefined);
   if (!(key in snap.commentsByKey) && !(key in snap.showResolvedByKey)) return;
   const nextComments = { ...snap.commentsByKey };
   delete nextComments[key];
@@ -445,12 +453,22 @@ function mergeServerComments(key: string, serverComments: PersistedComment[]): v
   publishKey(key, dedupeById([...keptLocal, ...freshWithErrors]));
 }
 
+function setLoadError(key: string, message: string | undefined): void {
+  if (snap.loadErrorByKey[key] === message) return;
+  publish({ loadErrorByKey: { ...snap.loadErrorByKey, [key]: message } });
+}
+
 async function hydrate(path: string, projectRoot: string | undefined): Promise<void> {
   const ipc = getIpc();
   if (!ipc) return;
-  const res: any = await ipc.list(path, projectRoot).catch(() => null);
+  const key = keyFor(path, projectRoot);
+  let thrown: unknown;
+  const res: any = await ipc.list(path, projectRoot).catch((e: any) => { thrown = e ?? true; return { ok: false, error: e?.message }; });
   if (res && res.ok && Array.isArray(res.comments)) {
-    mergeServerComments(keyFor(path, projectRoot), res.comments as PersistedComment[]);
+    setLoadError(key, undefined);
+    mergeServerComments(key, res.comments as PersistedComment[]);
+  } else if (res?.ok === false && !isUnsupportedHere(thrown)) {
+    setLoadError(key, describeError(res, 'This file’s comments couldn’t be loaded.'));
   }
 }
 
@@ -574,7 +592,7 @@ export function addComment(
   },
 ): string {
   // Minted here and sent with the add, so the optimistic id is the persisted id.
-  const id = `c-${crypto.randomUUID()}`;
+  const id = `c-${newId()}`;
   const author = opts?.author ?? 'user';
   const comment: DocComment = {
     id,
@@ -651,6 +669,9 @@ function persistNewComment(id: string): void {
     }
     // Keep the draft (still pending, so Retry replays the same call) with the error on it.
     setCommentError(id, describeError(res), () => { clearCommentError(id); persistNewComment(id); });
+    // Posting closed its box: bring it back, or the highlight looks saved and is gone after a
+    // restart. A newer draft keeps the focus.
+    if (snap.focusId === null && commentKeyIndex.has(id)) publish({ focusId: id });
   });
 }
 
@@ -878,6 +899,9 @@ export interface DocCommentsApi {
   focusId: string | null;
   showResolved: boolean;
   setShowResolved: (value: boolean) => void;
+  /** Set when the file's comments could not be read; `reload` asks again. */
+  loadError: string | undefined;
+  reload: () => void;
   addComment: (
     quote: string,
     sourceLabel: string,
@@ -914,6 +938,8 @@ export function useDocComments(path: string, projectRoot?: string): DocCommentsA
     focusId: s.focusId,
     showResolved: s.showResolved,
     setShowResolved: (value) => setShowResolved(key, value),
+    loadError: s.loadError,
+    reload: () => { void hydrate(path, projectRoot); },
     addComment: (quote, sourceLabel, opts) => addComment(path, quote, sourceLabel, { ...opts, projectRoot }),
     setCommentText,
     commitDraft,

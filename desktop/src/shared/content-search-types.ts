@@ -1,0 +1,32 @@
+// What `chatsearch:search` answers: past conversations whose messages contain the searched words.
+import type { ChatsearchProvider } from './chatsearch-refs';
+
+export interface ContentHit {
+  id: string;
+  provider: ChatsearchProvider;
+  /** 0 = the exact phrase in one message, 1 = every word in one message, 2 = words spread over messages. */
+  tier: 0 | 1 | 2;
+  /** One line of the message around the match. */
+  snippet: string;
+  /** A literal piece of that message, so the preview can find it again. */
+  anchor: string;
+}
+
+export type ContentSearchResponse =
+  /** `building`: older chats are still being read, so the answer may grow. */
+  /** `stale`: newer messages are being read in; asking once more shortly may find more. */
+  | { ok: true; hits: ContentHit[]; building: boolean; stale?: boolean }
+  | { ok: false; error: string };
+
+/** Longest query main will scan for. */
+export const CONTENT_QUERY_MAX = 200;
+
+/** Lower-case words to look for. Null: too short to search inside chats. */
+export function contentQueryTerms(query: string): { phrase: string; terms: string[] } | null {
+  const phrase = query.slice(0, CONTENT_QUERY_MAX).toLowerCase().replace(/\s+/g, ' ').trim();
+  if (phrase.length < 2) return null;
+  const words = [...new Set(phrase.split(' '))];
+  // A lone letter beside real words only adds noise.
+  const long = words.filter((w) => w.length > 1);
+  return { phrase, terms: long.length ? long : words };
+}
