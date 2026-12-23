@@ -663,7 +663,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     const listener = (e: Event) => {
       const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; sendId?: string; restored?: boolean }>).detail;
-      if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
+      if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId) return;
+      const newer = saved.sync();
+      if (newer ? newer.text || newer.attachments.length : !draftAuthority.current.snapshot().empty) return;
       // Restored text carries sent-form reference markers; show them as chips again, not raw marker text.
       setText(tokenizeComposeRefs(d.text ?? ''));
       if(d.paths)setAttachments(chipsFor(d.paths));
@@ -699,6 +701,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const insertRefs = useCallback((refs: ComposeRef[]) => endDictation(() => {
     // Display-sized tokens, not full markers — see compose-ref.ts "Draft tokens".
     const markers = refs.map(makeDraftToken).join(' ');
+    saved.sync(); // a covered box may be behind the one beside a page
     setText((prev) => {
       const sep = prev.length > 0 && !/\s$/.test(prev) ? ' ' : '';
       return `${prev}${sep}${markers} `;
@@ -805,7 +808,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       endDictation(() => {
         // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
         // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
-        if ((inputRef.current?.value ?? '').trim() || attachmentsRef.current.length > 0) {
+        const newer = saved.sync();
+        if (newer ? newer.text.trim() || newer.attachments.length : (inputRef.current?.value ?? '').trim() || attachmentsRef.current.length) {
           insertRefs(refs);
           return;
         }
@@ -831,7 +835,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       e.preventDefault(); // WHY: tells a button outside the chat (Build new theme) that a message box took it (run-settings-command.ts)
       if (d.send) { sendMessageRef.current?.(d.text, [], false); return; } // WHY sendMessage, not the box: a draft in progress is left alone
       // WHY textValue, not the textarea: a "/" search cleared in this same click has not been redrawn yet.
-      if (!textValue.current.trim() && filesValue.current.length === 0) setText(d.text);
+      const newer = saved.sync();
+      if (newer ? !newer.text.trim() && !newer.attachments.length : !textValue.current.trim() && filesValue.current.length === 0) setText(d.text);
       else raiseNotice(sessionId, 'warn', 'command-needs-empty-box', commandNeedsEmptyBox(d.text.trim()));
     };
     window.addEventListener(AGY_COMMAND_EVENT, listener);
