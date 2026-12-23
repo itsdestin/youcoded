@@ -48,7 +48,7 @@ See what each thing does, sort, and keep your own lists; install one part of a p
 - Phones show "Reconnecting…" and recover on their own after sleep or lost signal.
 
 ### Bug fixes and improvements
-- **Speed:** faster to start, smoother while long replies, tables and lists stream, and large chats, documents, spreadsheets and picture folders open without freezing. The computer installer is smaller inside.
+- **Speed:** faster to start, smoother while long replies, tables and lists stream, and large chats, documents, spreadsheets and picture folders open without freezing. The computer app takes less space.
 - **Setup:** first launch explains what went wrong (no internet, full disk, a mistyped key) and lets you try again or cancel.
 - **Errors:** provider, sign-in, download and file errors now say what happened in plain words, with a button that helps.
 - **Messages:** attachments and half-written messages are no longer lost when you switch chats, pick a command or a send fails.
@@ -56,7 +56,7 @@ See what each thing does, sort, and keep your own lists; install one part of a p
 - **Files and Office:** open documents refresh when something else changes them; comments and saves no longer disappear silently.
 - **Browser:** downloads go to your Downloads folder, typing in other languages works, and pages that crash recover.
 - **Backup and sync:** Google sign-in, backup warnings and Back up now are more reliable.
-- **Safety:** on Windows and Linux, several cases where the assistant could reach keys or sensitive folders, or an install could run the wrong program, are closed.
+- **Safety:** on Windows, the assistant now asks before more commands that would reach your keys or delete an important folder.
 - **Phone and browser access:** clearer messages when your computer is away, and copy buttons work in a phone browser.
 
 ### Known issues
