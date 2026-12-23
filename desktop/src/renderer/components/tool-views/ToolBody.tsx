@@ -1,5 +1,4 @@
 import { isAgyAsk } from './AgyAskDetails';
-import { DECLINED_RESULT } from '../../../shared/declined-result';
 import { didNotRun } from '../../utils/tool-outcome';
 import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
@@ -13,6 +12,8 @@ import { buildTasksByIdShared, TASK_LIFECYCLE, TaskState, TaskStatus } from '../
 import { SubagentTimeline } from './SubagentTimeline';
 import { AgentStepDetails, LinkedRunError } from './LinkedAgentViews';
 import { linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
+import { notRunKind } from '../../../shared/tool-result-words';
+import { specialistFailureText } from '../../utils/specialist-failure';
 import { ChevronIcon } from '../Icons';
 import { useExpandAllToggle, getInitialExpanded, isExpandModeActive } from '../../hooks/useExpandAllToggle';
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
@@ -264,8 +265,23 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function ErrorBlock({ error }: { error: string }) {
-  // The person's own No is not an error, and the words stored for it are written to the assistant.
-  if (error.startsWith(DECLINED_RESULT)) return <div className="text-xs text-fg-muted">You said no, so this did not run.</div>;
+  // A Stop or a No is not an error: one quiet line, plus anything the person typed with their No.
+  const notRun = notRunKind(error);
+  if (notRun) {
+    // What the person typed with a No; after a Stop, what a command had printed or whether anything was charged.
+    const said = /the user said:\n([\s\S]+)$/.exec(error)?.[1]?.trim()
+      ?? (/^Canceled: the user [^.\n]*\./.test(error)
+        ? error.replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim()
+        : '');
+    return (
+      <div className="text-xs text-fg-muted">
+        {notRun === 'stopped' ? 'You stopped this.' : 'You said no, so this did not run.'}
+        {said && (notRun === 'stopped'
+          ? <CollapsibleBlock maxLines={20} className="mt-1 bg-canvas">{said}</CollapsibleBlock>
+          : <div className="mt-1 whitespace-pre-wrap text-fg-dim">{said}</div>)}
+      </div>
+    );
+  }
   return (
     <div>
       {/* Words in the text colour; the red is the box's tint and outline (small-fixes-3#SF3-10). */}
@@ -445,8 +461,8 @@ function ShellView({ tool, commandField, sessionId }: {
   // Memoised: a split/map/join over the whole output on every render of the card.
   const response = useMemo(() => (tool.response ? stripCarriageReturns(tool.response) : ''), [tool.response]);
   const kind = run ? shellEndKind(run) : undefined;
-  // A signal kill or an unknown exit is not a failure (native-run-facts.ts).
-  const failed = tool.status === 'failed' || kind === 'failed';
+  // A signal kill or an unknown exit is not a failure (native-run-facts.ts), nor is the person's Stop or No.
+  const failed = (tool.status === 'failed' && !notRunKind(tool.error)) || kind === 'failed';
   // A rebuilt record (app quit) has no start time — show no timer rather than "0s".
   const elapsed = useElapsed(run?.startedAt || undefined, run?.endedAt);
   const [stopping, setStopping] = useState(false);
@@ -876,7 +892,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           prompt={asString(tool.input.prompt)}
           workDir={asString(tool.input.work_dir)}
         />
-      ) : tool.error ? (linked ? <LinkedRunError agent={linkedAgentName(subagent)} error={tool.error} /> : <ErrorBlock error={tool.error} />) : null}
+      ) : tool.error ? (linked ? <LinkedRunError agent={linkedAgentName(subagent)} error={tool.error} /> : <ErrorBlock error={specialistFailureText(tool.error)} />) : null}
     </div>
   );
 }
@@ -1011,7 +1027,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
 // the section starts at the report body itself. Display-only: the model's
 // copy is untouched.
 function displayReport(text: string): string {
-  let t = stripAgentFrame(text);
+  let t = specialistFailureText(stripAgentFrame(text));
   if (/^\[Background specialist/.test(t)) {
     const idx = t.indexOf('\n\n');
     t = idx === -1 ? t : t.slice(idx + 2);

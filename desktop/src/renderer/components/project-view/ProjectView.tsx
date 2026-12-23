@@ -99,6 +99,11 @@ export function newProjectInstructions(projectPath: string): ContextFile {
   return { id: `${NEW_CONTEXT_ID}${absolutePath}`, scope: 'project', kind: 'claude-md', label: 'CLAUDE.md', absolutePath, timing: 'always', editable: true, blastRadius: 'project' };
 }
 
+/** The every-project file before it exists, at the path the computer named. */
+export function newEveryProjectInstructions(absolutePath: string): ContextFile {
+  return { id: `${NEW_CONTEXT_ID}${absolutePath}`, scope: 'global', kind: 'claude-md', label: 'CLAUDE.md', absolutePath, timing: 'always-everywhere', editable: true, blastRadius: 'global' };
+}
+
 // Names the file a failure is about.
 const baseName = (p: string): string => p.replace(/\\/g, '/').split('/').pop() || p;
 
@@ -899,6 +904,7 @@ export function ProjectView(props: ProjectViewProps) {
                 onEditFile={setEditingContext}
                 onOpenInfo={setInfoScope}
                 onAddInstructions={getCapabilities().projectWrites ? () => setEditingContext(newProjectInstructions(activeProject.path)) : undefined}
+                onAddGlobalInstructions={getCapabilities().projectWrites ? (p) => setEditingContext(newEveryProjectInstructions(p)) : undefined}
               />
             )}
             {/* Memory → its page; project/global → Overview. */}
@@ -914,8 +920,16 @@ export function ProjectView(props: ProjectViewProps) {
                 project={activeProject}
                 file={editingContext}
                 startEditing={editingContext.id.startsWith(NEW_CONTEXT_ID)}
-                // A file that did not exist is now listed and counted: its project's cached list is dropped first.
-                onClose={() => { if (editingContext.id.startsWith(NEW_CONTEXT_ID)) { ctxCache.current.delete(activeProject.id); retryProjectLists(); } setEditingContext(null); }}
+                // A file that did not exist is now listed and counted: cached lists are dropped first (the
+                // every-project file is in all of them).
+                onClose={() => {
+                  if (editingContext.id.startsWith(NEW_CONTEXT_ID)) {
+                    if (editingContext.scope === 'global') ctxCache.current.clear();
+                    else ctxCache.current.delete(activeProject.id);
+                    retryProjectLists();
+                  }
+                  setEditingContext(null);
+                }}
               />
             )}
           </div>

@@ -74,9 +74,12 @@ async function discoverContextGroups(projectPath: string): Promise<ContextGroup[
   let resolved: string;
   try { resolved = fs.realpathSync.native(projectPath); } catch { resolved = projectPath; }
   const slug = ccProjectSlug(resolved);
-  const projInstr = await findInstructionFiles([projectPath, path.join(projectPath, '.claude')]);
+  // In the Home project `.claude` is the every-project folder: its files are Global, not listed twice.
+  const dotClaude = path.join(projectPath, '.claude');
+  const isHome = path.resolve(dotClaude) === path.resolve(CLAUDE_DIR);
+  const projInstr = await findInstructionFiles(isHome ? [projectPath] : [projectPath, dotClaude]);
   const globalInstr = await findInstructionFiles([CLAUDE_DIR]);
-  const projRules = await readRules(path.join(projectPath, '.claude', 'rules'));
+  const projRules = isHome ? [] : await readRules(path.join(dotClaude, 'rules'));
   const globalRules = await readRules(path.join(CLAUDE_DIR, 'rules'));
 
   const memoryDir = path.join(CLAUDE_DIR, 'projects', slug, 'memory');
@@ -101,6 +104,7 @@ async function discoverContextGroups(projectPath: string): Promise<ContextGroup[
 export async function listContext(projectPath: string, opts?: { refusePrivate?: boolean }): Promise<ContextGroup[]> {
   const groups = await discoverContextGroups(projectPath);
   await Promise.all(groups.flatMap((g) => g.files).map((f) => enrichContextFile(f, opts)));
+  for (const g of groups) if (g.scope === 'global' && g.files.length === 0) g.createPath = everyProjectInstructionsPath();
   return groups;
 }
 

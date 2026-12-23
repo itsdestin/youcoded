@@ -26,7 +26,7 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // rule from the tool call), so any single-element marker works. CC asks send back its own rules (cc-permission-updates.ts).
 const NATIVE_ALWAYS_ALLOW = 'native:always-allow';
 
-export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom, onConfirmingChange }: {
+export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom, onConfirmingChange, blocked = false, commandShownAbove = false }: {
   /** The "Always allow?" step took over (or left): it shows the command itself. */
   onConfirmingChange?: (confirming: boolean) => void;
   requestId: string;
@@ -38,6 +38,10 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
    *  buttons on the same line as the request. Confirm and safety-stop paths
    *  keep their band. */
   bare?: boolean;
+  /** A Yes could not work (a hire with no model): only No is offered. */
+  blocked?: boolean;
+  /** The card already shows the whole command above, so a safety stop does not print it again. */
+  commandShownAbove?: boolean;
   suggestions?: string[];
   /** Deny-listed native ask → gate "Always allow" behind a consequence confirm. */
   denyListed?: boolean;
@@ -218,6 +222,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
         // remembered — the removal-target floor's stop is one.
         ...(suppressBroadChoice ? [] : [onAlwaysAllow]),
       ]
+    : blocked
+    ? [() => handleRespond({ decision: { behavior: 'deny' } })]
     : [
         () => handleRespond({ decision: { behavior: 'allow' } }),
         ...(editAsk ? [() => handleRespond({ decision: { behavior: 'allow' }, allowEditsForChat: true })] : []),
@@ -228,7 +234,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // Button positions in the default row (keyboard focus and refs follow them).
   const chatIdx = editAsk ? 1 : -1;
   const alwaysIdx = canAlwaysAllow ? (editAsk ? 2 : 1) : -1;
-  const noIdx = 1 + (editAsk ? 1 : 0) + (canAlwaysAllow ? 1 : 0);
+  const noIdx = blocked ? 0 : 1 + (editAsk ? 1 : 0) + (canAlwaysAllow ? 1 : 0);
 
   // Global keyboard navigation: arrows cycle, Enter activates. Suspended while
   // the consequence confirm is open so arrow/Enter don't drive the hidden row,
@@ -236,7 +242,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   const keysLive = useCardKeysLive();
   const popupOpen = usePopupOpen();
   useEffect(() => {
-    if (responding || confirmingAlways || confirmingExternal || !keysLive || noKeyboard) return;
+    // Blocked: a stray Enter, which used to mean Yes, must not quietly mean No.
+    if (responding || confirmingAlways || confirmingExternal || !keysLive || noKeyboard || blocked) return;
     const handler = (e: KeyboardEvent) => {
       // WHY: InputBar sends on an Enter that reaches the page body and marks it
       // handled. That one keypress is the message, not an answer to this card.
@@ -262,7 +269,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [responding, confirmingAlways, confirmingExternal, keysLive, noKeyboard, focusIdx, count, popupOpen]);
+  }, [responding, confirmingAlways, confirmingExternal, keysLive, noKeyboard, blocked, focusIdx, count, popupOpen]);
 
   const pad = fingerSized() ? 'py-2' : 'py-1';
   const ring = 'ring-2 ring-white/40';
@@ -418,7 +425,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     <FullAutoStops
       kind={externalStop || confirmingExternal ? 'external' : budgetStop ? 'budget' : 'danger'}
       inset={bare} confirmingExternal={confirmingExternal} toolName={toolName} command={command}
-      floorStop={floorStop} suppressAlwaysAllow={suppressBroadChoice}
+      floorStop={floorStop} suppressAlwaysAllow={suppressBroadChoice} commandShownAbove={commandShownAbove}
       adminOutsideFullAuto={adminStop && permissionMode !== 'full-auto'}
       specialistName={specialistName} folderName={folderName} responding={responding}
       focusIdx={focusIdx} buttonsRef={buttonsRef} pad={pad} ring={ring} unconfirmedNote={unconfirmedNote}
@@ -447,14 +454,14 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     {/* WHY flex-wrap: an edit ask has four buttons; at phone width a whole button dropping to the next row reads
         cleaner than a label split in two (same as OutsideCommentsAsk). */}
     <div className="flex flex-wrap items-center gap-2">
-      <button
+      {!blocked && <button
         ref={el => { buttonsRef.current[0] = el; }}
         disabled={responding}
         onClick={() => handleRespond({ decision: { behavior: 'allow' } })}
         className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100 transition-colors disabled:opacity-50 ${focusIdx === 0 ? ring : ''}`}
       >
         Yes
-      </button>
+      </button>}
       {/* Edits only: allows edits until this chat ends, nothing saved to Settings. Same words and blue as the other
           chat-long button, OutsideCommentsAsk's "Allow for this chat". */}
       {editAsk ? (
@@ -467,7 +474,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           Allow for this chat
         </button>
       ) : null}
-      {canAlwaysAllow ? (
+      {canAlwaysAllow && !blocked ? (
         <button
           ref={el => { buttonsRef.current[alwaysIdx] = el; }}
           disabled={responding}
@@ -481,7 +488,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
         ref={el => { buttonsRef.current[noIdx] = el; }}
         disabled={responding}
         onClick={() => handleRespond({ decision: { behavior: 'deny' } })}
-        className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50 ${focusIdx === noIdx ? ring : ''}`}
+        className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50 ${!blocked && focusIdx === noIdx ? ring : ''}`}
       >
         No
       </button>
@@ -516,7 +523,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           Allow for this chat covers edits in this project until the chat ends.
         </p>
       )}
-      {canAlwaysAllow && alwaysAllowNote && (
+      {canAlwaysAllow && !blocked && alwaysAllowNote && (
         <p className="text-3xs text-fg-muted leading-relaxed">{alwaysAllowNote}</p>
       )}
       {unconfirmedNote}

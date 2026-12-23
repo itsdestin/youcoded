@@ -11,6 +11,7 @@ import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
 import { isPartialRead, mayReplaceFile, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
 import { didNotRun } from '../../utils/tool-outcome';
+import { notRunKind } from '../../../shared/tool-result-words';
 import { appToolDisplay } from '../../utils/app-tool-words';
 
 export function basename(filepath: string): string {
@@ -134,6 +135,7 @@ function describeCall(
   if (browserTool) return browserToolDisplay(browserTool, input, active);
   // Failed is its own state: the card says what did NOT happen.
   const failed = tool.status === 'failed';
+  const notRun = failed ? notRunKind(tool.error) : null;
   // YouCoded's own comment and Pages tools, in every chat type's spelling (utils/app-tool-words.ts), before the generic MCP fallback.
   const own = appToolDisplay(toolName, input, active ? 'active' : failed ? 'failed' : 'done');
   if (own) return own;
@@ -289,6 +291,12 @@ function describeCall(
       // relabel an old note "Resumed" the moment the specialist later finished.
       const resp = tool.status === 'complete' ? (tool.response ?? '') : '';
       const targetRunning = resp ? resp.startsWith('Steer delivered') : ctx?.taskTargetRunning;
+      // A hire stopped or refused before any helper existed must not read "Hiring".
+      if (notRun && !tool.specialistRun && !input.task_id && input.list !== true) {
+        const agent = asString(input.agent) || 'specialist';
+        const desc = asString(input.description);
+        return { label: `Didn't hire ${/^[aeiou]/i.test(agent) ? 'an' : 'a'} ${agent}`, detail: desc ? `· ${desc}` : '' };
+      }
       return taskDisplay(input, {
         title: tool.specialistRun?.title,
         runStatus: tool.specialistRun?.status,

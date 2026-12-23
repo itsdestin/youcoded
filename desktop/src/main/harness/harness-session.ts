@@ -38,6 +38,7 @@ import {
 } from './accepted-history-capture';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, InjectedMeta, FloorStop } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
+import { CANCELED_TOOL_TEXT } from '../../shared/tool-result-words';
 import type { HarnessManifest } from '../../shared/harness-manifest';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 import { adminRuleFor } from '../../shared/admin-approval';
@@ -394,8 +395,6 @@ export function describeProviderError(err: any): string {
   // The SDK writes "Cannot connect to API: " and then an empty reason for a refused connection.
   return isUsableMessage(sdkMessage) ? sdkMessage.trim().replace(/:$/, '') : 'The model request failed.';
 }
-// Every tool call needs a result, or the saved history is rejected by providers.
-const CANCELED_TOOL_TEXT = 'Canceled: the user interrupted this action.';
 
 // States that the user took the turn back; inviting a guess kept the model working.
 const DISMISSED_TOOL_TEXT =

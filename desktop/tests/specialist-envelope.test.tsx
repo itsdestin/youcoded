@@ -387,3 +387,29 @@ describe('a hire card in a chat whose assistant has tools switched off', () => {
     expect(card).not.toMatch(/Bash|WebFetch|and run commands/);
   });
 });
+
+describe('a hire with no model to run on', () => {
+  const builtin = {
+    id: 'explorer', displayName: 'Explorer', description: 'Finds things.', charter: 'read-only' as const,
+    allowedTools: ['Read'], source: 'builtin' as const, grantScope: 'builtin' as const, warnings: [], offered: true,
+  };
+  const call = (requestId: string, automaticModels: Record<string, string>) => taskCall({
+    requestId, automaticModels, input: { description: 'x', agent: 'explorer', prompt: 'y', work_dir: '.' },
+  });
+
+  it('offers no Yes and no Always allow, only No and the way to choose a model', async () => {
+    mockSpecialistsList({ definitions: [builtin], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
+    renderTaskCard(call('native-blocked', {}), 'cwd-blocked');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose specialist models' })).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'No' })).toBeTruthy();
+  });
+
+  it('keeps Yes where the provider has its own model for it', async () => {
+    mockSpecialistsList({ definitions: [builtin], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
+    renderTaskCard(call('native-fine', { budget: 'gpt-5.6-terra' }), 'cwd-fine');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Always allow' })).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeTruthy();
+  });
+});

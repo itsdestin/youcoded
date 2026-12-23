@@ -13,6 +13,7 @@ import { timingLabel } from '../context-labels';
 import { Button, CARD_LEVEL_1, ErrorState } from '../../ui';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
+import { useAgySetUp } from '../../../hooks/useAgySetUp';
 
 interface ContextTabProps {
   // Cached by ProjectView. null = still loading.
@@ -24,6 +25,8 @@ interface ContextTabProps {
   onRetry?: () => void;
   /** Writes the project's first instructions file. Absent where files cannot be saved (a paired browser). */
   onAddInstructions?: () => void;
+  /** The same for the every-project file, at the path the computer named. */
+  onAddGlobalInstructions?: (path: string) => void;
 }
 
 // Descriptions are exact wording with NO trailing periods. Labels name "instructions", matching
@@ -83,7 +86,9 @@ function ContextTabShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry, onAddInstructions }: ContextTabProps) {
+export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry, onAddInstructions, onAddGlobalInstructions }: ContextTabProps) {
+  // Antigravity reads its own every-project file, so "every conversation" would not be true with it set up.
+  const agy = useAgySetUp({ fresh: false });
   // Photo-only: `shoot` opens the first file's editor, or the explainer.
   useScreenOpen('projects/context/editor', () => { const f = groups?.flatMap((g) => g.files)[0]; if (f) onEditFile(f); });
   useScreenOpen('projects/context/how', () => onOpenInfo('project'));
@@ -120,12 +125,18 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry,
       <ContextIntroBanner />
       {groups.map((group) => {
         const meta = GROUP_META[group.scope];
+        const desc = group.scope === 'global' && agy
+          ? `${meta.desc}, except Antigravity chats, which use ~/.gemini/GEMINI.md`
+          : meta.desc;
+        const createPath = group.createPath;
+        const add = group.scope === 'project' ? onAddInstructions
+          : createPath && onAddGlobalInstructions ? () => onAddGlobalInstructions(createPath) : undefined;
         return (
           <div key={group.scope} className="mb-5 shrink-0">
             {/* The shared heading row: description under the heading, (i) as its tool. */}
             <div className="mb-2">
             <TabHeading
-              description={meta.desc}
+              description={desc}
               action={(
                 <Tooltip text="Learn how these work">
                   <button
@@ -144,10 +155,10 @@ export function ContextTab({ groups, onEditFile, onOpenInfo, loadError, onRetry,
             </div>
 
             {group.files.length === 0 ? (
-              group.scope === 'project' && onAddInstructions ? (
+              add ? (
                 <div className="flex items-center justify-between gap-3 px-1 py-1">
                   <p className="text-xs text-fg-muted">None yet</p>
-                  <Button variant="secondary" size="sm" className="shrink-0" onClick={onAddInstructions}>Add instructions</Button>
+                  <Button variant="secondary" size="sm" className="shrink-0" onClick={add}>Add instructions</Button>
                 </div>
               ) : <p className="text-xs text-fg-muted px-1 py-1">None found</p>
             ) : (

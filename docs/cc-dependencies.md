@@ -584,6 +584,12 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Break symptom:** the workflow card shows "Starting…" forever or no steps; Stop says it couldn't find the workflow or Claude Code didn't react.
 - **Review trigger:** CC CHANGELOG entries touching dynamic workflows, `/workflows`, or the workflow journal / summary files.
 
+### Words of a refused or stopped tool call
+- **Files:** `desktop/src/shared/tool-result-words.ts` (`notRunKind`), read by `desktop/src/renderer/utils/tool-outcome.ts` and the tool cards.
+- **Depends on:** Claude Code records a refused call's result as text starting "The user doesn't want to proceed with this tool use." and a stopped one as "[Request interrupted by user…". A card answered No in YouCoded sends our own sentence as the reason (`desktop/src/shared/declined-result.ts`), which Claude Code records as the result; chats from before that carry "Permission denied by PermissionRequest hook" (2.1.357).
+- **Break symptom:** a call you refused or stopped shows as a red failure again, and a refused command reads "Ran a command".
+- **Review trigger:** CC CHANGELOG entries touching permission denials or interrupting a turn.
+
 ### Saved connection keys handed over at use (Desktop)
 
 - **What:** a tool connection's saved key or value is never written into `~/.claude.json`. `connection-key-handout.ts` serves it over a private socket; the entry `mcp-reconciler.ts` writes starts a small script instead (a program connection), or names it as `headersHelper` (a web connection).

@@ -303,6 +303,15 @@ export function toolRefusedLabel(toolName: string): string {
   return capitalize((phrasing.refused ?? phrasing.notDone)?.(1) ?? "didn't run");
 }
 
+/** Did this call never happen? A file change that failed or was cut off did not; neither did a hire stopped before
+ *  any helper existed. A stopped command may have run part way. */
+function didNotHappen(t: ToolCallState, phrasing: KindPhrasing, key: string): boolean {
+  if (didNotRun(t)) return true;
+  const outcome = toolOutcome(t);
+  if (phrasing.notDone) return outcome === 'failed' || outcome === 'stopped';
+  return key === 'Task' && outcome === 'stopped' && !t.specialistRun;
+}
+
 /** The group's verb for a single card ("Ran a command" / "Running a command"); the detail
 *  belongs in the card's detail line. */
 export function toolActionLabel(toolName: string, active: boolean, failed = false): string {
@@ -356,16 +365,12 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const namedPhrase = namedKinds.map((k) => {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
-    if (phrasing.refused) {
-      const ran = items.filter((t) => !didNotRun(t));
-      if (!ran.length) return phrasing.refused(items.length);
-      return k === 'Read' ? readDone(ran, tools) : phrasing.done(ran.length);
-    }
-    if (k === 'Read') return readDone(items, tools);
-    if (!phrasing.notDone) return phrasing.done(items.length);
-    // A file kind counts only what went through.
-    const through = items.filter((t) => toolOutcome(t) !== 'failed').length;
-    return through ? phrasing.done(through) : phrasing.notDone(items.length);
+    const done = (ran: ToolCallState[]) => (k === 'Read' ? readDone(ran, tools) : phrasing.done(ran.length));
+    const none = phrasing.refused ?? phrasing.notDone;
+    if (!none) return done(items);
+    // Counts only what happened.
+    const through = items.filter((t) => !didNotHappen(t, phrasing, k));
+    return through.length ? done(through) : none(items.length);
   });
   const lead = capitalize(joinWithAnd(namedPhrase)) || 'Did some work';
   return restKinds.length > 0 ? `${lead} (+${restKinds.length} more)` : lead;

@@ -24,6 +24,8 @@ export interface ContextFile {
 export interface ContextGroup {
   scope: ContextScope;
   files: ContextFile[];
+  /** Global group only: where the every-project instructions go when there are none yet. */
+  createPath?: string;
 }
 
 // Format-agnostic, so other harnesses' instruction files show without code changes.
