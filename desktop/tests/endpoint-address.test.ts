@@ -39,4 +39,8 @@ describe('completeAddress', () => {
       expect(completeAddress(t)).toBe(`https://${t}`);
     }
   });
+  it('gives an IPv6 address http only when it is this computer or a private one', () => {
+    for (const t of ['[fd7a:115c:a1e0::1]:11434', '[fe80::1]:8080', '[::]:1234']) expect(completeAddress(t)).toBe(`http://${t}`);
+    for (const t of ['[2606:4700::1111]', '[2001:db8::1]:8443/v1']) expect(completeAddress(t)).toBe(`https://${t}`);
+  });
 });
