@@ -14,10 +14,10 @@ import { reportFailure } from '../../report-failure';
 
 /** What a file that is not here shows. `not-here` can be asked for; `cant-now` (no device that has it is on, or it stopped part-way) continues by itself. */
 type LargeState = 'not-here' | 'downloading' | 'cant-now' | 'no-room';
-export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number; /** with `no-room`: free bytes on the disk */ free?: number }
+export interface LargeRow { path: string; size: number; state: LargeState; /** bytes here so far */ done: number; /** an older version of the file is here and still opens */ hasOld: boolean; /** with `no-room`: bytes still needed */ need?: number; /** with `no-room`: free bytes on the disk */ free?: number; /** with `cant-now`: this device's own drive would not take it, so no other device is waited for */ refused?: boolean }
 
 /** `stopped`: a person said stop; it stays so until asked for, on computers too. `again`: a failed one is due another try (what it shows changes only when it gets somewhere). */
-interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; free?: number; blocked: boolean; again?: boolean; /** devices that said they have no such file, since they last came on */ no?: Set<string>; misses?: number; notBefore?: number }
+interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; free?: number; blocked: boolean; refused?: boolean; again?: boolean; /** devices that said they have no such file, since they last came on */ no?: Set<string>; misses?: number; notBefore?: number }
 interface Active { item: Item; peer: string; asked: Map<number, number>; got: Map<number, Buffer>; wake: () => void; gone: boolean }
 
 export interface LargeOptions {
@@ -122,9 +122,9 @@ export class LargeTransfers {
       // what a device said before it went off no longer counts: it may come back with the file
       for (const p of it.no ?? []) if (!on.has(p)) it.no!.delete(p);
       // WHY no row only while every other device is on and has said it has no such file (or there is no other device): waiting would be for ever. One that is off might have it. Nothing is deleted
-      if (it.project !== projectId || (it.state === 'cant-now' && !it.blocked && this.o.members().every((p) => it.no?.has(p)))) continue;
+      if (it.project !== projectId || (it.state === 'cant-now' && !it.blocked && !it.refused && this.o.members().every((p) => it.no?.has(p)))) continue;
       const state: LargeState = it.state === 'not-here' && !it.stopped && (this.o.auto || it.tapped) ? 'downloading' : it.state;
-      for (const p of it.paths) rows.push({ path: p, size: it.size, state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need, free: it.free } : {}) });
+      for (const p of it.paths) rows.push({ path: p, size: it.size, state, done: it.done, hasOld: it.hasOld, ...(it.need !== undefined ? { need: it.need, free: it.free } : {}), ...(state === 'cant-now' && it.refused ? { refused: true } : {}) });
     }
     return rows.sort((a, b) => (a.path < b.path ? -1 : 1));
   }
@@ -136,6 +136,7 @@ export class LargeTransfers {
     const p = this.o.project(projectId);
     if (!it || !p) return false;
     it.tapped = true; it.stopped = false; it.again = true; delete it.misses; delete it.notBefore;
+    p.forgetRefusals(it.sha);
     for (const at of it.paths) await fs.promises.rm(path.join(p.largeDir, stopMark(at)), { force: true });
     // WHY an empty partial now: it is what says "this one was asked for" after a restart
     await ensureDirOne(p.largeDir).catch(() => fs.promises.mkdir(p.largeDir, { recursive: true }));
@@ -178,6 +179,9 @@ export class LargeTransfers {
     // a name on another disk (a drive inside the project) needs the room there too
     const short = await p.largeRoomShort(it.sha);
     if (short) { it.state = 'no-room'; it.need = short.need; it.free = short.free; return; }
+    // WHY before anything is read: a file the drive refused is not fetched or copied whole again until something has changed
+    it.refused = await p.largeRefused(it.sha);
+    if (it.refused) { it.state = 'cant-now'; delete it.need; delete it.free; return; }
     let have = (await sizeOf(part)) ?? 0;
     if (have !== it.size) {
       if (have > it.size) have = 0;
@@ -207,7 +211,10 @@ export class LargeTransfers {
     await p.placeLarge(it.sha, part);
     await this.refresh(it.project);
     // still wanted: it could not be put in its place just now, and is tried again later
-    if (this.items.get(key(it.project, it.sha)) === it) it.state = 'cant-now';
+    if (this.items.get(key(it.project, it.sha)) !== it) return;
+    const left = await p.largeRoomShort(it.sha);
+    if (left) { it.state = 'no-room'; it.need = left.need; it.free = left.free; return; }
+    it.refused = await p.largeRefused(it.sha); it.state = 'cant-now';
   }
 
   /** Pull from one device from `have` on; returns how far the file got. Pieces are written strictly in order. */

@@ -262,4 +262,97 @@ describe('a large file', () => {
       if (autoLarge) expect(need).toBeGreaterThan(50_000_000); else expect(need).toBeLessThan(1_000_000);
     }
   }, 600_000);
+
+  /** B's folder `drive` is another disk that answers as told: `free` bytes, and `refuse` (an error code) for every file copied to it. */
+  const secondDrive = async (w: FilesWorld) => {
+    const d = { free: 1e12, refuse: null as string | null, copies: 0, clock: 0, restore: () => undefined as void };
+    const inDrive = (p: unknown): boolean => { const dir = file(w, 'B', 'drive'); return String(p) === dir || String(p).startsWith(dir + path.sep); };
+    await w.device('B', { now: () => w.tick * 10 + d.clock, devOf: async (x) => (inDrive(x) ? 2 : 1), freeBytes: async (near) => (inDrive(near) ? d.free : 1e12) });
+    const real = fs.promises.rename.bind(fs.promises); const copy = fs.promises.copyFile.bind(fs.promises);
+    const spies = [
+      vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { if (inDrive(from) !== inDrive(to)) throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); return real(from, to); }),
+      vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (from, to, mode) => { if (inDrive(to)) { d.copies++; if (d.refuse) throw Object.assign(new Error(d.refuse), { code: d.refuse }); } return copy(from, to, mode); }),
+    ];
+    d.restore = () => { for (const x of spies) x.mockRestore(); };
+    return d;
+  };
+  const state = (w: FilesWorld): unknown => w.devs.get('B')!.transport.large.rows('p1').map((r) => [r.path, r.state]);
+
+  for (const code of ['EFBIG', 'EROFS', 'EDQUOT', 'EIO', 'ENOSPC']) {
+    it(`moved to a second drive that answers ${code} stays where it was, says it waits, and stops nothing else`, async () => {
+      const w = await world(); const v = big(); const d = await secondDrive(w);
+      try {
+        fs.writeFileSync(file(w, 'A', 'm.mp4'), v); fs.mkdirSync(file(w, 'A', 'drive')); w.write('A', 'drive/k.txt', 'k\n');
+        await until(w, () => has(w, 'B', 'm.mp4', v) && fs.existsSync(file(w, 'B', 'drive/k.txt')));
+        d.refuse = code;
+        fs.renameSync(file(w, 'A', 'm.mp4'), file(w, 'A', 'drive/m.mp4'));
+        await run(w, 8);
+        w.write('A', 'after.txt', 'x\n');
+        await until(w, () => fs.existsSync(file(w, 'B', 'after.txt')), 40);
+        expect(state(w)).toEqual([['drive/m.mp4', 'cant-now']]);
+        expect(has(w, 'B', 'm.mp4', v)).toBe(true);
+        const tried = d.copies; await run(w, 8);
+        expect(d.copies).toBe(tried);   // not copied again each round
+        d.refuse = null; d.clock += 4_000_000;
+        await until(w, () => has(w, 'B', 'drive/m.mp4', v) && !fs.existsSync(file(w, 'B', 'm.mp4')), 60);
+        expect(fs.existsSync(file(w, 'A', 'm.mp4'))).toBe(false);
+      } finally { d.restore(); }
+    }, 600_000);
+  }
+
+  it('that a second drive refuses on arrival waits, is not copied again until something changes, and is tried at once when asked for', async () => {
+    const w = await world(); const v = big(); const d = await secondDrive(w);
+    try {
+      fs.mkdirSync(file(w, 'A', 'drive')); w.write('A', 'drive/k.txt', 'k\n');
+      await until(w, () => fs.existsSync(file(w, 'B', 'drive/k.txt')));
+      d.refuse = 'EFBIG'; d.copies = 0;   // (the small file was copied there too)
+      fs.writeFileSync(file(w, 'A', 'drive/new.mp4'), v);
+      await until(w, () => d.copies > 0, 60);
+      await run(w, 5);
+      w.write('A', 'after.txt', 'x\n');
+      await until(w, () => fs.existsSync(file(w, 'B', 'after.txt')), 40);
+      const b = w.devs.get('B')!.transport.large;
+      await b.idle();
+      expect(state(w)).toEqual([['drive/new.mp4', 'cant-now']]);
+      await b.idle();
+      const tried = d.copies; b.retry(); await run(w, 5); await b.idle();
+      expect(d.copies).toBe(tried);
+      d.free += 500_000_000; b.retry(); await run(w, 5); await b.idle();
+      expect(d.copies).toBe(tried + 1);
+      d.refuse = null; await b.get('p1', 'drive/new.mp4');
+      await until(w, () => has(w, 'B', 'drive/new.mp4', v), 40);
+    } finally { d.restore(); }
+  }, 600_000);
+
+  it('moved to a full drive while a new file takes its old name keeps both, without fetching it again', async () => {
+    const w = await world(); const v = big(), next = big(); const d = await secondDrive(w);
+    try {
+      fs.writeFileSync(file(w, 'A', 'm.mp4'), v); fs.mkdirSync(file(w, 'A', 'drive')); w.write('A', 'drive/k.txt', 'k\n');
+      await until(w, () => has(w, 'B', 'm.mp4', v) && fs.existsSync(file(w, 'B', 'drive/k.txt')));
+      d.free = 1000;
+      w.offline.add('A');
+      fs.renameSync(file(w, 'A', 'm.mp4'), file(w, 'A', 'drive/m.mp4')); fs.writeFileSync(file(w, 'A', 'm.mp4'), next);
+      await run(w, 4); w.offline.clear(); await w.devs.get('A')!.project.hello();
+      await run(w, 10); w.devs.get('B')!.transport.large.retry();   // (as when a device comes on)
+      await until(w, () => has(w, 'B', 'm.mp4', next), 60);
+      const served = vi.spyOn(w.devs.get('A')!.project, 'largePiece');
+      d.free = 1e12; d.clock += 4_000_000; w.devs.get('B')!.transport.large.retry();
+      await until(w, () => has(w, 'B', 'drive/m.mp4', v), 60);
+      expect(served).not.toHaveBeenCalled();
+      expect(has(w, 'B', 'm.mp4', next)).toBe(true);
+    } finally { d.restore(); }
+  }, 600_000);
+
+  it('wanted on both disks is put where it fits', async () => {
+    const w = await world(); const v = big(); const d = await secondDrive(w);
+    try {
+      fs.mkdirSync(file(w, 'A', 'drive')); w.write('A', 'drive/k.txt', 'k\n');
+      await until(w, () => fs.existsSync(file(w, 'B', 'drive/k.txt')));
+      d.free = 1000;
+      fs.writeFileSync(file(w, 'A', 'x.mp4'), v); fs.writeFileSync(file(w, 'A', 'drive/x.mp4'), v);
+      await until(w, () => has(w, 'B', 'x.mp4', v), 60);
+      await run(w, 4);
+      expect(state(w)).toEqual([['drive/x.mp4', 'no-room']]);
+    } finally { d.restore(); }
+  }, 600_000);
 });

@@ -22,7 +22,7 @@ export const ProjectFilesTool = defineTool({
     const ui = activeMeshUi();
     let at = ui ? await ui.missingAt(ctx.cwd) : null;
     if (!ui || !at) return { text: 'This folder is not synced between devices: every file of it is here.' };
-    const line = (r: { path: string; size: number; state: string; done: number }): string => `- ${r.path} (${sizeWords(r.size)}, ${r.state === 'downloading' ? `downloading, ${Math.floor((r.done / r.size) * 100)}%` : r.state === 'cant-now' ? 'no device that has it is reachable right now' : r.state === 'no-room' ? 'not enough room on this device' : 'not downloaded'})`;
+    const line = (r: { path: string; size: number; state: string; done: number; refused?: boolean }): string => `- ${r.path} (${sizeWords(r.size)}, ${r.state === 'downloading' ? `downloading, ${Math.floor((r.done / r.size) * 100)}%` : r.state === 'cant-now' && r.refused ? 'this device could not save it there yet; it tries again by itself' : r.state === 'cant-now' ? 'no device that has it is reachable right now' : r.state === 'no-room' ? 'not enough room on this device' : 'not downloaded'})`;
     if (!args.get) return { text: at.rows.length ? `Not on this device yet:\n${at.rows.map(line).join('\n')}` : 'Every file of this project is on this device.' };
     const rel = args.get.replace(/^\.\//, '');
     const want = at.rows.find((r) => r.path === rel)?.size;

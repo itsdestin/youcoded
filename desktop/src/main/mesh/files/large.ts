@@ -42,7 +42,7 @@ export const LARGE_FILE_BYTES = 10 * 1024 * 1024;
 export const LARGE_TEMP = '.yc-large-';
 export async function clearTemps(full: string): Promise<void> {
   const dir = path.dirname(full); const start = `${path.basename(full)}${LARGE_TEMP}`;
-  for (const n of await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no folder, so nothing left in it */)) if (n.startsWith(start)) await fs.promises.rm(path.join(dir, n), { force: true });
+  for (const n of await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no folder, so nothing left in it */)) if (n.startsWith(start)) await fs.promises.rm(path.join(dir, n), { force: true }).catch(() => undefined /* benign: a drive that refuses; tried again at the next look */);
 }
 export async function syncFile(file: string): Promise<void> {
   const fh = await fs.promises.open(file, 'r+');
