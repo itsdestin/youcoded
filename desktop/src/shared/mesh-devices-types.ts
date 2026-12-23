@@ -159,7 +159,7 @@ export interface MeshState {
   backup?: { lastOkMs: number | null; failures: Array<{ spaceId: string; code: string }> };
   /** This phone lost its Mesh key (Android removed it) and must be paired again. Chats and projects on the phone are untouched. Clears when a pairing succeeds. */
   needsRepair?: boolean;
-  /** Why this device, still listed, must be paired again: 'away' = nobody was heard for longer than the relay keeps things (90 days). */
+  /** Why this device, still listed, must be paired again: 'away' = this device itself was disconnected for longer than the relay keeps things (90 days) and has heard nobody since. */
   pairAgain?: 'away';
   /** "Enable cloud caching?": one value for all the person's devices. */
   cloudCaching?: boolean;

@@ -180,7 +180,7 @@ export class MeshDevicesUi {
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
       devices: inSet ? rows : [],
       // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
-      ...(inSet && st.othersSilentSince !== null && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
+      ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
       // WHY absent on a phone: the switch is for computers only
       ...(inSet && !rows.some((r) => r.isThis && r.platform === 'android') ? { keepOldChats: await svc.keepsOldChatsInFull() } : {}),

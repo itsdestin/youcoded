@@ -2936,8 +2936,8 @@ export class MeshService {
     } catch { /* benign: the relay did not answer in time; the screen shows what the same-wifi path knows and "last on" for the rest, and the 30-day offer waits (presenceOkSince is cleared below) */ }
     this.#presenceOkSince = ok ? (this.#presenceOkSince ?? this.now()) : null;
     on.delete(toHex(this.id.deviceId));
+    if (ok) this.seen.reachedRelay(RELAY_KEEPS_MS);
     for (const d of on) if (this.isMember(d)) this.seen.note(d);
-    if (ok) this.seen.setOwnUp();
     return [...on].filter((d) => this.isMember(d));
   }
   /** Since when the relay has been answering "who is on" (ms), or null. */
@@ -3312,6 +3312,8 @@ export class MeshService {
     const last = Math.max(0, ...others.map((d) => this.seen.get(d) ?? this.seen.firstSeen(d)));
     return others.length > 0 && last > 0 && this.now() - last > RELAY_KEEPS_MS ? last : null;
   }
+  /** True when this device itself was away longer than the relay keeps things and has heard nobody since. */
+  disconnectedTooLong(): boolean { return this.seen.longGap && this.othersSilentSince() !== null; }
   /** Who moved this device into the set it is in, or null (data for the "devices joined" notice). */
   joinedBy(): ReturnType<JoinFlow['joined']> { return this.#join.joined(); }
 
