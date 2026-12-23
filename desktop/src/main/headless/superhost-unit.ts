@@ -16,6 +16,8 @@ export interface UnitInput {
   launcherPath: string;
   /** The app's data folder this super-host uses (kept separate from the desktop app's own). */
   userDataDir: string;
+  /** The unit runs on the desktop app's own data (mesh/boot-service.ts), not the typed super-host's. */
+  forApp?: boolean;
   /** The super-host's own AppImage copy (superhost-appimage.ts). When given, the unit runs the EXTRACTED copy, re-extracts before every start, tells the update code where the
    *  AppImage lives (APPIMAGE) and restarts after ANY exit, because an update replaces the file and then exits so the new one starts. */
   appImage?: { file: string; exec: string; launcher: string; preStart: string; appDir: string; /** the file is the desktop app's own (mesh/boot-service.ts): the app updates it, so this run never updates or rolls it back */ appOwned?: boolean };
@@ -49,6 +51,7 @@ export function unitText(i: UnitInput): string {
     'Environment=ELECTRON_RUN_AS_NODE=1',
     'Environment=YOUCODED_HEADLESS_PLATFORM=linux',
     `Environment=${quote(`YOUCODED_USER_DATA=${i.userDataDir}`, false)}`,
+    ...(i.forApp ? ['Environment=YOUCODED_SUPERHOST_APP=1'] : []),
     ...(i.appImage ? [
       `Environment=${quote(`APPIMAGE=${i.appImage.file}`, false)}`,
       // WHY: switches on the super-host's own update service (update-service.ts updatesPackaged); nothing else reads it

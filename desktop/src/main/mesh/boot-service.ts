@@ -65,7 +65,7 @@ async function applyBootService(i: BootServiceInput, on: boolean): Promise<boole
     ? { file: i.appImage, appDir, exec: path.join(appDir, 'youcoded'), launcher: path.join(appDir, 'resources', 'app.asar', 'dist', 'main', 'headless', 'superhost-main.js'), preStart: path.join(i.userData, 'pre-start.sh'), appOwned: true }
     : undefined;
   if (appImage) await writePreStart(appImage.preStart);
-  await installUnit(i.configDir, { nodePath: i.execPath, launcherPath: i.launcherPath, userDataDir: i.userData, appImage }, { name: APP_UNIT });
+  await installUnit(i.configDir, { nodePath: i.execPath, launcherPath: i.launcherPath, userDataDir: i.userData, appImage, forApp: true }, { name: APP_UNIT });
   await i.run('systemctl', ['--user', 'daemon-reload']);
   const enabled = (await i.run('systemctl', ['--user', 'enable', APP_UNIT])).code === 0;
   const lingers = await holdLinger(i);

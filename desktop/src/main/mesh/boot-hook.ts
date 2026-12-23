@@ -254,6 +254,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       keeper: (sw.testMode && process.env[KEEPER_ENV] === '1') || superHostSaved,
       // WHY every device speaks the keeper path in a normal build (phase 2): the role can be switched on at run time on any computer, and every other device must already understand its offers. It does nothing while the set has no super-host.
       keeperPath: sw.testMode ? process.env.YOUCODED_MESH_KEEPER_PATH === '1' : true,
+      // WHY not the app's own windowless run (boot-service.ts): that person is asked on the app's screen
+      copyBesideExisting: process.env[LAUNCHER_ENV] === '1' && process.env.YOUCODED_SUPERHOST_APP !== '1',
       // WHY the windowless one asks the system: its setup only warns when running-while-signed-out is refused, and that is what brings it back
       restartRefused: async () => {
         if (sw.testMode || (i.platform ?? process.platform) !== 'linux') return false;

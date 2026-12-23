@@ -26,6 +26,7 @@ describe('start after a restart', () => {
     expect(text).toContain(`Environment="YOUCODED_USER_DATA=${i.userData}"`);
     expect(text).toContain('ExecStart="/opt/YouCoded/youcoded"');
     expect(text).not.toContain('SUPERHOST_UPDATES');
+    expect(text).toContain('Environment=YOUCODED_SUPERHOST_APP=1');
     expect(calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable ${APP_UNIT}`, 'loginctl show-user sam --property=Linger --value', 'loginctl enable-linger sam']);
     calls.length = 0;
     expect(await setBootService(i, false)).toBe(true);

@@ -206,6 +206,8 @@ export interface MeshServiceOptions {
   keeperPath?: boolean;
   /** Super-host phase 2: told whenever THIS device starts or stops holding the role (by the person's choice, or because a newer statement moved it away), so the app can keep the setting in its own small file
    *  (boot-hook.ts writes `<userData>/super-host.json` next to `mesh-switch.json`) and pass it back as `keeper` at the next start. */
+  /** The typed (screenless) super-host: a taken folder name is stepped beside with a number, because nobody can be asked there. */
+  copyBesideExisting?: boolean;
   /** This computer will not bring the super-host back after a restart. */
   restartRefused?: () => Promise<boolean>;
   onSuperHostChange?: (on: boolean) => void | Promise<void>;
@@ -975,6 +977,10 @@ export class MeshService {
       await this.o.onSuperHostChange?.(true);
       this.#superProjects?.soon();
       this.o.log('super-host-on', {});
+    } else if (await this.o.restartRefused?.()) {
+      // WHY: "Try again" on a super-host that would not come back after a restart asks the computer once more
+      await this.o.onSuperHostChange?.(true);
+      this.#superProjects?.soon();
     }
     this.#holdWake?.cancel(); this.#holdWake = null;
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
@@ -2056,18 +2062,19 @@ export class MeshService {
       online: async () => (await this.devicesOnline()).filter((h) => h !== selfHex && this.isMember(h)),
       list: (h) => client.list(h),
       have: async (id) => this.#listedProjects().some((h) => h.id === id) || (await ids.folderOf(id)) !== undefined && (await projectFolderIsHere((await ids.folderOf(id))!)),
-      start: async (ref) => this.#fetcher?.start(ref) ?? { ok: false, failure: { reason: 'off' } },
+      start: async (ref) => this.#fetcher?.start(ref, this.o.copyBesideExisting ? 'beside' : undefined) ?? { ok: false, failure: { reason: 'off' } },
       timer: (fn, ms) => this.#clock.setTimeout(fn, ms) as { cancel(): void },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? '',
       publish: (waiting) => this.#publishSuperHostStatus(waiting),
     });
-    this.#superProjects?.start();
     // WHY after the window is up and not here in line (performance rule 14): a copy cut short by a crash is cleaned up, and every folder this device shares is registered again
     this.bg('clean up a project copy that a crash cut short, and register the shared folders again', this.restoreSharedFolders(ids));
   }
   private async restoreSharedFolders(ids: ProjectIds): Promise<void> {
     // WHY wrapped: a failed sweep (an unreadable list, a disk error) must never skip registering the shared folders below
     try { await this.#fetcher?.sweep(); } catch (cause) { reportFailure({ what: 'clean up or continue project copies after a restart', cause, where: 'mesh.service' }); }
+    // WHY only now: a look before the sweep could take a half-placed copy for someone else's folder and make another beside it
+    this.#superProjects?.start();
     for (const [id, folder] of await ids.all()) {
       if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart

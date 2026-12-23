@@ -52,7 +52,7 @@ export class SuperHostProjects {
   readonly #waiting = new Map<string, WaitingProject>();
   #timer: { cancel(): void } | null = null;
   #looking: Promise<void> | null = null;
-  #stopped = false;
+  #stopped = true; // WHY: nothing is looked at before start(), which follows the sweep that finishes copies a restart cut short
   constructor(private readonly p: SuperHostProjectsPort) {}
 
   folderOf(ref: string): string | null { return this.#folders.get(ref) ?? null; }

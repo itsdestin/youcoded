@@ -131,7 +131,7 @@ export class ProjectFetcher {
 
   // ---------------------------------------------------------------- the confirmation
   /** What a fetch of this chat's project would do, or why it cannot be done. Changes nothing on this device. */
-  async facts(chat: string, signal?: AbortSignal): Promise<{ ok: true; facts: FetchFacts } | { ok: false; failure: FetchFailure }> {
+  async facts(chat: string, signal?: AbortSignal, beside = false): Promise<{ ok: true; facts: FetchFacts } | { ok: false; failure: FetchFailure }> {
     const folder = await this.#o.port.chatFolder(chat);
     if (folder === 'no-such-chat') return fail('chat-not-found');
     if (!folder) return fail('no-folder');
@@ -142,7 +142,10 @@ export class ProjectFetcher {
     const { holder, info } = found;
     if (info.historyBytes! + info.bytes! > FETCH_MAX_BYTES) return fail('too-large', { bytes: info.historyBytes! + info.bytes!, maxBytes: FETCH_MAX_BYTES });
     // WHY the destination is NOT the folder the chat names: the chat names the folder as it is on the other device; this device's copy goes to the same place RELATIVE to its own home
-    const destination = destinationFor(info.folder!, info.home!, this.#o.home, info.name!);
+    const wanted = destinationFor(info.folder!, info.home!, this.#o.home, info.name!);
+    let destination = wanted;
+    // WHY before the overlap check: the folder in the way may be another synced project of the same name, which is stepped beside and not refused
+    if (beside) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }
     // WHY before touching the disk: sync over a folder that already belongs to another synced project would mix two projects' histories
     if (overlapsProject(destination, this.#o.port.syncedFolders())) return fail('inside-another-project');
     let state;
@@ -188,9 +191,10 @@ export class ProjectFetcher {
 
   // ---------------------------------------------------------------- the action
   /** Start the copy. Refusals that can be known up front come back now (with numbers); the rest arrive as events for the returned job. */
-  async start(chat: string, answer?: 'combine' | 'apart'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
+  /** `beside`: nobody can be asked (a screenless super-host), so a taken folder name gets a number and what is there is never touched. */
+  async start(chat: string, answer?: 'combine' | 'apart' | 'beside'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     if ([...this.#jobs.values()].some((j) => j.chat === chat)) return fail('busy');
-    const f = await this.facts(chat);
+    const f = await this.facts(chat, undefined, answer === 'beside');
     if (!f.ok) return f;
     if ([...this.#jobs.values()].length >= 1) return fail('busy');   // WHY one at a time: each is a whole copy of a project on this disk and one download on this link
     // WHY not on an estimate: the other device has not shared the project yet, so its size is a guess; the real check with the real file size comes before anything is downloaded
@@ -742,6 +746,12 @@ async function resetUnpacked(temp: string, job: string): Promise<void> {
 async function freeName(dest: string, holderName: string | null): Promise<string> {
   const base = `${dest} (from ${(holderName ?? 'another device').replace(/[\\/:*?"<>|\x00-\x1f]/g, '-')})`;
   for (let n = 1; ; n++) { const at = n === 1 ? base : `${base} ${n}`; if ((await destinationState(at)) !== 'exists') return at; }
+}
+
+/** `dest`, or "dest 2", "dest 3"...: the first that nothing is at and no synced project is remembered at. */
+async function numberedName(dest: string, synced: readonly string[]): Promise<string> {
+  const remembered = new Set(synced.map((p) => path.resolve(p)));
+  for (let n = 1; ; n++) { const at = n === 1 ? dest : `${dest} ${n}`; if (!remembered.has(path.resolve(at)) && (await destinationState(at)) !== 'exists') return at; }
 }
 
 /** The folder made for a copy may be removed again only when it is provably an ancestor of the destination and inside this device's home folder (the journal is a file on disk; its word alone is not enough). */

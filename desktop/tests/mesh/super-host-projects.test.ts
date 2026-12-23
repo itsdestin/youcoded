@@ -18,11 +18,11 @@ afterEach(async () => { await W?.stopAll(); });
 let homeA = ''; let folderA = ''; let name = '';
 beforeEach(() => { homeA = tmp('homeA-'); name = `proj-${crypto.randomBytes(4).toString('hex')}`; folderA = path.join(homeA, name); fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n'); });
 
-async function setup(superHost: boolean) {
+async function setup(superHost: boolean, screenless = false) {
   W = serviceWorld(['A', 'B'], { files: true });
   const A = await W.boot('A', { homeFolder: homeA, keeperPath: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
-  const B = await W.boot('B', { keeper: superHost, keeperPath: true, homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(homeA) && fs.existsSync(p) });
+  const B = await W.boot('B', { keeper: superHost, keeperPath: true, copyBesideExisting: screenless, homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(homeA) && fs.existsSync(p) });
   const online = [B.svc.status().deviceId]; (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => online;
   const onA = [A.svc.status().deviceId]; (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => onA;
   await A.svc.createSet(); await W.pair('A', 'B');
@@ -53,6 +53,46 @@ describe('a super-host copies every shared project by itself', () => {
     expect(await A.svc.superHostStatus()).toEqual({ restartRefused: false, waiting });
     expect(fs.readdirSync(dest())).toEqual(['mine.txt']);
     expect(B.svc.projectShared(dest())).toBe(false);
+  });
+
+  it('a screenless one copies beside a folder that is there, once, and leaves that folder alone', async () => {
+    fs.mkdirSync(dest(), { recursive: true }); fs.writeFileSync(path.join(dest(), 'mine.txt'), 'mine\n');
+    fs.mkdirSync(`${dest()} 2`); fs.writeFileSync(path.join(`${dest()} 2`, 'also.txt'), 'x\n');
+    const { A, B } = await setup(true, true);
+    await A.svc.shareFolder(folderA);
+    await wait(() => B.svc.projectShared(`${dest()} 3`), 'the copy is beside');
+    expect(fs.readFileSync(path.join(`${dest()} 3`, 'a.txt'), 'utf8')).toBe('from A\n');
+    expect(fs.readdirSync(dest())).toEqual(['mine.txt']);
+    await W.until(() => false, 'more looks', 180_000).catch(() => undefined /* expected */);
+    expect(fs.existsSync(`${dest()} 4`)).toBe(false);
+    expect(B.svc.superHostWaitingProjects()).toEqual([]);
+  });
+
+  it('a screenless one stopped as a copy starts makes no extra numbered copy after it comes back', async () => {
+    fs.mkdirSync(dest(), { recursive: true }); fs.writeFileSync(path.join(dest(), 'mine.txt'), 'mine\n');
+    const { A, B } = await setup(true, true);
+    let started = false; B.svc.onFetchEvent(() => { started = true; });
+    await A.svc.shareFolder(folderA);
+    await wait(() => started, 'the copy starts');
+    await W.stop('B');
+    const again = await W.boot('B', { keeper: true, keeperPath: true, copyBesideExisting: true, homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(homeA) && fs.existsSync(p) });
+    (again.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A.svc.status().deviceId];
+    await wait(() => again.svc.projectShared(`${dest()} 2`), 'the copy is finished');
+    await W.until(() => false, 'more looks', 180_000).catch(() => undefined /* expected */);
+    expect(fs.existsSync(`${dest()} 3`)).toBe(false);
+    expect(fs.readFileSync(path.join(`${dest()} 2`, 'a.txt'), 'utf8')).toBe('from A\n');
+  });
+
+  it('asking again to be super-host retries a refused start after a restart', async () => {
+    let refused = true; const changes: boolean[] = [];
+    W = serviceWorld(['B'], { files: true });
+    const B = await W.boot('B', { keeperPath: true, restartRefused: async () => refused, onSuperHostChange: async (on: boolean) => { changes.push(on); if (changes.length > 1) refused = false; } });
+    await B.svc.createSet();
+    expect((await B.svc.makeSuperHost()).ok).toBe(true);
+    expect((await B.svc.makeSuperHost()).ok).toBe(true);
+    expect(refused).toBe(false); expect(changes).toEqual([true, true]);
+    await B.svc.makeSuperHost();
+    expect(changes).toEqual([true, true]);
   });
 
   it('a device that is not the super-host copies nothing', async () => {
