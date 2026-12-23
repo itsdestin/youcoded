@@ -134,8 +134,8 @@ export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a comput
 /** An Antigravity chat from another device cannot be taken over. */
 export const AGY_HANDOFF_UNAVAILABLE = "A conversation with Antigravity can't be taken over from another device yet.";
 export const HANDOFF_TAKEOVER_FAILED = "Couldn't take over from your other computer. Close the conversation there, then try again.";
-/** A command ran without its attachments. */
-export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}.`;
+/** A command ran without its attachments, which stay in the message box. */
+export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}. They're still attached.`;
 /** /copy with nothing to copy. */
 export const NO_REPLY_TO_COPY = "There's no reply to copy yet.";
 /** YouCoded's engine: the chat's model takes no tools. */

@@ -165,7 +165,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "attachments-ignored",
-  "text": "Attachments were left out of /compact.",
+  "text": "Attachments were left out of /compact. They're still attached.",
   "button": null,
   "strip": null
  },
