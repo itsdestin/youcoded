@@ -14,6 +14,7 @@ const FLOORS: Floor[] = [
   { lock: DESKTOP, name: 'mammoth', min: '1.12.3' },
   { lock: DESKTOP, name: 'vite', min: '8.3.7' },
   { lock: DESKTOP, name: 'hono', min: '4.13.26' },
+  { lock: 'ios/runtime/package-lock.json', name: 'undici', min: '7.30.1' },
 ];
 
 const num = (v: string) => v.split('-')[0].split('.').map(Number);
