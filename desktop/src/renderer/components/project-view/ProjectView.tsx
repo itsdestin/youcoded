@@ -40,6 +40,7 @@ import ImportProjectModal from '../ImportProjectModal';
 import { FileFilterPopover } from './FileFilterPopover';
 import { HowContextWorksPopup } from './HowContextWorksPopup';
 import { ContextEditorOverlay } from './ContextEditorOverlay';
+import { SHOW_PROJECT_EVENT, takeRequestedProject } from '../../state/show-project';
 import { guardProjectEditor } from '../artifact-views/dirty-editor-guard';
 
 // rather than deleting them — see the file-merge spec.
@@ -50,6 +51,7 @@ type TabId = 'files' | 'conversations' | 'context';
 interface HeroStats {
   // null = gated root (home/drive root: no scan).
   files: number | null;
+  importedChats?: number;
   // Discovery hit a cap — render "N+".
   filesTruncated?: boolean;
   conversations: number | null;
@@ -340,7 +342,7 @@ export function ProjectView(props: ProjectViewProps) {
       setIndexLoaded(true);
       // Every open lands on the focused conversation's project (else the first), never the last
       // one browsed.
-      setActiveProject(matchProjectByPath(res.projects, activeCwdRef.current)
+      setActiveProject(matchProjectByPath(res.projects, takeRequestedProject() ?? activeCwdRef.current)
         ?? (res.projects.length > 0 ? res.projects[0] : null));
     }).catch((e: unknown) => {
       // Try again or a reconnect asks again. An older computer lacking the list is not a failure.
@@ -452,12 +454,12 @@ export function ProjectView(props: ProjectViewProps) {
       }
     };
     // On-disk file count. Gated roots (home/drive) return { gated } with no scan → "—".
-    const getAllFilesCount = async (): Promise<{ count: number | null; truncated: boolean }> => {
+    const getAllFilesCount = async (): Promise<{ count: number | null; truncated: boolean; importedChats?: number }> => {
       try {
         const res = await window.claude.artifacts.listAllFiles(id);
         if (res?.gated) return { count: null, truncated: false };
         return res?.ok && Array.isArray(res.files)
-          ? { count: res.files.length, truncated: !!res.truncated }
+          ? { count: res.files.length, truncated: !!res.truncated, importedChats: res.importedChats }
           : { count: null, truncated: false };
       } catch { return { count: null, truncated: false }; }
     };
@@ -488,6 +490,7 @@ export function ProjectView(props: ProjectViewProps) {
       setHeroStats({
         files: fileCount.count,
         filesTruncated: fileCount.truncated || undefined,
+        importedChats: fileCount.importedChats,
         conversations: conversationCount,
         contextFiles,
         activeLabel,
@@ -548,6 +551,18 @@ export function ProjectView(props: ProjectViewProps) {
       unsubscribe();
     };
   }, [projectViewOpen]);
+
+  // Already open when another screen asks for a project: re-read and select it.
+  const showRequestedRef = useRef<() => void>(() => {});
+  showRequestedRef.current = () => {
+    const path = projectViewOpen ? takeRequestedProject() : undefined;
+    if (path) void handleAdded(path);
+  };
+  useEffect(() => {
+    const show = () => showRequestedRef.current();
+    window.addEventListener(SHOW_PROJECT_EVENT, show);
+    return () => window.removeEventListener(SHOW_PROJECT_EVENT, show);
+  }, []);
 
   if (!projectViewOpen) return null;
 
