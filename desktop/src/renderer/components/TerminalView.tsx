@@ -17,6 +17,9 @@ import { createTerminalFeeder, type TerminalFeeder } from '../hooks/terminal-fee
 import { noteTerminalShown } from '../state/switch-marks';
 import { registerTerminal, unregisterTerminal, notifyBufferReady, noteAtlasClear } from '../hooks/terminal-registry';
 import { createTerminalKeyHandler } from './terminal-key-handler';
+import { useTerminalMenu } from './use-terminal-menu';
+import { terminalFileDrop } from './terminal-file-drop';
+import { attachTerminalLinks } from './terminal-links';
 import { attachRenderPause, type RenderPause } from './xterm-render-pause';
 import { useTheme } from '../state/theme-context';
 import { getCapabilities } from '../platform';
@@ -154,6 +157,7 @@ function TerminalView({ sessionId, visible }: Props) {
     // Claude Code's emoji widths (as in session-screens.ts); Unicode 11 alone garbles joined emoji.
     applyClaudeCodeWidths(terminal);
     terminal.open(containerRef.current);
+    attachTerminalLinks(terminal);
 
     // Start paused if mounted hidden; done before WebGL so no first frame is drawn.
     const renderPause = attachRenderPause(terminal);
@@ -653,9 +657,13 @@ function TerminalView({ sessionId, visible }: Props) {
     visible ? undefined : 'terminal-hidden',
   ].filter(Boolean).join(' ');
 
+  const menu = useTerminalMenu(terminalRef);
+
   return (
     <div
       className={wrapperClass}
+      onContextMenu={menu.onContextMenu}
+      {...terminalFileDrop((text) => { terminalRef.current?.paste(text); terminalRef.current?.focus(); })}
       style={{
         position: 'absolute',
         // Wrapper stays full-bleed so the background runs behind the header; only the xterm content is inset.
@@ -673,6 +681,7 @@ function TerminalView({ sessionId, visible }: Props) {
       }}
     >
       {visible && <ScreenMark name="chat/terminal" />}
+      {menu.element}
       {terminalBg && (
         // terminal-wallpaper: hook for float-chrome.css.
         <div

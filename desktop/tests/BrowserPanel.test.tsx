@@ -705,3 +705,179 @@ describe('tool cards say what the browser did', () => {
     expect(browserToolDisplay('BrowserAct', { action: 'type', element: 'Search', text: 'cats' }, false).detail).toBe('· cats');
   });
 });
+
+describe('a drop-down pressed on the page', () => {
+  const picker = { id: 7, x: 20, y: 50, options: [
+    { index: 0, label: 'Alabama', selected: true }, { index: -1, label: 'More', disabled: true }, { index: 1, label: 'Arizona' },
+  ] };
+
+  it('is listed in the app\'s own menu, and the chosen row is sent back', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ picker }));
+    render(<BrowserPanel sessionId="s1" />);
+    const rows = screen.getAllByRole('menuitem');
+    expect(rows.map((r) => r.textContent)).toEqual(['Alabama', 'More', 'Arizona']);
+    expect(rows[1]).toBeDisabled();
+    fireEvent.click(rows[2]);
+    await waitFor(() => expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', pick: { id: 7, index: 1 } }));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('closes on Escape or a scroll of the page behind it, but not on its own scrolling', () => {
+    installBrowserBridge();
+    setBrowserState(browserState({ picker: { ...picker, id: 8 } }));
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.scroll(screen.getByRole('menu'));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.scroll(window.document);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+});
+
+describe('pasting a long text into the page', () => {
+  it('sends all of it', async () => {
+    const b = installBrowserBridge();
+    const text = 'word '.repeat(3000);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { readText: vi.fn(async () => text) }, platform: 'Linux' });
+    try {
+      setBrowserState(browserState());
+      render(<BrowserPanel sessionId="s1" />);
+      fireEvent.keyDown(screen.getByRole('application'), { key: 'v', ctrlKey: true });
+      await waitFor(() => expect(b.bridge.input).toHaveBeenCalledWith('s1', { type: 'text', text }));
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe('a website\'s pop-up in the panel', () => {
+  it('a message has only OK', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 1, kind: 'alert', message: 'Wrong password' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Wrong password')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 1, ok: true } }));
+  });
+
+  it('a text question takes an answer', async () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 2, kind: 'prompt', message: 'Your name?', value: 'Ada' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    const box = screen.getByRole('textbox', { name: 'Your answer' });
+    expect(box).toHaveValue('Ada');
+    fireEvent.change(box, { target: { value: 'Grace' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 2, ok: true, text: 'Grace' } }));
+  });
+});
+
+describe('shortcuts on a non-Latin layout', () => {
+  it.each([
+    ['\u0441', 'KeyC', 'copy'], ['\u043c', 'KeyV', 'paste'], ['\u0447', 'KeyX', 'cut'],
+  ])('%s on %s is %s', (key, code, want) => {
+    expect(keyEventFor({ key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false })).toBe(want);
+  });
+
+  it('sends select all by its Latin name, and leaves Dvorak to its own letters', () => {
+    const ctrl = { ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+    expect(keyEventFor({ key: '\u0444', code: 'KeyA', ...ctrl })).toEqual({ type: 'key', key: 'Control+a' });
+    expect(keyEventFor({ key: 'c', code: 'KeyI', ...ctrl })).toBe('copy');
+  });
+});
+
+describe('switching chats', () => {
+  it('does not carry the failed address, its error or the picture into the next chat', async () => {
+    const b = installBrowserBridge();
+    b.bridge.open.mockResolvedValue({ ok: false, error: 'That address wasn\'t found. Check the spelling.' });
+    setBrowserState(browserState({ tabs: [] , run: 'stopped' }));
+    setBrowserState(browserState({ sessionId: 's2', tabs: [{ index: 0, title: '', url: 'about:blank', active: true, loading: false, canGoBack: false, canGoForward: false }] }));
+    const { rerender } = render(<BrowserPanel sessionId="s1" />);
+    const box = () => screen.getByRole('textbox', { name: 'Address or search' });
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: 'exmaple.cmo' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await screen.findByText('That address wasn\'t found. Check the spelling.');
+    expect(box()).toHaveValue('exmaple.cmo');
+    rerender(<BrowserPanel sessionId="s2" />);
+    expect(screen.queryByText('That address wasn\'t found. Check the spelling.')).toBeNull();
+    expect(box()).toHaveValue('');
+  });
+});
+
+describe('a link the browser would not follow', () => {
+  it('says why in the panel\'s error line', () => {
+    installBrowserBridge();
+    setBrowserState(browserState({ blocked: 'That link goes to 192.168.1.1, an address on this computer or your home network. Type it in the address box to open it.' }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText(/192\.168\.1\.1/)).toBeInTheDocument();
+  });
+});
+
+describe('a page that keeps asking', () => {
+  it('offers to close its tab from the box', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 9, kind: 'alert', message: 'again', repeated: true } }));
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close tab' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 9, ok: false, closeTab: true } });
+  });
+});
+
+describe('leaving a page with unsaved changes', () => {
+  it('asks with Cancel and Leave', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ dialog: { id: 7, kind: 'beforeunload', message: 'Changes may be lost.' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('Leave this page?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', dialog: { id: 7, ok: true } });
+  });
+});
+
+describe('a download that is still arriving', () => {
+  it('can be cancelled from its notice', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ download: { id: 3, name: 'slow.zip', status: 'saving' } }));
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', cancelDownload: 3 });
+  });
+});
+
+describe('typing an address with an input method', () => {
+  it('does not send on the Enter that confirms the characters', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState({ tabs: [], run: 'stopped' }));
+    render(<BrowserPanel sessionId="s1" />);
+    const box = screen.getByRole('textbox', { name: 'Address or search' });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'にほん' } });
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 });
+    expect(b.bridge.open).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', address: 'にほん' });
+  });
+});
+
+describe('Cut on the page', () => {
+  async function cut(selected: string, clipboardWorks: boolean) {
+    const b = installBrowserBridge();
+    b.bridge.selection.mockResolvedValue(selected);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => { if (!clipboardWorks) throw new Error('denied'); }) } });
+    document.execCommand = vi.fn(() => false);
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" />);
+    fireEvent.keyDown(screen.getByRole('application'), { key: 'x', code: 'KeyX', ctrlKey: true });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    return b.bridge.input.mock.calls.some(([, ev]) => (ev as { key?: string }).key === 'Delete');
+  }
+  it('deletes only what reached the clipboard', async () => {
+    expect(await cut('words', true)).toBe(true);
+  });
+  it('keeps the text when copying failed, and when the highlight was shortened', async () => {
+    expect(await cut('words', false)).toBe(false);
+    cleanup();
+    expect(await cut('x'.repeat(200_000), true)).toBe(false);
+  });
+});

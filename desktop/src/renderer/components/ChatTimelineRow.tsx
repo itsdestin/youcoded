@@ -50,6 +50,7 @@ interface Props {
   streaming?: boolean;
   /** The most recent reply (only its sign-in card is live). */
   latest?: boolean;
+  noteOnRow?: boolean;
   archived: boolean;
   archiveKind: 'compact' | 'clear' | null;
   /** Folded height: the wrapper keeps it and the body is omitted. */
@@ -108,6 +109,7 @@ function renderContent(p: Props): React.ReactNode {
           showTimestamps={showTimestamps}
           streaming={p.streaming}
           latest={p.latest}
+          noteOnRow={p.noteOnRow}
         />
       );
     case 'prompt': {

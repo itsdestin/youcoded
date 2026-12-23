@@ -2,6 +2,7 @@ import { fingerSized } from '../../device';
 import React, { useEffect, useRef, useState } from 'react';
 import type { PasswordAsk } from '../../../shared/types';
 import { Button, Callout, InputGroup } from '../ui';
+import { announceFailed } from '../../utils/announce';
 import { EyeIcon, EyeOffIcon } from '../Icons';
 
 /**
@@ -11,7 +12,8 @@ import { EyeIcon, EyeOffIcon } from '../Icons';
  */
 export function AdminPasswordPrompt({ ask, onSubmit }: {
   ask: PasswordAsk;
-  onSubmit?: (password: string) => void;
+  /** Rejects when the password did not get through. */
+  onSubmit?: (password: string) => void | Promise<void>;
 }) {
   const [value, setValue] = useState('');
   const [shown, setShown] = useState(false);
@@ -25,26 +27,29 @@ export function AdminPasswordPrompt({ ask, onSubmit }: {
   // triesLeft.
   useEffect(() => { setValue(''); setShown(false); setSending(false); }, [ask.requestId, ask.triesLeft]);
 
-  const submit = (e?: React.FormEvent) => {
+  const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!value || sending) return;
     setSending(true);
-    onSubmit?.(value);
+    const typed = value;
     setValue('');
+    // A dropped connection at Confirm: nothing will ever answer, so give the field back. Never resent or kept.
+    try { await onSubmit?.(typed); }
+    catch (err) { setSending(false); announceFailed('send the password', err); }
   };
 
   // Enter is handled here and calls the same submit().
   const onFieldKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
-    submit();
+    void submit();
   };
 
   const wrong = typeof ask.triesLeft === 'number';
   const pad = fingerSized() ? 'py-1.5' : 'py-0.5';
 
   return (
-    <form className="px-3 py-2 space-y-2 border-t border-edge bg-inset/30" data-testid="admin-password-prompt" onSubmit={submit}>
+    <form className="px-3 py-2 space-y-2 border-t border-edge bg-inset/30" data-testid="admin-password-prompt" onSubmit={(e) => { void submit(e); }}>
       <div className="space-y-0.5">
         <p className="text-xs font-medium text-fg-2">Enter your computer password</p>
         <p className="text-2xs text-fg-dim leading-relaxed">To run this with full control of your computer:</p>

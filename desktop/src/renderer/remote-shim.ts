@@ -1345,7 +1345,8 @@ function fallBackToLocalRuntime(reason: string): void {
   forgetLastComputer();
   forgetConversationPhase();
   // Mode changes with capabilities, on the local runtime's auth:ok.
-  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => {});
+  // A slow sign-in is tried again (retryLocalBridge sets the mode too), or the phone sits on a dead screen.
+  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => retryLocalBridge());
 }
 
 function onSavedKeyAttemptFailed(err: unknown, token: string): void {
@@ -1543,10 +1544,14 @@ export function retryLocalBridge(): void {
   const delay = Math.min(500 * Math.pow(2, localRetryCount), MAX_LOCAL_RETRY_DELAY_MS);
   localRetryTimer = setTimeout(async () => {
     localRetryTimer = null;
+    // Pointed at a computer since this was scheduled: the phone's own token must not be sent there.
+    if (targetUrl) return;
     localRetryCount = Math.min(localRetryCount + 1, 10);
     try {
       await connect('android-local', false);
       localRetryCount = 0; // Reset on success
+      // A retry after leaving a computer: the screen is still in that computer's mode.
+      if (isAndroidAppPage()) setConnectionMode('local');
     } catch {
       retryLocalBridge(); // Schedule next attempt
     }
@@ -1610,7 +1615,7 @@ export async function connectToHost(host: string, port: number, password: string
     targetUrl = null;
     preservePlatform = false;
     localStorage.removeItem('youcoded-remote-target');
-    connect('android-local', false).catch(() => {});
+    connect('android-local', false).catch(() => retryLocalBridge());
     throw err;
   }
 }
@@ -1634,7 +1639,12 @@ export async function disconnectFromHost(): Promise<void> {
   forgetLastComputer();
   preservePlatform = false;
 
-  await connect('android-local', false);
+  try {
+    await connect('android-local', false);
+  } catch (err) {
+    retryLocalBridge();
+    throw err;
+  }
 
   setConnectionMode('local');
 }
@@ -2065,8 +2075,9 @@ export function installShim(): void {
         invoke('artifacts:list-projects-index', opts ?? {}),
       // Over the phone's preview ceiling the host answers too-large. `opts.raw`: a host that said `binaryFrames`
       // returns bytes; others are not asked and return base64.
-      readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
-        invoke('artifacts:read-binary', opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
+      readBinary: (absolutePath: string, opts?: { raw?: boolean; attachment?: boolean }) =>
+        invoke('artifacts:read-binary', opts?.attachment === true ? { absolutePath, raw: opts.raw === true && hostBinaryFrames, attachment: true }
+          : opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
       // The host mints a link bound to this socket; <a download> saves it without displaying. A refusal is data,
       // so not in REJECT_ON_NOT_OK.
       download: async (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) => {
@@ -2133,8 +2144,8 @@ export function installShim(): void {
       save: (_phrases: string[]): Promise<void> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
     },
     voice: {
-      // Every method refuses once pointed at a desktop: pairing mid-session only sets `targetUrl`, and the
-      // composer already holds this bridge, so a live mic would send to a host with no handlers and hang.
+      // Listening is refused once pointed at a desktop (pairing mid-session only sets `targetUrl`). Turning the mic
+      // OFF never is: a box still listening as the phone connects cancels on its way out, after `targetUrl` is set.
       status: (): Promise<VoiceReadiness> =>
         targetUrl
           // Resolve, don't reject: the composer shows the sentence on its card.
@@ -2146,10 +2157,8 @@ export function installShim(): void {
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download', { cancel: true }),
       start: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:start'),
-      stop: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:stop'),
-      cancel: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:cancel'),
+      stop: (): Promise<void> => invokeAndroidHost('voice:stop'),
+      cancel: (): Promise<void> => invokeAndroidHost('voice:cancel'),
       onEvent: (cb: (e: unknown) => void) => {
         if (targetUrl) return () => {};
         const handler: Callback = (payload: any) => cb(payload);

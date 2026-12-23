@@ -1008,6 +1008,8 @@ export interface BuddyHelperStatus {
   installed: boolean;
   /** Why this desktop is unsupported — shown, never guessed at. */
   reason?: string;
+  /** KDE did not answer, so `supported`/`installed` are unknown rather than "no". */
+  unanswered?: boolean;
 }
 
 /**
@@ -1020,6 +1022,8 @@ export interface BuddyShowResult {
   ok: boolean;
   /** Main's own words for the refusal. Surfaced as-is; never re-worded. */
   reason?: string;
+  /** Refused only because KDE did not answer the check: keep the preference. */
+  unanswered?: boolean;
 }
 
 /** A screen only the main window has, asked for from a buddy button. */

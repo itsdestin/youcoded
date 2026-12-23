@@ -139,13 +139,7 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
       {/* WHY it scrolls: with Pages added the kinds are wider than a small window, and Themes was cut off. The
           scrollbar stays visible here, or a mouse with no sideways wheel could not reach it. */}
       <div className="scroll-mask scroll-mask--chips min-w-0 max-w-full overflow-x-auto pb-1">
-        <SegmentedTabs
-          variant="pill"
-          tabs={typeTabs}
-          value={shown}
-          onChange={setTypeTab}
-          aria-label="Type"
-        />
+        <TypeRow tabs={typeTabs} value={shown} onChange={setTypeTab} />
       </div>
       {/* WHY one group: with four dropdowns the row no longer fits most windows, and a lone "Recommended" plus the
           search box fell onto a second line. They now move down together. */}

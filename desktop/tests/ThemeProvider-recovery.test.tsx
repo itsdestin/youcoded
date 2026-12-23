@@ -122,3 +122,19 @@ it('a phone that loses the computer mid-reload removes nothing and changes no ch
   expect(view.result.current.theme).toBe('mine');
   expect(themeWrites()).toEqual([]);
 });
+
+// Chromium keeps the picture it already has for an address (seen: no second request), so a replaced
+// wallpaper needs a new one.
+it('a hot reload gives the theme\'s pictures a new address, which a later full reload keeps', async () => {
+  installed = ['pic'];
+  storage.set('youcoded-theme', 'pic');
+  const withWallpaper = JSON.stringify({ ...midnight, slug: 'pic', name: 'pic', background: { type: 'image', value: 'assets/wall.png' } });
+  (window as any).claude.theme.readFile = async () => withWallpaper;
+  const view = await mount();
+  const url = () => view.result.current.activeTheme.background?.value;
+  expect(url()).toBe('theme-asset://pic/assets/wall.png');
+  await pushReload('pic');
+  expect(url()).toBe('theme-asset://pic/assets/wall.png?v=1');
+  await act(async () => { await view.result.current.reloadUserThemes(); });
+  expect(url()).toBe('theme-asset://pic/assets/wall.png?v=1');
+});

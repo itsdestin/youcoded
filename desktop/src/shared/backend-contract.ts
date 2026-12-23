@@ -1142,7 +1142,7 @@ interface ClaudeApi {
   docComments: Shared['docComments'] & { onChanged: Push<{ path: string; projectRoot?: string }> };
   artifacts: Shared['artifacts'] & {
     listProjectsIndex: (opts?: Ask<'artifacts:list-projects-index'>) => Promise<any>;
-    readBinary: (absolutePath: string, opts?: { raw?: boolean }) => Promise<any>;
+    readBinary: (absolutePath: string, opts?: { raw?: boolean; attachment?: boolean }) => Promise<any>;
     download: (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) => Promise<any>;
     onChanged: Push<any>;
   };

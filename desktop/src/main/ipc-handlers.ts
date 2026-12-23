@@ -35,7 +35,7 @@ import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
 import type { NativeRuntime } from './create-runtime';
-import { bindAppearance, settleThemeDefault } from './ipc/appearance';
+import { bindAppearance, settleThemeDefault, watchThemes } from './ipc/appearance';
 import { bindWindow } from './ipc/window';
 import { bindShell } from './ipc/shell';
 import { bindApp } from './ipc/app';
@@ -74,7 +74,6 @@ import { adminCapabilityReady } from './harness/admin-capability';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { resolveMappingAction, findLiveSessionForConversation } from './session-id-mapping';
 import { readSessionTranscriptMeta } from './session-browser';
-import { startThemeWatcher } from './theme-watcher';
 import { ThemeMarketplaceProvider } from './theme-marketplace-provider';
 import { installHelper, removeHelper } from './kwin-helper';
 import { refreshBuddyHelperStatus, buddyShowRefusal } from './buddy-helper-status';
@@ -299,7 +298,8 @@ export function registerIpcHandlers(
   };
 
   // --- Theme file watcher ---
-  const stopThemeWatcher = startThemeWatcher((slug) => remoteServer?.broadcast({ type: IPC.THEME_RELOAD, payload: { slug } }));
+  // Phones and remote browsers have no window here; without the broadcast a removed theme stays in their list.
+  const stopThemeWatcher = watchThemes((slug) => remoteServer?.broadcast({ type: IPC.THEME_RELOAD, payload: { slug } }));
 
   // The channels are table entries; the theme favourites and window controls act on objects built here.
   bindAppearance(skillProvider.configStore);
