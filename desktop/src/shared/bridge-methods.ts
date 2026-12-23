@@ -411,6 +411,11 @@ export function bridgeMethods(wire: BridgeWire) {
       remove: (slug: Req<'permissions:remove'>['slug'], rule: Req<'permissions:remove'>['rule']) => call('permissions:remove', { slug, rule }),
       removeProject: (slug: string) => call('permissions:remove-project', { slug }),
     },
+    assistants: {
+      list: () => call('assistants:list'),
+      save: (draft: Req<'assistants:save'>) => call('assistants:save', draft),
+      remove: (id: string) => call('assistants:remove', { id }),
+    },
     specialists: {
       getDelegatedModels: () => call('specialists:delegated-get'),
       setDelegatedModel: (tier: 'budget' | 'frontier', binding: { providerId: string; modelId: string } | null) => call('specialists:delegated-set', { tier, binding }),

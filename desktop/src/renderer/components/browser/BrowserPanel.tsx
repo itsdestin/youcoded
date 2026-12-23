@@ -31,6 +31,8 @@ function SandboxNotice({ onDismiss }: { onDismiss: () => void }) {
   );
 }
 import { ContextMenu } from '../context-menu/ContextMenu';
+import { copyText } from '../context-menu/clipboard';
+import { announceFailed } from '../../utils/announce';
 
 function bridge() { return window.claude.browser; }
 
@@ -255,7 +257,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
   // Copy, cut and paste between the page and the computer's clipboard.
   const copy = useCallback(async (): Promise<string> => {
     const text = await bridge().selection(sessionId).catch(() => '');
-    if (text) await navigator.clipboard?.writeText(text).catch(() => {});
+    if (text && !(await copyText(text))) announceFailed('copy');
     return text;
   }, [sessionId]);
   const paste = useCallback(() => {
@@ -435,7 +437,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
           onClose={() => { setMenu(null); box.current?.focus({ preventScroll: true }); }}
           entries={[
             ...(onAsk ? [{ type: 'item' as const, id: 'ask', label: 'Ask about this', icon: 'ask' as const, primary: true, run: onAsk }] : []),
-            { type: 'item', id: 'copy', label: 'Copy', icon: 'copy', disabled: !menu.text, run: () => { void navigator.clipboard?.writeText(menu.text).catch(() => {}); } },
+            { type: 'item', id: 'copy', label: 'Copy', icon: 'copy', disabled: !menu.text, run: () => { void copyText(menu.text).then((ok) => { if (!ok) announceFailed('copy'); }); } },
             { type: 'item', id: 'paste', label: 'Paste', icon: 'paste', run: paste },
             { type: 'item', id: 'select-all', label: 'Select all', icon: 'select-all', run: () => send({ type: 'key', key: 'ControlOrMeta+a' }) },
           ]}
@@ -493,12 +495,13 @@ export default function BrowserPanel({ sessionId, canAsk = true }: {
   // The header's buttons match Session Files'. Window and per-chat controls are in Settings → Browser.
   const copyLink = useCallback(() => {
     if (!active) return;
-    navigator.clipboard?.writeText(active.url).then(() => {
+    void copyText(active.url).then((ok) => {
+      if (!ok) { announceFailed('copy'); return; }
       setCopied(true);
       // Cleared on unmount: a late timer fails tests after teardown and sets state on a closed panel.
       if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
       copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {});
+    });
   }, [active]);
   const copiedTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (copiedTimer.current) window.clearTimeout(copiedTimer.current); }, []);

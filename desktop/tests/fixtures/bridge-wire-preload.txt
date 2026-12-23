@@ -132,6 +132,13 @@ artifacts.versions#2 | invoke artifacts:versions {"projectRoot":{"sessionId":"s"
 artifacts.watchProject#0 | invoke artifacts:watch-project {"projectRoot":"<undefined>"} | = | = | =
 artifacts.watchProject#1 | invoke artifacts:watch-project {"projectRoot":"s0"} | = | = | =
 artifacts.watchProject#2 | invoke artifacts:watch-project {"projectRoot":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+assistants.list | invoke assistants:list  | = | = | =
+assistants.remove#0 | invoke assistants:remove {"id":"<undefined>"} | = | = | =
+assistants.remove#1 | invoke assistants:remove {"id":"s0"} | = | = | =
+assistants.remove#2 | invoke assistants:remove {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+assistants.save#0 | invoke assistants:save  | = | = | =
+assistants.save#1 | invoke assistants:save "s0" | = | = | =
+assistants.save#2 | invoke assistants:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 attention.getSummary | invoke attention:get-summary  | = | = | =
 attention.presence#0 | send attention:presence "<undefined>" | "<undefined>" | "<undefined>" | "<undefined>"
 attention.presence#1 | send attention:presence "s0" | "<undefined>" | "<undefined>" | "<undefined>"
@@ -790,6 +797,7 @@ openrouter.status | invoke openrouter:sign-in-status  | = | = | =
 pageShare.add#0 | invoke pageshare:add {"inspectId":"<undefined>","mode":"<undefined>"} | = | = | =
 pageShare.add#1 | invoke pageshare:add {"0":"s","1":"2","inspectId":"s0","mode":"s1"} | = | = | =
 pageShare.add#2 | invoke pageshare:add {"inspectId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mode":{"raw":true}} | = | = | =
+pageShare.browse | invoke pageshare:browse  | = | = | =
 pageShare.chooseFile | invoke pageshare:choose-file  | = | = | =
 pageShare.discard#0 | invoke pageshare:discard {"prepId":"<undefined>"} | = | = | =
 pageShare.discard#1 | invoke pageshare:discard {"prepId":"s0"} | = | = | =

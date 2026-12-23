@@ -20,25 +20,33 @@ export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, o
   githubUrl?: string | null;
   /** Why the last try failed, in the service's own words (never a guessed cause). */
   error?: string | null;
-  onConfirm: (alsoDeleteHistory: boolean) => void;
+  /** Settles when the removal is over, however it ended. */
+  onConfirm: (alsoDeleteHistory: boolean) => void | Promise<void>;
   onCancel: () => void;
 }) {
   const [alsoDeleteHistory, setAlsoDeleteHistory] = useState(false);
   // One screen name per kind so each wording can be photographed.
   const screen = kind === 'folder' ? 'projects/remove' : `projects/remove/${kind}`;
+  // Removing a synced project takes a while: say so, and take no second press.
+  const [busy, setBusy] = useState(false);
+  const confirm = async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await onConfirm(kind !== 'missing' && alsoDeleteHistory); } finally { setBusy(false); }
+  };
   const confirmButtons = (
     <>
-      <Button variant="danger" onClick={() => onConfirm(kind !== 'missing' && alsoDeleteHistory)}>
-        {kind === 'synced' ? 'Remove from all devices' : 'Remove'}
+      <Button variant="danger" disabled={busy} onClick={() => void confirm()}>
+        {busy ? 'Removing…' : kind === 'synced' ? 'Remove from all devices' : 'Remove'}
       </Button>
-      <Button variant="secondary" onClick={onCancel}>
+      <Button variant="secondary" disabled={busy} onClick={onCancel}>
         Cancel
       </Button>
     </>
   );
   return (
     // One size for every kind.
-    <Dialog open onClose={onCancel} layer={3} destructive size="panel" title="Remove project" screen={screen}>
+    <Dialog open onClose={onCancel} busy={busy} layer={3} destructive size="panel" title="Remove project" screen={screen}>
       {/* The shared one-job card with stacked buttons (red on top). */}
       {/* A missing folder's two sentences are boxed too. */}
       {kind === 'missing' ? (

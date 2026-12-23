@@ -40,7 +40,7 @@ class BackendService : Service() {
     sealed interface State {
         data class Starting(val message: String) : State
         data class Ready(val port: Int, val token: String) : State
-        data class Failed(val message: String) : State
+        data class Failed(val message: String, val outOfSpace: Boolean = false) : State
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -129,7 +129,10 @@ class BackendService : Service() {
                 if (System.currentTimeMillis() - started > 60_000) pauseMs = 1_000L
             } catch (e: Exception) {
                 Log.e(TAG, "backend failed to start", e)
-                if (gen == generation) _state.value = State.Failed(e.message ?: "The assistant could not start.")
+                val full = RuntimeInstaller.isOutOfSpace(e, installer.files.usableSpace)
+                // A half-unpacked copy is no use and holds the room the next try needs.
+                if (full) installer.discardPartialInstall()
+                if (gen == generation) _state.value = State.Failed(e.message ?: "The assistant could not start.", full)
                 return
             }
             if (gen != generation) return
@@ -168,6 +171,7 @@ class BackendService : Service() {
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
         // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
+        val key = SecretKeyStore.key(applicationContext) // before the start too: it can refuse
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
             .redirectErrorStream(true)
@@ -175,7 +179,7 @@ class BackendService : Service() {
         pb.environment().putAll(env)
         val p = pb.start()
         p.outputStream.use { stdin ->
-            val secrets = org.json.JSONObject().put("token", token).put("key", SecretKeyStore.key(applicationContext))
+            val secrets = org.json.JSONObject().put("token", token).put("key", key)
             stdin.write((secrets.toString() + "\n").toByteArray())
         }
         synchronized(this) {
@@ -183,8 +187,7 @@ class BackendService : Service() {
             process = p
         }
         var ready = false
-        val log = File(installer.userData, "backend.log")
-        log.parentFile?.mkdirs()
+        val log = BackendLog.rotate(installer.userData)
         p.inputStream.bufferedReader().use { reader ->
             log.bufferedWriter().use { out ->
                 while (true) {
@@ -205,7 +208,7 @@ class BackendService : Service() {
         // If it died mid-reply nobody would release the lock (a restarted backend starts with nothing on), so the
         // phone stayed awake up to 4 hours with no work running. Releasing here is harmless if none was held.
         setKeepAwake(false)
-        if (gen == generation && !ready) _state.value = State.Failed(lastLines(log))
+        if (gen == generation && !ready) _state.value = State.Failed(lastLines(log), RuntimeInstaller.isOutOfSpace(null, installer.files.usableSpace))
         return ready
     }
 

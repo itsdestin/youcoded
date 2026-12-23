@@ -587,6 +587,7 @@ export const IPC = {
   PAGESHARE_ADD: 'pageshare:add',
   PAGESHARE_UPDATES: 'pageshare:updates',
   PAGESHARE_LISTING: 'pageshare:listing', // read: the marketplace's own description of the page this one was published as (null when it does not know)
+  PAGESHARE_BROWSE: 'pageshare:browse', // read: every page published in the marketplace, for its Pages tab
   PAGESHARE_STATE: 'pageshare:state', // read: is this page shared, with a link or in the marketplace, and has it changed since
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
@@ -628,6 +629,10 @@ export const IPC = {
   SPECIALISTS_SAVE: 'specialists:save',
   SPECIALISTS_DELETE: 'specialists:delete',
   SPECIALISTS_EVENT: 'specialists:event',
+  // The person's own assistants (main/harness/preset-store.ts). Phones may list them; save and remove are desktopOnly.
+  ASSISTANTS_LIST: 'assistants:list',
+  ASSISTANTS_SAVE: 'assistants:save',
+  ASSISTANTS_REMOVE: 'assistants:remove',
   // Outside agents (Settings → Specialists → Other agents). The computer's own window only.
   LINKED_AGENTS_LIST: 'linked-agents:list',
   LINKED_AGENTS_SET_ENABLED: 'linked-agents:set-enabled',
@@ -1105,6 +1110,7 @@ type Ask<N extends keyof ChannelTypes> = ChannelTypes[N]['request'];
 type Push<T> = (cb: (payload: T) => void) => () => void;
 
 interface ClaudeApi {
+  assistants: Shared['assistants'];
   commands: Shared['commands'];
   integrations: Shared['integrations'];
   model: Shared['model'];
