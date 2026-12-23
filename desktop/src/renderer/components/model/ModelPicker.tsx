@@ -36,6 +36,7 @@ import { ProviderIcon } from '../ProviderIcon';
 import { TerminalIcon } from '../Icons';
 import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type CatalogRow, type ProviderRow } from './availability';
 import { useDownloadingModels } from './useDownloadingModels';
+import { ChooseHowPowered, openModelSettings } from './ChooseHowPowered';
 
 import { getCapabilities } from '../../platform';
 import { KNOWN_LINKED_AGENTS } from '../../../shared/linked-agents';
@@ -288,8 +289,8 @@ export default function ModelPicker({
    * them; 'host' (saved or run by the computer) lets a phone pick them too.
    */
   runsOn?: 'this-screen' | 'host';
-  /** Opens Settings → Model Providers; omit to drop the footer. */
-  onManageModels?: () => void;
+  /** Opens Settings → Model Providers (or Local models); omit to drop the footer. */
+  onManageModels?: (page?: 'local') => void;
   /**
    * Resume-time pre-fill. Matched by modelId + provider TYPE, because providerId is per-device.
    * No match leaves it unfilled: never an error or a substitute.
@@ -668,11 +669,16 @@ export default function ModelPicker({
   const activeFilter = localOnly || sources.size > 0;
 
   const rows = useMemo(() => {
+    // The terminal is not a recommendation, so hiding those keeps it.
+    const byDefault = (e: Entry) => favorites.has(e.key) || downloadedHere(e) || e.choice.runtime === 'shell'
+      || (e.band !== undefined && !recommendedHidden) || (recent.includes(e.key) && !e.unavailable);
+    // Where none of those can be used, the models that can are listed too: never only greyed rows, or none with
+    // nothing picked, while one works. A list emptied by hiding recommendations stays as asked.
+    const offered = entries.filter((e) => byDefault(e) && e.choice.runtime !== 'shell');
+    const noneUsable = offered.every((e) => e.unavailable) && (offered.length > 0 || (!shown && !recommendedHidden));
     const pool = (searching || activeFilter)
       ? entries
-      // The terminal is not a recommendation, so hiding those keeps it.
-      : entries.filter((e) => favorites.has(e.key) || downloadedHere(e) || e.choice.runtime === 'shell' || (e.band !== undefined && !recommendedHidden)
-        || (recent.includes(e.key) && !e.unavailable));
+      : entries.filter((e) => byDefault(e) || (noneUsable && !e.unavailable));
     const filtered = pool.filter((e) => {
       if (localOnly && !e.local) return false;
       if (sources.size && !sources.has(e.sourceId)) return false;
@@ -751,6 +757,8 @@ export default function ModelPicker({
       const known = value.modelId ? catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId) : undefined;
       return known ? `${known.label} · ${ANTIGRAVITY_SOURCE_LABEL}` : 'Antigravity';
     }
+    // A provider saved with no model yet is no choice, not a blank one.
+    if (!value.modelId) return emptyLabel;
     // A saved model this screen hides still shows its friendly name.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);
@@ -948,21 +956,11 @@ export default function ModelPicker({
                     </div>
                   )}
                   {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && downloading.length === 0 && (
-                    <div className="px-4 py-4 text-center space-y-2.5">
-                      <p className="text-xs text-fg leading-relaxed">Choose how answers are powered</p>
-                      <p className="text-2xs text-fg-muted leading-relaxed">A plan you already pay for, pay as you go, or free on your computer.</p>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        onClick={() => {
-                          setOpen(false);
-                          if (onManageModels) onManageModels();
-                          else window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
-                        }}
-                      >
-                        Choose
-                      </Button>
-                    </div>
+                    <ChooseHowPowered onChoose={(page) => {
+                      setOpen(false);
+                      if (onManageModels) onManageModels(page);
+                      else openModelSettings(page);
+                    }} />
                   )}
                   {onClear && (
                     <div className="group/model flex items-center px-2">

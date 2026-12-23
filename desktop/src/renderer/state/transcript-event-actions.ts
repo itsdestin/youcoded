@@ -2,7 +2,7 @@ import type { TranscriptEvent } from '../../shared/types';
 import type { ChatAction } from './chat-types';
 import { clearDividerId } from '../../shared/divider-ids';
 import { CLAUDE_ALIASES, CLAUDE_ALIAS_LABELS, type ClaudeAlias } from '../../shared/model-ids';
-import { nativeModelLabel } from '../components/native-model-label';
+import { nativeModelLabel } from '../../shared/native-model-label';
 
 /** The divider's model name as the status chip reads it; a model with no alias is already a
  *  name. */

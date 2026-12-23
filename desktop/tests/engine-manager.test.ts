@@ -445,10 +445,20 @@ describe('EngineManager — on a temp home', () => {
       expect(models).toEqual([{
         id: 'tiny-Q4_K_M',
         providerId: 'local',
-        label: 'tiny-Q4_K_M',
+        label: 'Tiny',
         contextLength: 8192, // the -c we spawn with, NOT the model's trained max
         local: { sizeBytes: 4, quant: 'unknown', installed: true, state: 'unloaded' },
       }]);
+    });
+
+    it('catalogModels(): two qualities of one model keep names that tell them apart', async () => {
+      plantInstall();
+      const cacheDir = path.join(root, 'gguf-cache');
+      fs.mkdirSync(cacheDir, { recursive: true });
+      for (const n of ['tiny-Q4_K_M', 'tiny-Q8_0', 'Other-7B-UD-Q4_K_XL']) fs.writeFileSync(path.join(cacheDir, `${n}.gguf`), Buffer.alloc(4));
+      await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir } }));
+      const models = await new EngineManager(home, userData, 9999).catalogModels();
+      expect(models.map((m) => m.label).sort()).toEqual(['Other 7B', 'tiny-Q4_K_M', 'tiny-Q8_0']);
     });
 
     it('installedModels(): quant parsing + summed multi-part size + parts', async () => {

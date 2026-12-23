@@ -6,6 +6,7 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { Button, Callout, Dialog, FieldError, Toggle, LoadingState, OneJobCard, OneJobText, SegmentedTabs, SettingRow } from './ui';
 import { OverlayPanel } from './overlays/Overlay';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
+import { openModelSettings } from './model/ChooseHowPowered';
 import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } from './ModelSwitchPrompt';
 import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
@@ -31,7 +32,6 @@ const QuietModelPicker = memo(ModelPicker, (prev, next) => {
   }
   return true;
 });
-const openModelProviders = () => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
 
 // Model + effort + fast picker (/model, /fast, /effort). Effort and fast are
 // local state (Claude Code does not transcribe them), forwarded to the PTY.
@@ -493,7 +493,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 layout="flat"
                 pinSelectedToTop
                 hideSearch={!isNative}
-                onManageModels={openModelProviders}
+                onManageModels={openModelSettings}
               />
               {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}
@@ -561,6 +561,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
               </div>
             )}
 
+            {/* The list holds only this chat's engine, so say where the others are. */}
+            <p className="px-3 pb-3 text-3xs text-fg-muted">For other models, start a new chat.</p>
           </>
         )}
       </OverlayPanel>

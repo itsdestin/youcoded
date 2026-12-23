@@ -43,6 +43,7 @@ import type { BackfillCandidate, BackfillLookups } from '../models/manifest-back
 import { scanGgufCache, scanLocalDownloads, scanLocalDownloadsAsync, isComplete, visionModelIdsOnDisk } from './cache-scan';
 import { parseGgufName, quantDescription } from '../models/quant-parser';
 import { stripSplitSuffix } from '../../shared/gguf-split';
+import { nativeModelLabel } from '../../shared/native-model-label';
 import { detectGpu, backendOptions, gpuDeviceName } from '../models/gpu-detector';
 import type { GpuVendor } from '../../shared/model-manager-types';
 import { checkRocmPrereqs } from './rocm-prereqs';
@@ -1363,12 +1364,14 @@ export class EngineManager extends EventEmitter {
     const onDiskVision = visionModelIdsOnDisk(cfg.cacheDir);
     // Models in added folders: a paired projector on disk is the same sound "yes" (index = memory).
     for (const f of this.resolvedFolders()) for (const m of f.models) if (m.complete && m.projectorPath) onDiskVision.add(m.id);
-    return models.map((m) => {
+    // Two qualities of one model share a friendly name; those keep the file name so they can be told apart.
+    const named = models.map((m) => nativeModelLabel(m.id));
+    return models.map((m, i) => {
       const row: CatalogModel = {
         id: m.id,
         providerId: 'local',
-        // The id stays the first-part filename (the engine's address); only the label drops the part marker.
-        label: stripSplitSuffix(m.id),
+        // The id stays the first-part filename (the engine's address); the label is what a person reads.
+        label: named.indexOf(named[i]) === named.lastIndexOf(named[i]) ? named[i] : stripSplitSuffix(m.id),
         contextLength: cfg.contextSize,
         local: { sizeBytes: m.sizeBytes ?? 0, quant: 'unknown', installed: true, state: m.state },
       };

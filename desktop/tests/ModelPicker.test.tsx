@@ -1120,7 +1120,7 @@ describe('ModelPicker — a model that is still downloading', () => {
     render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
     expect(await screen.findByText('Downloading 38%')).toBeInTheDocument();
-    expect(screen.getByText('Qwen3.5-9B')).toBeInTheDocument();
+    expect(screen.getByText('Qwen3.5 9B')).toBeInTheDocument();
     expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
     act(() => progress({ ...download, receivedBytes: 40 }));
     expect(screen.getByText('Downloading 40%')).toBeInTheDocument();

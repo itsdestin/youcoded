@@ -3,7 +3,7 @@ import { asString } from '../utils/tool-input';
 import { useDelegatedModels, useSpecialistDefinition, useSpecialistRunByChild } from '../hooks/useSpecialists';
 import type { DelegatedModelsView, SpecialistDefinitionView, ToolCallState } from '../../shared/types';
 import { Button, Callout } from './ui';
-import { nativeModelLabel } from './native-model-label';
+import { nativeModelLabel } from '../../shared/native-model-label';
 import { SPECIALIST_SETTINGS_EVENT } from './SpecialistModelUnavailable';
 
 /** ToolCard's entry for the awaiting Task card. cwd is read here because

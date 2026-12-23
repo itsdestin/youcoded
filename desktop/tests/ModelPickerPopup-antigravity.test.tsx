@@ -46,6 +46,11 @@ describe('the model popup for an Antigravity chat', () => {
     expect(hasModelPickerPopup('shell')).toBe(false);
   });
 
+  it('says where other models are', async () => {
+    mount(vi.fn());
+    expect(await screen.findByText('For other models, start a new chat.')).toBeInTheDocument();
+  });
+
   it('shows only the agy model families: no Fast mode, no Claude aliases, no native models', async () => {
     mount(vi.fn());
     await screen.findByRole('button', { name: /^Claude Opus 5\.5/ });
