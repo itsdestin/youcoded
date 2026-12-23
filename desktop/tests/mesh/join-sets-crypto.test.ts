@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { decode } from '../../src/main/mesh/crypto/cbor';
 import { Existing, NewDevice, type AddPromptInfo, type ExistingOptions, type ExistingState, type MergeDeclaration } from '../../src/main/mesh/crypto/pairing';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
-import { encodeEntry, makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, verifyRosterLog, type SignedEntry } from '../../src/main/mesh/crypto/roster';
+import { MAX_ENTRIES_PER_DEVICE, MAX_KNOWN_KEYS, encodeEntry, makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, verifyRosterLog, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
+import { encodeStatement, parseStatement, signStatement } from '../../src/main/mesh/crypto/generation';
 import { toHex } from '../../src/main/mesh/crypto/bytes';
 import { JoinRefused, carryOver, legacySetIds, makeMovedEntry, movedBody, readNote } from '../../src/main/mesh/join-sets';
 
@@ -193,25 +194,41 @@ describe('a join that cannot work is refused by name before anyone is asked', ()
   });
 });
 
-describe('the 24 devices a set can ever know', () => {
-  it('a new device that would be the 25th is refused by name before anyone is asked, and both sides are told it is that limit', () => {
+describe('the limit on devices a set can ever know, removed ones included', () => {
+  /** A set of one that has had `old` further devices and removed them all. */
+  function worn(old: number): Set {
     const X = makeSet(1, 'X');
-    for (let i = 0; i < 23; i++) {
+    for (let i = 0; i < old; i++) {
       const d = generateIdentity();
       X.log.push(makeAddEntry(X.ids[0], { name: `Old${i}`, platform: 'linux', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(X.log, X.ids[0].deviceId), 100 + i * 2));
       X.log.push(makeRemoveEntry(X.ids[0], d.deviceId, seenForNextEntry(X.log, X.ids[0].deviceId), 101 + i * 2));
     }
-    const prompts: AddPromptInfo[] = []; const refused: string[] = [];
+    return X;
+  }
+  function newDevice(X: Set): { events: readonly string[]; prompts: AddPromptInfo[]; why: string | undefined } {
+    const prompts: AddPromptInfo[] = [];
     const E = new Existing(X.ids[0], { setId: X.setId, secrets: new Map([[1, X.secret]]), roster: [...X.log] }, { onAddPrompt: (i) => { prompts.push(i); return undefined; } });
     const inv = E.openInvite();
     const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'New', platform: 'linux' });
     let toE = [N.start()];
     for (let i = 0; i < 20 && toE.length; i++) toE = toE.flatMap((m) => E.onMessage('c', m)).flatMap((m) => N.onMessage(m));
-    refused.push(...E.events.filter((e) => e.startsWith('refused:')));
-    expect(refused).toEqual(['refused:too-many-keys']);
-    expect(prompts).toEqual([]);
-    expect(N.refusal?.why).toBe('too-many-keys');
-  });
+    return { events: E.events, prompts, why: N.refusal?.why };
+  }
+  it('the last place is still given: one person adding and removing every other device stays well inside what one device may write, and a secret can list them all', () => {
+    const X = worn(MAX_KNOWN_KEYS - 2);
+    const v = verifyRosterLog(X.log);
+    expect(v.knownDeviceIds()).toHaveLength(MAX_KNOWN_KEYS - 1);
+    expect(X.log.length).toBeLessThanOrEqual(MAX_ENTRIES_PER_DEVICE);
+    const stmt = signStatement(X.ids[0], { set: X.setId, removed: [...v.removed].sort().map((h) => Buffer.from(h, 'hex')), members: [X.ids[0].deviceId], secret: newSetSecret() });
+    expect(parseStatement(encodeStatement(stmt)).removed).toHaveLength(MAX_KNOWN_KEYS - 2);
+    expect(newDevice(X).prompts).toHaveLength(1);
+  }, 60_000);
+  it('one past it is refused by name before anyone is asked, and both sides are told it is that limit', () => {
+    const r = newDevice(worn(MAX_KNOWN_KEYS - 1));
+    expect(r.events.filter((e) => e.startsWith('refused:'))).toEqual(['refused:too-many-keys']);
+    expect(r.prompts).toEqual([]);
+    expect(r.why).toBe('too-many-keys');
+  }, 60_000);
 });
 
 describe('what one person agreed to is what is delivered', () => {

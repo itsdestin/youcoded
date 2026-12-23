@@ -103,7 +103,7 @@ export function carryOver(o: { me: DeviceIdentity; old: readonly SignedEntry[]; 
   const have = legacySetIds(o.into, x);
   const names = [old.setId, ...legacySetIds(o.old, old).filter((s) => !s.equals(old.setId))].slice(0, MAX_LEGACY);
   if (!names.every((n) => have.some((h) => h.equals(n)))) push(makeMergeEntry(o.me, names, seen(), o.now));
-  // an add the list voids (more than 16 devices or 24 keys ever) must not pass as done
+  // an add the list voids (past MAX_SET_DEVICES or MAX_KNOWN_KEYS) must not pass as done
   let after: RosterVerifier;
   try { after = verifyRosterLog(roster); } catch (e) { if (e instanceof MeshCryptoError) throw new JoinRefused('too-many-devices'); throw e; }
   if (adds.some((id) => after.facts.get(id)?.void)) throw new JoinRefused('too-many-devices');
