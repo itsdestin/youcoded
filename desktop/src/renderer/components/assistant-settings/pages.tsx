@@ -19,6 +19,7 @@ import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissi
 import SessionMessagesSection from './SessionMessagesSection';
 import AssistantStylesSection from '../AssistantStylesSection';
 import FolderSwitcher from '../FolderSwitcher';
+import { featureWorks } from '../../feature-gate';
 import ReadAloudVoice from './ReadAloudVoice';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
@@ -307,7 +308,7 @@ export const PAGES: PageDef[] = [
         <SkipPermissionsSection defaults={ctx.defaults} onDefaultsChange={ctx.onDefaultsChange} />
         <SessionMessagesSection />
         {/* The per-tool switches live with the assistants, and this is where people look for them. */}
-        {window.claude.native.supported === true && (
+        {window.claude.native.supported === true && featureWorks('own-assistants') && (
           <SettingRow
             variant="item"
             title="Turn tools off"
