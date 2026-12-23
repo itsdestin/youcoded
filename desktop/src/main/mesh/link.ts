@@ -190,7 +190,7 @@ export class FrameRefused extends Error { constructor(why: string) { super(`hold
 export class HoldRefused extends Error { constructor(readonly why: string) { super(`hold refused: ${why}`); this.name = 'HoldRefused'; } }
 /** How many times a key's refusal is offered again (1 s, 2 s, 4 s ... capped) before every frame waiting on that key is given up on. About 30 s of trying; a quota that has not cleared by then will not on its own. */
 const QUOTA_MAX_TRIES = 6;
-interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
+interface Outgoing { group: string; kind: string; body: CborValue; replaces?: string; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
@@ -289,12 +289,15 @@ export class Link {
   isFollowing(group: string): boolean { return this.#cursors.has(group); }
 
   // ---------------------------------------------------------------- sending
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean }): Promise<{ counter: number }> {
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** a frame that says everything an earlier unsent one with this name said */ replaces?: string }): Promise<{ counter: number }> {
     // WHY (review): a set of one has nobody to deliver to; keeping every frame here grew the outbox for as long as the app ran, and every one was then rejected when a device was added
     if (this.#o.carrier.standIn) return Promise.resolve({ counter: 0 });
     return new Promise((resolve, reject) => {
       const o: Outgoing = { ...a, resolve, reject };
-      this.#outbox.push(o);
+      // WHY in the old one's place: repeated announcements otherwise pile up behind the send limit, and every other message waits behind all of them
+      const i = a.replaces ? this.#outbox.findIndex((x) => x.replaces === a.replaces && !x.sealed) : -1;
+      if (i < 0) this.#outbox.push(o);
+      else { const [old] = this.#outbox.splice(i, 1, o); old.resolve({ counter: 0 }); }
       void this.flush();
     });
   }
@@ -307,7 +310,7 @@ export class Link {
   directTo(deviceHex: string): boolean { return this.#o.carrier.directPeer?.(deviceHex) === true; }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,
    *  sealing refused): nothing is queued and nothing is retried, so a caller that needs the message to arrive asks again later. */
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean }): boolean {
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ yields?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     try {
       const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, resolve: () => {}, reject: () => {} });
@@ -318,7 +321,7 @@ export class Link {
       // WHY bulk pieces ask first (live run 7: the relay closed the connection with 4008, "too many messages", during a full send): answers and acks are never refused, but a stream of 240 KiB pieces would use up the relay's whole allowance (300 messages in 10 s) and get the connection cut
       // WHY direct bulk skips the relay's allowance (live run 9: a 200 MB copy over a 6 ms link crawled at the relay's pace): the relay never sees these frames. Decided for THIS frame at the moment it is handed over: if the direct link is gone, passDirect is false and the frame goes the counted way below, so a switch to the relay is immediate.
       if (a.bulk && a.to && this.#o.carrier.passDirect?.(a.group, a.to.toString('hex'), wire) === true) return true;
-      if (a.ack) { if (!this.budget.tryAck()) return false; } else if (a.bulk) { if (!this.budget.tryBulk()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
+      if (a.ack) { if (!this.budget.tryAck()) return false; } else if (a.bulk) { if (!this.budget.tryBulk()) return false; } else if (a.yields) { if (!this.budget.tryMessage()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
       // not retryable and not worth a crash: no usable secret yet, or the body could not be sealed. Said by name, never with the body.

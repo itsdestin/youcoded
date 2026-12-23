@@ -93,7 +93,7 @@ import fs from 'fs';
 import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
-import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
+import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
@@ -1056,7 +1056,7 @@ export class MeshService {
   #lastWaitingHeads = 0;
   private emit(out: Out[]): void {
     // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat
-    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true }).catch((cause) => { if (!(this.#closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
+    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true, ...(o.kind === KIND_HEADS ? { replaces: `${KIND_HEADS}/${o.to ? toHex(o.to) : '*'}` } : {}) }).catch((cause) => { if (!(this.#closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
   }
   private async persistBook(): Promise<void> {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it

@@ -1,7 +1,7 @@
 // One send budget per relay connection, shared by everything the device sends on it: the link's holds, passes, fetches and acknowledgements and the replicator's asks, announcements and batches.
 // WHY one budget and not one per feature (review 8, finding 1): the relay counts every message of the connection together, so separate limits per feature add up past its ceiling.
 // `spend` records traffic that cannot wait (an answer, an ack: it is never refused, but it uses up room); `try*` is for traffic that can wait (bulk work), which asks first and is told when to come back.
-import { RELAY_ACK_MAX, RELAY_BULK_FLOOR, RELAY_BULK_MAX, RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS, RELAY_SELF_SHARE } from './relay-limits';
+import { RELAY_ACK_MAX, RELAY_BULK_FLOOR, RELAY_BULK_MAX, RELAY_HOLD_FLOOR, RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS, RELAY_SELF_SHARE } from './relay-limits';
 
 /** How long room taken in advance waits for its write before it is forgotten (a send that never happened must not hide a later, unreserved write). */
 const RESERVE_MS = 5_000;
@@ -52,13 +52,16 @@ export class SendBudget {
   }
   /** One hold (which is also a message) if there is room for both; else false. */
   tryHold(): boolean {
-    this.trim(); if (this.#msgs.length >= this.maxMessages || this.#holds.length >= this.maxHolds) return false;
+    this.trim(); if (this.#holds.length >= this.maxHolds || (this.#msgs.length >= this.maxMessages && this.#holds.length >= RELAY_HOLD_FLOOR)) return false;
     const t = this.now(); this.#msgs.push(t); this.#holds.push(t); this.#reserved.push(t); return true;
   }
   /** Milliseconds until a message (or a hold) would fit, at least 20. */
   retryInMs(hold = false): number {
     this.trim(); const t = this.now(); let wait = 0;
-    if (this.#msgs.length >= this.maxMessages) wait = Math.max(wait, this.#msgs[this.#msgs.length - this.maxMessages] + RELAY_RATE_WINDOW_MS - t);
+    if (this.#msgs.length >= this.maxMessages && !(hold && this.#holds.length < RELAY_HOLD_FLOOR)) {
+      const room = this.#msgs[this.#msgs.length - this.maxMessages] + RELAY_RATE_WINDOW_MS - t;
+      wait = hold && this.#holds.length >= RELAY_HOLD_FLOOR ? Math.min(room, this.#holds[this.#holds.length - RELAY_HOLD_FLOOR] + RELAY_RATE_WINDOW_MS - t) : room;
+    }
     if (hold && this.#holds.length >= this.maxHolds) wait = Math.max(wait, this.#holds[this.#holds.length - this.maxHolds] + RELAY_RATE_WINDOW_MS - t);
     return Math.max(20, wait + 1);
   }

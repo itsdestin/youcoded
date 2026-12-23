@@ -54,7 +54,7 @@ export interface ControlStoreLike {
 }
 /** The part of the link this service uses (the replicator's `ReplicatorLink` is the same shape). */
 interface ControlLink {
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; yields?: boolean }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }>;
   follow(group: string): void;
 }
@@ -232,7 +232,7 @@ export class ControlLog {
       for (let i = 0; i < chats.length || i === 0; i += MAX_CHATS_PER_SUM) {
         const page: CborValue[] = [];
         for (const chat of chats.slice(i, i + MAX_CHATS_PER_SUM)) { const c = await this.load(chat); page.push({ chat, n: c.parsed.length, digest: Buffer.from(c.digest, 'hex') }); }
-        this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_SUM, body: { chats: page }, ...(to ? { to } : {}) });
+        this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_SUM, body: { chats: page }, ...(to ? { to } : {}), yields: true });
       }
     });
   }
@@ -277,7 +277,7 @@ export class ControlLog {
   private sendHaves(chats: Array<{ chat: string; c: Cached }>, ask: boolean, to: Buffer): void {
     let page: CborValue[] = []; let ids = 0;
     const flush = (): void => {
-      if (page.length) this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_HAVE, body: { chats: page, ask }, to });
+      if (page.length) this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_HAVE, body: { chats: page, ask }, to, yields: true });
       page = []; ids = 0;
     };
     for (const { chat, c } of chats) {

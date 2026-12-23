@@ -49,6 +49,16 @@ const send = (d: Dev, text: string) => d.link.sendDurable({ group: 'g', kind: 'n
 const settle = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 30)); };
 
 describe('link: delivery', () => {
+  it('a newer announcement takes the place of an unsent one, so they do not pile up', async () => {
+    const { devs } = await world(['A', 'B']);
+    const first = send(devs.A, 'one'); // on its way already: kept
+    const say = (t: string) => devs.A.link.sendDurable({ group: 'g', kind: 'note', body: noteBody(t), replaces: 'news' });
+    const old = [say('a'), say('b')]; const last = say('c');
+    expect(devs.A.link.outboxSize()).toBeLessThanOrEqual(2);
+    await Promise.all([first, ...old, last]);
+    await settle();
+    expect(devs.B.got).toEqual(['one', 'c']);
+  });
   it('a sealed frame from A is received, verified and delivered once on B and C; A does not see its own', async () => {
     const { devs, hub } = await world(['A', 'B', 'C']);
     await send(devs.A, 'hello everyone');
