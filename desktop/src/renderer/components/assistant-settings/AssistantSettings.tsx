@@ -107,12 +107,12 @@ export default function AssistantSettingsRow({
   const [narrowPage, setNarrowPage] = useState<PageId | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const narrow = usePanelFold();
-  // Forms holding unsaved typing, and the page a link asked for while one did.
+  // Forms holding unsaved typing, and where someone asked to go while one did ('list' is the phone's page list).
   const unsaved = useRef(new Set<string>());
   const reportUnsaved = useCallback((id: string, on: boolean) => {
     if (on) unsaved.current.add(id); else unsaved.current.delete(id);
   }, []);
-  const [held, setHeld] = useState<PageId | null>(null);
+  const [held, setHeld] = useState<PageId | 'list' | null>(null);
   // Photo-only: `shoot` opens the panel or a page by id; a hidden page never shows its mark, so
   // the shot fails rather than photographing General.
   useScreenOpen('settings/assistant', (sub) => {
@@ -134,7 +134,15 @@ export default function AssistantSettingsRow({
   const current: PageDef = pages.find((p) => p.id === (narrow ? narrowPage : page)) ?? pages[0];
   const showingList = narrow && narrowPage === null;
 
-  const goTo = (id: PageId) => { setPage(id); setNarrowPage(id); setShowInfo(false); };
+  const move = (to: PageId | 'list') => {
+    if (to === 'list') { setNarrowPage(null); return; }
+    setPage(to); setNarrowPage(to); setShowInfo(false);
+  };
+  // Leaving a page unmounts its half-typed form, so ask first.
+  const goTo = (to: PageId | 'list') => {
+    if (unsaved.current.size > 0 && to !== current.id) setHeld(to);
+    else move(to);
+  };
 
   // Also while open: this window's own model lists ask by the same flag ("Add an API key"), and a flag left
   // pending would reopen the window after it is closed.
@@ -142,10 +150,9 @@ export default function AssistantSettingsRow({
     if (!autoOpen) return;
     const target = autoOpenPage && pages.some((p) => p.id === autoOpenPage) ? autoOpenPage : 'general';
     onAutoOpenHandled?.();
-    // Switching pages unmounts a half-typed form, so ask first.
-    if (unsaved.current.size > 0 && target !== current.id) { setHeld(target); return; }
+    const asks = unsaved.current.size > 0 && target !== current.id;
     goTo(target);
-    setOpen(true);
+    if (!asks) setOpen(true);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- goTo only calls state setters
   }, [autoOpen, autoOpenPage, pages, onAutoOpenHandled, current.id]);
   const ctx = {
@@ -159,7 +166,7 @@ export default function AssistantSettingsRow({
 
   // The back arrow appears only after navigating within the dialog.
   const title = showInfo ? `About ${current.label}` : narrow && !showingList ? current.label : 'Assistant settings';
-  const onBack = showInfo ? () => setShowInfo(false) : narrow && !showingList ? () => setNarrowPage(null) : undefined;
+  const onBack = showInfo ? () => setShowInfo(false) : narrow && !showingList ? () => goTo('list') : undefined;
 
   return (
     <>
@@ -219,7 +226,7 @@ export default function AssistantSettingsRow({
           footer={(
             <div className="flex justify-end gap-2">
               <Button variant="secondary" size="md" onClick={() => setHeld(null)}>Keep editing</Button>
-              <Button variant="danger" size="md" onClick={() => { goTo(held); setHeld(null); }}>Discard</Button>
+              <Button variant="danger" size="md" onClick={() => { move(held); setHeld(null); }}>Discard</Button>
             </div>
           )}>
           <p className="text-xs text-fg-2">What you typed here has not been saved.</p>
