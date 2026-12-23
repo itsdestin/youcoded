@@ -57,7 +57,7 @@ import { collapseOversizedImageParts, collapseLargestImageParts, fitHistoryToIma
 
 // Tools whose permission subject is not a path (a command, skill id or consent key), so the path guard and path rules
 // must not read it as one.
-const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
+const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task', 'AskAgent',
   // A query or URL is not a path: canonicalized, a URL ending in a credential-like name was hard-denied.
   'WebSearch', 'WebFetch']);
 
@@ -130,7 +130,7 @@ import { parseToolArgs } from './tool-args';
 import { PermissionCallbackFailure, permissionCallback, finalizeRemainingCalls, unexpectedToolThrowResult } from './tool-group-finalization';
 import { appendUserHistory, claimBusyMessage, supersedeToolGroup, userMessageData, type UserPart, type ModelAttachment } from './busy-message-boundary';
 import type { AskRequest, AskDecision } from './permission-broker';
-import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
+import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits, toolOutputScale } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
 import { StepStreams, STALL_RETRY, validParallelToolCall } from './step-stream';
@@ -2219,10 +2219,12 @@ export class HarnessSession extends EventEmitter {
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
     const decision: PermissionDecision = floorStop && configured.action !== 'deny'
       ? { action: 'ask', denyListed: true }
+      // A tool that always asks (handing work to an outside agent): no mode or saved rule allows it silently.
+      : tool.alwaysAsk && configured.action !== 'deny' ? { action: 'ask', denyListed: false }
       : configured;
     // A forced ask never consults stored rules, so "Always allow" could never
     // be honoured for it — the card hides the button and nothing is remembered.
-    const forcedAsk = externalAsk || floorStop !== undefined;
+    const forcedAsk = externalAsk || floorStop !== undefined || tool.alwaysAsk === true;
     // A deny may carry its own model-facing reason (PermissionDecision.message):
     // the specialist caps (child-permissions.ts) refuse with "not available to
     // this specialist" / "read-only charter", which tells the model what to do
@@ -2348,6 +2350,7 @@ export class HarnessSession extends EventEmitter {
       ...(this.opts.adminPasswordService ? { adminPasswordService: this.opts.adminPasswordService } : {}),
       todos: this.todos,
       supportsVision: this.profile.supportsVision,
+      outputScale: toolOutputScale(this.opts.contextLength ?? this.profile.assumedContextWindow),
       // WHY: Read prepares an over-limit picture against the SAME limits the
       // driver gates with, so its derivative is never refused downstream.
       imageLimits: this.imageLimits,

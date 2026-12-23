@@ -95,10 +95,10 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
   useEscClose(true, onClose);
   // Reused by Try again (see handleStartBackup).
   const createdRepo = useRef<{ name: string; url: string } | null>(null);
-  // iCloud has no auth step, so a reconnect lands on 'prereqs'.
+  // iCloud has no auth step, so a reconnect lands on 'prereqs'. So does Drive: its helper tool may be what is missing.
   const [step, setStep] = useState<WizardStep>(() => {
     if (preselectedBackendId && preselectedBackendType) {
-      return preselectedBackendType === 'icloud' ? 'prereqs' : 'auth';
+      return preselectedBackendType === 'github' ? 'auth' : 'prereqs';
     }
     return initialType ? 'prereqs' : 'type';
   });
@@ -106,6 +106,10 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
     preselectedBackendType ?? initialType ?? null
   );
   const [error, setError] = useState<string | null>(null);
+  // Whether sign-in was actually on screen (it is skipped when already signed in): where Back goes.
+  const sawAuth = useRef(step === 'auth');
+  const stepRef = useRef(step);
+  stepRef.current = step;
 
   const [label, setLabel] = useState(
     preselectedBackendType ? `My ${BACKEND_LABELS[preselectedBackendType]}` : ''
@@ -124,6 +128,10 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
   const configureStepRef = useScrollFade<HTMLDivElement>();
 
   const claude = (window as any).claude;
+
+  // Back never targets the check page: it moves itself forward again. A reconnect has no choice of
+  // backup to return to, so it closes.
+  const leaveType = () => { if (preselectedBackendId) onClose(); else setStep('type'); };
 
   const selectType = useCallback((type: BackendType) => {
     setBackendType(type);
@@ -202,15 +210,12 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
           setIcloudPath(prereqStatus.icloudPath);
           // With Drive already connected, force auth so a fresh remote is picked and another account can sign in.
           const hasExistingDrive = existingBackends.some(b => b.type === 'drive');
-          if (backendType === 'drive' && (!prereqStatus.gdriveConfigured || hasExistingDrive)) {
-            setStep('auth');
-          } else if (backendType === 'github' && !prereqStatus.ghAuthenticated) {
-            setStep('auth');
-          } else {
-            setStep('configure');
-          }
+          const needsAuth = (backendType === 'drive' && (!prereqStatus.gdriveConfigured || hasExistingDrive))
+            || (backendType === 'github' && !prereqStatus.ghAuthenticated);
+          sawAuth.current = needsAuth;
+          setStep(needsAuth ? 'auth' : 'configure');
         }}
-        onBack={() => setStep('type')}
+        onBack={leaveType}
         onClose={onClose}
       />
     );
@@ -235,6 +240,8 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
             onClose();
             return;
           }
+          // Backed out while the browser was still open: a late success must not pull them forward.
+          if (stepRef.current !== 'auth') return;
           if (backendType === 'drive') {
             setRemoteName(authResult.remoteName || 'gdrive');
           }
@@ -243,7 +250,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
           }
           setStep('configure');
         }}
-        onBack={() => setStep('prereqs')}
+        onBack={leaveType}
         onClose={onClose}
       />
     );
@@ -298,7 +305,7 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
       <div className="flex flex-col h-full">
         <WizardHeader
           title={`Set up ${BACKEND_LABELS[backendType]}`}
-          onBack={() => setStep(backendType === 'icloud' ? 'prereqs' : 'auth')}
+          onBack={() => { if (sawAuth.current) setStep('auth'); else leaveType(); }}
           onClose={onClose}
         />
         <div ref={configureStepRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1">
@@ -476,43 +483,54 @@ function PrereqCheckStep({
   const [checking, setChecking] = useState(true);
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [installDetails, setInstallDetails] = useState<string | undefined>();
+  const [checkError, setCheckError] = useState<string | null>(null);
   const claude = (window as any).claude;
   const bodyRef = useScrollFade<HTMLDivElement>();
+  // A new function every render: held in a ref, or each status push would rerun the check and wipe an install error.
+  const onAllReadyRef = useRef(onAllReady);
+  onAllReadyRef.current = onAllReady;
 
   const runCheck = useCallback(async () => {
     setChecking(true);
     setInstallError(null);
+    setCheckError(null);
     try {
       const result = await claude.sync.setup.checkPrereqs(backendType);
       setPrereqs(result);
 
       if (backendType === 'drive' && result.rcloneInstalled) {
-        onAllReady(result);
+        onAllReadyRef.current(result);
       } else if (backendType === 'github' && result.ghInstalled) {
-        onAllReady(result);
+        onAllReadyRef.current(result);
       } else if (backendType === 'icloud') {
         if (result.icloudPath) {
-          onAllReady(result);
+          onAllReadyRef.current(result);
         }
       }
-    } catch {}
+    } catch (e: unknown) {
+      // Never an empty page: a Drive reconnect goes through here too.
+      setCheckError(plainMessage(e));
+    }
     setChecking(false);
-  }, [backendType, claude, onAllReady]);
+  }, [backendType, claude]);
 
   useEffect(() => { runCheck(); }, [runCheck]);
 
   const handleInstall = async () => {
     setInstalling(true);
     setInstallError(null);
+    setInstallDetails(undefined);
     try {
       const result = await claude.sync.setup.installRclone();
       if (result.success) {
         await runCheck();
       } else {
         setInstallError(result.error || 'Installation failed');
+        setInstallDetails(result.details);
       }
-    } catch (e: any) {
-      setInstallError(e.message || 'Installation failed');
+    } catch (e: unknown) {
+      setInstallError(plainMessage(e, 'Installation failed'));
     }
     setInstalling(false);
   };
@@ -568,8 +586,12 @@ function PrereqCheckStep({
           <IcloudMissingHelp onRecheck={runCheck} />
         )}
 
+        {checkError && (
+          <ErrorState mode="recoverable" message="Couldn't check what's already set up." details={checkError} onRetry={() => void runCheck()} />
+        )}
+
         {installError && (
-          <ErrorState mode="recoverable" message={installError} onRetry={() => void handleInstall()}
+          <ErrorState mode="recoverable" message={installError} details={installDetails} onRetry={() => void handleInstall()}
             moreActions={[{ label: 'Install manually', onClick: () => claude.openExternal('https://rclone.org/install/') }]} />
         )}
         </div>
@@ -757,11 +779,13 @@ function AuthStep({
 }) {
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState<string | undefined>();
   const claude = (window as any).claude;
 
   const handleAuth = async () => {
     setWaiting(true);
     setError(null);
+    setDetails(undefined);
 
     try {
       if (backendType === 'drive') {
@@ -770,6 +794,7 @@ function AuthStep({
           await onSuccess({ remoteName: result.remoteName });
         } else {
           setError(result.error || SIGN_IN_NO_REASON);
+          setDetails(result.details);
         }
       } else if (backendType === 'github') {
         const result = await claude.sync.setup.authGithub();
@@ -818,7 +843,7 @@ function AuthStep({
             {waiting ? (
               <LoadingState variant="inline" verb="Waiting for" what="you to finish signing in, in your browser" />
             ) : error ? (
-              <ErrorState mode="recoverable" variant="inline" message={error} onRetry={() => void handleAuth()} />
+              <ErrorState mode="recoverable" variant="inline" message={error} details={details} onRetry={() => void handleAuth()} />
             ) : (
               <Button size="lg" className="w-full" onClick={handleAuth}>
                 {buttonLabel}
