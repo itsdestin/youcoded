@@ -297,7 +297,7 @@ describe('"still working" notices leave when the reply ends', () => {
     const invokeSkill = vi.fn().mockResolvedValueOnce({ ok: false, reason: 'not-a-skill' }).mockResolvedValueOnce({ ok: true });
     (window as any).claude = { native: { invokeSkill } };
     await runNativeSlashAction({ kind: 'invoke-skill', skill } as any, { sessionId: SID, dispatch: vi.fn() });
-    expect(getChatNotice(SID)?.text).toBe(`/${skill} comes with YouCoded and is still downloading. Try again in a moment.`);
+    expect(getChatNotice(SID)?.text).toBe(`/${skill} comes with YouCoded but hasn’t downloaded yet. Try again in a moment.`);
     expect(getChatNotice(SID)?.actions?.map((a) => a.label)).toEqual(['Try again']);
     getChatNotice(SID)!.actions![0].onClick();
     await waitFor(() => expect(getChatNotice(SID)).toBeUndefined());

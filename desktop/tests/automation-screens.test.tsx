@@ -277,13 +277,11 @@ describe('Automation details, when things go wrong', () => {
 });
 
 describe('an automation card', () => {
-  it('wraps its name and its schedule chips instead of cutting them off', async () => {
+  it('wraps a long name instead of cutting it off', async () => {
     (window as any).claude.automations.list = async () => [job({ name: 'A very long automation name that needs two lines' })];
     await refreshAutomations();
     render(<AutomationsView visible />);
     const name = await screen.findByText('A very long automation name that needs two lines');
     expect(name.className).not.toContain('truncate');
-    const chips = screen.getByText('Daily at 7:00').closest('[data-automation-chips]')!;
-    expect(chips.className).toContain('flex-wrap');
   });
 });

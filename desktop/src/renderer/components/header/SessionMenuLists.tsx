@@ -76,7 +76,8 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
     const list = sessionListRef.current;
     const row = Array.from(list?.querySelectorAll<HTMLElement>('[data-session-id]') ?? []).find((r) => r.dataset.sessionId === activeSessionId);
     // 24px: the edge fade dims the last part of the list.
-    if (list && row && row.offsetTop + row.offsetHeight > list.clientHeight - 24) row.scrollIntoView?.({ block: 'center' });
+    // WHY scrollTop, not scrollIntoView: that also scrolls whatever holds the menu.
+    if (list && row && row.offsetTop + row.offsetHeight > list.clientHeight - 24) list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Drop-target highlight for the "sessions in this window" list while a

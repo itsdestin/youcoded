@@ -283,7 +283,7 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
  },
  {
   "id": "skill-downloading",
-  "text": "/page-builder comes with YouCoded and is still downloading. Try again in a moment.",
+  "text": "/page-builder comes with YouCoded but hasn’t downloaded yet. Try again in a moment.",
   "button": null,
   "strip": {
    "tone": "warn",

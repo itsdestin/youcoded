@@ -19,25 +19,17 @@ const open = (activeSessionId: string) => render(
     closeMenu={noop} onRename={noop} cardActions={{} as never} onPastDetails={noop} />,
 );
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('opening the chat switcher', () => {
-  beforeEach(() => { (window as unknown as { claude: unknown }).claude = {}; });
-  const spy = () => {
-    const seen: Array<[string | undefined, unknown]> = [];
-    Element.prototype.scrollIntoView = function (this: HTMLElement, arg?: unknown) { seen.push([this.dataset.sessionId, arg]); };
-    return seen;
-  };
+  beforeEach(() => { (window as unknown as { claude: unknown }).claude = {}; layout(); });
+  const listTop = (activeSessionId: string) =>
+    open(activeSessionId).container.querySelector<HTMLElement>(`[data-session-id="${activeSessionId}"]`)!.closest<HTMLElement>('.scroll-mask')!.scrollTop;
   it('scrolls a current chat that is cut off to the middle of the list', () => {
-    layout();
-    const seen = spy();
-    open('s9');
-    expect(seen).toEqual([['s9', { block: 'center' }]]);
+    // Row 9 starts at 432; centring a 48px row in 316px leaves 134 above it.
+    expect(listTop('s9')).toBe(298);
   });
   it('leaves the list alone when the current chat is already in view', () => {
-    layout();
-    const seen = spy();
-    open('s2');
-    expect(seen).toEqual([]);
+    expect(listTop('s2')).toBe(0);
   });
 });

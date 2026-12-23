@@ -78,6 +78,12 @@ describe('QuitSessionsPrompt and automations', () => {
     expect(screen.queryByText(LINE)).toBeNull();
   });
 
+  it('says nothing while another window stays open', async () => {
+    await list(true);
+    render(<QuitSessionsPrompt count={1} lastWindow={false} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
   it('says nothing when none is on', async () => {
     await list(false);
     render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
