@@ -1844,14 +1844,22 @@ export class MeshService {
     if (!at) return null;
     await this.#files!.large.refresh(at.o.projectId);
     const rows = this.#files!.large.rows(at.o.projectId);
-    const from = this.#onlyOtherDeviceOff();
-    return from ? rows.map((r) => (r.state === 'cant-now' ? { ...r, from } : r)) : rows;
+    return Promise.all(rows.map(async (r) => {
+      const from = r.state === 'cant-now' ? await this.#offHolder(at, r.path) : null;
+      return from ? { ...r, from } : r;
+    }));
   }
-  /** WHY only with exactly one other device: nothing says which of several holds a file, and a screen must not name the wrong one. */
-  #onlyOtherDeviceOff(): string | null {
+  /** Who to wait for: a device that is off, and either the only other one or the one that saved this version (the one seen last, if two share the name).
+   *  WHY never a device that is on: the screen says it is off. */
+  async #offHolder(at: { addedBy(rel: string): Promise<string | null> }, rel: string): Promise<string | null> {
     const others = this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId));
     const on = (this.#pathCarrier ?? this.#base)?.peersOn?.();
-    return others.length === 1 && on && !on.includes(toHex(others[0]!.deviceId)) ? others[0]!.name : null;
+    if (!on) return null;
+    const off = others.filter((d) => !on.includes(toHex(d.deviceId)));
+    if (others.length === 1) return off[0]?.name ?? null;
+    const adder = await at.addedBy(rel);
+    const seen = (d: (typeof off)[number]): number => this.seen.get(toHex(d.deviceId)) ?? this.seen.firstSeen(toHex(d.deviceId));
+    return off.filter((d) => d.name === adder).sort((a, b) => seen(b) - seen(a))[0]?.name ?? null;
   }
   /** The synced project that holds `file`, with its files that are not here and, for a file inside it, that file's path in the project. */
   async missingAt(file: string): Promise<{ folder: string; rel: string | null; rows: LargeRow[] } | null> {

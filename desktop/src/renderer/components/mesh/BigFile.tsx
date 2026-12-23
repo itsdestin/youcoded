@@ -5,7 +5,7 @@ import type { MeshProjectFile } from '../../../shared/mesh-devices-types';
 import { formatFileSize } from '../../../shared/remote-file-limits';
 import { Callout } from '../ui';
 import { DownloadIcon } from '../project-view/detail-tool-icons';
-import { getProjectFile, stopProjectFile } from './project-files';
+import { getProjectFile, stopProjectFile, type AwayFile } from './project-files';
 
 const movable = (f: MeshProjectFile): boolean => f.state === 'not-here' || f.state === 'downloading';
 
@@ -21,7 +21,7 @@ const sentence = (f: MeshProjectFile): string => {
 };
 
 /** WHY a span, not a button: it sits inside rows and cards that are themselves buttons. */
-function BigControl({ file, folder, size }: { file: MeshProjectFile; folder: string; size: 'card' | 'row' | 'chip' }) {
+function BigControl({ file, size }: { file: AwayFile; size: 'card' | 'row' | 'chip' }) {
   const box = size === 'card' ? 'w-11 h-11' : size === 'row' ? 'w-[22px] h-[22px]' : 'w-4 h-4';
   const glyph = size === 'card' ? 18 : size === 'row' ? 13 : 10;
   const stop = size === 'card' ? 16 : size === 'row' ? 9 : 7;
@@ -32,7 +32,7 @@ function BigControl({ file, folder, size }: { file: MeshProjectFile; folder: str
   const press = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    void (coming ? stopProjectFile : getProjectFile)(folder, file.path);
+    void (coming ? stopProjectFile : getProjectFile)(file);
   };
   return (
     <span
@@ -58,38 +58,44 @@ function BigControl({ file, folder, size }: { file: MeshProjectFile; folder: str
 }
 
 /** A card's picture area. */
-export function BigThumb({ file, folder, small }: { file: MeshProjectFile; folder: string; small?: boolean }) {
+export function BigThumb({ file, small }: { file: AwayFile; small?: boolean }) {
   return (
     <div className={`flex-1 min-h-0 w-full border-b border-edge-dim bg-inset flex flex-col items-center justify-center ${small ? 'gap-0.5' : 'gap-2'}`}>
       {movable(file)
-        ? <><BigControl file={file} folder={folder} size={small ? 'row' : 'card'} /><span className="text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span></>
+        ? <><BigControl file={file} size={small ? 'row' : 'card'} /><span className="text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span></>
         : <span className="text-2xl font-mono text-fg-muted uppercase">{file.path.split('.').pop()}</span>}
     </div>
   );
 }
 
+/** Over the old version's picture, while a newer one is not here: the row's size and control. */
+export function BigCorner({ file }: { file: AwayFile }) {
+  if (!movable(file)) return null;
+  return <div className="absolute right-1.5 bottom-1.5 rounded-full border border-edge-dim bg-panel pl-2 pr-1.5 py-1 flex"><BigEnd file={file} /></div>;
+}
+
 /** A row's right end: size, then the control, last on the line. */
-export function BigEnd({ file, folder }: { file: MeshProjectFile; folder: string }) {
+export function BigEnd({ file }: { file: AwayFile }) {
   if (!movable(file)) return null;
   return (
     <span className="shrink-0 flex items-center gap-2 -my-1">
       <span className="text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span>
-      <BigControl file={file} folder={folder} size="row" />
+      <BigControl file={file} size="row" />
     </span>
   );
 }
 
-export function BigChipEnd({ file, folder }: { file: MeshProjectFile; folder: string }) {
+export function BigChipEnd({ file }: { file: AwayFile }) {
   if (!movable(file)) return <span className="whitespace-nowrap text-2xs text-fg-muted">{bigLine(file)}</span>;
-  return <><span className="whitespace-nowrap text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span><BigControl file={file} folder={folder} size="chip" /></>;
+  return <><span className="whitespace-nowrap text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span><BigControl file={file} size="chip" /></>;
 }
 
 /** The file screen's body until the file is here. */
-export function BigViewer({ file, folder }: { file: MeshProjectFile; folder: string }) {
+export function BigViewer({ file }: { file: AwayFile }) {
   return (
     <div className="h-full flex flex-col items-center justify-center gap-2 px-4">
       {movable(file)
-        ? <><BigControl file={file} folder={folder} size="card" /><span className="text-xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span></>
+        ? <><BigControl file={file} size="card" /><span className="text-xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span></>
         : <Callout compact tone={file.state === 'cant-now' ? 'info' : 'warning'} className="w-full max-w-md">{sentence(file)}</Callout>}
     </div>
   );

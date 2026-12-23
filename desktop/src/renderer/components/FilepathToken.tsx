@@ -99,7 +99,7 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label, attach
       <span className={`${meshFile ? 'whitespace-nowrap ' : ''}font-mono text-[0.85em] text-fg group-hover:underline underline-offset-2 decoration-fg-muted`}>
         {name}
       </span>
-      {meshFile && cwd && <BigChipEnd file={meshFile} folder={cwd} />}
+      {meshFile && <BigChipEnd file={meshFile} />}
     </button>
     </Tooltip>
   );

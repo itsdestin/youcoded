@@ -610,6 +610,14 @@ export class MeshProject {
       return out;
     });
   }
+  /** The name of the device whose save put the current version of `rel` into the history, so it had the file then. */
+  addedBy(rel: string): Promise<string | null> {
+    return this.serial(async () => {
+      const head = await this.head(); if (!head) return null;
+      const author = (await this.sgit.run(['log', '-1', '--format=%an', head, '--', rel], { ok: true })).out.trim();
+      return /^YouCoded Sync \((.*)\)$/.exec(author)?.[1] ?? null;
+    });
+  }
   /** A file on this disk whose bytes are exactly `sha`, and which the history names: the only thing another device is ever given. */
   private async largeSource(sha: string): Promise<string | null> {
     for (const [rel, n] of await this.headNotes()) {

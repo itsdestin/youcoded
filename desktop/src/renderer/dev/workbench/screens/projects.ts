@@ -62,6 +62,7 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files#big-grid-phone', 'view'), viewport: { width: 390, height: 844 }, params: { bigfile: 'coming', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'Grid view' } }] },
   { ...pr('projects/files#big-grid-get-phone', 'view'), viewport: { width: 390, height: 844 }, params: { bigfile: 'get', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'Grid view' } }] },
   { ...pr('projects/files#big-grid-pc', 'view'), params: { bigfile: 'coming' }, open: [{ do: 'click', target: { role: 'radio', label: 'Grid view' } }] },
+  { ...pr('projects/files#big-grid-newer-pc', 'view'), params: { bigfile: 'newer', bigpath: 'README.md' }, open: [{ do: 'click', target: { role: 'radio', label: 'Grid view' } }] },
   // The same file on the chat's own surfaces: the files panel, and the chips and cards in the chat.
   { ...pr('chat/files#big-coming', 'pane'), params: { bigfile: 'coming', bigpath: 'docs/reports/scroll-perf-report.md' } },
   { ...pr('chat#big-coming', 'view'), params: { bigfile: 'coming', bigpath: 'docs/reports/scroll-perf-report.md' }, open: [{ do: 'click', target: { role: 'button', labelStarts: 'Deliverables' } }] },

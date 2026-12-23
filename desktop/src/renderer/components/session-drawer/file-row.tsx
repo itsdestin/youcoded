@@ -33,7 +33,7 @@ function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sess
   // `onRemove={discovered ? undefined : …}` made) rather than as a separate
   // prop, so every prop this component takes stays either data or the one
   // shared stable handler — exactly what the memo below needs.
-  const meshFile = useProjectFile(projectRoot, artifact.kind === 'internal' ? artifact.path : null);
+  const meshFile = useProjectFile(projectRoot, artifact.kind === 'internal' ? artifact.path : artifact.absolutePath);
   const canRemove = !(artifact as any).discovered;
 
   return (
@@ -58,7 +58,7 @@ function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sess
             <span className={`font-medium text-xs truncate ${isDeleted ? 'line-through' : ''}`}>{fileName}</span>
             <div className="text-3xs text-fg-muted">{(meshFile && !meshFile.hasOld && bigLine(meshFile)) || <>{statusWord} · {relTime}</>}</div>
           </div>
-          {meshFile && <BigEnd file={meshFile} folder={projectRoot} />}
+          {meshFile && <BigEnd file={meshFile} />}
         </div>
       </button>
       </Tooltip>

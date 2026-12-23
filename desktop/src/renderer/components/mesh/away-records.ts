@@ -13,14 +13,14 @@ const record = (path: string): ArtifactRecord => ({
 export function withAwayFiles(listed: ArtifactRecord[], files: ReadonlyMap<string, MeshProjectFile>, dir: string | null): ArtifactRecord[] {
   if (!files.size) return listed;
   const have = new Set(listed.map((a) => a.path.replace(/\\/g, '/')));
-  const more = [...files.values()].filter((f) => !f.hasOld && !have.has(f.path) && (dir === null || parent(f.path) === dir));
-  return more.length ? [...listed, ...more.map((f) => record(f.path))] : listed;
+  const more = [...files].filter(([path, f]) => !f.hasOld && !have.has(path) && (dir === null || parent(path) === dir));
+  return more.length ? [...listed, ...more.map(([path]) => record(path))] : listed;
 }
 
 /** A folder holding only such files is not on this disk either. */
 export function withAwayFolders(listed: FolderSummary[], files: ReadonlyMap<string, MeshProjectFile>, dir: string): FolderSummary[] {
   if (!files.size) return listed;
-  const page = folderPageFromRecords([...files.values()].filter((f) => !f.hasOld).map((f) => record(f.path)), dir);
+  const page = folderPageFromRecords([...files].filter(([, f]) => !f.hasOld).map(([path]) => record(path)), dir);
   if (!page.ok) return listed;
   const have = new Set(listed.map((f) => f.path.replace(/\\/g, '/')));
   const more = page.folders.filter((f) => !have.has(f.path));

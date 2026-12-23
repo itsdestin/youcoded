@@ -40,6 +40,8 @@ describe('fetching a large file', () => {
     await w.devs.get('B')!.transport.large.refresh('p1');
     expect(w.devs.get('B')!.transport.large.rows('p1')).toEqual([{ path: 'v.mp4', size: v.length, state: 'not-here', done: 0, hasOld: false }]);
     expect(fs.existsSync(file(w, 'B', 'v.mp4'))).toBe(false);
+    // the device that saved it is who a waiting row can name
+    expect(await w.devs.get('B')!.project.addedBy('v.mp4')).toBe('A');
     expect(await w.devs.get('B')!.transport.large.get('p1', 'v.mp4')).toBe(true);
     await until(w, () => has(w, 'B', 'v.mp4', v));
   }, 900_000);

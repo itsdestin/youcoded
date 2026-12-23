@@ -289,9 +289,10 @@ export async function openFilepath(
     // A large file of this project that is not on this device yet: its screen offers the download.
     const away = hasProjectFiles() ? await lookUpProjectFile(folder, path) : undefined;
     if (!isCurrent()) return;
-    if (away && !away.hasOld) {
-      const rel = inFolder(folder, path)!;
-      show({ id: rel, path: rel, kind: 'internal', absolutePath: null, lastModified: '', status: 'active', versions: [], comments: [], tags: [], discovered: true } as ArtifactRecord);
+    if (away && !away.file.hasOld) {
+      // Beside the chat's folder, but in the same project: named by where it is.
+      const rel = inFolder(folder, away.absolute);
+      show({ id: rel ?? away.absolute, path: rel ?? away.absolute, kind: rel ? 'internal' : 'external', absolutePath: rel ? null : away.absolute, lastModified: '', status: 'active', versions: [], comments: [], tags: [], discovered: true } as ArtifactRecord);
       return;
     }
 

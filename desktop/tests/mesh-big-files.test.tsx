@@ -4,12 +4,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, waitFor, fireEvent, renderHook } from '@testing-library/react';
 import { FilesTab } from '../src/renderer/components/project-view/tabs/FilesTab';
-import { useGetOnOpen, inFolder } from '../src/renderer/components/mesh/project-files';
+import { useGetOnOpen, useProjectFile, inFolder } from '../src/renderer/components/mesh/project-files';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { folderPageFromRecords } from '../src/shared/artifacts/folder-page';
 import type { MeshProjectFile } from '../src/shared/mesh-devices-types';
 
 const row = (more: Partial<MeshProjectFile>): MeshProjectFile => ({ path: 'scans.pdf', size: 48_000_000, state: 'not-here', done: 0, hasOld: false, ...more });
+const away = (more: Partial<MeshProjectFile>) => ({ ...row(more), root: '/proj' });
 let files: MeshProjectFile[] = [];
 const getProjectFile = vi.fn(async () => ({ ok: true }));
 const stopProjectFile = vi.fn(async () => ({ ok: true }));
@@ -19,7 +20,7 @@ let io: ReturnType<typeof installFiringIntersectionObserver>;
 beforeEach(() => {
   io = installFiringIntersectionObserver();
   (window as any).claude = {
-    mesh: { projectFiles: async () => ({ ok: true, files }), getProjectFile, stopProjectFile },
+    mesh: { projectFiles: async () => ({ ok: true, root: '/proj', files }), getProjectFile, stopProjectFile },
     artifacts: {
       listAllFiles: async () => ({ ok: true, files: [] }),
       listFolder: async (_id: string, dir: string, opts: any) => folderPageFromRecords([], dir, opts),
@@ -60,10 +61,24 @@ describe('a large file that is not on this device', () => {
     expect(queryByRole('button', { name: /Download|Stop/ })).toBeNull();
   });
 
+  it('comes alive by itself once a waiting one can come', async () => {
+    files = [row({ state: 'cant-now' })];
+    const { findByRole, findByText } = tab();
+    await findByText(/Waiting/);
+    files = [row({ state: 'downloading' })];
+    await findByRole('button', { name: 'Stop' }, { timeout: 8000 });
+  }, 12_000);
+
+  it('is found from a folder inside the project, or beside it', async () => {
+    files = [row({ path: 'sub/a.pdf' }), row({ path: 'b.pdf' })];
+    const { result } = renderHook(() => [useProjectFile('/proj/sub', 'a.pdf'), useProjectFile('/proj/sub', '../b.pdf'), useProjectFile('/proj/sub', 'b.pdf')]);
+    await waitFor(() => expect(result.current.map((f) => f?.path)).toEqual(['sub/a.pdf', 'b.pdf', undefined]));
+  });
+
   it('starts once when opened, and stays stopped after that', () => {
-    const { rerender } = renderHook(({ f }) => useGetOnOpen('/proj', f, 'one'), { initialProps: { f: row({}) } });
-    rerender({ f: row({ state: 'downloading' }) });
-    rerender({ f: row({ state: 'not-here' }) });
+    const { rerender } = renderHook(({ f }) => useGetOnOpen(f, 'one'), { initialProps: { f: away({}) } });
+    rerender({ f: away({ state: 'downloading' }) });
+    rerender({ f: away({ state: 'not-here' }) });
     expect(getProjectFile).toHaveBeenCalledTimes(1);
   });
 

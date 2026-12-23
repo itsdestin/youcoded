@@ -4,7 +4,7 @@
 // folder belong to the Session Drawer. A deleted file is badged with the plain word "deleted".
 import { fileKind } from '../../../../shared/artifacts/categorization';
 import { FileKindIcon } from '../icons';
-import { bigLine, BigThumb, BigEnd } from '../../mesh/BigFile';
+import { bigLine, BigThumb, BigEnd, BigCorner } from '../../mesh/BigFile';
 import { useProjectFiles, useProjectFile } from '../../mesh/project-files';
 import { withAwayFiles, withAwayFolders } from '../../mesh/away-records';
 import { announceFailed } from '../../../utils/announce';
@@ -563,11 +563,12 @@ function FilesTabImpl({
           } ${isDeleted ? 'opacity-60' : ''}`}
           onClick={() => openFile(a)}
         >
-          {away(a) ? <BigThumb file={away(a)!} folder={project.path} /> : <ArtifactThumbnail
+          {away(a) ? <BigThumb file={away(a)!} /> : <ArtifactThumbnail
             artifact={a}
             projectPath={project.path}
             className={`flex-1 min-h-0 w-full border-b border-edge-dim ${isDeleted ? 'grayscale' : ''}`}
           />}
+          {meshFiles.get(a.path)?.hasOld && <div className="relative w-full h-0"><BigCorner file={meshFiles.get(a.path)!} /></div>}
           {isDeleted && (
             <span
               className="absolute top-2 right-2 px-1.5 py-0.5 text-3xs font-semibold bg-canvas/80 border border-edge rounded text-fg-2"
@@ -630,7 +631,7 @@ function FilesTabImpl({
             {a.lastModified ? relTime(a.lastModified) : ''}
           </span>
           {/* A fixed slot while anything waits, so the time column stays in line. */}
-          {meshFiles.size > 0 && <span className="shrink-0 sm:w-24 flex justify-end">{meshFiles.get(a.path) && <BigEnd file={meshFiles.get(a.path)!} folder={project.path} />}</span>}
+          {meshFiles.size > 0 && <span className="shrink-0 sm:w-24 flex justify-end">{meshFiles.get(a.path) && <BigEnd file={meshFiles.get(a.path)!} />}</span>}
         </button>
       </Tooltip>
     );

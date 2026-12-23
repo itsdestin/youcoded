@@ -5,7 +5,7 @@
 //    without being deliverables), visually distinct from a tool group.
 //  - A sideways filmstrip with fades; collapsible, closed by default.
 //  - Tiles open through useOpenFilepath, so untracked files still open.
-import { bigLine, BigThumb } from './mesh/BigFile';
+import { bigLine, BigThumb, BigCorner } from './mesh/BigFile';
 import { useProjectFile } from './mesh/project-files';
 import { announceFailed } from '../utils/announce';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -169,13 +169,14 @@ function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-wel
       className={`group flex flex-col w-full min-w-0 text-left rounded-lg ${tileBg} border border-edge hover:border-fg-muted overflow-hidden transition-colors ${failed ? 'opacity-70' : ''}`}
     >
       <div className={`relative w-full ${narrow ? 'h-16' : 'h-28'} border-b border-edge`}>
-        {away && cwd ? <div className="w-full h-full flex flex-col"><BigThumb file={away} folder={cwd} small={narrow} /></div> : <ArtifactThumbnail
+        {away ? <div className="w-full h-full flex flex-col"><BigThumb file={away} small={narrow} /></div> : <ArtifactThumbnail
           artifact={record}
           projectPath={projectPath}
           bgClass="bg-canvas"
           className="w-full h-full"
           skipRead={watched}
         />}
+        {meshFile?.hasOld && <BigCorner file={meshFile} />}
         {sending && (
           // Not confirmed yet: don't look finished.
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/70 text-2xs font-medium text-fg-muted animate-pulse">

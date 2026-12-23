@@ -362,7 +362,8 @@ export interface MeshProjectFile {
   /** With `no-room`: free space on this device. */
   free?: number;
 }
-export type MeshProjectFilesResult = { ok: true; files: MeshProjectFile[] } | { ok: false; failure: { reason: 'off' | 'not-synced' | 'error' } };
+/** `root` is the synced project holding the folder asked about (it may be the folder itself); rows are paths inside it. */
+export type MeshProjectFilesResult = { ok: true; root: string; files: MeshProjectFile[] } | { ok: false; failure: { reason: 'off' | 'not-synced' | 'error' } };
 
 export interface MeshChannelTypes {
   'mesh:state': { request: void; response: MeshState };

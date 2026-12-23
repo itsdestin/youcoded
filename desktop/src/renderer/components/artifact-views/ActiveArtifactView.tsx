@@ -215,9 +215,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     ?? (content === null ? { phase: 'missing' } : { phase: 'ready' });
   const absolutePath = contentInfo?.resolvedPath ?? absoluteArtifactPath(projectRoot, artifact);
   // A large file of a synced project that is not here yet. With an older version here, that one opens as usual.
-  const meshFile = useProjectFile(projectRoot, artifact.kind === 'internal' ? artifact.path : null);
+  const meshFile = useProjectFile(projectRoot, artifact.kind === 'internal' ? artifact.path : artifact.absolutePath);
   const notHere = meshFile && !meshFile.hasOld ? meshFile : undefined;
-  useGetOnOpen(projectRoot, notHere, `${projectRoot}\0${artifact.path}`);
+  useGetOnOpen(notHere, `${projectRoot}\0${artifact.path}`);
   // Once it has arrived, read it.
   const wasNotHere = useRef<string | null>(null);
   useEffect(() => {
@@ -750,7 +750,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     && typeof contentInfo.sizeBytes === 'number'
     && isTextContentViewer(ViewerComponent);
 
-  if (notHere) return <BigViewer file={notHere} folder={projectRoot} />;
+  if (notHere) return <BigViewer file={notHere} />;
   // Read states are rendered here once for every viewer. A live editor stays on screen.
   if (!editing && readState.phase === 'loading') {
     // Local reads take milliseconds, so this is usually one frame.
