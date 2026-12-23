@@ -5,6 +5,15 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // The message box's "@" file list and the card a very long paste becomes.
+  chat('chat/at-files', 'view'),
+  { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/none', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/typed#phone', 'view', 'narrow'), mark: 'chat/at-files', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted', 'view'), session: 'wb-1' },
+  { ...chat('chat/pasted#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted-open', 'dialog'), session: 'wb-1' },
+  { ...chat('chat/pasted-open#phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // Read aloud part-way through (readAloudDemo).
   { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' } },
   // Other Read aloud states (tts-mock.ts).
@@ -213,6 +222,10 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/games', 'pane'),
   { ...chat('chat/browser', 'pane', 'browser'), params: { browser: 'working' } },
   { ...chat('chat/browser#explainer', 'pane', 'browser'), params: { browser: 'explainer' } },
+  { ...chat('chat/browser#asked', 'pane', 'browser'), params: { browser: 'working' }, open: ['Ask about this'] },
+  { ...chat('chat/browser#asked-address', 'pane', 'browser'), params: { browser: 'nothing' }, open: ['Ask about this'] },
+  { ...chat('chat/browser#picture', 'pane', 'browser'), params: { browser: 'working' }, open: ['Add a picture of this page'] },
+  { ...chat('chat/browser#asked-narrow', 'pane', 'browser', 'narrow'), params: { browser: 'working' }, open: ['Ask about this'], viewport: { width: 390, height: 844 } },
   { ...chat('chat/browser#starting', 'pane', 'browser'), params: { browser: 'starting' } },
   { ...chat('chat/browser#error', 'pane', 'browser', 'error-state'), params: { browser: 'error' } },
   { ...chat('chat/browser#protection-off', 'pane', 'browser'), params: { browser: 'sandbox' } },
@@ -240,6 +253,12 @@ export const CHAT: readonly ScreenEntry[] = [
     escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
+  // The new-chat form's plain terminal (the computer only), and the Skip permissions switch once Settings unlocks it.
+  { name: 'welcome#model-list', tags: ['view'], scenario: 'empty', open: ['Model'] },
+  { name: 'welcome#terminal', tags: ['view'], scenario: 'empty', open: ['Model', 'Terminal · No assistant'] },
+  { name: 'welcome#terminal-start', tags: ['view'], scenario: 'empty', open: ['Model', 'Terminal · No assistant', 'Start with'] },
+  { name: 'welcome#terminal-narrow', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, open: ['Model', 'Terminal · No assistant'] },
+  { name: 'welcome#skip-unlocked', tags: ['view'], scenario: 'empty', params: { skipUnlocked: '1' } },
   // The one start screen phones keep: with past chats, a phone opens the newest.
   { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   { name: 'projects', tags: ['view', 'projects'] },
@@ -366,6 +385,16 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/background#native', 'dialog'), session: 'wb-2', params: { seed: 'bubbles-background-native' } },
   { ...chat('chat#manage-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-manage-cc' } },
   { ...chat('chat#manage-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-manage-native' } },
+  // Work handed to an outside agent: the hand-off ask, a step's ask, and how runs end.
+  { ...chat('chat#linked-agents-ask', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-ask' } },
+  { ...chat('chat#linked-agents-ask-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-ask' }, viewport: { width: 390, height: 844 } },
+  { ...chat('chat#linked-agents-step', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-step' } },
+  { ...chat('chat#linked-agents-step-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-step' }, viewport: { width: 390, height: 844 } },
+  { ...chat('chat#linked-agents', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' } },
+  { ...chat('chat#linked-agents-report', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, open: ['Asked other agents…', 'Asked OpenCode · Fix…'] },
+  { ...chat('chat#linked-agents-not-signed-in', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, open: ['Asked other agents…', 'Asked Gemini CLI…'] },
+  { ...chat('chat#linked-agents-stopped', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, open: ['Asked other agents…', 'Asked OpenCode, which did not finish…'] },
+  { ...chat('chat#linked-agents-timed-out-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, viewport: { width: 390, height: 844 }, open: ['Asked other agents…', 'Asked Hermes…'] },
   { ...chat('chat/update', 'dialog'), params: { update: 'available' } },
   { ...chat('chat/update#up-to-date', 'dialog'), params: { update: 'none' } },
   { ...chat('chat#update-ready', 'view'), params: { update: 'ready' } },
@@ -396,6 +425,18 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/files/open/a-launch-brief#git-review', 'pane', 'viewer'), mark: 'chat/files',
     open: ['Review changes', '▸ a1b2c3d chat: cache the per-session selector…', { do: 'hover', target: { role: 'button', labelStarts: '▸ a1b2c3d chat: cache the per-session selector' } }] },
   { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'] },
+  // A text file's header carries "Earlier versions"; Office files keep their own history.
+  chat('chat/files/open/a-sent-report', 'pane', 'viewer'),
+  { ...chat('chat/files/open/a-sent-report#phone', 'pane', 'viewer', 'narrow'), viewport: { width: 390, height: 844 } },
+  // A file that was deleted, with a kept copy to bring back.
+  { ...chat('chat/files/open/a-sent-report#gone', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { versions: 'missing' } },
+  // Earlier versions of a file the assistant changed (use-file-versions-screen.ts).
+  chat('chat/files/versions', 'dialog', 'viewer'),
+  { ...chat('chat/files/versions#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
+  { ...chat('chat/files/versions#none', 'dialog', 'viewer'), params: { versions: 'none' } },
+  { ...chat('chat/files/versions#missing', 'dialog', 'viewer'), params: { versions: 'missing' } },
+  { ...chat('chat/files/versions#restore-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.restoreVersion' }, open: ['Restore'] },
+  { ...chat('chat/files/versions#load-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.versions' } },
   chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'),
   // Exercises the real Add comment action, not a seeded draft.
   { ...chat('chat/files/open/a-q3-sales-comments#new-comment', 'pane', 'viewer'),

@@ -25,6 +25,7 @@ export const WORKER_ENTRIES = [
   'main/chatsearch-index/search-worker.ts',
   'main/session-discovery-worker.ts',
   'main/image-resize-worker.ts',
+  'main/harness/office-text-worker.ts',
   'main/harness/tools/diff-worker.ts',
 ];
 const MAIN_ENTRY = 'main/headless/ios-main.ts';

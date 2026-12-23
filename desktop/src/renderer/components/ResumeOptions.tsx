@@ -19,9 +19,11 @@ export type ResumeHandler = (
 ) => void | boolean | Promise<void | boolean>;
 
 /** Launch choices, held as long as the host is open. */
-export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?: boolean) {
+export function useResumeOptions(defaultModel?: string, skipUnlocked?: boolean) {
   const [model, setModel] = useState<string>(defaultModel || 'sonnet');
-  const [dangerous, setDangerousRaw] = useState(defaultSkipPermissions || false);
+  // `skipUnlocked` (Settings) shows the switch, which starts off; with the unlock off nothing skips.
+  const [skipSwitch, setDangerousRaw] = useState(false);
+  const dangerous = !!skipUnlocked && skipSwitch;
   // First-time Skip permissions warning.
   const { gate, dialog } = useFirstTimeGate('skip-permissions');
   // Never auto-launch a native binding. Owned by its conversation, else the next picker won't
@@ -41,7 +43,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
   /** Fresh choices for `s`, or app defaults. */
   const resetFor = (s: PastSession | null) => {
     setModel(s ? modelForRow(s) : (defaultModel || 'sonnet'));
-    setDangerousRaw(defaultSkipPermissions || false);
+    setDangerousRaw(false);
     setNewWindow(false);
     setBinding(null);
   };
@@ -81,7 +83,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
     }
   };
 
-  return { choiceFor, select, dangerous, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
+  return { choiceFor, select, skipUnlocked: !!skipUnlocked, dangerous, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
 }
 
 export type ResumeOptionsApi = ReturnType<typeof useResumeOptions>;
@@ -129,8 +131,8 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
           />
         </div>}
 
-        {/* Claude Code only. */}
-        {isClaudeCode(s.provider) && (
+        {/* Claude Code only, once Settings unlocks it. */}
+        {isClaudeCode(s.provider) && options.skipUnlocked && (
           <>
             <div className="flex items-center justify-between">
               {/* Same words in the aria-label, titles and hints. */}

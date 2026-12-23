@@ -103,7 +103,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> => {
     const info = await createWithAgyNotice(buildSessionCreateArgs({
       // The buddy's forms offer Antigravity too.
-      name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude', model, skipPermissions: dangerous, binding, preset,
+      name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' || provider === 'shell' ? provider : 'claude', model, skipPermissions: dangerous, binding, preset,
     })).catch((e: unknown) => { if (e instanceof AgyNoticeDeclined) return 'declined' as const; throw e; });
     if (info === 'declined') return 'declined'; // cancelled: the form comes back
     if (info?.id) select(info.id);
@@ -188,7 +188,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           {/* WHY provider: without it a YouCoded-runtime or Antigravity chat is sent to (and stopped on) a terminal it does not have. */}
-          <InputBar sessionId={viewedSession} provider={(current as any)?.provider} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          <InputBar sessionId={viewedSession} folder={current?.cwd} provider={(current as any)?.provider} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
       </div>
       </CompactSurfaceContext.Provider>

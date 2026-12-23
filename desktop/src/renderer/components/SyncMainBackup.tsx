@@ -9,7 +9,7 @@ import { summarizeSpaceSyncError } from './sync-space-error-summary';
 import { DevicesTab, type DeviceRow } from './SyncDevicesTab';
 import type { SyncStatus } from './sync-backup-types';
 import type { FailAction } from './use-sync-action-failure';
-import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, SectionLabel, Toggle } from './ui';
+import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, SectionLabel, Toggle } from './ui';
 
 // Survives popup openings so the Conversations count does not flash 0.
 let conversationsCache: PastSession[] | null = null;
@@ -27,7 +27,9 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   // spacesStatus has no live in-progress signal, so track our own syncNow().
   const [spacesSyncing, setSpacesSyncing] = useState(false);
   // Cross-device sync spaces, separate from the backups. Refetched on every engine event.
+  // null = not read yet: the card says it is checking, never "off".
   const [spacesStatus, setSpacesStatus] = useState<any>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   // Error from the enable toggle itself; shown where engine errors are.
   const [spacesError, setSpacesError] = useState<string | null>(null);
   // The first enable creates GitHub repos and takes seconds. The direction is kept so "Setting up…" shows only for an
@@ -45,9 +47,10 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   useEffect(() => { spacesEnabledRef.current = !!spacesStatus?.enabled; }, [spacesStatus]);
 
   const [showSyncDetails, setShowSyncDetails] = useState(false);
-  // Load sync-spaces status now and on every engine event. A rejected call just leaves the section empty.
+  // Load sync-spaces status now and on every engine event. A later failure keeps the last answer on screen.
   const refreshSpacesStatus = useCallback(async () => {
-    try { setSpacesStatus(await (window as any).claude.syncSpaces.status()); } catch {}
+    try { setSpacesStatus(await (window as any).claude.syncSpaces.status()); setStatusError(null); }
+    catch (e) { setStatusError(plainMessage(e)); }
   }, []);
   useEffect(() => {
     void refreshSpacesStatus();
@@ -195,7 +198,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     .filter(e => e.type !== 'hub-status' && e.type !== 'projects-changed');
 
   return {
-    spacesStatus, spacesError, githubStatus, enabling, spacesSyncing, showConnectGithub, setShowConnectGithub,
+    spacesStatus, statusError, refreshSpacesStatus, spacesError, githubStatus, enabling, spacesSyncing, showConnectGithub, setShowConnectGithub,
     showSyncDetails, setShowSyncDetails, countTab, setCountTab, devices, conversations, visibleSpaceEvents,
     handleGithubConnected, handleSpacesEnable, handleRenameDevice, handleRemoveDevice, runSpacesSyncNow,
   };
@@ -203,7 +206,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
 
 export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMainBackup>; status: SyncStatus | null }) {
   const {
-    spacesStatus, spacesError, githubStatus, enabling, spacesSyncing, setShowConnectGithub, showSyncDetails,
+    spacesStatus, statusError, refreshSpacesStatus, spacesError, githubStatus, enabling, spacesSyncing, setShowConnectGithub, showSyncDetails,
     setShowSyncDetails, countTab, setCountTab, devices, conversations, visibleSpaceEvents,
     handleSpacesEnable, handleRenameDevice, handleRemoveDevice, runSpacesSyncNow,
   } = main;
@@ -228,7 +231,10 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     syncing: spacesSyncing,
   });
 
+  const unread = !spacesStatus && !enabling;
+
   const dot =
+    unread ? 'bg-fg-muted/40' :
     hk === 'setup' ? 'bg-blue-400 animate-pulse' :
     hk === 'off' ? 'bg-fg-muted/40' :
     hk === 'waiting-github' ? 'bg-amber-700' :
@@ -238,6 +244,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     'bg-green-400';
 
   const title =
+    unread ? 'Checking…' :
     hk === 'setup' ? 'Setting up…' :
     hk === 'off' ? 'Backup & sync is off' :
     hk === 'waiting-github' ? 'Waiting on GitHub' :
@@ -258,6 +265,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
   // message-standards.md).
   const errorSummary = errorMsg ? summarizeSpaceSyncError(errorMsg as string, engineError?.errorCode) : null;
   const sub =
+    unread ? '' :
     hk === 'setup' ? 'Creating your private repositories — a few seconds.' :
     hk === 'off' ? 'Turn on to back up and sync across your devices' :
     hk === 'waiting-github' ? 'Connect your account to start syncing' :
@@ -325,6 +333,13 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
   ) : null;
 
   const conflict = enabled && visibleSpaceEvents.some((e: any) => e.type === 'conflict');
+  // The copies this run made: a warning that names no file cannot be acted on. A chat's copy goes by its title.
+  const conflictNames = [...new Set(visibleSpaceEvents.flatMap((e: any) => (e.type === 'conflict' ? (e.copies ?? []) as string[] : [])))]
+    .map(rel => {
+      const chat = (rel.replace(/\\/g, '/').split('/').pop() ?? '').match(/^(.*?)( \(from .*\))\.jsonl?$/);
+      const title = chat && conversations?.find(c => c.sessionId === chat[1])?.name;
+      return title ? `${title}${chat[2]}` : rel;
+    });
   const notice = enabled ? [...visibleSpaceEvents].reverse().find((e: any) => e.type === 'notice') : null;
   // Named by conversation title when the file is a known transcript, else by path.
   const oversizeLine = enabled ? oversizeNotice(spacesStatus as unknown as SyncStatusData | null) : null;
@@ -340,6 +355,9 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     <SectionLabel className="mb-2">Main backup</SectionLabel>{/* A label, never a card, first under the title. */}
     <div className={`${CARD_LEVEL_1} overflow-hidden`}>
       <div className="p-3 space-y-2.5">
+        {unread && statusError ? (
+          <ErrorState mode="recoverable" message="Couldn't check whether sync is on." details={statusError} onRetry={() => void refreshSpacesStatus()} />
+        ) : (
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex items-start gap-2.5">
             <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dot}`} />
@@ -352,11 +370,12 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
           <Toggle
             checked={toggleOn}
             onChange={(next) => void handleSpacesEnable(next)}
-            disabled={!!enabling}
+            disabled={!!enabling || unread}
             className="mt-0.5"
-            title={enabled ? 'Cross-device sync on — click to turn off' : 'Cross-device sync off — click to turn on'}
+            title={unread ? 'Checking cross-device sync' : enabled ? 'Cross-device sync on — click to turn off' : 'Cross-device sync off — click to turn on'}
           />
         </div>
+        )}
         {/* Same box, no divider. */}
         {cta && (
           <div className="flex items-center justify-end gap-2">{cta}</div>
@@ -454,6 +473,12 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
             {conflict && (
               <Callout tone="warning">
                 Conflicting changes were saved in separate files. Look for “(from …)” in their names.
+                {conflictNames.length > 0 && (
+                  <div className="mt-1.5 space-y-0.5">
+                    {conflictNames.slice(0, 5).map(n => <div key={n} className="text-xs break-words">{n}</div>)}
+                    {conflictNames.length > 5 && <div className="text-xs">+ {conflictNames.length - 5} more</div>}
+                  </div>
+                )}
               </Callout>
             )}
             {notice && <p className="text-xs text-fg-muted">{notice.message}</p>}
