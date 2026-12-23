@@ -11,7 +11,7 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { MicIcon } from './Icons';
 import { PanelIcon } from './panel-icon-button';
 import { SpeakerGlyph } from './media/MediaFileBox';
-import type { VoiceReadiness } from '../../shared/voice-types';
+import { VOICE_NO_SPACE_START, type VoiceReadiness } from '../../shared/voice-types';
 import type { VoiceNotice, VoicePhase } from '../hooks/useVoiceInput';
 
 /**
@@ -56,11 +56,18 @@ interface Props {
   seconds: number;
   error: string | null;
   notice?: VoiceNotice | null;
+  /** Counts presses the microphone refused; each one opens the card. */
+  refused?: number;
+  /** The error is why voice typing never started (another window is listening, the engine would not come up). */
+  startFailed?: boolean;
   disabled?: boolean;
   onStart: () => void;
   onStop: () => void;
   onDownload: () => void;
-  onRecheck: () => void;
+  /** Answers whether the mic can listen now. */
+  onRecheck: () => void | Promise<boolean>;
+  /** The mic itself was refused, missing or busy (not: this computer has no speech engine). */
+  micBlocked?: boolean;
   onClearError: () => void;
   onReady?: () => void;
   /** Given only where this device can record; right-click, long-press or the menu key then opens the two-item menu. */
@@ -122,6 +129,10 @@ function Spinner() {
   );
 }
 
+// Failures the app words itself, safe to show as the card's sentence; anything else stays under Details behind the
+// general one. A phone adds its error's name in brackets, which goes under Details too.
+const OWN_REASON = /^(?:Voice typing is already listening in another YouCoded window\. Stop it there first\.|Voice stopped because the microphone stopped sending sound\.|Voice stopped responding — nothing came back for \d+ seconds\. The microphone was closed\.|Your phone's speech recognition stopped responding\. Anything it had already heard is in the box\.|(?:Your phone's speech recognition [^().]+\.|Your phone could not record from the microphone\.|Microphone permission was not granted\.)(?= \(ERROR_))/;
+
 const firstLine = (t: string) => t.split('\n')[0];
 const restLines = (t: string) => t.split('\n').slice(1).join('\n').trim();
 
@@ -134,7 +145,7 @@ function ErrorDetails({ text, className = '' }: { text: string; className?: stri
   );
 }
 
-export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady, onAttachRecording }: Props) {
+export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, startFailed = false, disabled, onStart, onStop, onDownload, onRecheck, micBlocked = false, onClearError, onReady, onAttachRecording }: Props) {
   const [open, setOpen] = useState(false);
   // Shares the cards' position, click-away and Escape handling.
   const [menu, setMenu] = useState(false);
@@ -217,15 +228,21 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   // Open the card so the error is read.
   useEffect(() => { if (error) setOpen(true); }, [error]);
   useEffect(() => { if (notice) setOpen(true); }, [notice]);
+  const seenRefused = useRef(refused);
+  useEffect(() => { if (refused !== seenRefused.current) { seenRefused.current = refused; setOpen(true); } }, [refused]);
 
   const handleClick = (fromMenu = false) => {
     if (longPressed.current) { longPressed.current = false; return; }   // the press that opened the menu must not also start listening
     if (menu && !fromMenu) { setMenu(false); return; }
-    if (error) { setOpen((v) => !v); return; }
-    // With a "nothing was heard" card up, the mic means try again.
-    if (notice && state === 'ready' && !listening) { onClearError(); setOpen(false); onStart(); return; }
+    // After a failed dictation, or a "nothing was heard" card, the mic means try again.
+    if ((error || notice) && state === 'ready' && !listening) { onClearError(); setOpen(false); onStart(); return; }
     if (state === 'ready') {
       if (listening) onStop(); else onStart();
+      return;
+    }
+    if (micBlocked) {
+      // It may have been plugged in, allowed or freed since: look again, and listen if so.
+      void Promise.resolve(onRecheck()).then((ok) => { if (ok) { setOpen(false); onStart(); } else setOpen((v) => !v); });
       return;
     }
     setOpen((v) => !v);
@@ -234,9 +251,10 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   // An error while the engine is not yet installed can only be the download (voice-service.ts `download()`):
   // show the offer card with that reason and Retry.
   const downloadFailed = !!error && state === 'needs-download';
+  const diskFull = !!error?.startsWith(VOICE_NO_SPACE_START);
 
   const label = downloadFailed ? 'Voice download failed — see why'
-    : error ? 'Voice stopped — see why'
+    : error ? (state === 'ready' && !listening ? 'Voice stopped — tap to try again' : 'Voice stopped — see why')
     : notice && !listening ? 'Nothing was heard — tap to try again'
     : listening ? 'Stop listening'
     : phase === 'finishing' ? 'Finishing…'
@@ -259,13 +277,13 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         {/* Written out, not computed from `sizeMb`, so it does not shift when the engine pin moves. */}
         <p className="text-2xs text-fg-muted mt-2">One-time download: about 650 MB.</p>
         {downloadFailed ? (
-          // The computer's own words go under Details; the sentence is fixed.
+          // The computer's own words go under Details and the sentence is fixed, except a full disk, which is ours.
           <div className="mt-3 space-y-2">
             <ErrorState
-              message="The voice download didn't finish."
+              message={diskFull ? error : "The voice download didn't finish."}
               moreActions={[{ label: 'Not now', onClick: () => { onClearError(); setOpen(false); } }]}
               onRetry={onDownload}
-              details={error}
+              details={diskFull ? undefined : error}
             />
           </div>
         ) : (
@@ -290,15 +308,21 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
       </>
     );
   } else if (error) {
+    // The app's own sentences (a refused start's first line is one) are the message; anything else can carry exit
+    // codes and engine output, so it goes under Details.
+    const own = startFailed ? firstLine(error) : OWN_REASON.exec(error)?.[0];
+    const rest = own === error ? '' : startFailed ? restLines(error) : error;
     card = (
       <>
-        <p className="text-xs font-semibold text-fg mb-1.5">Voice stopped</p>
-        {/* The message can carry exit codes and engine output, so it goes under Details. */}
-        <p className="text-2xs text-fg-2 leading-snug">Voice input stopped before it finished.</p>
-        <ErrorDetails text={error} className="mt-2" />
-        <div className="flex justify-end gap-2 mt-3">
-          <Button variant="secondary" size="sm" onClick={() => { onClearError(); setOpen(false); }}>Dismiss</Button>
-        </div>
+        <p className="text-xs font-semibold text-fg mb-1.5">{startFailed ? 'Voice didn’t start' : 'Voice stopped'}</p>
+        <ErrorState
+          message={own ?? 'Voice input stopped before it finished.'}
+          details={rest || undefined}
+          onRetry={() => { onClearError(); setOpen(false); onStart(); }}
+          // A lost mic opens this card while the last words are still being written; a new start must wait for them.
+          busy={phase === 'finishing'}
+          moreActions={[{ label: 'Dismiss', onClick: () => { onClearError(); setOpen(false); } }]}
+        />
       </>
     );
   } else if (notice && state === 'ready' && !listening) {

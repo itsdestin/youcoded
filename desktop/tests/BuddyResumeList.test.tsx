@@ -38,6 +38,14 @@ async function start() {
 }
 
 describe('BuddyResumeList admission', () => {
+  it('has no Skip permissions switch, so the Settings unlock does not turn it on for a resume', async () => {
+    window.claude.defaults.get = vi.fn().mockResolvedValue({ model: 'sonnet', skipPermissions: true });
+    create.mockResolvedValue({ id: 'opened', status: 'active' });
+    await start();
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0].skipPermissions).toBe(false);
+  });
+
   it('shows retry after backend denial and only opens after a successful retry', async () => {
     create.mockResolvedValueOnce({ status: 'lease-denied', device: 'laptop' }).mockResolvedValueOnce({ id: 'opened', status: 'active' });
     const { onResumed } = await start();

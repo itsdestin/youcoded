@@ -316,6 +316,13 @@ describe('runHealthCheck — resolved warnings clear themselves', () => {
     expect(await codes()).not.toContain('OFFLINE');
   });
 
+  it('being offline is a warning, not a failing backup: it clears itself', async () => {
+    await setPrimarySync(true);
+    const { svc } = makeService(false);
+    await goOffline(svc);
+    expect((await readWarnings()).find((w) => w.code === 'OFFLINE')?.level).toBe('warn');
+  });
+
   it('needs two consecutive failed probes before crying offline', async () => {
     await setPrimarySync(true);
     const { svc, net } = makeService(false);

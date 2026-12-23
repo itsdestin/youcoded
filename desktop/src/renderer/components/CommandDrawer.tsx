@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { useUpdates } from '../state/updates-store';
+import UpdateCount from './marketplace/UpdateCount';
 import { announceFailed } from '../utils/announce';
 import { memoWhileClosed } from './memo-while-closed';
 import type { SkillEntry, CommandEntry } from '../../shared/types';
@@ -9,7 +11,7 @@ import { useScrollFade } from '../hooks/useScrollFade';
 import { useDrawerResize } from '../hooks/useDrawerResize';
 import { useEscClose } from '../hooks/use-esc-close';
 import { CARD_LEVEL_1, EmptyState, ErrorState, FilterChip, SectionLabel } from './ui';
-import { useDrawerFilter, type DrawerFilterStore } from '../state/drawer-filter-store';
+import { useDrawerFilter, type DrawerFilterStore, type DrawerKey } from '../state/drawer-filter-store';
 import { ScreenMark } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
@@ -40,10 +42,26 @@ interface Props {
   onOpenMarketplaceDetail?: (pluginId: string) => void;
 }
 
+const NO_MATCH = 3;
+/** How well what was typed after "/" matches one of an entry's names: 0 the whole name, 1 its start, 2 inside it. */
+function nameRank(query: string, names: string[]): number {
+  const q = query.toLowerCase();
+  return Math.min(NO_MATCH, ...names.map((raw) => {
+    const n = raw.toLowerCase().replace(/^\//, '');
+    return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : NO_MATCH;
+  }));
+}
+/** A skill's shown name, its "/" name (after "plugin:"), and the command its prompt starts with. */
+function skillNames(s: SkillEntry): string[] {
+  const slash = s.prompt?.startsWith('/') ? [s.prompt.split(/\s/)[0]] : [];
+  return [s.displayName, s.id.slice(s.id.lastIndexOf(':') + 1), ...slash];
+}
+
 const categoryChips = ['personal', 'work', 'development', 'admin', 'other'] as const;
 type CategoryChip = typeof categoryChips[number];
 
 function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectCommand, provider, sessionId, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
+  const updates = useUpdates();
   const { drawerSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
   // WHY the agent's own list replaces ours for Antigravity: Claude Code's and YouCoded's commands do not exist in an agy chat, and the agent
   // advertises exactly which ones it runs (available_commands_update). Skills stay (they are plain prompts the chat can send).
@@ -133,6 +151,43 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [drawerCommands, effectiveQuery, isSearching, provider]);
 
+  // Arrows, Enter and Tab typed in the message box work this list (InputBar hands them over through filterStore).
+  // The best NAME match is outlined and Tab takes it; typing arguments (a space) is not choosing. Enter takes a match
+  // only after the arrows moved the outline: Claude Code has commands this list does not know (/plan), so anything
+  // typed may be a command of its own and must be sent as typed.
+  const [moved, setMoved] = useState<{ query: string; index: number } | null>(null);
+  const choosing = searchMode && isSearching && !/\s/.test(effectiveQuery);
+  const pickable = choosing ? [
+    ...searchFiltered.filter((s) => !skillUnavailableReason(s, provider)).map((s) => ({ id: s.id, pick: () => onSelect(s), rank: nameRank(effectiveQuery, skillNames(s)) })),
+    ...commandSearchFiltered.filter((c) => c.clickable).map((c) => ({ id: `cmd:${c.name}`, pick: () => onSelectCommand(c), rank: nameRank(effectiveQuery, [c.name]) })),
+  ] : [];
+  const bestRank = Math.min(...pickable.map((p) => p.rank), NO_MATCH);
+  const chosen = moved && moved.query === effectiveQuery ? moved.index
+    : bestRank === NO_MATCH ? -1 : pickable.findIndex((p) => p.rank === bestRank);
+  const highlightedId = pickable[chosen]?.id;
+
+  const onKeyRef = useRef<(k: DrawerKey) => boolean>(() => false);
+  onKeyRef.current = (k) => {
+    const n = pickable.length;
+    if (n === 0) return false;
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      const index = k === 'ArrowDown' ? (chosen + 1) % n : chosen <= 0 ? n - 1 : chosen - 1;
+      setMoved({ query: effectiveQuery, index });
+      return true;
+    }
+    if (chosen < 0 || (k === 'Enter' && moved?.query !== effectiveQuery)) return false;
+    pickable[chosen].pick();
+    return true;
+  };
+  useEffect(() => {
+    if (!open || !searchMode || !filterStore) return;
+    return filterStore.onKey((k) => onKeyRef.current(k));
+  }, [open, searchMode, filterStore]);
+  useEffect(() => { if (!open) setMoved(null); }, [open]);
+  useEffect(() => {
+    if (highlightedId) scrollRef.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlightedId, scrollRef]);
+
   // Browse mode: apply category chip filter, then split into favorites / others.
   const categoryFiltered = useMemo(() => {
     if (!categoryFilter) return drawerSkills;
@@ -170,9 +225,10 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           type="button"
           onClick={clickable ? () => onSelectCommand(entry) : undefined}
           disabled={!clickable}
+          aria-current={highlightedId === `cmd:${entry.name}` || undefined}
           // Command cards share the grid with SkillCard, so keep the same surface (CARD_LEVEL_1) or the grid splits
           // into two card species.
-          className={`${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          className={`${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${highlightedId === `cmd:${entry.name}` ? 'ring-2 ring-accent ' : ''}${
             clickable
               ? 'card-interactive cursor-pointer'
               : 'opacity-50 cursor-not-allowed'
@@ -217,6 +273,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
         favorite={{ filled: isFav, onToggle: () => { void setFavorite(favId, !isFav).catch((e) => announceFailed('change your favorites', e)); } }}
         pluginBadge={pluginBadge}
         unavailable={skillUnavailableReason(skill, provider)}
+        highlighted={highlightedId === skill.id}
       />
     );
   };
@@ -321,8 +378,9 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
             <Tooltip text="Open marketplace">
               <button
                 onClick={() => { onClose(); onOpenMarketplace(); }}
-                className="shrink-0 p-1 rounded-sm hover:bg-inset text-fg-muted hover:text-fg transition-colors"
+                className="relative shrink-0 p-1 rounded-sm hover:bg-inset text-fg-muted hover:text-fg transition-colors"
               >
+                <UpdateCount count={updates.length} />
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
                 </svg>
@@ -345,7 +403,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           // WHY: the drawer's bottom `hiddenPx` is below the screen (it slides rather than resizing), so the list is
           // padded by that much to end on screen, and its fade ends at the screen's edge. While a drag reveals more,
           // the fade's strip is dropped so the cards coming into view are not hidden under it until the finger lifts.
-          style={{ paddingBottom: resize.hiddenPx, ['--scroll-mask-under' as string]: `${resize.dragging ? 0 : resize.hiddenPx}px` }}
+          style={{ paddingBottom: resize.hiddenPx, scrollPaddingBottom: resize.hiddenPx, ['--scroll-mask-under' as string]: `${resize.dragging ? 0 : resize.hiddenPx}px` }}
         >
           <div className="pb-4">
           {isSearching ? (

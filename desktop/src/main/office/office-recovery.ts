@@ -299,8 +299,9 @@ export async function moveRecovery(oldFile: string, newFile: string): Promise<vo
 
 export const RECOVERY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Gone only if the file is ENOENT AND its folder is readable: an unplugged drive must keep its journal. */
-async function surelyGone(file: string): Promise<boolean> {
+/** Gone only if the file is ENOENT AND its folder is readable: an unplugged drive must keep its journal (and its
+ *  place in Recent). */
+export async function surelyGone(file: string): Promise<boolean> {
   try {
     await fsp.stat(file);
     return false;

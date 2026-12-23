@@ -178,6 +178,14 @@ describe('VoiceButton card — a download that failed (R3-6, R12)', () => {
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
   });
 
+  it('says a full disk in the card itself, not only under Details', () => {
+    const full = 'There is not enough free space on this computer for the voice. About 1.2 GB is needed.';
+    renderCard({ readiness: NEEDS, error: full });
+    expect(screen.getByText(full)).toBeInTheDocument();
+    expect(screen.queryByText("The voice download didn't finish.")).toBeNull();
+    expect(screen.queryByRole('button', { name: /Details/ })).toBeNull();
+  });
+
   it('is NOT the "Voice stopped" card — that one is for a mic that was open and died', () => {
     renderCard({ readiness: NEEDS, error: REASON });
     expect(screen.queryByText('Voice stopped')).not.toBeInTheDocument();
@@ -201,6 +209,38 @@ describe('VoiceButton card — a download that failed (R3-6, R12)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Details/ }));
     expect(screen.getByText('The speech engine stopped: exit code 1')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+  });
+});
+
+describe('a dictation that failed', () => {
+  const READY: VoiceReadiness = { state: 'ready', engine: 'Parakeet' };
+  const BUSY = 'Voice typing is already listening in another YouCoded window. Stop it there first.';
+
+  it('says the app\u2019s own reason, not the general sentence', () => {
+    renderCard({ readiness: READY, error: BUSY });
+    expect(screen.getByText(BUSY)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Details/ })).toBeNull();
+  });
+
+  it('keeps a phone\u2019s bracketed error name under Details', () => {
+    const raw = "Your phone's speech recognition could not reach the network. (ERROR_NETWORK)";
+    renderCard({ readiness: READY, error: raw });
+    expect(screen.getByText("Your phone's speech recognition could not reach the network.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Details/ }));
+    expect(screen.getByText(raw)).toBeInTheDocument();
+  });
+
+  it('offers Try again on the card', () => {
+    const h = renderCard({ readiness: READY, error: BUSY });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(h.onClearError).toHaveBeenCalled();
+    expect(h.onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('the mic itself tries again', () => {
+    const h = renderCard({ readiness: READY, error: BUSY });
+    fireEvent.click(screen.getByRole('button', { name: 'Voice stopped — tap to try again' }));
+    expect(h.onStart).toHaveBeenCalledTimes(1);
   });
 });
 

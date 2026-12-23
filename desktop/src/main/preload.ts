@@ -888,6 +888,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.FIRST_RUN_SUBMIT_API_KEY, { key, service }),
     cancelAuth: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_CANCEL_AUTH),
     skip: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_SKIP),
+    continueWithoutGit: (): Promise<void> => ipcRenderer.invoke(IPC.FIRST_RUN_CONTINUE_WITHOUT_GIT),
     localSetup: (): Promise<any> => ipcRenderer.invoke(IPC.FIRST_RUN_LOCAL_SETUP),
     connectLocalApp: (baseUrl: string, name: string): Promise<{ ok: boolean; message?: string }> =>
       ipcRenderer.invoke(IPC.FIRST_RUN_CONNECT_LOCAL_APP, { baseUrl, name }),
@@ -1028,6 +1029,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   app: shared.app,
+  alerts: shared.alerts,
   // YOUCODED_NATIVE=0 is the kill switch.
   native: {
     ...shared.native,
@@ -1090,6 +1092,7 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_CANCEL_SIGN_IN)),
   },
   network: shared.network,
+  mcp: shared.mcp,
   search: shared.search,
   // Security: main clamps maxBytes (shared/read-head.ts) and refuses sensitive paths.
   fs: shared.fs,
@@ -1097,6 +1100,8 @@ contextBridge.exposeInMainWorld('claude', {
   arcade: shared.arcade,
   // "Always allow" rules, keyed by PROJECT SLUG (the cwd cannot be recovered from it).
   permissions: shared.permissions,
+  assistants: shared.assistants,
+  linkedAgents: shared.linkedAgents,
   specialists: {
     ...shared.specialists,
     list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => ipcRenderer.invoke('specialists:list', opts),
@@ -1167,6 +1172,28 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener('artifacts:changed', handler);
     },
   },
+  // Automations (pages-finish step 4). Shape: shared/automation-types.ts AutomationsBridge. Every change
+  // answers with the fresh list, and `onChanged` carries it to every window when a run starts, waits or ends.
+  automations: {
+    list: () => ipcRenderer.invoke(IPC.AUTOMATIONS_LIST),
+    runs: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_RUNS, { id }),
+    save: (job: unknown) => ipcRenderer.invoke(IPC.AUTOMATIONS_SAVE, { job }),
+    setEnabled: (id: string, enabled: boolean) => ipcRenderer.invoke(IPC.AUTOMATIONS_SET_ENABLED, { id, enabled }),
+    runNow: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_RUN_NOW, { id }),
+    answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => ipcRenderer.invoke(IPC.AUTOMATIONS_ANSWER, { id, allow, note, fromNowOn }),
+    remove: (id: string) => ipcRenderer.invoke(IPC.AUTOMATIONS_REMOVE, { id }),
+    pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => ipcRenderer.invoke(IPC.AUTOMATIONS_PAGE_START, { pageId, ...how }),
+    onChanged: (cb: (jobs: any[]) => void) => {
+      const handler = (_e: any, jobs: any[]) => cb(jobs);
+      ipcRenderer.on(IPC.AUTOMATIONS_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC.AUTOMATIONS_CHANGED, handler);
+    },
+    onProposed: (cb: (draft: any) => void) => {
+      const handler = (_e: any, draft: any) => cb(draft);
+      ipcRenderer.on(IPC.AUTOMATIONS_PROPOSED, handler);
+      return () => ipcRenderer.removeListener(IPC.AUTOMATIONS_PROPOSED, handler);
+    },
+  },
   // Shape: shared/pages-types.ts PagesBridge.
   pages: {
     list: () => ipcRenderer.invoke(IPC.PAGES_LIST),
@@ -1179,10 +1206,23 @@ contextBridge.exposeInMainWorld('claude', {
       return () => ipcRenderer.removeListener(IPC.PAGES_CHANGED, handler);
     },
     // `keys`: a pasted key per connection, or 'saved'. Security: main decides what is accepted.
-    approve: (id: string, keys: Record<string, string>, addresses?: Record<string, string>) => ipcRenderer.invoke(IPC.PAGES_APPROVE, { id, keys, addresses }),
+    approve: (id: string, keys: Record<string, string>, addresses?: Record<string, string>, folders?: Record<string, string>, acknowledgedPrograms?: string[]) => ipcRenderer.invoke(IPC.PAGES_APPROVE, { id, keys, addresses, folders, acknowledgedPrograms }),
     removeConnection: (id: string, connectionId: string) => ipcRenderer.invoke(IPC.PAGES_REMOVE_CONNECTION, { id, connectionId }),
+    openWebsite: (id: string, url: string, remember: boolean, open: boolean) => ipcRenderer.invoke(IPC.PAGES_OPEN_WEBSITE, { id, url, remember, open }),
+    forgetOpenSite: (id: string, site: string) => ipcRenderer.invoke(IPC.PAGES_FORGET_OPEN_SITE, { id, site }),
+    assistantChats: (id: string) => ipcRenderer.invoke(IPC.PAGES_ASSISTANT_CHATS, { id }),
+    versions: (id: string) => ipcRenderer.invoke(IPC.PAGES_VERSIONS, { id }),
+    restoreVersion: (id: string, at: number) => ipcRenderer.invoke(IPC.PAGES_RESTORE_VERSION, { id, at }),
+    // A page's files (pages-finish step 2): main knows the calling window itself, and shows the Open/Save windows for it.
+    files: (id: string, req: unknown) => ipcRenderer.invoke(IPC.PAGES_FILES, { id, request: req }),
+    chooseFolder: () => ipcRenderer.invoke(IPC.PAGES_CHOOSE_FOLDER),
+    setFolder: (id: string, connectionId: string, token: string) => ipcRenderer.invoke(IPC.PAGES_SET_FOLDER, { id, connectionId, token }),
+    forgetFile: (id: string, connectionId: string, fileId: string) => ipcRenderer.invoke(IPC.PAGES_FORGET_FILE, { id, connectionId, fileId }),
+    listFolder: (id: string, ask: string, folder: string) => ipcRenderer.invoke(IPC.PAGES_LIST_FOLDER, { id, ask, folder }),
     refresh: (id: string) => ipcRenderer.invoke(IPC.PAGES_REFRESH, { id }),
     savedKeys: () => ipcRenderer.invoke(IPC.PAGES_SAVED_KEYS),
+    // Delete a page; `deleteAutomations` names the linked automations to delete with it (the rest are kept, unlinked).
+    deletePage: (id: string, deleteAutomations: string[]) => ipcRenderer.invoke(IPC.PAGES_DELETE, { id, deleteAutomations }),
     // Both parts: a key is identified by service AND address.
     deleteSavedKey: (service: string, address: string) => ipcRenderer.invoke(IPC.PAGES_DELETE_SAVED_KEY, { service, address }),
     fetch: (id: string, req: unknown) => ipcRenderer.invoke(IPC.PAGES_FETCH, { id, request: req }), plaid: (id: string, req: unknown) => ipcRenderer.invoke(IPC.PAGES_PLAID, { id, request: req }),
@@ -1194,6 +1234,36 @@ contextBridge.exposeInMainWorld('claude', {
     socketClose: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_CLOSE, req), socketPing: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_PING, req),
     videoStart: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_START, req), videoStop: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_STOP, req), videoPing: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_PING, req),
     onSocketEvent: (cb: (e: unknown) => void) => { const h = (_e: unknown, ev: unknown) => cb(ev); ipcRenderer.on(IPC.PAGES_SOCKET_EVENT, h); return () => ipcRenderer.removeListener(IPC.PAGES_SOCKET_EVENT, h); },
+  },
+  // Pages sharing (task 16): share, add, update. Shape: shared/page-share-types.ts PageShareBridge. Every call sends ONE
+  // object; main takes the caller from the window itself, never from the request.
+  pageShare: {
+    prepare: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_PREPARE, { pageId }),
+    discard: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_DISCARD, { prepId }),
+    publish: (prepId: string, who: 'everyone' | 'private', includeEntries: boolean) => ipcRenderer.invoke(IPC.PAGESHARE_PUBLISH, { prepId, who, includeEntries }),
+    packageBytes: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_PACKAGE_BYTES, { prepId }),
+    saveFile: (prepId: string, includeEntries?: boolean) => ipcRenderer.invoke(IPC.PAGESHARE_SAVE_FILE, { prepId, includeEntries }),
+    chooseFile: () => ipcRenderer.invoke(IPC.PAGESHARE_CHOOSE_FILE),
+    upload: (base64: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPLOAD, { base64 }),
+    inspect: (source: unknown) => ipcRenderer.invoke(IPC.PAGESHARE_INSPECT, { source }),
+    add: (inspectId: string, mode: string, opts?: { projectName?: string; tickedAutomations?: number[] }) => ipcRenderer.invoke(IPC.PAGESHARE_ADD, { inspectId, mode, ...opts }),
+    updates: () => ipcRenderer.invoke(IPC.PAGESHARE_UPDATES),
+    state: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_STATE, { pageId }),
+    listing: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_LISTING, { pageId }),
+    browse: () => ipcRenderer.invoke(IPC.PAGESHARE_BROWSE),
+    updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
+    keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
+    onUpdateChanged: (cb: (list: any[]) => void) => {
+      const handler = (_e: any, list: any[]) => cb(list);
+      ipcRenderer.on(IPC.PAGESHARE_UPDATE_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC.PAGESHARE_UPDATE_CHANGED, handler);
+    },
+  },
+  // The walled-off address for untrusted documents (pages sharing task 18). Every call sends ONE object; main takes the
+  // owner from the window itself, never from the request. Desktop windows only for now (capabilities.wall).
+  wall: {
+    open: (kind: string, document: string) => ipcRenderer.invoke(IPC.WALL_OPEN, { kind, document }),
+    close: (token: string) => ipcRenderer.invoke(IPC.WALL_CLOSE, { token }),
   },
   // Every call carries `path`, which main containment-checks.
   docComments: {
@@ -1217,7 +1287,7 @@ contextBridge.exposeInMainWorld('claude', {
   office: {
     ...shared.office,
     // After a restore, the editor holding the token reopens its file (EditorFrame).
-    onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
+    onChanged: (cb: (p: { path: string; token: string; outside?: boolean }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
     // Before its window closes, its editors journal their newest edits (main/office/office-journal-sync.ts) — desktop only.
     onJournalRequest: (cb: (id: string) => void) => officePush(IPC.OFFICE_JOURNAL_REQUEST, cb),
     journalDone: (id: string) => ipcRenderer.send(IPC.OFFICE_JOURNAL_DONE, { id }),

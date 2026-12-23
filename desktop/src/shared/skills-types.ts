@@ -1,3 +1,4 @@
+import type { ItemUpdate } from './update-available';
 // Request/response shapes of the skills:*, marketplace:* and theme-marketplace:* channels. ChannelTypes and
 // window.claude both read this file, and the compiler checks main/ipc handlers against it.
 import type { FeaturedData, PackageInfo } from './types';
@@ -15,7 +16,7 @@ export type InstallResult =
 /** A removed plugin/prompt, or the refusal for one the app ships with (`bundled`). */
 export type SkillUninstallResult = { type: 'plugin' | 'prompt' } | { ok: false; error: 'bundled'; type: 'plugin' };
 
-export interface SkillUpdateResult { ok: boolean; newVersion?: string; error?: string; keptCopy?: string }
+export interface SkillUpdateResult { ok: boolean; newVersion?: string; error?: string; keptCopy?: string; needsOk?: ItemUpdate }
 
 export type SkillFeatured = FeaturedData;
 export type MarketplacePackages = Record<string, PackageInfo>;
@@ -29,5 +30,5 @@ export type MarketplaceComponentKind = 'skill' | 'command' | 'agent';
 /** Theme marketplace answers. */
 export type ThemeInstallResult = { status: 'installed' | 'failed'; error?: string };
 export type ThemeUninstallResult = { status: 'uninstalled' | 'failed'; error?: string };
-export type ThemeUpdateResult = { ok: boolean; newVersion?: string; error?: string };
+export type ThemeUpdateResult = { ok: boolean; newVersion?: string; error?: string; keptCopy?: string; needsOk?: ItemUpdate };
 export type ThemePublishResult = { prUrl: string; prNumber: number };

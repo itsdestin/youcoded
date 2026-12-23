@@ -14,6 +14,8 @@ import { CONVERSATIONS_FENCE, parseConversationRefs } from '../../shared/chatsea
 import ChatsearchRefBlock from './tool-views/ChatsearchRefBlock';
 import { SessionRefsEnabled } from './session-refs-context';
 import { ANCHOR_SKIP_ATTR } from './comments/anchor-skip';
+import { remarkMathSpans } from './math/math-syntax';
+import { MathFormula } from './math/MathFormula';
 import {
   startStream, advanceStream, withDefinitions, splitOpenFence, fenceChunks, scanOpenList, listSplitOf, type ListScan, type StreamView,
   DETAILS_OPEN_WITH_SUMMARY, DETAILS_OPEN, DETAILS_SUMMARY, DETAILS_CLOSE, DETAILS_OPEN_ANY,
@@ -21,6 +23,8 @@ import {
 } from './markdown-blocks';
 import { scanOpenTable, tableSplitOf, type TableScan } from './markdown-open-table';
 import { Tooltip } from './ui';
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 /**
  * Tags every <code> inside a <pre> with data-block: the parent chain is the only reliable block/inline
@@ -178,7 +182,7 @@ function withoutColour(plugins: PluggableList): PluggableList {
 }
 
 // Module-scope plugin arrays. URL links need no session; the filepath half is added per session below.
-const remarkPluginsStable = [remarkGfm];
+const remarkPluginsStable = [remarkGfm, remarkMathSpans];
 const rehypePluginsStable: PluggableList = [
   rehypeSafeDisclosures,
   rehypeHighlightShared,
@@ -205,8 +209,8 @@ function CopyButton({ text }: { text: string }) {
   const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { if (resetTimer.current) clearTimeout(resetTimer.current); }, []);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text);
+  const handleCopy = async () => {
+    if (!(await copyText(text))) { announceFailed('copy'); return; }
     setCopied(true);
     if (resetTimer.current) clearTimeout(resetTimer.current);
     resetTimer.current = setTimeout(() => setCopied(false), 2000);
@@ -277,6 +281,9 @@ export function ChatImage({ src, alt, ...props }: any) {
 
 // Module scope: a stable object stops ReactMarkdown re-reconciling the whole tree.
 const mdComponents = {
+  'math-tex': ({ node }: any) => (
+    <MathFormula source={String(node?.properties?.dataSource ?? '')} display={node?.properties?.dataDisplay === 'true'} />
+  ),
   img(props: any) {
     return <ChatImage {...props} />;
   },

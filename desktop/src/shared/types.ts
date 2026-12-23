@@ -113,8 +113,10 @@ export interface SessionInfo {
   provider: SessionProvider;
   /** provider='shell' only: the spawned shell ('fish', 'zsh', …), used as the session's label. */
   shellName?: string;
-  /** Native only: the RESOLVED preset id ('assistant' | 'coder'; a stored 'chat' resolves to 'assistant'). */
+  /** Native only: the RESOLVED preset id ('assistant' | 'coder' or one of the person's own; a stored 'chat' resolves to 'assistant'). */
   harnessId?: string;
+  /** Native only, for one of the person's own assistants: its name, for the labels. */
+  harnessName?: string;
   /** Model alias the session was started with (e.g. 'claude-sonnet-4-6') */
   model?: string;
   /** The saved conversation this session resumed, so a pending handoff tab recognises its own creation push. */
@@ -123,6 +125,9 @@ export interface SessionInfo {
    *  API key and the ChatGPT plan), which would show plan usage for API spend. Absent: the renderer reports nothing
    *  when the id is ambiguous. */
   providerType?: string;
+  /** The page this chat is the assistant for. A window adds such a chat to its list but
+   *  never switches to it: it opened in the page's own chat. */
+  pageId?: string;
   /** Text to prefill into the input bar, consumed once by InputBar. */
   initialInput?: string;
   /** Claude Code session still on its startup dialogs (no hook yet): a window connecting mid-startup must not open
@@ -259,7 +264,7 @@ export interface StructuredPatchHunk {
   newLines: number;
   /** Each string begins with ' ' (context), '-' (deletion), or '+' (addition). */
   lines: string[];
-  /** Antigravity only: the change was too large to compare (agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
+  /** The change was too large to compare (harness/tools/edit.ts, agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
   tooLarge?: true;
 }
 
@@ -295,7 +300,7 @@ export type SubagentSegment =
       denyListed?: boolean;
       external?: boolean;
       floorStop?: FloorStop;
-      permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+      permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       chainsHonoured?: boolean;
       /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
       askedBy?: { childId: string; agentType: string; title: string };
@@ -418,6 +423,25 @@ export interface SpecialistsListResult {
   folders: { personal: string; claudeUser: string; project?: string };
 }
 
+/** What the Specialists editor in Settings holds. Two access levels only: main turns them into tool lists. */
+export interface SpecialistDraft {
+  name: string;
+  description: string;
+  instructions: string;
+  access: 'read-only' | 'can-edit';
+  model: 'budget' | 'frontier' | 'parent';
+}
+
+/** `specialists:save`: `id` edits that file of yours; without it a new one is created (`copyOf` a built-in keeps
+ *  its tools while the access level is unchanged). */
+export type SpecialistSaveRequest = SpecialistDraft & { cwd?: string; id?: string; copyOf?: string };
+
+export type SpecialistSaveResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string; field?: 'name' | 'description' | 'instructions' };
+
+export type SpecialistReadResult = { ok: true; draft: SpecialistDraft } | { ok: false; error: string };
+
 /** The specialist model overrides; `null` = the reviewed provider-matched automatic model, never the parent's. */
 export interface DelegatedModelsView {
   budget: { providerId: string; modelId: string; label: string } | null;
@@ -446,7 +470,7 @@ export interface ToolCallState {
    *  `requestId`, so gates must use `needsUserAnswer()` (specialist-cards.ts), not `!!requestId`. */
   passwordAsk?: PasswordAsk;
   /** Native only: permission mode when the ask fired. 'full-auto' + denyListed shows the safety-stop footer. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   chainsHonoured?: boolean;
   /** On a TOP-LEVEL card only when a child's ask could not be nested, to label who asked. */
   specialist?: { childId: string; agentType: string; title: string };
@@ -510,6 +534,16 @@ export interface SessionContextSkill {
   scope?: 'global' | 'project';
 }
 
+/** One command, rules-folder file or helper this chat can use (card #255). */
+export interface SessionContextFile {
+  name: string;
+  path: string;
+  scope: 'global' | 'project';
+  description?: string;
+  /** A rules file that applies only to matching files: the patterns, in one line. */
+  when?: string;
+}
+
 export interface SessionContext {
   /** Who assembled the instructions; never present one engine's as another's.
    *  'youcoded': the native harness built it, so every field records what it did.
@@ -541,12 +575,20 @@ export interface SessionContext {
     note?: string | null;
   } | null;
   projectInstructionFiles?: ProjectInstructionSummary[]; // Captured chain; bodies on demand.
-  /** `~/.claude/CLAUDE.md`. Claude Code reads it; the native harness does NOT (it walks up from the folder). */
+  /** `~/.claude/CLAUDE.md`, the every-project file, as it was when the chat started. */
   userInstructions?: {
     path: string;
     truncated: boolean;
     note?: string | null;
+    /** There, but it could not be read, so the assistant did not get it. */
+    unreadable?: boolean;
   } | null;
+  /** Where the every-project file lives, set by engines that read it: the pop-up offers to create it there. */
+  userInstructionsPath?: string;
+  /** Commands, rules-folder files and helpers read from `.claude` folders (never an engine's built-ins). */
+  commandFiles?: SessionContextFile[];
+  ruleFiles?: SessionContextFile[];
+  helperFiles?: SessionContextFile[];
   skills?: SessionContextSkill[] | null;
   /** Whether the model was told its skills exist (false below the catalog threshold; /name still works). */
   skillsOffered?: boolean;
@@ -707,6 +749,8 @@ export interface SkillEntry {
   longDescription?: string;
   lifeArea?: string[];
   audience?: 'general' | 'developer';
+  // When the listing first appeared in the store.
+  publishedAt?: string;
 
   // Component inventory. `null` = extraction failed (hide "What's inside"); {} = no components.
   components?: SkillComponents | null;
@@ -796,6 +840,16 @@ export interface PackageInfo {
   filesHash?: string;
   // Themes: the files the install wrote, so an update can remove the ones the new version dropped.
   themeFiles?: string[];
+  // What the listing said it could do at install (abilityList), so an update that adds one asks first.
+  abilities?: string[];
+  // It was already marked Caution when installed, so the person saw that: no warning later.
+  cautionAtInstall?: boolean;
+  // Only these parts were installed (plugin-parts.ts); absent = all of it. Kept through updates.
+  parts?: string[];
+  // "Create your own": what this copy was made from.
+  basedOn?: { id: string; name: string; version: string; contentId?: string };
+  // The display name of a plugin the person made here.
+  name?: string;
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.
@@ -805,6 +859,8 @@ export interface PackageInfo {
 export interface UserSkillConfig {
   version: 1 | 2;
   favorites: string[];
+  /** The person's own named lists of listing ids (a part has its own id; themes are "theme:<slug>"). */
+  lists?: Record<string, string[]>;
   /** Starred theme slugs: the Appearance panel (favorites-only) and the Library's favorites. */
   themeFavorites?: string[];
   /** Built-ins already starred once (offerNewBuiltinThemes, skill-config-store.ts). */

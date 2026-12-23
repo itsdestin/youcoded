@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -17,6 +18,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import com.youcoded.app.BuildConfig
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.bridge.ShareInbox
 import com.youcoded.app.runtime.PairedDeviceStore
 import java.io.File
 
@@ -32,6 +34,7 @@ object AppWebView {
         host: HostJsBridge,
         homeDir: File,
         pickFiles: (ValueCallback<Array<Uri>>) -> Unit,
+        onRendererGone: (WebView) -> Boolean,
     ): WebView {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         return WebView(context).apply {
@@ -77,7 +80,7 @@ object AppWebView {
                 override fun openExternally(url: String) {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
                 }
-            }, isPairedHost = { h, port -> PairedDeviceStore.isPaired(context, h, port) }, devServersInApp = BuildConfig.DEBUG)
+            }, isPairedHost = { h, port -> PairedDeviceStore.isPaired(context, h, port) }, devServersInApp = BuildConfig.DEBUG, wallPort = { backendPort?.let { it + WALL_PORT_OFFSET } })
             setDownloadListener { url, _, _, _, _ -> urlRouter.onDownloadRequested(url) }
 
             val themesDir = File(homeDir, ".claude/wecoded-themes")
@@ -85,12 +88,19 @@ object AppWebView {
             val assetLoader = WebViewAssetLoader.Builder()
                 .setDomain(PAGE_HOST)
                 .addPathHandler("/assets/", PageAssetsHandler(WebViewAssetLoader.AssetsPathHandler(context)))
+                .addPathHandler("/shared/") { id -> sharedFile(id) }
                 .build()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) { LegacyStorageMigration.onPageLoaded(context) }
 
+                // Android kills the whole app, the running assistant with it, unless this says it was handled.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    android.util.Log.w("AppWebView", "the page's process is gone (crashed=${detail.didCrash()}); building a new page")
+                    return onRendererGone(view)
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    return urlRouter.onNavigation(request.url.toString())
+                    return urlRouter.onNavigation(request.url.toString(), request.isForMainFrame, request.hasGesture())
                 }
 
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
@@ -122,6 +132,12 @@ object AppWebView {
         }
     }
 
+    /** The backend's port, set by MainActivity once it is ready (null before). The wall listens on this plus [WALL_PORT_OFFSET]. */
+    @Volatile var backendPort: Int? = null
+
+    /** MUST equal WALL_PORT_OFFSET in desktop/src/main/wall/wall-http-server.ts (a desktop test reads this file and pins it). */
+    const val WALL_PORT_OFFSET = 1000
+
     /** The private name the page is served from. Must match ANDROID_PAGE_ORIGIN in renderer/android-page.ts and WebViewUrlPolicy.PAGE_ORIGIN. */
     const val PAGE_HOST = "appassets.androidplatform.net"
     const val PAGE_ORIGIN = "https://$PAGE_HOST"
@@ -142,6 +158,15 @@ object AppWebView {
             if (type != null) response.mimeType = type
             return response
         }
+    }
+
+    /** A file another app shared, for a page connected to a computer to upload. Only ids the app just handed out. */
+    private fun sharedFile(id: String): WebResourceResponse {
+        val file = ShareInbox.fileFor(id)
+        val stream = file?.let { runCatching { it.inputStream() }.getOrNull() }
+            ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, "Not Found".byteInputStream())
+        val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+        return WebResourceResponse(type ?: "application/octet-stream", null, stream)
     }
 
     private fun themeAsset(themesDir: File, uri: Uri): WebResourceResponse {

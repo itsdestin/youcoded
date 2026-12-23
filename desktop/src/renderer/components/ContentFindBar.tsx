@@ -30,12 +30,14 @@ function clearHighlights(hl: string, hlCurrent: string) {
   if (h) { h.delete(hl); h.delete(hlCurrent); }
 }
 
-function computeRanges(root: HTMLElement, query: string): Range[] {
+export function computeRanges(root: HTMLElement, query: string): Range[] {
   const ranges: Range[] = [];
   const q = query.toLowerCase();
   if (!q) return ranges;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.nodeValue && n.nodeValue.trim().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    // A typeset formula (.katex) holds a hidden second copy of itself and split-up glyphs: not searched.
+    acceptNode: (n) => (n.nodeValue && n.nodeValue.trim().length && !n.parentElement?.closest('.katex')
+      ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
   });
   let node: Node | null;
   while ((node = walker.nextNode())) {
@@ -59,7 +61,7 @@ function computeSheetRanges(root: HTMLElement, query: string): Range[] {
   return out;
 }
 
-export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind }: {
+export function ContentFindBar({ containerRef, onClose, resetKey, highlightName = 'artifact-find', placeholder = 'Find in document', positionClassName = 'top-2 right-2', scrollRef, layout = 'floating', chatFind, initialQuery = '', focusRequest = 0 }: {
   containerRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   resetKey: string; // changes when the active artifact changes → reset the search
@@ -76,10 +78,15 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
   // that pushes content down so it never covers a message (chat; `.find-row` sets the offset).
   layout?: 'floating' | 'row';
   chatFind?: ChatFindAdapter;
+  // Open already searching (a file opened from a search result). Does not take focus: on a phone
+  // that would raise the keyboard over the match.
+  initialQuery?: string;
+  // Raised each time the keyboard asks for this bar again: take focus and select what is there.
+  focusRequest?: number;
 }) {
   const HL = highlightName;
   const HL_CURRENT = `${highlightName}-current`;
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [count, setCount] = useState(0);
   const [current, setCurrent] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -107,13 +114,18 @@ export function ContentFindBar({ containerRef, onClose, resetKey, highlightName 
   useEffect(() => { recoveryUsedRef.current = false; }, [query, resetKey]);
   useEffect(() => () => { if (recoveryTimerRef.current != null) clearTimeout(recoveryTimerRef.current); }, []);
 
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => { if (!initialQuery) inputRef.current?.focus(); }, []);
+  useEffect(() => {
+    if (!focusRequest) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [focusRequest]);
   // Spreadsheets draw only visible cells, so their viewer registers a find adapter
   // (artifact-find-bridge.ts). adapterVersion re-reads it when a viewer registers or leaves.
   const [adapterVersion, setAdapterVersion] = useState(0);
   useEffect(() => (HL === 'artifact-find' ? onSheetFindChange(() => setAdapterVersion((v) => v + 1)) : undefined), [HL]);
   useEffect(() => (HL === 'artifact-find' ? onFindRewalk(() => setWalkKey((k) => k + 1)) : undefined), [HL]);
-  useEffect(() => { setQuery(''); setCurrent(0); }, [resetKey]);
+  useEffect(() => { setQuery(initialQuery); setCurrent(0); }, [resetKey]);
   useEffect(() => { setCurrent(0); }, [query]);
 
   useEffect(() => {

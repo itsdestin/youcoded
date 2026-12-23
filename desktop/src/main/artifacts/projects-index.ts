@@ -38,9 +38,9 @@ export async function countArtifacts(projectRoot: string): Promise<number> {
 }
 
 // Discovery UNION tracked files it missed, so "all files" is always a superset of artifacts.
-export async function projectAllFiles(projectRoot: string): Promise<{ files: any[]; truncated: boolean }> {
+export async function projectAllFiles(projectRoot: string, opts?: { countOnly?: boolean }): Promise<{ files: any[]; truncated: boolean }> {
   let scan: { files: any[]; truncated: boolean };
-  try { scan = await discoverProjectFiles(projectRoot); }
+  try { scan = await discoverProjectFiles(projectRoot, opts); }
   catch { scan = { files: [], truncated: false }; }
   const seen = new Set(scan.files.map((f: any) => f.path));
   const sidecar = await readSidecarShared(projectRoot);
@@ -72,7 +72,7 @@ export function isGatedRoot(projectRoot: string): boolean {
 async function countAllFiles(projectRoot: string): Promise<{ count: number; truncated: boolean } | null> {
   if (isGatedRoot(projectRoot)) return null; // gated — no scan, no fake number
   try {
-    const r = await projectAllFiles(projectRoot);
+    const r = await projectAllFiles(projectRoot, { countOnly: true });
     return { count: r.files.length, truncated: r.truncated };
   } catch { return { count: 0, truncated: false }; }
 }

@@ -2,6 +2,7 @@
 // retry policy live in mcp-manager.ts.
 // The MCP SDK costs ~60 ms of launch, so it loads on first connect (loadMcpSdk).
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { ResolvedMcpServer } from './types';
 
 export type McpToolDef = {
@@ -30,6 +31,8 @@ export interface McpClientLike {
     options?: McpCallToolOptions
   ): Promise<{ content: unknown[]; isError?: boolean }>;
   close(): Promise<void>;
+  /** The SDK's Client calls this when the connection ends, whoever ended it. */
+  onclose?: () => void;
 }
 
 export type ClientFactory = () => McpClientLike;
@@ -81,7 +84,16 @@ function defaultClientFactory(): McpClientLike {
 function isUnauthorizedError(err: unknown): boolean {
   if (sdk && err instanceof sdk.UnauthorizedError) return true;
   const e = err as { name?: unknown; constructor?: { name?: unknown } } | null;
-  return e?.name === 'UnauthorizedError' || e?.constructor?.name === 'UnauthorizedError';
+  if (e?.name === 'UnauthorizedError' || e?.constructor?.name === 'UnauthorizedError') return true;
+  // With no sign-in provider the SDK reports a refused request as a plain HTTP 401, not UnauthorizedError.
+  return errorCode(err) === 401;
+}
+
+/** The HTTP status or system error code behind a failed connect ('ENOENT', 401, 'ECONNREFUSED'). */
+function errorCode(err: unknown): string | number | null {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null;
+  const code = e?.cause?.code ?? e?.code;
+  return typeof code === 'string' || typeof code === 'number' ? code : null;
 }
 
 function errorMessage(err: unknown): string {
@@ -117,18 +129,42 @@ export class McpConnection {
     return this._lastError;
   }
 
+  /** Why the last connect failed, for wording: see errorCode(); 'timeout' when it never answered. */
+  get lastCode(): string | number | null {
+    return this._lastCode;
+  }
+  private _lastCode: string | number | null = null;
+  private readonly authProvider?: OAuthClientProvider;
+
   private readonly clientFactory: ClientFactory;
   private readonly callTimeoutMs: number;
   private readonly connectTimeoutMs: number;
   private client: McpClientLike | null = null;
   private tools: McpToolDef[] = [];
+  /** The server went away on its own and has not been started again yet. */
+  private _dropped = false;
+  private reviving: Promise<void> | null = null;
+
+  get dropped(): boolean {
+    return this._dropped;
+  }
+
+  /** One restart after a crash, shared by everyone waiting; a failed one stays failed like any connect. */
+  revive(): Promise<void> {
+    if (this._dropped) {
+      this._dropped = false;
+      this.reviving = this.connect().finally(() => { this.reviving = null; });
+    }
+    return this.reviving ?? Promise.resolve();
+  }
   // Bounded ring of the piped stdio child's stderr — see buildTransport().
   private stderrBuffer = '';
 
   constructor(
     private readonly server: ResolvedMcpServer,
-    deps?: { clientFactory?: ClientFactory; callTimeoutMs?: number; connectTimeoutMs?: number }
+    deps?: McpConnectionDeps
   ) {
+    this.authProvider = deps?.authProvider;
     this.clientFactory = deps?.clientFactory ?? defaultClientFactory;
     this.callTimeoutMs = deps?.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
     this.connectTimeoutMs = deps?.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
@@ -168,6 +204,7 @@ export class McpConnection {
       ]);
       if (result === TIMED_OUT) {
         this._state = 'error';
+        this._lastCode = 'timeout';
         this._lastError = `${this.server.label} did not respond within ${this.connectTimeoutMs}ms while connecting.`;
         // The connect was raced, not cancelled: close the abandoned client best-effort.
         void client.close().catch(() => {});
@@ -176,9 +213,18 @@ export class McpConnection {
       this.tools = result.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
       this._state = 'ready';
       this._lastError = null;
+      this._lastCode = null;
+      client.onclose = () => {
+        if (this.client !== client) return; // close() drops the client first, so this was not us
+        this.client = null;
+        this._dropped = true;
+        this._state = 'error';
+        this._lastError = `${this.server.label} stopped.`;
+      };
     } catch (err) {
+      this._lastCode = errorCode(err);
       if (isUnauthorizedError(err)) {
-        // Expected: there is no OAuth flow yet.
+        // Expected: the person has not signed in (Settings → Connections), or the key was refused.
         this._state = 'needs-setup';
         this._lastError = errorMessage(err);
         return;
@@ -195,6 +241,18 @@ export class McpConnection {
   }
 
   async callTool(name: string, args: unknown, signal: AbortSignal): Promise<ToolCallResult> {
+    // Before sending, so a call is never run twice. Stop must not wait out a slow restart.
+    let stopWaiting: (() => void) | undefined;
+    await Promise.race([
+      this.revive(),
+      new Promise<void>((resolve) => {
+        stopWaiting = resolve;
+        signal.addEventListener('abort', stopWaiting, { once: true });
+        if (signal.aborted) resolve();
+      }),
+    ]);
+    signal.removeEventListener('abort', stopWaiting!);
+    if (signal.aborted) return { text: `Call to "${name}" on ${this.server.label} was cancelled.`, isError: true };
     if (!this.client || this.state !== 'ready') {
       return { text: `${this.server.label} is not connected.`, isError: true };
     }
@@ -258,6 +316,7 @@ export class McpConnection {
 
   async close(): Promise<void> {
     this.closes++;
+    this._dropped = false;
     const client = this.client;
     this.client = null;
     this._state = 'idle';
@@ -286,10 +345,11 @@ export class McpConnection {
       });
       return transport;
     }
-    // Header secrets ride requestInit. No authProvider: an OAuth server throws
-    // UnauthorizedError, which connect() maps to 'needs-setup'.
+    // Header secrets ride requestInit. authProvider is set only for a connection signed in on this device;
+    // without one a sign-in service answers 401, which connect() maps to 'needs-setup'.
     return new sdk!.StreamableHTTPClientTransport(new URL(this.server.transport.url), {
       requestInit: { headers: this.server.headers },
+      ...(this.authProvider ? { authProvider: this.authProvider } : {}),
     });
   }
 
@@ -304,9 +364,16 @@ export class McpConnection {
   }
 }
 
+export interface McpConnectionDeps {
+  clientFactory?: ClientFactory;
+  callTimeoutMs?: number;
+  connectTimeoutMs?: number;
+  authProvider?: OAuthClientProvider;
+}
+
 export function createConnection(
   server: ResolvedMcpServer,
-  deps?: { clientFactory?: ClientFactory; callTimeoutMs?: number; connectTimeoutMs?: number }
+  deps?: McpConnectionDeps
 ): McpConnection {
   return new McpConnection(server, deps);
 }

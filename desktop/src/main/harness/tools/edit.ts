@@ -1,16 +1,60 @@
 import * as fs from 'fs';
+import * as path from 'path';
+import { Worker } from 'worker_threads';
 import { z } from 'zod';
 import { structuredPatch } from 'diff';
 import { defineTool } from './registry';
 import { canonicalize, resolveP } from './guards';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
+import { officeOverwriteRefusal } from '../office-text';
+import { log } from '../../logger';
+import type { DiffJob } from './diff-worker';
 import type { ToolContext, ToolResultPayload } from './types';
 import type { StructuredPatchHunk } from '../../../shared/types';
 
-/** jsdiff → the reducer's StructuredPatchHunk shape (same fields; keep explicit). */
-export function toHunks(oldText: string, newText: string, filePath: string): StructuredPatchHunk[] {
-  return plainHunks(structuredPatch(filePath, filePath, oldText, newText).hunks);
+/** No lines, so nothing is counted; the card shows the call's own text and says it was a large change. */
+export const LARGE_CHANGE: StructuredPatchHunk = { oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, lines: [], tooLarge: true };
+
+/** Cheap enough to hold the main process for (about 50 ms); past it a worker compares. */
+const INLINE = { changed: 600, compared: 200_000 };
+const WORKER_TIMEOUT_MS = 15_000;
+
+export interface DiffWorkerLike {
+  once(event: 'message' | 'error' | 'exit', cb: (value: any) => void): unknown;
+  terminate(): unknown;
+}
+/** The compiled worker sits beside this file. */
+const spawnDiffWorker = (job: DiffJob): DiffWorkerLike => new Worker(path.join(__dirname, 'diff-worker.js'), { workerData: job });
+
+/** The changed lines of an edit. Off the main thread when large: comparing 5,000 rewritten lines takes seconds
+ *  and froze the whole app. A comparison that does not finish is reported as a large change. */
+export function diffHunks(oldText: string, newText: string, filePath: string, spawn = spawnDiffWorker): Promise<StructuredPatchHunk[]> {
+  const quick = toHunksWithin(oldText, newText, filePath, INLINE);
+  if (quick) return Promise.resolve(quick);
+  return new Promise((resolve) => {
+    let worker: DiffWorkerLike | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    let settled = false;
+    const finish = (hunks: StructuredPatchHunk[], failure?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (failure) log('WARN', 'Diff', 'comparison did not finish; shown as a large change', { failure });
+      void worker?.terminate();
+      resolve(hunks);
+    };
+    try {
+      worker = spawn({ oldText, newText, filePath });
+    } catch (e) {
+      finish([LARGE_CHANGE], String(e));
+      return;
+    }
+    timer = setTimeout(() => finish([LARGE_CHANGE], 'timed out'), WORKER_TIMEOUT_MS);
+    worker.once('message', (hunks) => finish(hunks));
+    worker.once('error', (e) => finish([LARGE_CHANGE], String(e)));
+    worker.once('exit', () => finish([LARGE_CHANGE], 'stopped without an answer'));
+  });
 }
 
 /** The same, or null past either limit: big unlike files take minutes, and long
@@ -43,13 +87,22 @@ function plainHunks(hunks: StructuredPatchHunk[]): StructuredPatchHunk[] {
 /** Preserve the original line endings and BOM. Write's overwrite uses the same rule. */
 export function preserveFormat(original: string, edited: string): string {
   const hasBom = original.charCodeAt(0) === 0xfeff;
-  const crlf = original.includes('\r\n');
+  // By majority: one stray CRLF must not turn every line of a Unix file into CRLF.
+  const pairs = original.split('\r\n').length - 1;
+  const crlf = pairs > original.split('\n').length - 1 - pairs;
   let out = edited;
   // A CRLF file stays uniformly CRLF: normalize to LF first, then expand, so a
   // new_string carrying \r\n cannot leave mixed endings.
   if (crlf) out = out.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n');
   if (hasBom && out.charCodeAt(0) !== 0xfeff) out = '﻿' + out;
   return out;
+}
+
+/** Keeps what is about to be replaced, so the person can put it back. A failure never stops the write. */
+export async function keepBefore(ctx: ToolContext, abs: string, before: Buffer, after: string): Promise<void> {
+  if (!ctx.services?.fileVersions || before.equals(Buffer.from(after, 'utf8'))) return;
+  await ctx.services.fileVersions.keep(abs, before, ctx.sessionId)
+    .catch((e) => log('WARN', 'FileVersions', 'keeping a copy failed', { error: String(e) }));
 }
 
 // ── Normalised fallback for "old_string not found" ────────────────────────
@@ -154,6 +207,8 @@ export const EditTool = defineTool({
 async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
+    const office = await officeOverwriteRefusal(abs);
+    if (office) return { text: `Edit rejected: ${args.file_path} ${office}`, isError: true };
     // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (readFingerprint === undefined) {
@@ -206,17 +261,12 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
         };
       // Only the original span is replaced; new_string goes in as written.
       const edited = lfBody.slice(0, span.start) + args.new_string + lfBody.slice(span.end);
-      const hunks = toHunks(lfBody, edited, args.file_path);
-      if (hunks.length === 0) {
-        return {
-          text: `Edited ${args.file_path}: 0 replacements — old_string and new_string are identical, nothing changed.`,
-          structuredPatch: hunks,
-        };
-      }
+      if (edited === lfBody) return nothingChanged(args.file_path);
       const final = preserveFormat(original, edited);
+      await keepBefore(ctx, abs, originalBuf, final);
       await fs.promises.writeFile(abs, final);
       ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
-      return { text: `Edited ${args.file_path}. ${NORMALISED_MATCH_NOTE}`, structuredPatch: hunks };
+      return { text: `Edited ${args.file_path}. ${NORMALISED_MATCH_NOTE}`, structuredPatch: await diffHunks(lfBody, edited, args.file_path) };
     }
     if (count > 1 && !args.replace_all) {
       return {
@@ -229,17 +279,17 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
     const edited = args.replace_all
       ? lfBody.split(args.old_string).join(args.new_string)
       : lfBody.replace(args.old_string, () => args.new_string);
-    // Diff the LF pair so hunks show only the real change, not a whole-file \r\n churn.
-    const hunks = toHunks(lfBody, edited, args.file_path);
     // A no-op edit (identical output) says so in the text and skips the write.
-    if (hunks.length === 0) {
-      return {
-        text: `Edited ${args.file_path}: 0 replacements — old_string and new_string are identical, nothing changed.`,
-        structuredPatch: hunks,
-      };
-    }
+    if (edited === lfBody) return nothingChanged(args.file_path);
     const final = preserveFormat(original, edited);
+    await keepBefore(ctx, abs, originalBuf, final);
     await fs.promises.writeFile(abs, final);
     ctx.readRegistry.set(canonical, fingerprintOf(final)); // our own write stays "read"
-    return { text: `Edited ${args.file_path}.`, structuredPatch: hunks };
+    // WHY compared after the write: it can take seconds, and nothing may change the file between the check and the write.
+    // The LF pair, so hunks show only the real change, not a whole-file \r\n churn.
+    return { text: `Edited ${args.file_path}.`, structuredPatch: await diffHunks(lfBody, edited, args.file_path) };
+}
+
+function nothingChanged(filePath: string): ToolResultPayload {
+  return { text: `Edited ${filePath}: 0 replacements — old_string and new_string are identical, nothing changed.`, structuredPatch: [] };
 }

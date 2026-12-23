@@ -9,24 +9,9 @@ import * as https from 'https';
 import { app } from 'electron';
 import { getShell } from './harness/tools/bash';
 import { hostOs } from './headless/host-bridge';
+import { redactSecretShapes } from './secret-shapes';
 import { backendDeviceNoun } from './device-noun';
 
-const GH_TOKEN_RE = /gh[opsu]_[A-Za-z0-9]{20,}/g;
-const ANTHROPIC_KEY_RE = /sk-ant-[A-Za-z0-9_-]{20,}/g;
-// Reports are posted publicly. Prefix + long body keeps false positives unlikely. Order
-// matters: the specific shapes run before the generic `sk-` one.
-const SECRET_SHAPES: Array<[RegExp, string]> = [
-  [/github_pat_[A-Za-z0-9_]{20,}/g, '[REDACTED-GH-TOKEN]'],
-  [/sk-or-[A-Za-z0-9_-]{16,}/g, '[REDACTED-OPENROUTER-KEY]'],
-  [/sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/g, '[REDACTED-API-KEY]'],
-  [/AIza[0-9A-Za-z_-]{30,}/g, '[REDACTED-GOOGLE-KEY]'],
-  [/xox[abprsoe]-[A-Za-z0-9-]{10,}/g, '[REDACTED-SLACK-TOKEN]'],
-  [/xapp-[A-Za-z0-9-]{10,}/g, '[REDACTED-SLACK-TOKEN]'],
-  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED-AWS-KEY]'],
-  [/access-(?:sandbox|development|production)-[0-9a-fA-F-]{20,}/g, '[REDACTED-PLAID-TOKEN]'],
-  [/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[REDACTED-JWT]'],
-  [/(Bearer\s+)[A-Za-z0-9._~+\/=-]{16,}/gi, '$1[REDACTED-TOKEN]'],
-];
 
 // On Windows a bare command name may not be on Electron's PATH, and Node spawns a `.cmd`/`.bat`
 // (npm-installed `claude`) only with `shell: true`, else `spawn EINVAL`. With a shell,
@@ -59,10 +44,7 @@ export function redactLog(text: string, homeDir: string): string {
     const fwd = homeDir.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(fwd, 'gi'), '~');
   }
-  out = out.replace(GH_TOKEN_RE, '[REDACTED-GH-TOKEN]');
-  out = out.replace(ANTHROPIC_KEY_RE, '[REDACTED-ANTHROPIC-KEY]');
-  for (const [re, label] of SECRET_SHAPES) out = out.replace(re, label);
-  return out;
+  return redactSecretShapes(out);
 }
 
 export interface BuildIssueBodyArgs {
@@ -555,9 +537,10 @@ export interface CreateSessionDeps {
   homedir: () => string;
 }
 
-const DEV_SESSION_DEFAULTS = { skipPermissions: false, model: 'sonnet' };
+const DEV_SESSION_DEFAULTS = { model: 'sonnet' };
 
-/** A Development session in `cwd`, with the user's saved skipPermissions and model. */
+/** A Development session in `cwd`, with the user's saved model. It asks for permissions as usual: the saved
+ *  skipPermissions only unlocks the per-chat switch, and there is none here. */
 export function openDevSessionIn(
   args: { cwd: string; initialInput?: string },
   deps: CreateSessionDeps,
@@ -569,12 +552,11 @@ export function openDevSessionIn(
     // File absent or unreadable — fall back to DEV_SESSION_DEFAULTS below.
   }
   const merged = { ...DEV_SESSION_DEFAULTS, ...saved };
-  const skipPermissions = merged.skipPermissions === true;
   const model = typeof merged.model === 'string' ? merged.model : undefined;
   return deps.sessionManager.createSession({
     name: 'Development',
     cwd: args.cwd ?? deps.homedir(),
-    skipPermissions,
+    skipPermissions: false,
     model,
     initialInput: args.initialInput,
   });

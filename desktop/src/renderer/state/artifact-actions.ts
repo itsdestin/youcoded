@@ -4,7 +4,9 @@ export type ArtifactAction =
   | { type: 'SESSION_ARTIFACTS_LOADED'; sessionId: string; artifacts: ArtifactRecord[] }
   // Upserts one artifact by id without clearing the rest (a chat path pill resolving a file
   // that isn't in the session's live list).
-  | { type: 'SESSION_ARTIFACT_UPSERTED'; sessionId: string; artifact: ArtifactRecord }
+  | { type: 'SESSION_ARTIFACT_UPSERTED'; sessionId: string; artifact: ArtifactRecord;
+      /** The id this record had before (a renamed file with no record file entry). */
+      replaces?: string }
   // Lets path pills deep in markdown resolve a click without a cwd prop.
   | { type: 'SET_SESSION_CWD'; sessionId: string; cwd: string }
   // A pill click that couldn't open a file; the drawer shows this instead of "no files yet".
@@ -29,7 +31,8 @@ export type ArtifactAction =
   | { type: 'PAGES_VIEW_OPENED' }
   | { type: 'PAGES_VIEW_CLOSED' }
   // `focus`: the page fills the view with the panel hidden (pinned buttons).
-  | { type: 'PAGE_OPENED'; pageId: string; focus?: boolean }
+  // `chat`: open the page with its assistant open (Edit in chat).
+  | { type: 'PAGE_OPENED'; pageId: string; focus?: boolean; chat?: boolean }
   | { type: 'PAGE_CLOSED' }
   | { type: 'GIT_REVIEW_OPENED'; sessionId: string }
   | { type: 'GIT_REVIEW_CLOSED'; sessionId: string }

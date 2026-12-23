@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The three scan-badge states. The grey "Not checked" shield earns its space only if its
+// The three scan-badge states. The grey "Not reviewed" shield earns its space only if its
 // hover text says what to DO, so that sentence is pinned.
 
 import React from 'react';
@@ -14,16 +14,16 @@ afterEach(cleanup);
 
 describe('ScanBadge', () => {
   it('renders one badge per status with its own label', () => {
-    expect(SCAN_LABEL.checked).toBe('Likely safe');
+    expect(SCAN_LABEL.checked).toBe('Scanned');
     expect(SCAN_LABEL.caution).toBe('Caution');
-    expect(SCAN_LABEL.unchecked).toBe('Not checked');
+    expect(SCAN_LABEL.unchecked).toBe('Not reviewed');
   });
 
   it('puts the explanation on hover, keyed to the status', () => {
     const { container } = render(<ScanBadge scan={{ status: 'unchecked' }} />);
     const badge = container.querySelector('[data-scan="unchecked"]')!;
     expect(badge.getAttribute('data-hint')).toBe(scanExplainer({ status: 'unchecked' }));
-    expect(screen.getByText('Not checked')).toBeInTheDocument();
+    expect(screen.getByText('Not reviewed')).toBeInTheDocument();
   });
 
   it('counts the findings in the caution label', () => {
