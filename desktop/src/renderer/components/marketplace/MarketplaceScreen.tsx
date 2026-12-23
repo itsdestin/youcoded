@@ -12,6 +12,7 @@ import MarketplaceFilterBar, {
 } from "./MarketplaceFilterBar";
 import { catalogType, isInstallableSource } from "../../../shared/catalog-types";
 import MarketplaceRail from "./MarketplaceRail";
+import { startsAWord } from './search-match';
 import MarketplaceCard from "./MarketplaceCard";
 import MarketplaceGrid from "./MarketplaceGrid";
 import MarketplaceDetailOverlay, { type DetailTarget } from "./MarketplaceDetailOverlay";
@@ -155,7 +156,6 @@ export default function MarketplaceScreen({
   });
   // The post-install command is shown to copy, and "Open new setup session" puts it in a new chat's message box unsent:
   // typing it into a starting terminal raced the CLI's boot and left blank sessions.
-  const [setupHint, setSetupHint] = useState<{ slug: string; displayName: string; command: string } | null>(null);
 
   // Opens once, then tells the parent to clear its state.
   useEffect(() => {
@@ -201,7 +201,7 @@ export default function MarketplaceScreen({
     const s = item.state;
     if (s.error) return { text: 'Error', tone: 'err' };
     if (s.connected) return { text: 'Connected', tone: 'ok' };
-    if (s.installed) return { text: 'Needs sign-in', tone: 'warn' };
+    if (s.installed) return { text: item.setup.postInstallCommand ? 'Needs setup' : 'Needs sign-in', tone: 'warn' };
     return { text: 'Not installed', tone: 'neutral' };
   };
 
@@ -213,18 +213,12 @@ export default function MarketplaceScreen({
     initialInput: command,
   });
 
-  const showSetupHint = (item: IntegrationCardItem, command: string) => {
-    setSetupHint({ slug: item.slug, displayName: item.displayName, command });
-  };
-
   const installIntegration = async (item: IntegrationCardItem) => {
     if (item.status !== "available") return;
-    let result: any;
-    try { result = await window.claude.integrations.install(item.slug); }
+    try { await window.claude.integrations.install(item.slug); }
     catch (e) { announceFailed(`install ${item.displayName}`, e); return; }
     // A refused install is recorded by main and shows on the detail page after the re-read.
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    if (result?.postInstallCommand) showSetupHint(item, result.postInstallCommand);
   };
 
   const connectIntegration = async (item: IntegrationCardItem) => {
@@ -234,18 +228,13 @@ export default function MarketplaceScreen({
     // Main does not record a refused connect, so it is said here.
     if (result?.error) announceFailed(`connect ${item.displayName}`, result.error);
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    if (result?.postInstallCommand) {
-      // The new-chat box can be closed without using it, so the page keeps the command too.
-      showSetupHint(item, result.postInstallCommand);
-      openSetupChat(item.displayName, result.postInstallCommand);
-    }
+    if (result?.postInstallCommand) openSetupChat(item.displayName, result.postInstallCommand);
   };
 
   const uninstallIntegration = async (item: IntegrationCardItem) => {
     try { await window.claude.integrations.uninstall(item.slug); }
     catch (e) { announceFailed(`uninstall ${item.displayName}`, e); return false; }
     if ((await refreshIntegrations()) === null) announceFailed('refresh the integrations list');
-    setSetupHint((prev) => (prev?.slug === item.slug ? null : prev));
     return true;
   };
 
@@ -360,8 +349,7 @@ export default function MarketplaceScreen({
       if (filter.job && !topics.jobs.includes(filter.job)) return false;
       if (filter.area && !topics.areas.includes(filter.area)) return false;
       if (q) {
-        const hay = `${s.displayName} ${s.description} ${s.tagline || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!startsAWord(`${s.displayName} ${s.description} ${s.tagline || ""}`, q)) return false;
       } else if (filter.audience !== "all" && filter.job !== "Coding tools" && topics.coding !== (filter.audience === "coding")) {
         if (filter.audience === "everyday") otherAudience += 1;
         return false;
@@ -374,8 +362,7 @@ export default function MarketplaceScreen({
       if (picksOnly && !pickSlugs.has(t.slug)) return false;
       if (filter.job || filter.area) return false; // themes have no topics
       if (q) {
-        const hay = `${t.name} ${t.description || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!startsAWord(`${t.name} ${t.description || ""}`, q)) return false;
       } else if (filter.audience === "coding") return false;
       return true;
     };
@@ -398,6 +385,18 @@ export default function MarketplaceScreen({
   }, [mode, filter, mp.skillEntries, mp.themeEntries, pickSlugs, facts, showcased, everything]);
 
   const open = (t: DetailTarget) => setDetail(t);
+  // Weak results: nothing is NAMED what was typed, so the matches are only mentions in descriptions.
+  const askQuery = onAskAssistant ? filter.query.trim() : '';
+  const weak = !!askQuery && !filtered.list.some((i) => startsAWord(i.kind === 'skill' ? i.entry.displayName : i.entry.name, askQuery));
+  const askInstead = (outcome: string) => (
+    <div className="flex justify-center">
+      <Button variant="secondary" size="sm" onClick={() => onAskAssistant?.({
+        title: 'Ask your assistant',
+        subtitle: 'Pick which model to ask. Your request waits in the message box until you send it.',
+        initialInput: `I searched the Marketplace for "${askQuery}" and ${outcome}. Can you help me with it yourself?`,
+      })}>Ask your assistant instead</Button>
+    </div>
+  );
 
   // MarketplaceCard is memoized: every row needs this same onOpen. The card passes back its own
   // id (`theme:<slug>` for themes).
@@ -669,17 +668,9 @@ export default function MarketplaceScreen({
                   message="Nothing matches those filters."
                   action={{ label: "Clear filters", onClick: () => setFilter(emptyFilter()) }}
                   // Keeps the second button beside the first when one follows.
-                  className={onAskAssistant && filter.query.trim() ? 'pb-2' : ''}
+                  className={askQuery ? 'pb-2' : ''}
                 />
-                {onAskAssistant && filter.query.trim() && (
-                  <div className="flex justify-center">
-                    <Button variant="secondary" size="sm" onClick={() => onAskAssistant({
-                      title: 'Ask your assistant',
-                      subtitle: 'Pick which model to ask. Your request waits in the message box until you send it.',
-                      initialInput: `I searched the Marketplace for "${filter.query.trim()}" and found nothing. Can you help me with it yourself?`,
-                    })}>Ask your assistant instead</Button>
-                  </div>
-                )}
+                {askQuery && askInstead('found nothing')}
                 <ShowEverything hidden={filtered.hidden} everything={everything} onChange={setEverything} />
               </>
             ) : (
@@ -688,6 +679,7 @@ export default function MarketplaceScreen({
                 <h3 className="text-sm text-fg-dim px-1 mb-2">
                   {filtered.list.length} result{filtered.list.length === 1 ? "" : "s"}
                 </h3>
+                {weak && <div className="pb-2">{askInstead("didn't find what I needed")}</div>}
                 {everything && <ShowEverything hidden={filtered.hidden} everything onChange={setEverything} />}
                 <MarketplaceGrid
                   sentinel={searchReveal.hasMore && (
@@ -732,10 +724,10 @@ export default function MarketplaceScreen({
         return (
           <IntegrationDetailOverlay
             item={integrationDetail}
-            onClose={() => { setSetupHint(null); setIntegrationDetail(null); }}
+            onClose={() => setIntegrationDetail(null)}
             onInstall={async () => {
               await installIntegration(integrationDetail);
-              // Stay open: the setup-hint banner shows here.
+              // Stay open: the next step shows here.
             }}
             onConnect={async () => {
               await connectIntegration(integrationDetail);
@@ -747,11 +739,6 @@ export default function MarketplaceScreen({
             iconUrl={integrationDetail.iconUrl ? `${INTEGRATION_ICON_BASE}/${integrationDetail.iconUrl}` : undefined}
             platformBlocked={blocked}
             platformBlockedName={blockedName}
-            setupHint={setupHint?.slug === integrationDetail.slug ? setupHint : null}
-            onDismissSetupHint={() => setSetupHint(null)}
-            onOpenSetupSession={() => {
-              if (setupHint) openSetupChat(integrationDetail.displayName, setupHint.command);
-            }}
           />
         );
       })()}

@@ -112,6 +112,12 @@ export async function readComponent(
     }
   }
 
+  // The person's own skill: its folder name is its id. A plain name only, as this is joined into a path.
+  if (kind === 'skill' && pluginId === name && !/[\\/]|^\./.test(name)) {
+    const own = path.join(os.homedir(), '.claude', 'skills', name, 'SKILL.md');
+    if (await exists(own)) return { content: await fs.promises.readFile(own, 'utf8'), source: 'local', path: own };
+  }
+
   const index = await fetchIndex();
   const entry = index.find(e => e.id === pluginId);
   if (!entry) throw new Error(`Plugin not found in marketplace: ${pluginId}`);
