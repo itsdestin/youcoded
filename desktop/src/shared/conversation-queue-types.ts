@@ -48,8 +48,7 @@ export interface QueueJournal {
   aliases: QueueAlias[];
   live: { incarnation: string } | null;
   paused: boolean;
-  /** WHY (2026-10-22): the ONE attempt whose trouble paused a running queue. Resolving exactly that
-   *  lets the rest continue; any other pause (restart, Clear, identity change) deletes it, so those stay paused as before. */
+  /** The ONE attempt whose trouble paused a running queue: resolving it lets the rest continue. Any other pause deletes it. */
   pauseCause?: string;
   items: QueueItem[];
   tombstones: QueueTombstone[];

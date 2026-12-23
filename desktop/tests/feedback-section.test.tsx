@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react';
 
@@ -140,11 +139,7 @@ describe('FeedbackSection', () => {
     fireEvent.change(screen.getByLabelText('Write a comment'), { target: { value: 'Does it work offline?' } });
     fireEvent.click(screen.getByRole('button', { name: /post comment/i }));
     await waitFor(() => expect(comment).toHaveBeenCalledWith({ plugin_id: 'p1', text: 'Does it work offline?' }));
-    // Read commentListProps INSIDE the waitFor. This used to snapshot the array
-    // into `keys` first and then wait on the snapshot, which can never change —
-    // so the wait was really "was the re-render already in by the time we got
-    // here", and under eight concurrent full suites (2026-09-02) it was not:
-    // both ends of a one-element array, `expected +0 not to be +0`.
+    // Read commentListProps INSIDE the waitFor: a snapshot taken first can never change.
     const firstKey = commentListProps[0]?.refreshKey;
     await waitFor(() => expect(commentListProps.at(-1)?.refreshKey).not.toBe(firstKey));
   });
@@ -194,10 +189,7 @@ describe('FeedbackSection', () => {
   });
 
   it('never shows a lit thumb beside "No votes yet"', async () => {
-    // The reopen bug: the vote was loaded fresh from the server while the count
-    // came from the /stats snapshot taken at app start, which predates the vote.
-    // Stats here reports a plugin with NO votes; the server read says otherwise
-    // and must win.
+    // The server's read must win over the /stats snapshot from app start, which predates the vote.
     myThumb.mockResolvedValueOnce({ ok: true, value: { vote: 'up', thumbs_up: 1, thumbs_down: 0 } });
     render(<FeedbackSection pluginId="unknown-plugin" installed />);
     await waitFor(() =>

@@ -1,30 +1,16 @@
-// Finds the things inside a rendered assistant message that a user expects to
-// be able to CLICK: web URLs and file paths. Pure string work, no React, so the
-// rules are unit-testable on their own (markdown-linkify.test.ts).
-//
-// WHY this exists separately from remark-gfm's autolinking: gfm only linkifies
-// bare URLs in prose. Claude very often writes a URL inside backticks
-// (`http://127.0.0.1:8931/`) or inside a fenced block, and those arrived as
-// dead text — the exact complaint this module answers.
+// Finds clickable web URLs and file paths in assistant text. Unlike gfm autolinking it also covers backticks and
+// code blocks.
 import { detectFilepaths } from '../hooks/useInlineFilepathDetector';
 
 export interface LinkToken {
   kind: 'url' | 'path';
-  /** The exact source text matched — what stays visible to the reader. */
   text: string;
-  /** What a click acts on: the href for a url, the path for a path. */
   value: string;
   start: number;
   end: number;
 }
 
-// Deliberately permissive on the URL body and strict afterwards (trimTrailing):
-// a URL can legally contain almost anything, so the reliable way to find its END
-// is to grab too much and then peel off punctuation that belongs to the sentence.
-// Excluded outright: whitespace, quotes, angle brackets and the markdown-ish
-// delimiters that can never appear unescaped in a URL we want to open.
-// The lookbehind stops mid-word matches (`nothttps://x`) without rejecting the
-// common wrappers — (, [, {, ", ', ` and = all pass.
+// Grab greedily, then trim sentence punctuation (trimTrailing). The lookbehind rejects mid-word matches.
 const URL_RE = /(?<![A-Za-z0-9])https?:\/\/[^\s<>"'`\\^{}|[\]]+/g;
 
 function countChar(s: string, c: string): number {
@@ -33,12 +19,7 @@ function countChar(s: string, c: string): number {
   return n;
 }
 
-/**
- * Peel sentence punctuation off the end of a greedy URL match.
- * "see https://example.com/docs." → the period is the sentence's, not the URL's.
- * A closing paren is kept only when the URL opened one itself, so both
- * "(see https://example.com)" and "https://en.wikipedia.org/wiki/Foo_(bar)" work.
- */
+/** Trims sentence punctuation; a closing paren stays only if the URL opened one. */
 function trimTrailing(raw: string): string {
   let url = raw;
   for (;;) {
@@ -51,14 +32,12 @@ function trimTrailing(raw: string): string {
   return url;
 }
 
-/** Web URLs in a run of plain text. */
 export function detectUrls(text: string): LinkToken[] {
   const out: LinkToken[] = [];
   URL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = URL_RE.exec(text))) {
     const url = trimTrailing(m[0]);
-    // "http://" with nothing after it is not a link, it is prose about links.
     const schemeEnd = url.indexOf('//') + 2;
     if (url.length <= schemeEnd) continue;
     out.push({ kind: 'url', text: url, value: url, start: m.index, end: m.index + url.length });
@@ -66,26 +45,12 @@ export function detectUrls(text: string): LinkToken[] {
   return out;
 }
 
-/**
- * Every clickable token in a run of text, left to right, never overlapping.
- * URLs win ties: the `/docs/plan.md` tail of a URL is part of the URL, not a
- * file on this machine.
- */
+/** Left to right, never overlapping. URLs win ties. */
 export function detectLinkTokens(
   text: string,
   opts: { filepaths: boolean },
 ): LinkToken[] {
-  // Fast path: no slash, no match — provable, not a heuristic. URL_RE requires
-  // `https?://`, and EVERY alternative in PATH_RE's opening group ends in
-  // [\\/] (drive letter, ~/, ./, /, or segment/). So text containing neither
-  // "/" nor "\" cannot produce either kind of token.
-  //
-  // WHY it is worth a branch: this runs once per TEXT NODE, and syntax
-  // highlighting shreds a code block into one text node per token. The perf
-  // rig's 394 KB fixture goes from 7,056 nodes to 108,576 once highlighted
-  // (measured 2026-09-10), and the overwhelming majority of those are things
-  // like `const`, `=` and a space — two regex scans each, all of them certain
-  // to fail. Guarded by markdown-linkify.test.ts ("no slash means no token").
+  // No slash, no match: every URL and path pattern needs one. Runs once per text node (highlighting makes ~100k).
   if (!text.includes('/') && !text.includes('\\')) return [];
 
   const urls = detectUrls(text);

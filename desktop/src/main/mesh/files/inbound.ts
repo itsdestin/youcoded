@@ -95,7 +95,6 @@ export interface NeverSyncRule {
 
 /** Versioned, one test per entry (design 5.7: "documented as a versioned file with a test per entry"). Matching is case-insensitive and
  *  Unicode-normalised, and also sees through a conflict-copy suffix ("x.env (from A, 2026-01-01)"). */
-const NEVER_SYNC_VERSION = 1;
 export const NEVER_SYNC_INBOUND: readonly NeverSyncRule[] = [
   // the list outgoing staging already applies (guards.ts NEVER_SYNC)
   { id: 'env', kind: 'name', pattern: '.env', sample: 'app/.env' },

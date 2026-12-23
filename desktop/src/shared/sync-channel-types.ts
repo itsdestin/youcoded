@@ -1,10 +1,5 @@
-// sync-channel-types.ts — the request/response rows of the sync:*, syncspaces:* and github:*
-// channels (one-core R3-4).
-//
-// WHY a file of its own (2026-09-30 one-core R3-4): backend-contract.ts is past its line budget;
-// like marketplace-channel-types.ts, ChannelTypes extends this so a row is still found by name.
-// Every response is derived from the function that answers it (type-only imports, erased at
-// build), so a row cannot drift from the code behind it.
+// Request/response rows of the sync:*, syncspaces:* and github:* channels; ChannelTypes extends this. Responses derive
+// from the answering functions (type-only imports), so a row cannot drift.
 import type * as SyncState from '../main/sync-state';
 import type * as SyncSetup from '../main/sync-setup-handlers';
 import type * as SpacesService from '../main/sync-spaces/service';
@@ -21,13 +16,14 @@ interface SyncDeviceRow { schemaVersion: number; id: string; name: string; platf
 interface LeaseQueryAnswer { held: boolean; device?: string; deviceId?: string; self?: boolean; source?: string }
 
 export interface SyncChannelTypes {
-  // sync:* — the toolkit backup control plane. A phone may use all of it (as before).
+  // sync:* — backup controls. A phone may use all of it.
   'sync:get-status': { request: void; response: Res<typeof SyncState.getSyncStatus> };
   'sync:get-config': { request: void; response: Res<typeof SyncState.getSyncConfig> };
   'sync:set-config': { request: { updates: Parameters<typeof SyncState.setSyncConfig>[0] }; response: Res<typeof SyncState.setSyncConfig> };
   'sync:force': { request: void; response: Res<typeof SyncState.forceSync> };
   'sync:get-log': { request: { lines?: number } | undefined; response: string[] };
   'sync:dismiss-warning': { request: { warning: string }; response: void };
+  'sync:start-fresh': { request: void; response: boolean };
   'sync:add-backend': { request: Omit<BackendInstance, 'id'>; response: Res<typeof SyncState.addBackend> };
   'sync:remove-backend': { request: { id: string }; response: void };
   'sync:update-backend': { request: { id: string; updates: Parameters<typeof SyncState.updateBackend>[1] }; response: Res<typeof SyncState.updateBackend> };
@@ -37,7 +33,7 @@ export interface SyncChannelTypes {
   'sync:setup:check-prereqs': { request: { backend: Parameters<typeof SyncSetup.checkSyncPrereqs>[0] }; response: Res<typeof SyncSetup.checkSyncPrereqs> };
   'sync:setup:install-rclone': { request: void; response: Res<typeof SyncSetup.installRclone> };
   'sync:setup:check-gdrive': { request: void; response: Res<typeof SyncSetup.checkGdriveRemote> };
-  'sync:setup:auth-gdrive': { request: void; response: Res<typeof SyncSetup.authGdrive> };
+  'sync:setup:auth-gdrive': { request: { existingRemote?: string } | undefined; response: Res<typeof SyncSetup.authGdrive> };
   'sync:setup:auth-github': { request: void; response: Res<typeof SyncSetup.authGithub> };
   'sync:setup:create-repo': { request: { repoName: string }; response: Res<typeof SyncSetup.createGithubRepo> };
 

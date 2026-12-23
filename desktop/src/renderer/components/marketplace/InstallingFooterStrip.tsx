@@ -1,15 +1,9 @@
-// Docked footer strip that lists in-flight skill/theme installs, uninstalls and
-// updates. Visible iff something is in flight or failed and not yet dismissed. Uses theme tokens
-// (.layer-surface + accent) so no hardcoded colors. Respects safe-area-inset-bottom
-// for Android.
+// Docked strip of in-flight or failed installs, uninstalls and updates.
 import { useMarketplace, installTrackingKey, type InstallOp } from '../../state/marketplace-context';
 import { plainMessage } from '../../utils/ipc-error';
 import { Button, Callout } from '../ui';
 
-// WHY a word per operation (error inventory 2026-09-10, false message 14): this strip
-// printed "Installing" and "Failed to install {label}" for every entry, so a failed
-// UNINSTALL or UPDATE was announced as a failed install of something the user was
-// removing or already had.
+// A word per operation: a failed uninstall must not read as a failed install.
 const IN_FLIGHT: Record<InstallOp, string> = { install: 'Installing', uninstall: 'Uninstalling', update: 'Updating' };
 const FAILED: Record<InstallOp, string> = { install: "Couldn't install", uninstall: "Couldn't uninstall", update: "Couldn't update" };
 
@@ -18,8 +12,7 @@ function labelForKey(
   skillEntries: { id: string; displayName?: string }[],
   themeEntries: { slug: string; name?: string }[],
 ): string {
-  // Built with the same helper the writer uses, so the prefix this splits on
-  // can never drift out from under it.
+  // Same helper as the writer, so the prefix cannot drift.
   const skillPrefix = installTrackingKey('skill', '');
   const themePrefix = installTrackingKey('theme', '');
   if (key.startsWith(skillPrefix)) {
@@ -56,16 +49,11 @@ export default function InstallingFooterStrip() {
           <span>{inflight}</span>
         </div>
       )}
-      {/* WHY Callout, not a hand-rolled all-red box (guide: every warning/
-          error notice is the one tinted box; text is normal grey/black,
-          never coloured body text) */}
       {errorKeys.map(k => {
         const err = mp.installError.get(k)!;
         const label = labelForKey(k, mp.skillEntries, mp.themeEntries);
         return (
-          // Dismiss inside the notice, at the right (guide "Status and notices"): failures no
-          // longer clear themselves after 6s (marketplace-context.tsx says why), so the strip
-          // needs a way to put one away.
+          // Failures do not clear themselves (see marketplace-context.tsx).
           <Callout key={k} tone="danger" compact actions={<Button variant="secondary" size="sm" onClick={() => mp.dismissInstallError(k)}>Dismiss</Button>}>
             {FAILED[err.op]} {label}: {plainMessage(err.message, 'no reason was given')}
           </Callout>

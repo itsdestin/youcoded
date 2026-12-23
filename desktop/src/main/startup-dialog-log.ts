@@ -1,25 +1,9 @@
-// startup-dialog-log.ts — write a line to ~/.claude/desktop.log whenever Claude
-// Code shows a dialog BEFORE a session starts (folder trust, the bypass warning,
-// MCP-server approval, anything new), and a warning if the session is still
-// waiting on one a minute later.
-//
-// WHY: when Claude Code reshapes one of these dialogs the app can stop
-// recognising it, and a real user's new session just sits on "Initializing
-// session…". Until now nothing on disk recorded that a dialog was even on
-// screen, so the hang could not be diagnosed from a bug report. The log
-// already carries "Claude Code detected: <version>" from the launch check
-// (prerequisite-installer.ts), so these lines plus that one say which version
-// showed which dialog.
-//
-// Local only — nothing leaves the machine. It reads the raw PTY stream (main
-// has no terminal emulator), so the excerpt is best-effort text, not a parsed
-// menu; it is bounded, and stops the moment the session's first hook event
-// arrives (Claude Code runs hooks only after every startup dialog is answered —
-// measured on 2.1.281, fixtures' `sessionStartHookAt`).
+// Logs Claude Code's pre-session dialogs (folder trust, bypass warning, anything new) to desktop.log, so a
+// session stuck on "Initializing session…" can be diagnosed from a bug report. Local only. Reads the raw PTY
+// stream (best-effort text) and stops at the first hook event: hooks run only after every dialog is answered.
 
-/** Claude Code's dialog footer — the same phrases the renderer's parser keys on. */
-// The rest of the footer line is part of the match, so "Enter to confirm · Esc
-// to cancel" is consumed whole and its second half never reads as a new dialog.
+/** Claude Code's dialog footer (same phrases as the renderer's parser). */
+// Matches the rest of the line so a footer's second half is not read as a new dialog.
 const FOOTER = /(Enter to confirm|Esc to (cancel|exit|reject)|Space to select)[^\r\n]*/i;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g;
@@ -40,7 +24,6 @@ export class StartupDialogLog {
 
   constructor(private log: LogFn, private now: () => number = Date.now) {}
 
-  /** A Claude Code session was just spawned — start watching its output. */
   begin(sessionId: string): void {
     this.watches.set(sessionId, { tail: '', seen: [], firstSeenAt: null, warnTimer: null });
   }
@@ -51,17 +34,14 @@ export class StartupDialogLog {
     w.tail = (w.tail + data.replace(ANSI, ' ')).slice(-TAIL_MAX);
     const m = FOOTER.exec(w.tail);
     if (!m) return;
-    // A footer with nothing above it is the tail end of one already logged (the
-    // stream split mid-line) — drop it without logging.
+    // Nothing above the footer: the stream split an already-logged one.
     if (w.tail.slice(0, m.index).replace(/\s+/g, '').length < 8) {
       w.tail = w.tail.slice(m.index + m[0].length);
       return;
     }
-    // The text just above the footer: the options and the end of the body.
     const excerpt = w.tail.slice(Math.max(0, m.index - 240), m.index + m[0].length)
       .replace(/\s+/g, ' ').trim();
-    // Consume what was matched so one dialog is logged once, a redraw of it is
-    // skipped, and the NEXT dialog (trust, then bypass) gets its own line.
+    // Consume the match so redraws are skipped and the next dialog gets its own line.
     w.tail = w.tail.slice(m.index + m[0].length);
     const key = excerpt.slice(-120);
     if (w.seen.includes(key)) return;
@@ -109,8 +89,7 @@ interface SessionEvents {
 }
 interface HookEvents { on(event: 'hook-event', cb: (event: { sessionId?: string }) => void): unknown }
 
-/** Wire the log to the app's session and hook events: Claude Code sessions
- *  only, from spawn until their first hook event or exit. */
+/** Claude Code sessions only, from spawn until first hook event or exit. */
 export function attachStartupDialogLog(sessions: SessionEvents, hooks: HookEvents | undefined, log: LogFn, onStarted?: (sessionId: string) => void): StartupDialogLog {
   const trail = new StartupDialogLog(log);
   sessions.on('session-created', (info) => { if ((info.provider ?? 'claude') === 'claude') trail.begin(info.id); });

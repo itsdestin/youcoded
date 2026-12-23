@@ -18,7 +18,6 @@ const line = (i: number, tag = 'a') => nl({ type: 'user', uuid: `${tag}-${i}`, m
 const lines = (n: number, tag = 'a') => Array.from({ length: n }, (_, i) => line(i, tag));
 const opts = { chunkBytes: 1000 };
 const keyOf = (v: Buffer) => v.toString('hex');
-const keyOfV = (n: number) => V(n).toString('hex');
 const vdir = (root: string, v: Buffer = V(1)) => path.join(root, 'versions', keyOf(v));
 const bodies = (root: string, v: Buffer = V(1)) => fs.readdirSync(vdir(root, v)).filter((f) => f.startsWith('body-')).sort();
 

@@ -1,21 +1,14 @@
-// remote-asset-compression.ts — the compressed copies of the phone page's files (moved out of remote-server.ts, 2026-10-22).
-//
-// A request is answered at once with a quick compression (brotli quality 5, or gzip), cached per file and encoding: the
-// files under assets/ are content-hashed, so their bytes never change under a URL and a cached copy never goes stale.
-//
-// WHY a second, tighter copy (2026-10-22 phone speed, Destin chose it): brotli's best quality (11) makes the app's code
-// ~12% smaller (measured: main code file 815 → 720 KB) — ~0.15 s less on a first open over mobile data — but costs
-// ~5–9 s of CPU on the 3 MB main file. So it is never done while a phone waits: it runs off the main thread (zlib's
-// thread pool), one file at a time, and replaces the quick copy when done. The page's own files are done ahead, a
-// little after remote access starts (warm), so the first phone to open the page after an app update already gets them.
+// Compressed copies of the phone page's files. A request gets a quick compression at once; files under assets/ are
+// content-hashed, so a cached copy never goes stale. A tighter brotli-11 copy (~12% smaller, but seconds of CPU) is made
+// off the main thread, one file at a time, never while a phone waits.
 
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 
-/** Bound on cached copies. A build has a few hundred files, but this is keyed by request URLs, so it must not grow without limit. */
+/** Keyed by request URLs, so it must be bounded. */
 const MAX_ENTRIES = 64;
-/** Only content-hashed files get the tight copy: anything else may change and would be recompressed for nothing. */
+/** Only content-hashed files get the tight copy. */
 const HASHED = /(^|\/)assets\//;
 
 export class CompressedAssets {
@@ -23,13 +16,12 @@ export class CompressedAssets {
   private queued = new Set<string>();
   private chain: Promise<void> = Promise.resolve();
 
-  /** The compressed bytes for a file, now. Schedules the tight copy of a hashed file the first time it is asked for. */
+  /** Compressed bytes now; also schedules a hashed file's tight copy. */
   get(urlPath: string, encoding: 'br' | 'gzip', data: Buffer): Buffer {
     const key = `${encoding}:${urlPath}`;
     const cached = this.copies.get(key);
     if (cached) return cached.body;
-    // Quality 5 rather than 11 for the answer itself: near-gzip CPU cost for meaningfully better ratios. Measured on the
-    // real 1,969 kB entry chunk (2026-07-20): q5 = 38 ms, q11 = 4,719 ms — a first request would stall ~5 s.
+    // Quality 5 here: on a 2 MB chunk q5 takes ~40 ms, q11 ~5 s.
     const body = encoding === 'br'
       ? zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
       : zlib.gzipSync(data);
@@ -38,8 +30,7 @@ export class CompressedAssets {
     return body;
   }
 
-  /** Makes the tight copies of the files the page loads first (named in its index.html), in the background. Resolves once
-   *  they are all queued (idle() then says when they are done). */
+  /** Queues tight copies of the files index.html names; resolves once queued (see idle()). */
   async warm(staticDir: string): Promise<void> {
     try {
       const html = await fs.promises.readFile(path.join(staticDir, 'index.html'), 'utf8');
@@ -48,7 +39,7 @@ export class CompressedAssets {
     } catch { /* no build, or a file gone: phones still get the quick copies */ }
   }
 
-  /** Settles once every tight copy asked for so far is done (tests, and nothing else). */
+  /** For tests. */
   idle(): Promise<void> {
     return this.chain;
   }

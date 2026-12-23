@@ -186,10 +186,8 @@ describe('reconcileHooks integration: prune runs after reconcile', () => {
   });
 });
 
-// The legacy youcoded-core clone is deleted by legacy-cleanup.ts at launch, which
-// means it is NOT a currently-installed plugin root by the time reconcileHooks()
-// runs. Its orphaned settings.json entries must still be pruned, or every new
-// Claude Code session opens with "No such file or directory".
+// legacy-cleanup.ts deletes the youcoded-core clone before reconcileHooks runs; its orphaned settings.json entries must
+// still be pruned, or every new Claude Code session opens with "No such file or directory".
 describe('reconcileHooks: legacy youcoded-core clone', () => {
   let tmpHome: string;
   let origHomedir: typeof os.homedir;
@@ -266,8 +264,7 @@ describe('reconcileHooks: legacy youcoded-core clone', () => {
 });
 
 describe('malformed hand-edited hook entries', () => {
-  // WHY: an entry like {matcher:'Bash'} with no hooks array used to throw and
-  // abort the whole launch settings chore cycle every time.
+  // An entry with no hooks array must not throw and abort the launch chores.
   it('prune, reconcile and remove all tolerate an entry with no hooks array', async () => {
     const { reconcileHooksInto, removePluginHooksInto } = await import('../src/main/hook-reconciler');
     const make = (): any => ({ hooks: { PreToolUse: [{ matcher: 'Bash' }] } });

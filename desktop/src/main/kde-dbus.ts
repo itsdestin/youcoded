@@ -4,35 +4,16 @@ import type { Rect } from '../shared/buddy-geometry';
 
 const execFileAsync = promisify(execFile);
 
-// Re-exported so callers that only talk to KDE don't have to reach into the
-// buddy geometry module for the rectangle shape. Same type, one definition.
-export type { Rect };
+// Re-exported so KDE-only callers need not import buddy geometry.
 
-// Modern Plasma 6 ships `qdbus6`; some distros/older Plasma still resolve only
-// `qdbus`. Try the current name first, fall back to the legacy one. Lifted
-// verbatim out of the former kwin-keep-above.ts (deleted 2026-09-16 with the
-// buddy overlay it served) — the technical design (§7) says reuse this
-// discovery, do not re-implement it. WHY not exported: that deletion took the
-// last outside importer with it, and the knip ratchet forbids a dead export.
+// Plasma 6 ships `qdbus6`; some distros only have `qdbus`.
 const QDBUS_CANDIDATES = ['qdbus6', 'qdbus'] as const;
 
-// A DBus round trip to KWin or plasmashell is 2-10 ms when the service is
-// there (probe FINDINGS K4/K5). WHY a timeout at all: the work-area resolve is
-// AWAITED before the very first buddy window is created (design §0.6), so a
-// wedged qdbus — a half-dead compositor, a bus that never answers — would hang
-// the buddy forever with no error anywhere. Four seconds is far past any real
-// answer and far short of "the app looks broken".
+// The work-area read is awaited before the first buddy window, so a bus that never answers would hang
+// the buddy with no error. Real answers take milliseconds.
 const KDE_CALL_TIMEOUT_MS = 4000;
 
-/**
- * Raw qdbus exec. Resolves the child's stdout; REJECTS on a spawn failure, a
- * non-zero exit, or the timeout.
- *
- * Deliberately dumb: it makes no judgement about the CONTENT of stdout. That
- * judgement lives in kdeCall() below; the split dates from when the former
- * kwin-keep-above.ts (deleted 2026-09-16) ran its own retry loop over this call with no options
- * (so no timeout), and it has to keep working that way for any raw caller.
- */
+/** Raw qdbus exec: rejects on spawn failure, non-zero exit or timeout. It does not judge stdout; kdeCall() does. */
 export async function execQdbus(
   bin: string,
   args: string[],
@@ -46,27 +27,16 @@ export async function execQdbus(
   return stdout;
 }
 
-// Resolved qdbus binary, cached after the first SUCCESSFUL discovery. A
-// negative result is deliberately not cached: a session that had no qdbus at
-// launch is a session where every later call fails anyway, and re-probing costs
-// one failed spawn rather than permanently poisoning a machine where the
-// package arrived later.
+// A negative result is not cached: the package may be installed later.
 let cachedQdbusPath: string | null = null;
 
-/** True when the OS could not find the program at all (as opposed to the
- *  program running and complaining). `code` is set by child_process on spawn
- *  failure; `errno`/`path` come along with it. */
+/** True when the program was not found at all (not merely ran and complained). */
 function isMissingBinary(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'ENOENT';
 }
 
-/**
- * qdbus6, then qdbus. Cached after first success. null = neither exists.
- *
- * WHY `--help` as the probe: it needs no DBus service to be running, so this
- * answers "is the binary installed" without also asking "is KDE up" — two
- * different failures that need two different messages.
- */
+/** qdbus6, then qdbus; null = neither. Probes with `--help`, which needs no DBus service, so "not
+ *  installed" stays separate from "KDE not up". */
 export async function qdbusPath(): Promise<string | null> {
   if (cachedQdbusPath) return cachedQdbusPath;
   for (const candidate of QDBUS_CANDIDATES) {
@@ -95,19 +65,8 @@ const QDBUS_COMPLAINT = /^qdbus[0-9]*: .*$/m;
 const DBUS_ERROR_LINE = /^Error: org\.freedesktop\.DBus\.Error\..*$/m;
 
 /**
- * Decides whether a qdbus run that EXITED ZERO actually failed. Returns the
- * offending text (used verbatim as the failure reason — never a guess), or
- * null when stdout looks like a real answer.
- *
- * WHY this exists, and why it is the single most load-bearing function in this
- * file: measured 2026-09-04, `qdbus6` cannot render a DBus struct without
- * `--literal`, and it writes that complaint to **stdout** and **exits 0**:
- *
- *   exit=0 stdout=[qdbus: I don't know how to display an argument of type '(iiii)', run with --literal.]
- *
- * A wrapper that trusts the exit code (which is what the repo had) would hand
- * that sentence to a number parser, get NaN, and quietly place the buddy 52 px
- * too low on top of the user's taskbar with no error anywhere.
+ * The failure text of a qdbus run that EXITED ZERO, or null for a real answer. qdbus6 writes errors to
+ * stdout with exit 0 (e.g. a struct without `--literal`), so the exit code cannot be trusted.
  */
 export function qdbusStdoutFailure(stdout: string): string | null {
   const text = stdout.trim();
@@ -127,11 +86,7 @@ function describeExecError(bin: string, err: unknown): string {
   return `${bin} failed with no output`;
 }
 
-/**
- * One qdbus call. Treats an unparseable/error stdout as failure even at exit 0
- * — see qdbusStdoutFailure above. This is the wrapper every NEW KDE read must
- * use; a raw execQdbus loop is not enough.
- */
+/** One qdbus call, judged by qdbusStdoutFailure. Every KDE read must use this, not raw execQdbus. */
 export async function kdeCall(args: string[]): Promise<KdeCallResult> {
   const bin = await qdbusPath();
   if (!bin) return { ok: false, reason: 'no qdbus6 or qdbus binary was found on PATH' };
@@ -149,29 +104,15 @@ export async function kdeCall(args: string[]): Promise<KdeCallResult> {
 export type KdeScreen = { name: string; enabled: boolean; bounds: Rect; scale: number };
 export type KdeSession = { kwinMajor: number; wayland: boolean; screens: KdeScreen[] };
 
-// WHY anchored to the start of a line with the words "KWin version": the
-// supportInformation block opens with a section header that is literally the
-// word "Version" on its own line, two lines above the real field:
-//
-//     Version
-//     =======
-//     KWin version: 6.7.3
-//
-// A loose /Version:?\s*(\d+)/ matches the header and returns garbage, which
-// would let a Plasma 5 session pass the "KWin >= 6" gate (design §4, R3-F10).
+// Anchored on "KWin version": the block opens with a bare "Version" section header, and a loose match
+// there would let Plasma 5 pass the KWin >= 6 gate.
 const KWIN_VERSION = /^KWin version:\s*(\d+)/m;
 const OPERATION_MODE = /^Operation Mode:\s*(.+)$/m;
-// "Geometry: 0,0,1707x1067" — x,y then WxH. Verified against KWin 6.7.3.
+// "Geometry: 0,0,1707x1067": x,y then WxH.
 const SCREEN_GEOMETRY = /^(-?\d+),(-?\d+),(\d+)x(\d+)$/;
 
-/**
- * Parses org.kde.KWin.supportInformation()'s text into the three things this
- * feature needs from it: the KWin major version, whether the session is
- * Wayland, and the screen inventory (names, which Electron cannot supply —
- * `display.label` is "Built-in Screen", not "eDP-1").
- *
- * Exported for tests — pure.
- */
+/** Parses supportInformation(): KWin major version, Wayland or not, and screens by name (Electron's
+ *  `display.label` is not the "eDP-1" name). */
 export function parseSupportInformation(text: string): KdeSession | null {
   const version = KWIN_VERSION.exec(text);
   if (!version) return null;
@@ -185,26 +126,8 @@ export function parseSupportInformation(text: string): KdeSession | null {
   };
 }
 
-/**
- * The `Screens` section of supportInformation, which looks like this (KWin
- * 6.7.3, captured 2026-09-04):
- *
- *     Screens
- *     =======
- *     Number of Screens: 1
- *
- *     Screen 0:
- *     ---------
- *     Name: eDP-1
- *     Enabled: 1
- *     Geometry: 0,0,1707x1067
- *     Physical size: 288x180mm
- *     Scale: 1.5
- *
- * Section headers are underlined with "=", per-screen headers with "-", which
- * is how this tells "the next screen" from "the next section" without a list
- * of every section name.
- */
+/** The `Screens` section: "Screen 0:" blocks of `Key: value` lines. Sections are underlined with "=" and
+ *  screens with "-", which tells the next section from the next screen. */
 function parseScreens(text: string): KdeScreen[] {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex(
@@ -219,19 +142,14 @@ function parseScreens(text: string): KdeScreen[] {
     if (!fields) return;
     const name = fields.get('Name')?.trim() ?? '';
     const geometry = SCREEN_GEOMETRY.exec(fields.get('Geometry')?.trim() ?? '');
-    // A screen with no name cannot be asked for its work area (the DBus call
-    // takes the name), and one with no parseable geometry cannot be matched to
-    // an Electron display. Either way there is nothing to do with it.
+    // No name: its work area cannot be asked for. No geometry: it cannot be matched to a display.
     if (name && geometry) {
       const enabledRaw = fields.get('Enabled')?.trim();
       const scale = Number(fields.get('Scale')?.trim());
       screens.push({
         name,
-        // WHY absence means ENABLED: the field is present on KWin 6, so a
-        // missing one means a KWin that formats this block differently. Reading
-        // that as "disabled" would drop every screen and silently turn the whole
-        // feature off; reading it as "enabled" costs nothing, because a screen
-        // that isn't really there won't match any Electron display anyway.
+        // Absent means enabled: a different KWin format must not silently drop every screen (a screen
+        // that is not there matches no Electron display anyway).
         enabled: enabledRaw === undefined ? true : enabledRaw === '1',
         bounds: {
           x: Number(geometry[1]),
@@ -262,7 +180,7 @@ function parseScreens(text: string): KdeScreen[] {
   return screens;
 }
 
-/** Parses org.kde.KWin.supportInformation(). null = KWin not reachable. */
+/** null = KWin not reachable, or its answer has no version line. */
 export async function readKdeSession(): Promise<KdeSession | null> {
   const res = await kdeCall(['org.kde.KWin', '/KWin', 'org.kde.KWin.supportInformation']);
   if (!res.ok) return null;

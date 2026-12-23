@@ -1,17 +1,6 @@
-// Pins the fix (found on the first real-data run, 2026-08-15): runSlugRepair's
-// default knownFolders assembly must match runReconcile's (conversations/service.ts
-// runReconcile) EXACTLY — managed projects FIRST, then saved folders, each source
-// individually try-guarded. Before the fix, runSlugRepair only read saved folders
-// (~/.claude/youcoded-folders.json), so a MANAGED-only project (never saved) was
-// invisible to the repair even though the reconciler buckets by it — the repair
-// silently did nothing for that project's mis-filed data. This is a mirror of
-// conversations-service.test.ts's "passes managed + saved folder paths as
-// knownFolders to the reconciler" test, for the repair side of the same contract.
-//
-// Isolated in its own file (per the fix plan) because vi.mock on
-// sync-spaces/service and saved-folders is module-scoped — slug-repair.test.ts's
-// other runSlugRepair tests pass an explicit knownFolders override and must not
-// be disturbed by these mocks.
+// runSlugRepair's default knownFolders must match runReconcile's: managed projects first, then saved folders,
+// each try-guarded, or a managed-only project's mis-filed data is never repaired. Its own file because the
+// vi.mock of sync-spaces and saved-folders is module-scoped.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs'; import os from 'os'; import path from 'path';
 import { ccProjectSlug } from '../src/main/slug-encoding';
@@ -107,10 +96,8 @@ describe('runSlugRepair default knownFolders — managed projects + saved folder
   });
 });
 
-// The repair re-derived every transcript's first cwd on every launch (~3,300
-// reads on a big history). It now remembers each answer per file (size +
-// modified time), so the next launch reads only what changed — with the same
-// outcome.
+// The repair remembers each transcript's first cwd per file (size + mtime), so the next launch reads only what
+// changed, with the same outcome.
 describe('runSlugRepair remembers first cwds between launches', () => {
   const F = (uuid: string, cwd: string) => JSON.stringify({ type: 'user', uuid, cwd }) + '\n';
   let home = '';

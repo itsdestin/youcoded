@@ -1,40 +1,23 @@
 // stall-profiler.ts — a cheap, always-on CPU profile of the main thread, kept only when a stall happens.
 //
-// WHY (2026-10-22 freeze hunt): the owner's app froze for 3-50 s with the CPU idle-looking, and nobody can
-// attach a profiler to his live app after the fact. So the app profiles ITSELF: node:inspector's Profiler
-// runs in long rolling windows (a profile is only readable once it is stopped, so it is stopped and
-// restarted every WINDOW_MS), the last two windows are kept in memory, and when the main-stall detector
-// (hitch-recorder.ts) reports a stall of 2 s or more, the window(s) that cover it are written as
-// .cpuprofile files — loadable in Chrome DevTools or VS Code — named with the stall's timestamp so they line
-// up with the `main-stall` line in hitches.jsonl. Nothing is written when nothing stalls.
-//
-// Cost control: sampling every 20 ms (not V8's default 1 ms), at most 10 files / 50 MB on disk, writes are async,
-// and YOUCODED_STALL_PROFILER=0 turns the whole thing off. A profile written while the thread was blocked
-// still shows the blocking function, because V8's sampler runs on its own thread.
+// node:inspector profiles in rolling windows (readable only once stopped); when hitch-recorder reports a
+// stall of 2 s+, the covering window is written as a .cpuprofile named to match its hitches.jsonl line.
+// Sampling every 20 ms, capped disk use, async writes; YOUCODED_STALL_PROFILER=0 turns it off.
 import inspector from 'node:inspector';
 import { promises as fsp } from 'node:fs';
 import { join } from 'node:path';
 
 export const STALL_PROFILE_MIN_MS = 2000;
-/** WHY short-stall samples (hitch audit 2026-11-27): the owner's log showed engine stalls of 140-350 ms locked to a 5 s or
- *  10 s timer, hundreds an hour, and no profile ever named them — only 2 s+ stalls were saved. One stall of this size per
- *  SHORT_EVERY_MS is noted and saved at the NEXT scheduled rotation (no extra Profiler restart, so no extra stall),
- *  sliced to the half-minute before it — a repeating timer shows several times inside that slice. */
-// 120 ms, above the recorder's 100 ms floor: the timer stalls seen in the field had medians of 137 ms (10 s rhythm) and
-// 173 ms (5 s rhythm), so a 300 ms floor would have missed most of them (review 2026-11-28).
+/** Short stalls (timer-driven, ~140-350 ms) are sampled too: one per SHORT_EVERY_MS, saved at the next
+ *  scheduled rotation so no extra restart. 120 ms is just above the recorder's 100 ms floor. */
 const SHORT_STALL_PROFILE_MS = 120;
-/** The profiler's own restart blocks 50-170 ms at the start of each window; a stall that ends this soon after a rotation
- *  is most likely that restart, and sampling it would spend the ten-minute slot on our own cost. */
+/** The profiler's own restart blocks 50-170 ms; a stall ending this soon after a rotation is likely that. */
 const AFTER_ROTATE_IGNORE_MS = 2000;
 const SHORT_EVERY_MS = 10 * 60_000;
 /** Short-stall files have their own cap, so they can never push a long freeze's profile out. */
 const SHORT_MAX_FILES = 3;
 const SHORT_PREFIX = 'short-stall-';
-// WHY 10 minutes, not 25 s (hitch audit 2026-11-27): restarting V8's profiler is itself a main-thread block —
-// Profiler.start re-logs every compiled function; measured 50-170 ms in a small Node script, and the saved stall
-// profiles show ~100 ms inside inspector.post per rotation in the app. At one restart per 25 s the recorder caused up
-// to ~144 stalls of 100 ms+ an hour on every user's machine. A long window costs one restart per 10 minutes; the
-// saved file is cut down to the half-minute before the stall (SAVE_SPAN_MS), so what is written stays small.
+// Long on purpose: Profiler.start itself blocks the main thread 50-170 ms. Saved files are cut to SAVE_SPAN_MS.
 const WINDOW_MS = 10 * 60_000;
 /** How much profile before the first stall a saved file keeps. */
 const SAVE_SPAN_MS = 30_000;
@@ -56,9 +39,8 @@ export interface CpuProfile {
   startTime: number; endTime: number; samples: number[]; timeDeltas: number[];
 }
 
-/** Keep only the samples between wall-clock fromMs and toMs. The profile's clock is mapped to wall time through its
- *  end (the window closed at endedAtMs, which is the profile's endTime). Nodes are kept whole (hit counts recounted),
- *  so DevTools and summarise-profile.mjs load the result like any other profile. */
+/** Keep only samples between fromMs and toMs (wall time mapped via endedAtMs = endTime). Hit counts are
+ *  recounted so DevTools and summarise-profile.mjs load it normally. */
 export function sliceProfile(profile: CpuProfile, endedAtMs: number, fromMs: number, toMs: number): CpuProfile {
   const toProfile = (ms: number) => profile.endTime - (endedAtMs - ms) * 1000;
   const from = toProfile(fromMs);
@@ -79,8 +61,7 @@ export function sliceProfile(profile: CpuProfile, endedAtMs: number, fromMs: num
     last = t;
   }
   if (samples.length === 0) return profile; // nothing matched (clock mapping off): keep the whole window, never lose it
-  // Keep only the call-tree nodes the kept samples use, plus their ancestors, so a file holds the slice's tree and not
-  // the whole window's (a 10-minute tree is several times larger than the 30 s that matter).
+  // Keep only nodes the samples use, plus ancestors: the whole window's tree is far larger.
   const parent = new Map<number, number>();
   for (const n of profile.nodes) for (const c of (n.children as number[] | undefined) ?? []) parent.set(c, n.id);
   const keep = new Set<number>();
@@ -108,7 +89,7 @@ export class StallProfiler {
   private session: inspector.Session | null = null;
   private timer: ReturnType<typeof setInterval> | undefined;
   private windowStart = 0;
-  private done: Window[] = [];           // newest last, at most 2
+  private done: Window[] = [];           // newest last, at most 3
   private writing: Promise<void> = Promise.resolve();
   private lastSaveAt = 0;
   private pending: { startedAt: number; stalls: Array<{ endedAt: number; ms: number }> } | null = null;
@@ -147,7 +128,7 @@ export class StallProfiler {
     return out;
   }
 
-  /** Stop the running window, keep it (newest two only), start the next. */
+  /** Stop the running window, keep it, start the next. */
   private rotate(): Window | null {
     if (!this.session) return null;
     try {
@@ -157,9 +138,7 @@ export class StallProfiler {
       this.post('Profiler.start');
       this.done.push(w);
       this.saveNotedShortStall(w);
-      // WHY three (2026-11-27, with the 10-minute window): the window a stall is in, the one before it (a timer rotation
-      // may land while the stall waits out the save gap) and the flush's own tiny one. Four 10-minute windows would hold
-      // ~40 minutes of raw profile in the main process for nothing.
+      // Three: the stall's window, the one before (a rotation may land during the save gap) and the flush's own.
       if (this.done.length > 3) this.done.shift();
       return w;
     } catch { this.teardown(); return null; }
@@ -188,9 +167,7 @@ export class StallProfiler {
   /** A main-thread stall of `ms` ended at `endedAtMs`. Saves the profile window(s) that cover it. */
   onStall(endedAtMs: number, ms: number): Promise<void> {
     if (!this.session || ms < STALL_PROFILE_MIN_MS) return Promise.resolve();
-    // WHY merged (review 2026-10-22): a burst of stalls used to close a window per stall and write a file per window,
-    // which both duplicated the same samples and pushed older, distinct profiles out of the 10-file cap. Stalls within
-    // MIN_SAVE_GAP_MS of the last save are folded into ONE later save that covers all of them.
+    // A burst folds into ONE later save, or it duplicates samples and pushes older profiles past the file cap.
     const first = this.pending;
     this.pending = { startedAt: Math.min(first?.startedAt ?? Infinity, endedAtMs - ms), stalls: [...(first?.stalls ?? []), { endedAt: endedAtMs, ms }] };
     const wait = this.lastSaveAt + MIN_SAVE_GAP_MS - this.now();
@@ -213,8 +190,7 @@ export class StallProfiler {
     const covering = this.done.filter((w) => w.endedAt >= p.startedAt && !w.saved);
     if (covering.length === 0) return this.writing;
     this.lastSaveAt = this.now();
-    // Named by the FIRST stall it covers (it matches that main-stall line in hitches.jsonl); the sidecar .stalls.json
-    // beside it lists EVERY stall the file covers, so each one in a burst can be matched to this profile.
+    // Named by the first stall covered; the .stalls.json sidecar lists all of them.
     const first = p.stalls[0];
     const stamp = new Date(first.endedAt).toISOString().replace(/[:.]/g, '-');
     const stalls = p.stalls.map((x) => ({ ts: new Date(x.endedAt).toISOString(), ms: Math.round(x.ms) }));

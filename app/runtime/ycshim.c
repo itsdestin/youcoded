@@ -1,18 +1,9 @@
-// ycshim.c — linked into every bundled musl program (DT_NEEDED, first) so they run inside an Android app.
-//
-// WHY (2026-10-14, Android clean rebuild; proved on a Galaxy Z Flip7, Android 17, in an untrusted_app sandbox):
-//  1. Android's app seccomp filter KILLS a process that calls io_uring_setup (SIGSYS). libuv (Node) probes
-//     it when its event loop starts, and UV_USE_IO_URING=0 does not stop the probe. We answer ENOSYS, so
-//     libuv falls back to epoll.
-//  2. An app may not execve() a file in its own data folder, so a "#!" script there cannot be run by the
-//     kernel. We run its interpreter instead, with the script as an argument (reading it is allowed).
-//  3. Android has no /bin/sh, /bin/bash or /usr/bin/env. An exec of a missing /bin/* or /usr/bin/* path
-//     is retried with the same name looked up in PATH (the bundled bash, env, node…).
-//  4. Android has no /etc/resolv.conf, /etc/ssl, … A program opening a missing /etc/<x> gets
-//     $YOUCODED_ETC/<x> when that exists (c-ares reads /etc/resolv.conf itself; musl's own resolver is
-//     patched separately, see patch-musl.py).
-// musl's own execvp/execv call its internal execve, which an interposed execve never sees, so the
-// PATH-searching forms are interposed too.
+// Linked first into every bundled program so it can run inside an Android app:
+// 1. io_uring_setup is killed by seccomp (even libuv's probe): answer ENOSYS.
+// 2. An app cannot execve its own data files: run a "#!" script's interpreter instead.
+// 3. No /bin or /usr/bin: retry a missing path by name on PATH.
+// 4. No /etc files: open $YOUCODED_ETC/<x> instead.
+// musl's execvp/execv use an internal execve, so they are interposed too.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>

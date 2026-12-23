@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   validateSyncName, DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES,
-  conflictCopyName, findCaseCollisions, isIgnoredPath,
+  conflictCopyName, isIgnoredPath,
 } from '../src/main/sync-spaces/guards';
 
 describe('validateSyncName', () => {
@@ -56,10 +56,8 @@ describe('DEFAULT_IGNORES — ephemeral lease heartbeats', () => {
 });
 
 describe('DEFAULT_IGNORES — import temps', () => {
-  // Two INDEPENDENT ignore lists cover the "+ Add file" import temp: discovery's
-  // isNoiseFile (hides it from Project Files) and this one (stops sync shipping
-  // it). Updating only the first would leave the debris invisible in the UI but
-  // replicated to every device forever.
+  // Two independent ignore lists cover the import temp (discovery's isNoiseFile and this
+  // one); missing this one replicates the debris to every device.
   it('ignores an abandoned import temp anywhere in the tree', () => {
     expect(isIgnoredPath('.youcoded-import-1234-5678-budget.xlsx.part')).toBe(true);
     expect(isIgnoredPath('docs/.youcoded-import-1-2-notes.md.part')).toBe(true);
@@ -116,16 +114,6 @@ describe('conflictCopyName', () => {
   it('handles extensionless files', () => {
     expect(conflictCopyName('Makefile', 'Laptop', d))
       .toBe('Makefile (from Laptop, 2026-07-03)');
-  });
-});
-
-describe('findCaseCollisions', () => {
-  it('groups paths differing only by case', () => {
-    expect(findCaseCollisions(['a/Readme.md', 'a/readme.md', 'b/x.ts']))
-      .toEqual([['a/Readme.md', 'a/readme.md']]);
-  });
-  it('returns empty when no collisions', () => {
-    expect(findCaseCollisions(['a.ts', 'b.ts'])).toEqual([]);
   });
 });
 

@@ -28,7 +28,7 @@ In scope:
 
 Out of scope (please report to the upstream project instead):
 
-- Vulnerabilities in Anthropic's Claude Code CLI itself, or in an AI provider's service.
+- Vulnerabilities in Anthropic's Claude Code CLI or Google's Antigravity CLI themselves, or in an AI provider's service.
 - Vulnerabilities in Electron, Node.js, the Android runtime's Alpine packages, or other underlying frameworks.
 - Vulnerabilities in third-party plugins or themes contributed by community members — those should be reported to the plugin/theme author, though I'm happy to receive a copy and help coordinate.
 
@@ -38,4 +38,4 @@ I'll work with you on a coordinated disclosure timeline. Once a fix is shipped, 
 
 ## Trademark / Affiliation Note
 
-YouCoded is an independent, community-built project. It is not affiliated with, endorsed by, or officially supported by Anthropic, OpenAI or OpenRouter. Please do not report YouCoded vulnerabilities to them — they don't maintain this project.
+YouCoded is an independent, community-built project. It is not affiliated with, endorsed by, or officially supported by Anthropic, OpenAI, Google or OpenRouter. Please do not report YouCoded vulnerabilities to them — they don't maintain this project.

@@ -1,7 +1,5 @@
-// Native mirror of Claude Code's SendUserFile (spec 2026-08-25 §6). Stateless:
-// validates paths, reports, and leaves the one-render-per-reply rule to the
-// renderer. Errors name every bad path WITH its reason — "does not exist" about
-// a "~" path that exists would be a lie (docs/error-message-standards.md).
+// Native mirror of Claude Code's SendUserFile: validates paths and reports. Errors name every bad path
+// WITH its reason (docs/error-message-standards.md).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

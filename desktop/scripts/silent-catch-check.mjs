@@ -1,17 +1,7 @@
-// Blocks NEW silent failure-swallowing in desktop/src (R-1, code review 2026-11-18; Destin H-2 / H-6).
-//
-// A "silent catch" is a failure caught and ignored with nothing recorded:
-//   try { ... } catch {}            (also a catch holding only a comment)
-//   promise.catch(() => {})         (also () => null / undefined / false / [] / {} / void 0)
-// Destin's rule (H-6): such a catch is allowed only with a one-line written reason beside it,
+// Blocks new silent catches in desktop/src: an empty `catch` or `.catch(() => {})` needs
 //   // benign: <why ignoring this failure is harmless>
-// The ~480 that existed when the check was added are listed ONCE in silent-catch-baseline.json
-// (file -> enclosing function -> count). The list may only SHRINK: a fix that removes a swallow
-// must also lower its count, or this check says the list is stale. Keyed by function, not line
-// number, so edits elsewhere in a file never break it.
-//
-// Usage: node scripts/silent-catch-check.mjs [srcDir]         check (exit 1 on any problem)
-//        node scripts/silent-catch-check.mjs [srcDir] --write  rewrite the baseline from the source
+// Old ones are counted per function in silent-catch-baseline.json, which may only shrink.
+// Usage: node scripts/silent-catch-check.mjs [srcDir] [--write]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -94,13 +84,24 @@ function walk(dir, out = []) {
   return out;
 }
 
+// Cheap pre-filter: may over-match, must never under-match (pinned by the real-tree test).
+const C = String.raw`(?:\s|/\*[\s\S]*?\*/|//[^\n]*\n)*`;
+const MAY_HOLD_SWALLOW = new RegExp(
+  String.raw`\bcatch\b\s*(?:\([^\n]*?\))?\s*\{${C}\}` +
+  String.raw`|\.catch\s*(?:\?\.)?\s*(?:<[^>]*>)?\s*\(${C}(?:async\b${C})?(?:function\b[^(]*\([^\n]*?\)\s*(?:\:[^{]*)?\{${C}\}|(?:\([^\n]*?\)|[\w$]+)\s*(?:\:[^=]*)?=>${C}(?:\{${C}\}|\(+${C}(?:null\b|undefined\b|false\b|true\b|\[${C}\]|void\b)|null\b|undefined\b|false\b|true\b|\[${C}\]|void\b))`
+);
+
 /** { 'renderer/x.tsx': { fnName: count } } for a source folder. */
 export function scanDir(srcDir) {
   const result = Object.create(null);
   for (const file of walk(srcDir)) {
     const rel = path.relative(srcDir, file).split(path.sep).join('/');
     if (rel in EXEMPT_FILES) continue;
-    for (const f of scanSource(fs.readFileSync(file, 'utf8'), file)) {
+    const text = fs.readFileSync(file, 'utf8');
+    // WHY: a cheap text test (on every platform the parse is the cost) skips the full TypeScript parse for
+    // files that cannot hold a finding. Keeps the test inside its timeout on a loaded machine; same findings.
+    if (!MAY_HOLD_SWALLOW.test(text)) continue;
+    for (const f of scanSource(text, file)) {
       // WHY a null-prototype map: a method named "constructor" or "toString" must not collide with Object's own.
       (result[rel] ??= Object.create(null));
       result[rel][f.fn] = (result[rel][f.fn] ?? 0) + 1;

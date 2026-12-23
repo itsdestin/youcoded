@@ -1,0 +1,43 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "readAloudDemo=ready"
+  },
+  "steps": [
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Pause"
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Stop"
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Stop",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Pause"
+      },
+      "not": true
+    }
+  ]
+}

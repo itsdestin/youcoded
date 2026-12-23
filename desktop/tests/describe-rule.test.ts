@@ -1,5 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { describeRule, ruleKind } from '../src/renderer/components/permissions/describe-rule';
+import { anyTextNote, describeRule, ruleKind } from '../src/renderer/components/permissions/describe-rule';
+
+it('a saved answer for a shell with no script says that it no longer counts', () => {
+  const saved = (pattern: string) => anyTextNote({ tool: 'Bash', pattern, action: 'allow', match: 'exact' });
+  expect(saved('bash')).toMatch(/asks each time/);
+  expect(saved('python3 -')).toMatch(/asks each time/);
+  for (const pattern of ['bash build.sh', 'npm test', 'echo "ls" | bash']) expect(saved(pattern), pattern).toBeNull();
+});
+
+it('a saved wildcard that no longer covers a shell or interpreter with no script says so, with an example', () => {
+  const saved = (pattern: string) => anyTextNote({ tool: 'Bash', pattern, action: 'allow', match: 'glob' });
+  expect(saved('poetry run*')).toBe('Still used, except for commands like “poetry run python”: those run any text they are given, so they now ask each time.');
+  expect(saved('*')).toMatch(/^Still used, except for commands like “python”/);
+  for (const pattern of ['npm test*', 'git *', 'bash build.sh*']) expect(saved(pattern), pattern).toBeNull();
+  for (const pattern of ['python3 *', 'python3*', 'node *', 'perl *', 'ruby *']) expect(saved(pattern), pattern).toBe(`Still used, except for commands like “${pattern.replace(/ ?\*$/, '')} -i”: those run any text they are given, so they now ask each time.`);
+  expect(saved('php *')).toMatch(/^Still used, except for commands like “php -a”/);
+});
 
 describe('describeRule', () => {
   it('describes admin approvals by their actual scope, never an internal tool id', () => {
@@ -48,10 +64,8 @@ describe('describeRule', () => {
       .toEqual({ verb: 'Use SomeFutureTool', subject: 'x', width: 'exact' });
   });
 
-  // Fix 1 — remembered Task grants must read as plain language, never the raw
-  // `${charter}:${work_dir}` envelope key task.ts's permissionSubject mints,
-  // and never say "Task" out loud (model-facing vocabulary; the spec's word
-  // for the user is "specialist").
+  // Remembered Task grants read as plain language: never the raw `${charter}:${work_dir}` key, never "Task"
+  // (the user's word is "specialist").
   describe('Task grants (plain-language specialist copy)', () => {
     it('renders a read-only charter subject', () => {
       expect(describeRule({ tool: 'Task', pattern: 'read-only:/home/x/proj', action: 'allow' }))
@@ -80,14 +94,9 @@ describe('describeRule', () => {
     });
   });
 
-  // D2 (2026-08-26): a grant on a FILE-DEFINED helper carries the helper's own
-  // id and its file's content hash — `read-only:file:code-reviewer@a1b2c3d4e5f6`
-  // (everywhere) or `read-write:/work/proj:file:repo-worker@…` (that folder
-  // only). Rendered by the plain charter branches these read as a DIRECTORY
-  // literally named "file:code-reviewer@a1b2c3…": internal syntax on a screen
-  // written for non-developers, naming no helper the user recognises, and
-  // describing the everywhere-grant as if it were pinned to a place. The words
-  // ARE the feature here, so they are what these pin.
+  // A FILE-DEFINED helper's grant subject carries its id and file hash (`read-only:file:x@hash`, or
+  // `read-write:/proj:file:x@…` for one folder). Without its own branch it reads as a directory named
+  // "file:x@…".
   describe('file-defined helper grants (D2)', () => {
     it('a user-folder grant reads as covering every project, with no subject to imply a place', () => {
       expect(describeRule({ tool: 'Task', pattern: 'read-write:file:docs-writer@aaaaaaaaaaaa', action: 'allow' }))
@@ -109,12 +118,7 @@ describe('describeRule', () => {
         .toEqual({ verb: 'Let a read-only specialist work in', subject: '/work/proj', width: 'exact' });
     });
 
-    // Review-2 minor 3: the hash part was `[0-9a-f]+`, so the one non-hex value
-    // tools/task.ts can actually substitute — the literal 'unverified', used
-    // when a definition somehow carries no fingerprint — fell through to the
-    // plain-charter branch and rendered as a directory literally named
-    // "file:docs-writer@unverified". Nothing after the final '@' is ever shown,
-    // so the sentence is the same one; only the syntax leak is gone.
+    // tools/task.ts can substitute the non-hex 'unverified' fingerprint, which must not leak as syntax.
     it('reads in words even when the fingerprint is the literal "unverified"', () => {
       expect(describeRule({ tool: 'Task', pattern: 'read-write:file:docs-writer@unverified', action: 'allow' }))
         .toEqual({ verb: 'Let the docs-writer specialist edit files in every project', subject: undefined, width: 'exact' });
@@ -211,11 +215,8 @@ describe('describeRule', () => {
     });
 
     it('a remembered grant for a comment-mutation tool files under "files", same as Edit/Write', () => {
-      // T8 review F1: every one of these tools' remembered rules is, by
-      // construction, a Word/Excel-targeted write (the plain-text case never
-      // prompts, so no "Always allow" ever exists for it) — so it should sit
-      // next to a remembered Edit/Write grant on the same file, not under the
-      // `other` catch-all a specialist or unrecognized future tool falls into.
+      // Their remembered rules are all Word/Excel writes (plain text never prompts), so they sit with
+      // Edit/Write, not `other`.
       for (const tool of ['ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment']) {
         expect(ruleKind({ tool, pattern: 'docs/brief.docx', action: 'allow' }), tool).toBe('files');
       }

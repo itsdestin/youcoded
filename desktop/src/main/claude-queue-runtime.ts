@@ -23,7 +23,7 @@ interface Options {
  working(sessionId: string): boolean;
  /** What is typed in Claude Code's message box right now ('' = empty, null = unknown). */
  boxDraft?(sessionId: string): string | null;
- /** Test knobs: how long a typed /clear and an unconfirmed one wait for proof (defaults 10 s and 5 s). */
+ /** Test knob: how long a typed /clear waits for proof (default 10 s). */
  /** A Stop pressed before any reply ended the turn without a trace: the chat is told it stopped (see settleStop). */
  /** `userUuid` null: neither side knows the stopped message's id, so the chat is ended by an interrupt marker instead. */
  stoppedBeforeReply?(sessionId: string, userUuid: string | null): void;
@@ -31,12 +31,13 @@ interface Options {
  turnUserUuid?(sessionId: string): string | null | undefined;
  settleStopMs?: number;
  clearConfirmMs?: number;
- clearSettleMs?: number;
  publish(sessionId: string, body: SessionLiveBody): void;
  noteSend(sessionId: string, sendId: string): void;
 }
 /** How long an idle send may stay out of the strip while it is being delivered (its bubble is already drawn). */
 const IMMEDIATE_HIDE_MS = 8000;
+/** How long a reason to show an idle send in the strip must last before its bubble gives way. */
+const REVEAL_GRACE_MS = 2000;
 /** What a queued message says after Send now could not send it yet, by the reason the screen check gave. */
 const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
  none: undefined,
@@ -50,21 +51,13 @@ const CLEAR_CONFIRM_MS = 10000;
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
-interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; transitioning?: boolean;
+interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; observed?: string; clearing?: boolean; transitioning?: boolean;
  /** When Stop was last pressed in this chat. A /clear soon after it waits for Claude Code to finish handling the interrupt. */
  stoppedAt?: number;
- /** A /clear the person asked for could not be confirmed: messages sent after it stay Paused for them to decide. */
- clearUnsure?: boolean;
- /** Wakes the Clear that is waiting to learn whether its unconfirmed attempt happened ('same' = the conversation did not change). */
- clearSettled?: (how: 'same' | 'changed') => void;
- /** A Clear whose answer was never confirmed: the next report of the conversation's identity settles it. */
- unconfirmedClear?: string;
  /** Wakes the typed /clear that is waiting for its proof. */
  typedClearDone?: () => void;
- /** Settles when the Clear being run for this chat is over (answered or failed). */
- clearing?: Promise<void>;
- /** The Clear in progress, whose outcome a second Clear asked for meanwhile receives. */
- clearRun?: Promise<ConversationQueueReply> }
+ /** Settles when the Clear being run for this chat is over (answered or failed): messages sent meanwhile wait behind it. */
+ clearDone?: Promise<void> }
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
 export class ClaudeQueueRuntime {
  private service?: Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }>;
@@ -75,6 +68,8 @@ export class ClaudeQueueRuntime {
  private readonly composerBusy = new Set<string>();
  /** One pending Stop check per chat: a new Stop restarts it, closing the chat cancels it. */
  private readonly settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+ /** Per session: idle sends already moved to the strip (they stay there), and when a reason to move each one was first seen. */
+ private readonly reveals = new Map<string, { shown: Set<string>; since: Map<string, number> }>();
  private readonly republishTimers = new Map<string, ReturnType<typeof setTimeout>>();
  private readonly onReady: (id: string, incarnation: string) => void;
  private readonly onState: (id: string, state: { claudeSessionId?: string }) => void;
@@ -82,11 +77,8 @@ export class ClaudeQueueRuntime {
   this.onReady = (id, incarnation) => {
    const previous = this.bindings.get(id);
    if (previous && previous.incarnation !== incarnation) {
-    // WHY replace, not freeze (2026-11-07, "Queue identity is not ready"): the helper inside Claude Code introduced itself
-    // again (it restarted or reloaded). The old binding used to be marked "transitioning" for good, so every later send in
-    // the chat failed until it was reopened. Let go of the old link the way closing the chat would (in-flight deliveries
-    // kept for recovery, never resent) and link afresh under the new helper; its first state report does the linking.
-    // A conversation id seen mid-Clear may already be the old one: wait for the new helper's own report instead.
+    // Replace, not freeze: the helper inside Claude Code restarted. Release the old link as closing the chat would and
+    // link afresh from the new helper's first state report (a conversation id seen mid-Clear may be stale).
     const next: Binding = { incarnation, seenConversationId: previous.clearId || previous.transitioning ? undefined : previous.seenConversationId, ready: Promise.resolve() };
     // Until it is released the old incarnation still counts as holding its conversation (releaseStaleLive's check).
     this.releasing.add(previous.incarnation);
@@ -101,18 +93,6 @@ export class ClaudeQueueRuntime {
    const identity = state.claudeSessionId;
    b.seenConversationId = identity;
    b.ready = b.ready.then(async () => {
-    // WHY (live fault, /clear right after Stop): a Clear that was never confirmed left the queue frozen for good, so every
-    // later message sat as "Paused". The helper reports the conversation's identity right after each command, so that report
-    // says what happened. SAME identity: the Clear did not happen, nothing is clearing, so end the freeze on the old
-    // conversation (retained messages stay paused, exactly as after a Clear). A DIFFERENT identity falls through to the
-    // existing path below, where Claude Code's own "clear" start-of-session notice completes the rebind.
-    if (b.unconfirmedClear && b.queueId && b.conversationId === identity) {
-     const { queue, transport } = await this.get();
-     await queue.rebindAfterClear(b.queueId, b.unconfirmedClear, { provider: 'claude', conversationId: identity }, b.incarnation);
-     transport.rebind(id, { queueId: b.queueId, incarnation: b.incarnation, alias: { provider: 'claude', conversationId: identity }, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
-     b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined; b.clearSettled?.('same'); return;
-    }
-    if (b.unconfirmedClear && b.queueId && b.conversationId !== identity) b.clearSettled?.('changed');
     if (b.queueId && b.conversationId !== identity) {
      // Receipt of a different ID alone is NOT a Clear authorization. Freeze; the
      // authoritative lifecycle hook/our executing Clear resolves the replacement.
@@ -122,8 +102,8 @@ export class ClaudeQueueRuntime {
     }
     if (!b.queueId) await this.link(id, b, identity);
    }).catch(error => {
-    // WHY only with a link: a failed FIRST link has nothing to protect, and marking it "transitioning" made every later
-    // send fail even after a retry linked it. An unlinked chat is retried by the next state report or the next send.
+    // Only with a link: marking a failed FIRST link "transitioning" fails every later send. An unlinked chat is
+    // retried by the next state report or send.
     if (b.queueId) b.transitioning = true;
     this.note(id, 'Queue link failed', error);
    });
@@ -142,8 +122,7 @@ export class ClaudeQueueRuntime {
     onComposerBusy: (id,busy) => { if (busy) this.composerBusy.add(id); else this.composerBusy.delete(id); const root=this.bindings.get(id)?.queueId;if(root)this.publish(id,queue.snapshot(root)); } });
    await queue.restore(); this.options.bridge.attachQueueTransport(transport); return { queue, transport };
   })();
-  // WHY: a failed start-up (e.g. a briefly locked journal file) must not be remembered forever. Forget it so the next
-  // chat tries again with a fresh queue, instead of every chat losing its control link until the app restarts.
+  // Forget a failed start-up (e.g. a briefly locked journal) so the next chat retries.
   const attempt = this.service;
   attempt.catch(() => { if (this.service === attempt) this.service = undefined; });
   return attempt;
@@ -159,6 +138,16 @@ export class ClaudeQueueRuntime {
   // The chat ended while it was being linked (forget() saw no link to close): close this one instead of leaving it live.
   if (this.closed || this.bindings.get(id) !== b) { await queue.close(queueId, b.incarnation); return; }
   b.queueId = queueId; b.conversationId = conversationId; b.transitioning = false;
+  // Left over from before this link: a Clear nothing is running any more, or an edit held by a chat that no longer
+  // exists (its saved token is keyed by that chat id). Either one would refuse sends or the message for good.
+  try {
+   await queue.abandonClear(queueId);
+   for (const i of queue.snapshot(queueId).items) if (i.checkout && i.checkout.sessionId !== id) await queue.cancelCheckout(queueId, i.checkout);
+  } catch (error) {
+   b.queueId = b.conversationId = undefined; // not linked: the next send or state report links again
+   throw error;
+  }
+  if (this.bindings.get(id) !== b) return; // closed during the cleanup; forget() already let the queue go
   transport.bind(id, { queueId, incarnation: b.incarnation, alias, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
   this.publish(id, queue.snapshot(queueId));
  }
@@ -182,7 +171,7 @@ export class ClaudeQueueRuntime {
  /** Is this message on screen as a sent bubble, not a row in the strip? (IMMEDIATE_HIDE_MS still applies on top.) */
  private asBubble(id: string, i: QueueJournal['items'][number]): boolean {
   // A send waiting on text in the terminal's box shows at once, with its note, rather than as a bubble that looks sent.
-  return !!i.immediate && !this.composerBusy.has(id) && (i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id)));
+  return !!i.immediate && !this.reveals.get(id)?.shown.has(i.queueItemId) && !this.composerBusy.has(id) && (i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id)));
  }
  /**
   * The message just sent (still a bubble), which a Stop must not let go out after all. It stays in the queue, held, until
@@ -198,22 +187,41 @@ export class ClaudeQueueRuntime {
   // A problem belongs to one message; once that message has left the queue, its note goes too.
   const issue = this.issues.get(id);
   if (issue?.queueItemId && !r.items.some(i => i.queueItemId === issue.queueItemId)) this.issues.delete(id);
-  // WHY re-read (review of #278): a Send now note states a reason that can lift without the message leaving (the question
-  // answered while the turn still runs). Read the reason again on every publish and drop the note once nothing blocks.
+  // A Send now reason can lift without the message leaving (a question answered mid-turn), so re-read it each publish.
   else if (issue?.sendNow) { const live = SEND_NOW_WAITING[this.options.inputBlock?.(id) ?? 'none']; if (live) issue.message = live; else this.issues.delete(id); }
   let nextReveal = Infinity;
-  // WHY: immediate readiness is a classification, not a hide timer. Unknown and genuinely
-  // waiting work remains visible; an accepted receipt is tracked internally until its UUID arrives.
-  // WHY the IMMEDIATE_HIDE_MS cap (2026-10-22): the chat now draws an idle send's bubble at once, so a hidden item that
-  // stalls would look sent while nothing happens. After the cap it shows in the strip, which takes its bubble's place.
+  // An idle send hides behind its chat bubble, capped at IMMEDIATE_HIDE_MS so a stall never looks sent.
+  // Busy readings flicker while it is typed, so a reason must last REVEAL_GRACE_MS (unless it cannot clear itself),
+  // and once a send is in the strip it stays there.
+  let rv = this.reveals.get(id); if (!rv) { rv = { shown: new Set(), since: new Map() }; this.reveals.set(id, rv); }
+  const live = new Set(r.items.map(i => i.queueItemId));
+  for (const k of rv.shown) if (!live.has(k)) rv.shown.delete(k);
+  for (const k of rv.since.keys()) if (!live.has(k)) rv.since.delete(k);
+  const reveals = rv;
   const held = (i: QueueJournal['items'][number]) => !!i.held;
   const hidden = (i: QueueJournal['items'][number]) => {
-   if (held(i) || !this.asBubble(id, i)) return false;
+   if (held(i) || !i.immediate || reveals.shown.has(i.queueItemId)) return false;
    const left = i.timestamp + IMMEDIATE_HIDE_MS - now;
    if (left <= 0) return false;
+   const ready = i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id));
+   // A send waiting on text in the terminal's box (or on a question) shows at once, with its note, rather than as a bubble that looks sent.
+   const lasting = this.composerBusy.has(id) || (i.status === 'waiting' && this.options.inputBlock?.(id) === 'question');
+   if (!ready || lasting) {
+    if (lasting || i.status !== 'waiting') return false;
+    const since = reveals.since.get(i.queueItemId) ?? now; reveals.since.set(i.queueItemId, since);
+    const graceLeft = since + REVEAL_GRACE_MS - now;
+    if (graceLeft <= 0) return false;
+    nextReveal = Math.min(nextReveal, graceLeft, left); return true;
+   }
+   reveals.since.delete(i.queueItemId);
    nextReveal = Math.min(nextReveal, left); return true;
   };
   const visible = r.items.filter(i => !i.attempt?.receipt && !hidden(i));
+  for (const i of visible) if (i.immediate) reveals.shown.add(i.queueItemId);
+  // Sends Claude Code has, or is being given, that the strip does not list: a screen whose strip row just left shows the
+  // message in the chat at once, instead of nothing until Claude Code records it.
+  const shownIds = new Set(visible.map(i => i.queueItemId));
+  const sending = r.items.filter(i => !shownIds.has(i.queueItemId) && (i.attempt?.receipt || i.status === 'delivering' || i.immediate)).map(i => i.sendId);
   const firstWaiting = visible.find(i => i.status === 'waiting' && !held(i) && (!r.paused || i.pauseBypass));
   const noticeOf = (i: QueueJournal['items'][number]): string | undefined => {
    const current = this.issues.get(id);
@@ -228,7 +236,7 @@ export class ClaudeQueueRuntime {
    // text the queue gave Claude Code, and confirm the sender's instant bubble by identity rather than by wording.
    // WHY (run 19: the last gap of the lost late message): an item handed to Claude is hidden from `queue` above until its transcript line arrives, so the move could see an empty queue in that gap; these two numbers count every item still unconfirmed.
    pending: { waiting: r.items.filter(i => i.status === 'waiting').length, delivered: r.items.filter(i => i.status !== 'waiting').length },
-   bound: r.tombstones.filter(t => t.reason === 'confirmed' && t.transcriptUuid).slice(-BOUND_SENDS).map(t => ({ sendId: t.sendId, uuid: t.transcriptUuid! })) });
+   bound: r.tombstones.filter(t => t.reason === 'confirmed' && t.transcriptUuid).slice(-BOUND_SENDS).map(t => ({ sendId: t.sendId, uuid: t.transcriptUuid! })), sending });
   const pending = this.republishTimers.get(id); if (pending) { clearTimeout(pending); this.republishTimers.delete(id); }
   if (nextReveal !== Infinity) {
    const timer = setTimeout(() => { this.republishTimers.delete(id); const root = this.bindings.get(id)?.queueId; if (root && this.service) void this.service.then(s => this.publish(id, s.queue.snapshot(root))).catch(() => {}); }, nextReveal + 50);
@@ -247,30 +255,28 @@ export class ClaudeQueueRuntime {
  }
  async identityChanged(id: string, source: string, conversationId: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;
-  // WHY: hooks, Clear receipts and raw state share this chain. Checking identity
+  // Hooks, Clear receipts and raw state share this chain: checking identity
   // outside it lets a duplicate freeze AGAIN after the first durable rebind.
   const transition = b.ready.then(async () => {
    if (this.closed || this.bindings.get(id) !== b || !b.queueId) return;
    const s = await this.get();
    if (b.conversationId === conversationId) return;
    b.transitioning = true;
+   // A Clear left half-done by an earlier failure cannot be begun again; start a fresh one.
+   if (!b.clearing) await s.queue.abandonClear(b.queueId);
    const c = await s.queue.freezeForClear(b.queueId, b.incarnation); await s.transport.revoke(id);
-   // WHY rebind on an outside change too (plan "Yes, clear context", /clear or /resume typed in
-   // the terminal): staying frozen refused EVERY later send in the session with "Conversation
-   // identity changed" until it was reopened. The hook gate upstream already refuses foreign
-   // remaps, and rebindAfterClear leaves retained messages paused — they never auto-deliver into
-   // the new conversation; only new sends (pauseBypass) and a deliberate Send now go through.
+   // Rebind on an outside change too (/clear or /resume in the terminal): staying frozen refuses
+   // every later send. rebindAfterClear leaves retained messages paused, so nothing auto-delivers
+   // into the new conversation.
    const ours = source === 'clear' && !!b.clearId && b.clearId === c.clearId;
    if (!ours) {
-    if (b.clearId) return; // our own Clear is mid-flight: its receipt rebinds
+    // Our own Clear is mid-flight: its receipt rebinds. If none confirms it, the change seen here is applied after.
+    if (b.clearId) { b.observed = conversationId; return; }
     await s.queue.beginClear(b.queueId, c.clearId); // throws (stays frozen) only while a delivery is unresolved
    }
    await s.queue.rebindAfterClear(b.queueId, c.clearId, { provider: 'claude', conversationId }, b.incarnation);
    s.transport.rebind(id, { queueId: b.queueId, incarnation: b.incarnation, alias: { provider: 'claude', conversationId }, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
-   b.conversationId = conversationId; b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined; b.typedClearDone?.();
-   // WHY (review): the conversation really changed, so a hold kept only for "typed expecting a cleared chat" is satisfied, even when the proof of a typed /clear
-   // arrived after the Clear gave up waiting.
-   b.clearUnsure = false;
+   b.conversationId = conversationId; b.transitioning = false; b.clearId = b.observed = undefined; b.typedClearDone?.();
   });
   b.ready = transition.catch(() => { b.transitioning = true; });
   await transition;
@@ -290,10 +296,9 @@ export class ClaudeQueueRuntime {
   if (this.closed || !this.options.bridge.isReady(id)) { this.note(id, 'Claude Code helper not answering'); return { status: 'unknown', message: 'The queue connection is no longer ready. Check the conversation before sending again.', retryable: !this.closed }; }
   try {
    // WHY: a message (or Send now) sent while a /clear is pending must be delivered AFTER it, into the new conversation, never ahead of it.
-   if (b.clearing && (action.kind === 'enqueue' || action.kind === 'send-now')) await b.clearing;
+   if (b.clearDone && (action.kind === 'enqueue' || action.kind === 'send-now')) await b.clearDone;
    await b.ready;
-   // WHY retry here (2026-11-07): a chat whose first link failed was only ever linked again by the helper's next state
-   // report, which comes after a turn — and no turn could start, because sending needed the link. A send now links it.
+   // A send retries a failed first link: the helper's next state report only comes after a turn, which needs the link.
    if (!b.queueId && b.seenConversationId) { const conversationId = b.seenConversationId; b.ready = b.ready.then(() => this.link(id, b, conversationId)).catch(error => this.note(id, 'Queue link failed', error)); await b.ready; }
    if (!b.queueId) { this.note(id, 'Conversation queue not linked yet'); return { status: 'rejected', message: 'Conversation queue is still starting.', retryable: true }; }
    const { queue, transport } = await this.get(); const root = b.queueId;
@@ -304,9 +309,8 @@ export class ClaudeQueueRuntime {
    }
    const identity = { queueId: root, sendEpoch: snapshot.sendEpoch };
    if (action.kind === 'identity') { this.noted.delete(id); return { status: 'identity', identity }; }
-   // WHY (2026-10-22 phone reliability): a phone whose send lost its answer (a frozen laptop, a drop) kept the request and
-   // refused every different message until the exact text was retyped. The queue's items and tombstones are durable and
-   // keyed by sendId, so it can say whether it ever accepted that send — read-only, nothing is resent.
+   // Lets a phone that lost a send's answer ask whether it was accepted (items and tombstones are durable,
+   // keyed by sendId). Read-only: nothing is resent.
    if (action.kind === 'lookup') {
     if (action.queueId !== root) return { status: 'unknown', message: 'Conversation identity changed.' };
     const found = snapshot.items.some(i => i.sendId === action.sendId) || snapshot.tombstones.some(t => t.sendId === action.sendId);
@@ -314,14 +318,14 @@ export class ClaudeQueueRuntime {
    }
    if (action.kind === 'enqueue') {
     if (action.queueId !== root || b.transitioning) throw Error('Conversation identity changed. Review the message before sending again.');
-    const result = await queue.enqueue(root, action.payload,p=>retainQueueAttachments(this.options.userDataRoot(),root,p.attachments), !this.options.working(id) && this.options.inputSafe(id) && !queue.hasWriteBarrier(root) && !b.clearUnsure, b.clearUnsure); this.options.noteSend(id,action.payload.sendId); transport.requestIdle(id);
+    const result = await queue.enqueue(root, action.payload,p=>retainQueueAttachments(this.options.userDataRoot(),root,p.attachments), !this.options.working(id) && this.options.inputSafe(id) && !queue.hasWriteBarrier(root)); this.options.noteSend(id,action.payload.sendId); transport.requestIdle(id);
     return { status: 'queued', identity, itemId: result.item.queueItemId, sendId: action.payload.sendId };
    }
    if (action.kind === 'dismiss') {
     const dismissed = queue.snapshot(root).items.find(i => i.queueItemId === action.itemId);
     await transport.dismiss(id, action.itemId); this.issues.delete(id); this.publish(id, queue.snapshot(root));
-    // WHY wake (2026-10-22): dismissing the message that paused a running queue lifts that pause (ClaudeQueue.releaseCause),
-    // and the messages behind it should continue without a click each. A queue still paused for another reason ignores the wake.
+    // Dismissing the message that paused a running queue lifts that pause (ClaudeQueue.releaseCause), so wake it.
+    // A queue paused for another reason ignores this.
     transport.requestIdle(id);
     // The words go back to the person's message box (only an empty one; the screen decides), so dismissing loses nothing.
     return { status: 'done', ...(dismissed ? { restore: { text: dismissed.originalText, attachments: [...dismissed.attachments] } } : {}) };
@@ -331,7 +335,6 @@ export class ClaudeQueueRuntime {
    if (action.kind === 'ack') { await queue.ackCheckout(root, action.token); return { status: 'done' }; }
    if (action.kind === 'cancel') { await queue.cancelCheckout(root, action.token); return { status: 'done' }; }
    if (action.kind === 'send-now') {
-    b.clearUnsure = false; // the person decided
     const selected=queue.snapshot(root).items.find(i=>i.queueItemId===action.itemId);
     if(selected?.status==='uncertain'&&selected.attempt){const confirmed=await transport.reconcile(id,selected.attempt.attemptId);if(confirmed){this.issues.delete(id);this.publish(id,queue.snapshot(root));}return confirmed?{status:'done'}:{status:'unknown',message:'Delivery remains unconfirmed after restart. Review the original conversation '+selected.attempt.alias.conversationId+'. The saved message has not been resent.'};}
     this.issues.delete(id);
@@ -340,19 +343,17 @@ export class ClaudeQueueRuntime {
     if(this.options.working(id))this.options.manager.sendInput(id,'\x1b');
     await cleanup;
     await queue.prioritize(root,action.itemId,b.incarnation,false);
-    // WHY (card #278): Send now used to ask again silently; when the same check refused, nothing on screen changed and the
-    // button looked broken. Say on that message why it still waits. A passing reason (bytes mid-parse) says nothing.
+    // Say on the message why it still waits, or Send now looks broken. A passing reason (bytes mid-parse) says nothing.
     const why = SEND_NOW_WAITING[this.options.inputBlock?.(id) ?? 'none'];
     if (why) { this.issues.set(id,{ message: why, queueItemId: action.itemId, sendNow: true }); this.publish(id,queue.snapshot(root)); }
     transport.requestIdle(id); return { status: 'done' };
    }
    if (action.kind === 'clear') {
-    // WHY (live re-test): a message sent while a /clear was held went out at once into the old conversation, and the /clear
-    // then never showed. The Clear is now one tracked step from the moment it is asked for; sends wait behind it (top of try).
-    // WHY (review): a second /clear while the first is held or typing joins it and gets its outcome. Starting its own freeze,
-    // command and typed line could type /clear twice and overwrite the first one's waiting state.
-    if (b.clearRun) { log('INFO', 'ClaudeQueue', 'Clear asked for again; joining the one in progress', { sessionId: id }); return await b.clearRun; }
-    const run = (async (): Promise<ConversationQueueReply> => {
+    if (b.clearing) return { status: 'rejected', message: 'Clear is already running.' };
+    b.clearing = true;
+    // WHY (live re-test): a message sent while a /clear was waiting after a Stop went out at once into the old conversation, and the /clear then never showed. Sends wait behind it (top of try).
+    let over!: () => void; b.clearDone = new Promise<void>(resolve => { over = resolve; });
+    try {
      // WHY (live fault): Claude Code refuses a /clear while it is still winding down an interrupted reply, so it was never
      // cleared. After a recent Stop, wait (bounded) until the chat is verifiably idle at its prompt. Without a Stop a /clear
      // mid-reply works and must not wait.
@@ -364,26 +365,24 @@ export class ClaudeQueueRuntime {
      await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
      const result = await this.options.bridge.executeQueueClear(id,c.clearId);
      log('INFO', 'ClaudeQueue', 'Clear answered', { sessionId: id, status: result.status, ...(result.status === 'accepted' ? {} : { reason: 'message' in result ? result.message : undefined }) });
-     if (result.status === 'accepted' && result.claudeSessionId) { await this.identityChanged(id,'clear',result.claudeSessionId); b.clearUnsure = false; return { status: 'done' }; }
+     if (result.status === 'accepted' && result.claudeSessionId) { await this.identityChanged(id,'clear',result.claudeSessionId); return { status: 'done' }; }
      // WHY (live fault, read off Claude Code's own refusal text): after a Stop, Claude Code refuses ANY command run by the
      // helper until the person has typed something. That refusal is definite (nothing ran), and waiting or asking again can
      // never lift it. The person's /clear IS their own input, so type it into the terminal exactly as the composer's fallback
      // does, but only when the terminal is verifiably at an empty message box (nothing to glue onto, nothing to overwrite).
-     if (isStoppedRefusal(result)) {
-      if (await this.typeClear(id, b)) { b.clearUnsure = false; return { status: 'done' }; }
-     }
-     // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState), and says
-     // whether anything changed. Unchanged means nothing happened; changed means the clear did happen, late.
-     const settled = new Promise<'same' | 'changed' | 'none'>(resolve => { b.clearSettled = resolve; setTimeout(() => resolve('none'), this.options.clearSettleMs ?? 5000).unref?.(); });
-     b.unconfirmedClear = c.clearId;
-     const before = b.conversationId; const how = await settled; b.clearSettled = undefined;
-     // WHY: whatever the person types next was typed expecting a cleared chat; it stays Paused for them to decide.
-     b.clearUnsure = how !== 'changed' && b.conversationId === before; // changed meanwhile (even late proof): nothing to hold
+     if (isStoppedRefusal(result) && await this.typeClear(id, b)) return { status: 'done' };
      return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
-    })();
-    const tracked = run.then(() => undefined, () => undefined).finally(() => { if (b.clearing === tracked) b.clearing = undefined; if (b.clearRun === run) b.clearRun = undefined; });
-    b.clearing = tracked; b.clearRun = run;
-    return await run;
+    } finally {
+     // Unconfirmed or failed: drop the freeze, or every later send is refused. Messages stay paused. On b.ready,
+     // because the clear hook may still be rebinding there, and it needs the pending Clear to finish.
+     const cleanup = b.ready.then(async () => {
+      b.clearing = false; // not sooner: a rebind still queued ahead must not drop this Clear itself
+      if (b.clearId) { b.clearId = undefined; await queue.abandonClear(root); }
+     });
+     b.ready = cleanup.catch(error => this.note(id, 'Unconfirmed Clear not dropped', error));
+     await cleanup.finally(() => { b.clearDone = undefined; over(); });
+     if (b.observed) await this.identityChanged(id,'resume',b.observed).catch(error => this.note(id, 'Conversation change not applied', error));
+    }
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
   } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.' }; }
@@ -460,15 +459,14 @@ export class ClaudeQueueRuntime {
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;
   // Per-session notes and timers end with the session, so a reopened conversation never inherits a stale "waiting" note.
-  this.issues.delete(id); this.composerBusy.delete(id); this.noted.delete(id);
+  this.issues.delete(id); this.composerBusy.delete(id); this.noted.delete(id); this.reveals.delete(id);
   const timer = this.republishTimers.get(id); if (timer) { clearTimeout(timer); this.republishTimers.delete(id); }
   const settle = this.settleTimers.get(id); if (settle) { clearTimeout(settle); this.settleTimers.delete(id); }
   try {
    if (this.service) { const s = await this.service; await s.transport.unbind(id); if (b.queueId) {
      const r=s.queue.snapshot(b.queueId);
      // Closing a fully resolved queue can retire its old namespace; stale queueId/epoch requests cannot recreate it.
-     // WHY best effort (desktop.log 2026-11-03/06 "Queue close failed: Stale send epoch"): a failed tidy-up skipped
-     // close(), so the conversation stayed marked live and could not be linked again until the app restarted.
+     // Best effort: a failed tidy-up must not skip close(), or the conversation stays marked live and cannot be relinked.
      if(!r.items.length&&!s.queue.hasWriteBarrier(b.queueId)&&(r.tombstones.length||r.cancelledCheckouts.length))await s.queue.rotateSendEpoch(b.queueId,r.sendEpoch).catch(()=>{});
      await s.queue.close(b.queueId,b.incarnation);
     } }

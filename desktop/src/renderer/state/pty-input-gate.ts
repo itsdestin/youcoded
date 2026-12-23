@@ -5,46 +5,21 @@ import { readInputFocus, inputIsBlocked, type InputBlock } from '../../shared/cc
 import { getCapabilities } from '../platform';
 import { getScreenInputBlock } from './screen-input-store';
 
-// Shared safety gate for programmatic PTY writes.
-//
-// Why this module exists (2026-07-09 stray-Enter investigation): while a
-// permission request, AskUserQuestion, or plan approval is pending, Claude
-// Code's native Ink select menu is LIVE in the PTY at the same time YouCoded
-// shows its chat card (the card answers via the hook socket, but the terminal
-// menu still listens for keystrokes — that's how PlanApprovalCard answers the
-// plan menu, by typing a row's number). Any byte YouCoded writes to the PTY in
-// that window is menu input: a bare `\r` presses Enter on the highlighted
-// option, silently auto-answering the question or auto-approving the permission.
-//
-// Every AUTOMATED PTY writer (submit-retry nudge, chat sends, command sends)
-// must consult these predicates first. Deliberate menu-driving writes
-// (PlanApprovalCard keys, PromptCard buttons, terminal-view keystrokes) must NOT
-// go through this gate — driving the menu is their whole purpose.
+// Shared safety gate for programmatic PTY writes. While a permission, question or plan
+// prompt is pending, Claude Code's menu is live in the PTY behind YouCoded's card, so any
+// byte is menu input: a bare `\r` can auto-approve a permission.
+// Every AUTOMATED writer must consult these predicates. Deliberate menu-driving writes
+// (PlanApprovalCard, PromptCard, terminal keystrokes) must not.
 
-/**
- * True when the session very likely has a live Ink select menu in its PTY:
- * a current-turn tool awaiting approval (permission prompt, AskUserQuestion,
- * ExitPlanMode) or an uncompleted interactive prompt (trust / resume dialogs
- * scraped from the terminal).
- *
- * Scans activeTurnToolIds only — toolCalls is a session-lifetime Map that
- * keeps stale awaiting-approval entries from ended turns.
- */
+/** A current-turn tool awaiting approval, or an unanswered prompt card. Scans
+ *  activeTurnToolIds only: toolCalls keeps stale awaiting-approval entries. */
 export function hasPendingInteraction(session: SessionChatState): boolean {
   for (const id of session.activeTurnToolIds) {
     if (session.toolCalls.get(id)?.status === 'awaiting-approval') return true;
   }
   for (const entry of session.timeline) {
-    // The "See previous messages" marker rides the `prompt` kind but is a
-    // display affordance, not a live Ink menu — it has no answerable buttons
-    // and no keystroke is waiting on it. Counting it here silently locked ALL
-    // sends on every resumed session, until the user happened to click it.
-    // (fix 2026-07-17)
-    //
-    // Perf cycle 2 retired the marker: nothing pushes it any more, and ChatView
-    // skips it when rendering. The exclusion STAYS because a session timeline
-    // persisted by an older build can still contain one, and inheriting that
-    // would re-lock sends with no way to clear it.
+    // Not a live menu. Older saved timelines can still hold this marker, and counting it would
+    // lock sends with nothing to click.
     if (entry.kind === 'prompt'
         && entry.prompt.promptId !== HISTORY_EXPAND_PROMPT_ID
         && !entry.prompt.completed) {
@@ -54,14 +29,8 @@ export function hasPendingInteraction(session: SessionChatState): boolean {
   return false;
 }
 
-/**
- * WHICH kind of interaction is blocking sends — the send-refusal copy names it
- * (2026-07-30 permission-ask-timeout spec §4). With the app now holding an
- * unanswered ask for up to 2 hours, a generic "answer the prompt" reads as a
- * mystery lock once it has sat a while; an 'approval' card is in the chat, so
- * the copy points there. Same scan, same fields as hasPendingInteraction —
- * kept parallel (not derived from its boolean) so the two cannot disagree.
- */
+/** Which interaction blocks sends. Scans like hasPendingInteraction, so they cannot
+ *  disagree. */
 export function pendingInteractionKind(session: SessionChatState): 'approval' | 'prompt' | null {
   for (const id of session.activeTurnToolIds) {
     if (session.toolCalls.get(id)?.status === 'awaiting-approval') return 'approval';
@@ -76,34 +45,18 @@ export function pendingInteractionKind(session: SessionChatState): 'approval' | 
   return null;
 }
 
-/**
- * The SCREEN's verdict, for what the chat state cannot see: is something other
- * than Claude Code's message box holding the keyboard right now?
- *
- * WHY (2026-09-29): hasPendingInteraction only knows what the hook system and
- * the known-title prompt detector reported. Claude Code opens many pop-ups no
- * hook reports — the auto-mode setup offer, its classifier-billing notice (seen
- * opening MID-REPLY), a compaction menu — and a chat send typed into one was
- * swallowed while its bubble looked sent; the lost-message Enter could then
- * answer it ("Yes" started an auto-mode scan). This reads the live terminal
- * (shared/cc-input-focus.ts). Returns null when the message box is live — or
- * when there is no readable terminal (no verdict, so no new refusal).
- */
+/** Is something other than Claude Code's message box holding the keyboard? Claude Code opens
+ *  pop-ups no hook reports (some mid-reply) that swallow a send. Null when the box is live
+ *  or the terminal is unreadable. */
 export function screenInputBlock(sessionId: string): InputBlock | null {
-  // WHERE THE VERDICT COMES FROM (sync with master's popups work, 2026-10-01): wherever `capabilities.sessionRecord` is true (the computer's windows and
-  // every phone) the COMPUTER reads each terminal (main/session-screens.ts, same shared/cc-input-focus.ts) and publishes what holds the keyboard; every
-  // screen asks that one reading, so a phone refuses a send typed into an open "Switch model?" exactly as the window does, and the two cannot disagree.
-  // Only a host with no record of its own (the Android app's own runtime) reads its own terminal here, and reports it to its host (usePromptDetector).
+  // With a session record the computer reads each terminal and every screen asks that one
+  // reading; a host without one (Android's runtime) reads its own here.
   if (getCapabilities().sessionRecord) return getScreenInputBlock(sessionId);
   const focus = readInputFocus(getVisibleScreenText(sessionId));
   return inputIsBlocked(focus) ? (focus as InputBlock) : null;
 }
 
-/**
- * Wait (up to `timeoutMs`) for the message box to be live again — "Send anyway"
- * presses Esc and must not type the message into a pop-up that is still
- * closing. Resolves true once the screen shows the box (or has no verdict).
- */
+/** For "Send anyway": after Esc, wait until the pop-up has closed. */
 export async function waitForMessageBox(sessionId: string, timeoutMs = 2000, stepMs = 50): Promise<boolean> {
   const end = Date.now() + timeoutMs;
   for (;;) {
@@ -113,11 +66,7 @@ export async function waitForMessageBox(sessionId: string, timeoutMs = 2000, ste
   }
 }
 
-/**
- * The card a refused send is waiting on, for the refusal's "Show card" button:
- * the current turn's permission/question/plan card, else an unanswered prompt
- * card. Same scan as pendingInteractionKind, so the two always agree.
- */
+/** The card a refused send is waiting on, for "Show card". */
 export function pendingCardRef(session: SessionChatState | undefined): { toolUseId: string } | { promptId: string } | null {
   if (!session) return null;
   for (const id of session.activeTurnToolIds) {
@@ -133,23 +82,15 @@ export function pendingCardRef(session: SessionChatState | undefined): { toolUse
   return null;
 }
 
-/** What blocks a send: a hook card, a detected prompt card, or the screen. */
 export type SendBlockKind = 'approval' | 'prompt' | 'screen';
 
-/** The one refusal sentence every send-refusal site reads, so they cannot drift.
- *  ONE sentence for every reason (Destin, 2026-09-30 review deck Q-1, "One
- *  short sentence"): the toast's button says where to look — Show card when a
- *  card waits in the chat, Open terminal when only Claude Code's screen is in
- *  the way. The parameters stay so a reason-specific sentence can come back
- *  without touching the call sites. */
+/** One sentence for every reason (the toast's button says where to look). Parameters kept for
+ *  a reason-specific sentence later. */
 export function pendingInteractionRefusalCopy(_kind?: SendBlockKind | null, _block?: ReturnType<typeof screenInputBlock>): string {
   return 'Claude Code is waiting on something — answer it first.';
 }
 
-/**
- * Every send gate in one call: the chat state's pending interactions first
- * (they name the card to answer), then the live screen. null = free to send.
- */
+/** Every send gate: chat state first (it names the card), then the screen. */
 export function sendBlock(session: SessionChatState | undefined, sessionId: string): { kind: SendBlockKind; screen?: ReturnType<typeof screenInputBlock> } | null {
   if (session) {
     const kind = pendingInteractionKind(session);
@@ -160,23 +101,11 @@ export function sendBlock(session: SessionChatState | undefined, sessionId: stri
 }
 
 /**
- * True only when the session is observably idle enough that a recovery `\r`
- * (useSubmitConfirmation) cannot land on anything but CC's empty input bar:
- *
- * - attentionState 'ok' — no stuck/died banner. NOTE: 'ok' alone is NOT an
- *   idle signal; it's also the normal state during an active turn (both
- *   'thinking-active' and 'unknown' buffer classes map to 'ok').
- * - no pending interaction — see hasPendingInteraction above.
- * - no running current-turn tools and no in-flight assistant turn
- *   (currentTurnId). Covers CC's queued-message behavior: a message sent
- *   mid-turn is queued and its transcript line (which clears `pending`) only
- *   appears when the queue drains, so the retry must wait for turn end —
- *   at which point either the queued message submitted (pending cleared, no
- *   retry) or the send was truly lost (retry is safe).
- *
- * isThinking is deliberately NOT consulted: it is set on USER_PROMPT and only
- * cleared by endTurn(), so in the lost-message state this gate exists to
- * recover from, isThinking stays true forever.
+ * True only when a recovery `\r` can land on nothing but Claude Code's empty input bar.
+ * attentionState 'ok' alone is not idle (it is normal mid-turn), so also require no pending
+ * interaction, running tool or current turn: a message sent mid-turn is queued, and its
+ * transcript line appears only when the queue drains. isThinking is deliberately not used:
+ * in the lost-message state it stays true forever.
  */
 export function canRetrySubmit(session: SessionChatState): boolean {
   if (session.attentionState !== 'ok') return false;
@@ -188,36 +117,18 @@ export function canRetrySubmit(session: SessionChatState): boolean {
   return !hasPendingInteraction(session);
 }
 
-/**
- * M1: PTY sends must only reach Claude Code sessions that still exist — for a
- * native or destroyed session, SessionManager.sendInput no-ops, so callers that
- * trusted guardedPtySend's `true` wrote phantom bubbles (program doc §2.3).
- *
- * Pure predicate for session validity:
- * - session must exist
- * - provider must be 'claude' (native sessions have no PTY worker; a SHELL
- *   session has one, but it is the USER'S shell — see below)
- * - chat state must not indicate the session has died
- *
- * Returns true for sessions still attached to Claude Code (when chat state
- * hasn't materialized yet on boot, we assume it's live and allow the send).
- */
+/** PTY sends must only reach live Claude Code sessions: for others sendInput no-ops and the
+ *  caller would draw a phantom bubble. No chat state yet (boot) counts as live. */
 export function canPtySend(
   session: { provider?: string } | undefined,
   chat: { attentionState?: string } | undefined,
 ): boolean {
   if (!session) return false;
-  if (session.provider === 'native') return false;
-  // A shell session HAS a PTY, so this is not "can't" but "must not": every
-  // caller of this gate writes Claude Code text (/sync, /config, /model, a
-  // skill invocation) and would type — and, with its trailing Enter, RUN — that
-  // text in the user's own shell. The app types into a shell session exactly
-  // once, at creation, and never again.
-  //
-  // This gate is not the whole of that promise: App.tsx's cyclePermission calls
-  // session.sendInput RAW, without asking here, so it carries its own shell
-  // check. Any new raw sendInput must do the same — the ones that route through
-  // guardedPtySend are covered by this line.
+  // Native and Antigravity sessions have no PTY.
+  if (session.provider === 'native' || session.provider === 'antigravity') return false;
+  // A shell session HAS a PTY, but every caller writes Claude Code text with Enter, which
+  // would run in the user's shell. Raw sendInput callers (App's cyclePermission) skip this
+  // gate and need their own shell check.
   if (session.provider === 'shell') return false;
   if (chat?.attentionState === 'session-died') return false;
   return true;

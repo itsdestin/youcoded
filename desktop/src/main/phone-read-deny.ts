@@ -1,11 +1,6 @@
-// phone-read-deny.ts — the ONE check every file read a PHONE can reach goes through.
-//
-// WHY (2026-10-01 one-core R3-SEC): reads were guarded by small per-channel lists (.ssh, .netrc, dotenv) that
-// never covered a project's `.git/config`, `.git-credentials`, `id_rsa` or `*.pem`, and fs:read-head had no
-// folder gate at all. The list lives in harness/tools/credential-paths.ts (isPhoneDeniedPath, which extends the
-// native assistant's credential list without changing it); this file decides it on the REAL path:
-// symlinks are resolved first, so a harmless-looking link inside a project that points at a secret is caught,
-// and the name the phone typed is checked too. The computer's own windows never call this.
+// The ONE check every file read a PHONE can reach goes through. The list is isPhoneDeniedPath
+// (harness/tools/credential-paths.ts). Decided on the REAL path (symlinks resolved, so an innocent-looking
+// link to a secret is caught) and on the name the phone typed. The computer's own windows never call this.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -16,10 +11,9 @@ import { isPhoneDeniedPath } from './harness/tools/credential-paths';
 export const KEPT_ON_COMPUTER = 'kept-on-computer';
 
 /**
- * WHY (2026-10-01 one-core R3-SEC review): on Windows `id_rsa.`, `id_rsa ` and `id_rsa::$DATA` all open the file
- * `id_rsa`, so a typed name that does not exist on disk (nothing to resolve) could dodge the name check. Strip, from
- * every segment, trailing dots and spaces and any `:stream` suffix before matching. Harmless on other systems: it can
- * only make the phone check stricter. Input is a canonicalize()'d path (forward slashes).
+ * On Windows `id_rsa.`, `id_rsa ` and `id_rsa::$DATA` all open `id_rsa`, so a typed name that does not exist
+ * on disk could dodge the name check. Strip trailing dots, spaces and any `:stream` suffix from every
+ * segment before matching; elsewhere this only makes the check stricter. Input is a canonicalize()'d path.
  */
 export function normalizeTypedPath(canonical: string): string {
   return canonical.split('/').map((seg, i) => {

@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-// Pins error-notices-1#EN-3 (Destin, 2026-10-12: "should still keep the tags section
-// header"). When the tags cannot be loaded, the notice takes the CARD's place and the
-// "Tags" label stays above it — the guide's "a problem replaces the card it is about:
-// same spot, same label above it". It used to return the notice alone, label and all gone.
-import React from 'react';
+// When tags cannot be loaded the notice takes the CARD's place and the "Tags" label stays above it.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, screen } from '@testing-library/react';

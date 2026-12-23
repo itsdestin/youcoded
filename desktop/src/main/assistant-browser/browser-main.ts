@@ -1,6 +1,5 @@
-// The Browser's main-process lifecycle (2026-10-13), lifted out of main.ts:
-// pushes to windows, the Claude Code relay, closing a conversation's tabs when
-// it ends, and shutdown. Spec docs/archive/specs/2026-10-13-assistant-browser-design.md.
+// The Browser's main-process lifecycle: pushes to windows, the Claude Code relay, closing a
+// conversation's tabs when it ends, shutdown.
 import { app } from 'electron';
 import { log } from '../logger';
 import { wireBrowserPushes } from '../ipc/browser';
@@ -15,10 +14,8 @@ interface Sessions {
 
 let relay: BrowserRelayServer | null = null;
 
-/** Startup: state pushes reach windows from the first tool call, and the Claude
- *  Code relay starts in the background — a Claude Code session that starts
- *  first simply goes without the Browser. Native sessions reach the Browser
- *  in-process (create-runtime.ts). Never forks the worker or a browser. */
+/** Push browser state to windows and start the Claude Code relay in the background (a session starting
+ *  first goes without). Never forks the worker or a browser. */
 export function startBrowserSupport(sessions: Sessions): void {
   wireBrowserPushes();
   void startRelay(sessions).catch((e) => log('WARN', 'Browser', 'relay did not start — Claude Code sessions start without the Browser', { error: String(e) }));
@@ -32,14 +29,12 @@ async function startRelay(sessions: Sessions): Promise<void> {
   });
   const socketPath = await server.start();
   relay = server;
-  // WHY: a deleted socket file would silently cut every Claude Code session off
-  // the Browser until restart — re-create it as each session starts.
+  // Re-create a deleted socket file, or Claude Code chats lose the Browser until restart.
   sessions.on('session-created', () => { void server.ensureListening(); });
-  // The same interpreter the PTY worker and the other app MCP servers use
-  // (system Node), resolved without blocking.
+  // System Node, as the other app MCP servers use.
   let nodePath = 'node';
   try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* bare 'node' */ }
-  setBrowserRelayAttachment(await deployBrowserRelay(app.getPath('userData'), nodePath, socketPath, server.token));
+  setBrowserRelayAttachment({ ...await deployBrowserRelay(app.getPath('userData'), nodePath, socketPath, server.token), chatTokens: server });
 }
 
 /** What native sessions get as `services.browser`. Forks nothing until the first call. */

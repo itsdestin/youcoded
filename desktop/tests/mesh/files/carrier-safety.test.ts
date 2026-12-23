@@ -136,7 +136,7 @@ describe('a very large deletion waits until the folder has been quiet for a minu
     expect(a.log.some((l) => l.includes('sending the large deletion'))).toBe(true);
   }, 120_000);
   it('another change while it waits starts the minute again (a branch switch that is still writing)', async () => {
-    const w = await many(30); const a = w.devs.get('A')!;
+    const w = await many(30); 
     for (let i = 0; i < 25; i++) w.rm('A', `f${String(i).padStart(3, '0')}.txt`);
     expect((await pumpA(w, 1)).braked).toBe(25);
     w.rm('A', 'f025.txt');                                                           // one more file goes: the tree is still moving

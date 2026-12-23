@@ -1,10 +1,5 @@
 /**
- * Markdown that is hard to draw one block at a time, and the ways to stream it.
- *
- * Shared by markdown-blocks.test.ts (parser-level, every character) and
- * MarkdownContent.test.tsx (rendered page, every delta). Each sample targets a
- * construct where a later line can change how earlier text reads, or where
- * blocks depend on each other.
+ * Markdown that is hard to draw one block at a time (later lines change earlier text), and the ways to stream it.
  */
 export const MARKDOWN_STREAM_CORPUS: { name: string; md: string }[] = [
   { name: 'fenced code with a language', md: 'Here is the fix:\n\n```ts\nfunction f(a: number): string {\n  // double it\n  return String(a * 2);\n}\n```\n\nThat is all.' },
@@ -47,11 +42,7 @@ export const MARKDOWN_STREAM_CORPUS: { name: string; md: string }[] = [
   },
 ];
 
-/**
- * Token-sized deltas, the way a model streams: each whitespace run rides with
- * the word after it, long words are cut into 4-character pieces. Mirrors
- * scripts/perf-lab/fake-provider.mjs `splitDeltas`.
- */
+/** Token-sized deltas, the way a model streams. Mirrors scripts/perf-lab/fake-provider.mjs `splitDeltas`. */
 export function tokenDeltas(text: string): string[] {
   const pieces: string[] = [];
   for (const m of text.matchAll(/\s*\S+|\s+$/g)) {

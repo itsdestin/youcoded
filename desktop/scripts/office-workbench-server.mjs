@@ -1,18 +1,8 @@
 #!/usr/bin/env node
-// The Office editor for the WORKBENCH (Task 6) — never part of the app.
-//
-// Serves the installed add-on's editor page (office-addon/editors/) on 127.0.0.1:4717 with the
-// app's own editor CSP, and plays main's part for the fake host in dev/workbench/mock-shim.ts:
-//   GET /fixtures/<name>  the fixture translated into the editor's form by the REAL x2t,
-//                         base64 (what office:invoke open_file answers in the app)
-//   GET /samples/<name>   the fixture's own bytes (the file panel's quick preview reads them)
-// Fixtures: src/renderer/dev/workbench/fixtures/office/. Translations are cached in memory.
-//
-// WHY main's own convert() and CSP, imported from the compiled main process (dist/), and not a
-// copy: a second copy of x2t's task file would drift from the app's (review P1-7), and then the
-// workbench would show documents the app could not open, or the other way round.
-//
-// Run from desktop/:  npx tsc -p tsconfig.json && node scripts/office-workbench-server.mjs
+// The Office editor for the Workbench only: serves the add-on's editor with the app's CSP and plays
+// main's part, using main's own compiled convert() so the two cannot drift.
+//   GET /fixtures/<name>  translated by the real x2t, base64    GET /samples/<name>  raw bytes
+// Run from desktop/: npx tsc -p tsconfig.json && node scripts/office-workbench-server.mjs
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
@@ -43,11 +33,7 @@ try {
 }
 const { convert, FORMAT } = x2t;
 const { OFFICE_CSP } = protocolModule;
-// WHY (Task 9): main serves the theme's web font on the editor's own origin (/yc-fonts/…, fetched
-// from Google's font hosts only); the workbench plays main's part with main's own module, so a
-// picture of a theme with a web font shows that font in the editor's menus, as the app does.
-// The practice app's themes are its fixtures, so the stylesheets they link are the only ones
-// allowed (main allows only the applied theme's — see theme-fonts.ts).
+// Theme web fonts, through main's own module; only the fixtures' stylesheets are allowed.
 const THEMES = path.join(DESKTOP, 'src/renderer/dev/workbench/fixtures/themes');
 async function fixtureFontLinks() {
   const links = [];
@@ -112,10 +98,7 @@ const server = createServer(async (req, res) => {
   try {
     const u = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
     const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
-    // Which checkout this server belongs to, and which process it is — shoot
-    // (scripts/shoot/office-editor.mjs) uses a server only when it is the child shoot itself
-    // started. WHY the pid (final review F23): two runs starting together both saw the port free;
-    // the loser's child died, and the checkout alone made the winner's server look like its own.
+    // Checkout and pid, so shoot uses only a server it started itself: two runs can both see the port free.
     if (rel === 'yc-workbench-info') return send(200, JSON.stringify({ desktop: DESKTOP, pid: process.pid }), 'application/json');
     if (rel === 'yc-fonts/css') {
       const css = await fonts.fetchFontCss(u.searchParams.get('u') ?? '');

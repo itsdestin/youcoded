@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-/**
- * The buddy's chat window: the main window's cards drawn for its small window (one question at a time), and a chat that
- * is NOT rebuilt every time it opens.
- */
+// The buddy's chat window: the main window's cards drawn small (one question at a time), and a chat that
+// is not rebuilt on every open.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import React from 'react';
@@ -118,9 +116,8 @@ describe('opening the buddy chat', () => {
 });
 
 describe('the chat panel between animations', () => {
-  // WHY (Destin, 2026-10-30: "a bit odd/jittery"): the frame between one animation and the next had no class at all, so
-  // it drew the whole panel at full size before the entrance hid it again — a flash at the start of every open and every
-  // size change. Every phase now carries a class, and the one between animations ('pre') is invisible.
+  // Every animation phase carries a class, and the one between animations ('pre') is invisible, or the full
+  // panel flashes at the start of every open and resize.
   it('never shows the panel without an animation class when it reopens or resizes', () => {
     const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
     const { container } = render(<BuddyChatApp />);
@@ -136,8 +133,7 @@ describe('the chat panel between animations', () => {
 });
 
 describe('message times in the buddy (contract R25)', () => {
-  // WHY a source pin: a 2026-10-26 refactor of buddy.css dropped this rule by accident and every message showed its time
-  // again; jsdom applies no stylesheet, so only the rule's text can be checked here.
+  // A source pin (jsdom applies no stylesheet): without this rule every message shows its time.
   const css = readFileSync(join(__dirname, '../src/renderer/styles/buddy.css'), 'utf8');
   it('folds every time away, shows it on a half-second rest, and keeps the newest one', () => {
     expect(css).toMatch(/html\[data-mode="buddy-chat"\] \.timeline-entry \.bubble-timestamp \{[^}]*max-height: 0/);

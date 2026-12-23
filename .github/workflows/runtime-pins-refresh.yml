@@ -1,18 +1,8 @@
 name: Phone programs refresh
 
-# Proposes newer versions of the programs bundled into the Android app (Node, git, bash, ripgrep, Claude Code).
-#
-# WHY (Destin, 2026-11-09 final review Q-13, picked "Automatic proposal"): the phone ships a fixed, known-good
-# set of programs. Moving that set forward was one line in a document someone had to remember before each
-# release, so a forgotten step would ship old programs, including old security fixes. This job runs the same
-# refresh script weekly and, when anything moved, opens (or updates) ONE pull request with the result.
-#
-# It never merges anything. A new set is a PHONE TEST (docs/android-runtime.md): build it, run it on a real
-# phone, then merge. Pull requests opened by this job do not start the normal checks by themselves (GitHub's
-# rule for automated pull requests); push any commit to the branch, or run Android CI by hand on it.
-#
-# Needs NO secrets beyond the job's own token. If the repository setting "Allow GitHub Actions to create and
-# approve pull requests" is off, the last step fails with that message and the branch is still pushed.
+# Weekly: opens one PR with newer versions of the Android app's bundled programs. Never merges: a new
+# set needs a phone test (docs/android-runtime.md). Automated PRs start no checks by themselves.
+# Needs the repo setting that lets Actions create pull requests.
 on:
   schedule:
     # 06:17 UTC every Monday, off the hour on purpose (GitHub delays :00 cron under load).

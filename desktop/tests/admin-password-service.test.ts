@@ -4,11 +4,8 @@ import { AdminPasswordService } from '../src/main/harness/admin-password-service
 import type { PasswordAskRequest } from '../src/main/harness/permission-broker';
 import type { AskpassAskEvent } from '../src/main/harness/askpass/askpass-server';
 
-// A minimal but REAL re-implementation of the two slices of the broker's and
-// AskpassServer's behavior this service depends on — not a bag of vi.fn()s —
-// so the ordering tests below (submit() forgetting its mapping BEFORE
-// withdraw() fires PasswordResolved, etc.) exercise the actual event loop
-// this service relies on, not a mock that can't loop back.
+// A small REAL re-implementation of the broker and AskpassServer behaviour, so the ordering tests (submit()
+// forgets its mapping before withdraw() fires PasswordResolved) exercise a real event loop.
 class FakeBroker extends EventEmitter {
   calls: PasswordAskRequest[] = [];
   private counter = 0;

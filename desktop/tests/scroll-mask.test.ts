@@ -4,34 +4,15 @@ import ts from 'typescript';
 import { describe, it, expect } from 'vitest';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 
-// EVERY SCROLL AREA FADES, WITH THE APP'S ONE FADE.
-//
-// Destin, 2026-10-15: "scrollable areas should always have a scroll-fade applied that matches
-// the fade used elsewhere in the app." The design guide (Popups and side panels) says the same:
-// never a hand-made gradient, never a scroll area with no fade. The one fade is `.scroll-mask`
-// (styles/scroll-mask.css) — CSS-only, so adding it costs a box nothing.
-//
-// WHAT THIS CHECKS, over every renderer .tsx file the app ships (tests and the workbench's own
-// dev/ pages excluded):
-//   1. An element whose className carries a scroll class (overflow-auto, overflow-y-auto,
-//      overflow-x-auto, overflow-scroll … with any `sm:`/`max-sm:` prefix) or whose style says
-//      overflow/overflowX/overflowY 'auto'|'scroll' (inline, or a const it names) must also carry
-//      `scroll-mask` (or its one-direction twins `scroll-mask-x` / `scroll-mask-y`) in its
-//      className — or be listed in EXCEPTIONS below with its reason.
-//   2. A scroll class written OUTSIDE an element's className (a class-string constant) must sit
-//      in the same string as `scroll-mask`, so whoever uses the constant gets both.
-//   3. The retired painted band (`.scroll-fade` / `.scroll-fade-x`) is gone from code and CSS.
-//   4. Renderer CSS declares no overflow:auto|scroll outside the listed exceptions.
-// It reads source with the TypeScript parser, so comments never count.
-// WHY a test and not an ast-grep rule: it follows `style={NAME}` to the const it names, ties CSS
-// to TSX, and fails when an exception stops matching — a rule can do none of the three.
-//
-// Exceptions the scan cannot see, recorded here so the list is whole:
-//   • The message box (InputBar.tsx) sets its textarea's overflow by script; its fade is on the
-//     text's wrapper, following the textarea (`scroll-mask--follow`).
-//   • The terminal (xterm): draws its own viewport; out of scope by Destin's brief.
-//   • Pages (components/pages/page-kit.ts): a page's own scroll areas get the kit's automatic fade,
-//     and the page document itself fades on its frame (`.scroll-mask-frame`, PageHost.tsx).
+// Every scroll area has the app's one fade, `.scroll-mask` (styles/scroll-mask.css), never a hand-made
+// gradient. Checked over shipped renderer .tsx and CSS with the TypeScript parser (comments never count):
+//   1. a scroll class or inline overflow auto/scroll needs `scroll-mask[-x|-y]` or an EXCEPTIONS entry;
+//   2. a scroll class in a class-string constant sits in the same string as `scroll-mask`;
+//   3. the retired painted band (`.scroll-fade`) is gone;
+//   4. renderer CSS declares no overflow auto/scroll outside the exceptions.
+// A test, not an ast-grep rule: it follows `style={NAME}` to its const, ties CSS to TSX, and fails on a
+// stale exception. Unseen by the scan: InputBar's textarea (its wrapper fades), the xterm terminal, and
+// Pages (the kit's own fade and PageHost's frame fade).
 
 const SRC = join(__dirname, '..', 'src', 'renderer');
 
@@ -150,10 +131,8 @@ function walk(dir: string, ext: string[]): string[] {
 const rel = (f: string) => relative(SRC, f).split('\\').join('/');
 const excepted = (f: Finding) => EXCEPTIONS.find((e) => e.file === f.file && f.text.includes(e.has));
 
-// WHY a CPU budget, not the wall clock (test-suite-hygiene.md): every test here parses the whole
-// renderer with the TypeScript parser — pure CPU. On a loaded machine (verify.sh, load 25+ on 32
-// threads, 2026-10-21) "the painted band is gone" took over 30 s of wall time with nothing regressed,
-// and passed alone. The CPU budget still catches a real slowdown; the wall limit only a hang.
+// A CPU budget, not wall clock: each test parses the whole renderer and can exceed 30 s wall on a
+// loaded machine.
 describe('every scroll area fades (the one scroll fade)', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
   budgetCpuPerTest();
   const files = walk(SRC, ['.tsx', '.ts']);

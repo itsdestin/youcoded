@@ -1,10 +1,6 @@
-// Pins T2 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §2.2): `resolveSelector`'s single edit-distance-minimizing
-// scoring function (review 1 F9a/F9b, unified review 2 F14) — an out-of-range
-// `occurrence` never clamps to a fixed index, and a genuine scoring tie
-// resolves to the earlier document position, not array order — plus the
-// zero-occurrences `'detached'` case and `resolveCellSelector`'s trivial
-// cell-presence check.
+// `resolveSelector` (docs/active/specs/2026-09-26-doc-comments-build-design.md §2.2): an out-of-range
+// `occurrence` never clamps to a fixed index, a scoring tie goes to the earlier position (not array order), no
+// occurrence is 'detached'. Also `resolveCellSelector`'s cell-presence check.
 import { describe, it, expect } from 'vitest';
 import { resolveSelector, resolveCellSelector, cellSelectorKey } from '../src/shared/doc-comments-anchor';
 import type { CellSelector, TextQuoteSelector } from '../src/shared/doc-comments-types';
@@ -24,11 +20,7 @@ describe('resolveSelector — exact match', () => {
 
 describe('resolveSelector — moved text', () => {
   it('still anchors a uniquely-occurring quote even though its recorded prefix/suffix no longer match anywhere', () => {
-    // WHY this must still anchor: prefix/suffix only disambiguate among
-    // MULTIPLE candidates (§2.2 step 3) — they never gate whether a single,
-    // unique match counts. An edit that moved this sentence to a new
-    // paragraph with entirely different neighbors is exactly R6's "an edit
-    // that shifts the quote's position" case.
+    // WHY it must anchor: prefix/suffix only disambiguate MULTIPLE candidates; they never gate a unique match.
     const fullText = 'Totally different neighbors now: TARGET word here, in a new place.';
     const sel = textSelector({
       exact: 'TARGET word',
@@ -67,13 +59,8 @@ describe('resolveSelector — whitespace tolerance', () => {
       suffix: ' here',
       occurrence: 0,
     });
-    // F2 (review): assert the LITERAL substring and its exact start/end, not
-    // just a whitespace-collapsed equality — a collapsed compare would pass
-    // even if `start`/`end` landed a character or two off (e.g. swallowing a
-    // neighboring space into or out of the match), which is exactly the
-    // off-by-one class this anchor's offsets must never have: every other
-    // caller (highlight marks, MoveComment's range) slices `fullText` with
-    // these numbers directly.
+    // Assert the LITERAL substring and exact start/end: a whitespace-collapsed compare would pass an
+    // off-by-one, and callers slice `fullText` with these numbers directly.
     const literal = 'Line   two continues'; // the document's ACTUAL internal spacing
     const start = fullText.indexOf(literal);
     expect(start).toBeGreaterThan(-1);
@@ -119,22 +106,9 @@ describe('resolveSelector — combined out-of-range occurrence and scoring tie',
 
 describe('resolveSelector — occurrence at the very start of the document', () => {
   it('clamps the prefix window at 0 instead of reading (or wrapping) past it', () => {
-    // F3 (review): `windowStart = Math.max(0, occ.start - sel.prefix.length)`
-    // — this pins that clamp for the occurrence it actually matters for: one
-    // starting at offset 0, where `occ.start - sel.prefix.length` goes
-    // negative. Without the clamp, `String.prototype.slice` treats a
-    // negative start as "from the end of the string", which would silently
-    // score this candidate against unrelated text from the document's TAIL
-    // instead of "there's nothing before it" — exactly backwards, and enough
-    // to make the decoy below win instead.
-    //
-    // The real match's SUFFIX is left intact (available, matching) so only
-    // its prefix is clamped away — a small, unavoidable "missing 6 chars"
-    // cost. The decoy has BOTH sides fully available but drawn from a
-    // disjoint alphabet (digits vs. the selector's own digits-as-letters
-    // stand-in), so its cost is a real, larger mismatch rather than a tie —
-    // this is a clamp check, not a "which candidate happens to read closer"
-    // check.
+    // Pins the clamp on the prefix window: a negative slice start would mean "from the end" and score this
+    // candidate against the document's tail. The match keeps its suffix; the decoy has both sides from a
+    // disjoint alphabet, so it is a real mismatch and not a tie.
     const fullText = 'TARGET222222 filler filler completely unrelated padding text 000000TARGET333333';
     const sel = textSelector({ exact: 'TARGET', prefix: '111111', suffix: '222222', occurrence: 0 });
     const start = fullText.indexOf('TARGET');
@@ -147,10 +121,7 @@ describe('resolveSelector — occurrence at the very start of the document', () 
 
 describe('resolveSelector — occurrence at the very end of the document', () => {
   it('clamps the suffix window at the document length instead of reading past it', () => {
-    // F3 (review): the matching clamp on the other edge —
-    // `windowEnd = Math.min(fullText.length, occ.end + sel.suffix.length)`
-    // — for an occurrence whose match ends exactly at `fullText.length`. Same
-    // disjoint-alphabet decoy technique as the start-of-document test above.
+    // The matching clamp at the document's end, with the same decoy technique.
     const fullText = '000000TARGET111111 filler filler completely unrelated padding text in between PREFIXTARGET';
     const sel = textSelector({ exact: 'TARGET', prefix: 'PREFIX', suffix: 'SUFFIX', occurrence: 0 });
     const decoyStart = fullText.indexOf('TARGET');
@@ -163,14 +134,8 @@ describe('resolveSelector — occurrence at the very end of the document', () =>
 
 describe('resolveSelector — many occurrences of a large quote (F1 perf bound)', () => {
   it('resolves the correct occurrence, quickly, for a 20 KB quote repeated 50 times', () => {
-    // F1 (review, major perf finding): before the bound, this scored every
-    // occurrence by running Levenshtein over the FULL prefix+exact+suffix —
-    // ~20 KB per candidate, 50 candidates — on every anchoring lookup for a
-    // file with a large quote pasted many times. The bound (sampling
-    // `exact`'s edges, §"F1" note on `sampleEdges`) makes the cost
-    // independent of `exact`'s length; this pins BOTH that it stays fast AND
-    // that it still picks the one true candidate out of 50 near-identical
-    // ones by its (short) prefix/suffix context.
+    // Scoring samples `exact`'s edges (`sampleEdges`), so cost does not grow with quote length. Pins that it is
+    // fast AND still picks the true one of 50 near-identical candidates.
     const quote = 'Q'.repeat(20_000);
     const blockCount = 50;
     const targetIndex = 37;
@@ -197,10 +162,7 @@ describe('resolveSelector — many occurrences of a large quote (F1 perf bound)'
     const usedCpu = process.cpuUsage(startedCpu);
     const cpuMs = (usedCpu.user + usedCpu.system) / 1000;
 
-    // Generous — measured well under 100ms locally; the old unbounded
-    // algorithm did O(50 * 20000^2) Levenshtein cells, seconds to minutes of
-    // CPU time for one anchoring lookup. This is a "did the bound work"
-    // check, not a tight budget.
+    // Generous on purpose: checks the bound works (unbounded Levenshtein takes seconds to minutes).
     expect(cpuMs).toBeLessThan(5_000);
     expect(result).toEqual({ start, end: start + quote.length });
   });

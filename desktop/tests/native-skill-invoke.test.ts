@@ -1,14 +1,6 @@
-// /skill-name is the path that must work on EVERY model, including the small
-// local ones that never get the Skill tool (see skill-tool-gating). It loads one
-// skill's body and sends it as a turn — a single injection, not a catalog riding
-// every turn.
-//
-// The dispatcher does NOT hold a list of installed skills. An unrecognized slash
-// command carries an `invoke-skill` intent alongside `handled: false`, so a
-// Claude Code session forwards it to the PTY exactly as before while a native
-// session asks the harness — which owns the catalog — to resolve it. That keeps
-// the dispatcher provider-agnostic and avoids plumbing the skill list into two
-// renderer components that have no other use for it.
+// /skill-name must work on EVERY model, including small local ones that never get the Skill tool.
+// The dispatcher holds no skill list: an unknown slash command carries an `invoke-skill` intent with
+// `handled: false`, so Claude Code forwards it to the PTY and a native session asks the harness.
 import { describe, it, expect, vi } from 'vitest';
 import { dispatchSlashCommand, type DispatcherInput } from '../src/renderer/state/slash-command-dispatcher';
 

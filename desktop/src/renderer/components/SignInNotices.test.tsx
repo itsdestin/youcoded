@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, act, fireEvent } from '@testing-library/react';
 import { ProviderSignInCard } from './SignInNotices';
 import { startSignIn, resetSignIn } from '../state/provider-sign-in-store';
 import { useExpiredSignIns } from '../hooks/useExpiredSignIns';
 
-// Card #236: the per-provider sign-in outcome lives for the whole app run, so a LATER expiry must not
-// draw the earlier "Sign in successful" card (review F1), and the card tells never-signed-in apart (F4).
+// The sign-in outcome lives for the whole app run, so a later expiry must not draw the earlier
+// "Sign in successful" card, and never-signed-in is told apart.
 function Dot() { return <span data-testid="dot">{String(useExpiredSignIns())}</span>; }
 
 describe('the ChatGPT / OpenRouter sign-in card', () => {

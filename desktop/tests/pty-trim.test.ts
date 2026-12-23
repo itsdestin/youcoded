@@ -90,7 +90,7 @@ describe('modes', () => {
   });
 });
 
-// Round 3 (2026-10-04): alternate screen is ONE state, never a cursor-restoring exit on a terminal that is not in it.
+// The alternate screen is ONE state: never replay a cursor-restoring exit on a terminal not in it.
 describe('alternate screen across a cut', () => {
   const kept = (q: Chunk[]) => text(q);
   it('entered AND left in the dropped head: never replays 1049 l (xterm would restore a cursor that was never saved)', () => {

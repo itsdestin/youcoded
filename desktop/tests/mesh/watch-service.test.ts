@@ -4,7 +4,7 @@
 // settles once. The channel table's peer door is tested separately in tests/mesh/peer-channels-parity.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { createPublish } from '../../src/main/publish';
 import { SessionRecords } from '../../src/main/session-record';

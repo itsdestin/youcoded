@@ -19,7 +19,7 @@ let manager: SessionManager;
 beforeEach(() => { vi.clearAllMocks(); manager = new SessionManager(); });
 
 describe('a talk-only start of a Claude Code chat', () => {
-  it('starts with no built-in tool, only the people-facing link tool, the chat\'s own id and the note in the instructions', () => {
+  it('starts with no built-in tool, only the people-facing tools, the chat\'s own id and the note in the instructions', () => {
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, talkOnly: { transcriptCwd: '/gone/project' }, contextNote: 'NOTE-TEXT' });
     const a = argsOfLast();
     // `--tools ""`: an EMPTY list of built-in tools (no file read or write, no commands, no web)
@@ -27,12 +27,12 @@ describe('a talk-only start of a Claude Code chat', () => {
     expect(a).toContain('--strict-mcp-config');            // the person's own tool servers are ignored
     expect(a).toContain('--restricted');                   // and the person's own hooks, plugins and custom commands (probed: they ran without this)
     expect(a[a.indexOf('--resume') + 1]).toBe(ID);          // the SAME conversation id (never a new conversation)
-    expect(a[a.indexOf('--append-system-prompt') + 1]).toBe('NOTE-TEXT');
+    expect(a[a.indexOf('--append-system-prompt') + 1]).toMatch(/NOTE-TEXT$/);   // after the link tool's own instructions (one flag, joined)
     expect(a[a.indexOf('--system-prompt-snapshot') + 1]).toBe('off');   // else a resumed chat ignores the note (probed)
-    // exactly one app tool server stays (SendUserLink: shows the person a link); the document-comment, page and browser servers are not attached
+    // exactly one app tool server stays (the link and notify tools: they only reach the person); the document-comment, page and browser servers are not attached
     const config = JSON.parse(fs.readFileSync(a[a.indexOf('--mcp-config') + 1], 'utf8'));
     expect(Object.keys(config.mcpServers)).toEqual(['youcoded']);
-    expect(a.slice(a.indexOf('--allowedTools') + 1).filter((x) => !x.startsWith('--'))).toEqual(['mcp__youcoded__SendUserLink']);
+    expect(a.slice(a.indexOf('--allowedTools') + 1).filter((x) => !x.startsWith('--'))).toEqual(['mcp__youcoded__SendUserLink', 'mcp__youcoded__NotifyUser']);   // both only reach the person: a link, a notification
   });
   it('never skips permissions, whatever the caller or a carried mode asked', () => {
     for (const asked of [{ skipPermissions: true }, { skipPermissions: false, startMode: 'auto' }]) {
@@ -46,10 +46,10 @@ describe('a talk-only start of a Claude Code chat', () => {
   it('an ordinary start has none of those flags, and a note alone (files are back) adds only the instructions', () => {
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID });
     const plain = argsOfLast();
-    for (const f of ['--tools', '--strict-mcp-config', '--restricted', '--append-system-prompt', '--system-prompt-snapshot']) expect(plain).not.toContain(f);
+    for (const f of ['--tools', '--strict-mcp-config', '--restricted', '--system-prompt-snapshot']) expect(plain).not.toContain(f);
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, contextNote: 'BACK' });
     const back = argsOfLast();
-    expect(back[back.indexOf('--append-system-prompt') + 1]).toBe('BACK'); expect(back[back.indexOf('--system-prompt-snapshot') + 1]).toBe('off');
+    expect(back[back.indexOf('--append-system-prompt') + 1]).toMatch(/BACK$/); expect(plain[plain.indexOf('--append-system-prompt') + 1]).not.toContain('BACK'); expect(back[back.indexOf('--system-prompt-snapshot') + 1]).toBe('off');
     expect(back).not.toContain('--tools'); expect(back).not.toContain('--strict-mcp-config');
   });
   it('a start the Mesh makes never falls back to the home folder: a missing folder is a loud failure and nothing is spawned', () => {

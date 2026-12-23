@@ -70,9 +70,11 @@ function meshVariant(v: string | null): MeshState {
     case 'add-waiting': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('waiting') });
     case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
     case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
+    case 'host-waiting': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('waiting-agree', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
     case 'host-added': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('added', { who: { name: 'Phone', platform: 'android' } }) });
     case 'join-connecting': return base([], { inSet: false, ...joining({ stage: 'connecting' }) });
     case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '47 29' }) });
+    case 'join-confirm': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '47 29' }) });
     case 'join-combine': return base([DESKTOP], joining({ stage: 'combine', number: '47 29', combine: { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } } }));
     case 'join-wrong': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'wrong-code' } }) });
     case 'join-closed': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'code-closed' } }) });

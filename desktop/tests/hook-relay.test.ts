@@ -43,10 +43,7 @@ describe('HookRelay', () => {
     expect(events[0].payload.tool_name).toBe('Write');
   });
 
-  // hasPendingPermission is the main-process side of the stray-Enter fix:
-  // while a PermissionRequest socket is held open, the session's PTY has a
-  // live Ink select menu, so automated writers (the /reload-plugins
-  // broadcast) must not type into it.
+  // While a PermissionRequest socket is held, the PTY shows an Ink menu: automated writers must not type into it.
   describe('hasPendingPermission', () => {
     it('is false when nothing is pending', () => {
       expect(relay.hasPendingPermission('sess-1')).toBe(false);
@@ -115,8 +112,7 @@ describe('HookRelay', () => {
       client.destroy();
     });
   });
-  // The app-owned hold: the app, not Claude Code, ends an unanswered ask — with
-  // a labelled deny and a reason the card can use. (Ported from PR #278.)
+  // The app, not Claude Code, ends an unanswered ask, with a labelled deny and a reason for the card.
   describe('app-owned hold', () => {
     async function connectAsk(r: HookRelay, sessionId: string) {
       const net = await import('net');
@@ -229,7 +225,7 @@ describe('HookRelay', () => {
       expect((short as any).holdTimers.size).toBe(1);
       expect(short.respond(event.payload._requestId, {})).toBe(true);
       expect((short as any).holdTimers.size).toBe(0);
-      // A decision-less release (what the plan card sends) reaches the relay as {}.
+      // A decision-less release (the plan card's) reaches the relay as {}.
       expect(JSON.parse((await received).trim())).toEqual({});
       expect(reasons).toEqual([]);
       short.stop();
@@ -259,11 +255,8 @@ describe('HookRelay', () => {
   });
 });
 
-// Roadmap (claude-code-integration, security, 2026-07-26): the session id the
-// app hands Claude Code leaks into every process that session starts, so a
-// `claude` run from inside it reported its hooks under the parent's id. The
-// relay now forwards Claude Code's own CLAUDE_PID; only the first process
-// heard from owns the session.
+// A `claude` run inside a session inherits its session id and reports hooks under it. The relay forwards CLAUDE_PID;
+// only the first process heard from owns the session.
 describe('HookOwnerGate', () => {
   it('the first SessionStart owns the session; another pid is refused', async () => {
     const { HookOwnerGate } = await import('../src/main/hook-relay');
@@ -373,9 +366,7 @@ describe('HookRelay — hooks from a nested claude', () => {
     await vi.waitFor(() => expect(events.map((e) => e.payload.session_id)).toEqual(['ours', 'ours']));
   });
 
-  // WHY: the owner gate (bugfix-integrations) and the unowned-ask pass-through
-  // (plan-approval) were built on separate branches and meet only in the
-  // combined tree. Pin all three outcomes through one relay with both gates on.
+  // Both gates on at once: nested ask ignored, unowned ask passed through, owned ask held.
   it('with the session gate on too: nested ask ignored, unowned ask passed through, owned ask held', async () => {
     relay.setSessionGate((sid) => sid === 'desk-1');
     await relay.start();
@@ -398,10 +389,8 @@ describe('HookRelay — hooks from a nested claude', () => {
   });
 });
 
-// WHY (2026-10-22): something deleted the live app's socket file in shared /tmp
-// while the app kept running, so every new session sat on "Initializing session…".
-// The socket moved to the private runtime folder, and a session start re-creates
-// a deleted file.
+// The socket lives in the private runtime folder, never shared /tmp where it can be deleted under a running app, and a
+// session start re-creates a deleted file.
 describe('hookPipeName', () => {
   it('uses the private runtime folder on Linux, never shared /tmp', () => {
     expect(hookPipeName(42, 'linux', { XDG_RUNTIME_DIR: '/run/user/1000' }))
@@ -414,7 +403,7 @@ describe('hookPipeName', () => {
   });
 });
 
-// Security hardening 2026-10-30 (local-listeners audit F3/F4): no shared, guessable socket name.
+// No shared, guessable socket name.
 describe.skipIf(process.platform === 'win32')('hook socket is never in a shared, guessable place', () => {
   it('without a runtime folder the socket sits in a per-user subfolder of the temp folder, not directly in it', () => {
     const p = hookPipeName(42, 'linux', {});

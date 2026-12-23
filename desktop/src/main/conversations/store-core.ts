@@ -1,22 +1,20 @@
-// PURE record logic for the Conversation Store (Phase 2a design §1).
-// No fs/path/os imports — the IO shell (conversation-store.ts) does disk work.
-// This is the same pure-core/IO-shell split as local-theme-synthesizer.ts:
-// keeping this file free of side effects is what lets us unit-test every merge
-// and parse rule with plain objects and no mocks.
+// Pure record logic for the Conversation Store (no fs/path/os); IO is conversation-store.ts.
 import type { SessionProvider, PortableModelRef } from '../../shared/types';
 import { isPlaceholderModelId } from '../../shared/model-ids';
-// Task 5: PortableModelRef now LIVES in shared/types.ts (PastSession needs it
-// too, and shared/ must never import from main/ — see the type's own comment
-// there). Re-exported here so this module's existing importers
-// (conversation-store.ts, service.ts, portable-model.ts, ipc-handlers.ts) keep
-// working against './store-core' unchanged.
+
+// SECURITY: provider and record ids become path segments and are reachable from IPC/remote, so
+// allowlist the charset (no separators or NUL) and reject '.' and '..'.
+// Windows maps names like 'con.json' to devices. Keep in sync with sync-spaces/guards.ts.
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+export const isSafeSegment = (s: string) =>
+  SAFE_SEGMENT_RE.test(s) && s !== '.' && s !== '..' && !WINDOWS_RESERVED.test(s);
+// Re-exported for this module's importers; it lives in shared/ because PastSession needs it.
 export type { PortableModelRef };
 
 export const RECORD_SCHEMA_VERSION = 1;
 
-// One flag's state — matches the legacy conversation-index v2 shape so flags
-// (pinned, archived, etc.) migrate losslessly in Plan 2c. `updatedAt` is what
-// lets us merge a single flag independently of the whole record.
+// `updatedAt` lets one flag merge independently of the record.
 export interface FlagState { value: boolean; updatedAt: string }
 
 export interface ConversationRecord {
@@ -36,11 +34,7 @@ export interface ConversationRecord {
   lastUsedModel?: PortableModelRef; // portable — see PortableModelRef; absent until a turn runs
 }
 
-// Keep only well-formed FlagState entries. A malformed flag (string value,
-// missing updatedAt) would corrupt mergeRecords' per-flag newest-wins
-// comparison downstream, so it's dropped at the door instead of round-tripped
-// — "flags migrate losslessly" only holds for flags that ARE FlagStates.
-// Arrays are typeof 'object' too, so they're explicitly normalized to {}.
+// Drop malformed flags: they would corrupt the per-flag newest-wins comparison.
 function sanitizeFlags(raw: unknown): Record<string, FlagState> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: Record<string, FlagState> = {};
@@ -53,24 +47,13 @@ function sanitizeFlags(raw: unknown): Record<string, FlagState> {
   return out;
 }
 
-// Whitelist parse for lastUsedModel: keep it ONLY when every field is a
-// non-empty string, else drop the FIELD (never the whole record) — same
-// per-field damage containment as sanitizeFlags. A partially-shaped ref would
-// crash the resume selector's `.modelId` read; portable-by-design also means
-// this must never carry the device-local providerId ULID through (see
-// PortableModelRef) — a caller that accidentally passes one still round-trips
-// as a plain string here, but the shape check alone can't catch that; the WHY
-// lives at the write side (service.ts noteModelUsed / conversation-store.ts).
+// Keep lastUsedModel only when every field is a non-empty string, else drop the FIELD, never the
+// record. The shape check cannot catch a device-local providerId; writers must not pass one.
 function sanitizeModelRef(raw: unknown): PortableModelRef | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Partial<Record<keyof PortableModelRef, unknown>>;
-  // Fix: drop CC's `<synthetic>` placeholder here, on the READ side, not only
-  // at the writer. Records written before the writer was guarded already carry
-  // it on disk (3 of Destin's 1,855 the day this landed) and sync to peers, and
-  // session-browser's store overlay OVERWRITES the transcript scan with the
-  // record's value — so a poisoned record defeats the transcript-side fix and
-  // would only self-heal if that conversation ever ran another real turn.
-  // Filtering on read heals every existing record the first time it is loaded.
+  // Drop the `<synthetic>` placeholder on read too: older records carry it, and the store overlay
+  // would otherwise override the transcript scan with it.
   if (
     typeof r.modelId === 'string' && r.modelId && !isPlaceholderModelId(r.modelId) &&
     typeof r.providerType === 'string' && r.providerType &&
@@ -81,10 +64,7 @@ function sanitizeModelRef(raw: unknown): PortableModelRef | undefined {
   return undefined;
 }
 
-// Parse + validate a record file's content. Returns null on anything invalid —
-// a corrupt record must damage exactly one conversation, never the whole list
-// (same "one bad record can't break the browser" guarantee as parseRecord's
-// siblings across the codebase).
+// Null on anything invalid, so a corrupt record costs one conversation, never the list.
 export function parseRecord(json: string): ConversationRecord | null {
   let raw: any;
   try { raw = JSON.parse(json); } catch { return null; }
@@ -92,14 +72,14 @@ export function parseRecord(json: string): ConversationRecord | null {
   if (raw.schema !== RECORD_SCHEMA_VERSION) return null;
   if (typeof raw.id !== 'string' || !raw.id) return null;
   if (typeof raw.provider !== 'string' || !raw.provider) return null;
-  // lastActive must be a real, parseable date — it drives every merge decision.
+  // lastActive drives every merge, so it must parse.
   if (typeof raw.lastActive !== 'string' || Number.isNaN(Date.parse(raw.lastActive))) return null;
   const lastUsedModel = sanitizeModelRef(raw.lastUsedModel);
   return {
     schema: RECORD_SCHEMA_VERSION,
     id: raw.id,
     provider: raw.provider,
-    // Optional string fields default to '' so downstream code never sees undefined.
+    // Missing strings default to ''.
     projectName: typeof raw.projectName === 'string' ? raw.projectName : '',
     originalPath: typeof raw.originalPath === 'string' ? raw.originalPath : '',
     title: typeof raw.title === 'string' ? raw.title : '',
@@ -107,65 +87,39 @@ export function parseRecord(json: string): ConversationRecord | null {
     device: typeof raw.device === 'string' ? raw.device : '',
     flags: sanitizeFlags(raw.flags),
     transcriptRef: typeof raw.transcriptRef === 'string' ? raw.transcriptRef : '',
-    // A record with a missing OR unparseable createdAt is treated as born when
-    // it was last active. Corrupt strings must not survive: Date.parse(garbage)
-    // is NaN → ts() maps it to 0 → it would WIN every "earliest claim wins"
-    // comparison in mergeRecords and poison the merged createdAt forever.
+    // Corrupt createdAt must not survive: ts() maps it to 0, which would win "earliest" forever.
     createdAt:
       typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt))
         ? raw.createdAt
         : raw.lastActive,
     note: typeof raw.note === 'string' ? raw.note : '',
-    // Absent/corrupt noteUpdatedAt → createdAt, so an old record never claims a
-    // note edit it didn't make.
+    // Never claim a note edit that did not happen.
     noteUpdatedAt:
       typeof raw.noteUpdatedAt === 'string' && !Number.isNaN(Date.parse(raw.noteUpdatedAt))
         ? raw.noteUpdatedAt
         : (typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt))
             ? raw.createdAt : raw.lastActive),
-    // Conditional spread: an absent/invalid lastUsedModel must leave the key
-    // OFF the parsed object entirely (not `undefined`), so a plain `toEqual`
-    // against a source record that never had the field still round-trips.
+    // Absent means the key is left off, not `undefined`.
     ...(lastUsedModel ? { lastUsedModel } : {}),
   };
 }
 
-// Parse an ISO string to epoch ms; unparseable → 0 so it always loses a
-// "newest wins" comparison rather than throwing.
+// Unparseable → 0, so it always loses "newest wins".
 export const ts = (iso: string) => Date.parse(iso) || 0;
 
-// Pick the "later" of two values under a TOTAL order: primary by timestamp,
-// exact ties broken by comparing the two values' JSON text lexicographically.
-// WHY: convergence requires merge(a,b) === merge(b,a). A positional tiebreak
-// ("second argument wins") makes the healer fold depend on directory
-// enumeration order — two devices folding the same tied copies would pick
-// DIFFERENT winners and ping-pong forever instead of converging. The JSON
-// comparison is arbitrary but symmetric and stable across devices, which is
-// all a lattice join needs. Max under a total order is commutative AND
-// associative, so folds converge regardless of copy order.
-// Exported so the project-registry store (cross-device project discovery,
-// 2026-07-12) can reuse the same content-tiebroken lattice-join pick for its
-// displayName last-writer-wins merge.
+// The later of two values under a TOTAL order (timestamp, then JSON text). WHY: merge(a,b) must
+// equal merge(b,a), or devices ping-pong instead of converging.
 export function laterOf<T>(x: T, y: T, tx: number, ty: number): T {
   if (tx !== ty) return tx > ty ? x : y;
   return JSON.stringify(x) >= JSON.stringify(y) ? x : y;
 }
 
-// A "real" title is non-empty and not the literal 'Untitled' — that literal
-// is a legacy placeholder some older clients wrote (see PITFALLS → Resume
-// Browser) and must never shadow an actual name. Shared by the pairwise merge
-// and the fold's set-based title pick so the two definitions can't drift.
-//
-// DO NOT unify this with shared/session-title.ts's isRealSessionName. That one
-// also rejects 'New Session' and the 'Resuming…' placeholders, which is right
-// for a LIVE session name but wrong here: this predicate decides which title
-// wins the cross-device CRDT merge, and widening it changes sync results on
-// records that already exist on other devices.
+// Non-empty and not the legacy 'Untitled' placeholder.
+// Do NOT unify with isRealSessionName (shared/session-title.ts): widening this changes sync results
+// on records already on other devices.
 const realTitle = (t: string) => (t && t !== 'Untitled' ? t : '');
 
-// Earliest-claim pick for createdAt, with the same content tiebreak: two
-// different spellings of the same instant must resolve identically on every
-// device, or merged records never byte-converge.
+// Earliest createdAt, content-tiebroken so devices byte-converge.
 export function earliestOf(x: string, y: string): string {
   const tx = ts(x);
   const ty = ts(y);
@@ -173,22 +127,12 @@ export function earliestOf(x: string, y: string): string {
   return x <= y ? x : y;
 }
 
-// Field-level merge, newest-wins per field group (design §1 healer rule).
-// Used by BOTH the live upsert (base=on-disk, incoming=new event data) and the
-// conflict-copy healer — one merge function so the two paths can't drift.
+// Field-level merge, shared by the live upsert and the conflict healer.
 export function mergeRecords(a: ConversationRecord, b: ConversationRecord): ConversationRecord {
-  // Activity fields travel together: whichever side saw the later turn knows
-  // the true lastActive/device (and, for two real titles, the true title).
-  // Exact lastActive ties break on record CONTENT via laterOf — never on
-  // argument position — so merge(a,b) === merge(b,a).
+  // lastActive/device travel with whichever side saw the later turn.
   const newer = laterOf(a, b, ts(a.lastActive), ts(b.lastActive));
   const older = newer === a ? b : a;
-  // Flags merge per-key by each flag's own updatedAt — a flag set on an idle
-  // device must survive a merge with a busier device's record (field-level,
-  // not record-level — this is contract item 4). Equal-updatedAt ties break
-  // by flag content, same convergence reason as above. Keys are sorted so the
-  // merged object's key order is identical no matter which argument came
-  // first — downstream serialization then byte-converges too.
+  // Flags merge per key by their own updatedAt; keys sorted so the output is byte-stable.
   const flags: Record<string, FlagState> = {};
   const flagKeys = [...new Set([...Object.keys(a.flags), ...Object.keys(b.flags)])].sort();
   for (const k of flagKeys) {
@@ -196,17 +140,10 @@ export function mergeRecords(a: ConversationRecord, b: ConversationRecord): Conv
     const fb = b.flags[k];
     flags[k] = fa && fb ? laterOf(fa, fb, ts(fa.updatedAt), ts(fb.updatedAt)) : (fa ?? fb);
   }
-  // A real title always beats a placeholder (empty / literal 'Untitled' —
-  // see realTitle): auto-title can lag a turn behind, so the newer side may
-  // not have a name yet. Two real titles → newer wins, which falls out
-  // naturally because `newer` is checked first. The trailing fallbacks keep
-  // *something* when both sides are placeholders (harmless — the renderer
-  // treats '' and 'Untitled' alike as untitled). NOTE: this pairwise rule is
-  // a heuristic and is NOT associative — foldConflictCopies compensates with
-  // a set-based title pick over its original inputs.
+  // A real title beats a placeholder, else newer wins. NOT associative: foldConflictCopies
+  // compensates.
   const title = realTitle(newer.title) || realTitle(older.title) || newer.title || older.title;
-  // Note is NOT activity-coupled (unlike title): a note edit on an idle device
-  // must not lose to a busier device's newer turn. Pick by noteUpdatedAt alone.
+  // Note has its own timestamp: an idle device's edit must not lose to a busier one's turn.
   const notePick = laterOf(
     { v: a.note, at: a.noteUpdatedAt }, { v: b.note, at: b.noteUpdatedAt },
     ts(a.noteUpdatedAt), ts(b.noteUpdatedAt),
@@ -217,74 +154,44 @@ export function mergeRecords(a: ConversationRecord, b: ConversationRecord): Conv
     note: notePick.v,
     noteUpdatedAt: notePick.at,
     flags,
-    // createdAt is the conversation's birth — keep the earliest claim
-    // (content-tiebroken on equal instants, see earliestOf).
+    // Earliest birth.
     createdAt: earliestOf(a.createdAt, b.createdAt),
-    // lastUsedModel travels with activity like title/device (whichever side
-    // saw the later turn knows the current model) but a real value must never
-    // lose to an absent one — a device that hasn't run since the model was
-    // picked shouldn't erase it.
+    // A real model never loses to an absent one.
     lastUsedModel: newer.lastUsedModel ?? older.lastUsedModel,
   };
 }
 
-// Engine conflict copies look like '<base> (from <device>, <date>).json'
-// (git-transport.ts → guards.ts conflictCopyName inserts the suffix BEFORE the
-// extension; the date is ISO, e.g. '2026-07-03'). The healer folds them back
-// into the canonical record and deletes them. The inner matcher is a GREEDY
-// `.+` — it runs to the LAST ')' before '.json' — because the producer's name
-// validation permits ')' inside device names; a first-')' stop ([^)]+) would
-// fail to match such names and the copy would silently never be healed.
+// Conflict copies are '<base> (from <device>, <date>).json' (guards.ts conflictCopyName).
+// `.+` is greedy on purpose: device names may contain ')'.
 const CONFLICT_RE = /^(.+) \(from .+\)\.json$/;
 
 export function isConflictCopyName(fileName: string): boolean {
   return CONFLICT_RE.test(fileName);
 }
 
-// Recover the canonical filename a conflict copy belongs to, or null if the
-// name isn't a conflict copy at all.
+// The canonical filename for a conflict copy, or null.
 export function extractConflictBase(fileName: string): string | null {
   const m = CONFLICT_RE.exec(fileName);
   return m ? `${m[1]}.json` : null;
 }
 
-// Fold every conflict copy of a conversation back into its canonical record.
-// Order-independence strategy: every field group is picked over the ORIGINAL
-// inputs, never over mutated intermediates — that's what makes directory
-// enumeration order unable to change the healed record.
-//  - flags/createdAt: accumulated through the pairwise reduce, which is safe
-//    for THEM because those picks are per-key max / earliest-min over values
-//    that pass through merges UNCHANGED (max/min under a total order are
-//    associative and commutative).
-//  - activity/spread fields (lastActive, device, transcriptRef, ...): picked
-//    directly as the total-order max of the original inputs. Taking them from
-//    the reduce accumulator was subtly order-dependent: the accumulator's
-//    title override can shrink its JSON and flip a later exact-lastActive tie
-//    comparison inside mergeRecords, healing e.g. a different device per
-//    enumeration order.
-//  - title: picked over the original inputs that have a REAL (non-placeholder)
-//    title — the pairwise title rule is a heuristic that isn't associative
-//    (an adopted title rides the accumulator's newest lastActive and beats a
-//    newer real title from a later fold step). If no input has a real title,
-//    the reduce's placeholder result stands (either placeholder is fine — the
-//    renderer treats '' and 'Untitled' alike as untitled).
+// Fold conflict copies into the canonical record. Every field group is picked over the ORIGINAL
+// inputs, so directory order cannot change the result: flags and createdAt can use the pairwise
+// reduce (associative), but activity, title and model cannot.
 export function foldConflictCopies(
   canonical: ConversationRecord,
   copies: ConversationRecord[],
 ): ConversationRecord {
   const inputs = [canonical, ...copies];
   const folded = copies.reduce((acc, c) => mergeRecords(acc, c), canonical);
-  // Spread-source: the total-order-max ORIGINAL record supplies every field
-  // the pairwise merge would take from its "newer" side.
+  // The latest original supplies the fields a pairwise merge takes from "newer".
   const base = inputs.reduce((x, y) => laterOf(x, y, ts(x.lastActive), ts(y.lastActive)));
   const titled = inputs.filter((r) => realTitle(r.title));
   const title =
     titled.length > 0
       ? titled.reduce((x, y) => laterOf(x, y, ts(x.lastActive), ts(y.lastActive))).title
       : folded.title;
-  // WHY: a real saved model must survive healing even if the newest copy has
-  // none. Picked over the original inputs (latest-active record that has a
-  // model) so the result never depends on the order copies are listed.
+  // A real saved model survives even if the newest copy has none.
   const modeled = inputs.filter((r) => r.lastUsedModel);
   const lastUsedModel =
     modeled.length > 0

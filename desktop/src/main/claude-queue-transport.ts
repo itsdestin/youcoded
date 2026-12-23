@@ -53,8 +53,7 @@ export class ClaudeQueueTransport {
   constructor(private readonly options: ClaudeQueueTransportOptions) {}
   private now(): number { return (this.options.now ?? Date.now)(); }
   private issue(sessionId: string, message: string, attemptId?: string): void {
-    // WHY (2026-10-22): name the row the problem belongs to, so the screen shows it on THAT message only (it was
-    // prefixed onto every queued row, and onto the text Edit put back in the message box).
+    // Name the row the problem belongs to, so the screen shows it on that message only.
     let queueItemId: string | undefined;
     if (attemptId) {
       const s = this.bindings.get(sessionId);
@@ -63,8 +62,7 @@ export class ClaudeQueueTransport {
     }
     try { this.options.onIssue?.(sessionId, { message, ...(attemptId ? { attemptId } : {}), ...(queueItemId ? { queueItemId } : {}) }); } catch { /* diagnostics cannot change a durable outcome */ }
   }
-  /** WHY (2026-10-22): a queue that silently declined every offer left no trace of WHY messages stopped sending
-   *  (the terminal-view stall). Name the guard, once per reason per half minute, never any message text. */
+  /** Log which guard declined an offer (else a stalled queue leaves no trace); throttled, never message text. */
   private declined(sessionId: string, s: BindingState, reason: string): void {
     const now = this.now(); const last = s.declinedAt?.get(reason) ?? -Infinity;
     if (now - last < 30_000) return;
@@ -100,8 +98,7 @@ export class ClaudeQueueTransport {
   }
   requestIdle(sessionId: string): void {
     const s = this.bindings.get(sessionId); if (!s) return;
-    // WHY latch (2026-10-22, terminal-view stall): a wake that arrives while an attempt is in flight used to be dropped.
-    // When that attempt then failed, an idle Claude Code drew nothing more, so nothing asked again for ~20 s per message.
+    // Latch a wake that arrives mid-attempt: if the attempt fails, an idle Claude Code draws nothing to wake us again.
     if (s.flow) { s.wakePending = true; return; }
     // An authorized worker release left blocked by a busy screen is retried here too, so typing held behind it is let go.
     if (s.workerBlocked.size && this.options.inputSafe(sessionId)) for (const attemptId of [...s.workerBlocked]) void this.retryWorkerRelease(sessionId, attemptId).catch(() => {});
@@ -111,8 +108,7 @@ export class ClaudeQueueTransport {
     const s = this.state(sessionId, incarnation); if (!s) return Promise.resolve({ kind: 'wait' });
     if (s.poll) throw Error('Duplicate queue poll');
     if (s.commands.length) return Promise.resolve(s.commands.shift()!);
-    // WHY shorter with work waiting (2026-10-22): the idle answer is the backstop for any missed wake; 20 s per message
-    // read as "the queue stopped". A queue with nothing runnable keeps the long, quiet poll.
+    // The idle answer is the backstop for a missed wake, so poll sooner while work is waiting.
     let runnable = false;
     try { const r = this.options.queue.snapshot(s.binding.queueId); runnable = r.items.some(i => dispatchable(r, i)); } catch { /* unknown queue: long poll */ }
     return new Promise(resolve => { const timer = setTimeout(() => { if (s.poll?.resolve === resolve) delete s.poll; resolve({ kind: 'idle' }); }, runnable ? 3000 : 20000); s.poll = { resolve, timer }; });
@@ -286,18 +282,15 @@ export class ClaudeQueueTransport {
       if (!s.commands.some(c => c.kind === 'idle')) { try { this.command(s, { kind: 'idle' }); } catch { /* lane full: the short poll answers */ } }
     }
   }
-  /** Release the worker after a definite outcome, waiting briefly for a busy screen. WHY (2026-10-22): throwing here when
-   *  the screen was mid-redraw at that instant turned an accepted message into "Unconfirmed". The release stays
-   *  authorized in workerBlocked and is retried on the next wake or offer; the outcome itself is already journaled. */
+  /** Release the worker after a definite (journaled) outcome. Never throw over a busy screen, which would
+   *  turn an accepted message into "Unconfirmed"; the release stays in workerBlocked and is retried. */
   private async settleWorker(sessionId: string, s: BindingState, lease: QueueLease): Promise<void> {
     if (!this.options.inputSafe(sessionId) && this.options.waitInputSafe) await this.options.waitInputSafe(sessionId, this.now() + 2000);
     try { await this.releaseWorker(sessionId, s, lease); return; }
     catch (error) { log('INFO', 'ClaudeQueue', 'Worker release deferred until input is safe', { sessionId, attemptId: lease.attemptId, error: String(error) }); }
     if (this.options.inputSafe(sessionId)) return; // released by the next wake or offer
-    // WHY (2026-10-22 regression review): the outcome is already definite, but a card or menu now owns input, and the worker
-    // still holds every ordinary write behind this lease, INCLUDING the person's answer to that card: input would never
-    // become safe again and the session would freeze. Free the lane and DISCARD whatever was held (keys typed during the
-    // instant of delivery), because flushing it could press a stale Enter on the card. Never an Enter, never a resend.
+    // A card or menu now owns input, and the lease holds back the answer to it: the session would freeze.
+    // Free the lane and DISCARD the held keys, since flushing could press a stale Enter on the card.
     try {
       const result = await this.options.worker(sessionId, this.workerCommand(lease, 'queue-abandon'));
       if (['released', 'stale'].includes(result.status)) {

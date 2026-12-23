@@ -6,14 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Voice prompting on Android — what the phone's speech recognition says, turned
-// into what the chat box draws.
-//
-// The first half of this file is the GREY/SOLID TABLE. It is copied, row for row,
-// from desktop/tests/voice-split.test.ts: the desktop and the phone each have their
-// own implementation of that rule (the phone's recogniser hands back whole strings
-// and never runs the desktop's code), and this shared table is what stops the two
-// from quietly drifting apart. If a row changes here it must change there too.
+// The grey/solid table is copied row for row from desktop/tests/voice-split.test.ts; change both.
 
 /** Stands in for Android's SpeechRecognizer, which only exists on a real phone. */
 private class FakeSpeechEngine : SpeechEngine {
@@ -80,10 +73,7 @@ class VoiceRecognizerTest {
         Case("Wait... maybe not", "Wait...", "maybe not",
             "an ellipsis cuts at its last dot; the grey half never starts with a stray dot"),
 
-        // The two documented non-exceptions. These look wrong read on their own and
-        // are deliberate: we split on the punctuation the ENGINE wrote, and a list of
-        // abbreviations would be a second, quieter model of English disagreeing with
-        // the first. The cost is a word or two turning solid a moment early.
+        // Deliberate: abbreviations are not special.
         Case("I met Dr. Smith", "I met Dr.", "Smith",
             "abbreviations are NOT special-cased"),
         Case("It was \$2.30 in the end", "It was \$2.", "30 in the end",
@@ -197,10 +187,7 @@ class VoiceRecognizerTest {
         h.recognizer.onPartialText("hello there")
         h.recognizer.onEngineError(SpeechRecognizer.ERROR_NETWORK)
 
-        // FINAL FIRST. The composer returns itself to idle the moment it sees an
-        // error and drops any final after it, so this order is what decides whether
-        // the user keeps the words they already watched appear. Reviewing T8 found
-        // the opposite order shipping, and this assertion is what pins it.
+        // FINAL FIRST: the composer drops a final that follows an error.
         assertEquals(listOf("partial", "final", "error"), h.types())
         val message = h.events[2].getString("message")
         assertTrue("the SpeechRecognizer error name must appear in the message: $message",
@@ -311,11 +298,7 @@ class VoiceRecognizerTest {
 
     @Test
     fun `a recogniser that never answers still ends the turn`() {
-        // WHY this matters to a person: the chat box shows "Finishing…" and
-        // disables the mic button until one final event arrives, and on a phone
-        // that event can only ever come from Android calling us back. If Android
-        // goes quiet the box used to sit there forever, with typing the only way
-        // out. Now the wait has an end, and whatever was already heard is kept.
+        // The mic stays disabled until a final arrives, so a silent Android needs a deadline.
         val h = Harness()
         h.recognizer.start()
         h.recognizer.onPartialText("book the table")

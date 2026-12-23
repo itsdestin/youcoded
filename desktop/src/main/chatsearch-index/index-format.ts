@@ -1,18 +1,13 @@
 /**
- * chatsearch — the ON-DISK FORMAT contract. Pure; no fs.
- *
- * WHY this is its own module: the CLI that reads these files is a standalone
- * Node script in the wecoded-marketplace repo and CANNOT import this TypeScript.
- * The app owns the producer side, the CLI owns the consumer side, and the FILE
- * FORMAT is the only thing between them. Golden tests on both sides pin it.
- * Any change here is a breaking change for the CLI — bump the version.
+ * chatsearch ON-DISK FORMAT, pure. The CLI that reads these files lives in wecoded-marketplace and cannot import
+ * this, so any change is breaking: bump the version.
  */
 
 import type { IndexTurn } from './index-core';
 
 export const CHATSEARCH_FORMAT_VERSION = 1;
 
-/** Per-conversation stats derived from the turns index (Task 4 produces these). */
+/** Per-conversation stats derived from the turns index. */
 export interface ConversationStats {
   sizeBytes: number;
   turnCount: number;
@@ -38,7 +33,7 @@ export interface ChatsearchMetaEntry extends ConversationStats {
   note: string;
   /** Absolute local path, so `show --turns` never derives a slug. */
   transcriptPath: string;
-  /** True when the transcript is gone. The row is KEPT — see the spec's Decided. */
+  /** True when the transcript is gone. The row is KEPT. */
   tombstone: boolean;
 }
 
@@ -46,18 +41,8 @@ export interface ChatsearchMetaFile {
   v: number;
   provider: string;
   refreshedAt: string;
-  /** Absolute path of the conversation store this index mirrors. WHY: the CLI
-   *  stamps it into outbox requests so an app instance whose store root is
-   *  genuinely different (the user's home directory moved, or a second
-   *  machine's synced folder) leaves the request alone instead of applying it
-   *  to the wrong conversations. Fix (comment only): this is NOT what stops a
-   *  run-dev.sh instance from draining — verified that a dev instance and the
-   *  built app resolve the IDENTICAL store root (YOUCODED_PROFILE only shifts
-   *  userData, main.ts:251-253; ManagedRoots derives ~/YouCoded/Personal from
-   *  os.homedir() regardless, managed-roots.ts:17-20; conversations/service.ts:
-   *  166-167). The dev-instance gate in outbox-drain.ts (isDevInstance) is the
-   *  only thing that stops that case. Additive — format version stays 1; the
-   *  CLI ignores fields it doesn't know. */
+  /** Conversation store this index mirrors. The CLI stamps it into outbox requests so an app with a different store
+   *  leaves them alone. A dev instance has the SAME root: only the isDevInstance gate in outbox-drain.ts stops it. */
   storeRoot: string;
   conversations: Record<string, ChatsearchMetaEntry>;
 }
@@ -66,13 +51,7 @@ export interface ChatsearchMetaFile {
 export interface TurnsStateFile {
   v: number;
   provider: string;
-  /**
-   * Size (bytes) of the turns file as of the last successful write of THIS state
-   * file. Lets refreshTurns detect and repair a crash between the two writes
-   * (turns file written, process dies before state is updated) by truncating any
-   * orphaned tail back to this size. Undefined for state files written before
-   * this field existed — treated as "unknown," never as a signal to truncate.
-   */
+  /** Turns-file size at the last state write, to truncate the tail a crash left. Undefined = unknown: never truncate. */
   turnsBytes?: number;
   conversations: Record<string, {
     /** Byte offset consumed so far. */

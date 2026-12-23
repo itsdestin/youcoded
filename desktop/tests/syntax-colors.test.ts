@@ -1,8 +1,5 @@
-// Pins the D1 syntax-color derivation: every derived role must clear the
-// contrast floor on EVERY built-in theme's editor surface (--inset). This is
-// the tranche-0 Crème lesson as a test — colors derived from tokens and then
-// discovered to fail contrast on some theme is a real shipping bug class, so
-// the sweep runs at test time, not at Destin's-eyeball time.
+// Every derived syntax colour must clear the contrast floor on every built-in theme's
+// --inset editor surface.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';

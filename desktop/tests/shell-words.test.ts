@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import { fileURLToPath } from 'url';
-import { tokenize, splitHeredocs, inlineShellScript, inlineInterpreterScript, type Word } from '../src/main/harness/tools/shell-words';
+import { tokenize, splitHeredocs, inlineShellScript, inlineInterpreterScript, type Word } from '../src/shared/shell-words';
 import { destructiveRmReason } from '../src/main/harness/tools/rm-target';
 import { secretPathIn } from '../src/main/harness/tools/bash-secret-paths';
 
@@ -33,9 +33,8 @@ describe('shell-words tokenizer', () => {
   });
 });
 
-// The re-review's everyday sweep (2026-09-23): real commands a developer types
-// daily. Both floors must stay quiet on all of them except the few that really
-// do delete a protected folder or read a secret file — each listed with why.
+// Everyday developer commands stay quiet on both floors, except the few that really delete a protected folder
+// or read a secret file, each listed with why.
 describe('everyday commands stay quiet on both floors', () => {
   const fixture = fs.readFileSync(fileURLToPath(new URL('./fixtures/everyday-shell-commands.txt', import.meta.url)), 'utf8');
   const commands = fixture.split('\n@@\n').map((c) => c.replace(/\n$/, '')).filter(Boolean);

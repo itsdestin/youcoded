@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
-// The plan-approval card as the user meets it: a ToolCard for an ExitPlanMode
-// ask, reading a REAL Claude Code 2.1.281 screen from a headless terminal
-// registered under the session's id (the same registry TerminalView fills).
-// What it must do: show exactly the rows Claude Code shows, type only the
-// clicked row's own number, release the hook socket WITHOUT a decision once the
-// menu has gone, and show no buttons at all when the menu can't be read.
-import React from 'react';
+// The plan-approval card over a real Claude Code screen in a headless terminal: exactly CC's rows, types
+// only the clicked row's number, releases the hook socket without a decision once the menu is gone, and
+// shows no buttons when the menu cannot be read.
 import fs from 'fs';
 import path from 'path';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
@@ -165,8 +161,7 @@ describe('PlanApprovalCard', () => {
   });
 
   it('shows no buttons, and says to use terminal view, when the options cannot be read', async () => {
-    // The plan question is on screen but the rows are not (a half-drawn frame
-    // that never completes).
+    // The question is on screen but the rows never arrive (a half-drawn frame).
     const t = new Terminal({ cols: 100, rows: 20, allowProposedApi: true });
     registerTerminal('half', t as never);
     terms.push({ dispose: () => { unregisterTerminal('half'); t.dispose(); } });
@@ -196,11 +191,8 @@ describe('PlanApprovalCard', () => {
   });
 });
 
-// F5 (review 2026-09-23): Esc and clear-context make Claude Code kill the hook
-// the moment the key lands (fixture hookLog: SIGTERM ~0s after Esc), so the card
-// turns into a KEPT card while the driver is still waiting for the menu to
-// leave. The driver's success must settle the card anyway — not leave it on
-// "Sending to Claude Code…" waiting for some other path.
+// Esc and clear-context make Claude Code kill the hook at once, so the card turns into a kept card while
+// the driver still waits; the driver's success must still settle it.
 describe('a plan card whose hook is killed while its answer is going in', () => {
   function LiveCard({ sessionId }: { sessionId: string }) {
     const tools = useSessionToolCalls(sessionId);
@@ -242,9 +234,7 @@ describe('a kept card that is not a plan', () => {
   // The real Write prompt the dev instance showed (CC 2.1.281, 80 columns).
   const WRITE_HELLO = fs.readFileSync(path.join(PLAN_FIXTURE_DIR, 'app-screen-cc-2.1.281-write-permission-80col.txt'), 'utf8');
   const writeTool = (file: string) => planTool({ toolName: 'Write', input: { file_path: file, content: 'hi' }, requestId: undefined, expired: true } as Partial<ToolCallState>);
-  // The screen came from a session in /tmp/plan-e2e/a1, where Claude Code
-  // prints the path relative to that folder. ToolCard passes the session's
-  // folder; here it is given directly.
+  // Claude Code prints the path relative to the session folder; ToolCard passes it, here it is given.
   const mountKept = (sid: string, file: string) => render(
     <ChatProvider>
       <ExpiredApprovalActions sessionId={sid} toolName="Write" input={{ file_path: file, content: 'hi' }} cwd="/tmp/plan-e2e/a1" onDismiss={() => {}} />

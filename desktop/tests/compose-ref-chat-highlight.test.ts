@@ -1,20 +1,13 @@
 // @vitest-environment jsdom
-// A chat-message/code-block "Ask about this" chip must still resolve via
-// chat-ref-highlight.ts once compose-ref.ts's wire format changed (T7, review
-// 2 F2) — the earlier three-form draft of the new grammar had no pathless
-// form at all, which would have silently broken hover/click-to-source for
-// every chat/code-block reference ever sent. This proves a ref decoded off
-// the NEW wire text (not a hand-built ComposeRef) still locates its source
-// text through the real chat-ref-highlight.ts module.
+// A chat or code-block "Ask about this" chip decoded off the wire text must still locate its source through
+// the real chat-ref-highlight.ts.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { installChatRefHighlight } from '../src/renderer/components/context-menu/chat-ref-highlight';
 import { splitComposeRefs, makeDraftToken, expandDraftTokens, genRefId, type ComposeRef } from '../src/renderer/components/context-menu/compose-ref';
 
 beforeAll(() => {
-  // jsdom does not implement scrollIntoView (SessionDrawer.test.tsx sets the
-  // same precedent), and never lays out real geometry, so
-  // chat-ref-highlight.ts's own "pick the VISIBLE copy of the entry" check
-  // (`getClientRects().length > 0`) would otherwise reject every element.
+  // jsdom implements neither scrollIntoView nor layout, and chat-ref-highlight.ts picks the VISIBLE copy via
+  // getClientRects().
   Element.prototype.scrollIntoView = () => {};
   Element.prototype.getClientRects = () => [{}] as unknown as DOMRectList;
 });
@@ -37,10 +30,7 @@ describe('a decoded chat-kind reference resolves via chat-ref-highlight.ts', () 
     let scrolledEl: Element | null = null;
     entry.scrollIntoView = () => { scrolledEl = entry; };
 
-    // Build the ref the way a real "Ask about this" on a chat message does
-    // (build-menu.ts's textMenu), then round-trip it through the ACTUAL wire
-    // format (draft token → send-time expansion → decode) rather than
-    // constructing a ComposeRef by hand.
+    // Round-tripped through the real wire format (draft token → send-time expansion → decode).
     const original: ComposeRef = {
       id: genRefId(), kind: 'chat', entryKey: 'entry-42',
       quote: 'run the migration', label: '“run the migration”',

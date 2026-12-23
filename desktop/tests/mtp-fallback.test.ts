@@ -1,4 +1,4 @@
-// A model that MTP drafting stops from loading is loaded once more without it (review deck 2 Q-4).
+// A model that MTP drafting stops from loading is loaded once more without it.
 import { describe, it, expect, vi } from 'vitest';
 import { MtpFallback } from '../src/main/engine/mtp-fallback';
 

@@ -1,5 +1,5 @@
 // exists-probe answers exactly what fs.access would, but asks about a missing folder once, not once per file
-// inside it (2026-10-22 freeze hunt: thousands of failed accesses allocated an Error each).
+// inside it (each failed access allocates an Error).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

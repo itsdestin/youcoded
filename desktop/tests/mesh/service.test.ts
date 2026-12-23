@@ -31,7 +31,8 @@ async function pair(host: MeshService, joiner: MeshService, approve = true): Pro
   let joinerSas = '';
   let hostSas = '';
   for (let i = 0; i < 20 && toHost.length; i++) {
-    const toJoiner = toHost.flatMap((m) => host.hostPairingMessage('c', m));
+    const toJoiner: Buffer[] = [];
+    for (const m of toHost) toJoiner.push(...await host.hostPairingMessage('c', m));
     toHost = [];
     for (const m of toJoiner) { const r = await joiner.joinMessage(m); toHost.push(...r.out); joinerSas = r.sas ?? joinerSas; }
     const p = host.pairingPrompt();
@@ -39,6 +40,7 @@ async function pair(host: MeshService, joiner: MeshService, approve = true): Pro
       hostSas = p.sas;
       for (const m of await host.hostPairingDecide(p.conn, approve)) { const r = await joiner.joinMessage(m); toHost.push(...r.out); joinerSas = r.sas ?? joinerSas; }
     }
+    toHost.push(...joiner.joinDecide(true)); // the new device's person confirms the number (nothing until asked)
   }
   return { hostSas, joinerSas };
 }

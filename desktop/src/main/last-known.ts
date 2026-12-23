@@ -1,10 +1,5 @@
-// Read-with-fallback for the per-session status push (buildStatusData in ipc-handlers.ts).
-//
-// WHY: the context %, git branch and session stats each repeated the same loop — "if this
-// push read a value, use it and remember it; if the read came back empty, reuse the last
-// value we remembered for that session". A momentary missing file (statusline.sh rewriting
-// it) must not blank the status bar, so the fallback is deliberate. One helper keeps the
-// three copies from drifting apart.
+// Read-with-fallback for the per-session status push: an empty read (statusline.sh rewriting the
+// file) reuses the last value, so the status bar never blinks blank.
 export interface LastKnownOptions<R, T> {
   /** Turns a raw read into the stored value; return undefined when it is unusable. Unusable
    *  values are skipped WITHOUT falling back (a garbled context file is not "missing"). */

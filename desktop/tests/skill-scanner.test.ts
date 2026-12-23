@@ -53,11 +53,9 @@ describe('scanSkills', () => {
   });
 
   it('a youcoded-* plugin NOT in the curated registry gets the bare skill id (pins the id rule)', () => {
-    // WHY: the bare-id rule keeps saved favourites like "journaling-assistant"
-    // resolving for first-party youcoded-* plugins. It must survive the
-    // youcoded-core retirement. "zz-uncurated" is deliberately absent from
-    // skill-registry.json so the curated spread (which would override source)
-    // is not in play; the root plugin.json is the manifest the scanner requires.
+    // The bare-id rule keeps saved favourites like "journaling-assistant" resolving for first-party youcoded-*
+    // plugins. "zz-uncurated" is absent from skill-registry.json so no curated entry overrides source; the
+    // scanner requires the root plugin.json.
     const root = path.join(tmpHome, '.claude', 'plugins', 'youcoded-foo');
     write(path.join(root, 'plugin.json'), '{"name":"youcoded-foo"}');
     mkdir(path.join(root, 'skills', 'zz-uncurated'));
@@ -72,9 +70,7 @@ describe('scanSkills', () => {
   });
 
   it('reads a plugin skill\'s real SKILL.md description instead of the generic fallback', () => {
-    // Regression test: Pass 1/2 used to pass '' as fallbackDesc unconditionally,
-    // so every plugin skill without a curated registry entry showed "Run the X
-    // skill" in the drawer even though its SKILL.md has a real description.
+    // A plugin skill without a curated entry takes SKILL.md's description, not "Run the X skill".
     const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
     write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');
     write(path.join(root, 'skills', 'setup-wizard', 'SKILL.md'),
@@ -205,6 +201,15 @@ describe('scanSkills — unreadable instructions', () => {
     expect(byId['acme:empty'].unreadable).toBe(true);
     expect(byId['odd'].unreadable).toBe(true);
     expect(byId['fine'].unreadable).toBeUndefined();
+  });
+
+  it('leaves out hidden folders and folders with no SKILL.md under ~/.claude/skills/ instead of listing them as broken skills', () => {
+    fs.mkdirSync(path.join(tmpHome, '.claude', 'plugins'), { recursive: true });
+    write(path.join(tmpHome, '.claude', 'skills', '.trash', 'old', 'SKILL.md'), '---\nname: old\n---\nbody');
+    write(path.join(tmpHome, '.claude', 'skills', '.hidden-skill', 'SKILL.md'), '---\nname: hidden\n---\nbody');
+    write(path.join(tmpHome, '.claude', 'skills', 'Synced', 'notes.txt'), 'not a skill');
+    write(path.join(tmpHome, '.claude', 'skills', 'fine', 'SKILL.md'), '---\nname: Fine\n---\nbody');
+    expect(scanSkills().map((s) => s.id)).toEqual(['fine']);
   });
 
   it('does not mark a commands/ folder (a slash command, not a broken skill)', () => {

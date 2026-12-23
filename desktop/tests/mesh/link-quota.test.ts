@@ -15,7 +15,7 @@ import { MemoryHub } from '../../src/main/mesh/carrier-memory';
 import { HoldRefused, Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { CHUNK_BYTES } from '../../src/main/mesh/files/wire';
-import { FETCH_CHUNK_BYTES, FETCH_CHUNK_MAX } from '../../src/main/mesh/files/fetch-wire';
+import { FETCH_CHUNK_MAX } from '../../src/main/mesh/files/fetch-wire';
 import { tmp } from './helpers';
 
 const secret = newSetSecret();

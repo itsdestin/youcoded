@@ -30,8 +30,7 @@ export function getBrowserClient(): BrowserClient {
     fork: (): WorkerHandle => {
       const child = utilityProcess.fork(path.join(__dirname, 'browser-host.js'), [browserRootDir(), String(pictureRatio())], {
         serviceName: 'youcoded-browser',
-        // WHY 'pipe': the worker's last words are the only explanation of a
-        // crash; they go to the app log (design review 2 #7).
+        // 'pipe': the worker's last words are the only explanation of a crash (logged).
         stdio: 'pipe',
       });
       const toLog = (level: 'INFO' | 'WARN') => (d: Buffer | string) => {

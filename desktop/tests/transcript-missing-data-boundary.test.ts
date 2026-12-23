@@ -1,7 +1,5 @@
-// M5 review fix F1: the readers of events off DISK must survive a line that has a
-// `type` and `uuid` but NO `data` object, exactly as they did before the union
-// (they read `event.data?.x`). `looseData` once returned `event.data` as-is, so
-// each of these threw — a failed resume for that session.
+// Readers of events off disk must survive a line with `type` and `uuid` but no `data`, or
+// that session cannot resume.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

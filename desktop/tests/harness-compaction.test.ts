@@ -1,7 +1,6 @@
-// Single-operation compaction wired into the driver. The planner keeps
-// complete tool groups, summarizes once near the window limit, and leaves
-// history untouched on failure. Only a legacy reopened history can use the
-// request-only emergency fit; budget math lives in compaction-budget.test.ts.
+// Single-operation compaction in the driver: keeps complete tool groups, summarizes once near the window
+// limit, and leaves history untouched on failure (only a legacy reopened history uses the request-only
+// emergency fit). Budget math: compaction-budget.test.ts.
 import { describe, it, expect, vi } from 'vitest';
 import { messagesTokens, requestFixedTokens, messageTokens } from '../src/main/harness/message-size';
 import { planContextBudget, summarizePrompt } from '../src/main/harness/compaction';
@@ -13,10 +12,10 @@ import { COMPACTION_PROMPT } from '../src/main/harness/prompts/compaction';
 import { FAKE_SUMMARY, SHORT_FAKE_SUMMARY } from './helpers/harness-fakes';
 
 it('compaction prompt carries handoff structure, provenance rules, and active Goal across notices', () => {
-  expect(COMPACTION_PROMPT).toContain('## Goal');
-  expect(COMPACTION_PROMPT).toContain('## User decisions');
+  expect(COMPACTION_PROMPT).toContain('## Objective');
+  expect(COMPACTION_PROMPT).toContain('## Decisions');
   expect(COMPACTION_PROMPT).toContain('direct user choices or explicit approvals');
-  expect(COMPACTION_PROMPT).toContain('older user request in Goal');
+  expect(COMPACTION_PROMPT).toContain('older user request in Objective');
   expect(COMPACTION_PROMPT).toContain('up to 3 short exact quotations');
 });
 
@@ -125,7 +124,7 @@ describe('driver compaction', () => {
     if (mode === 'exact') session.seedHistory(history, {
       eventUuids: ['old', 'ack', 'recent'], messageOrigins: [['old'], ['ack'], ['recent']], restoreMode: 'exact',
     });
-    else (session as any).history = history;
+    else (session as any).modelHistory.rewrite(history);
     await session.send('continue');
     expect(prompts).toHaveLength(1);
     expect(JSON.stringify(prompts[0])).toContain('x'.repeat(24_000));
@@ -159,9 +158,8 @@ describe('driver compaction', () => {
 
   it('only a committed manual summary retires reconstructed emergency fitting eligibility', async () => {
     const session = makeSession({ contextLength: 8192,
-      // WHY two throws and a longer summary (2026-11-13 merge with local-model-hardening): a failed
-      // summary request is now tried once more, so one throw no longer fails compactNow; and an
-      // 18-character "summary" of a 4,000-character span is refused as junk (isJunkSummary).
+      // WHY two throws and a long summary: a failed summary request is retried once, and a tiny "summary" is
+      // refused as junk (isJunkSummary).
       model: scriptModel([{ throwError: 'summary unavailable' }, { throwError: 'summary unavailable' },
         { text: 'A concise handoff: the goal was stated, the work is under way, and the latest request is next.' }]) });
     session.seedHistory([{ role: 'user', content: 'goal ' + 'x'.repeat(4000) },
@@ -227,7 +225,7 @@ describe('driver compaction', () => {
     ] as any;
     (session as any).abort = new AbortController();
     try {
-      await (session as any).generateSummary(model, span, {});
+      await (session as any).summary.generate(model, span, {});
       expect(calls).toHaveLength(1);
       const plan = planContextBudget({ contextLength: 8192,
         fixedCost: requestFixedTokens((session as any).systemText, {}),
@@ -253,7 +251,7 @@ describe('driver compaction', () => {
       // Force the consumer (not SDK setup) to throw during a text chunk.
       // This pinpoints the finally path after the watchdog has been armed.
       let watchdog: (() => void) | null = null;
-      Object.defineProperty(session, 'rearmSummaryWatchdog', {
+      Object.defineProperty((session as any).summary, 'rearmWatchdog', {
         configurable: true,
         set(fn: (() => void) | null) { watchdog = fn ? () => { throw new Error('stream consumer broke'); } : null; },
         get() { return watchdog; },
@@ -261,18 +259,18 @@ describe('driver compaction', () => {
       const span = [{ role: 'user', content: 'goal' }] as any;
       const first = new AbortController();
       (session as any).abort = first;
-      const failed = (session as any).generateSummary(model, span, {});
+      const failed = (session as any).summary.generate(model, span, {});
       const rejection = expect(failed).rejects.toThrow();
       await vi.advanceTimersByTimeAsync(0);
       await rejection;
       expect(vi.getTimerCount()).toBe(0);
-      expect((session as any).rearmSummaryWatchdog).toBeNull();
-      delete (session as any).rearmSummaryWatchdog;
+      expect((session as any).summary.rearmWatchdog).toBeNull();
+      delete (session as any).summary.rearmWatchdog;
       const next = new AbortController();
       (session as any).abort = next;
       await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
       expect(next.signal.aborted).toBe(false);
-      const succeeded = expect((session as any).generateSummary(model, span, {})).resolves.toMatchObject({ text: 'summary' });
+      const succeeded = expect((session as any).summary.generate(model, span, {})).resolves.toMatchObject({ text: 'summary' });
       await vi.advanceTimersByTimeAsync(0);
       await succeeded;
       expect(next.signal.aborted).toBe(false);
@@ -303,9 +301,8 @@ describe('driver compaction', () => {
     expect(history[2].content[0].output.value).toHaveLength(28_000);
     expect((session as any).history.at(-1)).toBe(history[4]);
   });
-  // WHY this changed (review deck 2 Q-3, Destin 2026-11-12): this exact chat used to be refused
-  // forever — too full to send, and too big for the summary request itself — which was a dead end.
-  // The app now writes its own stand-in note for the removed part, so the chat always continues.
+  // WHY: a chat too full to send AND too big for the summary request would otherwise be a dead end, so the app
+  // writes its own stand-in note.
   it('a chat too full to send, whose old part cannot be summarised, continues on an app-written note', async () => {
     const events: any[] = [];
     const session = makeSession({ contextLength: 4096, onEvent: e => events.push(e), model: scriptModel([{ text: SHORT_FAKE_SUMMARY }]) });
@@ -384,10 +381,8 @@ describe('driver compaction', () => {
   });
 
   it('C1: a STALLED summary stream never wedges the turn — interrupt ends it and the session survives', async () => {
-    // The summary runs on the same (here: stalled) model. A bare `for await`
-    // would block forever; the abort-raced consumption must let interrupt() end
-    // the turn, and the session must NOT stay bricked (abort cleared → a later
-    // send does not throw the re-entrancy guard).
+    // The summary runs on the stalled model: consumption must race abort so interrupt() ends the turn and the
+    // session is not left stuck.
     const events: any[] = [];
     let hung = false;
     const session = makeSession({
@@ -406,11 +401,8 @@ describe('driver compaction', () => {
   });
 
   it('I3 thrash guard: a keep-dominated history summarizes AT MOST once per turn (not once per step)', async () => {
-    // Recent turns alone exceed the trigger (usage 3500 > 4096*0.75), so
-    // planCompaction says "summarize" every step — but the CONDENSABLE span (the
-    // few small messages before the last-2-turn boundary) is trivial. Without the
-    // guard that would fire a summary model-call + a dead compact-summary EVERY
-    // step (~one per step); the guard caps it at one (here: zero) per turn.
+    // Compaction is due every step while the condensable span is trivial: without the guard each step fires a
+    // summary call.
     const events: any[] = [];
     const session = makeSession({
       contextLength: 4096, onEvent: (e) => events.push(e),
@@ -434,13 +426,8 @@ describe('driver compaction', () => {
   });
 
   it('manual selection can retire older work across injected rules while retaining the newest request', async () => {
-    // history: user A (real) -> assistant -> tool -> injected rule -> injected rule -> user B (real).
-    // Only 2 REAL user turns exist, so the fix must protect BOTH — the cut lands
-    // at user A (index 0), leaving nothing before it condensable. The pre-fix
-    // count (every role:'user' message, injected or not) would instead see 4
-    // "turns" and cut at the last-2 of those — landing at the second injected
-    // rule and pushing user A's whole turn (plus the tool result answering it)
-    // into the discarded/summarized span.
+    // Only REAL user turns count: counting injected rule messages too would push user A's turn into the
+    // summarized span.
     const session = makeSession({ contextLength: 4096, model: scriptModel([{ text: SHORT_FAKE_SUMMARY }]) });
     session.seedHistory([
       { role: 'user', content: 'USER-A: fix the login bug' } as any,
@@ -462,12 +449,8 @@ describe('driver compaction', () => {
   });
 
   it('with three real turns, a small manual tail retains the newest turn', async () => {
-    // { ok: false, reason: 'nothing-to-compact' } is also what an OVER-aggressive
-    // detector produces if it wrongly excludes real user messages too (not just
-    // injected ones) — so the test above alone can't tell "counts injected rules
-    // as turns" (under-counts) apart from "excludes some real turns" (over-counts).
-    // This fixture has 3 real turns, so a correct cut is non-empty and must land
-    // exactly on the SECOND real turn (userIdx[length-2]), pinning both directions.
+    // nothing-to-compact would also pass a detector that drops real turns, so three real turns require the cut
+    // to land exactly on the SECOND.
     const session = makeSession({ contextLength: 4096, model: scriptModel([{ text: SHORT_FAKE_SUMMARY }]) });
     session.seedHistory([
       { role: 'user', content: 'USER-A: turn one' } as any,                                              // idx 0 — real
@@ -479,11 +462,8 @@ describe('driver compaction', () => {
       { role: 'user', content: 'USER-C: turn three' } as any,                                              // idx 6 — real
     ]);
     const result = await session.compactNow();
-    // A correct cut (index 3, USER-B) summarizes away [USER-A, ack A, rule1] and
-    // keeps [USER-B, ack B, rule2, USER-C] verbatim. Under EITHER miscount this
-    // diverges: under-counting (treats rules as turns) would cut at index 5
-    // (the second injected rule) instead of index 3; over-counting (drops real
-    // turns too) would report nothing-to-compact instead of summarizing.
+    // Correct cut is index 3 (USER-B); counting rules as turns cuts at 5, dropping real turns reports
+    // nothing-to-compact.
     expect(result).toEqual({ ok: true });
     const history = (session as any).history as any[];
     expect(history[0].content).toContain('[Earlier conversation summary]');
@@ -544,8 +524,7 @@ describe('shown-image cache reset on summary', () => {
 describe('retainedTurnStart — where the chat stops dimming', () => {
   function withHistory(history: any[], origins: Array<string[] | null>) {
     const session = makeSession({ contextLength: 4096, model: scriptModel([{ text: SHORT_FAKE_SUMMARY }]) });
-    (session as any).history = history;
-    (session as any).historyOrigins = origins;
+    (session as any).modelHistory.load(history, origins);
     return session;
   }
   const user = (content: string) => ({ role: 'user', content });
@@ -553,36 +532,34 @@ describe('retainedTurnStart — where the chat stops dimming', () => {
 
   it('a tail that starts at a user message names that message', () => {
     const s = withHistory([user('A'), assistant('a'), user('B'), assistant('b')], [['uA'], ['aa'], ['uB'], ['ab']]);
-    expect(s.retainedTurnStart(2)).toBe('uB');
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBe('uB');
   });
 
   it('a tail that starts inside a turn names the turn opener (keeps the whole turn bright)', () => {
     const s = withHistory([user('A'), assistant('a1'), assistant('a2')], [['uA'], ['a1'], ['a2']]);
-    expect(s.retainedTurnStart(2)).toBe('uA');
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBe('uA');
   });
 
   it('looks past an event-less injected rule to the real opener', () => {
     const s = withHistory([user('A'), markAppGenerated(user('<project-rule/>') as any), assistant('a')],
       [['uA'], null, ['aa']]);
-    expect(s.retainedTurnStart(2)).toBe('uA');
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBe('uA');
   });
 
   it('stops at a previous summary: unknown, not a guess', () => {
     const s = withHistory([markAppGenerated(user('[Earlier conversation summary]\nold') as any), assistant('a1'), assistant('a2')],
       [['sum'], ['a1'], ['a2']]);
-    expect(s.retainedTurnStart(2)).toBeNull();
+    expect((s as any).modelHistory.retainedTurnStart(2)).toBeNull();
   });
 
   it('a misaligned origin map yields null', () => {
     const s = withHistory([user('A'), assistant('a')], [['uA']]);
-    expect(s.retainedTurnStart(1)).toBeNull();
+    expect((s as any).modelHistory.retainedTurnStart(1)).toBeNull();
   });
 });
 
-// On a small window the outgoing request is trimmed (fitToContext) while the
-// history itself is not. The image dedupe cache must then stop vouching for an
-// image the model can no longer see, or a re-Read answers "already visible
-// earlier" with no picture.
+// When the outgoing request is trimmed (fitToContext) but history is not, the image dedupe cache must not
+// vouch for an image the model can no longer see.
 describe('shown-image cache follows the window actually sent', () => {
   const imageMsg = (id: string) => ({
     role: 'tool',

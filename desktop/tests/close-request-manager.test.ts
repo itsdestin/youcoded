@@ -1,7 +1,5 @@
-// Design: docs/archive/specs/2026-09-24-welcome-back-design.md §4, §6.
-// A deterministic id generator (same DI shape as welcome-back-store.test.ts's
-// fake fs) lets these assert on exact ordering — including that a reused
-// request never sends a second push.
+// docs/archive/specs/2026-09-24-welcome-back-design.md §4, §6. A deterministic id generator lets these assert
+// exact ordering, including that a reused request sends no second push.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createCloseRequestManager, applyCloseAnswer, UPDATE_REQUEST_KEY, type CloseRequestManager, type CloseRequestPush } from '../src/main/close-request-manager';
 
@@ -52,8 +50,7 @@ describe('createCloseRequestManager', () => {
     await expect(promise).resolves.toEqual({ close: true, reopen: true });
   });
 
-  // No timeout (Destin, 2026-09-24: "just remove the timer"): a request
-  // nobody has answered stays pending — the window waits for the person.
+  // No timeout: the window waits for the person.
   it('an unanswered request stays pending — nothing closes the window on its own', async () => {
     let settled = false;
     void manager.request(1, 3, () => {}).then(() => { settled = true; });
@@ -114,13 +111,8 @@ describe('createCloseRequestManager', () => {
   });
 });
 
-// applyCloseAnswer: main.ts review finding, T3. The in-app prompt does not
-// block the strip the way the old modal dialog.showMessageBox did, so a
-// session can leave a window (dragged elsewhere, or closed with its own X)
-// while that window's prompt is still awaiting an answer. The caller MUST
-// re-read ownership after the answer lands and pass that live list here —
-// these tests pin what the function does with whatever list it is given,
-// including the case where everything has already left.
+// applyCloseAnswer: the prompt does not block the session strip, so a session can leave the window while it
+// is open. The caller MUST re-read ownership after the answer and pass that live list.
 describe('applyCloseAnswer', () => {
   function fakeEffects() {
     const untracked: string[] = [];
@@ -164,11 +156,7 @@ describe('applyCloseAnswer', () => {
   });
 
   it('a session that left the window during the prompt is never destroyed or untracked', () => {
-    // The window was asked about 's1' and 's2'; by the time the answer lands,
-    // 's1' has been dragged into another window (main.ts re-reads
-    // windowRegistry.sessionsForWindow(wid) AFTER the await and passes THAT
-    // list here — this test is what the re-read must produce for the fix to
-    // hold). Only 's2' may be touched.
+    // 's1' was dragged to another window while the prompt was open, so only 's2' is in the re-read list.
     const { effects, untracked, destroyed, released } = fakeEffects();
     const stillOwned = ['s2']; // 's1' already left — NOT in this list
     const shouldClose = applyCloseAnswer({ close: true, reopen: false }, stillOwned, effects);

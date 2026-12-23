@@ -530,6 +530,14 @@ export class Link {
     await this.persist();
     void this.syncAll();
   }
+  /** True only when this device has just read this group to the end and none of its frames is still waiting to be judged or retried. WHY (joining two groups): a device must have read any
+   *  later removal before it follows a note into another group. Only as honest as the relay, which can always hold frames back. */
+  async caughtUp(group: string): Promise<boolean> {
+    await this.sync(group);
+    return this.#atEnd.has(group) && !this.#waiting.some((w) => w.group === group) && ![...this.#failedOpen.keys()].some((k) => k.startsWith(`${group}:`));
+  }
+  /** Groups whose last read reached the relay's end. */
+  readonly #atEnd = new Set<string>();
   /** Resolves when this group is caught up (or offline). Overlapping calls are coalesced and re-run once. */
   sync(group: string): Promise<void> {
     const running = this.#syncing.get(group);
@@ -551,6 +559,7 @@ export class Link {
   }
   private async syncOnce(group: string): Promise<void> {
     if (this.#stopped) return;
+    this.#atEnd.delete(group);
     await this.drainWaiting(group); // needs no connection: the frames are already here
     if (!this.#o.carrier.connected) return;
     for (;;) {
@@ -601,7 +610,7 @@ export class Link {
         this.later(() => { void this.sync(group); }, 2000);                  // (the injected timer, for the same reason as the flush retry above)
         return;
       }
-      if (!res.more || res.frames.length === 0) return;
+      if (!res.more || res.frames.length === 0) { if (!res.more) this.#atEnd.add(group); return; }
     }
   }
   #dirty = false;

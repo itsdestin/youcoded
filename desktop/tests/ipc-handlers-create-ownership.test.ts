@@ -2,36 +2,9 @@ import {
   describe, it, expect, vi, afterEach,
 } from 'vitest';
 
-// ---------------------------------------------------------------------------
-// INVARIANT UNDER TEST
-//
-// `session:create` must call `windowRegistry.assignSession(...)` BEFORE the
-// SESSION_CREATED event is forwarded to a renderer.
-//
-// Why it matters: `sendForSession` (ipc-handlers.ts) routes a session-scoped
-// event to the window that OWNS the session. If no owner is registered yet it
-// takes its ownerless fallback and sends to the primary `mainWindow` — window
-// 1. So if SESSION_CREATED goes out before `assignSession`, a session created
-// (or resumed) from a SECOND main window is delivered to window 1: the user
-// clicks "new chat" / "resume" in window 2 and the conversation pops open in
-// window 1 instead.
-//
-// The forward is already deferred via `process.nextTick` for exactly this
-// reason — the comment above the `sessionManager.on('session-created', ...)`
-// listener says so. But `nextTick` only buys ordering against work that runs
-// to completion synchronously. On the `provider: 'native'` path the handler
-// hits several `await`s (notably `nativeHost.resume(...)`) before it reaches
-// `assignSession` at the very end of the handler. The moment the handler
-// suspends at its first `await`, Node drains the nextTick queue — and nextTick
-// outranks the promise microtask queue — so the forward wins the race and the
-// ownerless fallback fires.
-//
-// Claude Code sessions are unaffected: that branch runs straight through to
-// `assignSession` with no intervening await.
-//
-// This test records the real relative order of the two observable effects and
-// asserts assign-then-send. It reproduces the bug on today's code.
-// ---------------------------------------------------------------------------
+// `session:create` must call windowRegistry.assignSession() BEFORE SESSION_CREATED is forwarded: an ownerless event
+// falls back to window 1, so a chat started in window 2 opens in window 1. The forward is deferred by nextTick, which
+// outranks the promise queue, so any `await` before assignSession (the native path) lets the forward win.
 
 // Shared recording buffers. Declared through vi.hoisted so the hoisted
 // vi.mock('electron') factory below can close over them.
@@ -52,7 +25,7 @@ vi.mock('electron', () => {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
   // A reused writer's focus request focuses its window (ipc-handlers createSession).
-  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn() }));
+  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), isDestroyed: () => false }));
   return {
     // whenReady must never resolve — otherwise main.ts runs its entire init chain
     // (createWindow, RemoteServer, SyncService, etc.) which hits unmocked APIs.
@@ -80,12 +53,8 @@ vi.mock('electron', () => {
   };
 });
 
-// WHY: this fixture stubs the native host and tests event ownership, not provider
-// storage. createRuntime otherwise starts an unawaited init on EVERY registration,
-// allowing real providers.json writes in the shared HOME to outlive the test
-// (Linux CI reported an unhandled temp-rename ENOENT from this fixture). Keep that
-// unrelated startup I/O out of the fixture; provider-registry.test.ts tests the real
-// initializer, including write failures, without changing production error handling.
+// Stubbed: createRuntime starts an unawaited provider init on every registration, whose writes to the shared HOME can
+// outlive the test (seen as an unhandled ENOENT in Linux CI).
 vi.mock('../src/main/providers/provider-registry', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/providers/provider-registry')>();
   return {
@@ -104,10 +73,8 @@ vi.mock('../src/main/session-discovery', async () => {
   return { sessionDiscovery: { claudeContext: vi.fn(async (cwd: string, model: string | null) => buildClaudeCodeContext(cwd, model)) } };
 });
 
-// NativeSessionHost is constructed inside registerIpcHandlers. Stub it so the
-// native branch is deterministic — and crucially so `resume()` is a REAL async
-// suspension point (`async () => true`), which is what lets the nextTick queue
-// drain mid-handler. A stub that never suspends would not reproduce the bug.
+// resume() must be a REAL async suspension point, or the nextTick queue never drains mid-handler and the bug cannot
+// reproduce.
 vi.mock('../src/main/harness/native-session-host', () => {
   class NativeSessionHostStub {
     constructor(..._args: any[]) { void _args; /* ctor deps unused by this test */ }
@@ -119,6 +86,8 @@ vi.mock('../src/main/harness/native-session-host', () => {
     getHarnessId(_id: string) { return undefined; }
 
     getBinding(_id: string) { return undefined; }
+
+    captureHandoffWriter(_id: string) { return null; }
 
     modelForSession(_id: string) { return undefined; }
     async localModelForSession(_id: string) { return null; }
@@ -172,26 +141,22 @@ vi.mock('../src/main/harness/native-session-host', () => {
 });
 
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { REPORTER_STATE_FILE } from '../src/main/agy/reporter-plugin';
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { IPC } from '../src/shared/types';
 import { NativeHome } from '../src/main/native-home';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
 import { setActiveMeshUi } from '../src/main/mesh/active';
 import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
 import { SessionRecords } from '../src/main/session-record';
 import { lastModeOf } from '../src/main/chat-modes';
 
-/**
- * Build the mock world and run one `session:create` call.
- *
- * `senderWindowId` is deliberately NOT 1 — the primary mainWindow stands in for
- * window 1, so a send that lands there is exactly the misrouting this test is
- * about.
- */
+/** Builds the mock world and runs one `session:create`. `senderWindowId` is deliberately not 1 (window 1 = the primary,
+ * where misrouted sends land). */
 async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any[] = [], managerExtras: Record<string, unknown> = {}) {
   rec.order.length = 0;
   rec.sends.length = 0;
@@ -206,11 +171,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     id: 'native-session-under-test',
     name: 'Resuming…',
     cwd: '/tmp',
-    // Mirror the caller's provider so the control case really walks the
-    // claude-code branch rather than the native one.
-    // 'claude' is the real SessionProvider member — NOT 'claude-code', which is
-    // what this line said until 2026-09-10. Nothing read it, so the typo was
-    // harmless until a test needed the Claude Code branch to actually run.
+    // 'claude', not 'claude-code', is the real SessionProvider member.
     provider: (opts?.provider ?? 'native') as 'native' | 'claude',
     status: 'active' as const,
     createdAt: Date.now(),
@@ -262,7 +223,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     endSession: vi.fn(),
     getOwner: vi.fn((sessionId: string) => owners.get(sessionId)),
     getSubscribers: vi.fn(() => [] as number[]),
-    // The real registry's answer for this fake: the owner, else the primary-window fallback (one-core R5-1).
+    // The real registry's answer: the owner, else the primary-window fallback.
     resolveAudience: vi.fn((sessionId: string) => {
       const owner = owners.get(sessionId);
       const windowIds = owner != null ? [owner] : [];
@@ -296,21 +257,8 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     (c: any) => c[0] === IPC.SESSION_CREATE,
   )[1];
 
-  // Dispatch the handler from a MACROTASK, not with a bare `await`.
-  //
-  // This is load-bearing, not ceremony. Electron invokes an `ipcMain.handle`
-  // callback from the native event loop, so when the handler suspends at its
-  // first `await` the JS stack unwinds all the way out and Node drains the
-  // process.nextTick queue before the promise microtask queue — which is
-  // exactly the window the bug lives in.
-  //
-  // Calling `await handler(...)` directly from an async test does NOT model
-  // that: the test function is itself running as a microtask continuation, so
-  // the microtask queue keeps draining (resuming the handler) before nextTick
-  // ever gets a turn. Under that calling convention the bug is invisible and
-  // the assertion below passes for the wrong reason. Verified empirically:
-  // the same handler shape logs [assign, tick] under a direct await and
-  // [tick, assign] under setImmediate dispatch.
+  // Dispatch from a MACROTASK, as Electron does. A bare `await handler()` runs on the microtask queue, which drains
+  // before nextTick: the bug is invisible and this passes for the wrong reason.
   let result: any;
   await new Promise<void>((resolve, reject) => {
     setImmediate(() => {
@@ -351,6 +299,29 @@ function assertAssignBeforeCreated(order: string[], sends: Array<{ window: strin
   expect(assignAt < createdAt, detail).toBe(true);
 }
 
+// Both doors (a window, a phone) run this one handler, so this is where "before the first Antigravity chat" is kept.
+describe('session:create — an Antigravity chat and the first-use notice', () => {
+  it.each([['a new chat', {}], ['a reopened one', { resumeSessionId: 'native-session-under-test' }], ['a yes that is not a yes', { agyNoticeAccepted: 'true' }]])('%s is refused before any session exists', async (_name, extra) => {
+    const agyOpts = { provider: 'antigravity', cwd: '/tmp', name: 'New chat', skipPermissions: false, ...extra };
+    await expect(runSessionCreate(agyOpts)).rejects.toThrow(/agy-error:notice-required: .*\nplugin$/s);
+    expect(rec.sends.filter((s) => s.channel === IPC.SESSION_CREATED)).toEqual([]);
+    expect(rec.order).toEqual([]);
+  });
+
+  it('Continue gets past the refusal, and the computer remembers it', async () => {
+    const stateFile = path.join(os.homedir(), '.youcoded', REPORTER_STATE_FILE);
+    fs.rmSync(stateFile, { force: true });
+    // Stops where the session would be made: past the notice, before any `agy` could run.
+    const managerExtras = { createSession: vi.fn(() => { throw new Error('past the notice'); }) };
+    const agyOpts = { provider: 'antigravity', cwd: '/tmp', name: 'New chat', skipPermissions: false };
+    try {
+      await expect(runSessionCreate({ ...agyOpts, agyNoticeAccepted: true }, 2, [], managerExtras)).rejects.toThrow('past the notice');
+      expect(JSON.parse(fs.readFileSync(stateFile, 'utf8'))).toEqual({ accepted: true }); // the plugin is added on every desktop
+      await expect(runSessionCreate(agyOpts, 2, [], managerExtras)).rejects.toThrow('past the notice'); // the next chat, without the yes
+    } finally { fs.rmSync(stateFile, { force: true }); }
+  });
+});
+
 describe('session:create — assignSession must precede the SESSION_CREATED forward', () => {
   it('the ownership fixture starts no background provider persistence', async () => {
     const writes = vi.spyOn(NativeHome.prototype, 'mutateJson');
@@ -389,7 +360,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
 
   // WHY (Destin, 2026-12-21, "always reopen with same permissions settings"): the decision is wired into the one start function, before the launch. Mesh off here.
   it('a resumed Claude Code chat is launched in the mode its transcript last had; a new chat is left as asked', async () => {
-    expect(os.homedir().startsWith(os.tmpdir())).toBe(true);
+    expect(os.homedir()).toBe(process.env.YOUCODED_TEST_HOME);
     const dir = path.join(os.homedir(), '.claude', 'projects', 'resume-mode-wiring'); const file = path.join(dir, 'mode-1.jsonl');
     fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, '{"type":"permission-mode","permissionMode":"bypassPermissions","sessionId":"mode-1"}\n');
     try {
@@ -496,7 +467,7 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     const GONE = '/definitely/not/a/folder/talk-only-project-y';
     afterEach(() => setActiveMeshUi(null));
     // the talk-only start needs the app's relay script installed (else it refuses); stage a fake one, but only ever inside a temp home
-    const stageRelay = () => { expect(os.homedir().startsWith(os.tmpdir())).toBe(true); const d = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'relay.js'), '// test'); };
+    const stageRelay = () => { expect(os.homedir()).toBe(process.env.YOUCODED_TEST_HOME); const d = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'relay.js'), '// test'); };
     const plan = (p: unknown) => { const f = vi.fn(async () => p); setActiveMeshUi({ chatElsewhere: async () => null, sessionAppeared: async () => {}, startPlanFor: f, localFolder: async (d: string) => d } as never); return f; };
     it('project missing: becomes the talk-only start (scratch folder, project path kept for the transcript, the note)', async () => {
       stageRelay();
@@ -578,28 +549,20 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     });
   });
 
-  it('claude-code create: assigns ownership before forwarding SESSION_CREATED (control — this path has no intervening await)', async () => {
+  it('claude create: assigns ownership before forwarding SESSION_CREATED (control — this path has no intervening await)', async () => {
     const { order, sends } = await runSessionCreate({
-      provider: 'claude-code',
+      provider: 'claude',
       cwd: '/tmp',
       name: 'New chat',
       skipPermissions: false,
     });
 
-    assertAssignBeforeCreated(order, sends, 'claude-code create');
+    assertAssignBeforeCreated(order, sends, 'claude create');
   });
 });
 
-// ---------------------------------------------------------------------------
-// A CLAUDE CODE chat still gets its "what the assistant was given" record.
-//
-// Contract R23 says EVERY chat carries the line above the conversation. The
-// native runtime pushes its own record from the harness host; a Claude Code
-// chat has no host here, so this branch of session:create is the only thing
-// that sends one. Nothing else in the suite walks it, and its absence is
-// SILENT — the strip simply never appears, which is indistinguishable from
-// "this chat was given nothing".
-// ---------------------------------------------------------------------------
+// Every chat carries the "what the assistant was given" record. For Claude Code only this branch of session:create
+// sends it, and its absence is silent.
 describe('session:create — a Claude Code chat is described too', () => {
   it('announces ownership before a delayed context discovery finishes', async () => {
     const { sessionDiscovery } = await import('../src/main/session-discovery');
@@ -640,10 +603,8 @@ describe('session:create — a Claude Code chat is described too', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Resuming a conversation that is already open does not open it twice.
+// Resuming a conversation that is already open does not open it twice (answers `reused: true`).
 // ---------------------------------------------------------------------------
-// Combined branch: main now answers through master's resume admission
-// (`reused: true`) instead of chatfiles' `alreadyOpen`; same guarantee.
 describe('session:create — a conversation already open is not resumed a second time', () => {
   it('answers with the open session instead of creating a second one', async () => {
     const open = {

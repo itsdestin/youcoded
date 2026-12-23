@@ -2,6 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { formatVersionLine } from '../src/shared/version-line';
 
 describe('formatVersionLine', () => {
+  // A missing version shows just the name: never "YouCoded undefined" or a trailing space.
+  it('shows only the name when the version is missing', () => {
+    expect(formatVersionLine({ version: undefined })).toBe('YouCoded');
+    expect(formatVersionLine({ version: '' })).toBe('YouCoded');
+    expect(formatVersionLine({ version: 'unknown', build: '17' })).toBe('YouCoded');
+  });
+
   // Release builds must render exactly as they did before the channel existed.
   it('renders a plain release version with no channel', () => {
     expect(formatVersionLine({ version: '1.2.4' })).toBe('YouCoded 1.2.4');

@@ -1,13 +1,7 @@
-// claude-code-doc-comments-mcp — T9a/T9b of the doc-comments build
-// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §5, §9): the six
-// document-comment tools attached to a Claude Code session, spoken to over
-// real JSON-RPC exactly as claude-code-mcp.test.ts already does for
-// SendUserLink. Covers: tool definitions/descriptions, plain-text sidecar
-// read/write, path-containment refusal (incl. symlink), a two-PROCESS lock
-// stress test against the SAME real mutateFileUnderLock primitive T1 uses,
-// interop with the native store (round trip both directions), a fresh
-// invocation with no prior list() call, and the docx/xlsx pending-mutation
-// queue's bounded-timeout behaviour when nothing is applying requests.
+// The six document-comment tools attached to a Claude Code session, over real JSON-RPC
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §5, §9): sidecar read/write, path
+// containment, a two-process lock stress test, interop with the native store, and the docx/xlsx
+// pending-mutation queue's bounded timeout.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import fs from 'fs';
@@ -39,10 +33,8 @@ import { addComment, listComments, replyToComment, deleteReply } from '../src/ma
 import type { CommentSelector } from '../src/shared/doc-comments-types';
 
 const SERVER_SOURCE = path.join(os.tmpdir(), `yc-doc-comments-mcp-server-${process.pid}.js`);
-/** A fixed stand-in for the per-deployment random secret
- *  (`deployClaudeCodeDocCommentsMcp` mints a real one) — this test file
- *  exercises the SCRIPT's own behaviour (T9a), never the queue's
- *  verification of it (T9b, pending-mutation-queue.test.ts owns that). */
+/** Stand-in for the per-deployment secret: this file tests the SCRIPT, the queue's verification of it
+ *  belongs to pending-mutation-queue.test.ts. */
 const TEST_TOKEN = 'test-token-0123456789abcdef0123456789abcdef';
 
 /** A thin JSON-RPC client over one spawned server process's stdio — same
@@ -133,15 +125,12 @@ describe('deployment', () => {
       const deployment = deployClaudeCodeDocCommentsMcp(baseDir, process.execPath, root);
       expect(deployment.serverPath.startsWith(path.join(baseDir, DOC_COMMENTS_MCP_DIR))).toBe(true);
       expect(fs.existsSync(deployment.serverPath)).toBe(true);
-      // Adversarial review 2026-09-27, finding #2: a fresh, unpredictable
-      // config key per deployment, never a fixed public constant.
+      // A fresh, unpredictable config key per deployment, never a fixed public constant.
       expect(deployment.serverId.startsWith(`${DOC_COMMENTS_MCP_SERVER_PREFIX}-`)).toBe(true);
       const config = JSON.parse(fs.readFileSync(deployment.configPath, 'utf8'));
       expect(Object.keys(config.mcpServers)).toEqual([deployment.serverId]);
       expect(config.mcpServers[deployment.serverId].env[YOUCODED_PROJECT_ROOT_ENV]).toBe(root);
-      // Adversarial review 2026-09-27, finding #1: a real, per-deployment
-      // secret, returned to the caller and also baked into the spawned
-      // process's own env — the two must be the SAME value.
+      // The same per-deployment secret is returned to the caller and set in the process env.
       expect(deployment.token.length).toBeGreaterThan(16);
       expect(config.mcpServers[deployment.serverId].env[YOUCODED_MCP_TOKEN_ENV]).toBe(deployment.token);
       // Nothing is pre-approved: a pre-approved read could never ask before
@@ -161,10 +150,7 @@ describe('deployment', () => {
       expect(second.token).not.toBe(first.token);
       expect(second.serverPath).not.toBe(first.serverPath);
       expect(second.configPath).not.toBe(first.configPath);
-      // The FIRST deployment's own files must still be intact — a shared
-      // fixed path would have let the second overwrite them (this is
-      // exactly the collision session-manager.test.ts's own "two sessions"
-      // case caught before this fix).
+      // A shared fixed path would let the second deployment overwrite the first.
       expect(fs.existsSync(first.configPath)).toBe(true);
       const firstConfig = JSON.parse(fs.readFileSync(first.configPath, 'utf8'));
       expect(Object.keys(firstConfig.mcpServers)).toEqual([first.serverId]);
@@ -185,11 +171,7 @@ describe('deployment', () => {
     }
   });
 
-  // T9c/T20 adversarial review, finding #1 — cheap hardening (never the real
-  // boundary; see the WHY note beside `deployClaudeCodeDocCommentsMcp`'s own
-  // token generation for what this can and can't defend against). `mode &
-  // 0o077` is POSIX-only (accepted-history-store.test.ts's own precedent) —
-  // Windows reports 0o666 for every file, so this assertion is skipped there.
+  // POSIX-only: Windows reports 0o666 for every file.
   it('the deploy directory and its config file are owner-only', () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-doc-comments-mcp-deploy-'));
     try {
@@ -309,10 +291,7 @@ describe('plain-text sidecar — the six tools end to end', () => {
     expect(reopened.result.isError).toBe(false);
 
     const newSelector: CommentSelector = { kind: 'cell', selector: { type: 'CellSelector', cell: 'B2' } };
-    // MoveComment on a plain-text file with a cell selector is a store-level
-    // concern (this store never validates selector/format agreement, same as
-    // doc-comments-store.ts's own moveComment) — exercised here only to prove
-    // the tool call itself round-trips.
+    // The store never validates selector/format agreement; this only proves the call round-trips.
     const moved = await client.callTool('MoveComment', { path: filePath, commentId, newSelector });
     expect(moved.result.isError).toBe(false);
 
@@ -372,7 +351,6 @@ describe('interop with the real native store — same file, both directions', ()
 });
 
 describe('reply ids from the MCP script', () => {
-  // 2026-09-28 PR review.
   it('a reply after a middle reply was deleted gets an unused id', async () => {
     const seeded = await addComment({ path: 'ids.md', projectRoot: root, selector: SELECTOR, text: 'root', author: 'user' });
     if (!seeded.ok) throw new Error('setup');
@@ -558,9 +536,8 @@ describe('docx/xlsx target — the pending-mutation queue client', () => {
     // the directory only exists after an actual submit.
     const pendingDir = path.join(root, '.youcoded', 'comments', '.pending');
     expect(fs.existsSync(pendingDir)).toBe(true);
-    // 2026-09-28 PR review: a timed-out request is WITHDRAWN, so a slow app
-    // can't apply it after the assistant was told it failed (its retry used
-    // to post the same comment twice) — and the reply says nothing changed.
+    // A timed-out request is WITHDRAWN, so a slow app cannot apply it after the assistant was told it
+    // failed (a retry would post twice).
     expect(fs.readdirSync(pendingDir).filter((f) => f.endsWith('.json'))).toEqual([]);
     expect(res.result.content[0].text).toContain('nothing was changed');
   });
@@ -617,10 +594,8 @@ describe('docx/xlsx target — the pending-mutation queue client', () => {
 
     const pendingDir = path.join(root, '.youcoded', 'comments', '.pending');
     let requestFile: string | null = null;
-    // WHY a 7 s deadline, not 40 × 25 ms (2026-10-09): the client is a spawned process, and at
-    // load average ~38 it took longer than 1 s to start and write its request — the test failed
-    // in a full run and passed alone. It returns as soon as the file appears; the call's own
-    // timeout above is 8 s.
+    // WHY a 7 s deadline: on a loaded machine the spawned client can take over 1 s to write its request.
+    // The loop returns as soon as the file appears; the call's own timeout above is 8 s.
     const deadline = Date.now() + 7000;
     while (!requestFile && Date.now() < deadline) {
       if (fs.existsSync(pendingDir)) {
@@ -647,13 +622,8 @@ describe('docx/xlsx target — the pending-mutation queue client', () => {
     expect(res.result.isError).toBe(true);
   }, 15000);
 
-  // Review finding #5 (docs/active/reviews/2026-09-27-doc-comments-t9ab-
-  // review.md): `format` used to be decided from the caller's raw `path`
-  // string, so a `.txt`-named symlink pointing at a real `.docx` submitted a
-  // request with `format: null` — dispatched as a plain-text sidecar edit
-  // instead of a Word mutation. Fixed by deciding from `located.
-  // sourceAbsolutePath` (the already-realpath'd target `locate()` computes)
-  // instead.
+  // `format` is decided from the realpath'd target, not the caller's path, or a `.txt` symlink to a
+  // `.docx` would be edited as a plain-text sidecar.
   it('a .txt symlink pointing at a real .docx submits a request with format "docx", not null', async () => {
     const realDocx = path.join(root, 'report.docx');
     await fs.promises.writeFile(realDocx, 'not a real docx — nothing applies this in this test');
@@ -679,10 +649,7 @@ describe('docx/xlsx target — the pending-mutation queue client', () => {
     expect(requestFile).not.toBeNull();
     const request = JSON.parse(fs.readFileSync(requestFile!, 'utf8'));
     expect(request.format).toBe('docx');
-    // The wire `path` still carries the caller's ORIGINAL name — the main
-    // process's own resolution (doc-comments-dispatch.ts) is what actually
-    // writes into the real file; this script only had to pick the right
-    // dispatch BRANCH, not rewrite the argument.
+    // The wire `path` keeps the caller's name; doc-comments-dispatch.ts resolves it to the real file.
     expect(request.path).toBe('notes.txt');
 
     // Let the (very short) poll time out rather than hang the test.
@@ -706,11 +673,8 @@ describe('docx/xlsx target — the pending-mutation queue client', () => {
       if (!requestFile) await new Promise((r) => setTimeout(r, 25));
     }
     expect(requestFile).not.toBeNull();
-    // Stand in for T9b's own queue (pending-mutation-queue.test.ts pins THAT
-    // side): write the result the real applier would once docx-comments.ts's
-    // reply function returns a persisted CommentReply (design commit
-    // 6c612cb9) — this test proves the SCRIPT'S OWN consumption of that
-    // shape, not the applier that produces it.
+    // Stands in for the queue (pinned in pending-mutation-queue.test.ts): writes the result the applier
+    // would, so this checks the SCRIPT's consumption of that shape.
     const id = path.basename(requestFile!, '.json');
     const resultPath = path.join(pendingDir, `${id}.result.json`);
     fs.writeFileSync(resultPath, JSON.stringify({ ok: true, reply: { id: 'w-1-r7', author: 'assistant', text: 'a reply', createdAt: Date.now() } }));
@@ -735,8 +699,8 @@ describe('parity: mutator tools never include the read-only tool', () => {
   });
 });
 
-// Guard: the doc-comments MCP server is embedded in claude-code-doc-comments-mcp.ts (written into
-// userData per session). Android clean rebuild (2026-10-14): the phone runs the desktop backend, so there is no second copy.
+// Guard: the server source is embedded in claude-code-doc-comments-mcp.ts and written into userData per
+// session. The phone runs the desktop backend, so there is no second copy.
 describe('doc-comments MCP server source', () => {
   it('stays String.raw-safe', () => {
     // A backtick would end the template early and a ${ would interpolate —

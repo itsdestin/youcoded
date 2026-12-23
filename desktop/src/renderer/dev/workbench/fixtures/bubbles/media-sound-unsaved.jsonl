@@ -1,0 +1,5 @@
+{"type": "user_message", "text": "read me a line about rain on a tin roof"}
+{"type": "assistant_text", "partId": "txt-0", "text": "I made the sound, but saving it failed."}
+{"type": "tool_use", "id": "sd1", "name": "make_sound", "input": {"text": "Rain on a tin roof, soft and slow."}}
+{"type": "tool_result", "tool_use_id": "sd1", "content": "The sound was made and charged ($0.04) but could not be saved: EACCES.\n[media kind=other charged=yes service=google]", "is_error": true}
+{"type": "turn_complete"}

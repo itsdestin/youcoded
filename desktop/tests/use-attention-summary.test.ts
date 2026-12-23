@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-//
-// ---------------------------------------------------------------------------
-// INVARIANT: the switcher's cross-window colour feed PULLS a snapshot on mount
-// (the push fires on change only, so a window opened mid-turn would otherwise
-// show a working peer session as idle), and it re-renders its host ONLY when a
-// colour actually changed — main pushes on every reported change anywhere in
-// the app, so an idle window would otherwise re-render several times a second
-// while another window works.
-// ---------------------------------------------------------------------------
+// The cross-window colour feed PULLS a snapshot on mount (the push fires only on change) and
+// re-renders only when a colour actually changed.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useAttentionSummary } from '../src/renderer/hooks/useAttentionSummary';

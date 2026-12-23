@@ -1,9 +1,6 @@
-// chatgpt-oauth — the pure half of Sign in with ChatGPT. Pins design §8's row
-// for tests/chatgpt-oauth.test.ts: the PKCE maths, the authorize URL, the token
-// bodies, claim decoding, the usage and manifest parsers AGAINST THE PHASE 0
-// FIXTURES (real bodies, secrets stripped), the 429 → limit-sentence mapping,
-// and — load-bearing for the card's exact wording — that the three thrown
-// errors own no statusCode/status/code and reach describeProviderError intact.
+// chatgpt-oauth, the pure half of Sign in with ChatGPT: PKCE, URLs, token bodies, claims, usage and
+// manifest parsers (against real captured fixtures), limit sentences, and that the thrown errors own
+// no statusCode/status/code so describeProviderError gets them intact.
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -75,7 +72,7 @@ describe('chatgpt-oauth: constants and the sign-in round trip', () => {
     expect(p.get('state')).toBe('abc123');
     expect(p.get('code_challenge')).toBe(challenge);
     expect(p.get('code_challenge_method')).toBe('S256');
-    // The two flags the Phase 0 sign-in went through with.
+    // Flags the real sign-in needs.
     expect(p.get('id_token_add_organizations')).toBe('true');
     expect(p.get('codex_cli_simplified_flow')).toBe('true');
   });
@@ -198,7 +195,7 @@ describe('chatgpt-oauth: usage', () => {
       seven_day: { utilization: 20, resets_at: 'B' },
       other: [{ minutes: 43200, utilization: 0, resets_at: 'C' }],
     });
-    // Keys exist only for windows that do — the free plan gets ONLY `other`.
+    // Keys exist only for windows that do: the free plan gets only `other`.
     const free = toChatGptUsage(parseUsageBody(fixture('usage.free.json'), NOW)!);
     expect(Object.keys(free)).toEqual(['other']);
     expect(toChatGptUsage({ windows: [] })).toEqual({});
@@ -272,16 +269,13 @@ describe('chatgpt-oauth: the model list', () => {
 });
 
 describe('chatgpt-oauth: the limit sentence (words deck W-1, answer a)', () => {
-  // Local-time dates, so the weekday/clock the sentence renders are the same
-  // in any timezone the suite runs in. 2026-09-08 is a Tuesday.
+  // Local-time dates, so the sentence renders the same in any timezone. 2026-09-08 is a Tuesday.
   const tue = new Date(2026, 8, 8, 18, 43).toISOString();
   const oct3 = new Date(2026, 9, 3, 18, 43).toISOString();
 
   it('the 5-hour sentence is byte-identical to the approved wording, on every locale', () => {
-    // The formatter is hand-rolled (shared/time-format.ts), so the computer's
-    // locale cannot turn "6:43pm" into "18:43" — a UK/EU/JP machine used to
-    // get the 24-hour form from toLocaleTimeString while the chip said 6:43pm.
-    // Prove it by making the locale-following call return the wrong thing.
+    // The formatter is hand-rolled so the computer's locale cannot change "6:43pm" to "18:43"; the
+    // spy makes the locale call return the wrong thing to prove it is unused.
     const spy = vi.spyOn(Date.prototype, 'toLocaleTimeString').mockReturnValue('18:43');
     try {
       expect(chatGptLimitMessage('5-hour', tue)).toBe("You have reached ChatGPT's 5-hour session limit (Resets @ 6:43pm).");
@@ -289,25 +283,16 @@ describe('chatgpt-oauth: the limit sentence (words deck W-1, answer a)', () => {
     } finally {
       spy.mockRestore();
     }
-    // WHY no source reads here any more (Plan B, 2026-09-16): "the locale call is
-    // gone from the source" is oxlint's no-restricted-properties on
-    // chatgpt-types.ts (desktop/.oxlintrc.json), and "the card and the chip format
-    // with the same shared function" is the workspace ast-grep rules
+    // Source-level halves of this: oxlint no-restricted-properties on chatgpt-types.ts, and ast-grep
     // limit-sentence-uses-shared-time-format + status-bar-uses-shared-format-time12.
   });
 
-  // The Upgrade plan button deep-links to OpenAI's own upgrade page — the URL
-  // the Codex CLI's limit error names ("Upgrade to Pro
-  // (https://chatgpt.com/explore/pro)"). Pinned so the button and the fix it
-  // offers can never drift onto a guessed destination.
+  // The URL the Codex CLI's limit error names.
   it('the plan-limit card upgrade URL is OpenAI\'s explore/pro page', () => {
     expect(CHATGPT_UPGRADE_URL).toBe('https://chatgpt.com/explore/pro');
   });
 
-  // The day is spelled out in full so the card and the 7-day chip beside it read
-  // the SAME way. The W-1 deck offered "Tue" on the claim that the chip already
-  // said "Tue"; it never has. Destin picked the long form on 2026-09-05, which
-  // leaves the chip every existing Claude subscriber sees completely untouched.
+  // Spelled out in full so the card reads like the 7-day chip beside it.
   it('the weekly sentence names the day in full, like the 7-day chip; longer windows name month and day', () => {
     expect(chatGptLimitMessage('weekly', tue)).toBe("You have reached ChatGPT's weekly session limit (Resets Tuesday @ 6:43pm).");
     expect(chatGptLimitMessage('30-day', oct3)).toBe("You have reached ChatGPT's 30-day session limit (Resets Oct 3 @ 6:43pm).");
@@ -405,10 +390,8 @@ describe('chatgpt-oauth: classifyErrorBody', () => {
     expect(classifyErrorBody({ status: 403, body: '  Forbidden by policy \n', now: NOW })).toEqual({ kind: 'blocked', reason: 'Forbidden by policy' });
     const GENERAL = "OpenAI refused this account's requests (HTTP 403).";
     expect(classifyErrorBody({ status: 403, body: '', now: NOW })).toEqual({ kind: 'blocked', reason: GENERAL });
-    // A 403 does not always come from OpenAI. A proxy or Cloudflare answers with a
-    // whole HTML page, and this reason is shown on the card AND saved to the account
-    // file — so markup and novel-length bodies fall back to the general line instead
-    // of being rendered verbatim. OpenAI's own JSON always wins over both.
+    // A proxy or Cloudflare can answer with a whole HTML page, and this reason is shown on the card and
+    // saved to disk, so markup and very long bodies fall back to the general line.
     const CLOUDFLARE = '<!DOCTYPE html><html><head><title>403 Forbidden</title></head><body>…</body></html>';
     expect(classifyErrorBody({ status: 403, body: CLOUDFLARE, now: NOW })).toEqual({ kind: 'blocked', reason: GENERAL });
     expect(classifyErrorBody({ status: 403, body: 'x'.repeat(301), now: NOW })).toEqual({ kind: 'blocked', reason: GENERAL });

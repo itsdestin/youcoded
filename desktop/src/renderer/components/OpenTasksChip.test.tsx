@@ -45,8 +45,7 @@ describe('OpenTasksChip', () => {
   });
 });
 
-// WHY (Open tasks rework, 2026-10-13; small-fixes-3#SF3-10): status hues stay out of the words —
-// the counts were hand-typed blue and amber. The running count's state is the green dot.
+// Status hues stay out of the words; the running count's state is the green dot.
 describe('OpenTasksChip colours', () => {
   it('draws no coloured text, and marks the running count with the green status dot', () => {
     cleanup();

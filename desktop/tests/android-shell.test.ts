@@ -2,11 +2,7 @@ import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { readSource } from './helpers/guard-scope';
 
-// WHY these Android guards live in the DESKTOP suite: it is the only suite that runs
-// on every change (scripts/verify.sh); Gradle only runs when someone builds the phone
-// app. Each line below pins a fix from the 2026-09-10 Android parity audit that had
-// silently shipped broken for months because nothing checked it.
-// Test file is at desktop/tests/, so two levels up reaches the repo root.
+// Android guards in the desktop suite (it runs on every change; Gradle does not). Nothing else checks these.
 const ROOT = join(__dirname, '..', '..');
 const read = (...p: string[]) => readSource(join(ROOT, ...p));
 
@@ -22,8 +18,8 @@ describe('Android builds tell the truth about themselves', () => {
   });
 
   it('only advertises the arm64 ABI the bootstrap runtime ships for', () => {
-    // Native libs from ML Kit / zstd / the terminal JNI used to make the APK claim all
-    // four ABIs; it installed on 32-bit and x86 phones and died at first-run setup.
+    // ML Kit, zstd and terminal native libs make the APK claim all four ABIs; on 32-bit or x86 it installs
+    // and dies at first-run setup.
     const gradle = read('app', 'build.gradle.kts');
     expect(gradle).toMatch(/abiFilters\s*\+=\s*listOf\("arm64-v8a"\)/);
   });
@@ -38,8 +34,7 @@ describe('Android builds tell the truth about themselves', () => {
   });
 
   it('answers an unknown bridge type with an error reply, never silence', () => {
-    // A type the app does not know must reject in the page (reply with an error), not
-    // leave the caller waiting. Android clean rebuild (2026-10-14): the phone runs the desktop backend.
+    // An unknown type must reply with an error, not leave the page waiting.
     const bridge = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'bridge', 'HostJsBridge.kt');
     expect(bridge).toMatch(/else -> reply\(id, null, "The phone has no/);
   });

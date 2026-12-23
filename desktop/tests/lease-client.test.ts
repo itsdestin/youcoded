@@ -1,12 +1,6 @@
-// Unit tests for the lease-client (Plan 2b, Task 6). No network, no real hub —
-// hubRequest is injected as a vi.fn() whose responses each test scripts. Renew
-// timers are driven by vitest fake timers; the lease-file fallback is asserted
-// against a REAL temp dir (readFileSync/existsSync), not mocks.
+// lease-client unit tests: hubRequest is scripted, renew timers are faked, the lease-file fallback uses a real temp dir.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-// WHY default import (not `import * as fs`): a namespace import produces a
-// frozen ES module namespace object whose properties vi.spyOn cannot redefine
-// ("Cannot redefine property: writeFileSync") — needed below to prove the
-// hung-write guard never touches the SYNC fs surface.
+// Default import, not `import * as fs`: vi.spyOn cannot redefine a namespace's properties.
 import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -38,21 +32,14 @@ describe('lease-client', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lease-test-'));
-    // WHY a per-client copy: `tmpRoot` is reassigned by the NEXT test's
-    // beforeEach, and leaseDir() is read when a queued file op runs — so a delete
-    // or write left over from one test used to land in the next test's folder
-    // (proven with YOUCODED_LEASE_DEBUG, 2026-09-16).
+    // Per-client copy: queued file ops read leaseDir() late, so a leftover would otherwise hit the next test's folder.
     const clientRoot = tmpRoot;
     hubRequest = vi.fn();
     takeoverSpy = vi.fn();
     client = createLeaseClient({
       deviceId: DEVICE_ID,
       deviceName: DEVICE_NAME,
-      // leaseDir is the DIRECTORY holding lease files, and in production it
-      // resolves under userData — NOT under the personal sync space. Leases are a
-      // 30s heartbeat; writing them into a synced folder made every renew a git
-      // commit (2026-07-30 churn fix). The tests keep the same on-disk shape so
-      // the existing fallback assertions still describe real layout.
+      // Lease files live outside the synced space: a 30 s heartbeat there makes every renew a git commit.
       leaseDir: () => path.join(clientRoot, 'Leases'),
       hubRequest: hubRequest as any,
       onTakeoverRequest: takeoverSpy as any,
@@ -87,9 +74,7 @@ describe('lease-client', () => {
     expect(hubRequest).toHaveBeenCalledWith('renew', 's1', DEVICE_ID);
   });
 
-  // 2026-09-16 (sync.md): open a conversation and close it within a second. The
-  // release lands while acquire is still waiting on the hub; when the reply
-  // arrives the session must NOT come back as held with a live heartbeat.
+  // A release during an in-flight acquire wins: the session must not come back held with a live heartbeat.
   it('a release that lands while acquire is still waiting on the hub wins — nothing is held afterwards', async () => {
     let answerAcquire!: (r: LeaseResult) => void;
     hubRequest.mockImplementation((op: string, sid: string) => {
@@ -238,12 +223,8 @@ describe('lease-client', () => {
   });
 
   it('handleTakeoverRequest is the victim-only guard for BOTH takeover-request AND taken', async () => {
-    // main.ts routes BOTH 'takeover-request' and 'taken' (force-acquire) lease events
-    // into handleTakeoverRequest. The 'taken' frame carries NO deviceId to compare, so
-    // the held.has() guard is what separates VICTIM from ATTACKER: the device that
-    // forced the steal does NOT hold the session (no-op), the device that holds it is
-    // the victim (tears down). Pin that contract here — if the guard ever keyed on a
-    // payload field instead of held.has(), a force would tear down the wrong device.
+    // 'takeover-request' and 'taken' both land here, and 'taken' carries no deviceId: only held.has() separates the
+    // victim from the forcing device.
     hubRequest.mockResolvedValue(okResult('acquire', 's-held', Date.now() + 300_000));
     await client.acquire('s-held'); // WE hold it -> we are the victim
 
@@ -263,14 +244,7 @@ describe('lease-client', () => {
     await client.acquire('s1');
     expect(fs.existsSync(leaseFilePath(tmpRoot, 's1'))).toBe(true);
 
-    // WHY spy-and-await, not a vi.waitFor poll: the renew tick's
-    // deleteLeaseFile is fire-and-forget (`void deleteLeaseFile(...)`),
-    // queued through the per-session fs.promises chain — the file removal is
-    // off the event loop. Polling fs.existsSync on the 1s vi.waitFor budget
-    // flaked once under a full-suite run (2026-09-10: `expected true to be
-    // false` at the poll's clock deadline). Awaiting the delete's OWN promise
-    // instead makes the assertion fire exactly when the queued delete has
-    // settled, however slow the disk is — a deterministic signal, not a clock.
+    // Await the delete's own promise (it is fire-and-forget); polling existsSync on a clock flakes under load.
     const rmSpy = vi.spyOn(fs.promises, 'rm');
 
     // Next renew fails — another device force-acquired (holder is now dev-B).
@@ -293,11 +267,8 @@ describe('lease-client', () => {
     expect(hubRequest).not.toHaveBeenCalledWith('renew', 's1', DEVICE_ID);
   });
 
-  // Regression (2026-07-16): a renew that fails because the lease lazily
-  // EXPIRED (heartbeat suspended by system sleep / screen lock / OS throttling
-  // past the 300s TTL) carries holder:null — nobody took the session. That is
-  // a lapse, not a takeover, and must NOT fire the "taken over on another
-  // device" teardown. The client re-acquires in place instead.
+  // A renew that fails because the lease EXPIRED (sleep, throttling) has holder:null: a lapse, not a takeover, so
+  // re-acquire in place.
   it('renew ok:false with NO holder (lapsed lease) re-acquires instead of tearing down', async () => {
     hubRequest.mockResolvedValue(okResult('acquire', 's1', Date.now() + 300_000));
     await client.acquire('s1');
@@ -327,9 +298,7 @@ describe('lease-client', () => {
     hubRequest.mockResolvedValue(okResult('acquire', 's1', Date.now() + 300_000));
     await client.acquire('s1');
 
-    // WHY spy-and-await, not a vi.waitFor poll: same fire-and-forget delete
-    // as the renew-failure teardown test above — see its WHY for the
-    // 2026-09-10 flake this replaces.
+    // As above: await the delete's own promise.
     const rmSpy = vi.spyOn(fs.promises, 'rm');
 
     // Renew reports the lease lapsed (no holder); the re-acquire then loses a
@@ -342,18 +311,12 @@ describe('lease-client', () => {
     );
     await vi.advanceTimersByTimeAsync(RENEW_MS);
 
-    // WHY a wait and not a straight read: renew → lost re-acquire → teardown is
-    // a chain of awaited mocks, and one advance of the fake clock does not
-    // promise every link has run — `isHeld` read true once on macOS CI
-    // (2026-09-16) and once locally (09-11). vi.waitFor advances fake timers
-    // itself between checks, so this waits on the outcome, not on a tick count.
+    // waitFor, not a straight read: the teardown is a chain of mocks that one clock advance may not finish.
     await vi.waitFor(() => {
       expect(client.isHeld('s1')).toBe(false);
       expect(rmSpy).toHaveBeenCalledWith(leaseFilePath(tmpRoot, 's1'), { force: true });
     });
-    // The file is gone afterwards. This failed on CI (2026-09-16) because the
-    // PREVIOUS test's client wrote it back after this delete — see the per-client
-    // root in beforeEach and the "never lands" test below.
+    // The file must be gone: see the per-client root and the "never lands" test.
     await Promise.all(rmSpy.mock.results.map((r) => r.value));
     expect(fs.existsSync(leaseFilePath(tmpRoot, 's1'))).toBe(false);
     rmSpy.mockRestore();
@@ -427,11 +390,7 @@ describe('lease-client', () => {
   });
 
   it('a write still queued when the client is destroyed never lands', async () => {
-    // The CI cause of the "file back after its delete" flake (2026-09-16): a
-    // renew write queued behind a slow one outlived its test, then wrote into
-    // the NEXT test's folder after that test's delete. Staged here with a gate:
-    // write 1 is held mid-flight, write 2 is queued behind it (acquire claims
-    // its queue slot at call time), and destroy() lands before either finishes.
+    // A queued renew write must not outlive destroy(): write 1 is gated mid-flight, write 2 queued behind it.
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
     const realWrite = fs.promises.writeFile;
@@ -487,12 +446,8 @@ describe('lease-client', () => {
   });
 
   it('a hung lease-file write does not hang the event loop', async () => {
-    // WHY: this is the 2026-09-08 freeze shape — a disk stall inside the lease
-    // write. The write must be off the event loop, so a real timer still fires
-    // while the write is pending. Controller decision (task-1-brief deviation):
-    // also assert the SYNC fs writers were never called and that fs.promises
-    // writeFile WAS called, so a fast writeFileSync can't make this pass by
-    // accident.
+    // A stalled lease write must be off the event loop. Also assert no SYNC writer ran and fs.promises.writeFile did,
+    // so a fast writeFileSync cannot pass.
     vi.useRealTimers(); // afterEach re-enables fake timers for the next case
     hubRequest.mockResolvedValue({ ok: true, op: 'acquire', sessionId: 's1', holder: { deviceId: DEVICE_ID, device: DEVICE_NAME, expiresAt: Date.now() + 100_000 } });
     const never = new Promise<void>(() => {});

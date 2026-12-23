@@ -86,10 +86,8 @@ describe('pruneVersions — the retention policy', () => {
   });
 
   it('pins the last array slot too, when it disagrees with the newest timestamp', () => {
-    // migrate-relative-externals.statusFrom() reads `versions[versions.length - 1]`
-    // to re-derive `status`, so the last SLOT is pinned as well as the newest
-    // TIMESTAMP. They only differ in a hand-edited or merged file — here the
-    // array is deliberately newest-first, and both ends survive.
+    // statusFrom() reads the last SLOT, so it is kept as well as the newest timestamp (they differ in a merged
+    // or hand-edited file).
     const reversed = Array.from({ length: 40 }, (_, i) => v(400 + i));   // newest first
     const kept = pruneVersions(reversed, NOW);
     expect(kept.length).toBe(VERSION_RETENTION_FLOOR + 1);
@@ -128,11 +126,7 @@ describe('pruneVersions — the retention policy', () => {
   });
 
   it('keeps the newest non-read entry so the file stays visible in Project View', () => {
-    // trackedArtifacts() rule 3: an internal record shows only while it has a
-    // non-'read' version. A file created long ago and merely opened since must
-    // not be pruned into invisibility.
-    // 'create' 400 days ago, then 30 views spread over days 100..71 — all
-    // ancient, so the floor alone would keep 10 reads and throw the create away.
+    // An internal record shows only while it has a non-'read' version, so the old 'create' must survive pruning.
     const history = [
       v(400, 'create'),
       ...Array.from({ length: 30 }, (_, i) => v(100 - i, 'read')),

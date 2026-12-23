@@ -1,7 +1,5 @@
-// Curated model list: shipped in-app AND refreshed from a raw
-// GitHub URL in the youcoded repo (the announcements pattern) so
-// recommendations update without an app release. Remote failure falls back to
-// the freshest thing we have: disk cache first, shipped copy last.
+// Curated list, refreshed from a raw GitHub URL so it updates without a release.
+// Fallback: disk cache, then the shipped copy.
 import * as fs from 'fs';
 import * as path from 'path';
 import type { CuratedModel } from '../../shared/model-manager-types';
@@ -20,8 +18,8 @@ function validList(payload: any): CuratedModel[] | null {
   for (const m of payload.models) {
     // Defensive parse: a malformed row is dropped, never guessed at.
     if (typeof m?.id !== 'string' || typeof m?.hfRepo !== 'string' || typeof m?.label !== 'string') continue;
-    if (!['small', 'everyday', 'large'].includes(m?.tier)) continue; // 3 tiers (Amendment A)
-    if (typeof m?.quantDefault !== 'string') continue;               // no quants[] in the shape (Amendment D)
+    if (!['small', 'everyday', 'large'].includes(m?.tier)) continue;
+    if (typeof m?.quantDefault !== 'string') continue;
     out.push(m as CuratedModel);
   }
   return out.length > 0 ? out : null;
@@ -42,7 +40,6 @@ export class CuratedCatalog {
     } catch { return null; }
   }
 
-  /** Never throws: remote → cache → shipped, in freshness order. */
   async get(): Promise<CuratedModel[]> {
     const cached = this.readCache();
     if (cached && Date.now() - cached.fetchedAt < TTL_MS) return cached.models;

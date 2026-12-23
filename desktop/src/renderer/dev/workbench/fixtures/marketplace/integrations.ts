@@ -1,10 +1,5 @@
-// Integrations for the workbench Marketplace (the "Integrations" rail and its
-// detail popup). WHY this exists (2026-10-04, marketplace detail redesign): the
-// workbench answered `integrations.list` with the catch-all's `[]`, so the
-// integration detail popup could never be opened, photographed or reviewed —
-// a screen nobody had looked at since it shipped. Three entries cover its three
-// distinct looks: signed-in-needed (Connect), connected, and not available on
-// this computer. Values are invented; nothing here ships.
+// Integrations for the Marketplace rail and detail popup. Three entries cover its three looks: needs
+// sign-in (Connect), connected, and not available on this computer. Invented values.
 import type { IntegrationEntry, IntegrationState } from '../../../../../shared/types';
 
 export type WorkbenchIntegration = IntegrationEntry & { state: IntegrationState };

@@ -1,32 +1,12 @@
-// The "archived — not in Claude's context" hover hint on a chat entry, attached
-// only to the entries that have one.
-//
-// WHY this exists (2026-09-23): ChatView used to wrap EVERY timeline entry in a
-// <Tooltip>, whose text is empty for everything below the last /compact or
-// /clear — i.e. almost always. Each one still ran three pieces of state, five
-// refs and its effects on every render of the chat, and a streaming chat renders
-// once per word: thousands of do-nothing tooltips per word in a long
-// conversation, in every open tab.
-//
-// WHY not simply `hint ? <Tooltip>{entry}</Tooltip> : entry`: that swaps the
-// entry's parent between two component types the moment /compact archives it,
-// and React REBUILDS an element whose parent type changed. Every entry above the
-// new line would be torn down and recreated — losing its 150 ms fade to 60%
-// (the new element would just appear faded), collapsing any card the reader had
-// opened, and paying a full re-render of the visible messages at the moment the
-// compact lands. So the entry element never moves; this sits BESIDE it and
-// hands the real <Tooltip> an invisible stand-in that forwards everything —
-// the hover/press handlers, the ref Tooltip measures from, and the `data-hint`
-// / aria attributes — onto the entry element itself. The DOM is the same as it
-// was with the wrapping Tooltip: Tooltip cloned its child (no wrapper element),
-// so the entry carried exactly these attributes and nothing else.
-//
+// The "archived — not in Claude's context" hover hint, only on entries that have one (a
+// Tooltip per entry is too costly while streaming). It sits BESIDE the entry and applies what
+// <Tooltip> gives a stand-in onto the entry element: wrapping the entry only when hinted would
+// change its parent type, and React would rebuild every message above a new /compact line.
 // Guard: tests/timeline-entry-hint.test.tsx.
 import React, { useLayoutEffect, useRef } from 'react';
 import { Tooltip } from './ui';
 
-/** React prop name → the native event it rides on. onFocus/onBlur are React's
- *  bubbling focus events, which are the native focusin/focusout. */
+/** React prop → native event. React's onFocus/onBlur bubble, i.e. focusin/focusout. */
 const EVENTS: ReadonlyArray<readonly [string, string]> = [
   ['onPointerEnter', 'pointerenter'],
   ['onPointerLeave', 'pointerleave'],
@@ -38,13 +18,11 @@ const EVENTS: ReadonlyArray<readonly [string, string]> = [
   ['onBlur', 'focusout'],
 ];
 
-/** Attributes Tooltip puts on its child. */
 const ATTRS = ['data-hint', 'aria-label', 'aria-describedby'] as const;
 
 type StandInProps = {
   entryKey: string;
   getEntry: (key: string) => HTMLElement | undefined;
-  // Tooltip clones this element with its handlers, attributes and ref.
   ref?: React.Ref<HTMLElement>;
   [prop: string]: unknown;
 };
@@ -54,10 +32,8 @@ function setRef(ref: React.Ref<HTMLElement> | undefined, node: HTMLElement | nul
   else if (ref && typeof ref === 'object') (ref as React.MutableRefObject<HTMLElement | null>).current = node;
 }
 
-/** Renders nothing; applies what Tooltip gave it to the entry element instead. */
 function EntryStandIn(props: StandInProps) {
-  // Latest props for the listeners below, which are attached once per element:
-  // Tooltip hands over fresh handler closures every render.
+  // Latest props: listeners attach once, but Tooltip passes fresh closures every render.
   const latest = useRef(props);
   latest.current = props;
   const { entryKey, getEntry } = props;
@@ -69,8 +45,7 @@ function EntryStandIn(props: StandInProps) {
     const bound = EVENTS.map(([prop, type]) => {
       const fn = (e: Event) => {
         const handler = latest.current[prop];
-        // Tooltip reads only pointerType / clientX / clientY, which the native
-        // event carries under the same names.
+        // Tooltip reads only pointerType/clientX/clientY, same names natively.
         if (typeof handler === 'function') handler(e);
       };
       el.addEventListener(type, fn);
@@ -83,8 +58,7 @@ function EntryStandIn(props: StandInProps) {
     };
   }, [entryKey, getEntry]);
 
-  // Every commit: Tooltip's attributes change with its open state
-  // (aria-describedby) and with the hint text.
+  // Every commit: aria-describedby and the hint text change.
   useLayoutEffect(() => {
     const el = getEntry(entryKey);
     if (!el) return;
@@ -98,15 +72,10 @@ function EntryStandIn(props: StandInProps) {
   return null;
 }
 
-/**
- * The hover hint for one entry. Render it as the entry element's NEXT SIBLING,
- * inside the same keyed fragment, so the entry keeps its place in the tree
- * whether or not a hint exists.
- */
+/** Render as the entry's NEXT SIBLING inside the same keyed fragment. */
 export function TimelineEntryHint({ text, entryKey, getEntry }: {
   text: string;
   entryKey: string;
-  /** The live entry element for a key (ChatView records them as refs attach). */
   getEntry: (key: string) => HTMLElement | undefined;
 }) {
   return (

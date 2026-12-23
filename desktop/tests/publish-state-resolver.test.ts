@@ -60,7 +60,7 @@ describe('resolvePublishState', () => {
   });
 
   it('open PR wins over registry entry (in-review trumps published)', () => {
-    // Edge case: theme is published AND has an open update PR → show in-review
+    // Published AND an open update PR → in-review.
     expect(resolvePublishState({
       registryEntry: baseEntry,
       openPR: { number: 99, url: 'u' },

@@ -2,7 +2,7 @@
 // The Workflow chip and the Stop button: the chip's words follow each run (one running: its step; two: a count; none: how
 // the last ended), and Stop asks once, then shows a notice with terminal view when Claude Code could not be driven.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, cleanup, act, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { render, cleanup, act, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
 import WorkflowChip from '../src/renderer/components/WorkflowChip';
@@ -43,6 +43,14 @@ describe('the Workflow chip', () => {
     expect(chipText()).toBe('Workflow · step 2 of 2');
     dispatch(...launch('w2', 'two'), progress('w2', []));
     expect(chipText()).toBe('2 workflows');
+  });
+
+  it('still shows a running workflow whose card is not loaded, without inventing its step count', () => {
+    const dispatch = setup();
+    dispatch(progress('far', [{ agentId: 'a', label: 'build', phase: 'Check', state: 'working' }]));
+    expect(chipText()).toBe('1 workflow');
+    dispatch(progress('far', [{ agentId: 'a', label: 'build', phase: 'Check', state: 'done' }], { over: true, status: 'completed' }));
+    expect(screen.queryByTestId('workflow-chip')).toBeNull();
   });
 
   it('says how the last one ended once none runs', () => {

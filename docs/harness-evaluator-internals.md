@@ -23,7 +23,7 @@ master" quietly compares two graders as well as two harnesses, and the result me
 nothing. `paths.ts` exists to make that impossible to mix up: `graderRoot()` ignores its
 argument entirely (hence the `_cell` parameter name) and `harnessRoot(cell)` returns the
 cell's dist.
-<!-- verify: {"path": "youcoded/desktop/src/main/harness/eval/paths.ts", "contains": "graderRoot ignores its argument entirely"} -->
+<!-- verify: {"path": "youcoded/desktop/src/main/harness/eval/paths.ts", "contains": "The argument is deliberately ignored"} -->
 
 Worker config travels over **stdin as one JSON object** — never argv, never environment.
 See "The credential" below for why.
@@ -114,11 +114,9 @@ and two report sites. Changing the scale means changing all four together.
 
 ## Purity boundaries
 
-`report.ts`, `estimate.ts`, `matrix.ts` and `appendReview` are pure — no filesystem, no
-network, no clock. That is what makes "never disturbs another model's review" and "renders
-`never ran` differently from `passed`" testable at all; the CLI does all reading and
-writing, and passes in the clock. Guard: `harness-review-runner.test.ts` → "leaves every
-existing review byte-identical".
+`report.ts`, `estimate.ts` and `matrix.ts` are pure — no filesystem, no
+network, no clock. That is what makes "renders `never ran` differently from `passed`"
+testable at all; the CLI does all reading and writing, and passes in the clock.
 
 Corollary for the CLI: **every exit path that has results must write both the report and
 the summary.** An earlier version wrote them only on the paths that returned normally, so

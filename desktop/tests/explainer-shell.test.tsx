@@ -5,15 +5,8 @@ import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import SettingsExplainer from '../src/renderer/components/SettingsExplainer';
 
-// Guard for K12 — the explainer renders a payload, and nothing else.
-//
-// The spec framed K12 as consolidating five mechanisms into one renderer. By
-// the time tranche 3 started that had already happened: four hosts shared this
-// component and the same {intro, sections} payload. What had NOT happened is
-// that this component predates <Dialog> and hand-rolled the header, the scroll
-// body and the Esc handler — the exact three things D1 was built to own, and
-// the same "the caller must remember to wrap it" shape that let two of
-// SettingsPopup's seven callers ship dialogs that could not scroll.
+// Guard: the explainer renders a payload and nothing else. Header, scroll body and Esc belong to <Dialog>, or
+// a caller can forget to wrap it and ship a dialog that cannot scroll.
 
 afterEach(cleanup);
 
@@ -47,8 +40,5 @@ describe('SettingsExplainer', () => {
   });
 });
 
-// WHY no "explainer hosts" source-text cases any more (Plan B, 2026-09-16): "no
-// host passes the explainer chrome props it no longer has" and "every host drives
-// Dialog onBack from its showInfo flag" are now the ast-grep rules
-// settings-explainer-no-chrome-props, explainer-hosts-pass-onback-showinfo and
-// its -lifted twin (ThemeScreen) in youcoded-dev scripts/ast-grep/rules/.
+// The hosts' side is the ast-grep rules settings-explainer-no-chrome-props,
+// explainer-hosts-pass-onback-showinfo and its -lifted twin (youcoded-dev scripts/ast-grep/rules/).

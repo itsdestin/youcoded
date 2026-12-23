@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { decode, encode } from '../../src/main/mesh/crypto/cbor';
 import { FrameSender } from '../../src/main/mesh/crypto/frames';
-import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
+import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
 import { MemoryHub } from '../../src/main/mesh/carrier-memory';

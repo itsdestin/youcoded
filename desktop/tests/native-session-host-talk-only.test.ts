@@ -38,7 +38,7 @@ describe('a talk-only assistant chat', () => {
 
     const host = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null);
     expect(await host.resume('s-1', GONE, undefined, { talkOnly: true, note: 'NOTE: the files are elsewhere' })).toBe(true);
-    expect(host.getHistory('s-1')!.length).toBe(3);                    // the whole conversation is there
+    expect((await host.getHistoryAsync('s-1'))!.length).toBe(3);                    // the whole conversation is there
     const session = (host as any).live.get('s-1').session;
     expect(session.profileSnapshot.supportsTools).toBe(false);          // no tool attached
     expect(session.opts.systemPrompt).toContain('NOTE: the files are elsewhere');

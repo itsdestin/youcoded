@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useRef } from 'react';
+import { useRef } from 'react';
 import { render, act } from '@testing-library/react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { useChunkedReveal, REVEAL_CHUNK } from './use-chunked-reveal';

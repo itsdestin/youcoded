@@ -1,0 +1,155 @@
+// Switching a Claude Code chat's model: the guarded send, the check that the next reply used it, and quiet repair when
+// Claude reports another model than the status bar shows.
+import { pendingModelAfterClose } from '../state/closed-session-state';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { MODELS, type ModelAlias } from '../components/StatusBar';
+import { supportsAliasCycling } from '../components/model-chip';
+import { isTypingTarget } from '../utils/is-typing-target';
+import { isPlaceholderModelId, claudeAliasForModelId } from '../../shared/model-ids';
+import { useActiveSessionModel } from './useActiveSessionModel';
+import { announce } from '../utils/announce';
+import { modelSwitchFailed, modelSwitchFailedAgain } from '../utils/notice-words';
+import type { SessionRegistry } from './useSessionRegistry';
+
+export function useModelSwitching({ sessionId, sessions, sessionModels, currentModel, registry, guardedPtySend }: {
+  sessionId: string | null;
+  sessions: any[];
+  sessionModels: ReadonlyMap<string, ModelAlias | 'unknown'>;
+  currentModel: ModelAlias | 'unknown';
+  registry: SessionRegistry;
+  guardedPtySend: (sessionId: string, text: string, notice?: 'model-switch') => boolean;
+}) {
+  const [pendingModel, setPendingModel] = useState<ModelAlias | null>(null);
+  // A ref: App registers its push listeners once.
+  const openSessionIdRef = useRef<string | null>(null); openSessionIdRef.current = sessionId;
+  const consecutiveFailures = useRef(0);
+  // Replies from the turn already running still carry the old model.
+  const postSwitchTurnReady = useRef(false);
+  // A closed or moved chat takes its pending check with it.
+  const forgetPendingSwitch = useCallback((closedId: string) => {
+    setPendingModel((prev) => pendingModelAfterClose(prev, closedId, openSessionIdRef.current));
+  }, []);
+
+  const rememberSessionModel = useCallback((sid: string, m: ModelAlias) => {
+    registry.dispatch({ type: 'switchedModel', id: sid, model: m });
+  }, [registry]);
+
+  // The one way to switch (picker, Shift+Space, typed /model).
+  const switchSessionModel = useCallback((sid: string, target: ModelAlias, typed = false): 'sent' | 'blocked' | 'ineligible' => {
+    // Native/shell sessions cannot take CC aliases.
+    if (!supportsAliasCycling(sessions.find((s) => s.id === sid))) return 'ineligible';
+    // Guarded send first, so the chip stays truthful. `typed` draws the "Model switched" line on every screen.
+    if (!guardedPtySend(sid, `/model ${target}\r`, typed ? 'model-switch' : undefined)) return 'blocked';
+    rememberSessionModel(sid, target);
+    setPendingModel(target);
+    // Verify only from the next user turn.
+    postSwitchTurnReady.current = false;
+    // Persisted optimistically; a later mismatch overwrites it with the actual model.
+    window.claude.model?.setPreference(target);
+    return 'sent';
+  }, [guardedPtySend, sessions]);
+
+  // "Try again" reaches the latest switcher through this without re-subscribing the verify effect.
+  const switchModelRef = useRef<typeof switchSessionModel | null>(null);
+  switchModelRef.current = switchSessionModel;
+  const [modelReportOpen, setModelReportOpen] = useState(false);
+
+  const cycleModelRef = useRef<(() => void) | null>(null);
+  const cycleModel = useCallback(() => {
+    if (!sessionId) return;
+    // 'unknown' gives -1, which wraps to index 0.
+    const idx = MODELS.indexOf(currentModel as ModelAlias);
+    const next = MODELS[(idx + 1) % MODELS.length];
+    switchSessionModel(sessionId, next);
+  }, [currentModel, sessionId, switchSessionModel]);
+  cycleModelRef.current = cycleModel;
+
+  // Typed `/model` must never go as a chat message: it produces no turn to end the spinner (slash-command-dispatcher.ts).
+  const handleModelSwitchCommand = useCallback((alias: ModelAlias): 'sent' | 'blocked' | 'ineligible' => {
+    if (!sessionId) return 'ineligible';
+    return switchSessionModel(sessionId, alias, true);
+  }, [sessionId, switchSessionModel]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      // Shift+Space is ordinary typing in a text box.
+      if (isTypingTarget(e.target as Element)) return;
+      if (e.shiftKey && e.key === ' ') {
+        e.preventDefault();
+        cycleModelRef.current?.();
+      }
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, []);
+
+  // Verify against the transcript.
+  useEffect(() => {
+    if (!pendingModel) return;
+
+    const handler = window.claude.on.transcriptEvent?.((event) => {
+      if (!event || event.sessionId !== sessionId) return;
+
+      if (event.type === 'user-message') {
+        postSwitchTurnReady.current = true;
+        return;
+      }
+
+      if (event.type !== 'assistant-text' || !event.data?.model) return;
+      // Skip the turn already in flight.
+      if (!postSwitchTurnReady.current) return;
+
+      const actualModel = event.data.model;
+      // `<synthetic>` is Claude Code talking (usage limit, "run /login"): wait for a real model.
+      if (isPlaceholderModelId(actualModel)) return;
+      const matches = claudeAliasForModelId(actualModel) === pendingModel;
+      if (matches) {
+        setPendingModel(null);
+        consecutiveFailures.current = 0;
+      } else {
+        const actual = claudeAliasForModelId(actualModel);
+        // Revert the session and the preference to what Claude actually uses.
+        if (actual) {
+          if (sessionId) rememberSessionModel(sessionId, actual);
+          window.claude.model?.setPreference(actual);
+        }
+        const failures = consecutiveFailures.current + 1;
+        consecutiveFailures.current = failures;
+        setPendingModel(null);
+        // Stays until closed (the next message quietly uses the old model): Try again, or a second time Report bug.
+        const wanted = pendingModel.charAt(0).toUpperCase() + pendingModel.slice(1);
+        const failedSid = sessionId;
+        if (failures >= 2) {
+          announce(modelSwitchFailedAgain(wanted), { action: { label: 'Report bug', onClick: () => setModelReportOpen(true) }, untilClosed: true });
+        } else {
+          announce(modelSwitchFailed(wanted), { action: { label: 'Try again', onClick: () => { if (failedSid) switchModelRef.current?.(failedSid, pendingModel as ModelAlias); } }, untilClosed: true });
+        }
+      }
+    });
+
+    return () => {
+      if (handler) {
+        window.claude.off?.('transcript:event', handler);
+      }
+    };
+  }, [pendingModel, sessionId]);
+
+  // Silently match the chip to what Claude used (terminal /model, rate-limit downshift, resume). Writes nothing to the
+  // terminal; off while a switch is being checked.
+  const activeSessionModel = useActiveSessionModel(sessionId);
+  useEffect(() => {
+    if (!sessionId || pendingModel) return;
+    // A taken-over chat keeps its messages: repairing it would save a preference nobody chose.
+    if (registry.get().moved.has(sessionId)) return;
+    if (!activeSessionModel) return;
+
+    const currentAlias = sessionModels.get(sessionId);
+    // Direct compare, so an "unknown" chip is repaired too.
+    if (currentAlias !== activeSessionModel) {
+      (window.claude as any).model?.setPreference(activeSessionModel);
+      registry.dispatch({ type: 'model', id: sessionId, model: activeSessionModel });
+    }
+  }, [sessionId, activeSessionModel, sessionModels, pendingModel]);
+
+  return { switchSessionModel, handleModelSwitchCommand, modelReportOpen, setModelReportOpen, forgetPendingSwitch };
+}

@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { seedTuiFullscreenInto } from '../src/main/tui-fullscreen-default';
 
-// The phone's Claude Code starts in its "fullscreen" display mode unless the user chose a mode
-// (Destin, 2026-11-08: "okay" to fullscreen plus the swipe fix). In the default mode a phone
-// rotation reprints the screen and doubles lines in terminal view; fullscreen cannot.
+// The phone's Claude Code starts in "fullscreen" display mode unless the user chose one: in
+// the default mode a rotation reprints the screen and doubles lines.
 describe('seedTuiFullscreenInto', () => {
   it('sets fullscreen when the user never chose a display mode', () => {
     const s: Record<string, unknown> = { hooks: {} };
@@ -12,7 +11,7 @@ describe('seedTuiFullscreenInto', () => {
   });
 
   it('leaves a user\'s own choice alone, including going back to the default mode', () => {
-    // `/tui default` inside Claude Code writes exactly this (investigation 2026-11-08).
+    // `/tui default` inside Claude Code writes exactly this.
     const s: Record<string, unknown> = { tui: 'default' };
     expect(seedTuiFullscreenInto(s)).toEqual({ changed: false, effective: 'default' });
     expect(s).toEqual({ tui: 'default' });

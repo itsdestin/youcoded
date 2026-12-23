@@ -1,17 +1,10 @@
-// The Browser panel — the chat's right-side slot showing what the assistant's
-// browser is doing (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §2 Screens).
+// The Browser panel: the chat's right-side slot showing what the assistant's browser is doing. The person
+// can browse here too; signing in is steered to a real window ("Show window"), where password managers,
+// passkeys and 2FA work. A hidden browser lays pages out to the picture's size.
 //
-// The person can browse here too (Destin, 2026-10-13): an address box with
-// back/forward/reload, and the picture passes clicks, scrolling and typing on to
-// the page. Signing in is still steered to a real window ("Show window"), where
-// password managers, passkeys and 2FA work. A hidden browser lays its pages out
-// to the picture's size, so the page fits the panel instead of shrinking.
-//
-// Hidden means idle (performance rule 2): this component is mounted only while
-// the panel is open AND its chat is the visible one (ChatView renders the slot
-// only when `visible`), it asks for pictures only while mounted and the app
-// window isn't hidden, and each picture is written straight to the <img> — no
-// React state per frame — then acknowledged so the next one may come.
+// Hidden means idle (performance rule 2): mounted only while open in the visible chat, asks for pictures
+// only while the app window is shown, and writes each straight to the <img> (no React state per frame),
+// then acknowledges it.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BrowserInfo, BrowserInputEvent, BrowserSessionState } from '../../../shared/browser-types';
 import { closeBrowserPane, toggleBrowserExpanded, useBrowserExpanded, useBrowserState } from '../../state/browser-store';
@@ -23,17 +16,10 @@ import { ScreenMark } from '../../shoot-mode';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import BrowserAskCard from './BrowserAskCard';
 
-// WHY module-level (not saved): hiding the chip lasts until YouCoded is next opened. The computer's setting does not
-// change on its own, so showing it again on every panel open would nag; but a relaunch shows it once more, so
-// "the browser has no extra protection" is never hidden for good.
+// Not saved: hiding the notice lasts until the next launch, so "no extra protection" is never hidden for good.
 let sandboxNoticeDismissedThisLaunch = false;
 
-/** The "extra protection is off" notice: the app's one notice box (Callout, warning tone) with its words folded
- *  under "Details" and an ✕ at the top right to hide it - the same shape as every other notice that has a cause
- *  behind it (an install that failed, a download that stopped).
- *  WHY (Destin, 2026-11-02, rejecting a custom amber chip: "look for similar examples of errors with details and
- *  follow the examples"): an invented chip matched nothing. Nothing new is drawn here.
- *  WHY the ✕ (round-3 deck S-1, "replace got it with an x in the top right"): the box's own dismiss, Callout's onDismiss. */
+/** The "extra protection is off" notice: the shared Callout, explanation under Details, ✕ to hide. */
 function SandboxNotice({ onDismiss }: { onDismiss: () => void }) {
   return (
     <Callout tone="warning" compact className="mx-3 my-2" onDismiss={onDismiss}
@@ -44,7 +30,7 @@ function SandboxNotice({ onDismiss }: { onDismiss: () => void }) {
 }
 import { ContextMenu } from '../context-menu/ContextMenu';
 
-function bridge() { return (window as any).claude.browser; }
+function bridge() { return window.claude.browser; }
 
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return ''; }
@@ -59,7 +45,7 @@ function tabLabel(t: { title: string; url: string }): string {
 /** A browser shortcut on the picture that the panel does itself, as in Chrome. */
 export type PanelKey = 'new-tab' | 'close-tab' | 'next-tab' | 'prev-tab' | 'address' | 'back' | 'forward' | 'reload';
 
-/** One word for what the browser is doing for this chat (spec glossary). */
+/** One word for what the browser is doing for this chat. */
 export function browserStatusWord(s: BrowserSessionState | null): string {
   if (!s) return 'Idle';
   if (s.prompt) return 'Waiting for you';
@@ -77,15 +63,13 @@ const SPECIAL_KEY = /^(F\d{1,2}|Enter|Backspace|Tab|Escape|Delete|Arrow(Left|Rig
  *  (the page's highlight goes to the clipboard), null to ignore. */
 export function keyEventFor(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): BrowserInputEvent | 'paste' | 'copy' | 'cut' | { panel: PanelKey } | null {
   const cmd = e.ctrlKey || e.metaKey;
-  // WHY the app does these three: a hidden browser's clipboard is its own, not
-  // the computer's, so the page's own Ctrl+C would copy into nowhere.
+  // The app does copy/cut/paste: a hidden browser's clipboard is its own, not the computer's.
   if (cmd && !e.altKey) {
     const k = e.key.toLowerCase();
     if (k === 'v') return 'paste';
     if (k === 'c') return 'copy';
     if (k === 'x') return 'cut';
-    // Chrome's tab and address shortcuts — a hidden browser has no tab strip
-    // or address bar of its own, so the panel's do the job.
+    // A hidden browser has no tab strip or address bar, so the panel's do these shortcuts.
     if (k === 't' && !e.shiftKey) return { panel: 'new-tab' };
     if (k === 'w') return { panel: 'close-tab' };
     if (k === 'l') return { panel: 'address' };
@@ -127,8 +111,7 @@ function pagePointClamped(rect: { left: number; top: number; width: number; heig
   return { x: Math.round(x), y: Math.round(y) };
 }
 
-/** The zoom steps (percent) the − / + buttons move through, as in a browser.
- *  The zoom itself lives in the browser (browser-service setZoom), shared with
+/** The zoom steps (percent) of − / +. The zoom lives in the browser (browser-service setZoom), shared with
  *  the assistant; the default follows the panel's width. */
 const ZOOM_STEPS = [25, 33, 50, 67, 75, 80, 90, 100];
 
@@ -165,9 +148,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
       if (f.sessionId !== sessionId || !img.current) return;
       frame.current = { w: f.width, h: f.height };
       const src = `data:image/jpeg;base64,${f.data}`;
-      // WHY ack at once when unchanged: an identical picture (a still page) sets
-      // the same src, which fires no load event — waiting for one stalled the
-      // whole stream on the first repeat (seen in the dev app, 2026-10-13).
+      // Ack at once when unchanged: the same src fires no load event, which would stall the stream.
       if (img.current.src === src) b.ackFrame(sessionId);
       else img.current.src = src;
       setHasFrame(true); // a no-op after the first frame (same value)
@@ -404,8 +385,7 @@ const LivePicture = memo(function LivePicture({ sessionId, title, onPanelKey, zo
       aria-label="The page. Click to use it; while it's selected, typing goes to the page."
       data-keyboard-owner
       onKeyDown={onKeyDown}
-      // WHY no focus ring (Destin, 2026-10-14): it framed the page in the accent
-      // colour whenever it was clicked; the page's own caret shows where typing goes.
+      // No focus ring: it framed the page in accent on every click; the page's caret shows where typing goes.
       className="relative flex-1 min-h-0 flex items-start justify-center overflow-hidden focus:outline-none"
     >
       <img
@@ -466,12 +446,10 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
   const [info, setInfo] = useState<BrowserInfo | null>(null);
   const [copied, setCopied] = useState(false);
   // On a narrow screen the panel covers the chat, so the browser's question is
-  // repeated here or it could never be seen (UX review 2, U1).
+  // repeated here or it could never be seen.
   const narrow = useNarrowViewport();
 
-  // WHY numbered loads (Destin, 2026-10-15: "Got it" sometimes wouldn't
-  // dismiss): a load begun before a change could land after it and put the old
-  // settings back. Only the newest answer counts.
+  // Numbered loads: a load begun before a change must not land after it and restore the old settings.
   const infoSeq = useRef(0);
   useEffect(() => {
     let live = true;
@@ -503,27 +481,20 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
     } catch { /* hidden for now; shows again next time */ }
   }, []);
 
-  // The header's buttons match Session Files' (Destin, 2026-10-13): open
-  // elsewhere, copy, expand, close. The window and per-chat controls moved
-  // out of the panel — Settings → Browser has Show a browser window.
+  // The header's buttons match Session Files'. Window and per-chat controls are in Settings → Browser.
   const copyLink = useCallback(() => {
     if (!active) return;
     navigator.clipboard?.writeText(active.url).then(() => {
       setCopied(true);
-      // WHY kept and cleared on unmount: an un-cancelled timer fired after a test's page was torn down ("window is not
-      // defined"), failing the full suite under load; it would also set state on a closed panel in the app.
+      // Cleared on unmount: a late timer fails tests after teardown and sets state on a closed panel.
       if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
       copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
     }).catch(() => {});
   }, [active]);
   const copiedTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (copiedTimer.current) window.clearTimeout(copiedTimer.current); }, []);
-  // WHY the open button shows the assistant's OWN browser as a real window
-  // (Destin, 2026-10-22): handing the address to the person's default browser
-  // opened it in their own Chrome profile — without the assistant's sign-ins,
-  // tabs or typing — so it showed a different page. Copy link still takes the
-  // address anywhere. Showing/hiding restarts the browser (a hidden browser
-  // can't grow a window), so pages reload: ask first when any are open.
+  // Open shows the assistant's OWN browser as a window: the person's default browser would lack its
+  // sign-ins, tabs and typing. Showing/hiding restarts the browser, so pages reload: ask first.
   const windowShown = (running ? state?.windowShown : info?.settings.showWindow) ?? false;
   const [confirmWindow, setConfirmWindow] = useState<null | boolean>(null);
   const [switching, setSwitching] = useState(false);
@@ -611,9 +582,7 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
   } else {
     showingPicture = true;
     body = (
-      // WHY a framed page (Destin, 2026-10-14: "frame the browser better with
-      // rounded edges"): an outlined, rounded window inset from the panel's
-      // edges reads as the page, apart from the panel's own controls.
+      // An outlined, rounded window inset from the edges reads as the page, apart from the panel's controls.
       <div className="flex-1 min-h-0 flex flex-col px-2 pb-2">
         {myChrome && <p className="text-2xs text-fg-muted px-1 pb-1.5">Working in your Chrome. You can watch it there too.</p>}
         {/* A new tab is a white page: say what to do instead (the picture is
@@ -633,9 +602,7 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
   return (
     <div className="relative h-full flex flex-col overflow-hidden bg-panel select-none">
       {!showingPicture && <ScreenMark name="chat/browser" />}
-      {/* WHY one top row (Destin, 2026-10-14, "styling and fit"): the tabs sit
-          beside the panel's buttons, as in Chrome. A separate title row only
-          repeated the current tab's title and cost the page a row. */}
+      {/* One top row: tabs beside the panel's buttons, as in Chrome. */}
       <div className="flex items-center gap-1 px-2 pt-1.5 pb-1 shrink-0">
         {hasTabs ? (
           <>
@@ -695,20 +662,16 @@ export default function BrowserPanel({ sessionId }: { sessionId: string }) {
           onKeyDown={onAddressKey}
         />
       </div>
-      {/* WHY the short error line (FieldError), not grey text (guide "Status and notices": a short
-          error on an item is the notice box in miniature; never an error that reads as a hint). */}
+      {/* The short error line (FieldError), never grey text that reads as a hint. */}
       {openError && <div className="px-3 py-1.5"><FieldError as="p">{openError}</FieldError></div>}
       {info && !info.settings.explainerSeen && !explainerDismissed && (
-        // The notice's own button goes inside it through the shared box's actions (guide "Status
-        // and notices"), not a hand-placed row under its words.
+        // The notice's button goes inside it through the shared box's actions.
         <Callout className="mx-3 my-2" title="The assistant's own browser" actionsPlacement="below"
           actions={<Button variant="secondary" size="sm" onClick={dismissExplainer}>Got it</Button>}>
           <p>Private: separate from your own browser and sign-ins. Sites you sign into here stay signed in until you sign out. You can click, scroll and type in the page yourself.</p>
         </Callout>
       )}
-      {/* WHY a one-line notice with Details (Destin, 2026-11-01: "much smaller ... details on expansion"; 2026-11-02: follow the
-          existing error examples). On some Linux computers the browser can only start without its protective sandbox; that
-          used to be a log line nobody reads. Now: the shared notice box, one line, the explanation under Details, and Got it to hide it. */}
+      {/* On some Linux computers the browser can only start without its protective sandbox; say so. */}
       {state?.sandboxOff && state.run === 'running' && !myChrome && !sandboxNoticeHidden && (
         <SandboxNotice onDismiss={() => { sandboxNoticeDismissedThisLaunch = true; setSandboxNoticeHidden(true); }} />
       )}

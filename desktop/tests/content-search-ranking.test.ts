@@ -1,6 +1,5 @@
-// Pins the unified-search ranking rule (Destin, 2026-07-22): no toggle — name
-// matches render first, and a file that already name-matched never repeats in
-// the content section.
+// Unified search ranking: no toggle, name matches render first, and a name-matched file never repeats in the
+// content section.
 import { describe, it, expect } from 'vitest';
 import { dedupeContentHits, groupContentHits, capGroups } from '../src/renderer/utils/content-search-ranking';
 

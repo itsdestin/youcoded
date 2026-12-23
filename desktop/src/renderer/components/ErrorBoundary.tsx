@@ -1,17 +1,24 @@
 import React from 'react';
 import { ErrorState } from './ui';
-import { BugReportPopup } from './development/BugReportPopup';
-import type { ReportContext } from './development/ReportDesign';
+import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 
 interface Props {
   /** Label shown in the fallback UI so users know which panel failed */
   name: string;
   children: React.ReactNode;
+  /** A whole screen: cover the app's area and offer Close. */
+  overlay?: boolean;
+  /** Overlay only: the screen's own close. */
+  onClose?: () => void;
+  /** A change forgets the crash. */
+  resetOn?: unknown;
+  /** Draw nothing on a crash (mounted but closed screen). */
+  quiet?: boolean;
 }
 
 interface State {
   error: Error | null;
-  /** The bug report opened from this crash (Report bug / Diagnose), or null. */
+  /** Bug report from this crash, or null. */
   report: ReportContext | null;
 }
 
@@ -22,20 +29,23 @@ export default class ErrorBoundary extends React.Component<Props, State> {
     return { error };
   }
 
+  componentDidUpdate(prev: Props) {
+    if (this.state.error && prev.resetOn !== this.props.resetOn) this.setState({ error: null });
+  }
+
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error(`[ErrorBoundary:${this.props.name}]`, error, info.componentStack);
   }
 
   render() {
+    if (this.state.error && this.props.quiet) return null;
     if (this.state.error) {
       const raw = this.state.error.message || String(this.state.error);
-      // WHY the "we don't know why" shape (final review F19; docs/error-message-standards.md
-      // shape 2; guide "Status and notices"): a render crash has no known cause, so the box
-      // says so in plain words with a bold title in the normal colour, offers Report bug and
-      // Diagnose (both hand the real message to the bug report) beside Try again, and keeps
-      // JavaScript's own words under a Details fold — they were the sentence.
+      // Unknown cause (docs/error-message-standards.md): Report bug, Diagnose, Try again, and the
+      // raw message under Details.
       return (
-        <div className="flex items-center justify-center h-full p-4">
+        // A screen's box is fixed, so it leaves no box in the page flow once closed.
+        <div className={this.props.overlay ? 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-canvas' : 'flex items-center justify-center h-full p-4'}>
           <div className="w-full max-w-md space-y-2">
             <ErrorState
               title={`${this.props.name} stopped working`}
@@ -43,7 +53,8 @@ export default class ErrorBoundary extends React.Component<Props, State> {
               onRetry={() => this.setState({ error: null })}
               onReportBug={() => this.setState({ report: { surface: this.props.name, error: raw } })}
               onDiagnose={() => this.setState({ report: { surface: this.props.name, error: raw, diagnose: true } })}
-              details={raw} // popup-cards-8#Q-1: Details sits inside the error box, everywhere
+              moreActions={this.props.overlay && this.props.onClose ? [{ label: 'Close', onClick: () => { this.props.onClose?.(); this.setState({ error: null }); } }] : undefined}
+          details={raw}
             />
           </div>
           <BugReportPopup open={!!this.state.report} onClose={() => this.setState({ report: null })} context={this.state.report ?? undefined} />

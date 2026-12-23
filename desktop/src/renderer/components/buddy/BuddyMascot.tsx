@@ -10,29 +10,21 @@ import { defaultMascotPaint } from '../mascot/default-mascot-paint';
 import { useCurrentPlatform } from '../../platform';
 
 const DRAG_THRESHOLD_PX = 4;
-// Slack around his drawn outline that still counts as "on him", so thin arms
-// and feet aren't fiddly to grab.
+// Slack around the drawn outline, so thin arms and feet are easy to grab.
 const HIT_SLOP_PX = 4;
-// 112px window (main.ts buddyDimensions / MASCOT_SIZE).
+// 112px mascot window (main: MASCOT_SIZE).
 const MASCOT_PX = 112;
 
 /**
- * Is this point (mascot-window coordinates) on the mascot's DRAWN body, rather
- * than the empty rest of his 112×112 window?
- *
- * WHY (Destin 2026-10-02: "he sometimes catches clicks above/to the side that
- * should've passed through"): the whole window used to count. A rig is hit-tested
- * by the browser against its painted shapes — the outer <svg> box itself does not
- * count — sampled at the point and HIT_SLOP_PX around it. Flat art is one opaque
- * <img>, so it falls back to the artwork's known box inside the window (the rig
- * contract's 5/30 headroom above, 2/30 below, ~3/30 each side).
+ * Is this point (window coordinates) on the DRAWN body, not the empty rest of the window? A
+ * rig is hit-tested against its painted shapes with HIT_SLOP_PX around the point; flat art
+ * uses the artwork's box (rig contract headroom: 5/30 above, 2/30 below, ~3/30 each side).
  */
 function pointOnBody(x: number, y: number, rigHost: HTMLElement | null, size: number): boolean {
   if (!rigHost) {
     return x >= size * 3 / 30 && x <= size * 27 / 30 && y >= size * 5 / 30 && y <= size * 28 / 30;
   }
-  // No hit-testing available (jsdom in tests) — fall back to the whole window,
-  // which is how he behaved before this check existed.
+  // No hit-testing (jsdom): the whole window counts.
   if (typeof document.elementFromPoint !== 'function') return true;
   const S = HIT_SLOP_PX;
   for (const [dx, dy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) {
@@ -41,35 +33,12 @@ function pointOnBody(x: number, y: number, rigHost: HTMLElement | null, size: nu
   }
   return false;
 }
-// Drag velocity is normalized to the 80px buddy-window scale before feeding
-// the limb springs (spec §5: k = 80/size × 2.4) so trailing feels identical
-// at any render size (the buddy renders at 112px since the 2026-07-16 bump).
+// Drag velocity is normalized to an 80px window before feeding the limb springs.
 const DRAG_VELOCITY_GAIN = (80 / 112) * 2.4;
-// Pointer-driven drag state. Anchor-based, in the mascot window's OWN
-// coordinates: we capture the cursor's offset inside the mascot at pointerdown
-// (grabOffsetX/Y from e.clientX/Y) and send, every pointermove, how far the
-// cursor has strayed from it — (e.clientX - grabOffsetX, e.clientY -
-// grabOffsetY). Main adds that to where it knows the window is. The cursor
-// stays locked to the same pixel inside the mascot for the whole drag,
-// regardless of HiDPI rounding, threshold deadzones, or edge-clamp
-// rubber-banding, and nothing accumulates, so the per-move rounding drift that
-// sank an early delta-based design on fractional-scale (125 / 150%) displays
-// has nothing to compound into.
-//
-// WHY NOT e.screenX/Y, which this used until 2026-09-04: a renderer's screen
-// coordinates are its window's origin plus the cursor's position inside it, and
-// ON WAYLAND THAT ORIGIN NEVER UPDATES. Probe Round 8 moved the window to
-// 500,300 then 900,600 then 200,150 and window.screenX read 0 every time — so
-// each frame reported the cursor as having moved by exactly minus the distance
-// the window had just travelled, and the buddy bounced between two points as
-// fast as the pointer fired ("flickers all over the screen", Destin 2026-09-04).
-//
-// windowTravelX/Y is how far we have ASKED main to move the window since the
-// drag began. Added back to e.clientX it reconstructs a screen position that is
-// wrong by a constant (the window's unknown starting origin) but whose
-// DIFFERENCES are exact — which is all totalTravel and the limb-spring velocity
-// below ever look at. Without it both would read the cursor as motionless the
-// moment the window starts following it.
+// Drag state, anchored in the window's OWN coordinates: each move sends the cursor's offset
+// from the grab point and main adds it to the window position. Never use e.screenX/Y: on
+// Wayland a window's origin never updates, so the buddy bounces. windowTravelX/Y (how far we
+// have asked main to move) makes e.clientX differences exact for travel and velocity.
 interface DragState {
   grabOffsetX: number;
   grabOffsetY: number;
@@ -84,38 +53,25 @@ interface DragState {
 
 export interface MascotDockState { mode: 'free' | 'docked' | 'peeking'; edge: string | null; }
 
-// WHY no props (2026-09-16): an `overlayDrive` prop used to let a one-window
-// overlay host drive drag/tap/dock through callbacks instead of the buddy IPC
-// surface. That host was never reachable and was deleted; the IPC surface
-// (`window.claude.buddy`) is the mascot's only input, and tests drive dock
-// state through the same `onMascotState` subscription main uses.
+// No props: `window.claude.buddy` is the mascot's only input.
 export function BuddyMascot() {
   const { theme, activeTheme, reducedEffects } = useTheme();
-  // What he is doing follows the dots' own colours (mascot-mood.ts; buddy rebuild, buddy-rebuild-questions#Q-7/#Q-8):
-  // alert on red/amber (today's shocked pose and bounce), a focused look while working, a wave when a reply is ready,
-  // idle glances and stretches, sleep after a quiet while. The shared summary hook PULLS on mount, so he is right from
-  // the moment he appears (the old listener-only hook left him idle until something changed).
+  // His pose follows the status dots (mascot-mood.ts). The summary hook pulls on mount.
   const summary = useAttentionSummary();
   const { mood, wake } = useMascotMood(summary, reducedEffects);
   const attention = mood === 'alert';
 
-  // Mascot resolution order (spec §3.5): theme rig → theme flat art →
-  // first-party default rig. Flat art is the legacy tier: it gets the
-  // wrapper-level effects below but no limb trailing / blink / peek hands.
+  // Theme rig, else theme flat art (wrapper effects only, no limbs or peek hands), else the
+  // default rig.
   const rigUrl = activeTheme?.mascot?.rig ?? null;
-  // (Flat-art variant is picked further down, once `peeking` is known — a
-  // tucked-in buddy shows no notification art either.)
 
-  // Dock/peek state pushed from main (buddy:mascot-state). The sink/lean
-  // transforms are data-attr driven via buddy.css so they CSS-transition.
+  // Dock/peek state pushed from main; buddy.css transitions it by data attributes.
   const [dock, setIpcDock] = useState<MascotDockState>({ mode: 'free', edge: null });
-  // Swing-out whip (spec §6.2): leaving a SIDE peek releases the −/+75° lean
-  // through a short overshoot past vertical before settling at 0.
+  // Leaving a SIDE peek overshoots past vertical before settling.
   const [swing, setSwing] = useState<'left' | 'right' | null>(null);
   const swingTimerRef = useRef<NodeJS.Timeout | null>(null);
   const triggerSwing = useCallback((edge: 'left' | 'right') => {
     setSwing(edge);
-    // Whip past vertical for ~230ms, then let the rotate transition settle to 0.
     if (swingTimerRef.current) clearTimeout(swingTimerRef.current);
     swingTimerRef.current = setTimeout(() => setSwing(null), 230);
   }, []);
@@ -135,34 +91,19 @@ export function BuddyMascot() {
     return off;
   }, [triggerSwing]);
 
-  // Hover peek-out (Destin 2026-07-17): hovering a peeking buddy swings him OUT
-  // of the edge and stands him up in idle for as long as the cursor stays over
-  // his window; moving away sinks him smoothly back into peek. It's a transient
-  // visual acknowledgement, not a dock-state change (only a CLICK brings him out
-  // for real — that opens the chat, which engages the dock main-side), which is
-  // why `hopping` lives here and not in the dock reducer. Hover-HELD, not timed:
-  // he stays out while you're on him and returns the moment you leave, so it
-  // never yanks him back under a resting cursor.
+  // Hovering a peeking buddy stands him up while the cursor stays on him. Not a dock change
+  // (only a click brings him out), so it lives here and is hover-held, never timed.
   const [hopping, setHopping] = useState(false);
-  // Hover is only "armed" after a genuine pointer LEAVE. A press disarms it, so
-  // when a drag drops the buddy into peek with the cursor still sitting on him,
-  // the hover-swing-out does NOT fire immediately — otherwise you'd get
-  // drag→peek → (release, cursor still there) → swing-out → (move away) → re-peek
-  // (Destin 2026-07-17). He has to leave and come back before hovering pops him.
+  // Hover is armed only after a real pointer leave; a press disarms it, so a drag that ends in
+  // peek does not pop straight back out under the cursor.
   const hoverArmedRef = useRef(true);
-  // Mirror of `hopping` for the pointer handlers (no re-subscribe per hop).
+  // Mirror of `hopping` for the pointer handlers.
   const hoppingRef = useRef(false);
   hoppingRef.current = hopping;
-  // "Pointer is on his drawn body" — what hover and presses key off now, not
-  // the whole window (see pointOnBody). Main is told so it can make the empty
-  // rest of the window click-through on Windows/macOS.
+  // "Pointer is on his drawn body". Main is told, to make the rest click-through.
   const onBodyRef = useRef(false);
-  // Body-only hits on Windows/macOS ONLY. WHY (Destin 2026-10-03): there the
-  // empty part of the window is click-through, so a miss reaches the window
-  // behind him. Linux can't pass clicks through (Wayland ignores the request),
-  // so a body-only check there just made those clicks vanish — "inexplicably
-  // lost". On Linux, and until the platform is known, the whole square is him,
-  // as before. Click-through on Windows/macOS is the bonus; this is the floor.
+  // Body-only hits on Windows/macOS only: Linux cannot pass clicks through (Wayland), so a miss
+  // there would just swallow the click. Linux and unknown platforms use the whole window.
   const platform = useCurrentPlatform();
   const bodyOnlyRef = useRef(false);
   bodyOnlyRef.current = platform === 'win32' || platform === 'darwin';
@@ -171,12 +112,11 @@ export function BuddyMascot() {
   const enterBody = useCallback(() => {
     if (dock.mode !== 'peeking') return;
     if (!hoverArmedRef.current) return; // still holding the post-drag/press state
-    // Side peeks whip upright through the lean on the way out; top/bottom slide.
     if (dock.edge === 'left' || dock.edge === 'right') triggerSwing(dock.edge);
     setHopping(true);
   }, [dock.mode, dock.edge, triggerSwing]);
   const leaveBody = useCallback(() => {
-    hoverArmedRef.current = true; // a real leave — the next enter is a genuine hover
+    hoverArmedRef.current = true; // a real leave: the next enter counts
     setHopping(false);
   }, []);
   const setOnBody = useCallback((over: boolean) => {
@@ -185,67 +125,45 @@ export function BuddyMascot() {
     window.claude?.buddy?.mascotHit?.(over);
     if (over) enterBody(); else leaveBody();
   }, [enterBody, leaveBody]);
-  // Main makes the window click-through when it's created; re-assert on mount
-  // so a reloaded renderer and main agree that nothing is hovered yet.
+  // Re-assert on mount so a reloaded renderer and main agree nothing is hovered.
   useEffect(() => { window.claude?.buddy?.mascotHit?.(false); }, []);
-  // Any dock change ends a hop — he's somewhere else now.
+  // Any dock change ends a hop.
   useEffect(() => { setHopping(false); }, [dock.mode, dock.edge]);
   useEffect(() => () => {
     if (swingTimerRef.current) clearTimeout(swingTimerRef.current);
   }, []);
 
   const [grabbed, setGrabbed] = useState(false);
-  // A press is a CLICK until it actually travels (same threshold that decides
-  // click vs drag on release). WHY (Destin 2026-09-20): the cursor used to flip
-  // straight to the grabby hand on pointerdown, so the body read as a drag
-  // handle and not as something you can click. It keeps the plain arrow under
-  // the finger and only closes into a grip once a real drag has begun.
+  // A press is a CLICK until it travels: the grab cursor and pressed face appear only once a
+  // real drag starts, so he never reads as a drag handle only.
   const [dragging, setDragging] = useState(false);
 
-  // A hop temporarily renders him as if he were docked: sink released, peek
-  // pose dropped, grip mittens gone. Everything downstream reads `peeking`
-  // rather than dock.mode so the three can't disagree mid-hop.
-  //
+  // Everything reads `peeking`, not dock.mode, so a hop stays consistent.
   const peeking = dock.mode === 'peeking' && !hopping;
   const sidePeek = peeking && (dock.edge === 'left' || dock.edge === 'right');
-  // WHY tucked-in beats the notification pose: the two must never draw at once
-  // (Destin 2026-09-11: "I can see both the docked pose and the notification
-  // pose overlapping" — shocked arms flailing out of a body sunk into the edge).
-  // The first fix let attention win and pulled him out of the edge, which meant
-  // he could no longer be put away while something needed you (Destin
-  // 2026-09-16: "i want it to dock still and drop the notification pose when
-  // docked"). So a tucked-in buddy shows only the tuck; the shocked pose and
-  // its bounce play whenever he is out — popped out by main when a
-  // notification arrives, hovered out, or dragged free. Main's pop-out lands a
-  // message after the attention broadcast, so a fresh notification shows one
-  // frame of the tuck and then swings out — never both at once.
+  // A tucked-in buddy never shows the notification pose (both at once draws over itself, and
+  // he must stay dockable). It plays whenever he is out. Main's pop-out lands one message
+  // after the attention broadcast, so one frame of tuck is expected.
   const showAttention = attention && !peeking;
   const variantMascot = useThemeMascot(showAttention ? 'shocked' : 'idle');
   const welcomeMascot = useThemeMascot('welcome');
   const flatMascot = variantMascot ?? welcomeMascot;
   const useRig = !!rigUrl || !flatMascot;
-  // Resting = 'idle' (open-eyed welcome face); the rig-authored chevron-eye
-  // face lives in 'pressed', shown only while held (Destin 2026-07-16).
+  // Resting is 'idle'; the chevron-eye face is 'pressed'.
   const pose: PoseName = peeking
     ? (dock.edge === 'left' ? 'peek-left' : dock.edge === 'right' ? 'peek-right' : 'peek')
     : showAttention
       ? 'shocked'
-      : dragging // a press alone must not change his face — that read as "drag handle" too
+      : dragging // a press alone must not change the face
         ? 'pressed'
         : MOOD_POSE[mood];
   const dragRef = useRef<DragState | null>(null);
-  // Smoothed drag velocity for the rig's limb springs. A ref — pointermove-rate
-  // React state would re-render 60×/s for nothing.
+  // A ref: pointermove-rate state would re-render 60×/s.
   const motionRef = useRef<RigMotion>({ vx: 0, vy: 0, dragging: false });
   const rigHostRef = useRef<HTMLDivElement>(null);
 
-  // rAF-coalesce the moveMascot IPC. Without this, captured pointermoves on
-  // high-refresh mice can fire faster than the display refresh — every extra
-  // event per frame is one extra IPC main has to drain, and every frame it
-  // processes an already-stale cursor position. "Squishy" lag under fast
-  // drags. rAF throttling keeps at most one move in flight per frame, always
-  // targeting the latest cursor position. It holds the cursor's OFFSET from
-  // the grab point (see DragState).
+  // rAF-coalesced move IPC, one per frame with the latest offset: unthrottled moves queue stale
+  // positions in main and drag feels laggy.
   const pendingTargetRef = useRef<{ x: number; y: number } | null>(null);
   const rafIdRef = useRef<number | null>(null);
 
@@ -255,9 +173,7 @@ export function BuddyMascot() {
     if (!target) return;
     pendingTargetRef.current = null;
     window.claude?.buddy?.moveMascot?.({ localDx: target.x, localDy: target.y });
-    // Record what we just asked for, HERE and not in the pointermove handler:
-    // several pointermoves can land in one frame and only this last one is
-    // sent, so counting them all would double-count the window's travel.
+    // Counted here, not per pointermove: only the last offset in a frame is sent.
     const st = dragRef.current;
     if (st) { st.windowTravelX += target.x; st.windowTravelY += target.y; }
   }, []);
@@ -270,8 +186,7 @@ export function BuddyMascot() {
     pendingTargetRef.current = null;
   }, []);
 
-  // Drop any unflushed frame on unmount so a torn-down component can't keep
-  // firing IPCs via a stranded rAF callback.
+  // No stranded rAF callback sending IPCs after unmount.
   useEffect(() => cancelPendingMove, [cancelPendingMove]);
 
   const endDrag = useCallback((notifyMain: boolean) => {
@@ -280,26 +195,18 @@ export function BuddyMascot() {
     motionRef.current = { vx: 0, vy: 0, dragging: false };
     setGrabbed(false);
     setDragging(false);
-    // Snap detection runs main-side against final window bounds (spec §6.1).
+    // Snap detection runs main-side.
     if (notifyMain && wasDragging) window.claude?.buddy?.dragEnded?.();
   }, []);
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    // A press on the empty part of his window is not a press on him — no drag,
-    // no chat. Windows/macOS only (see bodyOnlyRef); it rarely even arrives
-    // there, since that part of the window is click-through.
+    // A press on the empty part of the window is not a press on him (Windows/macOS only).
     if (!isOnBody(e.clientX, e.clientY)) return;
-    // Disarm hover-swing-out for the duration of this press and until the
-    // cursor next leaves (see hoverArmedRef): a drag that ends in peek must not
-    // immediately pop back out just because the cursor is still on him.
     hoverArmedRef.current = false;
-    // setPointerCapture keeps pointermove/up flowing even if the pointer
-    // leaves the 80×80 window during a fast drag.
+    // Capture keeps move/up coming when a fast drag leaves the window.
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     dragRef.current = {
-      // clientX/Y is the cursor's offset inside the mascot content area.
-      // Captured once and held constant — this is the anchor the rest of
-      // the drag rewinds to.
+      // The cursor's offset inside the window: the fixed anchor for the whole drag.
       grabOffsetX: e.clientX,
       grabOffsetY: e.clientY,
       lastVirtualX: e.clientX,
@@ -316,14 +223,12 @@ export function BuddyMascot() {
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const st = dragRef.current;
     if (!st) {
-      // Hovering. While he's hopped out of a peek, the whole window holds him
-      // out — otherwise standing up moves his body off a still cursor, he sinks
-      // back under it, and pops out again, forever.
+      // While hopped out, the whole window holds him out, or standing up moves him off a still
+      // cursor and he loops.
       setOnBody(hoppingRef.current || isOnBody(e.clientX, e.clientY));
       return;
     }
-    // Cursor position reconstructed in a frame that does not move with the
-    // window (see DragState) — the only thing here that may be differenced.
+    // Only this window-independent position may be differenced (see DragState).
     const virtualX = st.windowTravelX + e.clientX;
     const virtualY = st.windowTravelY + e.clientY;
     const dx = virtualX - st.lastVirtualX;
@@ -335,24 +240,14 @@ export function BuddyMascot() {
     st.lastVirtualY = virtualY;
     st.lastMoveTime = now;
     st.totalTravel += Math.abs(dx) + Math.abs(dy);
-    // Only start forwarding moves once we've crossed the click-vs-drag
-    // threshold, so a jittery click doesn't nudge the window by a pixel.
     if (st.totalTravel > DRAG_THRESHOLD_PX) {
-      // First frame past the threshold: this is a drag now, not a click — the
-      // grip closes under the finger (and the pressed face comes out) only here.
       setDragging(true);
-      // Exponentially smoothed velocity in px/frame (16ms), normalized for
-      // the limb springs (spec §5); decay while held runs in the rig's loop.
+      // Smoothed px per 16ms frame.
       const m = motionRef.current;
       m.dragging = true;
       m.vx = 0.7 * m.vx + 0.3 * (dx / dt) * 16 * DRAG_VELOCITY_GAIN;
       m.vy = 0.7 * m.vy + 0.3 * (dy / dt) * 16 * DRAG_VELOCITY_GAIN;
-      // Window-local, and recomputed from scratch against the anchor captured
-      // at pointerdown — nothing accumulates. This is the cursor's OFFSET from
-      // the grab point, which main turns into a screen position using the
-      // window position it owns.
-      // Schedule (don't fire) — rAF coalesces multiple moves within a frame to
-      // the latest one so we don't queue stale positions behind main.
+      // Recomputed from the anchor each time, so nothing accumulates.
       pendingTargetRef.current = { x: e.clientX - st.grabOffsetX, y: e.clientY - st.grabOffsetY };
       if (rafIdRef.current === null) {
         rafIdRef.current = requestAnimationFrame(flushPendingMove);
@@ -361,13 +256,12 @@ export function BuddyMascot() {
   }, [flushPendingMove, setOnBody, isOnBody]);
 
   const onPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    // Flush any unsent move synchronously before release — otherwise the
-    // mascot ends one frame behind the cursor's final resting position.
+    // Flush the unsent move, or he ends one frame behind the cursor.
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
     }
-    flushPendingMove(); // one path for sending, so windowTravel stays honest
+    flushPendingMove(); // one send path keeps windowTravel right
 
     const st = dragRef.current;
     const wasClick = !!st && st.totalTravel <= DRAG_THRESHOLD_PX;
@@ -376,12 +270,7 @@ export function BuddyMascot() {
     if (wasClick && window.claude?.buddy?.toggleChat) window.claude.buddy.toggleChat();
   }, [flushPendingMove, endDrag]);
 
-  // Safety net for "stuck being dragged": if the OS revokes pointer capture
-  // (system modal, focus loss mid-drag) or a touch/pen device synthesizes
-  // pointercancel instead of pointerup, pointerup never fires on this
-  // window — without these handlers, dragRef stays set and subsequent
-  // pointermoves over the mascot would keep dragging it after the button
-  // was already released.
+  // The OS can revoke capture or send pointercancel, and then pointerup never fires.
   const onLostPointerCapture = useCallback(() => { cancelPendingMove(); endDrag(true); }, [cancelPendingMove, endDrag]);
   const onPointerCancel = useCallback(() => { cancelPendingMove(); endDrag(true); }, [cancelPendingMove, endDrag]);
   const onPointerLeave = useCallback(() => {
@@ -394,41 +283,25 @@ export function BuddyMascot() {
       className={[
         'mascot-wrap',
         dragging ? 'mascot-grabbed' : '',
-        // Flat art has no rig-root idle loop — it breathes at the wrapper.
-        // Rigs breathe internally (MascotRig motion-style loop); double-
-        // breathing would compound the translate.
+        // Flat art breathes at the wrapper; rigs breathe themselves, and both would compound.
         !useRig && !reducedEffects && !grabbed && !peeking ? 'mascot-breathing' : '',
       ].filter(Boolean).join(' ')}
       style={{
-        // 112px window (main.ts buddyDimensions) — sized up 40% per Destin.
         width: MASCOT_PX,
         height: MASCOT_PX,
-        // NOTE: we deliberately do NOT set -webkit-app-region: drag here.
-        // On Windows, Electron implements drag regions via WM_NCHITTEST →
-        // HTCAPTION, which makes the OS consume ALL pointer events for
-        // window dragging — pointerdown/up never reach React and the click
-        // handler never fires. Instead we drive drag ourselves via the
-        // buddy.moveMascot IPC (main-process setPosition with clamping).
-        // Destin 2026-09-20: resting hover and press use the plain ARROW —
-        // not the finger (a hand cursor read as a link, not as the buddy) and
-        // not the grabby hand (which read as "drag handle only"). The grip
-        // appears mid-drag only.
+        // No -webkit-app-region: drag: on Windows the OS then eats every pointer event and the click
+        // never fires. Drag goes through buddy.moveMascot. Arrow cursor until really dragging.
         cursor: dragging ? 'grabbing' : 'default',
         background: 'transparent',
-        // touchAction: 'none' lets us capture the pointer cleanly without
-        // the browser's default scroll/pan gestures interfering.
+        // No scroll/pan gestures.
         touchAction: 'none',
-        // WHY: default rig paints fall back to yellow until this mascot-window
-        // wrapper supplies the same theme tint contract as every other rig host.
-        // Custom rigs with authored fills do not read these variables.
+        // Theme tints for the default rig; rigs with authored fills ignore them.
         ['--rig-accent' as string]: 'var(--accent)',
         ['--rig-on-accent' as string]: 'var(--on-accent)',
         ['--rig-line' as string]: 'var(--fg)',
-        // WHY: default-only variables also reach cloned PeekHands and fetch-failure
-        // fallback art, without changing authored rigs' --rig-* token mapping.
+        // These also reach the cloned PeekHands and the fallback art.
         ...defaultMascotPaint(theme),
       }}
-      // Touching him wakes him (mascot-mood.ts `wake`); before the drag/press handling, which it never changes.
       onPointerEnter={wake}
       onPointerDown={(e) => { wake(); onPointerDown(e); }}
       onPointerMove={onPointerMove}
@@ -437,29 +310,20 @@ export function BuddyMascot() {
       onPointerCancel={onPointerCancel}
       onPointerLeave={onPointerLeave}
     >
-      {/* Sink layer: dock/peek transforms + the side-peek lean (independent
-          `rotate` so it composes with the wrapper's hover/grab `scale` and
-          the flat-art breathing `translate`). data-attrs → buddy.css. */}
+      {/* Sink layer: dock transforms and the lean, via data attributes in buddy.css. */}
       <div
         className="mascot-sink"
-        // During a hover-hop force 'free' so the sink transform RELEASES and he
-        // swings out of the edge — `dock.mode` is still 'peeking' mid-hop (hover
-        // doesn't touch dock state), so the old `peeking ? 'peeking' : dock.mode`
-        // kept him pinned in the sunk position and only the pose changed (Destin
-        // 2026-07-17: "swaps between peek and idle despite staying in the same
-        // position"). The 380ms transform+rotate transitions carry the move.
+        // Force 'free' during a hop (dock.mode is still 'peeking'), or only the pose changes and he
+        // stays sunk.
         data-dock-mode={dock.mode === 'peeking' && !peeking ? 'free' : dock.mode}
         data-dock-edge={dock.edge ?? ''}
         data-swing={swing ?? ''}
       >
-        {/* Lean layer: the side-peek ∓75° body lean lives on its OWN element
-            INSIDE the sink translate — CSS resolves an element's `rotate`
-            property BEFORE its `transform`, so rotate+translate on one element
-            would swing the already-translated body around the stale center
-            and out of the window (prototype splits the layers the same way). */}
+        {/* Its own element INSIDE the sink: CSS applies `rotate` before `transform`, so one element
+            would swing the translated body out of the window. */}
         <div className="mascot-lean" style={{ width: '100%', height: '100%' }}>
-          {/* WHY: toggling the class restarts the attention bounce without a key
-              remount throwing away the rig's springs and the host PeekHands observes. */}
+          {/* Toggle a class rather than remount by key, which would lose the rig's springs and the host
+              PeekHands observes. */}
           <div className={showAttention && !reducedEffects ? 'mascot-bounce' : ''} style={{ width: '100%', height: '100%' }}>
             {useRig ? (
               <div ref={rigHostRef} style={{ width: '100%', height: '100%' }}>
@@ -470,21 +334,16 @@ export function BuddyMascot() {
                 src={flatMascot!}
                 alt=""
                 style={{ width: '100%', height: '100%', pointerEvents: 'none' }}
-                // Dragging an <img> would otherwise start an HTML drag. Disable.
+                // No native HTML drag of the image.
                 draggable={false}
               />
             )}
           </div>
         </div>
       </div>
-      {/* Side-peek grip mittens: pinned at the window's edge-side boundary,
-          OUTSIDE the sink/lean transforms — the hands stay planted on the
-          screen edge while the body sags between them (spec §6.2 "75° wider").
-          Rig-only; flat art degrades to the sink alone. */}
+      {/* Grip mittens stay pinned to the screen edge, outside the sink/lean. Rig-only. */}
       {useRig && sidePeek && (
-        // key on the rig URL so a theme switch REMOUNTS the hands (handSvg
-        // resets to null) instead of leaving the new mascot wearing the old
-        // theme's mittens — see PeekHands (Destin 2026-07-17).
+        // Keyed by rig so a theme switch never keeps the old theme's mittens.
         <PeekHands key={rigUrl ?? 'default'} side={dock.edge as 'left' | 'right'} rigHostRef={rigHostRef} />
       )}
     </div>
@@ -492,22 +351,13 @@ export function BuddyMascot() {
 }
 
 /**
- * Clones the rig's `rig-hand-peek-<side>` mitten art into two edge-pinned
- * overlay SVGs (staggered grips, slight opposing tilts — the approved "75°
- * wider" staging: grip gap ≈ 0.73 × mascot size). Renders nothing when the
- * rig has no peek-hand group — sink-only degradation per the plan.
+ * Clones the rig's `rig-hand-peek-<side>` art into two edge-pinned SVGs. Nothing if the rig
+ * has none.
  */
 function PeekHands({ side, rigHostRef }: { side: 'left' | 'right'; rigHostRef: React.RefObject<HTMLDivElement | null> }) {
   const [handSvg, setHandSvg] = useState<string | null>(null);
 
-  // Re-extract the mitten art whenever the rig svg inside the host changes.
-  // A theme switch swaps a whole new rig into rigHostRef WITHOUT this
-  // component's props changing, so the old one-shot extraction left the NEW
-  // mascot wearing the OLD theme's hands (Destin 2026-07-17). A MutationObserver
-  // on the stable host catches BOTH the async first load (boot into a persisted
-  // peek) and every later theme swap. The call site also keys us on rigUrl, so
-  // handSvg resets to null on switch — a new rig that happens to lack peek hands
-  // then degrades to the sink alone instead of bleeding the previous hands.
+  // A theme switch swaps the rig inside the host without changing props, so observe the DOM.
   useEffect(() => {
     const host = rigHostRef.current;
     if (!host) return;
@@ -516,41 +366,33 @@ function PeekHands({ side, rigHostRef }: { side: 'left' | 'right'; rigHostRef: R
       if (cancelled) return;
       const svg = host.querySelector('svg');
       const hand = svg?.querySelector<SVGGElement>(`#rig-hand-peek-${side}`) ?? null;
-      // Rig not landed yet, or this rig has no mittens — leave whatever we have;
-      // the observer fires again on the next DOM change (e.g. the rig landing).
+      // No rig yet, or no mittens: the observer fires again.
       if (!svg || !hand) return;
-      // The hand group ships display:none (only this overlay shows it). getBBox
-      // needs a rendered box — flip display on synchronously, measure, flip
-      // back; no paint happens inside one JS task. We observe childList only
-      // (not attributes), so this flip can't re-trigger the observer.
+      // The group ships display:none and getBBox needs it rendered: flip, measure, flip back (we
+      // observe childList only, so this does not re-trigger).
       const prevDisplay = hand.style.display;
       hand.style.display = '';
       let bbox: DOMRect | null = null;
-      try { bbox = hand.getBBox(); } catch { /* detached/unrenderable — skip */ }
+      try { bbox = hand.getBBox(); } catch { /* detached or unrenderable: skip */ }
       hand.style.display = prevDisplay;
       if (!bbox || !bbox.width || !bbox.height) return;
       const clone = hand.cloneNode(true) as SVGGElement;
       clone.style.display = '';
-      clone.removeAttribute('id'); // no duplicate ids in the document
-      const pad = 0.4; // breathing room for the stroke
-      // Content comes from the already-sanitized inlined rig, but re-serializing
-      // live DOM and parsing it again is exactly where markup can change meaning
-      // (2026-09-10 security review), so it goes back through the final pass.
+      clone.removeAttribute('id'); // no duplicate ids
+      const pad = 0.4; // room for the stroke
+      // Re-serializing live DOM and re-parsing can change meaning, so sanitize again.
       setHandSvg(purifySvgMarkup(
         `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bbox.x - pad} ${bbox.y - pad} ${bbox.width + pad * 2} ${bbox.height + pad * 2}" width="100%" height="100%">${clone.outerHTML}</svg>`,
       ));
     };
-    extract(); // the rig may already be present (peek toggled with a stable rig)
+    extract(); // the rig may already be there
     const obs = new MutationObserver(extract);
     obs.observe(host, { childList: true, subtree: true });
     return () => { cancelled = true; obs.disconnect(); };
   }, [side, rigHostRef]);
 
   if (!handSvg) return null;
-  // Grip geometry in fractions of the buddy window. Mittens are ~17% tall
-  // (bumped from 15% — Destin 2026-07-17 wanted them slightly taller); width
-  // stays 15% and the art meet-fits inside, so it reads as a small vertical
-  // grow. Centered on centerFrac; the two centers sit at mid ± gap/2, gap 0.73.
+  // Grip geometry as fractions of the window.
   const H = 0.17;
   const mitten = (centerFrac: number, tilt: number) => (
     <div
@@ -567,18 +409,8 @@ function PeekHands({ side, rigHostRef }: { side: 'left' | 'right'; rigHostRef: R
       dangerouslySetInnerHTML={{ __html: handSvg }}
     />
   );
-  // Straddle the BODY, not the window. The leaning body's face sits at ~0.39 of
-  // the window height (0.5 minus the -11% peek up-shift in buddy.css), so the
-  // two mittens must center on 0.39 — centering on 0.5 rode the whole grip low
-  // and floated the bottom hand well beneath the compact leaning body (Destin
-  // 2026-07-17: "the body should be right between the hands"). Half-gap pulled
-  // in from 0.365 too: at the old width, re-centering on 0.39 would shove the
-  // top mitten off the top edge (0.39 − 0.365 − H/2 < 0).
-  // Grip center sits a touch BELOW the body's face (~0.39) — Destin wanted the
-  // pair shifted down slightly from dead-centered, so the head leans up and out
-  // over the top hand. Shifting down also buys top-edge headroom, which is what
-  // lets the gap widen past the old 0.30 ceiling without the top mitten
-  // clipping (top edge = GRIP_CENTER − HALF_GAP − H/2 must stay ≥ 0).
+  // Center the grips on the leaning BODY, not the window. The top edge
+  // (GRIP_CENTER − HALF_GAP − H/2) must stay ≥ 0 or the top mitten clips.
   const GRIP_CENTER = 0.46;
   const HALF_GAP = 0.34;
   return (

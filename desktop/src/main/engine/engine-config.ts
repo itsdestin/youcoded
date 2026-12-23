@@ -1,19 +1,6 @@
-// Engine section of ~/.youcoded/config.json (Phase 0 §1: the GGUF cache path is
-// recorded in config.json). The engine VERSION pin deliberately lives in CODE
-// (engine-pin.ts), not here.
-//
-// THE `engine` SECTION IS PER-MACHINE (corrected 2026-09-05, design §Storage).
-// This comment used to call config.json "a syncable per-user file", which was
-// never true of anything in here: nothing syncs this file today, and `cacheDir`
-// (a path on THIS disk) and `backend` (the graphics chip THIS computer has)
-// have always described one machine. The new `speed` and `models` keys are the
-// same kind of value — how the engine runs on this computer — so they join it
-// rather than starting a second file. The version pin's own reason for living
-// in code is unchanged and stronger: a synced pin would tell machine B to trust
-// a binary it never verified.
-//
-// All writes go through NativeHome's locked mutateJson (dev instance + built
-// app share ~/.youcoded).
+// Engine section of ~/.youcoded/config.json. It is PER-MACHINE (nothing syncs it). The engine version pin
+// lives in CODE (engine-pin.ts): a synced pin would tell another machine to trust a binary it never verified.
+// All writes go through NativeHome's locked mutateJson (dev instance and built app share ~/.youcoded).
 import * as path from 'path';
 import * as os from 'os';
 import { NativeHome } from '../native-home';
@@ -26,13 +13,10 @@ export interface EngineConfig {
   cacheDir: string;              // LLAMA_CACHE — where GGUFs live
   backend: EngineBackend | null; // null = platform default (engine-pin defaultBackend)
   contextSize: number;           // -c for llama-server; inherited by every model instance
-  /** The two engine-wide speed features (design §B). */
   speed: EngineSpeedSettings;
-  /** Per-model settings, keyed by the router's model id (design §C1). Only ids
-   *  the user has actually touched appear here; everything else is defaults. */
+  /** Keyed by the router's model id; only models the user has touched appear. */
   models: Record<string, StoredModelSettings>;
-  /** Card #333: folders the user ADDED (an external drive), in the order added. The app's own
-   *  `cacheDir` is never in this list. Per-machine like the rest of this section. */
+  /** Folders the user ADDED (an external drive), in the order added. `cacheDir` is never in this list. */
   modelFolders: ModelFolderConfig[];
   /** Where "Download" puts a new model: one of `modelFolders`' paths, or null = `cacheDir`
    *  ("This computer"). A path that matches no added folder reads back as null. */
@@ -51,34 +35,16 @@ export interface ModelFolderConfig {
 // with thousands of files must not make that file huge; 500 models is far beyond any real folder.
 const MAX_SEEN_PER_FOLDER = 500;
 
-// WHY 65536 (2026-11-12, Destin, review deck Q-2 — it was 32768): every native
-// chat opens with 13-19k tokens of instructions and tool descriptions, so at
-// 32k about half the window was gone before the user typed, one large file
-// filled the rest, and summaries ran constantly (the five desktop faults of
-// 2026-11-08). 64k leaves real working room and still avoids the monster KV
-// cache a 128k+ default would allocate. It applies to every install that never
-// set its own value — an existing user's models use more memory after the
-// update; the Local models fit verdicts are computed from this same number, so
-// they show it. Choosing the size from each machine's hardware is a separate
-// follow-up. User-tunable in the Local Models panel, engine-wide and per model.
+// A native chat opens with 13-19k tokens of instructions and tools, so 32k leaves too little room; 128k+
+// would allocate a huge KV cache. The Local Models fit verdicts use this number.
 export const DEFAULT_CONTEXT_SIZE = 65536;
 
-// Speculative decoding is ON by default: llama-server ignores a draft it has no
-// model for, so no machine is harmed by the flag.
-//
-// Cache compression is OFF by default since the b13146 engine (2026-12-10,
-// Destin). WHY: on b10665 an 8-bit K cache made long chats faster, but on b13146
-// it made them slower on every GPU build measured. The CUDA/HIP build has no
-// flash-attention kernel for q8_0-K with f16-V and converts the whole K cache to
-// f16 on every step (it logs "converting K and V to f16 instead (slow)"; ROCm
-// writing -11% on a 0.6B model at depth 0, ~2x at 52k in the local-ai-lab runs).
-// Vulkan at 16k: prompt reading 10-40% slower (9B and 0.6B), writing equal to
-// -42%. The switch stays, for machines that need the memory more than the speed.
+// Speculative decoding is ON: llama-server ignores a draft it has no model for.
+// Cache compression is OFF: on b13146 an 8-bit K cache makes long chats slower on the GPU builds measured
+// (CUDA/HIP convert it to f16 every step). The switch stays for machines short on memory.
 export const DEFAULT_ENGINE_SPEED: EngineSpeedSettings = { speculative: true, compressCache: false };
 
-// One untouched model. Every field is a "use the engine's own default" value, so
-// a model with no entry at all and a model whose entry is this object behave
-// identically — which is what makes a missing key mean "today's behaviour".
+// Every field means "engine default", so no entry and this object behave identically.
 export const DEFAULT_MODEL_SETTINGS: StoredModelSettings = {
   contextLength: null,
   keepLoaded: false,
@@ -88,25 +54,15 @@ export const DEFAULT_MODEL_SETTINGS: StoredModelSettings = {
 };
 
 export function defaultCacheDir(homedir: string = os.homedir()): string {
-  // llama.cpp's own default when LLAMA_CACHE is unset — sharing it means models
-  // the user already pulled with llama-cli/-hf appear in YouCoded and vice versa
-  // (spec §4.4 / Phase 0 §1 "GGUF models" note).
+  // llama.cpp's own default, so models pulled with llama-cli appear in YouCoded and vice versa.
   return path.join(homedir, '.cache', 'llama.cpp');
 }
 
-// Every member of EngineBackend, and the reason this list has to be complete:
-// readEngineConfig drops a backend that is not in it and reports `null`, which
-// the rest of the app reads as "on the platform default". So a backend missing
-// here does not fail loudly — the user picks it, it saves, and the next launch
-// silently runs Vulkan again. Kept honest by engine-config.test.ts, which
-// round-trips one saved value per member and will not compile if a member is
-// added to the type and not to that test.
+// Must list every EngineBackend: a missing one reads back as null, so the next launch silently runs the
+// platform default. engine-config.test.ts enforces it.
 const BACKENDS: ReadonlySet<string> = new Set(['vulkan', 'cpu', 'metal', 'cuda', 'rocm']);
 
-/** The speed switches as stored, with every missing or malformed key replaced by
- *  its default. A half-written `{ speculative: false }` therefore keeps cache
- *  compression at its default rather than turning BOTH features off — a missing
- *  key means "never chosen", not "off". */
+/** A missing or malformed switch means "never chosen" and takes its default, not "off". */
 function readSpeed(raw: unknown): EngineSpeedSettings {
   const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
   return {
@@ -115,14 +71,8 @@ function readSpeed(raw: unknown): EngineSpeedSettings {
   };
 }
 
-/** One model's stored settings, validated field by field.
- *
- *  WHY every field is checked rather than trusted: this file is a plain JSON
- *  file in the user's home directory that a person can edit, an older build can
- *  have written, and a newer build can extend. A bad value here does not fail
- *  loudly — it is written into the engine's preset file and takes the engine
- *  down at its next spawn (see model-presets.ts), so anything that is not the
- *  shape we expect is dropped back to the default here, at the door. */
+/** One model's stored settings, validated field by field: a bad value in this hand-editable file would
+ *  reach the engine's preset file and take the engine down (model-presets.ts). */
 export function modelSettingsFor(
   modelsSection: unknown, modelId: string,
 ): StoredModelSettings {
@@ -135,10 +85,7 @@ export function modelSettingsFor(
   const layers = e?.gpuLayers === 'auto' ? 'auto' as const
     : typeof e?.gpuLayers === 'number' && Number.isFinite(e.gpuLayers) && e.gpuLayers >= 0
       ? Math.floor(e.gpuLayers) : DEFAULT_MODEL_SETTINGS.gpuLayers;
-  // A dismissal is only usable with the context length it was made at — see
-  // StoredModelSettings. A record missing that number is treated as no
-  // dismissal, which asks the user again rather than silently swallowing a
-  // warning about memory they may not have.
+  // A dismissal without the context length it was made at is ignored, so the memory warning is asked again.
   const dismissed = e?.memoryWarningDismissed;
   const d = dismissed && typeof dismissed === 'object' ? (dismissed as Record<string, unknown>) : null;
   const dLen = typeof d?.contextLength === 'number' && Number.isFinite(d.contextLength) && d.contextLength > 0
@@ -169,8 +116,7 @@ function readModels(raw: unknown): Record<string, StoredModelSettings> {
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
-/** One remembered row, rebuilt field by field. Same reason as modelSettingsFor: the file is plain JSON a
- *  person or an older/newer build can change, and a bad value must never reach the Installed list. */
+/** One remembered row, rebuilt field by field: a bad value in the file must never reach the Installed list. */
 function readSeenRow(raw: unknown): InstalledLocalModel | null {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
   if (!r || typeof r.id !== 'string' || !r.id || !num(r.sizeBytes)) return null;
@@ -231,10 +177,8 @@ export function readEngineConfig(home: NativeHome): EngineConfig {
   };
 }
 
-/** Change the added-folder list and/or the download folder INSIDE the file lock, from the validated
- *  current value (card #333). `change` receives copies and returns the new state; the result is
- *  re-validated through readModelFolders on the way out, so nothing the reader would drop is written.
- *  Returns the state as stored. */
+/** Change the added folders and/or download folder inside the file lock. The result is re-validated, so
+ *  nothing the reader would drop is written. Returns the state as stored. */
 export async function updateModelFolders(
   home: NativeHome,
   change: (cur: { folders: ModelFolderConfig[]; downloadFolder: string | null }) => { folders: ModelFolderConfig[]; downloadFolder: string | null },
@@ -257,12 +201,8 @@ export async function updateModelFolders(
   return result;
 }
 
-/** Drop one model's per-model settings from `engine.models` (design §E2 —
- *  deleteModel prunes it). WHY it matters: a section for a model that no longer
- *  exists renders a ghost row in the router's preset file that can never load
- *  and cannot be removed from the app (model-presets.ts says so), and a
- *  re-download of the same model would silently inherit the deleted copy's
- *  context length and flags. No-op when there is nothing to prune. */
+/** Drop one model's settings on delete: a leftover section becomes an unremovable ghost row in the preset
+ *  file, and a re-download would inherit the old context length and flags. */
 export async function removeModelSettings(home: NativeHome, modelId: string): Promise<void> {
   await home.mutateJson(FILE, (cur) => {
     const file = (cur && typeof cur === 'object' ? cur : { v: 1 }) as any;
@@ -273,17 +213,11 @@ export async function removeModelSettings(home: NativeHome, modelId: string): Pr
   });
 }
 
-/** Merge a patch into the `engine` section, ONE LEVEL DEEP.
- *
- *  WARNING for whoever wires the per-model settings dialog: passing `models`
- *  here REPLACES the whole section, losing every model the patch does not
- *  mention. Nothing does that today (no shipped caller passes `models`), but a
- *  save that writes one model's settings needs a merging writer of its own, the
- *  way `updateEngineSpeed` below merges the speed object inside the lock. */
+/** Merge a patch into the `engine` section, ONE LEVEL DEEP: passing `models` or `speed` replaces that whole
+ *  object. Use updateModelSettings / updateEngineSpeed for those. */
 export async function updateEngineConfig(home: NativeHome, patch: Partial<EngineConfig>): Promise<void> {
   await home.mutateJson(FILE, (cur) => {
-    // Preserve sibling top-level keys — config.json will grow other sections
-    // (Plan C model stats, later phases). Only the engine object is merged.
+    // Preserve sibling top-level keys.
     const file = (cur && typeof cur === 'object' ? cur : { v: 1 }) as any;
     if (typeof file.v !== 'number') file.v = 1;
     file.engine = { ...(file.engine ?? {}), ...patch };
@@ -291,29 +225,13 @@ export async function updateEngineConfig(home: NativeHome, patch: Partial<Engine
   });
 }
 
-/** What `updateModelSettings` accepts. Spelled out rather than
- *  `Partial<StoredModelSettings>` because two of the fields need a way to say
- *  "remove this": `pendingApply` is `true | undefined` on the stored shape, so a
- *  Partial of it has no value that means "the change has landed", and
- *  `lastLoadError` needs one that means "it loaded fine this time". `false` and
- *  `null` are those values; an ABSENT key still means "leave it alone". */
+/** `pendingApply: false` and `lastLoadError: null` mean "remove"; an absent key means "leave alone". */
 export type ModelSettingsPatch =
   Partial<Omit<StoredModelSettings, 'pendingApply' | 'lastLoadError'>>
   & { pendingApply?: boolean; lastLoadError?: string | null };
 
-/** Merge a patch into ONE model's `engine.models[modelId]`, and hand back that
- *  model's settings as they now stand.
- *
- *  WHY this exists rather than `updateEngineConfig({ models })`: that merge is
- *  one level deep, so writing one model through it would REPLACE the whole
- *  `models` section and silently delete every other model's settings — the
- *  warning above updateEngineConfig is about exactly this call site. The merge
- *  happens INSIDE mutateJson, under the same lock as the write (the way
- *  updateEngineSpeed merges the speed object), so two windows saving different
- *  models at the same moment cannot lose one another's answer.
- *
- *  Everything is re-validated on the way out through modelSettingsFor, so a
- *  patch cannot put a shape in the file that the reader would later drop. */
+/** Merge a patch into ONE model's settings and return them. The merge happens under the file lock so two
+ *  windows cannot lose each other's save, and the result is re-validated. */
 export async function updateModelSettings(
   home: NativeHome, modelId: string, patch: ModelSettingsPatch,
 ): Promise<StoredModelSettings> {
@@ -323,14 +241,12 @@ export async function updateModelSettings(
     if (typeof file.v !== 'number') file.v = 1;
     const engine = (file.engine ?? {}) as any;
     const models = engine.models && typeof engine.models === 'object' ? engine.models : {};
-    // Start from the VALIDATED current value, not the raw one: a half-written
-    // field left by a hand edit is dropped here rather than carried forward.
+    // Start from the VALIDATED value, so a half-written hand edit is not carried forward.
     const merged: Record<string, unknown> = { ...modelSettingsFor(models, modelId) };
     for (const [key, value] of Object.entries(patch)) {
       if (value !== undefined) merged[key] = value;
     }
-    // The two "remove me" values. Written as absent keys rather than as `false`
-    // / `null` so the file says only what is true of this model.
+    // "Remove" values are written as absent keys.
     if (merged.pendingApply !== true) delete merged.pendingApply;
     if (typeof merged.lastLoadError !== 'string' || !merged.lastLoadError.trim()) delete merged.lastLoadError;
     if (merged.noMtp !== true) delete merged.noMtp;
@@ -344,15 +260,7 @@ export async function updateModelSettings(
   return result;
 }
 
-/** Merge a PARTIAL speed patch into `engine.speed`.
- *
- *  WHY this is not just `updateEngineConfig({ speed })`: that merge is one level
- *  deep, so writing `{ speculative: false }` through it would replace the whole
- *  speed object and silently take cache compression down with it. The read side
- *  would then hand back the default for the key that vanished, so the user would
- *  see the switch they never touched flip back on by itself. The merge happens
- *  INSIDE mutateJson, under the same lock as the write, so two windows changing
- *  a switch at the same moment cannot lose one another's answer. */
+/** Merge a PARTIAL speed patch under the file lock, so changing one switch never resets the other. */
 export async function updateEngineSpeed(
   home: NativeHome, patch: Partial<EngineSpeedSettings>,
 ): Promise<void> {
@@ -360,10 +268,8 @@ export async function updateEngineSpeed(
     const file = (cur && typeof cur === 'object' ? cur : { v: 1 }) as any;
     if (typeof file.v !== 'number') file.v = 1;
     const engine = (file.engine ?? {}) as any;
-    // WHY only the keys already stored, not readSpeed()'s filled-in object: filling
-    // in the defaults froze them into the file, so a switch the user never touched
-    // could never follow a later change of default (compressCache did, b13146).
-    // A missing key keeps meaning "never chosen".
+    // Only stored keys, never readSpeed()'s filled-in defaults: those would freeze into the file and an
+    // untouched switch could not follow a later change of default.
     const stored: Partial<EngineSpeedSettings> = {};
     const s = engine.speed && typeof engine.speed === 'object' ? engine.speed : {};
     if (typeof s.speculative === 'boolean') stored.speculative = s.speculative;

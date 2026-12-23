@@ -2,10 +2,7 @@ import { describe, it, expect } from 'vitest';
 // The test-engine is plain .mjs; tsc resolves it via allowJs, so no directive is needed.
 import { comparisonNoiseWarning } from '../test-engine/harness-eval.mjs';
 
-// WHY this exists (2026-09-05): a session paid for an 8-cell before/after run at
-// one run per cell, reported the gap as a finding, and had to retract it — a
-// re-run of the SAME builds moved the judged scores by as much as the effect.
-// The report said "one run is noise" in prose and prose did not stop it.
+// WHY: at one run per cell, re-running the SAME builds moves judged scores as much as a real effect.
 const cells = (...builds: string[]) => builds.map((buildId, i) => ({ buildId, cellId: `c${i}` }));
 
 describe('comparisonNoiseWarning', () => {

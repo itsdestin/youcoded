@@ -5,12 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { decode } from '../../src/main/mesh/crypto/cbor';
 import { Existing, NewDevice, type AddPromptInfo, type ExistingOptions, type ExistingState, type MergeDeclaration } from '../../src/main/mesh/crypto/pairing';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
-import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, verifyRosterLog, type SignedEntry } from '../../src/main/mesh/crypto/roster';
+import { encodeEntry, makeAddEntry, makeGenesisEntry, makeRemoveEntry, seenForNextEntry, verifyRosterLog, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { toHex } from '../../src/main/mesh/crypto/bytes';
-import { JoinRefused, classifyMoved, legacySetIds, makeAcceptEntry, makeMergeEntry, makeMovedEntry, makeWelcomeEntry, movedBody, planJoin, readWelcome, removalsToReissue, welcomeBody } from '../../src/main/mesh/join-sets';
-import { signApproval } from '../../src/main/mesh/crypto/join-approval';
-import { RosterVerifier } from '../../src/main/mesh/crypto/roster';
+import { JoinRefused, carryOver, legacySetIds, makeMovedEntry, movedBody, readNote } from '../../src/main/mesh/join-sets';
 
 interface Set { ids: DeviceIdentity[]; log: SignedEntry[]; setId: Buffer; secret: Buffer }
 /** A set of `n` devices: the first creates it, every device may admit at most 4 (the roster's own limit), so later ones are admitted by earlier ones. */
@@ -59,6 +57,16 @@ function setup(host: Set, join: Set, o: { host?: number; joiner?: number; hostOp
 }
 
 describe('two people must both say yes', () => {
+  it('the host\'s person is told which of their devices this join removes (the joining set removed them)', () => {
+    const X = makeSet(2, 'X'); const Y = makeSet(1, 'Y');
+    Y.log.push(makeAddEntry(Y.ids[0], { name: 'X1', platform: 'linux', signKey: X.ids[1].signKey, agreeKey: X.ids[1].agreeKey }, seenForNextEntry(Y.log, Y.ids[0].deviceId), 20));
+    Y.log.push(makeRemoveEntry(Y.ids[0], X.ids[1].deviceId, seenForNextEntry(Y.log, Y.ids[0].deviceId), 21));
+    const r = setup(X, Y);
+    r.pipe();
+    expect(r.prompts[0].joining!.willRemove.map((d) => d.name)).toEqual(['X1']);
+  });
+
+
   it('yes and yes: the host admits the joiner and the welcome arrives; the prompt listed the joining set\'s devices and counts, the offer listed the host\'s', () => {
     const X = makeSet(2, 'X'); const Y = makeSet(3, 'Y');
     const r = setup(X, Y);
@@ -69,7 +77,7 @@ describe('two people must both say yes', () => {
     expect(r.N.result && r.N.result.ok).toBe(true);
     expect(r.added).toHaveLength(1);
     const ok = r.N.result as Extract<typeof r.N.result, { ok: true }>;
-    expect(verifyRosterLog(ok.roster).active().length).toBe(3); // X's two plus the joiner (its companions come later, signed by itself)
+    expect(verifyRosterLog(ok.roster).active().length).toBe(3); // X's two plus the joiner (which adds its own set's devices afterwards)
   });
 
   it('the host says no: the joiner is never offered anything, nothing is added', () => {
@@ -149,18 +157,15 @@ describe('a join that cannot work is refused by name before anyone is asked', ()
     expect(r.N.refusal).toBeFalsy();
     expect(r.N.result && r.N.result.ok).toBe(true);
   });
-  it('a companion this set already knows (even a removed one) is refused: a removed device cannot come back through someone else\'s set', () => {
+  it('a device both sets list, or one this set removed, is no reason to refuse (a removed one simply stays removed)', () => {
     const X = makeSet(2, 'X'); const Y = makeSet(2, 'Y');
-    // X added Y1's key at some time and removed it
-    const gone = Y.ids[1];
-    X.log.push(makeAddEntry(X.ids[0], { name: 'Gone', platform: 'linux', signKey: gone.signKey, agreeKey: gone.agreeKey }, seenForNextEntry(X.log, X.ids[0].deviceId), 50));
-    X.log.push(makeRemoveEntry(X.ids[0], gone.deviceId, seenForNextEntry(X.log, X.ids[0].deviceId), 51));
-    const r = setup(X, Y, { joiner: 0 });
+    X.log.push(makeAddEntry(X.ids[0], { name: 'Y1', platform: 'linux', signKey: Y.ids[1].signKey, agreeKey: Y.ids[1].agreeKey }, seenForNextEntry(X.log, X.ids[0].deviceId), 50));
+    X.log.push(makeRemoveEntry(X.ids[0], Y.ids[1].deviceId, seenForNextEntry(X.log, X.ids[0].deviceId), 51));
+    const r = setup(X, Y);
     r.pipe();
-    expect(r.N.refusal?.why).toBe('device-known');
-    expect(r.prompts).toHaveLength(0);
-    expect(r.added).toHaveLength(0);
+    expect(r.N.result && r.N.result.ok).toBe(true);
   });
+
   it('a joiner this set has removed is refused', () => {
     const X = makeSet(2, 'X'); const Y = makeSet(1, 'Y');
     const j = Y.ids[0];
@@ -204,234 +209,99 @@ describe('what one person agreed to is what is delivered', () => {
 });
 
 
-/** Everything a real join produces, built by hand at roster level: X = the host set, Y = the joining set (J = Y.ids[jIdx]); `declared` is what J sent in its hello. */
-function join(o: { x?: number; y?: number; jIdx?: number; declared?: SignedEntry[]; approvalCompanions?: Buffer[] } = {}) {
-  const X = makeSet(o.x ?? 2, 'X'); const Y = makeSet(o.y ?? 3, 'Y');
-  const J = Y.ids[o.jIdx ?? 1]; const H = X.ids[X.ids.length - 1];
-  const declared = o.declared ?? Y.log;
-  const dv = verifyRosterLog(declared);
-  const comps = dv.active().filter((d) => !d.deviceId.equals(J.deviceId));
-  const xv = verifyRosterLog(X.log);
-  const approval = signApproval(H, { hostSet: X.setId, joinerSet: Y.setId, joiner: J.deviceId, companions: o.approvalCompanions ?? comps.map((d) => d.deviceId), hostDevices: xv.active().map((d) => d.deviceId), at: 55 });
-  const welcome = [...X.log, makeAddEntry(H, { name: 'J', platform: 'linux', signKey: J.signKey, agreeKey: J.agreeKey }, seenForNextEntry(X.log, H.deviceId), 60)];
-  const plan = planJoin({ me: J, declared, welcomeRoster: welcome, approval, secrets: new Map([[1, X.secret]]), stmts: new Map(), now: 70 });
-  const moved = makeMovedEntry(J, movedBody({ plan }), seenForNextEntry(Y.log, J.deviceId), 80);
-  const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
-  return { X, Y, J, H, plan, moved, v, welcome, approval };
+// ---------------------------------------------------------------- what one set writes into the other, and the note
+/** X with the joiner (Y's first device) already admitted by X's first device: what the welcome carries. */
+function welcomed(X: Set, J: DeviceIdentity): SignedEntry[] {
+  return [...X.log, makeAddEntry(X.ids[0], { name: 'J', platform: 'linux', signKey: J.signKey, agreeKey: J.agreeKey }, seenForNextEntry(X.log, X.ids[0].deviceId), 100)];
 }
+const remove = (s: Set, by: number, target: number): void => { s.log.push(makeRemoveEntry(s.ids[by], s.ids[target].deviceId, seenForNextEntry(s.log, s.ids[by].deviceId), 60)); };
+const activeNames = (log: SignedEntry[]): string[] => verifyRosterLog(log).active().map((d) => d.name).sort();
+function noteFrom(Y: Set, X: Set, o: { by?: number } = {}): { entry: SignedEntry; roster: SignedEntry[] } {
+  const me = Y.ids[o.by ?? 0];
+  const c = carryOver({ me, old: Y.log, into: welcomed(X, me), now: 200 });
+  const devices = verifyRosterLog(Y.log).active().filter((d) => !d.deviceId.equals(me.deviceId));
+  const body = movedBody({ me, to: X.setId, roster: c.roster, devices, secrets: new Map([[1, X.secret]]), stmts: new Map() });
+  return { entry: makeMovedEntry(me, body, seenForNextEntry(Y.log, me.deviceId), 201), roster: c.roster };
+}
+const readBy = (Y: Set, i: number, entry: SignedEntry): ReturnType<typeof readNote> => readNote({ entry, me: Y.ids[i], v: verifyRosterLog([...Y.log, entry]) });
 
-describe('planning the merged roster', () => {
-  it('signs one merge entry (no companion is added yet: each is added only after it says yes) and the whole log verifies', () => {
-    const w = join();
-    expect(w.plan.companions.map((c) => c.name).sort()).toEqual(['Y0', 'Y2']);
-    expect(w.plan.legacy.map((s) => s.toString('hex'))).toEqual([w.Y.setId.toString('hex')]);
-    const v = verifyRosterLog(w.plan.roster);
-    expect(v.active().length).toBe(3); // X's two plus J
-    expect(v.voided.size).toBe(0);
-    expect(() => planJoin({ me: w.J, declared: w.Y.log, welcomeRoster: w.Y.log, approval: w.approval, secrets: new Map(), stmts: new Map(), now: 1 })).toThrow(JoinRefused);
-    expect(() => planJoin({ me: w.J, declared: w.Y.log, welcomeRoster: w.welcome, approval: undefined, secrets: new Map(), stmts: new Map(), now: 1 })).toThrow(JoinRefused);
+describe('what the joining device writes into the other set', () => {
+  it('every device of its set, every removal it knows of, and one merge naming its set; only what the relay knows of is for the relay', () => {
+    const X = makeSet(2, 'X'); const Y = makeSet(4, 'Y');
+    remove(Y, 0, 3);
+    const c = carryOver({ me: Y.ids[0], old: Y.log, into: welcomed(X, Y.ids[0]), now: 200 });
+    expect(activeNames(c.roster)).toEqual(['J', 'X0', 'X1', 'Y1', 'Y2']);
+    const v = verifyRosterLog(c.roster);
+    expect(v.removed.has(toHex(Y.ids[3].deviceId))).toBe(true);
+    expect(legacySetIds(c.roster, v)).toEqual([Y.setId]);
+    expect(c.added.map((d) => d.name).sort()).toEqual(['Y1', 'Y2']);
+    expect(c.tellRelay).toHaveLength(2); // the two adds; never anything about the device the surviving set had not heard of
+    // writing it again (a follower of the same note) changes nothing
+    const again = carryOver({ me: Y.ids[1], old: Y.log, into: c.roster, now: 300 });
+    expect(again.roster).toHaveLength(c.roster.length);
   });
-});
 
-describe('KIDNAP: a companion acts on a moved entry only when the host set\'s own evidence is there', () => {
-  it('a genuine, evidenced entry is an invitation naming who moved it, the set, and the devices this companion has never seen', () => {
-    const w = join(); const C = w.Y.ids[2];
-    const verdict = classifyMoved({ entry: w.moved, me: C, v: w.v });
-    expect(verdict?.kind).toBe('invite');
-    if (verdict?.kind !== 'invite') return;
-    expect(verdict.invite.fromName).toBe('Y1');
-    expect(verdict.invite.toSetId.equals(w.X.setId)).toBe(true);
-    expect(verdict.invite.devices.filter((d) => !d.known).map((d) => d.name).sort()).toEqual(['X0', 'X1']); // the host set's devices are new to it (J, the one that moved it, is a device it knows)
-    expect(verdict.invite.devices.find((d) => d.name === 'Y2')!.known).toBe(true);
-    expect(verdict.invite.devices.every((d) => /^[0-9a-f]{8}$/.test(d.fingerprint))).toBe(true);
-  });
-  it('the reviewer\'s forgery (a member builds an attacker set and signs a moved entry with no host evidence) is refused', () => {
-    const Y = makeSet(4, 'Y'); const M = Y.ids[2];
-    const atk = generateIdentity();
-    const z = [makeGenesisEntry(atk, 'attacker-box', 'linux', 1)];
-    z.push(makeAddEntry(atk, { name: 'M', platform: 'linux', signKey: M.signKey, agreeKey: M.agreeKey }, seenForNextEntry(z, atk.deviceId), 2));
-    const forged = makeMovedEntry(M, { to: setIdFor(atk.signKey), roster: z.map((e) => ({ id: e.id, kind: e.kind, device: e.device, chat: e.chat, body: e.body, seen: e.seen, at: e.at, signature: e.signature })), approval: Buffer.alloc(10), list: [Y.ids[0].deviceId] } as never, seenForNextEntry(Y.log, M.deviceId), 100);
-    const v = new RosterVerifier(); for (const e of [...Y.log, forged]) v.add(e);
-    expect(classifyMoved({ entry: forged, me: Y.ids[0], v })).toBeNull();
-  });
-  it('even a forgery that carries a perfect-looking approval of the member\'s OWN set is only an invitation (it names the unseen devices), never an automatic move', () => {
-    // M is the host of its own set Z: it signs the approval, the admission and the merge itself. Nothing signed proves Z is the owner's: the person is asked, and every device of Z is "unseen".
-    const Y = makeSet(3, 'Y'); const M = Y.ids[1];
-    const Z = makeSet(2, 'Z'); const hostZ = Z.ids[1];
-    const comps = [Y.ids[0], Y.ids[2]].map((d) => d.deviceId);
-    const approval = signApproval(hostZ, { hostSet: Z.setId, joinerSet: Y.setId, joiner: M.deviceId, companions: comps, hostDevices: [Z.ids[0].deviceId, hostZ.deviceId], at: 5 });
-    const welcome = [...Z.log, makeAddEntry(hostZ, { name: 'M', platform: 'linux', signKey: M.signKey, agreeKey: M.agreeKey }, seenForNextEntry(Z.log, hostZ.deviceId), 6)];
-    const plan = planJoin({ me: M, declared: Y.log, welcomeRoster: welcome, approval, secrets: new Map([[1, Z.secret]]), stmts: new Map(), now: 7 });
-    const moved = makeMovedEntry(M, movedBody({ plan }), seenForNextEntry(Y.log, M.deviceId), 8);
-    const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
-    const verdict = classifyMoved({ entry: moved, me: Y.ids[0], v });
-    expect(verdict?.kind).toBe('invite');
-    if (verdict?.kind === 'invite') expect(verdict.invite.devices.filter((d) => !d.known).map((d) => d.name).sort()).toEqual(['Z0', 'Z1']);
-  });
-  it('an approval signed by a device that is not a member of the carried roster, or naming another joiner, another joining set or another list, is refused', () => {
-    const w = join(); const C = w.Y.ids[2];
-    const stranger = generateIdentity();
-    const bad = (approval: Buffer): boolean => {
-      const plan = { ...w.plan, approval };
-      const m = makeMovedEntry(w.J, movedBody({ plan }), seenForNextEntry(w.Y.log, w.J.deviceId), 81);
-      const v = new RosterVerifier(); for (const e of [...w.Y.log, m]) v.add(e);
-      return classifyMoved({ entry: m, me: C, v }) === null;
-    };
-    const base = { hostSet: w.X.setId, joinerSet: w.Y.setId, joiner: w.J.deviceId, companions: [w.Y.ids[0].deviceId, C.deviceId], hostDevices: [], at: 1 };
-    expect(bad(signApproval(stranger, base))).toBe(true);
-    expect(bad(signApproval(w.H, { ...base, joiner: C.deviceId }))).toBe(true);
-    expect(bad(signApproval(w.H, { ...base, joinerSet: w.X.setId }))).toBe(true);
-    expect(bad(signApproval(w.H, { ...base, companions: [C.deviceId] }))).toBe(true); // the list in the entry is Y0 and Y2
-    expect(bad(signApproval(w.H, base))).toBe(false); // control: the right approval passes
-  });
-  it('an entry whose carried roster has no admission of the signer by the approving host, or no merge entry naming this set, is refused', () => {
-    const w = join(); const C = w.Y.ids[2];
-    const noMerge = w.plan.roster.filter((e) => e.kind !== 'merge');
-    const m1 = makeMovedEntry(w.J, movedBody({ plan: { ...w.plan, roster: noMerge } }), seenForNextEntry(w.Y.log, w.J.deviceId), 82);
-    const v1 = new RosterVerifier(); for (const e of [...w.Y.log, m1]) v1.add(e);
-    expect(classifyMoved({ entry: m1, me: C, v: v1 })).toBeNull();
-    const otherMerge = [...noMerge, makeMergeEntry(w.J, [Buffer.alloc(32, 3)], seenForNextEntry(noMerge, w.J.deviceId), 83)];
-    const m2 = makeMovedEntry(w.J, movedBody({ plan: { ...w.plan, roster: otherMerge } }), seenForNextEntry(w.Y.log, w.J.deviceId), 84);
-    const v2 = new RosterVerifier(); for (const e of [...w.Y.log, m2]) v2.add(e);
-    expect(classifyMoved({ entry: m2, me: C, v: v2 })).toBeNull();
-  });
-  it('an entry from a member REMOVED before it was read is ignored; so is one for a device that is no longer a member, the signer itself, or an outsider', () => {
-    const w = join(); const C = w.Y.ids[2]; const D = w.Y.ids[0];
-    const rm = makeRemoveEntry(D, w.J.deviceId, seenForNextEntry(w.Y.log, D.deviceId), 75);
-    const v = new RosterVerifier(); for (const e of [...w.Y.log, rm, w.moved]) v.add(e);
-    expect(classifyMoved({ entry: w.moved, me: C, v })).toBeNull();
-    const rmC = makeRemoveEntry(D, C.deviceId, seenForNextEntry(w.Y.log, D.deviceId), 75);
-    const v2 = new RosterVerifier(); for (const e of [...w.Y.log, rmC, w.moved]) v2.add(e);
-    expect(classifyMoved({ entry: w.moved, me: C, v: v2 })).toBeNull();
-    expect(classifyMoved({ entry: w.moved, me: w.J, v: w.v })).toBeNull();
-    expect(classifyMoved({ entry: w.moved, me: generateIdentity(), v: w.v })).toBeNull();
-  });
-  it('an entry signed by an outsider cannot even join the roster', () => {
-    const w = join(); const stranger = generateIdentity();
-    const forged = makeMovedEntry(stranger, movedBody({ plan: w.plan }), seenForNextEntry(w.Y.log, stranger.deviceId), 90);
-    const v = new RosterVerifier(); for (const e of w.Y.log) v.add(e);
-    expect(() => v.add(forged)).toThrow();
-  });
-});
-
-describe('LATE COMPANION: only the declared list is ever brought', () => {
-  it('a device admitted to the old set after the declaration is not in the list: the plan still moves exactly the declared devices, and the late device is told it was left behind by name', () => {
-    const Y = makeSet(3, 'Y'); // J = Y1, declared = Y.log ; then Y2 admits a late device
-    const late = generateIdentity();
-    const addLate = makeAddEntry(Y.ids[2], { name: 'late', platform: 'linux', signKey: late.signKey, agreeKey: late.agreeKey }, seenForNextEntry(Y.log, Y.ids[2].deviceId), 40);
-    const X = makeSet(2, 'X'); const J = Y.ids[1]; const H = X.ids[1];
-    const comps = [Y.ids[0], Y.ids[2]].map((d) => d.deviceId);
-    const approval = signApproval(H, { hostSet: X.setId, joinerSet: Y.setId, joiner: J.deviceId, companions: comps, hostDevices: verifyRosterLog(X.log).active().map((d) => d.deviceId), at: 5 });
-    const welcome = [...X.log, makeAddEntry(H, { name: 'J', platform: 'linux', signKey: J.signKey, agreeKey: J.agreeKey }, seenForNextEntry(X.log, H.deviceId), 6)];
-    // J's own roster NOW includes the late device, but the plan is built from what J DECLARED
-    const plan = planJoin({ me: J, declared: Y.log, welcomeRoster: welcome, approval, secrets: new Map([[1, X.secret]]), stmts: new Map(), now: 7 });
-    expect(plan.companions.map((c) => c.name).sort()).toEqual(['Y0', 'Y2']);
-    const moved = makeMovedEntry(J, movedBody({ plan }), seenForNextEntry([...Y.log, addLate], J.deviceId), 8);
-    const v = new RosterVerifier(); for (const e of [...Y.log, addLate, moved]) v.add(e);
-    const verdict = classifyMoved({ entry: moved, me: late, v });
-    expect(verdict).toMatchObject({ kind: 'left-behind', fromName: 'Y1' });
-    // and a listed companion is unaffected
-    expect(classifyMoved({ entry: moved, me: Y.ids[2], v })?.kind).toBe('invite');
-  });
-  it('a host approval that names a different list than the joiner declared ends the pairing (the joiner refuses; nothing is stored)', () => {
+  it('a device one side removed does not come back through the other: listed there it is removed, and removed there it is not added', () => {
     const X = makeSet(1, 'X'); const Y = makeSet(3, 'Y');
-    const r = setup(X, Y, { joiner: 1 });
-    // the host's person approved Y as declared; make the joiner declare something else than it was approved on by editing what the joiner thinks it declared
-    r.pipe();
-    expect(r.N.result && r.N.result.ok).toBe(true);
-    const ok = r.N.result as Extract<typeof r.N.result, { ok: true }>;
-    expect(ok.approval).toBeDefined();
-    expect(() => planJoin({ me: Y.ids[1], declared: Y.log.slice(0, 2), welcomeRoster: ok.roster, approval: ok.approval, secrets: ok.secrets, stmts: ok.stmts, now: 1 })).not.toThrow(); // (the pairing layer already compared the lists)
+    const asX = (i: number, name: string): void => { X.log.push(makeAddEntry(X.ids[0], { name, platform: 'linux', signKey: Y.ids[i].signKey, agreeKey: Y.ids[i].agreeKey }, seenForNextEntry(X.log, X.ids[0].deviceId), 50)); };
+    asX(1, 'Y1'); asX(2, 'Y2');
+    X.log.push(makeRemoveEntry(X.ids[0], Y.ids[2].deviceId, seenForNextEntry(X.log, X.ids[0].deviceId), 51));
+    remove(Y, 0, 1);
+    const c = carryOver({ me: Y.ids[0], old: Y.log, into: welcomed(X, Y.ids[0]), now: 200 });
+    expect(activeNames(c.roster)).toEqual(['J', 'X0']);
+    expect(c.added).toHaveLength(0);
+    expect(c.tellRelay).toHaveLength(1); // the removal of Y1, which the relay of the surviving set knows
+  });
+
+  it('more than 16 devices is refused by name, and the same set cannot be moved into itself', () => {
+    const X = makeSet(10, 'X'); const Y = makeSet(8, 'Y');
+    expect(() => carryOver({ me: Y.ids[0], old: Y.log, into: welcomed(X, Y.ids[0]), now: 200 })).toThrow(JoinRefused);
+    expect(() => carryOver({ me: X.ids[0], old: X.log, into: X.log, now: 200 })).toThrow(/same-set/);
   });
 });
 
-describe('NO SECRET BEFORE A YES', () => {
-  it('the moved entry carries no secret at all; the welcome is a different entry, sealed to the companion alone, built only after its accept entry', () => {
-    const w = join(); const C = w.Y.ids[2];
-    const body = w.moved.body as { [k: string]: unknown };
-    expect(Object.keys(body).sort()).toEqual(['approval', 'list', 'roster', 'to']); // no `offers`, no `secrets`
-    // a companion that declines never gets a welcome: with only a decline entry nothing can be opened
-    const accept = makeAcceptEntry(C, w.moved.id, w.X.setId, seenForNextEntry([...w.Y.log, w.moved], C.deviceId), 90);
-    const comp = verifyRosterLog(w.Y.log).devices.get(toHex(C.deviceId))!;
-    const merged = [...w.plan.roster, makeAddEntry(w.J, { name: comp.name, platform: comp.platform, signKey: comp.signKey, agreeKey: comp.agreeKey }, seenForNextEntry(w.plan.roster, w.J.deviceId), 95)];
-    const wb = welcomeBody({ me: w.J, to: w.X.setId, accept: accept.id, roster: merged, companion: comp, secrets: new Map([[1, w.X.secret]]), stmts: new Map() });
-    const wEntry = makeWelcomeEntry(w.J, wb, seenForNextEntry(w.Y.log, w.J.deviceId), 96);
-    const acc = { moved: toHex(w.moved.id), from: toHex(w.J.deviceId), to: toHex(w.X.setId), accept: toHex(accept.id) };
-    const got = readWelcome({ entry: wEntry, me: C, accepted: acc });
-    expect(got?.secrets.get(1)?.equals(w.X.secret)).toBe(true);
-    // nobody else can open it, and it answers only the accept it names, from the device that invited
-    expect(readWelcome({ entry: wEntry, me: w.Y.ids[0], accepted: acc })).toBeNull();
-    expect(readWelcome({ entry: wEntry, me: C, accepted: { ...acc, accept: toHex(w.moved.id) } })).toBeNull();
-    expect(readWelcome({ entry: wEntry, me: C, accepted: { ...acc, from: toHex(w.Y.ids[0].deviceId) } })).toBeNull();
+describe('a device reads a note', () => {
+  it('follows with the secrets sealed to it; another device\'s are not readable to it', () => {
+    const X = makeSet(1, 'X'); const Y = makeSet(3, 'Y');
+    const { entry } = noteFrom(Y, X);
+    const got = readBy(Y, 1, entry);
+    expect(got && got !== 'missed' && got.secrets.get(1)!.equals(X.secret)).toBe(true);
+    expect(encodeEntry(entry).includes(X.secret)).toBe(false);
+    expect(readNote({ entry, me: generateIdentity(), v: verifyRosterLog([...Y.log, entry]) })).toBeNull();
+  });
+  it('a device the note was not written for is told apart from a bad note', () => {
+    const X = makeSet(1, 'X'); const Y = makeSet(2, 'Y');
+    const { entry } = noteFrom(Y, X);
+    const late = generateIdentity();
+    Y.log.push(makeAddEntry(Y.ids[0], { name: 'late', platform: 'linux', signKey: late.signKey, agreeKey: late.agreeKey }, seenForNextEntry(Y.log, Y.ids[0].deviceId), 250));
+    expect(readNote({ entry, me: late, v: verifyRosterLog([...Y.log, entry]) })).toBe('missed');
+  });
+  it('a note whose writer has been removed here, or read by a device removed here, moves nobody', () => {
+    const X = makeSet(1, 'X'); const Y = makeSet(3, 'Y');
+    const { entry } = noteFrom(Y, X);
+    Y.log.push(entry);
+    remove(Y, 1, 0);
+    expect(readNote({ entry, me: Y.ids[1], v: verifyRosterLog(Y.log) })).toBeNull();
+    const Z = makeSet(3, 'Z');
+    const n = noteFrom(Z, X);
+    Z.log.push(n.entry);
+    remove(Z, 1, 2);
+    expect(readNote({ entry: n.entry, me: Z.ids[2], v: verifyRosterLog(Z.log) })).toBeNull();
+  });
+  it('a list that does not hold the writer\'s merge of this set moves nobody', () => {
+    const X = makeSet(1, 'X'); const Y = makeSet(2, 'Y');
+    const me = Y.ids[0];
+    const plain = welcomed(X, me); // no merge entry
+    const body = movedBody({ me, to: X.setId, roster: plain, devices: [verifyRosterLog(Y.log).devices.get(toHex(Y.ids[1].deviceId))!], secrets: new Map([[1, X.secret]]), stmts: new Map() });
+    expect(readBy(Y, 1, makeMovedEntry(me, body, seenForNextEntry(Y.log, me.deviceId), 201))).toBeNull();
   });
 });
 
-describe('JOINER REMOVED LATER: the absorbed set ids stay good', () => {
-  it('a merge entry stays effective when its signer is removed afterwards, and a merge a member makes up changes no id anybody could claim', () => {
-    const X = makeSet(3, 'X'); const J = X.ids[2]; const real = [Buffer.alloc(32, 5)];
-    const e = makeMergeEntry(J, real, seenForNextEntry(X.log, J.deviceId), 50);
-    const rm = makeRemoveEntry(X.ids[0], J.deviceId, seenForNextEntry([...X.log, e], X.ids[0].deviceId), 60);
-    const l1 = [...X.log, e]; const l2 = [...X.log, e, rm];
-    expect([legacySetIds(l1, verifyRosterLog(l1)).length, legacySetIds(l2, verifyRosterLog(l2)).length]).toEqual([1, 1]);
-  });
-});
-
-describe('what a companion removed in the old set can and cannot do', () => {
-  it('a removal a device signed in its old set is repeated in the new set by that device', () => {
-    const w = join(); const C = w.Y.ids[2]; const D = w.Y.ids[0];
-    const rm = makeRemoveEntry(D, C.deviceId, seenForNextEntry(w.Y.log, D.deviceId), 75);
-    const withC = [...w.plan.roster, makeAddEntry(w.J, { name: 'Y2', platform: 'linux', signKey: C.signKey, agreeKey: C.agreeKey }, seenForNextEntry(w.plan.roster, w.J.deviceId), 90)];
-    expect(removalsToReissue({ me: D, oldRoster: [...w.Y.log, rm], newRoster: withC })).toEqual([toHex(C.deviceId)]);
-    expect(removalsToReissue({ me: w.J, oldRoster: [...w.Y.log, rm], newRoster: withC })).toEqual([]);
-  });
-});
-
-describe('the prompt shows only what this device itself knows', () => {
-  it('a destination made only of devices this device already knows is refused (F2: "all known" would show nothing to read)', () => {
-    const Y = makeSet(3, 'Y'); const J = Y.ids[1];
-    const hostOwn = generateIdentity();
-    // the member's "host set" is its own set of one: only J (familiar) is in it
-    const Z = [makeGenesisEntry(J, 'J', 'linux', 1)];
-    const comps = [Y.ids[0].deviceId, Y.ids[2].deviceId];
-    const approval = signApproval(J, { hostSet: setIdFor(J.signKey), joinerSet: Y.setId, joiner: J.deviceId, companions: comps, hostDevices: [J.deviceId], at: 5 });
-    void hostOwn;
-    const roster = [...Z, makeMergeEntry(J, [Y.setId], seenForNextEntry(Z, J.deviceId), 7)];
-    const moved = makeMovedEntry(J, { to: setIdFor(J.signKey), roster: roster.map((e) => ({ id: e.id, kind: e.kind, device: e.device, chat: e.chat, body: e.body, seen: e.seen, at: e.at, signature: e.signature })), approval, list: comps } as never, seenForNextEntry(Y.log, J.deviceId), 8);
-    const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
-    expect(classifyMoved({ entry: moved, me: Y.ids[0], v })).toBeNull();
-  });
-  it('names and the familiar flag come from this device\'s own roster: a known device keeps its own name whatever the sender carried; only an unknown device shows the carried name', () => {
-    const Y = makeSet(3, 'Y'); const J = Y.ids[1]; const A = Y.ids[0]; const C = Y.ids[2];
-    const Z = generateIdentity();
-    const zl = [makeGenesisEntry(Z, 'Z0', 'linux', 1)];
-    zl.push(makeAddEntry(Z, { name: 'Dad\'s iPad', platform: 'linux', signKey: A.signKey, agreeKey: A.agreeKey }, seenForNextEntry(zl, Z.deviceId), 2)); // A relabelled
-    zl.push(makeAddEntry(Z, { name: 'J', platform: 'linux', signKey: J.signKey, agreeKey: J.agreeKey }, seenForNextEntry(zl, Z.deviceId), 3));
-    const comps = [A.deviceId, C.deviceId];
-    const approval = signApproval(Z, { hostSet: setIdFor(Z.signKey), joinerSet: Y.setId, joiner: J.deviceId, companions: comps, hostDevices: [Z.deviceId, A.deviceId], at: 5 });
-    const roster = [...zl, makeMergeEntry(J, [Y.setId], seenForNextEntry(zl, J.deviceId), 7)];
-    const moved = makeMovedEntry(J, { to: setIdFor(Z.signKey), roster: roster.map((e) => ({ id: e.id, kind: e.kind, device: e.device, chat: e.chat, body: e.body, seen: e.seen, at: e.at, signature: e.signature })), approval, list: comps } as never, seenForNextEntry(Y.log, J.deviceId), 8);
-    const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
-    const verdict = classifyMoved({ entry: moved, me: C, v });
-    expect(verdict?.kind).toBe('invite');
-    if (verdict?.kind !== 'invite') return;
-    const byId = new Map(verdict.invite.devices.map((d) => [d.id, d]));
-    expect(byId.get(toHex(A.deviceId))).toMatchObject({ name: 'Y0', known: true }); // not "Dad's iPad"
-    expect(byId.get(toHex(Z.deviceId))).toMatchObject({ name: 'Z0', known: false });
-    expect(verdict.invite.devices.filter((d) => !d.known).map((d) => d.name)).toEqual(['Z0']);
-  });
-  it('the prompt data lists this device\'s own devices that would be left behind', () => {
-    const Y = makeSet(4, 'Y'); const J = Y.ids[1]; const C = Y.ids[2]; const stay = Y.ids[3];
-    const X = makeSet(2, 'X'); const H = X.ids[1];
-    const comps = [Y.ids[0].deviceId, C.deviceId]; // the approved list leaves Y3 out
-    const approval = signApproval(H, { hostSet: X.setId, joinerSet: Y.setId, joiner: J.deviceId, companions: comps, hostDevices: verifyRosterLog(X.log).active().map((d) => d.deviceId), at: 5 });
-    const welcome = [...X.log, makeAddEntry(H, { name: 'J', platform: 'linux', signKey: J.signKey, agreeKey: J.agreeKey }, seenForNextEntry(X.log, H.deviceId), 6)];
-    const declared = Y.log.filter((e) => !e.device.equals(Y.ids[0].deviceId) || e.kind !== 'add' || (e.body as { name: string }).name !== 'Y3'); // J declared the roster without Y3 (it was admitted later)
-    void declared;
-    const plan = planJoin({ me: J, declared: Y.log.slice(0, 3), welcomeRoster: welcome, approval, secrets: new Map([[1, X.secret]]), stmts: new Map(), now: 7 });
-    const moved = makeMovedEntry(J, movedBody({ plan }), seenForNextEntry(Y.log, J.deviceId), 8);
-    const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
-    const verdict = classifyMoved({ entry: moved, me: C, v });
-    expect(verdict?.kind).toBe('invite');
-    if (verdict?.kind === 'invite') expect(verdict.invite.stays.map((d) => d.id)).toEqual([toHex(stay.deviceId)]);
+describe('the absorbed set ids', () => {
+  it('a merge entry stays effective when its signer is removed afterwards', () => {
+    const X = makeSet(1, 'X'); const Y = makeSet(1, 'Y');
+    const c = carryOver({ me: Y.ids[0], old: Y.log, into: welcomed(X, Y.ids[0]), now: 200 });
+    const log = [...c.roster, makeRemoveEntry(X.ids[0], Y.ids[0].deviceId, seenForNextEntry(c.roster, X.ids[0].deviceId), 300)];
+    expect(legacySetIds(log, verifyRosterLog(log))).toEqual([Y.setId]);
   });
 });

@@ -73,16 +73,9 @@ vi.mock('http', async () => {
   return { default: { createServer }, createServer };
 });
 
-// Task 5 M2 coverage — session:get-meta / set-tag / set-note route through
-// conversations/service (the Conversation Store) and session:browse routes
-// through session-browser's listPastSessions. Both are mocked so these tests
-// exercise remote-server.ts's OWN resolve/canWrite/provider-derivation wiring
-// (sessionMetaWiring, sessionProviderFor) rather than the real on-disk store
-// or Claude project directories. Declared at module scope (not inside a
-// describe) — vi.mock is hoisted above imports, and remote-server.ts loads
-// these modules via dynamic `await import(...)` at case-handler time, well
-// after this file's top-level `const` initializers have run — same pattern
-// the 'http' mock above already relies on for `listenBehavior`.
+// session:get-meta / set-tag / set-note and session:browse go through the conversation store and
+// listPastSessions; both are mocked so these test remote-server's own wiring. Module scope because
+// vi.mock is hoisted and the server imports them lazily.
 const mockConversationsService = {
   getConversationStore: vi.fn<any>(),
   noteFlagChanged: vi.fn(async () => ({ ok: true })),
@@ -94,32 +87,24 @@ vi.mock('../src/main/conversations/service', () => mockConversationsService);
 const mockSessionBrowser = {
   // Typed with the real (activeIds, nativeEntries) args so call-arg tuples are readable.
   listPastSessions: vi.fn<(activeSessionIds: Set<string>, nativeEntries?: unknown[]) => Promise<any[]>>(async () => []),
-  loadHistory: vi.fn(async () => ({ events: [] })),
 };
 // Spread the REAL module first so remote-server's SAFE_ID_RE import is the
 // actual guard regex (not a test copy that could drift), then override just
-// the two functions these tests stub.
+// the function these tests stub.
 vi.mock('../src/main/session-browser', async (importOriginal) => ({
   ...(await importOriginal<any>()),
   ...mockSessionBrowser,
 }));
 
-/**
- * Send a bare socket the host's hello (session list, topic names, last status), the way `client:ready` does.
- * (One-core R5-2: the restore sequence this used to drive is gone.)
- */
+/** Send a bare socket the host's hello (session list, topic names, last status), as `client:ready` does. */
 async function restore(server: any, ws: any) {
   server.sendHello({ id: 'test', ws, deviceId: 'd', ip: '', connectedAt: 0 });
 }
 
-// WHY (2026-09-29 one-core R1): RemoteServer no longer has a setNativeRuntime() setter; it reads the
-// runtime through the `getNativeRuntime` accessor main.ts gives it. Tests hand it a (partial) fake
-// by replacing that accessor on the instance — evaluated once, so a fake keeps its identity.
+// The server reads the runtime through `getNativeRuntime`; a fake is evaluated once so it keeps identity.
 function giveRuntime(server: any, runtime: any): void { server.getNativeRuntime = () => runtime; }
 
-// WHY warmed here (test-suite-hygiene, "a file's one-time cost is warmed in beforeAll"): every test imports
-// remote-server lazily, and the FIRST one paid the whole module graph's load — 30 s+ when the full suite shared the
-// machine with the screenshot run (2026-10-30), timing out a test with nothing slow of its own. Measured ~1 s alone.
+// Warm the lazy import: the first test otherwise pays the whole module graph, 30 s+ under load.
 const REMOTE_SERVER_IMPORT_BUDGET_MS = 120_000;
 beforeAll(async () => { await import('../src/main/remote-server'); }, REMOTE_SERVER_IMPORT_BUDGET_MS);
 
@@ -170,8 +155,7 @@ describe('RemoteServer', () => {
     expect(await request('native:set-context-preferences', { patch: { chatgpt: 'long' } })).toEqual({ openrouter: 'long', chatgpt: 'long' });
     expect(contextSettings.update).toHaveBeenCalledWith({ chatgpt: 'long' });
     contextSettings.update.mockRejectedValueOnce(new Error('lock held'));
-    // WHY toMatchObject (2026-09-30 one-core R3-5): a throw now answers through the table, whose failure
-    // answer also carries the flag the phone's page turns back into a rejection.
+    // toMatchObject: a thrown answer also carries the table's failure flag.
     expect(await request('native:set-context-preferences', { patch: { chatgpt: 'standard' } })).toMatchObject({ ok: false, error: 'lock held' });
     vi.stubEnv('YOUCODED_NATIVE', '0');
     try {
@@ -191,7 +175,7 @@ describe('RemoteServer', () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
     await server.start();
-    // One-core R5-2: Claude Code's hook events are published from main.ts (publish.ts), so this server no longer listens to the relay.
+    // Claude Code's hook events are published from main.ts, so this server does not listen to the relay.
     expect(mockHookRelay.listenerCount('permission-expired')).toBe(0);
     expect(mockSessionManager.listenerCount('pty-output')).toBe(1);
     server.stop();
@@ -243,8 +227,7 @@ describe('RemoteServer and the shell provider', () => {
     const route: any = vi.fn(async () => ({ id: 'attempt', status: 'waiting' }));
     route.cancelOwner = vi.fn();
     server.setHandoffRoute(route);
-    // WHY (2026-09-30 one-core R3-5): the handoff:* table entries reach the attempt controller through the
-    // route the computer's setup binds; the server keeps its own copy only to cancel a dropped phone's attempts.
+    // handoff:* entries reach the attempt controller through the route the computer's setup binds.
     const { bindHandoffRoute } = await import('../src/main/ipc/handoff');
     bindHandoffRoute(route);
     const frames: any[] = [];
@@ -271,8 +254,7 @@ describe('RemoteServer and the shell provider', () => {
     bindHandoffRoute(undefined);
   });
 
-  // WHY (2026-09-30 one-core R3-4): session:create is a channel-table entry, so these tests give the table
-  // its create operation (what registerIpcHandlers hands over) and drive the phone through the real server.
+  // session:create is a channel-table entry, so the table is given its create operation.
   const withCreate = async (createSession: any) => {
     const { bindSessionOps } = await import('../src/main/ipc/session');
     bindSessionOps({ createSession } as any);
@@ -300,9 +282,8 @@ describe('RemoteServer and the shell provider', () => {
   });
 
   it('cannot bypass admission before the shared creation operation is wired', async () => {
-    // WHY (2026-09-30 one-core R3-5, review F4): a phone's create that arrives before the computer has wired
-    // the shared creation operation WAITS for it (it used to be answered "not ready" at once); it still never
-    // reaches the server's own createSession, and if the wiring never comes it ends in the same plain answer.
+    // A phone's create arriving before the computer wired the shared create WAITS for it, never reaching the
+    // server's own createSession, and gives a plain answer if the wiring never comes.
     vi.useFakeTimers();
     try {
       const { RemoteServer } = await import('../src/main/remote-server');
@@ -347,13 +328,10 @@ describe('RemoteServer and the shell provider', () => {
     expect(shellSessionManager.createSession).toHaveBeenCalledTimes(1);
   });
 
-  // A phone reopening a conversation already open on the desktop is pinned
-  // end to end (real RemoteServer -> shared create -> already-open check) in
-  // ipc-handlers.test.ts, 'a phone reopening a conversation already open...'.
-  // The "No folder" rewrite a phone's create needs is pinned there too: the shared create applies it.
+  // Reopening an already-open conversation and the "No folder" rewrite are pinned end to end in
+  // ipc-handlers.test.ts.
 
-  // A phone's YouCoded-runtime session used to be minted by the session manager
-  // alone — nothing started its runtime, so every message failed as not-live.
+  // A phone-created native session must get its runtime started, or every message fails as not-live.
   it('starts the new session the same way the desktop does, before answering the phone', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(shellSessionManager, shellHookRelay, shellConfig);
@@ -383,7 +361,7 @@ describe('RemoteServer and the shell provider', () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(shellSessionManager, shellHookRelay, shellConfig);
     const send = vi.fn(() => ({ status: 'sent' }));
-    giveRuntime(server, { nativeHost: { send, inputAdmission: () => 'ready-generation', inputAdmissionCurrent: (_id: string, admission: unknown) => admission === 'ready-generation' } });
+    giveRuntime(server, { agy: { has: () => false }, nativeHost: { send, inputAdmission: () => 'ready-generation', inputAdmissionCurrent: (_id: string, admission: unknown) => admission === 'ready-generation' } });
     await drive(server, { type: 'native:send', id: 'n1', payload: { sessionId: 's1', text: 'look /up/a.png', attachments: ['/up/a.png', 42] } });
     // The fourth argument is the model-facing copy; with no preparer on the runtime it equals the files.
     expect(send).toHaveBeenCalledWith('s1', 'look /up/a.png', ['/up/a.png'], ['/up/a.png']);
@@ -436,8 +414,7 @@ describe('RemoteServer and the shell provider', () => {
   it('accepts an ordinary install command, semicolon and all', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(shellSessionManager, shellHookRelay, shellConfig);
-    // WHY (2026-09-30 one-core R3-6): engine:run-in-terminal is a table entry; it opens its shell through the
-    // session manager bound with the rest of the session operations, for a phone as for a window.
+    // engine:run-in-terminal opens its shell through the bound session manager.
     (await import('../src/main/ipc/session')).bindSessionOps({ sessionManager: shellSessionManager } as any);
     const sent = await drive(server, {
       type: 'engine:run-in-terminal', id: 'r2', payload: { command: 'sudo pacman -S rocm; echo done' },
@@ -450,12 +427,8 @@ describe('RemoteServer and the shell provider', () => {
   });
 });
 
-// A remote client's save has to arrive at main as the SAME patch it sent.
-// Two ways it silently did not, both of which look like a working save on
-// screen: passing the whole envelope instead of `payload.patch`, and dropping
-// the argument. Main then changes nothing, returns the settings unchanged, and
-// the dialog renders that as success — the user toggles "Keep loaded" on,
-// reopens the dialog, and it is off again with no error anywhere.
+// The save must arrive at main as the SAME patch sent (not the whole envelope, not dropped): otherwise
+// main changes nothing and the dialog shows success.
 describe('RemoteServer carries a per-model settings save end to end', () => {
   let sm: any; let hr: any; let cfg: any;
 
@@ -582,10 +555,7 @@ describe('RemoteServer auth flow', () => {
   });
 });
 
-// Runtime start/stop. Before this, start() ran exactly once at boot, so
-// re-entrancy, bind failures and restart-after-stop were all unreachable
-// states. The Settings toggle now drives start()/stop() at runtime and reaches
-// every one of them.
+// Runtime start/stop (the Settings toggle), including re-entrancy, bind failures and restart-after-stop.
 describe('RemoteServer runtime start/stop', () => {
   let mockSessionManager: any;
   let mockHookRelay: any;
@@ -660,10 +630,7 @@ describe('RemoteServer runtime start/stop', () => {
   });
 
   it('stops meaning stopped, even after a start that failed', async () => {
-    // The reason was cleared only by a successful listen, and stop() skipped its own
-    // status emit whenever the reason was set. So one failed start left the panel reading
-    // "Not running: <that reason>" for the rest of the process — including after the user
-    // had switched remote access off, which is a state the server was genuinely in.
+    // A failed start's reason must clear, or the panel reads "Not running: …" even after switching off.
     listenBehavior.mode = 'error';
     const { RemoteServer } = await import('../src/main/remote-server');
     const server = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
@@ -693,7 +660,7 @@ describe('RemoteServer runtime start/stop', () => {
     expect(mockSessionManager.listenerCount('pty-output')).toBe(0);
     expect(mockSessionManager.listenerCount('session-exit')).toBe(0);
     expect(mockHookRelay.listenerCount('hook-event')).toBe(0);
-    // Batch 2 (T2 review, 7): the relay-expiry listener is subscribed with the others.
+    // The relay-expiry listener is subscribed with the others.
     expect(mockHookRelay.listenerCount('permission-expired')).toBe(0);
   });
 
@@ -707,11 +674,7 @@ describe('RemoteServer runtime start/stop', () => {
   });
 });
 
-// The message switch had no default case, so any channel the server doesn't
-// implement was silently dropped. The shim (remote-shim.ts invoke()) registers
-// a pending promise with a 30s timer, so an unimplemented channel presented as
-// a 30-second hang and then a rejection naming nothing — which is why remote
-// Project View and the game lobby looked "broken" rather than unimplemented.
+// An unimplemented channel must answer: a silent drop is a 30-second hang in the shim.
 describe('RemoteServer unhandled channels', () => {
   let mockSessionManager: any;
   let mockHookRelay: any;
@@ -733,10 +696,8 @@ describe('RemoteServer unhandled channels', () => {
   }
 
   it('answers remote:status over the socket a browser actually uses', async () => {
-    // This channel reached preload, the shim, the desktop IPC handlers and Android, and
-    // not this host. The shim rejects on `unsupported`, and the panel asks for status in
-    // the same Promise.all as the config, the Tailscale info and the device list — so the
-    // whole Remote access screen opened blank on a phone, and every reconnect re-asked.
+    // remote:status must be answered: it sits in one Promise.all with config, Tailscale and devices, so a
+    // missing case opens the whole Remote access screen blank.
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
     const sent = await sendAndCollect(server, { type: 'remote:status', id: 'req-status', payload: {} });
@@ -791,11 +752,8 @@ describe('RemoteServer unhandled channels', () => {
     expect(sent).toHaveLength(0);
   });
 
-  // Regression: useAttentionClassifier polls an unbridged channel (it was
-  // `terminal:get-screen-text`, now a table entry the table refuses) once a second, so an unconditional warn logged a
-  // line per second for the life of the connection. That drowned the log and,
-  // because a write to a closed stdout throws EPIPE, helped crash the main
-  // process outright on 2026-07-20.
+  // A page can ask for a missing channel on a loop; a warning per request floods the log, and a write to a
+  // closed stdout throws EPIPE, which can take the main process down.
   it('warns once per unhandled channel, not once per request', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
@@ -835,17 +793,8 @@ describe('RemoteServer unhandled channels', () => {
   });
 });
 
-// Task 5 review finding: session:get-meta / set-tag / set-note / browse had
-// ZERO test coverage even though M2 extended all four — get-meta now resolves
-// the id through sessionMetaWiring and derives provider via
-// nativeHost.isNativeSessionId; set-tag/set-note gate the write via
-// sessionMetaWiring.canWrite and only answer once the service write settles;
-// browse feeds nativeHost.list() into listPastSessions. None of that had a
-// single pinning test before this suite.
-// WHY (2026-09-30 one-core R3-4): session:get-meta / set-tag / set-note / browse are channel-table entries
-// (main/ipc/session.ts) that a phone and the computer's windows share. These tests drive the phone through the
-// real server and give the table what registerIpcHandlers hands it (the id map, the phantom-record gate, the
-// native host), with the conversation store and the past-session scan mocked at the top of this file.
+// session:get-meta / set-tag / set-note / browse are channel-table entries shared by phone and windows.
+// Driven through the real server with the table given what registerIpcHandlers hands it.
 describe('RemoteServer session meta + browse', () => {
   let mockSessionManager: any;
   let mockHookRelay: any;
@@ -860,7 +809,6 @@ describe('RemoteServer session meta + browse', () => {
     mockConversationsService.noteSessionNote.mockReset().mockResolvedValue({ ok: true });
     mockConversationsService.emitConversationMetaChanged.mockReset();
     mockSessionBrowser.listPastSessions.mockReset().mockResolvedValue([]);
-    mockSessionBrowser.loadHistory.mockReset().mockResolvedValue({ events: [] });
 
     mockSessionManager = new EventEmitter();
     Object.assign(mockSessionManager, { listSessions: vi.fn(() => []) });
@@ -884,12 +832,11 @@ describe('RemoteServer session meta + browse', () => {
       sessionIdMap: new Map(Object.entries(opts.map ?? {})),
       nativeHost: {
         isNativeSessionId: (id: string) => nativeIds.has(id),
-        // The browse handler reads through the async form since 2026-09-16 (C6).
+        // The browse handler reads through the async form.
         listAsync: async () => opts.nativeEntries ?? [],
       },
       canWriteStoreRecord: () => opts.canWrite ?? true,
-      // WHY a real publish over the two spies (one-core R5-1): the assertions below still read what the windows and
-      // the phones were told, so they pin the delivery, not the call shape.
+      // A real publish over the two spies, so the assertions pin delivery, not call shape.
       publish: createPublish({
         records: new SessionRecords(),
         toWindows: (sessionId, channel, args) => sendForSession(sessionId, channel, ...args),
@@ -942,10 +889,8 @@ describe('RemoteServer session meta + browse', () => {
       expect(storeGet).toHaveBeenCalledWith('claude', 'cc-session-abc');
     });
 
-    // C1: a store-only native id — NOT live/on-disk (isNativeSessionId false), but a native record exists in
-    // the store (synced from a peer, transcript not materialized here). The provider lookup must probe the
-    // native bucket and resolve 'native' rather than defaulting to 'claude' (which would read — and, on the
-    // write path, seed — the wrong bucket).
+    // A store-only native id (not live or on disk, e.g. synced from a peer) must resolve 'native' by probing
+    // the store, not default to 'claude', which would read and seed the wrong bucket.
     it('resolves a store-only native id (not live/on-disk) to the "native" bucket by probing the store', async () => {
       const server = await phoneServer();
       await bindOps({});
@@ -974,8 +919,7 @@ describe('RemoteServer session meta + browse', () => {
         type: 'session:get-meta', id: 'r3', payload: { sessionId: 'x' },
       });
 
-      // Was `{ tags: [], note: '', supported: true }` — identical to a conversation with no note, which the
-      // close prompt showed as "No note" and then overwrote (error inventory 2026-09-10, false message 12).
+      // An unreadable note must not look like "No note", or the close prompt overwrites it.
       expect(sent[0].payload).toEqual({ tags: [], note: '', supported: true, unreadable: expect.any(String) });
     });
 
@@ -1201,10 +1145,7 @@ describe('RemoteServer session meta + browse', () => {
       expect(sent[0].payload).toEqual(pastRows); // round-tripped through JSON via ws.send — deep, not reference, equality
     });
 
-    // Audit B1, fixed by construction: the exclusion set holds CLAUDE transcript ids, which is what
-    // listPastSessions compares against — the desktop id a live session is known by is a different UUID.
-    // A phone and the computer's windows now read the ONE id map through the same entry, so a session open on
-    // the computer can never be offered on the phone's Resume list (the phone used to have its own lookup).
+    // The exclusion set holds CLAUDE transcript ids (what listPastSessions compares), not desktop ids.
     it('hides a session open on the computer through the one id map, not through its desktop id', async () => {
       const server = await phoneServer();
       await bindOps({ map: { 'desktop-1': 'claude-1' } });
@@ -1216,9 +1157,8 @@ describe('RemoteServer session meta + browse', () => {
       expect(activeIdsArg.has('desktop-1')).toBe(false); // the raw desktop id matches no transcript
     });
 
-    // WHY (2026-09-30 one-core R3-5, review F2): a NATIVE session's desktop id is its conversation id, but it
-    // enters the id map only after its native start finishes; browsing in that window offered the brand-new
-    // conversation as resumable. A live native id is excluded even though it is not mapped yet.
+    // A new native session enters the id map only after its start finishes, so a live native id is
+    // excluded even before it is mapped.
     it('also hides a brand-new native session that is open but not in the id map yet', async () => {
       const server = await phoneServer();
       await bindOps({ map: {}, live: ['native-new', 'claude-open'], native: ['native-new'] });
@@ -1229,8 +1169,8 @@ describe('RemoteServer session meta + browse', () => {
       expect([...activeIdsArg]).toEqual(['native-new']); // a Claude desktop id still matches no transcript and stays out
     });
 
-    // A page's chat list (spec 2026-10-16) wants the open conversations too, marked, because "Working" comes only
-    // from "open now". Everyone else's answer is unchanged, and the shared scan result is never edited in place.
+    // includeOpen adds open conversations, marked (for a page's chat list); the shared scan result is never
+    // edited in place.
     it('with includeOpen it lists open conversations too, marked open, and edits no row another caller holds', async () => {
       const server = await phoneServer();
       await bindOps({ map: { 'desktop-1': 'claude-1' } });
@@ -1245,7 +1185,7 @@ describe('RemoteServer session meta + browse', () => {
       expect(rows[0]).not.toHaveProperty('open');
     });
 
-    // Bug 1 (2026-07-13 dogfood): a stale map entry for a CLOSED session must not hide it from the list.
+    // A stale map entry for a CLOSED session must not hide it.
     it('a stale map entry for a session that is no longer open does not hide its conversation', async () => {
       const server = await phoneServer();
       await bindOps({ map: { 'closed-1': 'claude-closed', 'open-1': 'claude-open' }, live: ['open-1'] });
@@ -1279,10 +1219,8 @@ describe('RemoteServer account bridge', () => {
     return server.handleMessage({ ws }, JSON.stringify(msg)).then(() => sent);
   }
 
-  // WHY (2026-09-30 one-core R3-2): signed-in / user are served from the channel table now
-  // (main/ipc/account.ts), not a RemoteServer case; the account objects arrive through
-  // bindAccountDeps. The unbound case runs FIRST because the binding lasts for the file.
-  // Must not hang or throw when the marketplace handlers have not registered yet.
+  // signed-in / user come from the channel table via bindAccountDeps. The unbound case runs FIRST because
+  // the binding lasts for the file.
   it('reports signed-out when the account is not bound yet', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
@@ -1347,10 +1285,8 @@ describe('RemoteServer account bridge', () => {
   });
 });
 
-// Task 9 (plan 1c) — the phone client hydrates over this WebSocket, never
-// through TRANSCRIPT_REPLAY, so it needs its own connect-time catch-up for
-// (a) a specialist's run status and (b) an open native permission ask. Both
-// mirror the pre-existing hookBuffers/replayBuffers late-join mechanism.
+// A phone hydrates over this WebSocket, not TRANSCRIPT_REPLAY, so it needs its own connect-time catch-up
+// for a specialist's run status and an open native permission ask.
 describe('RemoteServer specialist run + native hook replay', () => {
   let mockSessionManager: any;
   let mockHookRelay: any;
@@ -1366,12 +1302,6 @@ describe('RemoteServer specialist run + native hook replay', () => {
   function fakeWs() {
     const frames: any[] = [];
     return { frames, ws: { readyState: 1, send: (raw: string) => frames.push(JSON.parse(raw)) } as any };
-  }
-
-  // The restore replays PTY/hook/run buffers in the same pass as the hydrate
-  // (batch 2 removed the 500 ms guess — the phone says when it is ready).
-  async function replayAndWait(server: any, ws: any) {
-    await restore(server, ws);
   }
 
 
@@ -1399,7 +1329,7 @@ describe('RemoteServer specialist run + native hook replay', () => {
     };
     expect(await send('no-runtime', 'keep corrections')).toEqual({ ok: false, reason: 'not-live' });
     const compact = vi.fn(async () => ({ ok: true }));
-    giveRuntime(server, { nativeHost: { compact } });
+    giveRuntime(server, { agy: { has: () => false }, nativeHost: { compact } });
     expect(await send('focused', 'keep corrections')).toEqual({ ok: true });
     expect(compact).toHaveBeenCalledWith('s1', 'keep corrections');
     expect(await send('plain')).toEqual({ ok: true });
@@ -1407,13 +1337,8 @@ describe('RemoteServer specialist run + native hook replay', () => {
   });
 
 
-  // Fix pass (2026-08-16 review finding, "the catch-up replays asks that were
-  // already answered"): PermissionBroker now emits PermissionResolved from
-  // its one removal chokepoint (permission-broker.ts) whenever an entry
-  // leaves `pending` — respond() or a cancel.
-  // bufferHookEvent() must treat that as a purge signal instead of just
-  // another event to append, or a reconnecting phone still gets replayed a
-  // dead question with live-looking Yes/No buttons.
+  // PermissionResolved must PURGE the buffer, not append, or a reconnecting phone is replayed a dead
+  // question with live buttons.
 
 
 
@@ -1475,12 +1400,8 @@ describe('RemoteServer specialist run + native hook replay', () => {
       expect(submitAdminPassword).toHaveBeenCalledWith('req-1', SENTINEL);
     });
 
-    // T4-2 (review): a non-string `password` used to reach
-    // `Buffer.from(password, 'utf8')` three calls deep (submit()'s default
-    // toBuffer), throwing synchronously — on this WS hop specifically that
-    // throw is inside a promise nothing awaits, surfacing only via the
-    // process-wide unhandledRejection log. Answered `false` here instead,
-    // never even calling submitAdminPassword.
+    // A non-string password would throw inside Buffer.from in an unawaited promise, so it is answered false
+    // without calling submitAdminPassword.
     it('answers false for a non-string or empty password, without calling submitAdminPassword or throwing', async () => {
       const { RemoteServer } = await import('../src/main/remote-server');
       const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
@@ -1501,247 +1422,8 @@ describe('RemoteServer specialist run + native hook replay', () => {
   });
 });
 
-// Security regression: the transcript:read-meta WS handler validated the
-// caller-supplied path with startsWith(claudeProjects) and NO trailing path
-// separator, so a SIBLING directory like ~/.claude/projects-evil/x.jsonl
-// passed the containment check and its contents leaked to remote clients.
-// The model:read-last case a few lines below already used the correct
-// `claudeProjects + path.sep` prefix — these tests pin transcript:read-meta
-// to the same rule.
-describe('RemoteServer transcript:read-meta path containment', () => {
-  let mockSessionManager: any;
-  let mockHookRelay: any;
-  let mockConfig: any;
-  let tmpHome: string;
-  let homedirSpy: ReturnType<typeof vi.spyOn>;
-
-  beforeEach(() => {
-    mockSessionManager = new EventEmitter();
-    Object.assign(mockSessionManager, { listSessions: vi.fn(() => []) });
-    mockHookRelay = new EventEmitter();
-    mockConfig = { enabled: true, port: 9900, passwordHash: null, toSafeObject: () => ({}) };
-    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-rs-transcript-'));
-    // Point os.homedir() at the tmp dir so the handler's ~/.claude/projects
-    // containment root lives inside the fixture, not the real home.
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmpHome);
-  });
-
-  afterEach(() => {
-    homedirSpy.mockRestore();
-    try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
-  });
-
-  /** Drive handleMessage directly with a fake authenticated client and collect
-   *  everything the server writes back. */
-  function sendAndCollect(server: any, msg: any) {
-    const sent: any[] = [];
-    const ws: any = { readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) };
-    return server.handleMessage({ ws }, JSON.stringify(msg)).then(() => sent);
-  }
-
-  it('rejects a transcript in a sibling dir like ~/.claude/projects-evil', async () => {
-    const evilDir = path.join(tmpHome, '.claude', 'projects-evil');
-    fs.mkdirSync(evilDir, { recursive: true });
-    const evilFile = path.join(evilDir, 'x.jsonl');
-    fs.writeFileSync(evilFile, JSON.stringify({ model: 'leaked-model' }) + '\n');
-
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'transcript:read-meta', id: 'req-evil', payload: { path: evilFile } });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toBeNull();
-  });
-
-  it('still reads a transcript inside ~/.claude/projects', async () => {
-    const okDir = path.join(tmpHome, '.claude', 'projects', 'some-project');
-    fs.mkdirSync(okDir, { recursive: true });
-    const okFile = path.join(okDir, 'x.jsonl');
-    fs.writeFileSync(okFile, JSON.stringify({ model: 'test-model' }) + '\n');
-
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'transcript:read-meta', id: 'req-ok', payload: { path: okFile } });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload?.model).toBe('test-model');
-  });
-});
-
-// Hardening regression (PR #294 adversarial review, nit A): transcript:read-meta
-// computed path.resolve(payload.path || payload) OUTSIDE its try block with no
-// type check, so a single malformed frame (non-string path) threw out of
-// handleMessage as an unhandled rejection and the request never got a response.
-// These tests pin the hardened shape: malformed payloads answer null, exactly
-// like the neighboring model:read-last case. If the handler regresses, the
-// sendAndCollect promise rejects and the await below fails the test.
-describe('RemoteServer transcript:read-meta malformed payloads', () => {
-  let mockSessionManager: any;
-  let mockHookRelay: any;
-  let mockConfig: any;
-
-  beforeEach(() => {
-    mockSessionManager = new EventEmitter();
-    Object.assign(mockSessionManager, { listSessions: vi.fn(() => []) });
-    mockHookRelay = new EventEmitter();
-    mockConfig = { enabled: true, port: 9900, passwordHash: null, toSafeObject: () => ({}) };
-  });
-
-  /** Drive handleMessage directly with a fake authenticated client and collect
-   *  everything the server writes back. */
-  function sendAndCollect(server: any, msg: any) {
-    const sent: any[] = [];
-    const ws: any = { readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) };
-    return server.handleMessage({ ws }, JSON.stringify(msg)).then(() => sent);
-  }
-
-  it('responds null to a non-string path instead of throwing', async () => {
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'transcript:read-meta', id: 'req-bad-path', payload: { path: { evil: 1 } } });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toBeNull();
-  });
-
-  it('responds null to a bare object payload with no path key', async () => {
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'transcript:read-meta', id: 'req-bare-obj', payload: {} });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toBeNull();
-  });
-
-  it('responds null to a null payload', async () => {
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'transcript:read-meta', id: 'req-null', payload: null });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toBeNull();
-  });
-});
-
-// Hardening regression (PR #294 adversarial review, nit B): session:history
-// probed ~/.claude/projects/<slug>/<id>.jsonl with fs.access using the
-// client-supplied sessionId BEFORE any validation — loadHistory's SAFE_ID_RE
-// guard only ran after the probe, so a traversal-shaped id ('../../x') turned
-// the probe loop into a file-existence oracle for arbitrary *.jsonl paths.
-// These tests pin that invalid ids are rejected with the same guard, and the
-// same empty-array shape, loadHistory uses — without touching the filesystem.
-describe('RemoteServer session:history id validation', () => {
-  let mockSessionManager: any;
-  let mockHookRelay: any;
-  let mockConfig: any;
-  let tmpHome: string;
-  let homedirSpy: ReturnType<typeof vi.spyOn>;
-  let accessSpy: ReturnType<typeof vi.spyOn>;
-
-  beforeEach(() => {
-    mockSessionManager = new EventEmitter();
-    Object.assign(mockSessionManager, { listSessions: vi.fn(() => []) });
-    mockHookRelay = new EventEmitter();
-    mockConfig = { enabled: true, port: 9900, passwordHash: null, toSafeObject: () => ({}) };
-    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-rs-history-'));
-    // Point os.homedir() at the tmp dir so the handler's ~/.claude/projects
-    // probe root lives inside the fixture, not the real home. A slug dir must
-    // exist, otherwise the handler's readdir returns [] and the probe loop
-    // never runs — which would make the invalid-id tests pass vacuously.
-    fs.mkdirSync(path.join(tmpHome, '.claude', 'projects', 'my-project'), { recursive: true });
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmpHome);
-    // Call-through spy: the valid-id test still needs real fs.access for the
-    // slug probe; the invalid-id tests assert it was never reached.
-    accessSpy = vi.spyOn(fs.promises, 'access');
-    mockSessionBrowser.loadHistory.mockClear();
-  });
-
-  afterEach(() => {
-    homedirSpy.mockRestore();
-    accessSpy.mockRestore();
-    try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
-  });
-
-  /** Drive handleMessage directly with a fake authenticated client and collect
-   *  everything the server writes back. */
-  function sendAndCollect(server: any, msg: any) {
-    const sent: any[] = [];
-    const ws: any = { readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) };
-    return server.handleMessage({ ws }, JSON.stringify(msg)).then(() => sent);
-  }
-
-  it('rejects a traversal-shaped sessionId without probing the filesystem', async () => {
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'session:history', id: 'h1', payload: { sessionId: '../../../etc/passwd', count: 10 } });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toEqual([]);
-    expect(accessSpy).not.toHaveBeenCalled();
-    expect(mockSessionBrowser.loadHistory).not.toHaveBeenCalled();
-  });
-
-  it('rejects a slash-containing sessionId without probing the filesystem', async () => {
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'session:history', id: 'h2', payload: { sessionId: 'foo/bar', count: 10 } });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toEqual([]);
-    expect(accessSpy).not.toHaveBeenCalled();
-  });
-
-  it('rejects a missing sessionId (SAFE_ID_RE alone would pass the string "undefined")', async () => {
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'session:history', id: 'h3', payload: { count: 10 } });
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toEqual([]);
-    expect(accessSpy).not.toHaveBeenCalled();
-  });
-
-  it('still loads history for a well-formed id', async () => {
-    const slugDir = path.join(tmpHome, '.claude', 'projects', 'my-project');
-    fs.writeFileSync(path.join(slugDir, 'abc-123.jsonl'), '');
-
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-    const sent = await sendAndCollect(server, { type: 'session:history', id: 'h4', payload: { sessionId: 'abc-123', count: 5 } });
-
-    expect(mockSessionBrowser.loadHistory).toHaveBeenCalledWith('abc-123', 'my-project', 5, undefined);
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload).toEqual({ events: [] });
-  });
-
-  // WHY (2026-09-30 one-core R3-5, review F3): both doors used to list ~/.claude/projects on EVERY call even
-  // when the caller's project folder was right (the usual case); the hint is now probed first.
-  it('probes the caller\'s project folder first and lists the projects directory only when that misses', async () => {
-    const slugDir = path.join(tmpHome, '.claude', 'projects', 'my-project');
-    fs.writeFileSync(path.join(slugDir, 'abc-123.jsonl'), '');
-    const readdirSpy = vi.spyOn(fs.promises, 'readdir');
-    const { RemoteServer } = await import('../src/main/remote-server');
-    const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);
-
-    await sendAndCollect(server, { type: 'session:history', id: 'h5', payload: { sessionId: 'abc-123', projectSlug: 'my-project', count: 5 } });
-    expect(mockSessionBrowser.loadHistory).toHaveBeenLastCalledWith('abc-123', 'my-project', 5, undefined);
-    expect(readdirSpy).not.toHaveBeenCalled();
-
-    // A stale hint (the project folder changed) still finds the transcript, by scanning.
-    await sendAndCollect(server, { type: 'session:history', id: 'h6', payload: { sessionId: 'abc-123', projectSlug: 'old-folder', count: 5 } });
-    expect(readdirSpy).toHaveBeenCalledTimes(1);
-    expect(mockSessionBrowser.loadHistory).toHaveBeenLastCalledWith('abc-123', 'my-project', 5, undefined);
-    readdirSpy.mockRestore();
-  });
-});
-
-// Perf regression (2026-09-01 investigation, "PTY replay buffer: a 4 MB string
-// copy on every chunk, client or no client"). The rolling PTY buffer used to be
-// ONE string per session: `buf += data` then `buf.slice(...)`, so once a busy
-// session filled the 4 MB cap every further chunk re-allocated and copied ~4 MB —
-// unconditionally, because the remote server is always on. It is now an array of
-// chunks joined only at connect time. These tests pin the two things that must NOT
-// change (the replayed tail, and the live broadcast) alongside the new bounds.
+// The terminal replay buffer is chunks joined only at connect, not one string re-copied on every chunk.
+// Pins the replayed tail, the live broadcast and the bounds.
 describe('RemoteServer terminal relay (the stream itself lives in the session record: tests/session-record-fill.test.ts)', () => {
   let mockSessionManager: any;
   let mockHookRelay: any;
@@ -1757,7 +1439,7 @@ describe('RemoteServer terminal relay (the stream itself lives in the session re
     const { RemoteServer } = await import('../src/main/remote-server');
     const { SessionRecords } = await import('../src/main/session-record');
     const server = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig) as any;
-    // WHY a real record (one-core R5-2): the terminal's bytes, epoch and offsets are the record's now; the server appends and relays.
+    // A real record: the terminal's bytes, epoch and offsets live there; the server appends and relays.
     giveRuntime(server, { records: new SessionRecords() });
     return server;
   }
@@ -1799,9 +1481,7 @@ describe('RemoteServer terminal relay (the stream itself lives in the session re
 
 });
 
-// The gear badge used to poll remote:get-client-count every 10 s per window
-// (simplification audit W18). The count now rides the status push, so the
-// server must announce every arrival and departure through onStatusChange.
+// The connected-client count rides the status push, so every arrival and departure is announced.
 describe('RemoteServer status carries the connected-client count', () => {
   let mockSessionManager: any;
   let mockHookRelay: any;

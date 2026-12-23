@@ -1,20 +1,17 @@
 import { useCallback, useRef, useEffect, useState, useSyncExternalStore } from 'react';
+import { isNotifyUserToolName } from '../../shared/notify-user';
 import { useChatStore } from '../state/chat-context';
 import type { SpecialistRunView, ToolCallState, SpecialistDefinitionView, DelegatedModelsView, SubagentSegment, SpecialistsListResult } from '../../shared/types';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 import { needsUserAnswer } from '../utils/specialist-cards';
+import type { RunningWorkItem } from '../../shared/running-work';
 import { liveReport, specialistFacts } from '../state/native-run-facts';
 
-// Specialists 1c — narrow selectors over the chat store. A Task card carries
-// ITS OWN run record on the tool prop (ToolCallState.specialistRun), so these
-// exist only for the two reads that cross cards: a `task_id` management call
-// naming another card's child, and the status-bar chip counting every child.
-// Both return stable references (or primitives) so a subscriber re-renders
-// only when the answer changes — never on every session update, which a plain
-// useChatState() in a memoized ToolCard would do to the whole timeline.
+// Narrow selectors over the chat store for the two reads that cross Task cards (a `task_id`
+// call naming another card's child; the status chip counting every child). Both return stable
+// references, so a memoized ToolCard does not re-render on every session update.
 
-/** The Task card whose child is `childId` (by run record, else stamped agentId). */
-export function findSpecialistCardByChild(
+function findSpecialistCardByChild(
   toolCalls: Map<string, ToolCallState>,
   childId: string,
 ): ToolCallState | undefined {
@@ -39,120 +36,89 @@ export function useSpecialistRunByChild(sessionId: string | undefined, childId: 
 
 export type AskSegment = Extract<SubagentSegment, { type: 'tool' }>;
 
-/** Everything the management popup shows for ONE helper — read off its Task card. */
+/** Everything the management popup shows for ONE helper, read off its Task card. */
 export interface HelperView {
   run: SpecialistRunView;
   parentToolCallId: string;
-  /** The Task card itself — the popup renders its Briefing/Activity/Report
-   *  sections verbatim (AgentSections), so it must be the live object. */
+  /** The live Task card: the popup renders its sections verbatim. */
   tool: ToolCallState;
   /** Asks waiting on the user, oldest first. */
   asks: AskSegment[];
-  /** Total tool calls so far (a live step count the ledger only writes at the end). */
+  /** Live tool-call count (the ledger only writes it at the end). */
   toolCalls: number;
   group: 'needs-you' | 'working' | 'finished';
-  /** How a settled helper ended — the chip's counts and icon read this, so a
-   *  failure is never summarised as "finished" (audit B4). 'completed' while
-   *  the helper is still going or asking; the group says that. */
-  outcome: 'completed' | 'failed' | 'stopped';
-  /** True when this helper's Task card is not loaded yet (an older history page
-   *  has not been fetched) — the row exists only as a parked run record (audit
-   *  B6), so "show in chat" has nowhere to go. */
+  /** How a settled helper ended; 'completed' while still going. A failure is never "finished". */
+  outcome: 'completed' | 'failed' | 'stopped' | 'ended';
+  /** The Task card is in an unfetched history page: nothing to "show in chat". */
   parked?: boolean;
-  /** Which engine hired this helper. 'native' helpers come with a real ledger
-   *  record (name, model, background flag) and can be steered or stopped;
-   *  'claude-code' ones are SYNTHESIZED below from the Agent card alone, so
-   *  the popup must not offer controls the CC session cannot honor. */
+  /** Which engine hired it. 'claude-code' rows are synthesized from the Agent card, so the popup
+  *  must not offer controls that session cannot honor. */
   kind: HelperKind;
-  /** CC only: the subagent type Claude Code launched ('Explore', 'Plan',
-   *  'general-purpose'). Absent for native hires, whose `run.title` already
-   *  names them. */
+  /** Claude Code only: ended its turn but waits on something it started. */
+  waiting?: boolean;
+  /** Claude Code only: the launched subagent type ('Explore', 'Plan', …). */
   agentTypeLabel?: string;
-  /** True when nothing on this card carries a clock, so the status line must
-   *  NOT print an elapsed figure. A CC Agent card gets its start time from its
-   *  first timestamped segment; before any segment arrives there is genuinely
-   *  no start time, and `Date.now() - 0` would render "56y 3m" (status-bar
-   *  rule: a value we do not have renders nothing, never a fabricated one). */
+  /** No start time on the card yet: print no elapsed figure rather than one measured from 0. */
   elapsedUnknown?: boolean;
 }
 
-export type HelperKind = 'native' | 'claude-code';
+type HelperKind = 'native' | 'claude-code';
 
 export interface SpecialistSummary {
   helpers: HelperView[];
   needsYou: number;
   working: number;
-  /** Settled cleanly. Failed and stopped helpers are counted apart (audit B4):
-   *  the chip used to call every non-running helper "finished" with a check. */
+  /** Settled cleanly; failed and stopped are counted apart. */
   finished: number;
   failed: number;
   stopped: number;
-  /** The word this session's helpers are called, singular. Destin (2026-09-05):
-   *  a Claude Code session says "subagents" because that is what Claude Code
-   *  itself calls them everywhere else in its own output; the app's native
-   *  hires stay "specialists". A session is one runtime or the other, so a
-   *  mixed list is not a real case — if it ever happened, 'specialist' wins
-   *  because the native controls are the ones that need the precise word. */
+  /** Over, and nobody said how (Antigravity). */
+  ended: number;
+  /** What this session calls its helpers: "subagents" for Claude Code, "specialists" for native. */
   noun: 'specialist' | 'subagent';
 }
 
-const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, noun: 'specialist' };
+const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, ended: 0, noun: 'specialist' };
 
 function asText(v: unknown): string {
   return typeof v === 'string' ? v : '';
 }
 
 /**
- * A Claude Code subagent, in the shape the popup already knows how to draw.
- *
- * WHY this exists: the chip counts `tool.specialistRun`, a ledger record only
- * the app's OWN engine writes — so in a Claude Code conversation the chip was
- * silently absent even though the app was already tailing every subagent's log
- * and rendering its Briefing/Activity/Report on the Agent card. Everything the
- * chip needs is on that card; this reads it off rather than inventing a second
- * counting path (Destin, 2026-09-05: "do the same for Claude Code subagents").
- *
- * Returns undefined for anything that is not a STARTED subagent — a non-Agent
- * card, or an Agent call still waiting for the user's yes (nothing is running
- * yet, so counting it as "working" would be a false statement on the bar).
- */
+* A Claude Code subagent in the shape the popup already draws, read off its Agent card (CC
+* writes no ledger record). Undefined for anything not STARTED: another card, or an Agent
+* call still awaiting the user's yes.
+*/
 export function ccRunFromCard(
   parentToolCallId: string,
   tool: ToolCallState,
+  item?: RunningWorkItem,
 ): { run: SpecialistRunView; agentTypeLabel?: string; elapsedUnknown: boolean } | undefined {
-  // 'Agent' is Claude Code's subagent tool; 'Task' is the native harness's
-  // (ToolBody.tsx AgentView reads the same split). A card with neither name is
-  // not a helper at all.
+  // 'Agent' is Claude Code's subagent tool; 'Task' is the native harness's.
   if (tool.toolName !== 'Agent') return undefined;
   if (tool.status === 'awaiting-approval' || tool.preparing) return undefined;
 
-  const agentType = asText(tool.input.subagent_type) || tool.agentType || 'general-purpose';
+  const agentType = asText(tool.input.subagent_type) || tool.agentType || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
   const description = asText(tool.input.description);
-  // The description is the only per-launch text, so it is the NAME here — two
-  // `general-purpose` helpers are otherwise indistinguishable in the list. The
-  // type still shows, as `agentTypeLabel`, on the line underneath.
-  const title = description || agentType;
+  // The description is the only per-launch text, so it names the helper.
+  const title = description || agentType || 'Sub-agent';
 
-  // Earliest stamped segment = when this helper actually started working. CC
-  // stamps every segment it routes (chat-reducer applySubagentEvent), but a
-  // just-launched agent has no segment yet — hence elapsedUnknown rather than
-  // a zero that would render as a 56-year runtime.
+  // Earliest stamped segment = when it started; a fresh agent has none yet (elapsedUnknown).
   let startedAt = Infinity;
   let lastAt = 0;
   let steps = 0;
   for (const seg of tool.subagentSegments ?? []) {
-    if (seg.type === 'tool') steps++;
+    if (seg.type === 'tool' && !isNotifyUserToolName(seg.toolName)) steps++;
     if (seg.timestamp === undefined) continue;
     if (seg.timestamp < startedAt) startedAt = seg.timestamp;
     if (seg.timestamp > lastAt) lastAt = seg.timestamp;
   }
+  // While running use the computer's own start time: a resumed helper's first step is days old.
+  if (item) startedAt = item.startedAt ?? Infinity;
   const elapsedUnknown = startedAt === Infinity;
 
-  // WHY ccBackground (audit A1): a CC Agent call's own result is only the LAUNCH
-  // receipt, so `tool.status` reads 'complete' about a second after launch. The
-  // helper's real state is ccBackground — running until its notice, then
-  // completed / failed / stopped — exactly what the card itself already reads.
-  // Before this the chip showed "Finished" while the helper was still working.
+  // A CC Agent call's result is only the LAUNCH receipt, so `tool.status` reads 'complete' at
+  // once. The real state is ccBackground.
   const bg = tool.status === 'complete' ? tool.ccBackground?.status : undefined;
   const status: SpecialistRunView['status'] =
     tool.status === 'running' ? 'running'
@@ -160,47 +126,41 @@ export function ccRunFromCard(
         : bg === 'running' ? 'running'
           : bg === 'failed' ? 'failed'
             : bg === 'stopped' ? 'interrupted'
-              : 'completed';
+              : bg === 'ended' ? 'ended'
+                : 'completed';
 
   return {
     run: {
-      // `agentId` is the id CC stamps on the log file; it is absent until the
-      // watcher binds the subagent to this card, so the card's own id is the
-      // fallback — either way this is stable for the life of the card, which
-      // is what the popup's React key and the snapshot cache key need.
+      // `agentId` arrives once the watcher binds the subagent; until then the card's id. Either is
+      // stable for the card's life (React key and cache key).
       childId: tool.agentId ?? tool.toolUseId,
       parentToolCallId,
       agentType,
       title,
       description: description && description !== title ? description : undefined,
-      // CC does not report whether a subagent is detached, and the app has no
-      // second signal for it — so this stays false rather than guessing.
+      // CC does not report detachment.
       background: false,
       status,
       startedAt: elapsedUnknown ? 0 : startedAt,
-      // A finished helper MUST carry an end time: without one the status line
-      // measures against Date.now(), so "Finished in 4m" would keep climbing
-      // every time the popup re-rendered. The last stamped segment is the
-      // closest thing CC gives us to a finish time.
+      // A finished helper needs an end time or its duration keeps climbing.
       endedAt: status === 'running' || elapsedUnknown ? undefined : lastAt,
       steps: steps || undefined,
     },
-    agentTypeLabel: agentType,
+    agentTypeLabel: agentType || undefined,
     elapsedUnknown,
   };
 }
 
-/** How a settled helper ended. A delivered report that says it failed outranks a
- *  "completed" run (the popup's own pill reads it the same way). */
+/** A delivered report saying it failed outranks a "completed" run (as the popup's pill does). */
 export function helperOutcome(run: SpecialistRunView, tool: ToolCallState): HelperView['outcome'] {
   if (run.status === 'interrupted') return 'stopped';
+  if (run.status === 'ended') return 'ended';
   if (run.status === 'failed' || liveReport(tool)?.status === 'failed') return 'failed';
   return 'completed';
 }
 
-/** Everything the status-bar chip + popup need for one session. Recomputed on
- *  every session change but returned by reference only when the KEY changes,
- *  so the chip does not re-render on each streamed token. */
+/** Everything the status chip and popup need. Returned by reference only when the KEY changes,
+*  so the chip does not re-render on each streamed token. */
 export function useSpecialistSummary(sessionId: string | undefined): SpecialistSummary {
   const store = useChatStore();
   const cache = useRef<{ key: string; value: SpecialistSummary }>({ key: '', value: EMPTY });
@@ -213,63 +173,50 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
     const session = store.getSession(sessionId);
     const helpers: HelperView[] = [];
     const keyParts: string[] = [];
+    // Running Claude Code helpers by task id; loaded cards are taken off below.
+    const unseen = new Map<string, RunningWorkItem>();
+    for (const i of session.runningWork?.items ?? []) if (i.kind === 'agent') unseen.set(i.id, i);
     for (const [id, tool] of session.toolCalls) {
-      // A native hire brings its own ledger record; a Claude Code subagent has
-      // none, so one is derived from its Agent card (see ccRunFromCard). Both
-      // then flow through the SAME grouping and key below — the popup renders
-      // one shape, not two.
-      const cc = tool.specialistRun ? undefined : ccRunFromCard(id, tool);
+      // Claude Code subagents have no ledger record; derive one from the Agent card.
+      const taskId = tool.ccBackground?.taskId ?? tool.agentId;
+      const item = tool.toolName === 'Agent' && taskId ? unseen.get(taskId) : undefined;
+      if (item) unseen.delete(item.id);
+      const cc = tool.specialistRun ? undefined : ccRunFromCard(id, tool, item);
       const run = tool.specialistRun ?? cc?.run;
       if (!run) continue;
-      // A resumed child's run sits on its original hire card AND on the resume call's card (the one
-      // carrying the live run). It is ONE helper: the live card's row wins (its Activity and asks).
+      // A resumed child sits on its hire card AND the resume card. It is ONE helper; the live card wins.
       const active = tool.specialistRun ? specialistFacts(tool.specialistRun).activeToolCallId : undefined;
       if (active && active !== id && session.toolCalls.has(active)) continue;
       const tools: AskSegment[] = [];
-      for (const seg of tool.subagentSegments ?? []) if (seg.type === 'tool') tools.push(seg);
-      // CC subagent asks nest when Claude Code says which helper asked: it stamps `agent_id` on
-      // a subagent's PermissionRequest hook (hook-dispatcher.ts, 2026-10-22 audit A4), and the
-      // reducer pins the ask on the Agent card carrying that id. The old decision (2026-09-05)
-      // was "never guess": an ask with no `agent_id` still becomes a top-level card, so this
-      // list holds only asks Claude Code itself attributed.
-      // needsUserAnswer, not a bare requestId check: a nested password ask
-      // (the helper's own sudo) is 'awaiting-approval' too but keeps its id
-      // inside `passwordAsk`, not `requestId` (coordinator, 2026-09-26).
+      for (const seg of tool.subagentSegments ?? []) if (seg.type === 'tool' && !isNotifyUserToolName(seg.toolName)) tools.push(seg);
+      // Claude Code asks nest only when its hook stamps `agent_id`; never guess otherwise.
+      // needsUserAnswer, not a requestId check: a nested password ask keeps its id in `passwordAsk`.
       const asks = tools.filter(needsUserAnswer);
-      // An open ask always means 'needs-you', whatever the run status says.
+      // An open ask means 'needs-you', whatever the run status says.
       const group: HelperView['group'] = asks.length > 0 ? 'needs-you' : run.status === 'running' ? 'working' : 'finished';
       helpers.push({
         run, parentToolCallId: id, tool, asks, toolCalls: tools.length, group, outcome: helperOutcome(run, tool),
         kind: cc ? 'claude-code' : 'native',
         agentTypeLabel: cc?.agentTypeLabel,
         elapsedUnknown: cc?.elapsedUnknown,
+        ...(cc && run.status === 'running' && tool.ccBackground?.waiting ? { waiting: true } : {}),
       });
-      // The card object is replaced immutably on EVERY change (reducer
-      // `toolCalls.set(id, {...})`), so a version counter keyed on identity
-      // would be ideal; a string key has to approximate it. Segment count +
-      // last segment's shape/length + statuses of the tail + report/response
-      // length catches every change the popup can display.
+      // The card is replaced on every change; this string key approximates identity and must cover
+      // everything the popup can display.
       const segs = tool.subagentSegments ?? [];
       const last = segs[segs.length - 1];
       keyParts.push([
-        // `run.title` is in the key for the CC path: a synthesized helper takes
-        // its name from the Agent call's `description`, and Claude Code rewrites
-        // that tool_use line as the arguments stream in — so the name can change
-        // while nothing else on the card does. Stable (and therefore free) for a
-        // native hire, whose title is minted once at spawn.
+        // `run.title`: CC rewrites the Agent call's `description` while arguments stream in.
         run.childId, run.status, run.title, run.stale ? 's' : '', run.steps ?? '', run.model?.label ?? '', segs.length,
         last ? `${last.type}:${last.id}:${'content' in last ? last.content.length : (last as AskSegment).status}` : '',
         tools.slice(-4).map(t => `${t.toolUseId}:${t.status}${t.response ? t.response.length : ''}`).join('+'),
         asks.map(a => a.requestId ?? a.passwordAsk?.requestId).join('+'),
         tool.status, tool.response?.length ?? '', tool.specialistReport ? tool.specialistReport.status + tool.specialistReport.text.length : '',
-        // A1: a CC helper's state changes with ONLY this record (receipt → notice), nothing else on the card.
-        tool.ccBackground?.status ?? '',
+        // A CC helper can change state with only the ccBackground record.
+        `${tool.ccBackground?.status ?? ''}${tool.ccBackground?.ending ?? ''}`, tool.ccBackground?.waiting ? 'w' : '', item?.startedAt ?? '',
       ].join(':'));
     }
-    // B6 (audit): a run whose card is not loaded (an older history page, or a
-    // reload where the records beat the history) is parked in session state. It
-    // is still a real helper doing real work, so the chip counts it. The row
-    // gets a stand-in card carrying the run, enough for the popup to draw it.
+    // A run whose card is not loaded is parked in session state: still counted, via a stand-in card.
     if (session.parkedSpecialistRuns?.size) {
       for (const [childId, run] of session.parkedSpecialistRuns) {
         if (helpers.some(h => h.run.childId === childId)) continue;
@@ -281,6 +228,26 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
         keyParts.push(`parked:${childId}:${run.status}:${run.seq ?? ''}:${run.steps ?? ''}:${run.stale ? 's' : ''}`);
       }
     }
+    // Running helpers whose card is on an unloaded page: still counted, with a stand-in card.
+    // The label check covers a launch hook beating the card's receipt (else one counts twice).
+    for (const tool of session.toolCalls.values()) {
+      if (unseen.size === 0) break;
+      if (tool.toolName !== 'Agent' || tool.status !== 'running' || tool.agentId || tool.ccBackground) continue;
+      for (const i of unseen.values()) if (i.label && i.label === tool.input.description) { unseen.delete(i.id); break; }
+    }
+    for (const i of unseen.values()) {
+      const tool = {
+        toolUseId: i.id, toolName: 'Agent', status: 'running', agentId: i.id,
+        input: { ...(i.label ? { description: i.label } : {}), ...(i.agentType ? { subagent_type: i.agentType } : {}) },
+      } as ToolCallState;
+      const cc = ccRunFromCard(i.id, tool, i)!;
+      helpers.push({
+        run: cc.run, parentToolCallId: i.id, tool, asks: [], toolCalls: 0, group: 'working', outcome: 'completed',
+        kind: 'claude-code', parked: true, agentTypeLabel: cc.agentTypeLabel, elapsedUnknown: cc.elapsedUnknown,
+        ...(i.waiting ? { waiting: true } : {}),
+      });
+      keyParts.push(`cc:${i.id}:${i.label ?? ''}:${i.agentType ?? ''}:${i.waiting ? 'w' : ''}:${i.startedAt ?? ''}`);
+    }
     const key = keyParts.join('|');
     if (key === cache.current.key) return cache.current.value;
     const value: SpecialistSummary = helpers.length === 0 ? EMPTY : {
@@ -290,6 +257,7 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
       finished: helpers.filter(h => h.group === 'finished' && h.outcome === 'completed').length,
       failed: helpers.filter(h => h.group === 'finished' && h.outcome === 'failed').length,
       stopped: helpers.filter(h => h.group === 'finished' && h.outcome === 'stopped').length,
+      ended: helpers.filter(h => h.group === 'finished' && h.outcome === 'ended').length,
       noun: helpers.some(h => h.kind === 'native') ? 'specialist' : 'subagent',
     };
     cache.current = { key, value };
@@ -298,13 +266,8 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
-// ---------------------------------------------------------------------------
-// Roster — per-cwd cache shared by every card and the Settings screen. Real
-// backend as of Task 8 (specialists:list on all five surfaces): the cache
-// keys on cwd because the catalog reads a PROJECT'S OWN .claude/agents/
-// folder in addition to the two global ones, so two sessions with different
-// cwds genuinely see different rosters.
-// ---------------------------------------------------------------------------
+// Roster: a per-cwd cache shared by every card and Settings (the catalog also reads the
+// project's own .claude/agents/, so different cwds see different rosters).
 
 export type RosterCacheEntry =
   | { status: 'loading' }
@@ -312,13 +275,9 @@ export type RosterCacheEntry =
   | { status: 'failed'; error: string }
   | { status: 'unavailable' };
 
-/** The exact machine string a peer without the native harness (an older
- *  phone app, or remote-shim over a not-yet-upgraded peer) answers with for every specialists:* channel —
- *  the whole native harness is desktop-only until M8. Pinned here (not
- *  inlined below) so a wording change there is CAUGHT by a test instead of
- *  silently starting to read as a retryable 'failed' state — which would
- *  show an error message plus a Refresh button that can never work — rather
- *  than the honest 'unavailable' one. tests/specialist-roster-cache.test.ts. */
+/** The exact string a host without the native harness answers with for specialists:*.
+*  A mismatch would read as retryable 'failed', with a Refresh that can never work.
+*  Pinned by tests/specialist-roster-cache.test.ts. */
 export const NOT_IMPLEMENTED_ON_MOBILE = 'not-implemented-on-mobile';
 
 function cwdKey(cwd?: string): string {
@@ -349,11 +308,8 @@ async function loadRoster(cwd?: string, opts?: { ensurePersonalFolder?: boolean 
   }
 }
 
-/** Force a re-read for one cwd — Settings' Refresh button, the definition
- *  hook's refetch-on-miss, and Settings' own mount effect (see
- *  SpecialistsSection). `ensurePersonalFolder` is that mount effect's ONE
- *  deliberate bend of "the folder appears on first write" (spec §2): Open
- *  Folder needs somewhere to open even before the user has saved anything. */
+/** Force a re-read for one cwd. `ensurePersonalFolder` creates the folder before any write,
+*  so Settings' Open Folder has somewhere to open. */
 export async function refreshSpecialistRoster(cwd?: string, opts?: { ensurePersonalFolder?: boolean }): Promise<void> {
   const key = cwdKey(cwd);
   rosterCache.set(key, { status: 'loading' });
@@ -363,26 +319,13 @@ export async function refreshSpecialistRoster(cwd?: string, opts?: { ensurePerso
   notify(key);
 }
 
-/** The roster for one cwd (global sources only when cwd is omitted).
- *  Auto-loads on first use per cwd; every subscriber sharing a cwd shares one
- *  cache entry, so a Task card and the Settings screen never race each other
- *  into two separate reads of the same folder.
- *
- *  `ensurePersonalFolder` (Settings only) rides THIS SAME auto-load call —
- *  Fix (Task 10 review, finding 2): SpecialistsSection used to run a SECOND,
- *  separate mount effect that unconditionally called refreshSpecialistRoster
- *  with ensurePersonalFolder:true, racing this effect's own (non-ensuring)
- *  call on every Settings open — two concurrent disk reads, outcome decided
- *  by whichever happened to resolve last. Threading it through here instead
- *  means there is exactly one load call site: the folder gets ensured on
- *  whichever call is this cwd's first-ever load (by any caller), and a later
- *  mount for an already-cached cwd is a no-op read either way. */
+/** The roster for one cwd (global sources only when omitted), auto-loaded on first use and
+*  shared by every subscriber. `ensurePersonalFolder` (Settings) rides this same load call:
+*  a second effect would race it. */
 export function useSpecialistRoster(cwd?: string, opts?: { ensurePersonalFolder?: boolean }): RosterCacheEntry {
   const key = cwdKey(cwd);
   const [, force] = useState(0);
-  // Captured in a ref, not the effect's dep array — the caller (Settings)
-  // passes a fresh `{ ensurePersonalFolder: true }` object every render, and
-  // that identity must never retrigger the load effect below.
+  // A ref, not a dep: Settings passes a fresh object every render.
   const ensureRef = useRef(opts?.ensurePersonalFolder);
   ensureRef.current = opts?.ensurePersonalFolder;
   useEffect(() => {
@@ -390,45 +333,25 @@ export function useSpecialistRoster(cwd?: string, opts?: { ensurePersonalFolder?
     if (!subs) { subs = new Set(); rosterSubs.set(key, subs); }
     const cb = () => force(n => n + 1);
     subs.add(cb);
-    // Fix (Task 10 review, fix pass 2): a cache-miss-only guard let an EARLIER
-    // caller's non-ensuring load (a hire card, or a non-hire card sharing the
-    // empty-cwd '' key) permanently poison this cwd's cache for Settings —
-    // once 'ready', Settings would never re-ensure again for the life of the
-    // renderer, even on a fresh mount (the dialog unmounts/remounts on every
-    // open). Same failure if the user deletes the personal folder and reopens
-    // Settings: the stale 'ready' entry never re-checks. A caller that asked
-    // for ensuring now forces its own refresh on every mount; every other
-    // caller keeps the original cache-absence-only behavior. Still exactly
-    // one load call per mount (this effect, this branch) — the duplicate
-    // concurrent-read race the previous fix removed does not come back.
-    // A 'failed' entry is not an answer either (2026-09-11 phone pass sweep): it used to
-    // stay for the page's life, so a list whose read was lost stayed failed until Settings
-    // (the one ensuring caller) forced a refresh. A new mount asks again.
+    // An ensuring caller always refreshes on mount (another caller may have filled the cache
+    // without ensuring, or the folder was deleted). A 'failed' entry is retried on a new mount.
     if (ensureRef.current || !rosterCache.has(key) || rosterCache.get(key)?.status === 'failed') {
       void refreshSpecialistRoster(cwd, { ensurePersonalFolder: ensureRef.current });
     }
     return () => { subs!.delete(cb); };
   }, [key, cwd]);
-  // And a mounted one asks again after a remote reconnect. Only while failed: the first
-  // subscriber's refresh marks the entry 'loading' at once, so the others sharing this cwd
-  // see that and do not ask a second time.
+  // Retry after a remote reconnect, only while failed; the first subscriber marks 'loading'.
   useOnRemoteReconnect(() => {
     if (rosterCache.get(key)?.status === 'failed') void refreshSpecialistRoster(cwd);
   });
   return rosterCache.get(key) ?? { status: 'loading' };
 }
 
-// One refetch per (cwd, agentId) — a genuinely unknown id costs exactly one
-// extra list call, never a loop. Module-level so a memoized card that never
-// unmounts (ToolCard is React.memo'd and lives for the whole session) still
-// only retries once, not once per render.
+// One refetch per (cwd, agentId), module-level so an unknown id never loops.
 const definitionMissRetried = new Set<string>();
 
-/** One hire's definition, resolved against the given cwd's roster. WHY the
- *  refetch-on-miss: the backend re-reads the three definition folders at
- *  every turn start, but the card has no push telling it that happened — a
- *  hire of a helper the card has never seen (a brand-new file, or one added
- *  mid-turn) is the signal to re-read, not a reason to give up. */
+/** One hire's definition. An unknown id refetches once: definition files can appear mid-session
+*  and nothing pushes that to the card. */
 export function useSpecialistDefinition(cwd: string | undefined, agentId: string | undefined): SpecialistDefinitionView | undefined {
   const roster = useSpecialistRoster(cwd);
   const key = cwdKey(cwd);
@@ -450,16 +373,10 @@ function basename(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 }
 
-/** One-line "where did this come from" — the Settings row's subtitle, and a
- *  line under the name in the consent envelope. `folders` (from the SAME
- *  list result the definition came from) is what tells a project's own
- *  .claude/agents apart from the user's ~/.claude/agents: the catalog tags
- *  both 'claude-code' and only `path` differs. */
-/** The FULL answer to "where did this helper come from", for a surface that
- *  gives no other context — the hire consent card in chat, above all, where the
- *  whole point of the line is telling a repo's own helper apart from your own
- *  before you approve it. Settings uses `provenanceWithinGroup` instead. */
-export function definedBy(view: SpecialistDefinitionView, folders?: SpecialistsListResult['folders']): string {
+/** Where this helper came from, for a surface with no other context (above all the hire consent
+*  card: a repo's own helper vs yours). `folders` tells a project's .claude/agents apart from
+*  ~/.claude/agents: both are tagged 'claude-code'. */
+function definedBy(view: SpecialistDefinitionView, folders?: SpecialistsListResult['folders']): string {
   if (view.source === 'builtin') return 'Built in';
   const path = view.path ?? '';
   if (view.source === 'personal') return `Your specialists folder · ${basename(path)}`;
@@ -469,15 +386,8 @@ export function definedBy(view: SpecialistDefinitionView, folders?: SpecialistsL
     : `Your ~/.claude/agents/${basename(path)}`;
 }
 
-/** Destin (workbench pass): the same answer, minus whatever the group heading
- *  above the row already said. In Settings a helper sits under "Built in" /
- *  "Your specialists" / "Claude Code agents", so repeating that on every row is
- *  noise — "Built in" under a "Built in" heading says nothing, and returning ''
- *  lets the row drop the line entirely. The Claude Code case keeps its full
- *  prefix on purpose: that ONE heading covers two different folders (a
- *  project's own vs. your account-wide one), so which folder is the whole
- *  question there. Only Settings may use this — a surface with no heading needs
- *  `definedBy`. */
+/** `definedBy` minus what the Settings group heading already says ('' drops the line). Claude
+*  Code keeps the folder, since that heading covers two. Settings only. */
 export function provenanceWithinGroup(view: SpecialistDefinitionView, folders?: SpecialistsListResult['folders']): string {
   if (view.source === 'builtin') return '';
   if (view.source === 'personal') return basename(view.path ?? '');
@@ -491,11 +401,7 @@ export function useDelegatedModels(): [DelegatedModelsView | null, (next: Delega
     (async () => {
       try {
         const t = await window.claude.specialists.getDelegatedModels();
-        // Fix: the not-implemented-on-mobile shape (`{ok:false,error}`) is
-        // also a truthy object — without the `'budget' in t` check it passed
-        // this guard and got cast to DelegatedModelsView, so remote/Android
-        // rendered "budget: undefined" as if a tier had silently been unset
-        // rather than the truth (this host cannot answer the question yet).
+        // `'budget' in t`: the unsupported-host `{ok:false,error}` is truthy too and would be cast.
         if (live && t && typeof t === 'object' && 'budget' in t) setTiers(t as DelegatedModelsView);
       } catch { /* leave null — the UI says "not set" */ }
     })();

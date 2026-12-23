@@ -1,19 +1,8 @@
 // owned-lock.ts — a "busy" marker that knows who owns it and takes over when the owner is gone.
 //
-// WHY (R-4 / L-1, 2026-11-18): the backup lock stored a bare process number. After a crash, any unrelated program that
-// reused that number made the lock look held forever ("Push skipped — another sync is running", every hour, silently),
-// and on a non-English Windows the "is it running" check read a dead process as alive. This records the owner's process
-// number, its START TIME (so a reused number is recognised as someone else) and when the lock was made, and decides:
-//
-//   owner gone, or the number now belongs to a different process      -> stale: take over
-//   owner alive and verified (same start time)                        -> held: refuse, name the owner
-//   owner alive but NOT verifiable (no start time on this OS, or the
-//     lock file is unreadable)                                        -> held until `unverifiableStaleAfterMs`
-//                                                                        (backups: 2 hours, Destin L-1), then take over
-//
-// Layout stays the old one: a DIRECTORY (mkdir is the atomic claim), holding `pid` (what older app versions read) and
-// `owner.json` (the full record). Everything is async: the main process must never block (rule performance.md #1).
-// This module never signals or kills any process; process.kill(pid, 0) only asks whether the number exists.
+// The START TIME is recorded so a reused pid is recognised as someone else. An owner that cannot be verified is held until
+// `unverifiableStaleAfterMs`. Layout: a DIRECTORY (mkdir is the atomic claim) with `pid` (older app versions read it) and
+// `owner.json`. All async: never block the main process. Nothing is signalled; kill(pid, 0) only tests existence.
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
@@ -27,6 +16,8 @@ interface OwnedLockDeps {
   processStart?: (pid: number) => Promise<string | null | undefined>;
   /** Does a process with this number exist? (default: process.kill(pid, 0); EPERM still means yes) */
   isAlive?: (pid: number) => boolean;
+  /** TEST SEAM: awaited between judging a lock stale and moving it aside, so a test can force another contender into that gap. */
+  beforeTakeover?: () => Promise<void>;
 }
 
 export interface OwnedLockOptions extends OwnedLockDeps {
@@ -51,8 +42,8 @@ export async function processStartTime(pid: number): Promise<string | null | und
   return /^\d+$/.test(rest[19] ?? '') ? rest[19] : undefined;
 }
 
-/** WHY not `tasklist`: parsing its English "No tasks" text read a dead process as alive on every other Windows language. */
-export function pidExists(pid: number): boolean {
+/** Not `tasklist`: its output is translated on non-English Windows. */
+function pidExists(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
   catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
 }
@@ -75,6 +66,13 @@ async function readOwner(dir: string): Promise<{ owner: LockOwner | null; readab
     if (pid > 0) return { owner: { pid, startTime: null, createdAt: mtimeMs, token: '' }, readable: true, mtimeMs };
   } catch { /* nothing readable */ }
   return { owner: null, readable: false, mtimeMs };
+}
+
+/** Same lock owner? By token when both have one, else by process number and creation time (older-format locks). */
+function sameOwner(a: LockOwner | null, b: LockOwner | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.token && b.token) return a.token === b.token;
+  return a.pid === b.pid && a.createdAt === b.createdAt;
 }
 
 export async function acquireOwnedLock(lockDir: string, opts: OwnedLockOptions = {}): Promise<LockResult> {
@@ -105,10 +103,18 @@ export async function acquireOwnedLock(lockDir: string, opts: OwnedLockOptions =
         else verdict = aged ? 'unverifiable-aged' : 'held';                                             // cannot verify: the age rule
       }
       if (verdict === 'held' || verdict === 'unverifiable') return { ok: false, reason: verdict, holder: held.owner ?? undefined };
-      // Rename first, then delete: two contenders cannot both remove a lock the other has just re-created.
+      // Rename, then CHECK the moved folder is the one judged stale: a rename acts on the PATH, and another
+      // contender may have made a live lock there meanwhile. If so, put it back and report "held".
+      await opts.beforeTakeover?.();
       const aside = `${lockDir}.stale-${myPid}-${now()}-${randomBytes(3).toString('hex')}`;
-      try { await fs.promises.rename(lockDir, aside); await fs.promises.rm(aside, { recursive: true, force: true }); }
-      catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; }
+      try { await fs.promises.rename(lockDir, aside); }
+      catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; tookOver = verdict; continue; }
+      const moved = await readOwner(aside);
+      if (!sameOwner(held.owner, moved.owner)) {
+        try { await fs.promises.rename(aside, lockDir); } catch { /* the path was re-made; the moved lock's owner still releases by its token */ } // benign: nothing more can be done, and the owner's token-checked release stays correct
+        return { ok: false, reason: 'held', holder: moved.owner ?? undefined };
+      }
+      await fs.promises.rm(aside, { recursive: true, force: true });
       tookOver = verdict;
       continue;
     }

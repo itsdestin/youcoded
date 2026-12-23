@@ -1,13 +1,7 @@
-// A download target that "runs out of disk" on its own, for the three big-file
-// downloaders (models, engine, voice).
-//
-// WHY this exists: each downloader guards its write stream's 'error' event,
-// because an error raised OUTSIDE a pending write callback (a disk filling up
-// between writes, a failure while the file is flushed at the end) has no
-// listener otherwise and takes the whole app down. A plain fake file only ever
-// fails INSIDE a write callback, which rejects the loop with or without the
-// guard, so such a test proves nothing. This stream succeeds on its first write
-// and THEN errors by itself, so removing the guard turns the run red.
+// A download target that fails by itself, after a successful first write, for the
+// big-file downloaders. An error outside a write callback has no listener unless
+// the stream's 'error' is guarded; a fake that only fails inside the callback
+// cannot test that guard.
 import * as fs from 'fs';
 import { Writable } from 'stream';
 import type { OpenWrite } from '../../src/main/download-stream';

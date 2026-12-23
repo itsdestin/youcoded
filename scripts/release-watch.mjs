@@ -1,19 +1,8 @@
 #!/usr/bin/env node
-// Release tamper alarm (security apparatus layer 3, 2026-11). Runs hourly from
-// .github/workflows/release-watch.yml.
-//
-// WHY: the worst attack on YouCoded is a stolen GitHub login or token used to publish a
-// poisoned installer or update. Every real release is created and uploaded by the release
-// workflow (author/uploader "github-actions[bot]"), so anything else in the release list is
-// either Destin uploading by hand or an intruder. Either way he should hear about it within the
-// hour, so the alert says "if this wasn't you, check now". It also catches a file swapped in an
-// already-published release (an asset changed long after its release went out).
-//
-// Looks only at the last LOOKBACK hours (overlapping the hourly run, so nothing falls between
-// runs). An event can therefore alert twice; that is better than once too few.
-//
-// Alerts carry no names or numbers (the ntfy channel is readable by whoever knows its name);
-// the details go to the run log, which only the repo's owners can read.
+// Release tamper alarm, hourly (release-watch.yml): a stolen token could publish a poisoned
+// installer. Anything not uploaded by github-actions[bot], or a file changed long after release,
+// alerts. The window overlaps runs, so twice beats never. Alerts carry no details (the channel is
+// readable); the run log does.
 
 const BOT = 'github-actions[bot]';
 const LOOKBACK_HOURS = 2;

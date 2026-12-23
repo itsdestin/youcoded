@@ -1,18 +1,6 @@
-// Task 6 — the Task tool's own gating: unknown specialist / trivial prompt /
-// at-capacity / writer-busy typed refusals. Drives execute() directly against
-// a fake ToolContext, mirroring harness-tools-core.test.ts's makeCtx pattern —
-// the actual spawn (Task 7's runSpecialist) is stubbed per-test via the fake
-// ToolServices.specialists.spawn, since none of these tests are meant to
-// reach it (each refuses before ever calling spawn).
-//
-// Task 1 (plan 1b): the fake reserve()/release() below stand in for the host's
-// real reserveSpecialist()/releaseReservation() (native-session-host.ts) — the
-// pair that folds the slot AND writer-busy checks into one synchronous
-// reserve-or-refuse step. These fakes intentionally do NOT re-implement that
-// atomicity (there is nothing to race against in a single synchronous test
-// call); they only need to hand execute() the same shaped answers the real
-// host would, so task.ts's reason-mapping and release-in-finally logic is what
-// gets exercised.
+// The Task tool's gating (unknown specialist, trivial prompt, at capacity, writer busy):
+// execute() against a fake ToolContext. The fake reserve()/release() only hand back the
+// shapes the real host would; they do not re-implement its atomicity.
 import { describe, it, expect, vi } from 'vitest';
 import { createTaskTool } from '../src/main/harness/tools/task';
 import type { ToolContext } from '../src/main/harness/tools/types';
@@ -21,36 +9,20 @@ import { DelegatedModels } from '../src/main/harness/specialists/delegated-model
 import { NativeHome } from '../src/main/native-home';
 import type { CatalogModel, ModelBinding } from '../src/shared/provider-types';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
-// Task 6 — the "belongs to a DIFFERENT parent" refusal is only a REAL test
-// against the real host: a fake that always answers 'not-yours' would prove
-// nothing about own-children-only actually holding. NativeSessionHost/
-// SessionStore drive that one test; every other Task 6 test below stays on
-// fakes, same as the rest of this file.
+// The other-parent refusal needs the real host: a fake answering 'not-yours' proves nothing.
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { SessionStore } from '../src/main/harness/session-store';
 import { resolveSpecialist as resolveRealSpecialist, type SpecialistDefinition, type SpecialistRoster } from '../src/main/harness/specialists/registry';
-// Task 4 (plan 1c) — the permission-subject test below drives the REAL
-// matcher (never a string comparison stand-in for it), so a passing test
-// actually proves a remembered grant does/doesn't apply, not just that the
-// two subject strings look different to a human reader.
+// The permission-subject tests use the REAL matcher, not string comparison.
 import { ruleMatches } from '../src/shared/subject-glob';
 import type { PermissionRule } from '../src/shared/permission-types';
 
-// Windows resolves a POSIX-absolute fixture path onto the CURRENT DRIVE
-// (`/proj` -> `D:\proj`), which `toPosix` then renders as `D:/proj`. Hardcoding
-// '/proj' in an expectation therefore asserts POSIX, not the tool's contract —
-// that was 7 of the 19 tests red on the Windows CI leg, whose redness had been
-// written off as "pre-existing". Resolve the fixture exactly the way
-// permissionSubject does (`toPosix(resolveP(work_dir, sessionCwd ?? cwd))`) so
-// the assertion states the contract on both platforms and is unchanged on POSIX.
+// Resolve fixtures as permissionSubject does: Windows puts '/proj' on the current drive.
 const subjectDir = (workDir: string, sessionCwd?: string): string =>
   path.resolve(sessionCwd ?? process.cwd(), workDir).replace(/\\/g, '/');
 
 
-// WHY: ToolServices.specialists has ~10 members, but each test only wires the
-// ones the code path under test actually calls (e.g. a refusal test never
-// reaches spawn). The cast is deliberate and lives in this one place; vi.fn()
-// mocks also don't match the strict member signatures without it.
+// Each test wires only the members its path calls; the cast lives here.
 type Specialists = NonNullable<NonNullable<ToolContext['services']>['specialists']>;
 const fakeSpecialists = (partial: Record<string, unknown>): Specialists => partial as unknown as Specialists;
 
@@ -60,10 +32,7 @@ interface RunOpts {
   spawn?: ReturnType<typeof vi.fn>;
   spawnBackground?: ReturnType<typeof vi.fn>;
   release?: ReturnType<typeof vi.fn>;
-  // Task 12, item 3: the per-conversation spawn budget is a SEPARATE gate from
-  // the concurrency slot above (reserve) — default true (budget available)
-  // so every existing test in this file, which never cares about the budget,
-  // keeps passing unmodified.
+  // The per-conversation spawn budget is separate from the concurrency slot; default true.
   budgetOk?: boolean;
   /** Called each time the launch budget is spent. */
   budgetSpy?: () => void;
@@ -71,10 +40,7 @@ interface RunOpts {
   // a specific provider/catalog scenario; the helper supplies a safe default.
   binding?: ModelBinding;
   models?: { designated: DelegatedModels; catalog: () => Promise<CatalogModel[] | null> };
-  // Task 4 (plan 1c) — undefined means "use BUILTIN_ROSTER" (createTaskTool's
-  // own default), so every pre-Task-4 test in this file keeps testing the
-  // built-in roster unmodified; only the new per-cwd-roster tests below pass
-  // a fake one.
+  // undefined = createTaskTool's default BUILTIN_ROSTER.
   roster?: SpecialistRoster;
   listStatus?: string | null;
 }
@@ -102,10 +68,7 @@ function runTaskTool(args: Record<string, unknown>, opts: RunOpts = {}) {
       specialists: fakeSpecialists({
         reserve: (parentId: string, reserveOpts: { writer: boolean }) => {
           if (reserveOpts.writer && opts.writerBusy) return { ok: false, reason: 'writer-busy' } as const;
-          // Task 13: the real reserveSpecialist() now carries the RESOLVED
-          // ceiling on an at-capacity refusal (native-session-host.ts) —
-          // this fake mirrors that shape so task.ts's copy-interpolation
-          // (`reservation.max`) is what actually gets exercised here.
+          // The real at-capacity refusal carries the ceiling (`max`), which task.ts interpolates.
           if (opts.slotFree === false) return { ok: false, reason: 'at-capacity', max: HOSTED_MAX_CONCURRENT_SPECIALISTS } as const;
           return { ok: true, token: { parentId, writer: reserveOpts.writer } } as const;
         },
@@ -159,12 +122,8 @@ describe('Task tool — typed refusals', () => {
     expect(r.text).toMatch(/self-contained brief/i);   // minimal weak-model hardening; full pass is plan 1b
   });
 
-  // Task 12, item 2 — placeholder prompt rejection (spec §3). The regex only
-  // matches the WHOLE trimmed prompt, so a bare "todo"/"tbd"/"fixme" is already
-  // caught by the 40-char floor above — these cases specifically pin the ones
-  // the floor MISSES: longer placeholder-shaped junk that clears 40 chars
-  // while still being nothing but an unexpanded marker (never real content
-  // padded around a real marker — that would legitimately not match, by design).
+  // Placeholder prompts the 40-char floor misses (the regex matches only the whole trimmed
+  // prompt).
   describe('placeholder prompt rejection', () => {
     const PLACEHOLDER_PROMPTS = [
       '<placeholder text goes right here please>',      // <[^>]*>
@@ -184,8 +143,7 @@ describe('Task tool — typed refusals', () => {
       });
     }
 
-    // The pinned false-positive boundary (external review 2026-08-12): a real,
-    // self-contained ~45-char sentence must NOT be caught by the narrow regex.
+    // False-positive boundary: a real ~45-char sentence must not be caught.
     it('a real ~45-char sentence is NOT rejected as a placeholder', async () => {
       const realPrompt = 'Find every call site of parseConfig() in src/.';   // 46 chars
       expect(realPrompt.length).toBeGreaterThanOrEqual(45);
@@ -232,10 +190,7 @@ describe('Task tool — typed refusals', () => {
   it('returns a typed at-capacity result when this parent has no slot free', async () => {
     const r = await runTaskTool({ agent: 'explorer' }, { slotFree: false });
     expect(r.isError).toBe(true);
-    // Relaxed to not require the paren to close right after the digits — the
-    // copy fix moved "concurrent specialists" inside the parenthetical
-    // ("at capacity (max N concurrent specialists)"), and this regex should
-    // survive that phrasing rather than pin the exact punctuation.
+    // Do not pin the punctuation around the ceiling.
     expect(r.text).toMatch(/at capacity \(max \d+/i);
     expect(r.text).toMatch(/wait/i);      // tells the model what it CAN do
   });
@@ -272,11 +227,8 @@ describe('Task tool — typed refusals', () => {
     expect(r.text).toMatch(/child-9/);
   });
 
-  // ---- Task 6 review fix 4: the consent key is CHARTER-SCOPED, not a bare
-  // work_dir. Before this fix `permissionSubject` returned only `a.work_dir`,
-  // so a remembered "Always allow" for a read-only explorer at a path silently
-  // pre-approved a future read-write worker at the SAME path — the charter is
-  // the unit of envelope consent (spec §5). ----
+  // ---- The consent key is charter-scoped: "Always allow" for a read-only explorer must not
+  // pre-approve a read-write worker at the same path. ----
   describe('permissionSubject — charter-scoped consent key (Fix 4)', () => {
     it('prefixes the subject with the resolved specialist\'s charter', () => {
       const tool = createTaskTool();
@@ -296,12 +248,8 @@ describe('Task tool — typed refusals', () => {
         .toBe(subjectDir('/proj'));
     });
 
-    // Task 11 (ROADMAP fold-in): '.', './x', and the absolute form of the SAME
-    // directory used to mint THREE different remembered-rule keys — approving
-    // one left the other two spellings still asking every time. permissionSubject
-    // has no session cwd to resolve a relative work_dir against (the NativeTool
-    // contract passes only the raw args), so it normalizes against the process's
-    // own cwd — the same base a bare path.resolve(p) would use.
+    // '.', './x' and the absolute form must give ONE key. permissionSubject has no session
+    // cwd here, so it resolves against the process's.
     it('canonicalizes work_dir so "." and process.cwd() mint the SAME consent key', () => {
       const tool = createTaskTool();
       expect(tool.permissionSubject({ agent: 'wizard', work_dir: '.', description: 'd', prompt: 'p' } as any))
@@ -314,14 +262,8 @@ describe('Task tool — typed refusals', () => {
         .toBe(tool.permissionSubject({ agent: 'explorer', work_dir: process.cwd(), description: 'd', prompt: 'p' } as any));
     });
 
-    // Fix pass, Finding 1: the consent key doubles as DISPLAY TEXT — describe-
-    // rule.ts slices this exact string into what the permissions screen
-    // renders. The old implementation reused guards.ts's `canonicalize()`,
-    // which case-folds the WHOLE path on win32 (right for the sensitive-path
-    // comparison sets it was built for, wrong for anything a user reads back
-    // — see that function's own doc comment). Forced via a platform stub
-    // since canonicalize's lowercasing branch only engages when
-    // `process.platform === 'win32'`, which this test suite normally isn't.
+    // The consent key is also DISPLAY TEXT on the permissions screen, so it must not be
+    // case-folded on win32 (stubbed: this suite usually is not).
     it('preserves the real casing of work_dir even on win32 (Fix 1 — the key doubles as display text)', () => {
       const realPlatform = process.platform;
       Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
@@ -336,10 +278,8 @@ describe('Task tool — typed refusals', () => {
     });
   });
 
-  // ---- Task 4: background: true dispatches through spawnBackground, not
-  // spawn, and the reservation's release ownership moves off this call site
-  // (the detached delivery chain releases it once the run settles) — the ONE
-  // exception is a THROWN launch, where ownership never transferred anywhere.
+  // ---- background: true uses spawnBackground, and the delivery chain releases the
+  // reservation; only a THROWN launch releases it here.
   describe('background: true', () => {
     it('calls spawnBackground (not spawn) and returns the launch ack without releasing the reservation', async () => {
       const spawn = vi.fn(async () => ({ childId: 'child-1', report: 'done' }));
@@ -414,17 +354,11 @@ describe('Task tool — typed refusals', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 14 — the `model` input's resolution. Every test in this block sets
-// opts.binding + opts.models explicitly. The few direct-context tests above
-// opt into model: 'parent' because their subject is reservation ownership,
-// not automatic model selection. An omitted model now resolves to budget and
-// therefore requires both production bindings.
+// The `model` input's resolution: each test sets opts.binding and opts.models; an omitted
+// model resolves to budget.
 // ---------------------------------------------------------------------------
-// 2026-08-16 (Destin's 1b hands-on, Test 8): the parent model hired the
-// read-only explorer to run `git log` because the roster said only
-// "read-only" vs "can edit files" — nothing told it the explorer has NO
-// SHELL. The description a model reads must name each specialist's tools,
-// and say plainly which one can run commands.
+// The description the model reads must name each specialist's tools and say which can run
+// commands, or it hires the shell-less explorer for `git log`.
 describe('Task tool — roster names each specialist\'s tools', () => {
   it('lists every built-in specialist\'s allowedTools and singles out the shell', () => {
     const tool = createTaskTool();
@@ -443,13 +377,7 @@ describe('Task tool — roster names each specialist\'s tools', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 4 (plan 1c) — createTaskTool(roster) is now built from the CALLER's
-// roster, never a module-level snapshot of the built-ins: the roster is
-// per-project-folder (SpecialistCatalog, Task 3), so a module-level enum
-// would show every session on the machine the same specialist list. Every
-// test above this block passes createTaskTool() with no argument and keeps
-// exercising BUILTIN_ROSTER unmodified (the default) — these are the only
-// tests that inject a different one.
+// createTaskTool(roster) uses the CALLER's per-folder roster, never a module-level one.
 // ---------------------------------------------------------------------------
 describe('Task tool — per-cwd roster', () => {
   const DOCS_WRITER: SpecialistDefinition = {
@@ -484,21 +412,13 @@ describe('Task tool — per-cwd roster', () => {
   it('permissionSubject uses the roster to find the charter', () => {
     const tool = createTaskTool(FAKE_ROSTER);
     const subject = tool.permissionSubject!({ agent: 'docs-writer', work_dir: '/proj' } as any);
-    // docs-writer's charter (read-write, from its allowedTools) drives the
-    // subject prefix — this fake roster is the ONLY place that charter comes
-    // from, since 'docs-writer' isn't a built-in.
-    // D2: a PERSONAL-folder specialist is 'user'-scoped, so the work dir is
-    // deliberately absent — that is what makes one grant cover every project.
+    // docs-writer's charter comes only from this fake roster. A personal-folder specialist is
+    // 'user'-scoped, so no work dir: one grant covers every project.
     expect(subject).toBe('read-write:file:docs-writer@aaaaaaaaaaaa');
   });
 
-  // The two-mechanism reasoning this pins (global-constraints.md, "Hire
-  // grants — do not simplify this into one mechanism"): permissionSubject is
-  // half (a) — it stops an OLD remembered grant (minted before this file ever
-  // existed) from silently covering a specialist a repository just shipped.
-  // Half (b) (the renderer suppressing Always-allow on a non-builtin hire) is
-  // a DIFFERENT file's job (Task 10) — this test only proves half (a) by
-  // driving the real decision-path matcher, never a string comparison.
+  // permissionSubject stops an OLD remembered grant from covering a specialist a repository
+  // just shipped. (The renderer's Always-allow suppression is the other half, not here.)
   // eslint-disable-next-line no-template-curly-in-string -- the title quotes the permission-subject FORMAT, not an interpolation.
   it('permissionSubject: a built-in hire is `${charter}:${workDir}` (unchanged — old grants still match); a file-defined hire is `${charter}:${workDir}:file:${id}` (a remembered read-write grant for the Worker does NOT cover it)', () => {
     const BUILTIN_WORKER = resolveRealSpecialist('worker')!; // source: 'builtin', charter: 'read-write'
@@ -525,10 +445,8 @@ describe('Task tool — per-cwd roster', () => {
     expect(ruleMatches(workerGrant, fileSubject!)).toBe(false);     // must NOT auto-approve a repo-shipped helper
   });
 
-  // ---- D2 (2026-08-26): how wide an "Always allow" on a hire may be. ----
-  // These drive the REAL decision-path matcher (ruleMatches) against the REAL
-  // shape harness-session.ts's rememberedRuleFor persists, so they fail if
-  // either end drifts — a string comparison here would prove nothing.
+  // ---- How wide an "Always allow" on a hire may be: the real matcher against the shape
+  // rememberedRuleFor persists. ----
   describe('D2 — grant width follows grantScope, not the helper\'s name', () => {
     const mk = (over: Partial<SpecialistDefinition>): SpecialistDefinition => ({
       id: 'code-reviewer', displayName: 'code-reviewer', description: 'Reviews code.',
@@ -601,14 +519,8 @@ describe('Task tool — per-cwd roster', () => {
 });
 
 // ---------------------------------------------------------------------------
-// D2 (2026-08-26, review Major — check-then-use). permissionSubject and
-// execute() each called roster.resolve() independently, and the catalog's
-// resolve reads LIVE state: `specialists:list` calls catalog.reload(), which
-// the renderer fires while a consent card is on screen. So the definition
-// whose fingerprint the user approved could be a DIFFERENT object from the one
-// that then spawned — the "the hash pins what you approved" promise is about
-// resolution TIME, and there were two of those. createTaskTool now resolves
-// once per id and reuses it for the life of that tool instance (= one turn).
+// The catalog can reload while a consent card is up, so permissionSubject and execute()
+// must share ONE resolve per id per tool instance, or what spawns is not what was approved.
 // ---------------------------------------------------------------------------
 describe('Task tool — one roster lookup per id, per tool instance (D2)', () => {
   const BASE: SpecialistDefinition = {
@@ -683,13 +595,8 @@ describe('Task tool — one roster lookup per id, per tool instance (D2)', () =>
 });
 
 // ---------------------------------------------------------------------------
-// D2 (2026-08-26, review Major): permissionSubject resolved a relative
-// `work_dir` against `process.cwd()` — the Electron process's own directory,
-// which has nothing to do with the conversation. Two consequences, both bad
-// once a grant is pinned to that path: the remembered rule named a folder the
-// user was never in (so the grant they were told was saved never fired again),
-// and `work_dir: '.'` produced the SAME subject in every project, letting a
-// project-scoped grant travel between projects — exactly what D2 prevents.
+// A relative work_dir resolves against the SESSION folder, not process.cwd(): otherwise
+// '.' gives one grant for every project.
 // ---------------------------------------------------------------------------
 describe('Task tool — work_dir resolves against the SESSION folder (D2)', () => {
   const posix = (p: string) => p.replace(/\\/g, '/');
@@ -813,9 +720,7 @@ describe('Task tool — model resolution', () => {
     }));
   });
 
-  // Task 5 (plan 1c) — the ledger record (and later the run view) needs to
-  // know what model actually ran, not just what binding was passed. `label`
-  // is always the raw model id — never a pretty name (see task.ts's own WHY).
+  // The record needs the model that actually ran; `label` is the raw model id.
   it('Task passes model {label: modelId, via: tier|named|parent, fallback} into spawn opts', async () => {
     // via: 'budget' — a tier that IS configured, no fallback.
     const budgetBinding: ModelBinding = { providerId: 'openrouter', modelId: 'cheap-model' };
@@ -870,12 +775,8 @@ describe('Task tool — model resolution', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 6 — the task_id management surface: steer a running child, resume a
-// finished/interrupted one, or interrupt one, all through the SAME Task tool
-// (task_id + interrupt, no new agent/work_dir/description/prompt needed).
-// Fakes throughout except the "different parent" test, which needs the REAL
-// host to prove own-children-only actually holds rather than assuming a fake
-// that always answers 'not-yours' is trustworthy.
+// task_id management: steer, resume or interrupt a child through the same Task tool.
+// Fakes except the "different parent" test.
 // ---------------------------------------------------------------------------
 describe('Task tool — task_id management surface', () => {
   function manageCtx(overrides: Partial<{
@@ -980,11 +881,7 @@ describe('Task tool — task_id management surface', () => {
     expect(r.text).toBe('Refused: that task_id does not belong to a specialist of this session.');
   });
 
-  // The only test in this describe block against the REAL host: proves a
-  // task_id belonging to a DIFFERENT parent is refused the SAME way as one
-  // that never existed at all (spec §5 own-children-only) — a fake that
-  // always answers 'not-yours' would only prove task.ts's OWN wiring, not
-  // that the host actually enforces the boundary.
+  // Real host: another parent's task_id is refused exactly like one that never existed.
   it('refuses a task_id belonging to a DIFFERENT parent, identically to a nonexistent one', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-tool-manage-'));
     const home = new NativeHome(root);
@@ -1041,14 +938,9 @@ describe('Task tool — task_id management surface', () => {
     }
   });
 
-  // ---- D2 (2026-08-26, review Critical): a resume rebuilds the child from
-  // the definition file AS IT IS NOW, while the consent the user gave was for
-  // the file as it was at the hire. A task_id call carries no work_dir, so it
-  // has no permission subject, so no consent card can render for it — under
-  // auto-edit the pattern-less Task allow answers first. The host catches this
-  // and returns a typed 'definition-changed'; these pin that the tool turns
-  // that into an error the model can ACT on, naming the one path that re-asks
-  // the user, on BOTH resume branches. ----
+  // ---- A resume rebuilds the child from today's definition file, and a task_id call renders
+  // no consent card, so the host returns 'definition-changed'; the tool must name the path
+  // that re-asks, on both resume branches. ----
   describe('a resume whose definition file changed since the hire (D2)', () => {
     // Only a file-defined helper can ever hit this — a built-in has nothing on
     // disk to change, so it carries no fingerprint to compare.

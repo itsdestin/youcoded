@@ -1,11 +1,10 @@
 import type { NamingApi, NamingPreferences } from '../../components/assistant-settings/naming-api';
 
-/** WHY: an in-memory fake lets the UI be reviewed without title generation,
- * disk writes, paid model calls, or promises about backend ordering. */
+/** In-memory fake: no title generation, disk writes or paid calls. */
 export function createNamingPreview(onTitle?: (id: string, title: string) => void, options?: {
   wait: () => Promise<void>; refuseWrites: () => boolean;
 }): NamingApi {
-  // WHY: delay BEFORE mutation so pending/refused previews cannot paint success.
+  // Delay BEFORE mutating so pending/refused previews cannot paint success.
   const wait = async (write = false) => {
     await options?.wait();
     if (write && options?.refuseWrites()) throw new Error('Preview save refused. Your changes were not saved.');

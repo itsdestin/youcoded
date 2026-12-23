@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
-// The Background chip and popup: every background command or watcher the conversation left
-// running, with the same state its card shows, Stop only where the app can really stop it,
-// and a long finished list drawn a chunk at a time.
+// The Background chip and popup: every background command or watcher left running, Stop only where the app
+// can really stop it, and a long finished list drawn in chunks.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react';
-import React from 'react';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
 import BackgroundCommandsChip from '../src/renderer/components/BackgroundCommandsChip';
 import type { ChatAction } from '../src/renderer/state/chat-types';
@@ -37,7 +35,7 @@ describe('the Background chip', () => {
     expect(screen.queryByTestId('background-chip')).toBeNull();
   });
 
-  it('counts running, failed and finished — a stop counts as finished, not failed', () => {
+  it('counts running and failed — a stop is not a failure, and finished ones are not counted', () => {
     const dispatch = setup();
     dispatch(
       ...ccLaunch('a', 'b1', { command: 'sleep 99', run_in_background: true }),
@@ -47,12 +45,12 @@ describe('the Background chip', () => {
       ccEnd('c', 'b3', 'stopped'),
     );
     const chip = screen.getByTestId('background-chip');
-    expect(chip.getAttribute('aria-label')).toBe('Background commands: 1 running, 1 failed, 1 finished — click to see them');
-    // The Subagents chip's shape (background-status-review#B-1): while anything runs, one count in words.
+    expect(chip.getAttribute('aria-label')).toBe('Background commands: 1 running, 1 failed — click to see them');
+    // While anything runs, one count in words.
     expect(within(chip).getByText('1 Command')).toBeTruthy();
   });
 
-  it('once everything has ended, says failures first, each number with its word', () => {
+  it('once everything has ended, says only the failures', () => {
     const dispatch = setup();
     dispatch(
       ...ccLaunch('a', 'b1', { command: 'npm test', run_in_background: true }),
@@ -60,7 +58,7 @@ describe('the Background chip', () => {
       ccEnd('a', 'b1', 'failed', 1),
       ccEnd('b', 'b2', 'completed', 0),
     );
-    expect(screen.getByTestId('background-chip').textContent).toBe('1 failed · 1 finished');
+    expect(screen.getByTestId('background-chip').textContent).toBe('1 failed');
   });
 
   it('the popup groups running and finished and says how each ended', () => {
@@ -95,7 +93,7 @@ describe('the Background chip', () => {
   });
 
   it('offers no Stop on a command shown from disk while its conversation is not live here', () => {
-    // review F1: killShell refuses a conversation that is not live, so a Stop there would do nothing.
+    // killShell refuses a conversation that is not live, so a Stop there would do nothing.
     const dispatch = setup();
     const [use, changed] = nativeRun('n1', 'sh-1', 'running');
     dispatch(use, { ...changed, run: { ...(changed as any).run, viewOnly: true } } as ChatAction);

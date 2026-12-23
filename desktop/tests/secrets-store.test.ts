@@ -1,7 +1,5 @@
-// SecretsStore — safeStorage-encrypted API keys in userData. The critical
-// pin here is the "NEVER writes the plaintext key to disk" test: the whole
-// design (spec §2.1) is that providers.json only holds secretRef pointers and
-// the key itself only ever exists on disk as OS-keychain-bound ciphertext.
+// SecretsStore: safeStorage-encrypted API keys in userData. The plaintext key is NEVER written to disk;
+// providers.json holds only secretRef pointers.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -131,11 +129,8 @@ describe('SecretsStore', () => {
     expect(fs.readFileSync(path.join(dir, 'native-secrets.json'), 'utf8')).not.toContain('recoverable-token');
   });
 
-  // Contention: cas-write's lock is a <target>.lock DIRECTORY. Pre-creating it
-  // with a fresh mtime means acquireLock can't stale-break it (30s heuristic),
-  // so every attempt times out after LOCK_MAX_WAIT_MS (3s). maxRetries: 1 keeps
-  // the test at ~3s while exercising the exact same contention + throw path the
-  // default 5-retry production config uses. Real fs, no mocking of cas-write.
+  // cas-write's lock is a <target>.lock DIRECTORY; a fresh one cannot be stale-broken, so attempts time
+  // out. maxRetries: 1 keeps the test short on the same path.
   it('set throws when the lock cannot be acquired, without touching the file', async () => {
     const lock = path.join(dir, 'native-secrets.json.lock');
     fs.mkdirSync(lock, { recursive: true }); // fresh lock dir — held by "another process"

@@ -1,13 +1,12 @@
 // The grant options offered when the user picks "Always allow" on a Bash command.
 //
-// WHY this is in shared/ and not in main/: the sentence the user reads in the
-// confirm and the rule the engine stores must come from ONE function. Two
-// derivations would eventually disagree, and the disagreement would be a grant
-// that is wider than the sentence describing it — the exact failure this item
-// exists to fix. Same reasoning as subject-glob.ts's own header.
+// In shared/ so the sentence the user reads and the rule the engine stores come from ONE function; two
+// derivations would drift into a grant wider than its sentence.
+import { runsWhatComesIn } from './shell-words';
 import { DESTRUCTIVE_DENY_LIST, sameRule } from './permission-types';
 import type { PermissionRule } from './permission-types';
 import { grantAdmitsHostile, ruleMatches } from './subject-glob';
+import { spend, withinLimit } from './work-limit';
 import { EXACT_ONLY_REASON, riskyVariant, safeFamilyOf, type SafeFamily } from './bash-risky-variants';
 import { splitChain, plainCdTarget } from './bash-chain';
 import { downloadHostPattern, downloadHostVerdict } from './download-host';
@@ -21,73 +20,45 @@ export interface GrantOption {
   /** Exactly what gets persisted. The renderer never constructs this — it sends
    *  the `scope` selector and the main process re-derives from the tool call. */
   rule: PermissionRule;
-  /** Q-1: set only on a joined-up command's "each part on its own" choice — one saved rule per part that needs one
-   *  (`rule` is the first of them). The renderer never reads it; main stores them all. */
+  /** Only on a joined-up command's "each part on its own" choice: one saved rule per part that needs one
+   *  (`rule` is the first). The renderer never reads it; main stores them all. */
   rules?: PermissionRule[];
-  /** Q-1: the same parts in plain words, for the card to list under the choice ("Any npm test command", "Exactly: rm -rf build"). */
+  /** The same parts in plain words, listed on the card under the choice. */
   parts?: string[];
   /** Plain-English label. MUST NOT contain '*' or '?' — this string is rendered
    *  in the confirm and in Settings, on a screen written for people who have
    *  never seen a glob. */
   label: string;
   /** What this grant will NOT cover, in the user's words, shown under the choice.
-   *
-   *  LOAD-BEARING, not decoration: the item deliberately does not explain a
-   *  re-ask after the fact (spec A5), so this sentence is the only warning the
-   *  user gets about the two cases that will ask again anyway — a chained
-   *  command, and a flag that changes what the command does. Settled in compare
-   *  round 2 (candidate C); do not trim it for space. */
+   *  LOAD-BEARING: a later re-ask is not explained, so this is the only warning. Do not trim it for space. */
   limits: string;
 }
 
-// The default limits sentence. A shape may override it with one that names the
-// thing it actually scoped to.
-// Destin's 2026-08-26/27 copy review: lighter wording, same two exclusions.
+// The default limits sentence; a shape may override it with one naming what it scoped to.
 const GENERIC_LIMITS =
   "Doesn't cover this command chained onto another one, or run with different options.";
 
-// Commands a wide rung must never admit. One entry per destructive deny-list
-// FAMILY, pinned by a test that fails if a family is added without one.
+// Commands a wide rung must never admit, one per destructive deny-list family (pinned by a test).
 //
-// WHY this exists at all: isDenyListed() below asks "is the command in front of
-// the user dangerous?" — but the rule being offered covers commands nobody
-// tested. `git --no-pager log` is not deny-listed and derives the rung `git*`,
-// which then covers `git push origin master` and `git reset --hard` and, once
-// stored, OUTRANKS the deny-list. Checking the rung against this corpus is the
-// mirror image of the self-coverage postcondition, and the only thing standing
-// between a mild-sounding button and a silent force-push.
-//
-// NOT in the corpus: a plain `git push origin master`. Pushing to master is
-// something the user is deliberately allowed to grant (master is an ordinary
-// branch), so it is not "hostile regardless of intent" — putting it here would
-// refuse the very branch rung Task 3 exists to build. `git*` is still caught, by
-// the --delete and --prune and reset --hard entries.
-// The list itself lives in bash-hostile-corpus.ts (2026-09-10): subject-glob.ts
-// reads it too, to void a STORED grant that covers one, and cannot import this module.
+// WHY: isDenyListed() only judges the command in front of the user, but the rung covers untested ones
+// (`git --no-pager log` derives `git*`, which would cover reset --hard and, stored, OUTRANK the deny-list).
+// A plain `git push origin master` is deliberately not in it: the user may grant that.
+// The list lives in bash-hostile-corpus.ts because subject-glob.ts reads it too and cannot import this module.
 export { HOSTILE_CORPUS } from './bash-hostile-corpus';
 
-/** Turn a stored Bash pattern back into the sentence the confirm showed.
- *
- *  WHY it lives beside bashGrantOptions rather than in describe-rule.ts: the two
- *  directions must agree, and keeping them in one module that changes together is
- *  half of that. The other half is the round-trip test — proximity is a habit,
- *  the test is the guarantee.
- *
- *  Returns null when the pattern is not one this module produces; the caller
- *  falls back to its generic rendering rather than inventing a sentence. */
+/** A stored Bash pattern back as the sentence the confirm showed, or null when this module did not produce it.
+ *  Lives beside bashGrantOptions so the two directions agree (round-trip test). */
 export function describeBashPattern(pattern: string): string | null {
   const push = /^git push\*(\S+) (.+)$/.exec(pattern);
   if (push) return `Pushing to ${refDestination(push[2])}`;
-  // A script-run rung (`node scripts/x.mjs*`) reads as the file it runs. Decided
-  // by the same scriptIndex the offer used, so a legacy `node*` grant — no file
-  // token — still falls through to "Any node command".
+  // A script-run rung (`node scripts/x.mjs*`) reads as the file it runs, decided by the same scriptIndex as the
+  // offer, so a `node*` grant with no file still reads "Any node command".
   if (/^[^*?]+\*$/.test(pattern)) {
     const tokens = pattern.slice(0, -1).split(' ');
     const i = scriptIndex(tokens);
     if (i >= 0 && i === tokens.length - 1) return `Running ${tokens[i]}`;
   }
-  // A split program's wide grant reads as what it covers, not "Any curl command".
-  // Also what an older "Any curl command" row reads as now: that is all it covers.
+  // A split program's wide grant (including a stored `curl*`) reads as what it covers, not "Any curl command".
   const fetch = /^(curl|wget)\*$/.exec(pattern);
   if (fetch) return `Downloading with ${fetch[1]} (any website)`;
   const install = /^(npm|pnpm|yarn|bun|cnpm) (\S+)\*$/.exec(pattern);
@@ -112,30 +83,18 @@ export function describeBashRule(rule: PermissionRule): string | null {
 interface CommandShape {
   /** Matched against `${program} ${subcommand}`. */
   key: string;
-  /** False → NO "Always allow" of any kind, not even exact. Reserve this for the
-   *  one situation an exact grant cannot honour either: the command text does not
-   *  say what it will act on, because that resolves when it RUNS (bare
-   *  `git push`). A command that is merely too complex to widen still gets its
-   *  exact rung — remembering it byte-for-byte is as safe as any other exact
-   *  grant, and refusing it means a repeated command that can never be answered
-   *  permanently. */
+  /** False → NO "Always allow", not even exact. Only for a command whose text does not say what it acts on
+   *  because that resolves when it RUNS (bare `git push`). Merely complex commands keep their exact rung. */
   rememberable(tokens: string[]): boolean;
-  /** Why nothing may be remembered, in the user's words — shown on the card in
-   *  place of the missing "Always allow" button. Shape-specific ON PURPOSE: it
-   *  describes a push because `git push` is the only shape that can refuse, and
-   *  a future shape that refuses must say its own reason rather than inherit a
-   *  sentence about branches. */
+  /** Why nothing may be remembered, shown on the card instead of "Always allow". Shape-specific on purpose. */
   noGrantNote: string;
-  /** The scoped wide rung, or null for "exact only". Never falls back to the
-   *  generic rung: a shape exists precisely because the generic one is too wide
-   *  for this command, so falling back would grant MORE, not less. */
+  /** The scoped wide rung, or null for "exact only". Never fall back to the generic rung: a shape exists
+   *  because the generic one is too wide, so falling back grants MORE. */
   scope(tokens: string[]): { pattern: string; label: string; limits: string } | null;
 }
 
-/** Positional arguments to `git push` — the remote and the refspecs, with flags
- *  removed. `--opt=value` is one token so it filters out cleanly; a `--opt value`
- *  form would leave `value` looking positional, which is why the branch rung is
- *  produced ONLY at exactly two positionals. */
+/** `git push` positionals (remote and refspecs), flags removed. A `--opt value` form leaves `value` looking
+ *  positional, so the branch rung is produced only at exactly two positionals. */
 function pushPositionals(tokens: string[]): string[] {
   return tokens.slice(2).filter((t) => !t.startsWith('-'));
 }
@@ -149,9 +108,8 @@ function refDestination(refspec: string): string {
   return afterColon.replace(/^refs\/heads\//i, '');
 }
 
-/** Does the command TEXT fix where this ref goes? `HEAD` and `@` do not — they
- *  resolve to whatever is checked out when the command runs, which is a different
- *  branch next week. Nothing can be remembered about them, at any width. */
+/** Does the command TEXT fix where this ref goes? `HEAD` and `@` resolve at run time, so nothing about them
+ *  can be remembered. */
 function namesItsTarget(refspec: string): boolean {
   const dest = refDestination(refspec);
   return dest.length > 0 && !/^(HEAD|@)$/i.test(dest);
@@ -160,52 +118,31 @@ function namesItsTarget(refspec: string): boolean {
 const COMMAND_SHAPES: CommandShape[] = [
   {
     key: 'git push',
-    // Destin's 2026-08-26/27 copy review: same fact, fewer words.
     noGrantNote:
       "Nothing to remember here — this pushes whichever branch is checked out at the time, so next time it could be a different one.",
-    // A bare `git push` pushes whatever branch is checked out AT RUN TIME, and
-    // that branch changes underneath the grant — approve it on a feature branch
-    // and next week it silently pushes master. Nothing here can name the target,
-    // so no "Always allow" is offered at all; allow-once only. Same for
-    // `git push origin` and `git push origin HEAD`.
-    //
-    // Everything else IS remembered, at least exactly: a two-ref push or a `+`/`:`
-    // refspec cannot be widened honestly, but it names its own targets, so a
-    // byte-exact grant is as safe as any other.
+    // A bare `git push` (also `git push origin`, `origin HEAD`) pushes whatever is checked out AT RUN TIME, so a
+    // grant made on a feature branch could later push master: allow-once only. Anything that names its targets
+    // is remembered, at least exactly.
     rememberable: (tokens) => {
       const pos = pushPositionals(tokens);
       return pos.length >= 2 && pos.slice(1).every(namesItsTarget);
     },
     scope: (tokens) => {
       const pos = pushPositionals(tokens);
-      // Exactly one remote + one refspec. Zero or one positional never reaches
-      // here (rememberable already returned false); three or more is a multi-ref
-      // push, which cannot be bounded to a single branch.
+      // Exactly one remote + one refspec; three or more cannot be bounded to one branch.
       if (pos.length !== 2) return null;
       const [remote, refspec] = pos;
-      // A '*' or '?' would become a WILDCARD in the stored pattern rather than a
-      // literal. Git forbids both in ref names, so this only fires on something
-      // adversarial — refuse to widen rather than widen wrongly.
+      // '*' or '?' would become a WILDCARD in the stored pattern; git forbids both in refs, so refuse to widen.
       if (/[*?]/.test(remote) || /[*?]/.test(refspec)) return null;
-      // '+feat/x' force-pushes and ':feat/x' DELETES the branch. A rung labelled
-      // "pushing to feat/x" would describe neither. Exact only.
+      // '+feat/x' force-pushes and ':feat/x' DELETES the branch: exact only.
       if (refspec.startsWith('+') || refspec.startsWith(':')) return null;
-      // WHY the remote is in the pattern and not just the branch: `git push*feat/x`
-      // also matches `git push origin master feat/x`, which pushes master TOO —
-      // git takes any number of refspecs and this glob cannot count tokens. Pinning
-      // the token that must immediately precede the refspec is the only way to
-      // bound the command to a single ref. A grant named "pushing to feat/x" that
-      // silently also pushes master is exactly what this item exists to prevent.
-      //
-      // The trailing text after the wildcard is also what makes safety rule 2 fire
-      // on this rule, keeping --delete / --prune / --force out of it.
+      // WHY the remote is in the pattern: `git push*feat/x` also matches `git push origin master feat/x`, which
+      // pushes master too (git takes any number of refspecs). Pinning the preceding token bounds it to one ref.
+      // The text after the wildcard also makes safety rule 2 keep --delete / --prune / --force out.
       return {
         pattern: `git push*${remote} ${refspec}`,
         label: `Always allow pushing to ${refDestination(refspec)}`,
-        // Names what safety rule 2 keeps out of THIS grant specifically. The
-        // generic sentence ("options that change what it does") would be true but
-        // would not tell a user that deleting the branch is the thing excluded.
-        // Destin's 2026-08-26/27 copy review: matches GENERIC_LIMITS' new opening.
+        // Names what safety rule 2 keeps out of this grant; the generic sentence would not say branch deletion.
         limits: "Doesn't cover deleting or force-pushing the branch, or this command chained onto another one.",
       };
     },
@@ -217,14 +154,9 @@ function tokenize(command: string): string[] {
   return command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
 }
 
-/** A word, as opposed to a flag, a path, or a quoted argument — i.e. plausibly a
- *  subcommand. The quote test matters: without it `echo "hi there"` derives a
- *  rung labelled `Any echo "hi there" command`, which is an argument masquerading
- *  as a verb. */
+/** Plausibly a subcommand, not a flag, path or quoted argument (`echo "hi there"` must not derive a rung for it). */
 function isSubcommand(token: string | undefined): boolean {
-  // '=' (2026-09-10): `env FOO=1 ls` is an assignment, not a verb. Treated as a
-  // subcommand it derived `env FOO=1*`, which covers `env FOO=1 <any program>` and
-  // slipped past HOSTILE_CORPUS's `env …` entry.
+  // '=': `env FOO=1 ls` is an assignment; as a subcommand it derived `env FOO=1*`, covering any program.
   return !!token && !token.startsWith('-') && !/^["']/.test(token) && !/[/\\.=]/.test(token);
 }
 
@@ -241,10 +173,8 @@ function wideRule(pattern: string): PermissionRule {
   return { tool: 'Bash', pattern, action: 'allow', match: 'glob' };
 }
 
-// What a wide choice for a split program says it grants. WHY words like these and
-// not "Any curl command": the grant is only ever honoured for the safe form (see
-// SAFETY RULE 5 in subject-glob.ts), so the label must name that form — a button
-// that said "any" would again promise more than the engine gives, or the reverse.
+// What a split program's wide choice says it grants: the grant is only honoured for the safe form (SAFETY RULE 5,
+// subject-glob.ts), so the label must name that form, never "any".
 const SAFE_FAMILY_COPY: Record<SafeFamily, (program: string) => { label: string; limits: string }> = {
   download: (program) => ({
     label: `Always allow downloading with ${program}`,
@@ -261,11 +191,8 @@ const SAFE_FAMILY_COPY: Record<SafeFamily, (program: string) => { label: string;
 };
 
 function deriveWide(command: string, tokens: string[]): GrantOption | null {
-  // WHY first (audit finding 10): a command in its RISKY form — an upload, an
-  // install that runs setup scripts, a variable set first, text filled in later —
-  // is remembered exactly or not at all. Any wide rung built from it would be
-  // refused by the engine anyway (SAFETY RULE 5), so offering it would be a
-  // button that saves a grant which then never fires.
+  // WHY first: a RISKY form (upload, install scripts, variable set first, text filled in later) is exact-only. The
+  // engine refuses any wide rung for it (SAFETY RULE 5), so offering one saves a grant that never fires.
   if (riskyVariant(command) !== null) return null;
   const key = shapeKey(tokens);
   const shape = COMMAND_SHAPES.find((s) => s.key === key);
@@ -276,27 +203,20 @@ function deriveWide(command: string, tokens: string[]): GrantOption | null {
       : null;
   }
 
-  // A deny-listed family with no shape row gets no widening: for rm / sudo /
-  // format / git reset --hard the varying part IS the dangerous part, and there
-  // is nothing that must precede an `rm` target the way a remote must precede a
-  // push refspec, so it cannot be bounded to a single target.
+  // A deny-listed family with no shape row gets no widening: for rm / sudo / format / reset --hard the varying
+  // part IS the dangerous part.
   if (isDenyListed(command)) return null;
 
-  // A script run gets a rung bound to that one file (see SCRIPT_RUNNERS). Anything
-  // else from these programs (`python -c …`, `node -e …`) falls through to the
-  // generic rung, which postcondition 2 then refuses against HOSTILE_CORPUS — so
-  // those commands are offered their exact rung only.
-  // Programs that run code or another program handed to them get no wide rung,
-  // whatever follows (see NO_WIDE_RUNG).
+  // A script run gets a rung bound to that file (SCRIPT_RUNNERS). `python -c` / `node -e` fall to the generic rung,
+  // which postcondition 2 refuses. Programs that run code handed to them get none (NO_WIDE_RUNG).
   if (NO_WIDE_RUNG.has(tokens[0]) || NO_WIDE_RUNG.has(key)) return null;
 
   const run = scriptRunScope(tokens);
   if (run) return { scope: 'wide', rule: wideRule(run.pattern), label: run.label, limits: run.limits };
 
   const family = safeFamilyOf(command);
-  // Q-6: a plain download is remembered for ONE website, read from a parsed address (shared/download-host.ts). Anything
-  // that parser will not vouch for (variables, two addresses, --location-trusted, odd spellings) is exact-only: returning
-  // null here — never the old "any download" rung — keeps the exact choice as the only one.
+  // A plain download is remembered for ONE website. Whatever the parser will not vouch for is exact-only:
+  // return null, never an "any download" rung.
   if (family?.family === 'download') {
     const v = downloadHostVerdict(command);
     if (!v || !v.ok) return null;
@@ -304,10 +224,9 @@ function deriveWide(command: string, tokens: string[]): GrantOption | null {
       scope: 'wide',
       rule: { tool: 'Bash', pattern: downloadHostPattern(v.program, v.host), action: 'allow', match: 'download-host' },
       label: `Always allow downloads from ${v.host} only`,
-      // WHY: a link-following download is covered only because the session guards it (main/harness/download-guard.ts):
-      // every hop must stay on this website, and a hop elsewhere stops the download.
+      // A link-following download is safe only because main/harness/download-guard.ts keeps every hop on this website.
       limits: v.followsRedirects
-        // WHY shorter (round-4 deck prep): the long version ran off the card; the stop itself explains a cross-site link.
+        // Kept short so it fits the card; the stop itself explains a cross-site link.
         ? `Links it follows must stay on ${v.host}. Doesn't cover sending files out, or joined-up commands.`
         : "Doesn't cover other websites, following redirects, sending data or files out, or this command chained onto another one.",
     };
@@ -321,16 +240,12 @@ function deriveWide(command: string, tokens: string[]): GrantOption | null {
 
 /** Programs that run a FILE of code: `python build.py`, `node scripts/x.mjs`.
  *
- *  WHY (2026-09-10 security review): their generic rung — "Any python command" —
- *  also covers `python -c …`, which runs anything at all, so HOSTILE_CORPUS now
- *  refuses it. Refusing it outright would cost every repeated script run its
- *  "Always allow", so a script run is offered a rung bound to that one file
- *  instead. That grant trusts whatever the file contains when it runs — the same
- *  trust as approving the run itself.
+ *  WHY: their generic rung ("Any python command") also covers `python -c …`, so HOSTILE_CORPUS
+ *  refuses it. So a script run is offered a rung bound to that one file instead; it trusts whatever the file
+ *  contains when it runs, like approving the run itself.
  *
- *  Not here: `tsx`/`ts-node` (a bare word after them is a verb such as `watch`, and
- *  both take `-e`) and Windows PowerShell 5.1's `powershell`, which reads its first
- *  bare argument as a COMMAND rather than a file — `pwsh` reads it as a file. */
+ *  Not here: `tsx`/`ts-node` (a bare word may be a verb such as `watch`, and both take `-e`) and Windows
+ *  PowerShell 5.1's `powershell`, which reads its first bare argument as a COMMAND (`pwsh` reads it as a file). */
 const SCRIPT_RUNNERS = new Set([
   'python', 'python3', 'py', 'node', 'bun', 'deno',
   'bash', 'sh', 'zsh', 'perl', 'ruby', 'pwsh',
@@ -338,19 +253,12 @@ const SCRIPT_RUNNERS = new Set([
 
 /** Programs, or `program subcommand` keys, never offered a wide rung.
  *
- *  WHY (2026-09-10 security review): each runs code, or another program, handed
- *  to it in its arguments — `sed`'s `e` command, `tar --to-command`, `rg --pre`,
- *  `timeout 10 <any program>` — so "Any sed command" would quietly mean "any
- *  command". HOSTILE_CORPUS alone cannot catch these when offering: `timeout 10*`
- *  is a different rung from the corpus's `timeout 5 …`. The exact rung is still
- *  offered, so a repeated command can always be remembered.
- *
- *  Considered, not done: an ALLOW-list of programs that may be widened. Safer in
- *  principle, but every program missing from it would lose "Any … command" at
- *  once — a visible change with no known hole behind it. This list grows when
- *  one is found. Package runners bound to a named package (`npx prettier*`) stay
- *  widenable: safety rule 3 keeps them off a different package. */
-export const NO_WIDE_RUNG: ReadonlySet<string> = new Set([
+ *  WHY: each runs code, or another program, handed to it in its arguments (`sed`'s `e`, `tar --to-command`,
+ *  `rg --pre`, `timeout 10 <program>`), so "Any sed command" would mean "any command". HOSTILE_CORPUS alone
+ *  cannot catch these when offering (`timeout 10*` is not the corpus's `timeout 5 …`). The exact rung is still
+ *  offered. A block-list, not an allow-list, so ordinary programs keep "Any … command". Package runners bound to
+ *  a named package (`npx prettier*`) stay widenable: safety rule 3 keeps them off other packages. */
+const NO_WIDE_RUNG: ReadonlySet<string> = new Set([
   // Interpreters that take code as an argument (script runs have their own rung).
   'tsx', 'ts-node', 'powershell', 'cmd', 'awk', 'gawk',
   // Launchers: the next word is itself a program.
@@ -362,9 +270,8 @@ export const NO_WIDE_RUNG: ReadonlySet<string> = new Set([
   'sed', 'tar', 'sort', 'rg', 'git grep', 'sqlite3', 'rsync', 'zip',
 ]);
 
-/** `python -m <module>` is widened only for modules whose arguments are options,
- *  never code — `python -m timeit "<code>"` and `python -m pdb` run what they are
- *  handed (2026-09-10 review). */
+/** `python -m <module>` is widened only for modules whose arguments are options, never code
+ *  (`python -m timeit "<code>"` and `python -m pdb` run what they are handed). */
 const PYTHON_MODULE_RUNGS: ReadonlySet<string> = new Set([
   'pytest', 'unittest', 'mypy', 'black', 'ruff', 'flake8', 'pylint', 'isort', 'venv', 'build',
 ]);
@@ -394,8 +301,7 @@ function scriptIndex(tokens: string[]): number {
 
 function scriptRunScope(tokens: string[]): { pattern: string; label: string; limits: string } | null {
   const [program, flag, module] = tokens;
-  // `python -m pytest` names the module it runs, so it can be bounded like a
-  // subcommand — for the modules in PYTHON_MODULE_RUNGS; anything else stays exact.
+  // `python -m pytest` can be bounded like a subcommand, for PYTHON_MODULE_RUNGS only.
   if (/^(python3?|py)$/.test(program) && flag === '-m' && PYTHON_MODULE_RUNGS.has(module ?? '')) {
     return { pattern: `${program} -m ${module}*`, label: `Any ${program} -m ${module} command`, limits: GENERIC_LIMITS };
   }
@@ -414,6 +320,7 @@ function scriptRunScope(tokens: string[]): { pattern: string; label: string; lim
 export function bashNoGrantNote(command: string): string | null {
   const tokens = tokenize(command);
   if (tokens.length === 0) return null;
+  if (runsWhatComesIn(command)) return 'Nothing to remember here — this runs any text it is given, so next time it could do something else.';
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
   return shape && !shape.rememberable(tokens) ? shape.noGrantNote : null;
 }
@@ -422,29 +329,28 @@ export function bashNoGrantNote(command: string): string | null {
  *
  *  An EMPTY array means no "Always allow" may be offered at all — the caller must
  *  suppress the button, not fall back to something. */
-export function bashGrantOptions(command: string, opts: { chains?: boolean } = {}): GrantOption[] {
+export const bashGrantOptions = (command: string, opts: { chains?: boolean } = {}): GrantOption[] => withinLimit(() => grantOptions(command, opts), () => []);
+
+function grantOptions(command: string, opts: { chains?: boolean }): GrantOption[] {
+  spend(command.length);
   const tokens = tokenize(command);
   if (tokens.length === 0) return [];
 
-  // Q-1: a joined-up command (`cd app && npm test`) is offered word for word, or each part on its own.
-  // WHY `chains: false` exists: where the engine will not split a joined-up command (PowerShell, or a card that was not told the
-  // shell), "Each part on its own" would save rules that never fire — so only the word-for-word choice is offered.
+  // A joined-up command is offered word for word, or each part on its own. `chains: false`: where the engine will
+  // not split it (PowerShell, unknown shell), per-part rules would never fire.
   const chain = splitChain(command);
   if (chain) return chainGrantOptions(command, opts.chains === false ? [] : chain);
 
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
-  if (shape && !shape.rememberable(tokens)) return [];
+  if ((shape && !shape.rememberable(tokens)) || runsWhatComesIn(command)) return [];
 
-  // The command is stored VERBATIM — never trimmed. permissionSubject hands the
-  // engine args.command unchanged, so a trimmed pattern would differ from the
-  // subject by a character the user cannot see and would never match again.
+  // Stored VERBATIM, never trimmed: the engine matches args.command unchanged.
   const options: GrantOption[] = [
     {
       scope: 'exact',
       rule: { tool: 'Bash', pattern: command, action: 'allow', match: 'exact' },
       label: command,
-      // A risky command says WHY nothing wider is on offer (EXACT_ONLY_REASON); an
-      // ordinary one keeps the generic sentence.
+      // A risky command says why nothing wider is offered.
       limits: ((r) => (r ? EXACT_ONLY_REASON[r] : downloadExactReason(command) ?? GENERIC_LIMITS))(riskyVariant(command)),
     },
   ];
@@ -452,37 +358,25 @@ export function bashGrantOptions(command: string, opts: { chains?: boolean } = {
   if (wide) options.push(wide);
 
   const offered = options.filter((o) => {
-    // POSTCONDITION 1 — never offer a rung that cannot cover the command in front
-    // of the user. Without it, `npm run build > log.txt` is offered "any npm run
-    // command", a rule safety rule 1 immediately refuses, so the user saves a
-    // grant, gets asked again identically, and nothing explains why.
+    // POSTCONDITION 1: never offer a rung that cannot cover the command in front of the user (`npm run build > log.txt`
+    // would be refused by safety rule 1, so the saved grant would ask again with no explanation).
     if (!ruleMatches(o.rule, command)) return false;
-    // POSTCONDITION 2 — never offer a rung that admits a known-destructive
-    // command. An exact rung is exempt: it covers exactly the string the user is
-    // looking at, so approving `rm -rf build` is a decision, not a surprise.
+    // POSTCONDITION 2: never offer a rung that admits a known-destructive command. An exact rung is exempt.
     if (o.scope === 'exact') return true;
-    // grantAdmitsHostile, not ruleMatches: ruleMatches now VOIDS a hostile grant
-    // (rule 4), so asking it "does this rung cover a hostile command?" would say no.
+    // grantAdmitsHostile, not ruleMatches: ruleMatches VOIDS a hostile grant (rule 4), so it would say no.
     return !grantAdmitsHostile(o.rule.pattern!);
   });
 
-  // A SHAPED rung already says, in the user's own words, what the command does
-  // ("pushing to feat/login"). Its exact rung differs from it ONLY by options the
-  // user cannot see the effect of (-u, -q, --repo=…) — every difference that
-  // would matter is excluded from both by safety rule 2. Offering both would ask
-  // the user to choose between two sentences that mean the same thing, and would
-  // let one push be approved twice, as two Settings rows that read identically
-  // and cover different amounts.
-  //
-  // The GENERIC rung is not collapsed: "only this command" vs "any npm run
-  // command" is a real difference in how much trust is being handed over.
+  // A SHAPED rung's exact twin differs only by options whose effect the user cannot see (-u, -q), so offering both
+  // would show two sentences meaning the same thing and two identical Settings rows. The GENERIC rung is not
+  // collapsed: "only this command" vs "any npm run command" is a real difference in trust.
   if (shape && offered.some((o) => o.scope === 'wide')) {
     return offered.filter((o) => o.scope === 'wide');
   }
   return offered;
 }
 
-/** Q-6: why a plain download has no "this website only" choice — shown under its single, word-for-word choice. */
+/** Why a plain download has no "this website only" choice — shown under its single, word-for-word choice. */
 function downloadExactReason(command: string): string | null {
   const v = downloadHostVerdict(command);
   if (!v || v.ok) return null;
@@ -491,12 +385,9 @@ function downloadExactReason(command: string): string | null {
     : 'Only this exact command is remembered, because the website could not be read plainly from it.';
 }
 
-/** Q-1: the choices for a joined-up command. Always the whole line word for word; plus, when every part can be
- *  remembered, "each part on its own" — one saved rule per part that needs one.
- *
- *  Which parts need none: a plain `cd` into a folder below the project, and anything already on the built-in look-only
- *  list. Which stay word-for-word: whatever bashGrantOptions gives no wider choice (deleting, uploading, installs with
- *  setup scripts, `python -c`, a push that names no branch is not rememberable at all and removes this choice). */
+/** The choices for a joined-up command: the whole line word for word; plus, when every part can be remembered,
+ *  "each part on its own". No rule is needed for a plain `cd` below the project or a built-in look-only command;
+ *  one unrememberable part (a push naming no branch) removes the per-part choice. */
 function chainGrantOptions(command: string, parts: string[]): GrantOption[] {
   // No parts to offer (the engine will not honour them here): just the whole line, word for word.
   const exact: GrantOption = {

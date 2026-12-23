@@ -100,6 +100,8 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     // the person on the host screen compares the number, then says yes
     const p = (await host.control!.post<any>('/pair/prompt')).prompt;
     await host.control!.post('/pair/decide', { conn: p.conn, approve: true });
+    await until(async () => (await joiner.control!.post<any>('/pair/join-status')).stage === 'await-agree', 'the new device is asked');
+    await joiner.control!.post('/pair/join-decide', { approve: true }); // its person confirms the number
     await until(async () => (await joiner.control!.post<any>('/pair/join-status')).done === true, 'the joiner to finish');
     return { hostSas, joinerSas, code, meeting };
   }
@@ -250,7 +252,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
       const anySeen = [Buffer.alloc(32, 7)];
       // B, removed, signs an add of itself and an add of a stranger
       expect(await put(bKeys.identity, 'add', bKeys.identity.signKey, bKeys.identity.deviceId, anySeen)).toBe('signer-removed');
-      // (a removed signer's removal is judged against its stated ancestry for the mutual-removal rule: bogus ancestry is refused as such)
+      // (a removed signer's removal: the relay may name the bogus ancestry instead)
       expect(['signer-removed', 'bad-ancestry']).toContain(await put(bKeys.identity, 'remove', null, cKeys.identity.deviceId, anySeen));
       // A, a real member with a real history, is asked to re-add B: the relay's ban refuses it
       const seenA = seenForNextEntry(aRoster.entries, aKeys.identity.deviceId);
@@ -305,7 +307,6 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
   // Review fixes (2026-11-14): rename, removal in two steps, killed backends, a failed pairing, a long roster. Devices P (host), Q, R, T, U, V, W.
   // ---------------------------------------------------------------------------------------------------------------------
   const roster = (d: Device) => status(d);
-  const names = (s: any): string[] => s.activeDevices;
 
   it('after a rename the relay still takes a pairing and a removal (it used to refuse both, silently)', async () => {
     await Promise.all(['P', 'Q', 'R', 'T'].map((n) => startDevice(devs[n], opts[n])));

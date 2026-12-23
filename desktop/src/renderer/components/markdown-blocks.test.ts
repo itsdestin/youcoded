@@ -142,16 +142,13 @@ describe('splitMarkdownBlocks while a reply streams', { timeout: CPU_BOUND_WALL_
     expect(b.frozen[0].text).toBe('ONE\n\n');
   });
 
-  // Seeded random documents built from the constructs that interact across lines
-  // (setext underlines, empty list items, indented code, tables, fences, HTML,
-  // CRLF). This is what found the per-block cut wrong, then CRLF read as a blank
-  // line, then indented code's context: 8,000+ documents passed at every
-  // character when this landed; 150 here keep it quick.
-  it('parses random documents exactly as the whole message, at every character', () => {
+  // Seeded random documents built from the constructs that interact across lines (setext underlines,
+  // empty list items, indented code, tables, fences, HTML, CRLF). Three tests so each has its own CPU budget.
+  it.each([20260923, 7, 991])('parses random documents exactly as the whole message, at every character (seed %i)', (firstSeed) => {
     const FRAGS = ['para text', 'more *words*', '# h', '#', '##x', '===', '---', '-', '- item', '  - nested', '1. one', '3) three', '> quote', '>', 'lazy', '```', '```js', '~~~', '    indented', '\t tab', '| a | b |', '| - | - |', '|---|', '<details>', '<summary>s</summary>', '</details>', '<div>', '</div>', '<!--', '-->', '***', '* star', '+ plus', '[x]: http://a', '[x]', '[^1]', 'http://example.com', '/tmp/a.txt', '  ', '', '', '', 'a  ', 'b\\', '<pre>', '</pre>', '* * *', '1.', '10. ten', '- [ ] task', 'Setext', '===', '  ```', '```  ', '> ```', '> - x', '   - three', '    - four', '<b>x</b>', '', '', '', '', '    code', '> ', '1) x', '- ', '* ', '```py', 'x | y', '--- | ---', '<details><summary>t</summary>', '[a][x]', '![i](p.png)', '  1. y', '    ', '\t- tabbed', '> > deep', '#     spaced', 'Title\n---'];
-    let seed = 20260923;
+    let seed = firstSeed;
     const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-    for (let d = 0; d < 150; d++) {
+    for (let d = 0; d < 50; d++) {
       const lines = Array.from({ length: 3 + Math.floor(rnd() * 14) }, () => FRAGS[Math.floor(rnd() * FRAGS.length)]);
       const md = lines.join(rnd() < 0.1 ? '\r\n' : '\n');
       let whole: unknown[];
@@ -261,13 +258,9 @@ describe('advanceStream: the groups a growing message is drawn as', () => {
   });
 });
 
-// An open code fence must be recognised however the streamed words happen to line up.
-// WHY (2026-10-04, perf fix 5): the splitter records where an open fence's code starts, but only once the
-// opening line has its line ending. When that line ending arrived in an update that was then ADDED to the
-// previous piece without parsing, the record stayed "unknown" for the rest of the fence, so the fence was
-// never drawn in chunks and every word re-read and re-coloured all of it (the app sat at 85-100% busy
-// writing a 500-line file). This path has now been alignment-dependent three times, so the test is a matrix:
-// what comes before the fence x how many characters arrive per update x the fence's shape.
+// An open fence must be found however streamed words line up: its code start is recorded only once the
+// opening line has its ending, and missing it means every word re-colours the whole fence. A matrix of
+// preface x characters per update x fence shape.
 describe('an open code fence is found however the words arrive', () => {
   const body = (n: number) => Array.from({ length: n }, (_, i) => `  const value${i} = compute(${i}, "row-${i}");`).join('\n');
   const prefaces: Record<string, string> = {
@@ -347,8 +340,8 @@ describe('an open code fence is found however the words arrive', () => {
   });
 });
 
-// A long tight list that is still being typed is cut into finished chunks and a small tail
-// (perf-lab pathlist-stream, 2026-10-22). The chunks and tail must give back exactly the text.
+// A long tight list still being typed is cut into finished chunks plus a tail; together they give back
+// exactly the text.
 describe('splitOpenList', () => {
   const item = (i: number) => `- item ${i} /home/u/p${i}.ts`;
   const list = (n: number) => Array.from({ length: n }, (_, i) => item(i)).join('\n') + '\n';

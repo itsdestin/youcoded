@@ -96,7 +96,6 @@ export function DeviceChip({ sessionId }: { sessionId: string | null }) {
 
 /** A state that has lasted this long is worth saying; a connection that opens in a blink never flashes a strip (the chat is usable while it opens). */
 const CONNECTING_SHOWS_AFTER_MS = 1500;
-const BUSY_SHOWS_AFTER_MS = 300;
 function useDelayed(on: boolean, ms: number): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {

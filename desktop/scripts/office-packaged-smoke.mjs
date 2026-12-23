@@ -1,23 +1,8 @@
 #!/usr/bin/env node
-// Run the Office converter that each packaged Mac app actually carries, the way the app runs it.
-//
-// WHY this exists (final review, 2026-09-30): the add-on's own CI smoke-tests each platform's
-// converter, and the app's tests run the one fetch-office.mjs installs on the runner — but nothing
-// ever ran the x2t INSIDE YouCoded.app. That copy is the one that was re-signed by electron-builder
-// (macOS refuses unsigned code on Apple silicon), sits in Contents/Resources/office/converter/, and
-// for the Intel dmg comes from a different bundle than the runner's own. A wrong-arch copy, a
-// dylib the re-sign broke, or a missing file would only have shown on a person's Mac.
-//
-// For each release/<dir>/<name>.app (both dmgs are cut on one Apple-silicon runner):
-//   1. `file` says x2t and every dylib beside it are built for the dmg's own CPU
-//      (mac-arm64 → arm64, mac → x86_64).
-//   2. A small docx is opened (docx → the editor's form), saved back (→ docx) and exported as PDF
-//      (with the font list x2t makes itself) through dist/main/office/x2t.js — the app's own code,
-//      so the task file, environment and working folder are exactly what the app uses.
-// An Intel copy is run through Rosetta when the runner has it; without Rosetta it is checked by
-// `file` only, with a warning (it cannot run there at all).
-//
-// Run from desktop/ after `npm run build`:  node scripts/office-packaged-smoke.mjs [release]
+// Runs the Office converter inside each packaged Mac app, which was re-signed and for Intel comes
+// from another bundle: checks the CPU type, then opens, saves and exports a docx through
+// dist/main/office/x2t.js. Intel runs under Rosetta, else is checked by `file` only.
+// Run from desktop/ after a build: node scripts/office-packaged-smoke.mjs [release]
 import { execFile } from 'node:child_process';
 import { promises as fsp } from 'node:fs';
 import { createRequire } from 'node:module';

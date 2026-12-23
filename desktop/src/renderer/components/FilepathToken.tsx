@@ -5,20 +5,14 @@ import { Tooltip } from './ui';
 interface Props {
   path: string;
   sessionId: string;
-  /** 'pill' (default) is the recessed file chip used inline in prose.
-   *  'inline' renders `label` as dotted-underlined text instead — for places
-   *  where the file IS the thing already named, and a second chip beside it
-   *  would just repeat itself (the skill-invocation card, Destin 2026-07-28).
-   *  Both variants share every bit of the resolve-and-open behavior below,
-   *  which is the whole reason this is a variant and not a second component. */
+  /** 'pill' (default) is the file chip in prose; 'inline' is dotted-underlined
+   *  `label` text where a chip would repeat the name. Same behaviour. */
   variant?: 'pill' | 'inline';
   /** Text for the 'inline' variant. Defaults to the basename. */
   label?: string;
 }
 
-// Inline SVG glyphs (not emoji) so the icon inherits `currentColor` and matches
-// the app's lucide-style iconography. Image files get the picture glyph; every
-// other type gets the document glyph.
+// Inline SVG so the icon inherits currentColor.
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
 
 function FileGlyph({ ext }: { ext: string }) {
@@ -44,10 +38,7 @@ function FileGlyph({ ext }: { ext: string }) {
   );
 }
 
-// Best-effort absolute path for the right-click menu's View-in-folder / Open /
-// Copy-as-path actions. Claude often writes a project-relative path; join it with
-// the session cwd so shell.showItemInFolder/openPath get a real target. Already-
-// absolute paths (POSIX, Windows drive, or ~) pass through untouched.
+// Absolute path for the right-click menu: join project-relative paths to the cwd.
 function resolveForMenu(p: string, cwd?: string): string {
   const norm = p.replace(/\\/g, '/');
   if (/^([a-zA-Z]:\/|\/|~)/.test(norm)) return p;
@@ -56,22 +47,15 @@ function resolveForMenu(p: string, cwd?: string): string {
 }
 
 export function FilepathToken({ path, sessionId, variant = 'pill', label }: Props) {
-  // Optional: the buddy window / sandbox render this without ArtifactProvider.
-  // When absent, the pill still renders (so prose isn't disrupted) but the
-  // click is a no-op — there's no drawer to open in those roots.
-  // WHY a narrow selector (perf, 2026-09-23): this pill only needs its
-  // session's cwd; reading the whole state redrew every pill in every chat
-  // whenever any session wrote a file.
+  // Optional: rendered without ArtifactProvider too, where a click is a no-op.
+  // Narrow selector: only this session's cwd.
   const sessionCwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
-  // Basename only inline — the full path lives in the title tooltip. Keeps prose
-  // calm when Claude references deep paths mid-sentence.
+  // Basename inline; the full path is in the tooltip.
   const name = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
-  // Absolute path for the chat right-click menu (View in folder / Copy as path).
   const menuPath = resolveForMenu(path, sessionCwd);
 
-  // Resolve-and-open lives in useOpenFilepath, shared with DeliverablesCard, so
-  // a pill and a sent-file tile can never disagree about what a click opens.
+  // Shared with DeliverablesCard.
   const openFile = useOpenFilepath(sessionId);
   const onClick = () => { void openFile(path); };
 
@@ -80,11 +64,8 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
       <Tooltip text={path}>
       <button
         type="button"
-        // Dotted underline rather than a solid link: it reads as "there is more
-        // behind this word" without turning the label into prose-styled link text.
-        // select-text: globals.css makes every <button> unselectable chrome, but
-        // this label is a word of the message. Without it, a copied sentence
-        // would come out with the file name missing (Destin, 2026-09-10).
+        // select-text: <button>s are unselectable, and a copied sentence would
+        // lose the file name.
         className="underline decoration-dotted underline-offset-2 decoration-fg-muted hover:decoration-fg transition-colors select-text"
         onClick={onClick}
         data-file-path={menuPath || undefined}
@@ -99,19 +80,12 @@ export function FilepathToken({ path, sessionId, variant = 'pill', label }: Prop
     <Tooltip text={path}>
     <button
       type="button"
-      // B4 recessed pill: sits on --well with a hairline --edge border so it
-      // lifts out of the bg-inset chat bubble. (Before this, the chip was also
-      // bg-inset — same color as the bubble, so it read as flat text, not a
-      // clickable file.) Monospace basename keeps the "this is a file" signal.
-      // select-text: same reason as the inline variant above. The file name is
-      // part of the message, even though the pill is a <button>.
+      // Recessed on --well so it differs from the bubble. select-text as above.
       className="group inline-flex items-center gap-1.5 align-middle px-2 py-0.5 rounded-md bg-well border border-edge hover:border-fg-muted transition-colors select-text"
       onClick={onClick}
-      // Right-click menu recovers the path here (left-click still opens the drawer).
+      // For the right-click menu.
       data-file-path={menuPath || undefined}
-      // Copying a selection over this chip gives the full path, not the name
-      // shown (chip-copy.ts). Pill only: the inline variant's label is already
-      // the words the message wrote, so it copies as written.
+      // Copying over this chip gives the full path (chip-copy.ts).
       data-copy-path={menuPath || undefined}
     >
       <FileGlyph ext={ext} />

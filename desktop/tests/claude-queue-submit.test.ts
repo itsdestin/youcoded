@@ -52,7 +52,7 @@ describe('host queued Claude submission',()=>{
   await vi.waitFor(()=>expect(pendingQueueSend('s','exact',['/tmp/image'])).toBeUndefined());
  });
  it('a different message is not held back by an earlier unconfirmed one, which is then settled by asking the queue',async()=>{
-  // A frozen laptop lost the first answer; the phone used to refuse every other message until the exact text was retyped.
+  // A lost first answer must not make the phone refuse every other message.
   const enqueues:any[]=[];let lookups=0;
   const action=vi.fn(async(_sid:string,a:any)=>{
    if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};

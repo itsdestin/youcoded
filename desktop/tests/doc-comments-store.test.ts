@@ -1,15 +1,7 @@
-// Pins T1 of the doc-comments build (docs/active/specs/2026-09-26-doc-comments-
-// build-design.md §1.5): the one-sidecar-per-file store, its containment check
-// (review 1 F3, corrected review 2 F1 — realpath the FULL joined path, not
-// just the root, so a symlink inside the project can't dodge it), and its
-// lock-path canonicalization (review 2 F3 — the project root only, never a
-// possibly-nonexistent leaf, so a first-ever write's lock is still stable
-// across two aliases of the same project). Also pins the commit a219ab9dd
-// implementation-review fixes: F1's `rel` now comes from the resolved,
-// containment-verified target (never the unresolved path, which could carry
-// stray `..` through an outside-rooted symlink); F3's corrupt/unsupported-
-// version sidecar refusal; F4's absolute-path requirement on the fallback
-// path; and F5's walk-up depth cap.
+// The one-sidecar-per-file store (design §1.5). Containment realpaths the FULL joined path so an in-project
+// symlink cannot dodge it; the lock path canonicalizes only the project root, so a first-ever write locks
+// stably across aliases. Also `rel` from the resolved target, corrupt/unknown-version sidecar refusal, the
+// absolute-path requirement on the fallback, and the walk-up depth cap.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -79,8 +71,7 @@ describe('read-modify-write', () => {
     expect(onDisk.comments).toHaveLength(1);
     expect(onDisk.comments[0]).toMatchObject({ id: added.id, text: 'Can we cut this?', resolved: false, history: [] });
 
-    // T5 review (design §1.6, F2): `reply` returns the persisted
-    // `CommentReply` uniformly for the plain sidecar too.
+    // `reply` returns the persisted `CommentReply`.
     const replied = await replyToComment({ path: 'docs/plan.md', projectRoot: root, id: added.id, text: 'Yes', author: 'assistant' });
     expect(replied).toEqual({
       ok: true,
@@ -98,8 +89,7 @@ describe('read-modify-write', () => {
     const comment = final.comments[0];
     const expectedReply: CommentReply = { id: `${added.id}-r1`, author: 'assistant', text: 'Yes', createdAt: expect.any(Number) };
     expect(comment.replies).toEqual([expectedReply]);
-    // Full audit trail (review 1, F13) — both events survive, not just the
-    // latest resolved/resolvedAt-shaped state the renderer mock kept.
+    // Both events survive in the audit trail, not just the latest state.
     const expectedHistory: ResolveEvent[] = [
       { by: 'assistant', at: expect.any(Number), action: 'resolved' },
       { by: 'user', at: expect.any(Number), action: 'reopened' },
@@ -131,10 +121,8 @@ describe('read-modify-write', () => {
   });
 });
 
-// Edit/delete build (2026-09-28, design doc §"Edit and delete") — anyone's
-// comment/reply can be edited or deleted (decisions.json), no "edited"
-// marker is stored, and deleting a thread's first comment deletes the whole
-// thread (replies included).
+// Anyone's comment or reply can be edited or deleted, no "edited" marker is stored, and deleting a thread's
+// first comment deletes the whole thread.
 describe('edit / delete', () => {
   it('editComment overwrites text in place, with no edited marker anywhere in the record', async () => {
     const added = await addComment({ path: 'docs/plan.md', projectRoot: root, selector: TEXT_SELECTOR, text: 'original', author: 'user' });
@@ -201,9 +189,8 @@ describe('edit / delete', () => {
     expect(onDisk.comments[0].replies).toEqual([expect.objectContaining({ id: second.reply.id, text: 'reply two' })]);
   });
 
-  // 2026-09-28 PR review: reply ids were "<comment>-r<count+1>", so after a
-  // middle reply was deleted (r1, r3 left) the next reply was ALSO r3 —
-  // editing it changed the old one, and deleting it removed both.
+  // A reply id derived from the reply count would repeat after a middle reply is deleted, and edit/delete
+  // would then hit both.
   it('a reply added after a middle reply was deleted gets an unused id, and edits/deletes touch only it', async () => {
     const added = await addComment({ path: 'docs/plan.md', projectRoot: root, selector: TEXT_SELECTOR, text: 'root', author: 'user' });
     if (!added.ok) throw new Error('setup');
@@ -258,7 +245,7 @@ describe('every mutation carries its own path, so no warm list() cache is needed
     await fs.promises.writeFile(sidecarPath, JSON.stringify(seeded));
 
     const args = { path: 'docs/cold.md', projectRoot: root, id: 'c-cold-start' };
-    // T5 review (design §1.6, F2): the enriched reply shape applies here too.
+    // `reply` returns the persisted reply shape here too.
     await expect(replyToComment({ ...args, text: 'hi', author: 'assistant' })).resolves.toEqual({
       ok: true,
       reply: { id: 'c-cold-start-r1', author: 'assistant', text: 'hi', createdAt: expect.any(Number) },
@@ -388,13 +375,8 @@ describe('path containment refusal', () => {
   });
 
   it('a symlink OUTSIDE the project that points back INSIDE it cannot push the sidecar out of .youcoded/comments (F1)', async () => {
-    // Review F1 (blocker): the old code passed containment (the REAL target
-    // is inside the project) but then computed `rel` from the UNRESOLVED
-    // path, which still contained the `..` segments used to walk OUT to the
-    // symlink before it led back IN — joining that onto the project root put
-    // the sidecar outside `.youcoded/comments`. Shape from the finding:
-    // project `/x/work/myproject`, symlink `/x/linked -> .../myproject/subdir`,
-    // argument `../linked/file.md`.
+    // The sidecar path must be derived from the RESOLVED target: the unresolved one carries the `..` used to
+    // walk out to the symlink, which would put the sidecar outside `.youcoded/comments`.
     const subdir = path.join(root, 'subdir');
     await fs.promises.mkdir(subdir);
     await fs.promises.writeFile(path.join(subdir, 'file.md'), 'hello');
@@ -441,9 +423,7 @@ describe('walk-up depth cap (F5)', () => {
 
 describe('concurrent-lock behavior — a true concurrency race, not just a sequential check', () => {
   it('two writers racing to create the SAME sidecar for the first time both land — no write is lost', async () => {
-    // The single most common case per review 2 (F3): a file's FIRST-EVER
-    // comment, where the sidecar does not exist yet for either writer to
-    // read before racing to create it.
+    // A file's FIRST comment: no sidecar exists for either writer to read before both create it.
     const args = { path: 'docs/race.md', projectRoot: root, selector: TEXT_SELECTOR, author: 'user' as const };
     const [a, b] = await Promise.all([
       addComment({ ...args, text: 'first' }),
@@ -487,13 +467,8 @@ describe('lock-path canonicalization uses the project root only, never the possi
       return; // no symlink rights on this platform — skip
     }
     try {
-      // Both writers target the SAME file's FIRST-EVER comment, one through
-      // the real root and one through its symlinked alias. If the lock path
-      // were derived by realpathing the (not-yet-existing) leaf sidecar —
-      // the round-1 fix review 2 corrected — this ENOENTs on both sides and
-      // they fall through to non-canonical, non-colliding lock names,
-      // silently reopening the alias trap. Canonicalizing the ROOT only means
-      // both writers agree on one lock regardless of which alias they used.
+      // One writer uses the real root and one its symlinked alias. A lock path from realpathing the
+      // not-yet-existing sidecar would fail on both and give two different locks.
       const [a, b] = await Promise.all([
         addComment({ path: 'docs/alias-race.md', projectRoot: root, selector: TEXT_SELECTOR, text: 'via-root', author: 'user' }),
         addComment({ path: 'docs/alias-race.md', projectRoot: alias, selector: TEXT_SELECTOR, text: 'via-alias', author: 'user' }),
@@ -513,9 +488,7 @@ describe('lock-path canonicalization uses the project root only, never the possi
   });
 });
 
-// F4 (T5 implementation review): the RENDERER mints the comment id now
-// (`c-${randomUUID()}`) and passes it here — main uses it instead of minting
-// its own, closing the local-id/server-id swap window the old design had.
+// The renderer mints the comment id and main uses it, so there is no local-id/server-id swap window.
 describe('addComment — caller-supplied id (F4, T5 review)', () => {
   const CALLER_ID = 'c-11111111-2222-4333-8444-555555555555';
 
@@ -560,12 +533,8 @@ describe('addComment — caller-supplied id (F4, T5 review)', () => {
   });
 });
 
-// T3 follow-up (design §1.5's new bullet, "A second, narrower watcher for a
-// .docx/.xlsx target's OWN file" — round 2 F1, corrected round 3 F1):
-// `resolveWatchTarget` must produce the THIRD `{kind:'document', ...}`
-// variant for a native-format target, INSTEAD OF (never alongside) the
-// `{kind:'project', ...}` sidecar-directory target — a native-format file has
-// no sidecar to watch at all (§1.1).
+// A native-format target gets a `{kind:'document'}` watch of its OWN file INSTEAD OF the sidecar-directory
+// watch: it has no sidecar.
 describe('resolveWatchTarget — native-format target replaces the project sidecar watch (T3 follow-up)', () => {
   it('resolves a .docx target inside a known project to a document watch target, not a project one', async () => {
     const abs = path.join(root, 'report.docx');
@@ -580,16 +549,8 @@ describe('resolveWatchTarget — native-format target replaces the project sidec
     expect(result.target.projectRoot).toBe(root);
   });
 
-  // Live-refresh review (2026-09-27, finding 1 — high): a no-`projectRoot`
-  // native-format watch must run the identical `authorizeBytesRead` gate
-  // `listNativeComments`/`resolveDocxTarget`/`resolveXlsxTarget` already run
-  // for a READ — a temp-dir file that is real and readable but never a saved
-  // folder, an indexed project, or a tracked external artifact is refused,
-  // mirroring doc-comments-dispatch.test.ts's own "fallback (no projectRoot)
-  // source-file gate" tests for list/add exactly (this suite has no fixture
-  // for the POSITIVE untracked-but-somehow-authorized case either, for the
-  // same reason: constructing a genuinely tracked root outside `tempProjectRoot()`
-  // would need the real artifacts-tracking registry this unit test doesn't stand up).
+  // A no-projectRoot native-format watch runs the same `authorizeBytesRead` gate as a read. The positive case
+  // would need the real artifacts-tracking registry, which this test does not stand up.
   it('refuses an untracked absolute .xlsx path with no projectRoot, same as list/add', async () => {
     const abs = path.join(root, 'budget.xlsx');
     await fs.promises.writeFile(abs, 'not a real xlsx, just needs to exist');

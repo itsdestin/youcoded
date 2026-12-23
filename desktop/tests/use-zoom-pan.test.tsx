@@ -52,11 +52,8 @@ describe('useZoomPan', () => {
   });
 
   it('a press on a control is not a drag, so the button keeps its click', () => {
-    // Reported 2026-08-27: "goes from 12 to 50 and then freezes and +/- dont
-    // work anymore". Above fit, a press ANYWHERE started a pan and captured the
-    // pointer — including a press on "+", which then never saw its own pointerup,
-    // so every button went dead after the first zoom. At fit there is nothing to
-    // pan, which is exactly why the first click always worked.
+    // Above fit, a press on "+" must not start a pan and capture the pointer, or every button
+    // goes dead after the first zoom.
     render(<Probe />);
     act(() => api.zoomIn());                 // above fit — the drag path is live
     expect(api.isFit).toBe(false);

@@ -1,5 +1,3 @@
-// artifactReducer — the renderer's per-session file-pane state: loaded artifacts,
-// the drawer, conversation previews and the git review view.
 import { describe, expect, it } from 'vitest';
 import {
   initialArtifactState,
@@ -30,10 +28,8 @@ describe('artifactReducer', () => {
   });
 
   describe('a list refresh never orphans the open file', () => {
-    // A file opened straight from a chat path is shown as an on-disk
-    // (discovered) record whose id is its relative path. The session's list
-    // does not contain it until something records it; before this, the next
-    // refresh dropped it and the pane fell back to the file list.
+    // A file opened from a chat path is a discovered record (id = relative path) that the list lacks until
+    // recorded: the next refresh must not drop it.
     const discovered: ArtifactRecord = { ...sampleArtifact, id: 'docs/plan.md', path: 'docs/plan.md', versions: [], discovered: true } as ArtifactRecord;
     const tracked: ArtifactRecord = { ...sampleArtifact, id: 'art_9', path: 'docs/plan.md' };
     const other: ArtifactRecord = { ...sampleArtifact, id: 'art_2', path: 'other.md' };
@@ -57,10 +53,7 @@ describe('artifactReducer', () => {
     });
 
     it('keeps a just-delivered file selected when an older refresh lands after it', () => {
-      // A reply delivers a file: auto-open records and selects it while the
-      // tool tracker's debounced refresh — started before the record existed —
-      // is still in flight. That refresh used to orphan the selection, and the
-      // panel opened on the list instead of the file.
+      // A refresh started before a delivered file was recorded must not orphan its selection.
       const delivered: ArtifactRecord = { ...sampleArtifact, id: 'art_new', path: 'out/report.html' };
       const next = artifactReducer(opened(delivered), { type: 'SESSION_ARTIFACTS_LOADED', sessionId: 's1', artifacts: [other] });
       expect(next.activeArtifactBySession['s1']).toBe('art_new');
@@ -98,9 +91,7 @@ describe('artifactReducer', () => {
     });
   });
 
-  // The loading state for a tapped file (2026-09-11): while the lookup runs the
-  // drawer said "Nothing here yet", contradicting the file just tapped. The
-  // pending name lives here; every way a lookup can end clears it.
+  // The tapped name lives here while the lookup runs; every ending clears it.
   it('PILL_RESOLVE_STARTED records the tapped name per session; every ending clears it', () => {
     const started = artifactReducer(initialArtifactState, { type: 'PILL_RESOLVE_STARTED', sessionId: 's1', name: 'CLAUDE.md' });
     expect(started.pillPending['s1']).toBe('CLAUDE.md');
@@ -248,10 +239,7 @@ describe('git review', () => {
   });
 });
 
-// Perf, 2026-09-23: a closed session's entries were never freed, so a day of
-// opening and closing tabs kept every closed session's file list and drawer
-// flags in memory until restart. App dispatches SESSION_REMOVED where it drops
-// a session (session:destroyed, removeSessionLocally).
+// A closed session's entries are freed on SESSION_REMOVED.
 describe('SESSION_REMOVED', () => {
   const ref = (id: string) => ({ provider: 'claude' as const, id, title: 'T', lastActive: 'now' });
   // Every per-session record holds an entry for the closing session 'gone', the

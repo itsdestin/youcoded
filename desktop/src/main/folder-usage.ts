@@ -1,14 +1,10 @@
-// folder-usage.ts — when each SYNCED PROJECT was last used, for the new-session folder list (card #143 b, Destin Q-8: "if its synced,
-// then shouldnt it be in the list?"). A synced project is only a row the picker synthesizes, so it must NOT become a saved folder
-// (removal, "Sync stopped" and the import flow would see it); its stamps live in a small file beside the saved-folders file.
-//
-// WHY in memory (performance rule 1: the main process has one thread, and its blocking-call list may only shrink): the stamps are
-// loaded ONCE with fs.promises and kept current here; the folder list reads the in-memory copy, and a change is written back with an
-// async, atomic, coalesced write whose errors are swallowed — a slow or failing disk can never hold up, or stop, a session start.
-// A list asked for before the first load finishes simply has no stamps for that one call (the folder handler awaits the load first).
+// When each SYNCED PROJECT was last used, for the new-session folder list. A synced project must NOT become a saved folder
+// (removal, "Sync stopped" and import would see it), so its stamps live in a file beside the saved-folders file.
+// Kept in memory and written async, so a slow or failing disk can never hold up or stop a session start.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { atomicWrite } from './atomic-write';
 
 interface Entry { stamps: Record<string, number>; loaded: Promise<void> | null; writing: Promise<void> | null; dirty: boolean }
 const entries = new Map<string, Entry>();
@@ -64,14 +60,8 @@ function schedule(file: string, e: Entry): void {
   e.writing = (async () => {
     while (e.dirty) {
       e.dirty = false;
-      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-      try {
-        await fs.promises.mkdir(path.dirname(file), { recursive: true });
-        await fs.promises.writeFile(tmp, JSON.stringify(e.stamps));
-        await fs.promises.rename(tmp, file); // atomic: a reader never sees half a file
-      } catch {
-        await fs.promises.rm(tmp, { force: true }).catch(() => {});
-      }
+      // benign: the memory copy still serves readers, and the next stamp writes again
+      await atomicWrite(file, JSON.stringify(e.stamps)).catch(() => {});
     }
   })().finally(() => { e.writing = null; });
 }

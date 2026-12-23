@@ -71,8 +71,7 @@ export class SessionToolsStartup {
 
   async dispose(): Promise<void> {
     this.cancel();
-    // WHY not await this.task: tab closure must not wait for an optional handshake.
-    // Its completion checks the attempt and releases only the lease it received.
+    // Tab closure must not wait for an optional handshake; it releases only its own lease.
     await this.release(this.acquired);
   }
 
@@ -86,8 +85,7 @@ export class SessionToolsStartup {
     if (this.closed) return;
     const attempt = ++this.attempt;
     const previous = this.acquired;
-    // WHY: keep healthy holders registered until the replacement has its own
-    // lease, and keep the retained lease reachable by dispose while it waits.
+    // Keep healthy holders until the replacement has its lease, still reachable by dispose.
     this.acquireFailed = false;
     this.outcome = false;
     if (this.hooks) this.set({ phase: 'connecting', attemptId: randomUUID() });
@@ -106,7 +104,7 @@ export class SessionToolsStartup {
       }
       this.acquired = lease;
       if (previous !== lease) await this.release(previous);
-      // WHY: releasing a retired connection may yield to close/cancel too.
+      // Releasing can yield to close/cancel.
       if (this.closed || attempt !== this.attempt || (this.hooks && !this.live())) return;
       this.outcome = true;
       if (this.hooks) await this.apply(attempt);
@@ -129,7 +127,7 @@ export class SessionToolsStartup {
     try {
       const current = () => this.live() && this.hooks === hooks && attempt === this.attempt;
       await hooks.install(this.acquired, current);
-      // WHY exact hook/attempt identity: a late completion cannot ready a reopened tab.
+      // Exact hook and attempt: a late completion must not ready a reopened tab.
       if (!this.live() || this.hooks !== hooks || attempt !== this.attempt) return;
       const skipped = skipping ? this.acquired?.unavailableServers?.map(issue => issue.label) ?? [] : [];
       this.set({ phase: 'ready', ...(skipped.length ? { skippedTools: skipped } : {}) });
@@ -137,7 +135,7 @@ export class SessionToolsStartup {
     } catch (error) {
       if (!this.live() || attempt !== this.attempt) return;
       this.deps.reportError?.(error);
-      // A history/install failure is not permission to bypass history reconstruction.
+      // An install failure never bypasses history reconstruction.
       this.set({ phase: 'failed', attemptId: randomUUID(), cause: 'preparation', issues: [], canContinue: false });
     }
   }

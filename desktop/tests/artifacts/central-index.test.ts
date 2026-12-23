@@ -6,7 +6,6 @@ import {
   readIndex,
   upsertProject,
   removeProject,
-  listProjects,
 } from '../../src/main/artifacts/central-index';
 import { INDEX_SCHEMA_VERSION } from '../../src/shared/artifacts/types';
 

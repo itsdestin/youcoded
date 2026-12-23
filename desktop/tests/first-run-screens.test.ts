@@ -1,7 +1,6 @@
-// Claude Code's FIRST-RUN screens (theme picker, security notes), read the way the app reads them.
-// WHY: on a fresh install Claude Code 2.1.300 waits on these before it starts; the app drew no card for them, so the chat sat on
-// "Initializing session…" (Android UX test, 2026-11-01). Screen text below is the layout captured in tests/fixtures/popup-corpus/slash-theme.json
-// (CC 2.1.286, same picker) plus the first-run wording seen on the phone (CC 2.1.300). After a Claude Code update, re-check these.
+// Claude Code's FIRST-RUN screens (theme picker, security notes). It waits on these before starting, so without
+// a card the chat sits on "Initializing session…". Screen text is from
+// tests/fixtures/popup-corpus/slash-theme.json plus observed first-run wording: re-check after a Claude Code update.
 import { describe, it, expect } from 'vitest';
 import { parseInkSelect, menuToButtons } from '../src/shared/ink-select-parser';
 import { cardTitleFor } from '../src/shared/prompt-card-rules';

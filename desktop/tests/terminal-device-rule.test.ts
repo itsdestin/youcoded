@@ -1,6 +1,5 @@
-// Pins the ONE rule for "does terminal view use the phone layout?" (renderer/device.ts, 2026-11-09).
-// WHY: the rule was copied into four places, and a fifth place (sizing a hidden terminal) forgot it, so a phone fix
-// started resizing sessions on the computer app. A copy that drifts is exactly how that happened.
+// Pins the ONE rule for the phone terminal layout (renderer/device.ts): a drifting copy of
+// it resizes sessions on the computer app.
 import { describe, it, expect, afterEach } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +20,7 @@ describe('terminal layout by device', () => {
     on('electron'); expect(phoneTerminalLayout()).toBe(false);
     on('android'); expect(phoneTerminalLayout()).toBe(true); expect(inPhoneApp()).toBe(true);
     on('browser'); expect(phoneTerminalLayout()).toBe(true); expect(inPhoneApp()).toBe(false);
-    // What a computer tells a mouse laptop's browser (remote-server.ts authOkMessage). Destin, 2026-11-10: computer terminal.
+    // What the computer tells a mouse laptop's browser (remote-server.ts authOkMessage).
     on('desktop'); expect(phoneTerminalLayout()).toBe(false);
   });
 
@@ -67,9 +66,8 @@ describe('terminal layout by device', () => {
     expect(css).not.toMatch(/data-platform="electron"\]/);
   });
 
-  // WHY a source check: the terminal is hidden in chat view and shown in terminal view. If any of its three inset
-  // values depended on which view is open, it would change size on every flip, and every new size makes Claude Code
-  // redraw (doubled banner on Windows; fixed 2026-07). Style rules and the screen code cannot be tied together otherwise.
+  // A source check: the terminal's insets must not depend on chat vs terminal view, since
+  // every resize makes Claude Code redraw (doubled banner on Windows).
   it('the terminal keeps one size in chat view and terminal view: its insets never depend on the view', () => {
     const css = ['keyboard.css', 'globals.css', 'frame-outline.css', 'float-chrome.css', 'terminal-scrollbar.css', 'phone-density.css']
       .map(f => read('styles/' + f)).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');

@@ -26,9 +26,24 @@ async function links(releases) {
   w.eval(script);
   // The lookup resolves on the fetch's promise chain; one macrotask is enough for it to settle.
   await new Promise((r) => setTimeout(r, 0));
-  const href = (id) => w.document.querySelector(`[data-dl="${id}"]`).href.split('/').pop();
+  // Card #365: buttons point at our counting link; the GitHub file is its `to`.
+  const href = (id) => {
+    const link = new URL(w.document.querySelector(`[data-dl="${id}"]`).href);
+    assert.equal(link.origin + link.pathname, 'https://api.youcoded.ai/dl');
+    return link.searchParams.get('to').split('/').pop();
+  };
   try { return { windows: href('dl-windows'), android: href('dl-android') }; } finally { w.close(); }
 }
+
+test("the owner's own browser gets the GitHub file directly, uncounted", async () => {
+  const dom = new JSDOM(html, { url: 'https://youcoded.ai/', runScripts: 'outside-only' });
+  const w = dom.window;
+  w.localStorage.setItem('youcoded-analytics-me', '1');
+  w.fetch = async () => ({ ok: true, json: async () => [full('1.3.2')] });
+  w.eval(script);
+  await new Promise((r) => setTimeout(r, 0));
+  try { assert.match(w.document.querySelector('[data-dl="dl-windows"]').href, /^https:\/\/github\.com\//); } finally { w.close(); }
+});
 
 test('a newer pre-release is never offered', async () => {
   assert.deepEqual(await links([full('1.4.0-beta.1', true), full('1.3.2')]), {

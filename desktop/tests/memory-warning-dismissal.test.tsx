@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-// The "Warn me about this model" tick, end to end through the bridge.
-//
-// WHY it needs its own test: the tick is the ONLY consumer of
-// models.setSettings' `dismissMemoryWarning` signal, and every way it can be
-// wrong looks identical on screen — the box moves either way. Mutating the
-// value sent to always-`true` (so unticking never clears the dismissal) left
-// the whole suite green before this file existed.
-import React, { useState } from 'react';
+// The "Warn me about this model" tick, end to end through the bridge: every wrong value sent as
+// `dismissMemoryWarning` looks identical on screen.
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
 import { useNativeBinding, NativeExtras } from '../src/renderer/components/RuntimeBinding';
@@ -82,9 +77,7 @@ describe('“Warn me about this model”', () => {
   });
 });
 
-// small-fixes-2#SF2-10 (Destin picked "fix next round", 2026-10-13) replaces contract R30's
-// amber TEXT: the guide keeps status colour out of words, so the warning is a status pill — the
-// words in the normal text colour, the amber in the pill's tint — like Local models' fit pills.
+// The warning is a status pill: words in the text colour, amber in the tint.
 describe('the warning is a status pill, not coloured words (SF2-10)', () => {
   it('the closed warning line keeps its words in the text colour and its amber in the tint', async () => {
     const setSettings = vi.fn().mockResolvedValue({});
@@ -98,9 +91,7 @@ describe('the warning is a status pill, not coloured words (SF2-10)', () => {
   });
 });
 
-// Card #333 round 3: the sentence in the warning pill must stay INSIDE the pill. A Pill is no-wrap by default, so in
-// a narrow popup the words ran past its border and under the chevron. jsdom does no layout, so this pins the
-// classes that let it wrap and stay within the row; the real picture is pics/built-mem-pill.png.
+// A Pill is no-wrap by default, so a long sentence ran past its border. jsdom has no layout, so this pins the classes.
 describe('the memory warning pill', () => {
   it('may wrap and never grows past its row', async () => {
     render(<Host />);

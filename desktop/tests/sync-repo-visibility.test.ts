@@ -1,4 +1,4 @@
-// Pins: sync refuses a public GitHub repo and re-checks on a cadence (security hardening 2026-10-30).
+// Sync refuses a public GitHub repo and re-checks on a cadence.
 import { describe, it, expect, vi } from 'vitest';
 import { makeRepoVisibilityChecker, parseGithubRepoUrl, VISIBILITY_RECHECK_MS } from '../src/main/sync-spaces/repo-visibility';
 

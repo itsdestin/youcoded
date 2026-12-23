@@ -1,10 +1,7 @@
 // signin-loopback.ts — binds a marketplace sign-in to THIS computer.
 //
-// WHY (security hardening 2026-10-30, card #55): the device-code sign-in could be finished by anyone
-// who learned the device code. Now the app opens a one-shot listener on 127.0.0.1 and tells the Worker
-// its port; after GitHub approval the Worker sends the browser to http://127.0.0.1:<port>/youcoded-signin?secret=…
-// and only an app that received that secret can collect the session. A phone/other computer that merely
-// has the code never sees the secret. The secret is never logged.
+// Security: after GitHub approval the Worker sends the browser to this 127.0.0.1 listener with a secret, and the
+// session is only handed to an app holding it, so knowing the device code is not enough. Never log the secret.
 import http from 'http';
 import type { AddressInfo } from 'net';
 import { randomInt } from 'crypto';
@@ -23,14 +20,10 @@ export interface SigninListener {
   close(): void;
 }
 
-/** Start the listener. Loopback only, a random high port. WHY it no longer stops at the first valid-looking secret:
- *  any web page can send this port a made-up 64-character value, and "first one wins" let that block the real
- *  sign-in. Now every well-formed value is queued; the caller tries each against the Worker (which accepts only the
- *  real one) and the listener keeps waiting for the real one until its time limit or close(). */
+/** Loopback only, random high port. Security: every well-formed value is queued (never "first one
+ *  wins"); the Worker accepts only the real one. */
 export async function startSigninListener(ttlMs = SIGNIN_LISTENER_TTL_MS, onBrowserArrived?: () => void): Promise<SigninListener> {
-  // WHY (Destin, final review Q-12): the browser reaching this listener is the moment the web sign-in is over, so
-  // the phone can bring YouCoded back then (it works even if the app's page is asleep behind the browser and
-  // would not poll). Told once per sign-in, never for a refused request.
+  // The browser arriving lets the phone bring YouCoded forward, even while its page sleeps.
   let arrivedTold = false;
   const queue: string[] = [];
   let closed = false;
@@ -70,8 +63,7 @@ export async function startSigninListener(ttlMs = SIGNIN_LISTENER_TTL_MS, onBrow
       });
       return { port: (server.address() as AddressInfo).port, take: () => queue.shift() ?? null, isClosed: () => closed, close };
     } catch (e: any) {
-      // WHY EACCES too: Windows reserves some port ranges (Hyper-V, WSL, excluded ranges) and answers a listen
-      // there with EACCES, not EADDRINUSE. Another random port works, so treat it as "this one is taken".
+      // Windows answers EACCES for reserved port ranges: try another port.
       if (e?.code !== 'EADDRINUSE' && e?.code !== 'EACCES') { close(); throw e; }
     }
   }

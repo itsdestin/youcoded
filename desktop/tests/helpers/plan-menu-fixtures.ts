@@ -1,11 +1,5 @@
-// Replays a REAL Claude Code plan-menu capture (tests/fixtures/plan-menu/*.json,
-// recorded by test-conpty/capture-plan-menu.mjs) through a headless xterm and
-// reads it back with the app's own serializer (terminal-registry.getVisibleScreenText).
-//
-// WHY through the real serializer: the plan parser never sees raw bytes in the
-// app — it sees what getVisibleScreenText makes of xterm's buffer (rows joined,
-// trailing blanks trimmed, EMPTY ROWS DROPPED). Parsing anything else would
-// test a screen the app never reads.
+// Replays a real Claude Code plan-menu capture (test-conpty/capture-plan-menu.mjs) through headless xterm and reads it
+// with the app's own getVisibleScreenText, which is all the plan parser ever sees (empty rows dropped).
 import fs from 'fs';
 import path from 'path';
 import { Terminal } from '@xterm/headless';
@@ -24,11 +18,8 @@ export interface PlanFixture {
   outcome: Record<string, unknown>;
 }
 
-/** Startup-dialog captures (test-conpty/capture-startup-dialogs.mjs) share the
- *  plan captures' shape — raw chunks + marks — so the same terminal replays them. */
-// STARTUP_FIXTURE_DIR in the environment points the replay at a FRESH capture
-// instead — how test-conpty/check-startup-drift.mjs --app asks "does the app
-// still read what this Claude Code shows?" without touching the saved set.
+/** Startup-dialog captures (test-conpty/capture-startup-dialogs.mjs), same shape as the plan captures. */
+// The STARTUP_FIXTURE_DIR env var points the replay at a fresh capture (test-conpty/check-startup-drift.mjs --app).
 export const STARTUP_FIXTURE_DIR = process.env.STARTUP_FIXTURE_DIR
   || path.join(__dirname, '..', 'fixtures', 'startup-dialogs');
 

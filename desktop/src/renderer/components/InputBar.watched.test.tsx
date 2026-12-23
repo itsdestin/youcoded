@@ -2,7 +2,6 @@
 // A chat another device runs (watching deck W-13, full parity): pasted pictures and picked files are uploaded to that device first, the chip shows sending then ready, a failure shows
 // on its chip with a retry, and Send waits for every chip. No "not supported from a remote client" sentence is shown.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
 import { ChatProvider } from '../state/chat-context';

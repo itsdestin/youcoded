@@ -221,7 +221,7 @@ describe('chat files the feed names differently or never reads', () => {
   // The live-run-11 shape: a profile that never used GitHub sync (nothing in today's sync copy), whose chat folder holds transcripts that a takeover placed with a fresh session id, plus a chat set aside by "Continue in a new chat".
   it('a placed transcript is found under the chat the feed copied it as, and a frozen chat is not waited for: the phase finishes at once, with no plan items', async () => {
     const s = await setup();
-    const placed = ccChat('p', 3); const frozen = ccChat('f', 2); const older = ccChat('o', 1);
+    const placed = ccChat('p', 3); ccChat('f', 2); const older = ccChat('o', 1);
     putCc(s.h, 'fresh-session-id', placed); putCc(s.h, 'orig-chat', older);
     const placedFile = path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'fresh-session-id.jsonl');
     const origFile = path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'orig-chat.jsonl');

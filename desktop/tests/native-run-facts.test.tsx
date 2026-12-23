@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// The native-engine facts the renderer consumes (coordinator message 2026-10-22, native branch
-// fee8ebef5): SpecialistRunView.{runNumber,activeToolCallId,resumedAt,reportStale,reportPending}
-// and ShellRunView.{command,description,signal,restored,exitUnknown,maybeStillRunning}.
+// The native-engine facts the renderer consumes: SpecialistRunView and ShellRunView fields.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import React from 'react';

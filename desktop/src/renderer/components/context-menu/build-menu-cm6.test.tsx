@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-// Pins the CM6 half of the right-click contract by mounting the REAL
-// CodeEditorView (spec §5.3 / §12.3): the old synthetic-<pre> approach stayed
-// GREEN while production broke, because it never mounted the actual viewer.
-// The failure this exists to catch is the silent one — CM6 virtualizes its
-// DOM, so any textContent-based line count reports a plausible WRONG number
-// (a selection at line 800 citing "line 41") straight into a prompt scaffold.
-// Line numbers must come from view.state.doc.lineAt(), which this test drives
-// through the real registry the menu uses.
+// The CM6 half of the right-click contract, on the REAL CodeEditorView: a synthetic <pre> stays green while
+// production breaks. CM6 virtualizes its DOM, so a textContent line count gives a plausible wrong number;
+// line numbers must come from view.state.doc.lineAt().
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { render, act } from '@testing-library/react';
 import { buildContextMenu } from './build-menu';
@@ -93,9 +88,8 @@ describe('CM6 artifact context menu (real component)', () => {
   });
 
   it('"Add comment" on a code file files the draft under the viewer\'s own project, where its Comments rail looks', () => {
-    // A code comment used to land in the "no project" partition because the
-    // editor never said which project it belonged to, so the draft never
-    // showed up in the Comments rail (which reads the project's partition).
+    // The editor must say which project it belongs to, or a code comment's draft lands in the "no project"
+    // partition and never shows in the Comments rail.
     const utils = render(
       <CodeEditorView path="total.py" absolutePath="/proj/total.py" content={'a = 1\nb = 2\n'} projectRoot="/proj" isEditable />
     );
@@ -122,9 +116,8 @@ describe('CM6 artifact context menu (real component)', () => {
   });
 
   it('mounts the editor even when content arrives AFTER the first render (the fetch-transient blank-panel bug)', () => {
-    // Hosts set content=null before every read resolves; the first render must
-    // still mount the editor host so the [path]-keyed effect can attach — an
-    // early return here left the panel permanently blank (found in review).
+    // Hosts pass content=null before a read resolves; the first render must still mount the editor host, or
+    // the [path]-keyed effect never attaches and the panel stays blank.
     const utils = render(
       <CodeEditorView path="src/late.ts" absolutePath="/proj/src/late.ts" content={null} isEditable={false} />
     );

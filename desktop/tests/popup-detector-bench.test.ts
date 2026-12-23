@@ -1,16 +1,7 @@
-// Pop-up detector bench — replays every capture in tests/fixtures/popup-corpus/
-// (recorded from the real `claude` by test-conpty/capture-popup-corpus.mjs)
-// chunk by chunk through a headless xterm and the app's own screen reader,
-// and scores each candidate detector against the recorded ground truth.
-//
-// WHY: a pop-up the app misses swallows the user's chat message (and the
-// lost-message Enter can answer it); a pop-up the app imagines refuses a send
-// or shows a card for nothing. Both are scored the way a user would notice:
-//   • missed pop-up   — a pop-up region the detector never settled on;
-//   • gap             — a moment (≥ GAP_MS) inside a pop-up the detector let go;
-//   • false alarm     — a moment (≥ FALSE_ALARM_MS) with no pop-up where it fired;
-//   • latency         — how long after the pop-up was drawn it was noticed.
-// POPUP_CORPUS_DIR in the environment points at a fresh capture instead.
+// Pop-up detector bench: replays fixtures/popup-corpus/ (recorded by
+// test-conpty/capture-popup-corpus.mjs) through headless xterm and the app's screen reader, scoring each
+// detector for missed pop-ups, gaps, false alarms and latency. A missed pop-up swallows the user's
+// message; an imagined one refuses a send. POPUP_CORPUS_DIR points at a fresh capture.
 import fs from 'fs';
 import path from 'path';
 import { describe, it, expect, afterAll } from 'vitest';

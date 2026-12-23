@@ -2,7 +2,7 @@
 // keeps refusing messages, a hung start is given up, a hand-over is remembered until the log shows it).
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatMover, GROUP_MOVE, type MoveRefusal, type MoveTargetPort } from '../../src/main/mesh/move-chat';
+import { ChatMover, GROUP_MOVE, type MoveTargetPort } from '../../src/main/mesh/move-chat';
 import { HandOver, ensureRunning } from '../../src/main/mesh/move-follow';
 import type { MoveHostApp } from '../../src/main/mesh/move-bridge';
 import { makeHostPort } from '../../src/main/mesh/watch/host-port';

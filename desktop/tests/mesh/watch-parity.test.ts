@@ -2,7 +2,6 @@
 // Real devices, links and router (in-memory relay, virtual clock); the host's app is a recorder behind the REAL host port (mesh/watch/host-port.ts) and the REAL upload code (upload-store.ts) in a temp folder.
 // The bar: no lost message, none delivered twice, nothing applied to the wrong chat, no quiet wrong answer; a loud failure is fine.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -348,7 +347,7 @@ describe('the host\'s own handlers', () => {
     const { SessionRecords } = await import('../../src/main/session-record');
     const records = new SessionRecords(); records.open('ns1');
     const delivered: string[] = [];
-    const runtime = { records, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
+    const runtime = { records, agy: { has: () => false }, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
     const send = (nativeChannels.find((d) => d.name === IPC.NATIVE_SEND)!.handler) as (p: unknown, c: unknown) => Promise<any>;
     const ctx = { door: 'remote', peer: true, runtime };
     expect(await send({ sessionId: 'ns1', text: 'once', attachments: [], sendId: 'nn-1' }, ctx)).toEqual({ status: 'sent' });
@@ -472,12 +471,12 @@ describe('late answers, repeats and over-long text', () => {
     let answer: unknown = { status: 'rejected', message: 'no' };
     let hold: (() => void) | null = null;
     const x = await world({ reply: async (_c, p) => { if (p.action.kind !== 'enqueue') return { status: 'done' }; await new Promise<void>((r) => { hold = r; }); return answer; } });
-    const a = x.rc.queueAction(HOST_SESSION, enqueue('s-late-no') as any);
+    x.rc.queueAction(HOST_SESSION, enqueue('s-late-no') as any);
     await advance(x, 14_100);   // a send also waits for the chat to be started (proxy.ts) await a;
     (hold as unknown as () => void)(); await settle();
     expect(x.states().some((s) => s.lateDelivered)).toBe(false);
     answer = { status: 'queued', itemId: 'i', sendId: 's-late-yes', identity: {} };
-    const b = x.rc.queueAction(HOST_SESSION, enqueue('s-late-yes') as any);
+    x.rc.queueAction(HOST_SESSION, enqueue('s-late-yes') as any);
     await advance(x, 14_100);   // a send also waits for the chat to be started (proxy.ts) await b;
     (hold as unknown as () => void)(); await settle();
     expect(x.states().some((s) => s.lateDelivered?.[0] === 's-late-yes')).toBe(true);
@@ -487,7 +486,7 @@ describe('late answers, repeats and over-long text', () => {
     const { SessionRecords } = await import('../../src/main/session-record');
     const records = new SessionRecords(); records.open('ns9');
     const delivered: string[] = [];
-    const runtime = { records, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
+    const runtime = { records, agy: { has: () => false }, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
     const send = (nativeChannels.find((d) => d.name === IPC.NATIVE_SEND)!.handler) as (p: unknown, c: unknown) => Promise<any>;
     const ctx = { door: 'remote', peer: true, runtime };
     await send({ sessionId: 'ns9', text: 'first words', attachments: [], sendId: 'same-id' }, ctx);

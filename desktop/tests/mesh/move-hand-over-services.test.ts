@@ -58,7 +58,7 @@ async function setup() {
 
 describe('the device a chat leaves, whoever started the move', () => {
   it('PULL: B takes the chat ("Continue here" on B): A\'s own session ends, and A\'s tab becomes a live watch of the chat on B', async () => {
-    const { A, B, ended, shown, proxies, rc, bRuns } = await setup();
+    const { A, B, ended, shown, proxies, bRuns } = await setup();
     await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
     // WHY B's session starts only AFTER A's tab attached: B's window resumes the chat a moment after the takeover, A's hand-over opens its watch at once
     await W.until(() => ended.length === 1, 'A ended its own session', 20_000);
@@ -125,7 +125,7 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     // resumes THAT id. B must still get a live watch of it, with A's new rows.
     leaving = 'bsess';
     // B's session wrote a new exchange into its own file (the real session does); A holds it before the move back
-    const bFile = B.svc.placedSessionOf(CHAT) ? path.join(B.claudeDir, '-tmp', `${B.svc.placedSessionOf(CHAT)}.jsonl`) : path.join(B.claudeDir, '-tmp', `${SESSION}.jsonl`);
+    const bFile = B.svc.placedSessionOf(CHAT) ? path.join(B.claudeDir, os.tmpdir().replace(/[^a-zA-Z0-9]/g, '-'), `${B.svc.placedSessionOf(CHAT)}.jsonl`) : path.join(B.claudeDir, os.tmpdir().replace(/[^a-zA-Z0-9]/g, '-'), `${SESSION}.jsonl`);
     fs.appendFileSync(bFile, Buffer.concat([cc.user('second question', { sessionId: SESSION, cwd: os.tmpdir() }), cc.block('c2', 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]));
     await B.svc.chatFeedPoke();
     await W.until(async () => (await A.svc.chats()).find((x) => x.chatId === CHAT)?.lines === 5, 'A holds B\'s new exchange', 30_000);

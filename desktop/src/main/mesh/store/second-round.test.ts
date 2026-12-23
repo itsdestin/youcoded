@@ -182,8 +182,6 @@ describe('N3: the rolling scrub covers every byte within a bounded number of cal
 
 // ---------------------------------------------------------------------------------------------- N4 / N7 / N8
 describe('N4/N7/N8: one bad version, byte or stamp never takes a healthy version out of service', () => {
-  const vh = vhex;
-  const changed = { replyEnd: { apiErrorsEndReplies: false } };
 
   it('N7: 300 lines, one rotted byte at line 40, then an app update changes the stamp: every line is served but the rotted one, the conversation chain is flagged stale, a resend heals and the next open recomputes it', async () => {
     const L = rows(300); await build(t.dir, L);

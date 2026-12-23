@@ -1,14 +1,8 @@
-// office-channel-types.ts — the request/response rows of the office:* channels (main/ipc/office.ts).
-//
-// WHY a file of its own (2026-10-04, one-core merge of master's Office): backend-contract.ts is at its line budget; like
-// files-channel-types.ts, ChannelTypes extends this so a row is still found by name through ChannelTypes.
-// WHY every request is ONE object (the table's rule): master's Office bridge passed positional arguments; the phone shim
-// already sent objects, so the computer's preload now does too and both doors read the same shape.
-// Answers come from OfficeBridge (office-types.ts), so a row cannot drift from the bridge the screens call.
-// Pushes (office:changed, office:journal-request, office:unsaved-prompt, office:comments-request) are not rows.
+// Request/response rows of the office:* channels (main/ipc/office.ts); ChannelTypes extends this. Every request is ONE
+// object so both doors read the same shape. Answers come from OfficeBridge (office-types.ts). Pushes are not rows.
 import type { OfficeBridge, OfficeKind } from './office-types';
 
-// WHY NonNullable: rename/duplicate/forgetRecent are optional on the bridge (the phone and old shims lack them); the channel's answer is what the function returns when present.
+// NonNullable: some bridge members are optional on old shims.
 type Answer<K extends keyof OfficeBridge> = NonNullable<OfficeBridge[K]> extends (...a: any[]) => infer R ? Awaited<R> : never;
 type Nothing = void;
 

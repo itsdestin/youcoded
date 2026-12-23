@@ -4,9 +4,7 @@ import os from 'os';
 import { readFile, realpath } from 'fs/promises';
 
 const THEMES_DIR = path.join(os.homedir(), '.claude', 'wecoded-themes');
-// WHY: rigs are fetched as text across origins (localhost in dev, file: when
-// packaged). These credential-free theme assets need CORS response permission
-// as well as the scheme's corsEnabled privilege; confinement below still applies.
+// Rigs are fetched as text across origins, so responses need CORS as well as the scheme's corsEnabled.
 const CORS_HEADERS = { 'Access-Control-Allow-Origin': '*' };
 const SAFE_SLUG = /^[a-z0-9_]+(?:-[a-z0-9_]+)*$/;
 
@@ -25,23 +23,16 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json',
 };
 
-/**
- * Registers the theme-asset:// custom protocol.
- * Resolves theme-asset://<slug>/<relative-path> to the file on disk.
- * Must be called before any BrowserWindow is created (in app.whenReady).
- */
+/** Serves theme-asset://<slug>/<path>. Call before any window is created. */
 export function registerThemeProtocol(): void {
   protocol.handle('theme-asset', async (request) => {
     const url = new URL(request.url);
     const slug = url.hostname;
-    // WHY: URL hostnames can be '..'; checking only against that derived
-    // theme directory would expose ~/.claude instead of a theme.
+    // The hostname is untrusted and becomes a folder name.
     if (!SAFE_SLUG.test(slug)) {
       return new Response('Forbidden', { status: 403, headers: CORS_HEADERS });
     }
-    // WHY: a malformed escape like "%zz" or a lone "%" makes decodeURIComponent
-    // throw; unguarded, the request failed with no CORS headers. Answer 404 like
-    // any other asset that can't be found.
+    // A malformed escape throws; answer 404 with CORS headers like any missing asset.
     let assetPath: string;
     try {
       assetPath = decodeURIComponent(url.pathname.replace(/^\//, ''));
@@ -56,8 +47,7 @@ export function registerThemeProtocol(): void {
     }
 
     try {
-      // WHY: lexical confinement alone allows a theme/asset symlink to expose
-      // unrelated private files through this intentionally public asset scheme.
+      // This scheme is public: confine by real paths, not just text.
       const [rootReal, themeReal, assetReal] = await Promise.all([
         realpath(THEMES_DIR), realpath(themePath), realpath(resolvedPath),
       ]);

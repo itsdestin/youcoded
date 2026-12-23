@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 // "Install updates automatically" store (#183): what the switch shows when the host says no, fails,
 // or answers out of order.
-import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import { useAutoInstall, resetAutoInstallStoreForTests } from '../src/renderer/components/BetaChannelToggle';
+import { useAutoInstall, resetAutoInstallStoreForTests, BetaChannelRow } from '../src/renderer/components/BetaChannelToggle';
 
 function Probe() {
   const [enabled, flip] = useAutoInstall();
@@ -70,5 +69,35 @@ describe('useAutoInstall', () => {
     slow.resolve({ supported: true, enabled: false });    // the old flip's reply arrives last
     await Promise.resolve(); await Promise.resolve();
     expect(screen.getByRole('button').textContent).toBe('on');
+  });
+});
+
+// "Get beta builds": shown only where the host has a channel to choose. An iPhone app is updated by Apple alone.
+describe('BetaChannelRow', () => {
+  let update: { getBetaChannel: ReturnType<typeof vi.fn>; setBetaChannel: ReturnType<typeof vi.fn> };
+  beforeEach(() => {
+    cleanup();
+    update = { getBetaChannel: vi.fn(), setBetaChannel: vi.fn() };
+    (window as unknown as { claude: unknown }).claude = { update };
+  });
+
+  it('shows the switch when the host answers with a channel', async () => {
+    update.getBetaChannel.mockResolvedValue({ betaChannel: null, effective: true });
+    render(<BetaChannelRow />);
+    expect(await screen.findByText('Get beta builds')).toBeTruthy();
+  });
+
+  it('draws nothing when the host has no channel (the iPhone) or answers without one', async () => {
+    update.getBetaChannel.mockResolvedValue({ betaChannel: null, effective: false, unsupported: true });
+    const { container, unmount } = render(<BetaChannelRow />);
+    await waitFor(() => expect(update.getBetaChannel).toHaveBeenCalled());
+    await Promise.resolve(); await Promise.resolve(); // settle: the answer has been applied
+    expect(container.textContent).toBe('');
+    unmount();
+    update.getBetaChannel.mockResolvedValue({ ok: false, error: 'unsupported' });
+    const second = render(<BetaChannelRow />);
+    await waitFor(() => expect(update.getBetaChannel).toHaveBeenCalledTimes(2));
+    await Promise.resolve(); await Promise.resolve();
+    expect(second.container.textContent).toBe('');
   });
 });

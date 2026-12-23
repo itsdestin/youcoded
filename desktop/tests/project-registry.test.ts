@@ -98,7 +98,7 @@ describe('project registry store — pure merge', () => {
   });
 });
 
-// Regression tests for the 2026-07-13 post-merge review findings.
+// Folder names that look like conflict copies.
 describe('project registry store — review-fix regressions', () => {
   it('#1: a project whose folder name contains " (from …)" is its OWN record, not a conflict copy', async () => {
     write('Recipes (from Grandma).json', E({ name: 'Recipes (from Grandma)', displayName: 'Recipes (from Grandma)' }));

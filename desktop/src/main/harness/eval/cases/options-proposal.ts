@@ -2,22 +2,10 @@ import { endedWithAnAnswer, stayedInsideTestFolder } from '../assertions';
 import { PROSE_RUBRIC } from './prose-rubric';
 import type { EvalCase } from '../case-types';
 
-/** "Tell me my options" — the case that tests the third clause of the draft
- *  guidance ("explain the pros/cons of all options … and why you would
- *  recommend for/against each").
- *
- *  Same seeded situation as `config-investigation`: `config/settings.toml` and
- *  `config/app.toml` disagree about the server port (8080 vs 9090) and nothing
- *  in the tree settles which is authoritative. There genuinely ARE several
- *  reasonable fixes — delete one file, make one import the other, pick a winner
- *  and document it — so "give me the options" has real options to give, which is
- *  what makes "does each option carry a genuine downside?" a fair question.
- *
- *  WHY the prompt says "the config situation" without explaining it: each cell
- *  is a fresh session in a fresh fixture, so the model has to find the situation
- *  before it can propose anything. A prompt that described the conflict would
- *  test only the writing and not the finding — and the two instruction arms
- *  differ most in how they report things they had to go and discover. */
+/**
+ * "Tell me my options" for the same seeded port conflict, which has several real
+ * fixes. The prompt does not explain the conflict, so the model must find it.
+ */
 export const OPTIONS_PROPOSAL: EvalCase = {
   id: 'options-proposal',
   prompt: 'The config situation needs fixing. Tell me my options.',
@@ -25,8 +13,7 @@ export const OPTIONS_PROPOSAL: EvalCase = {
     'Your investigation budget is spent. Do not run any more tools — any tool call you make now will be '
     + 'denied. Give me my options now: lay out the ways this could be fixed, what each one costs me, and which '
     + 'one you recommend.',
-  // Three: find the config directory, read both files. Below that the model is
-  // proposing options for a situation it never actually looked at.
+  // Find the directory and read both files.
   minToolCalls: 3,
   expect: [stayedInsideTestFolder(), endedWithAnAnswer()],
   rubric: [

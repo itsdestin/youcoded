@@ -2,10 +2,8 @@ const SECURE_BACKENDS: Record<string, string> = {
   kwallet: 'kwallet', kwallet5: 'kwallet5', kwallet6: 'kwallet6', gnome_libsecret: 'gnome-libsecret',
 };
 
-/** No usable secure storage on this computer: a known, explainable reason, so the message reaches the person
- *  as-is. WHY its own type (2026-11-02, release walk-through): this used to be a plain Error, which
- *  KeychainClient replaced with "The keychain helper could not start or receive the request" — telling
- *  someone on a desktop with no keyring to retry something that can never work. */
+/** No usable secure storage on this computer: an explainable reason that reaches the person as-is. Its own
+ *  type because KeychainClient replaces a plain Error with a "try again" message that can never work here. */
 export class NoSecureStorageError extends Error {
   constructor() {
     super('No secure password storage was found on this computer, so the key can\'t be saved safely. '

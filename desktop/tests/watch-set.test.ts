@@ -1,4 +1,4 @@
-// Which conversations a phone watches: the one on screen plus the few it looked at last (one-core R5-3).
+// Which conversations a phone watches: the one on screen plus the few looked at last.
 import { describe, it, expect } from 'vitest';
 import { createWatchSet, WATCH_LIMIT } from '../src/renderer/state/watch-set';
 

@@ -1,27 +1,9 @@
-// session-screens.ts — the computer's own copy of each running Claude Code terminal, read for two things (one-core R5-4b, seam S5).
+// Main keeps a headless xterm per Claude Code session, so a phone with no computer window gets the same
+// readings: "may be stuck", question cards, and whether a pop-up holds the keyboard (which gates chat sends and
+// automated writes). Results leave through SessionLiveFacts.
 //
-//   1. "MAY BE STUCK": while a turn runs with nothing else to explain the quiet (no tool running, nothing waiting on the person), the screen's
-//      spinner and seconds counter say whether Claude Code is alive (shared/stuck-tracker.ts). The computer is the ONLY writer of this reading.
-//   2. CARDS: a question Claude Code asks in its terminal (usage limit, trust folder, resume, ...) becomes a card (shared/prompt-card-rules.ts).
-//   3. WHAT HOLDS THE KEYBOARD (sync with master's popups work, 2026-10-01): whether a pop-up (or a mode like history search) has taken the keyboard from
-//      Claude Code's message box (shared/cc-input-focus.ts). Published to every screen, whose chat-send gates refuse a message typed into it ("Switch
-//      model?" after a mid-conversation /model is the case that lost Destin a send), and handed to the session manager, which holds back its own automated
-//      writes (/reload-plugins) while it is true. ONE reader: before, each window read its own terminal, so a phone had no gate at all.
-//
-// WHY here (2026-10-01, Destin approved "the computer runs it"): both used to be worked out by each WINDOW from its own xterm. A phone with no
-// computer window open (closed, hidden, reloading) got neither: no stuck banner, no setup card, a dot that never turned red. Main already
-// relays every terminal byte, so it keeps a headless xterm (the same engine the window uses) and reads the same screen the same way
-// (shared/terminal-screen-text.ts). Everything it finds leaves through SessionLiveFacts, as numbered events every screen draws.
-//
-// COST (measured 2026-10-04 with the real class and @xterm/headless, replaying the 108 tests/fixtures/popup-corpus captures at recorded and 4x
-// speed plus a synthetic 21 KB/s stream, 1-8 sessions at once): 8 sessions streaming cost about 2-4% of one core in this process, with no
-// event-loop stall over ~14 ms; one screen read is 5-60 us, the card and keyboard parses a few us each. Every live Claude Code session keeps ONE terminal from its start to its end, with a small scrollback. It
-// does work only when bytes arrive (a write is parsed when it is written), so an idle session costs memory and no CPU. (Review fix, R5-4b: the first
-// version made a terminal only while a turn ran or a chunk "looked like a dialog"; Claude Code positions words with cursor moves, so no real chunk
-// ever looked like one and a dialog in an idle session was missed. Nothing is guessed from bytes any more.) The terminal sees the session's output
-// from its first byte, so it never has to be seeded from the middle of a stream (a cut stream leaves stale rows behind Claude Code's erase-up redraws).
-//
-// Electron-free and injected, like session-live.ts: tests drive it with a real record and a fake terminal or the real @xterm/headless.
+// The terminal lives from the session's first byte to its end: seeding mid-stream leaves stale rows, and
+// a dialog cannot be guessed from bytes. Electron-free and injected for tests.
 import { Terminal } from '@xterm/headless';
 import { applyClaudeCodeWidths } from '../shared/terminal-widths';
 import type { SessionRecords } from './session-record';
@@ -31,9 +13,9 @@ import { StuckTracker, STUCK_TICK_MS, STUCK_TAIL_ROWS } from '../shared/stuck-tr
 import { PromptCardReader } from '../shared/prompt-card-reader';
 import { readBoxDraft, readInputFocus, inputIsBlocked, type InputBlock } from '../shared/cc-input-focus';
 
-/** Rows of history the headless copy keeps. The check reads 40 rows and the card reader the visible screen, so 60 is plenty (1,000 cost 4x the memory). */
+/** The checks read at most 40 rows, so 60 is plenty (1,000 cost 4x the memory). */
 const SCREEN_SCROLLBACK_ROWS = 60;
-/** The card reader looks at most this often. The window's reader looked on every flush (up to 60 a second); a menu is a human-speed thing. */
+/** A menu is human-speed, so scan at most this often. */
 const SCAN_MS = 100;
 /** The size a terminal has until a window reports its real one. */
 const DEFAULT_COLS = 80;
@@ -83,7 +65,7 @@ interface PerSession {
   tickWhenReady: boolean;
   /** What the computer last said about "stuck" for this session. */
   stuckShown: boolean;
-  /** Reads this terminal's menus into cards (shared/prompt-card-reader.ts: the same decisions the Android app's renderer makes). */
+  /** Reads this terminal's menus into cards. */
   reader: PromptCardReader | null;
   /** The card whose menu was answered by navigation (an Enter went into the terminal while it was up). */
   answeredId: string | null;
@@ -189,21 +171,20 @@ export class SessionScreens {
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
 
   /**
-   * Why queue automation may not type into this session right now, or null when it may. The reasons are for saying why a
-   * message waits (Send now, card #278), never for deciding: every non-null reason refuses alike.
+   * Why queue automation may not type into this session right now, or null. The reason only explains why a
+   * message waits (Send now); every non-null one refuses alike.
    *  - 'no-terminal' / 'updating': no reading yet, or bytes still being parsed (both pass on their own);
-   *  - 'question': the conversation's own question, a password ask, or a card the app is showing for a terminal menu;
-   *  - 'screen': the screen shows something other than the message box (a pop-up, history search, the agents view).
-   * A helper agent's question is NOT a reason (record `holdsMessageBox`): it never takes the box, and if Claude Code ever
-   * drew it over the box the screen reading below still refuses.
+   *  - 'question': the conversation's own question, a password ask, or a card for a terminal menu;
+   *  - 'screen': something other than the message box (pop-up, history search, agents view).
+   * A helper agent's question is NOT a reason (record `holdsMessageBox`): it never takes the box, and the
+   * screen reading still refuses if Claude Code drew it over the box.
    */
   queueInputBlock(sessionId: string): QueueInputBlock | null {
     const s = this.per.get(sessionId); const need = this.deps.records.screenNeed(sessionId);
     if (!s?.term || !need) return 'no-terminal';
     if (s.pending > 0) return 'updating';
     if (need.holdsMessageBox || s.reader?.shownCardId) return 'question';
-    // WHY read the actual current generation synchronously: a prior null input-block
-    // can mean unknown, and a 100ms cached verdict can predate a newly parsed popup.
+    // Read the current screen now: a cached verdict can predate a newly parsed pop-up.
     return readInputFocus(this.readScreen(s)).kind === 'message-box' ? null : 'screen';
   }
 
@@ -326,8 +307,7 @@ export class SessionScreens {
     if (gate && s.tickTimer === null) this.startTicks(sessionId, s);
     else if (!gate && s.tickTimer !== null) this.stopTicks(sessionId, s);
     else if (!gate && s.stuckShown) this.clearStuck(sessionId, s);
-    // WHY (2026-10-22): a card or ask closing can make input safe with no new terminal output, and only output used to
-    // wake the queue, so waiting messages sat until the next idle poll. Checked only on that closing edge (a screen read).
+    // A card closing can make input safe with no new output, so wake the queue on that edge.
     const held = need.holdsMessageBox;
     if (s.queueHeldByRecord && !held && this.queueInputSafe(sessionId)) this.deps.onQueueInputReady?.(sessionId);
     s.queueHeldByRecord = held;
@@ -371,7 +351,7 @@ export class SessionScreens {
   }
 
   // ------------------------------------------------------------------------------------------------------------------------------------
-  // Cards (the window's usePromptDetector, ported: same menus, same timings, same re-issue rule)
+  // Cards
   // ------------------------------------------------------------------------------------------------------------------------------------
 
   private scheduleScan(sessionId: string, s: PerSession): void {
@@ -387,11 +367,8 @@ export class SessionScreens {
   }
 
   /**
-   * The visible screen as text, read at most once per screen state. WHY (Destin approved, 2026-10-04 merge review): the card reader and the keyboard
-   * check each read the same screen on every scan; this hands the second one the first one's text, and a scan with no new bytes (a turn began, an
-   * ask closed) reuses the last read. Safe because `screenGen` moves on every event that can change the buffer: a write handed over, a write
-   * finished parsing, a resize, a new terminal. One gap: while a write is still parsing (`pending > 0`) xterm may advance the buffer between those
-   * events, so such a read is kept only until the current task ends (a microtask clears it); xterm parses in later tasks, never inside this one.
+   * Visible screen text, read once per `screenGen`. While a write is still parsing the buffer can advance
+   * unnoticed, so that read is kept only until the current task ends.
    */
   private readScreen(s: PerSession): string | null {
     if (!s.term) return null;
@@ -405,18 +382,12 @@ export class SessionScreens {
     return text;
   }
 
-  /**
-   * Is Claude Code's message box live, or does something else hold the keyboard? Read on the same 10 Hz scan as the cards, from the same visible
-   * screen, and published only when the answer changes. No readable screen is no verdict (the box is assumed live: no new refusal), as in the window.
-   * Latency: a pop-up that opens is known to every screen within one scan (about 0.1 s) plus the round trip, where the window's own read was instant;
-   * a person cannot type and press Enter into it faster than that.
-   */
+  /** Does something else hold the keyboard? Published on change; no readable screen is no verdict (assume the box). */
   private scanInputFocus(sessionId: string, s: PerSession): void {
     if (!s.term) return;
     const screen = this.readScreen(s);
     if (screen === null) return;
-    // WHY (Destin approved, 2026-10-04 merge review): the verdict is worked out from the screen text alone, so identical text gives the identical
-    // verdict and the parse is skipped. A spinner-only redraw changes the text, so it is still read.
+    // The verdict depends on the text alone, so skip identical text.
     if (screen === s.focusScreen) return;
     s.focusScreen = screen;
     const focus = readInputFocus(screen);
@@ -429,9 +400,8 @@ export class SessionScreens {
   }
 }
 
-/** The real thing: @xterm/headless, with the same width table the window's terminal uses (so a wrapped line breaks in the same place).
- *  Claude Code's own emoji widths (shared/terminal-widths.ts): with Unicode 11 alone, one joined emoji left this copy garbled and
- *  the message box unreadable, so the app said a question was open and the queue held every message. */
+/** @xterm/headless with the window's width table: with Unicode 11 alone a joined emoji garbles the copy and
+ *  the queue holds every message. */
 function realTerminal(cols: number, rows: number): ScreenTerminal {
   const term = new Terminal({ cols, rows, scrollback: SCREEN_SCROLLBACK_ROWS, allowProposedApi: true });
   applyClaudeCodeWidths(term);

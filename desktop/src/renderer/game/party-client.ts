@@ -1,13 +1,9 @@
 import PartySocket from "partysocket";
 import { roomEndMessage, ROOM_PASS_FAILED_MESSAGE } from "./room-end";
 
-// Injected by Vite's `define` config when VITE_PARTYKIT_HOST is set;
-// falls back to the production URL at build time.
-// WHY api.youcoded.ai: hosted PartyKit shut down 2026-10-23. The Connect 4 and
-// Chess rooms now run inside the marketplace Worker, at
-// wss://api.youcoded.ai/parties/<connectfour|chess>/<room>. partysocket's
-// default URL prefix is already "parties", so no extra option is needed.
-// Builds from before this change still point at the dead PartyKit host.
+// Injected by Vite's `define` when VITE_PARTYKIT_HOST is set; else the production URL. The Connect 4 and chess
+// rooms run inside the marketplace Worker, at wss://api.youcoded.ai/parties/<connectfour|chess>/<room>
+// (partysocket's default prefix is already "parties"). Older builds point at a dead PartyKit host.
 declare const __PARTYKIT_HOST__: string | undefined;
 const PARTYKIT_HOST =
   (typeof __PARTYKIT_HOST__ !== 'undefined' ? __PARTYKIT_HOST__ : null)
@@ -38,11 +34,11 @@ export function __setPartySocketFactory(factory: PartySocketCtor | null): void {
   socketFactoryOverride = factory;
 }
 
-export type MessageHandler = (data: any) => void;
+type MessageHandler = (data: any) => void;
 
 // Close info forwarded to onClose so callers can surface the reason a socket
 // dropped (e.g., 4001 superseded, 4003 heartbeat timeout, 1006 abnormal).
-export interface CloseInfo {
+interface CloseInfo {
   code: number;
   reason: string;
 }
@@ -91,9 +87,8 @@ export class PartyClient {
     // told once, and never after they left on their own.
     let passFailures = 0;
     let ended = false;
-    // WHY (2026-12-11 fresh review): the three-strikes stop is for the FIRST join only. Once the game has been
-    // open, a short Wi-Fi drop makes the lookups fail too, and giving up then would end a live match whose room
-    // is still waiting; after an open the library keeps retrying, as it always did.
+    // The three-strikes stop is for the FIRST join only: once open, a short Wi-Fi drop also fails the lookups, and
+    // giving up would end a live match whose room is waiting.
     let everOpened = false;
     const end = (message: string) => {
       if (ended) return;
@@ -101,14 +96,13 @@ export class PartyClient {
       this.socket.close();
       options.onEnded?.(message);
     };
-    // WHY a pass per connection (2026-11-09 final review F-3): the server only opens a room to a signed-in
-    // player holding a one-time pass for that game and room. The pass comes from the app's backend, which holds
-    // the sign-in (window.claude.arcade.roomTicket); the socket library calls this again for every reconnection,
-    // because a pass works once. A failed lookup (signed out, offline) is an error the library retries.
+    // The server opens a room only to a signed-in player with a one-time pass for that game and room, from the
+    // app's backend (window.claude.arcade.roomTicket). The socket library calls this again on every reconnect
+    // because a pass works once; a failed lookup is an error it retries.
     const passQuery = async (): Promise<RoomQuery> => {
       let res: any;
       try {
-        res = await (window as any).claude.arcade.roomTicket(options.party ?? '', options.room);
+        res = await window.claude.arcade.roomTicket(options.party ?? '', options.room);
       } catch (e) {
         res = { ok: false, message: e instanceof Error ? e.message : undefined };
       }

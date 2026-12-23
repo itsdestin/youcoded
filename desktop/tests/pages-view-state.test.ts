@@ -1,8 +1,5 @@
-// YouCoded Pages — the page view's state machine (artifact-tracker.ts).
-//
-// Pins Destin's 2026-09-17 decisions: a pinned button opens its page in
-// FOCUS (no panel); the Pages button brings the panel back with the page
-// still open; Projects and Pages replace each other; leaving resets focus.
+// The page view's state machine: a pinned button opens its page in FOCUS (no panel), the Pages button
+// brings the panel back with the page open, Projects and Pages replace each other, leaving resets focus.
 import { describe, it, expect } from 'vitest';
 import { artifactReducer, initialArtifactState } from '../src/renderer/state/artifact-tracker';
 

@@ -1,5 +1,4 @@
-// Contract for SessionStore — native session JSONL persistence (Phase 1 Task 7).
-// Line 1 = header, lines 2+ = transcript events, per-partId delta coalescing.
+// SessionStore, native session JSONL: line 1 header, then transcript events, deltas coalesced per partId.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -41,19 +40,14 @@ describe('SessionStore', () => {
   it('normalizes malformed stepGuard on every header read path', async () => {
     await store.create({ ...HEADER, stepGuard: 'bad' as any });
     expect(store.readHeader('s-1', HEADER.cwd)).toEqual(HEADER);
-    expect(store.list()).toEqual([expect.objectContaining({ sessionId: 's-1' })]);
-    expect(store.list()[0]).not.toHaveProperty('stepGuard');
+    expect(await store.listAsync()).toEqual([expect.objectContaining({ sessionId: 's-1' })]);
+    expect((await store.listAsync())[0]).not.toHaveProperty('stepGuard');
   });
 
-  // 2026-09-16 smoothness sweep, C6: the Resume list reads through listAsync,
-  // whose rows and order must match list() exactly — a derived title, a
-  // hidden specialist child, and the includeChildren opt-in included.
-  it('listAsync answers exactly what list answers', async () => {
+  it('lists a derived title and hides a specialist child unless asked for', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, { type: 'user-message', sessionId: 's-1', uuid: 'u1', timestamp: 1, data: { text: 'first prompt becomes the title' } } as any);
     await store.create({ ...HEADER, sessionId: 's-2', title: 'Explicit', sessionKind: 'specialist', parentSessionId: 's-1' } as any);
-    expect(await store.listAsync()).toEqual(store.list());
-    expect(await store.listAsync({ includeChildren: true })).toEqual(store.list({ includeChildren: true }));
     expect((await store.listAsync()).map((r) => r.sessionId)).toEqual(['s-1']);
     expect((await store.listAsync({ includeChildren: true })).map((r) => r.sessionId).sort()).toEqual(['s-1', 's-2']);
     expect((await store.listAsync())[0].title).toBe('first prompt becomes the title');
@@ -168,22 +162,43 @@ describe('SessionStore', () => {
     expect((events[1] as any).data).toMatchObject({ text: 'Hello!', partId: 'p1' });
   });
 
-  it('never persists session-error events', async () => {
+  // Persisted so a chat that ended in a provider error does not reopen looking cut off; only the fields the
+  // red note shows are saved.
+  it('persists a session-error with only its user-facing fields (no secrets ride along)', async () => {
     await store.create(HEADER);
-    await store.append(HEADER.cwd, ev('session-error', { text: 'boom' }, 'e1') as any);
-    expect(store.readEvents('s-1', HEADER.cwd)).toEqual([]);
+    await store.append(HEADER.cwd, ev('session-error', {
+      text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
+      usage: { inputTokens: 3, outputTokens: 1 },
+      authorization: 'Bearer sk-SECRET', requestHeaders: { 'x-api-key': 'sk-SECRET' },
+    }, 'e1') as any);
+    const events = store.readEvents('s-1', HEADER.cwd);
+    expect(events.map((e: any) => e.type)).toEqual(['session-error']);
+    expect((events[0] as any).data).toEqual({
+      text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
+      usage: { inputTokens: 3, outputTokens: 1 },
+    });
+    expect(JSON.stringify(events)).not.toContain('sk-SECRET');
+  });
+
+  it('caps a huge saved error text at 2,000 characters with an ellipsis', async () => {
+    await store.create(HEADER);
+    await store.append(HEADER.cwd, ev('session-error', { text: 'x'.repeat(50_000) }, 'e1') as any);
+    const text = (store.readEvents('s-1', HEADER.cwd)[0] as any).data.text as string;
+    expect(text).toHaveLength(2000);
+    expect(text.endsWith('…')).toBe(true);
+    await store.append(HEADER.cwd, ev('session-error', { text: 'short' }, 'e2') as any);
+    expect((store.readEvents('s-1', HEADER.cwd)[1] as any).data.text).toBe('short');
   });
 
   // session-error is a turn boundary: it must flush the open part (the partial
-  // assistant text the user already saw live) even though its own line is
-  // display-only and never hits disk.
-  it('session-error flushes the open part but is not itself persisted', async () => {
+  // assistant text the user already saw live) BEFORE its own line, so order matches live.
+  it('session-error flushes the open part first, then is saved after it', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'Hel', partId: 'p1' }, 'a1') as any);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'lo!', partId: 'p1' }, 'a2') as any);
     await store.append(HEADER.cwd, ev('session-error', { text: 'boom' }, 'e1') as any);
     const events = store.readEvents('s-1', HEADER.cwd);
-    expect(events.map((e: any) => e.type)).toEqual(['assistant-text']);
+    expect(events.map((e: any) => e.type)).toEqual(['assistant-text', 'session-error']);
     expect((events[0] as any).data).toMatchObject({ text: 'Hello!', partId: 'p1' });
   });
 
@@ -282,15 +297,8 @@ describe('SessionStore', () => {
     expect((events[1] as any).data).toMatchObject({ text: 'keep me', partId: 'p1' });
   });
 
-  // Reproduces the LIVE defect verbatim: a manual Retry re-runs the stalled
-  // step, and the SDK's fallback partId ('text-0') means the re-run's first
-  // delta usually arrives with the SAME partId as the abandoned attempt. Before
-  // the fix, dropPart hit the display-only early return without clearing the
-  // buffer, so this same-partId delta matched the stale buffered entry and got
-  // CONCATENATED onto it — on this commit, that persisted
-  // "Now I will dispatchrecovered" to disk. The buffer must be gone by the
-  // time this delta arrives, so the new delta starts a fresh part instead of
-  // merging into the abandoned one.
+  // A manual Retry re-runs the step and the SDK's fallback partId ('text-0') repeats, so dropPart must clear
+  // the buffer or the new delta is appended to the abandoned one.
   it('a same-partId delta after dropPart persists only the new text, not the concatenation (live defect repro)', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'Now I will dispatch', partId: 'p1' }, 'a1') as any);
@@ -316,10 +324,8 @@ describe('SessionStore', () => {
   });
 
   it('never persists a toolPreparing heartbeat, and does not flush the open part', async () => {
-    // Partial tool arguments must not reach the JSONL — a resume would replay a
-    // half-written file. The filter this relies on keys off "assistant-thinking
-    // with no text and no partId", so ADDING A FIELD to that event is exactly
-    // how it would silently regress.
+    // Partial tool arguments must not reach the JSONL (a resume would replay a half-written file). The filter
+    // keys off "assistant-thinking with no text and no partId", so adding a field to that event breaks it.
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'Writing', partId: 'p1' }, 'u-1') as any);
     await store.append(HEADER.cwd, ev('assistant-thinking', {
@@ -356,7 +362,7 @@ describe('SessionStore', () => {
   it('list surfaces sessions with header metadata for the Resume Browser', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'hi' }, 'u1') as any);
-    const list = store.list();
+    const list = await store.listAsync();
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ sessionId: 's-1', cwd: 'C:/Users/x/proj', harnessId: 'chat' });
   });
@@ -364,30 +370,30 @@ describe('SessionStore', () => {
   it('shortens path tokens in the raw 60-character excerpt but preserves header title precedence', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'Please inspect src/components/SessionBrowser.tsx before continuing' }, 'u1') as any);
-    expect(store.list()[0].title).toBe('Please inspect SessionBrowser.tsx before continuing');
+    expect((await store.listAsync())[0].title).toBe('Please inspect SessionBrowser.tsx before continuing');
 
     const long = 'x'.repeat(48) + ' src/components/SessionBrowser.tsx';
     await store.create({ ...HEADER, sessionId: 's-2' });
     await store.append(HEADER.cwd, { ...ev('user-message', { text: long }, 'u2'), sessionId: 's-2' } as any);
-    const excerpt = store.list().find((row) => row.sessionId === 's-2')!.title!;
+    const excerpt = (await store.listAsync()).find((row) => row.sessionId === 's-2')!.title!;
     expect(excerpt).toBe((long.replace('src/components/SessionBrowser.tsx', 'SessionBrowser.tsx')).slice(0, 60));
     expect(excerpt).toHaveLength(60);
 
     await store.create({ ...HEADER, sessionId: 's-3', title: 'Header wins' });
     await store.append(HEADER.cwd, { ...ev('user-message', { text: 'src/internal.ts' }, 'u3'), sessionId: 's-3' } as any);
-    expect(store.list().find((row) => row.sessionId === 's-3')!.title).toBe('Header wins');
+    expect((await store.listAsync()).find((row) => row.sessionId === 's-3')!.title).toBe('Header wins');
   });
 
   it('derives a title from the first user message when the header has none', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'explain quantum tunneling to me' }, 'u1') as any);
-    expect(store.list()[0].title).toBe('explain quantum tunneling to me');
+    expect((await store.listAsync())[0].title).toBe('explain quantum tunneling to me');
   });
 
   it('openingTitle gives one session the same name its Resume row shows', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'explain quantum tunneling to me' }, 'u1') as any);
-    expect(await store.openingTitle('s-1', HEADER.cwd)).toBe(store.list()[0].title);
+    expect(await store.openingTitle('s-1', HEADER.cwd)).toBe((await store.listAsync())[0].title);
     expect(await store.openingTitle('no-such-session', HEADER.cwd)).toBeUndefined();
   });
 
@@ -461,11 +467,8 @@ describe('SessionStore', () => {
     expect((events[2] as any).data).toMatchObject({ text: 'more-think', partId: 'r2' });
   });
 
-  // Passthrough pin (Task 10): tool-use / tool-result are NON-delta events, so
-  // append persists them VERBATIM (no coalescing) — a resume rebuild depends on
-  // reading them back byte-for-byte, INCLUDING the Edit/MultiEdit structuredPatch
-  // hunks that the ToolCard diff view renders. This is the store half of the
-  // resume contract (rebuildHistory is the other half).
+  // tool-use / tool-result persist VERBATIM, including the structuredPatch hunks the diff view renders: a
+  // resume rebuild reads them back.
   it('round-trips a tool-use/tool-result pair through append→readEvents unchanged (incl. structuredPatch)', async () => {
     await store.create(HEADER);
     const useEvent = ev('tool-use', {
@@ -486,9 +489,7 @@ describe('SessionStore', () => {
     expect((events[1] as any).data.structuredPatch).toEqual(structuredPatch);
   });
 
-  // Clone-semantics pin (Task 7 self-review requirement): the buffered open
-  // part must be a CLONE — mutating the caller's event object after append()
-  // returns must not change what ends up on disk.
+  // The buffered open part must be a CLONE of the caller's event.
   it('buffered deltas are clones — caller mutation after append does not leak into the file', async () => {
     await store.create(HEADER);
     const delta = ev('assistant-text', { text: 'Hel', partId: 'p1' }, 'a1') as any;
@@ -501,11 +502,8 @@ describe('SessionStore', () => {
     expect((events[0] as any).data).toMatchObject({ text: 'Hello!', partId: 'p1' });
   });
 
-  // has() backs the phantom-record gate (2026-07-18): ipc-handlers asks "is this
-  // id native?" before letting a flag/note seed a conversation-store record.
-  // It must answer for PERSISTED sessions, not just live ones — a past native
-  // session opened from the Resume Browser is not live but must still be
-  // recognized, which is the case isNative()/this.live cannot answer.
+  // has() backs the phantom-record gate (is this id native before a flag or note seeds a record?), so it
+  // must find PERSISTED sessions, not only live ones.
   describe('has', () => {
     it('finds a persisted session regardless of which project it lives under', async () => {
       await store.create(HEADER);
@@ -538,9 +536,9 @@ describe('SessionStore', () => {
     it('list() hides specialist children by default and includes them on request', async () => {
       await store.create({ ...HEADER, sessionId: 'root-1' });
       await store.create(CHILD);
-      const defaults = await store.list();
+      const defaults = await store.listAsync();
       expect(defaults.map(e => e.sessionId)).toEqual(['root-1']);
-      const all = await store.list({ includeChildren: true });
+      const all = await store.listAsync({ includeChildren: true });
       expect(all.map(e => e.sessionId).sort()).toEqual(['child-1', 'root-1']);
     });
     it('a v1 header WITHOUT the new fields still validates (no migration)', async () => {
@@ -553,11 +551,8 @@ describe('SessionStore', () => {
   });
 });
 
-// Task 3 (M2 plan) — pins the DELIBERATE divergence documented at the top of
-// slug-encoding.ts: native sessions use the FROZEN nativeStoreSlug, while the
-// CC mirror (ccProjectSlug) additionally uppercases a lowercase Windows drive
-// letter before slugifying. This is NOT a bug to unify — see that file's
-// comment for why (it would orphan existing native transcripts).
+// Native sessions use the FROZEN nativeStoreSlug; the CC mirror also uppercases a Windows drive letter.
+// Unifying them would orphan existing native transcripts (slug-encoding.ts).
 describe('native/CC slug divergence — FREEZE PIN, do not delete', () => {
   it('native uses the frozen rule; the CC mirror drive-normalizes', async () => {
     const { nativeStoreSlug, ccProjectSlug } = await import('../src/main/slug-encoding');

@@ -17,7 +17,7 @@ function hold(on: boolean) {
 const nativeHost = () => ({ sendQueuedNow: vi.fn(() => true), retryStalledStep: vi.fn(), continueTurn: vi.fn(), invokeSkill: vi.fn(async () => ({ ok: true })), compact: vi.fn(async () => ({ ok: true })), clear: vi.fn(() => ({ ok: true })), steerFromUser: vi.fn(() => ({ ok: true })), interrupt: vi.fn() });
 const call = async (name: string, payload: unknown, host: ReturnType<typeof nativeHost>) => {
   const def = findChannel(name); if (!def) throw new Error(`no ${name}`);
-  try { return await Promise.race([def.handler(payload as never, { runtime: { nativeHost: host, records: {} }, door: 'desktop' } as never), new Promise((_r, rej) => setTimeout(() => rej(new Error(`${name} reached the app's session code`)), 500))]); } catch (e) { throw new Error(`${name}: ${(e as Error).message}`); }
+  try { return await Promise.race([def.handler(payload as never, { runtime: { nativeHost: host, records: {}, agy: { has: () => false } }, door: 'desktop' } as never), new Promise((_r, rej) => setTimeout(() => rej(new Error(`${name} reached the app's session code`)), 500))]); } catch (e) { throw new Error(`${name}: ${(e as Error).message}`); }
 };
 const SAID = /Moving this chat to Desktop/;
 

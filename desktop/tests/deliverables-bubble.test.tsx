@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// Pins spec §2.1 (card LAST in the bubble, calls hoisted out of the tool
-// group, prose padding for a card-only bubble, multi-call merge) and §5
-// (friendlyToolDisplay + ToolBody fallbacks never show raw JSON).
+// The card is LAST in the bubble, its calls hoisted out of the tool group, a card-only bubble is padded, calls
+// merge, and fallbacks never show raw JSON.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
@@ -18,7 +16,8 @@ vi.mock('../src/renderer/components/MarkdownContent', () => ({
 }));
 
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
-import ToolCard, { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
+import ToolCard from '../src/renderer/components/ToolCard';
+import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { CLAUDE_CODE_LINK_TOOL } from '../src/shared/send-user-link';
 
 (window as any).matchMedia = (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} });

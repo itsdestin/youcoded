@@ -1,0 +1,5 @@
+{"type": "user_message", "text": "read me a line about rain on a tin roof"}
+{"type": "assistant_text", "partId": "txt-0", "text": "Here’s your sound."}
+{"type": "tool_use", "id": "sd1", "name": "make_sound", "input": {"text": "Rain on a tin roof, soft and slow."}}
+{"type": "tool_result", "tool_use_id": "sd1", "content": "Saved 2026-12-13 rain on a tin roof.wav; cost $0.04; media id m_d4000000000000a4.\nFolder: /home/you/project/Generated Media\n[media kind=sound charged=yes id=m_d4000000000000a4 service=google]"}
+{"type": "turn_complete"}

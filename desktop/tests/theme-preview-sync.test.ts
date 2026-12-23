@@ -3,42 +3,19 @@ import fs from 'fs';
 import path from 'path';
 import { readSource } from './helpers/guard-scope';
 
-/**
- * Structural sync tests — verify that theme-preview.css covers the same
- * CSS features as globals.css. Catches drift without needing a browser.
- */
+/** theme-preview.css must cover the same CSS features as globals.css. */
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const GLOBALS_PATH = path.join(ROOT, 'desktop', 'src', 'renderer', 'styles', 'globals.css');
-// theme-preview.css lives in the wecoded-marketplace repo (sibling workspace
-// directory) under the bundled wecoded-themes-plugin. It previously lived in
-// youcoded-core (deprecated); when that copy was removed this suite silently
-// skipped — hence the canary test below that fails loudly if the file moves again.
+// theme-preview.css lives in the sibling wecoded-marketplace repo.
 const PREVIEW_PATH = path.resolve(ROOT, '..', 'wecoded-marketplace', 'wecoded-themes-plugin', 'skills', 'theme-builder', 'theme-preview.css');
 
 const previewExists = fs.existsSync(PREVIEW_PATH);
 const globals = readSource(GLOBALS_PATH);
 const preview = previewExists ? readSource(PREVIEW_PATH) : '';
 
-/** Extract all selectors from a CSS string (rough but sufficient for sync checking). */
-function extractSelectors(css: string): string[] {
-  const results: string[] = [];
-  const regex = /([^{}@]+)\{[^}]*\}/g;
-  let match;
-  while ((match = regex.exec(css)) !== null) {
-    const sel = match[1].trim();
-    if (sel && !sel.startsWith('/*') && !sel.startsWith('from') && !sel.startsWith('to') && !sel.includes('%')) {
-      results.push(sel);
-    }
-  }
-  return results;
-}
-
-// Canary: in a workspace checkout (sibling wecoded-marketplace repo present),
-// the preview file must exist at PREVIEW_PATH. Without this, moving the file
-// turns the whole suite into a permanent silent skip instead of a failure —
-// exactly what happened when it left youcoded-core. Standalone clones of this
-// repo (no sibling) still skip everything.
+// Canary: with that repo present the file must exist, or a move turns the suite into a
+// silent skip. Standalone clones skip.
 const marketplaceRepoExists = fs.existsSync(path.resolve(ROOT, '..', 'wecoded-marketplace'));
 describe.skipIf(!marketplaceRepoExists)('theme-preview.css location canary', () => {
   it('theme-preview.css exists at its expected wecoded-marketplace path', () => {
@@ -113,15 +90,8 @@ describe.skipIf(!previewExists)('theme-preview.css ↔ globals.css sync', () => 
     expect(preview).toContain('.effect-scanlines');
   });
 
-  // Post-blur-fix: glass is gated behind [data-wallpaper] in globals.css,
-  // and backdrop-filter is injected dynamically by theme-engine at apply
-  // time (literal blur values, not var(), to force Chrome repaint on
-  // slider changes). After the chrome-glass refactor the base `.header-bar`
-  // is fully transparent (the framed chrome surface is .chrome-glass), so
-  // the wallpaper-scoped color-mix rule now lives on the floating-chrome /
-  // floating-input header variants. The pinned guarantee is unchanged:
-  // some [data-wallpaper]-gated .header-bar rule derives its background
-  // from --panels-opacity via color-mix.
+  // backdrop-filter is injected by theme-engine and the base .header-bar is transparent; some
+  // [data-wallpaper] .header-bar rule must derive its background from --panels-opacity.
   it('wallpaper-gated header uses --panels-opacity color-mix in both files', () => {
     const headerWallpaperRe = /\[data-wallpaper\][^{}]*\.header-bar[^{}]*\{([^}]+)\}/;
     const globalsMatch = globals.match(headerWallpaperRe);
@@ -133,10 +103,7 @@ describe.skipIf(!previewExists)('theme-preview.css ↔ globals.css sync', () => 
     expect(globalsBody).toContain('color-mix');
     expect(globalsBody).toContain('--panels-opacity');
 
-    // Theme-preview.css still carries the old unconditional shape — it's
-    // only used for static theme cards (not live chrome), so the
-    // transform-breaks-backdrop-filter bug doesn't apply there. Either
-    // shape is acceptable as long as it sets a panel-derived background.
+    // The preview keeps the unconditional shape (static cards only); either shape passes.
     if (previewMatch) {
       const previewBody = previewMatch[1];
       expect(previewBody.includes('color-mix') || previewBody.includes('var(--panel)')).toBe(true);

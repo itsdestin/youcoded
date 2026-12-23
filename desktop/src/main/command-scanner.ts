@@ -2,10 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { CommandEntry } from '../shared/types';
 
-// Scans `.md` files in a single directory and returns one CommandEntry per
-// file. The command name is the file stem with a leading slash; the
-// description is pulled from the YAML frontmatter `description:` field
-// (or empty string if no frontmatter / no description).
+// One CommandEntry per `.md` file in `dir`: name from the file stem, description from the frontmatter.
 export function scanCommandsFromDir(dir: string): CommandEntry[] {
   let entries: fs.Dirent[];
   try {
@@ -34,25 +31,19 @@ export function scanCommandsFromDir(dir: string): CommandEntry[] {
   return out;
 }
 
-// Scans a plugin's `commands/` subdirectory and namespaces each entry with
-// the plugin slug (e.g. `superpowers/commands/brainstorm.md` →
-// `/superpowers:brainstorm`). The caller passes `pluginDir` (the plugin
-// root) and `pluginSlug` (the namespace prefix).
+// Scans a plugin's `commands/` folder, namespaced by slug: `/superpowers:brainstorm`.
 export function scanPluginCommandsDir(pluginDir: string, pluginSlug: string): CommandEntry[] {
   const commandsDir = path.join(pluginDir, 'commands');
   const raw = scanCommandsFromDir(commandsDir);
   return raw.map((entry) => ({
     ...entry,
-    name: `/${pluginSlug}:${entry.name.slice(1)}`, // strip leading '/' then re-add with namespace
+    name: `/${pluginSlug}:${entry.name.slice(1)}`,
   }));
 }
 
-// Parse the `description:` field out of a YAML frontmatter block. Not a
-// full YAML parser — we only need this one field and it's always a simple
-// scalar in existing plugin command files. Returns '' if absent.
+// Not a YAML parser: `description` is a simple scalar in plugin command files. '' if absent.
 function extractFrontmatterDescription(content: string): string {
-  // Normalize CRLF → LF so Windows-authored files don't trip the fence
-  // detection or leave \r in captured values.
+  // Windows-authored files: CRLF would break the fence detection and leave \r in values.
   const normalized = content.replace(/\r\n/g, '\n');
   if (!normalized.startsWith('---')) return '';
   const end = normalized.indexOf('\n---', 3);
@@ -61,7 +52,6 @@ function extractFrontmatterDescription(content: string): string {
   const match = block.match(/^\s*description\s*:\s*(.+?)\s*$/m);
   if (!match) return '';
   let value = match[1].trim();
-  // Strip surrounding quotes if present.
   if ((value.startsWith('"') && value.endsWith('"')) ||
       (value.startsWith("'") && value.endsWith("'"))) {
     value = value.slice(1, -1);

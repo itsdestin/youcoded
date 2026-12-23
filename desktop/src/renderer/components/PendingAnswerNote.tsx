@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
-/** One-core R6-2: a phone drew a permission answer and the computer has not confirmed it yet. Drawn only after a short delay, so a quick confirmation
- *  (the usual case) never flashes a line that is gone a moment later. */
+/** A phone's permission answer not yet confirmed by the computer. Drawn after a short delay so
+ *  quick confirmations never flash it. */
 export default function PendingAnswerNote() {
   const [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), 700); return () => clearTimeout(t); }, []);

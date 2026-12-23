@@ -1,15 +1,8 @@
 import React from 'react';
 import { Button } from '../ui';
 
-// Error boundary around the artifact viewer render. Two failure modes land
-// here that <Suspense> can NOT catch:
-//   1. React.lazy chunk-load failures (offline Android WebView, a stale tab
-//      after a redeploy) — lazy() THROWS the rejection; Suspense only handles
-//      the pending promise.
-//   2. A viewer component throwing during render on pathological input.
-// Without this boundary either one propagates to the app root and blanks the
-// whole panel. Keyed by artifact in ActiveArtifactView so switching files
-// retries cleanly.
+// Catches what <Suspense> cannot: lazy chunk-load failures and render crashes, which would
+// otherwise blank the app. Keyed by artifact, so a file switch retries.
 interface Props {
   path: string;
   children: React.ReactNode;

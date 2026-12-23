@@ -3,18 +3,14 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, readImageFromDisk,
+  deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, readImageFromDisk, preloadImages,
   imageDimensions, patchCount, withinImageLimits, imageNote, parseImageNote, IMAGE_PATCH_PX, type ImageNote,
 } from '../src/main/harness/image-support';
 import { IMAGE_LIMITS_OPENAI } from '../src/main/harness/capability-profile';
 import { pngHeader, jpegHeader, gifHeader, webpVp8Header, webpVp8lHeader, webpVp8xHeader } from './helpers/image-fixtures';
 
 describe('image-support', () => {
-  // Fix 5 (2026-08-11 review): the two mkdtempSync calls below never cleaned
-  // up, leaking a dir into os.tmpdir() on every run — same defect
-  // harness-session-loop.test.ts fixed for its own mkTmpDir helper. Track
-  // every dir created via mkTmpDir() and sweep it after each test, whether it
-  // passed or threw.
+  // Tracked so every temp dir is swept, pass or fail.
   const tmpDirs: string[] = [];
   function mkTmpDir(prefix: string): string {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -38,6 +34,18 @@ describe('image-support', () => {
     expect(UNDELIVERABLE_IMAGE_EXTENSIONS.has('.svg')).toBe(true);
     expect(UNDELIVERABLE_IMAGE_EXTENSIONS.has('.bmp')).toBe(true);
     expect(UNDELIVERABLE_IMAGE_EXTENSIONS.has('.avif')).toBe(true);
+  });
+
+  it('preloadImages reads pictures without the synchronous reader and answers exactly as readImageFromDisk does', async () => {
+    const d = mkTmpDir('yc-preload-');
+    const a = path.join(d, 'a.png'); fs.writeFileSync(a, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const gone = path.join(d, 'gone.png');
+    const read = await preloadImages([a, a, gone]);
+    expect(read(a)).toEqual(readImageFromDisk(a));
+    expect(read(gone)).toEqual({ ok: false, reason: 'missing' });
+    // Answered from what the preload read: the file can vanish and the answer stands (the sync reader would say missing).
+    fs.rmSync(a);
+    expect(read(a)).toMatchObject({ ok: true, mediaType: 'image/png' });
   });
 
   it('readImageFromDisk reads a real file and says why on missing/undeliverable', () => {

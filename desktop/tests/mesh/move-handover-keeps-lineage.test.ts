@@ -8,7 +8,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
@@ -37,7 +36,6 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     await A.svc.createSet(); await W.pair('A', 'B');
     await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
     const hexA = A.svc.status().deviceId; const hexB = B.svc.status().deviceId;
-    const devs: Record<string, Dev> = { [hexA]: A, [hexB]: B };
     (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [hexB];
     (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [hexA];
 

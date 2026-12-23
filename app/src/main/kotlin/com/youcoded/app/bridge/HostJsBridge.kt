@@ -6,6 +6,7 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import com.youcoded.app.runtime.PairedDeviceStore
 import com.youcoded.app.ui.CleartextPolicy
+import com.youcoded.app.runtime.PhoneVoice
 import com.youcoded.app.runtime.VoiceRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,14 +16,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * `window.YouCodedHost` — what the shared page asks the Android app itself (desktop/src/renderer/android-local-bridge.ts).
- *
- * WHY (2026-10-14, Android clean rebuild): everything else the page needs is the backend's, over its socket.
- * These are the phone's own: its saved computers, its camera (QR pairing), its speech recognizer, its version,
- * and its back button. A call arrives as invoke(id, type, payloadJson); the answer goes back through
- * `window.__youcodedHost.reply(id, json, error?)`, and pushes (voice words, back presses) through
- * `window.__youcodedHost.event(type, json)`. Every channel the page may send is in [TYPES]; desktop
- * tests pin that list against the shim.
+ * `window.YouCodedHost`: what only the phone can do for the page (saved computers, QR, voice, version,
+ * back). Answers go back via __youcodedHost.reply / .event. Desktop tests pin [TYPES] to the shim.
  */
 class HostJsBridge(
     private val context: Context,
@@ -42,14 +37,16 @@ class HostJsBridge(
         fun setBackStackEmpty(empty: Boolean)
     }
 
-    /** This run's page token (MainActivity sets it when it loads the page). A call without it is ignored: Android
-     *  hands this object to every frame, and only the app's own page knows the token (independent review, 2026-10-15). */
+    /** This run's page token: Android hands this object to every frame, so calls without it are ignored. */
     @Volatile var expectedToken: String = ""
 
     private val main = Handler(Looper.getMainLooper())
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var voice: VoiceRecognizer? = null
     private var micDenied = false
+    // Android's TextToSpeech, made on first use.
+    private var phoneVoice: PhoneVoice? = null
+    private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("speech:event", event) }.also { phoneVoice = it }
 
     @JavascriptInterface
     fun invoke(id: String, type: String, payloadJson: String, token: String) {
@@ -67,8 +64,6 @@ class HostJsBridge(
 
     private fun handle(id: String, type: String, p: JSONObject) {
         when (type) {
-            "android:get-tier" -> reply(id, JSONObject().put("tier", "CORE"))
-            "android:set-tier" -> reply(id, JSONObject().put("restartRequired", false))
             "android:get-about" -> {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 reply(id, JSONObject().put("version", info.versionName ?: "unknown").put("build", info.longVersionCode.toString()))
@@ -76,8 +71,7 @@ class HostJsBridge(
             "android:get-paired-devices" -> reply(id, JSONObject().put("devices", readDevices()))
             "android:save-paired-device" -> {
                 val host = p.optString("host"); val port = p.optInt("port", 9900)
-                // WHY (2026-10-30 audit A1): a computer is saved only at an address the app may reach without encryption; the page
-                // shows this message as "Couldn’t save <name>: ...".
+                // Only addresses that may be reached without encryption are saved; the page shows this message.
                 if (!CleartextPolicy.isAllowedHost(host)) throw IllegalArgumentException(CleartextPolicy.MESSAGE)
                 val kept = without(readDevices(), host, port)
                 val device = JSONObject().put("name", p.optString("name", "Computer")).put("host", host).put("port", port).put("password", p.optString("password"))
@@ -92,8 +86,8 @@ class HostJsBridge(
                     JSONObject().put("type", "remove").put("host", p.optString("host")).put("port", p.optInt("port", 9900)))
                 reply(id, true)
             }
-            // WHY the app answers (Destin, 2026-11-10): the backend's Tailscale check looks for a computer program the phone
-            // does not have and always said "not connected". `on` is null when the phone would not say.
+            // The app answers because the backend's Tailscale check needs a program the phone lacks. `on` is null
+            // when the phone would not say.
             "android:tailscale-status" -> reply(id, JSONObject().put("on", com.youcoded.app.ui.TailscaleProbe.isOn() ?: JSONObject.NULL))
             // The warning's button: the Tailscale app if it is installed, else its Play Store page. `opened` false: neither worked.
             "android:open-tailscale" -> {
@@ -105,15 +99,11 @@ class HostJsBridge(
                 reply(id, JSONObject().put("opened", opened))
             }
             "android:scan-qr" -> main.post { ui.scanQr(p.optString("kind").ifEmpty { null }) { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
-            // WHY (2026-11-01 phone test): the paperclip asked the headless backend for a file dialog, which has no
-            // screen and always answered "cancelled". The system picker lives here, so the phone's paperclip asks
-            // the app; picked files are copied into a folder the backend can read and their paths returned.
+            // The headless backend has no file dialog, so the app picks and copies files where it can read them.
             "android:pick-files" -> main.post {
                 ui.pickFiles { uris ->
                     io.launch {
-                        // WHY (2026-11-09 final review, Q-15): yesterday's copies go first so the folder cannot grow
-                        // without limit; each file then succeeds or fails on its own, and every file left out is
-                        // named on screen (one bad file used to drop the whole pick, silently).
+                        // Clear old copies first; then each file succeeds or fails alone, and every one left out is named.
                         AttachmentStore.sweep(java.io.File(context.filesDir, "tmp/attachments"))
                         // WHY: copyAll turns any provider failure into a refusal, so the app never crashes
                         // here and the reply below is always sent.
@@ -160,8 +150,18 @@ class HostJsBridge(
                     }
                 }
             }
+            // Recordings need only the microphone permission; the page records.
+            "recording:ensure-mic" -> main.post { ui.ensureMicPermission { granted -> reply(id, JSONObject().put("granted", granted == true)) } }
             "voice:stop" -> { main.post { voice?.stop() }; reply(id, JSONObject().put("ok", true)) }
             "voice:cancel" -> { main.post { voice?.cancel() }; reply(id, JSONObject().put("ok", true)) }
+            // Read aloud: the platform-neutral speech:* contract (docs/android-runtime.md), shared with iOS.
+            "speech:status" -> phoneVoice().status { reply(id, it) }
+            "speech:speak" -> {
+                val list = p.optJSONArray("sentences") ?: JSONArray()
+                val sentences = (0 until list.length()).map { list.optString(it) }
+                phoneVoice().speak(p.optString("readId"), sentences, p.optInt("from", 0), (if (p.isNull("voice")) null else p.optString("voice").ifEmpty { null }), p.optDouble("rate", 1.0).toFloat()) { error -> if (error == null) reply(id, JSONObject().put("ok", true)) else reply(id, null, error) }
+            }
+            "speech:stop" -> { phoneVoice().stop(); reply(id, JSONObject().put("ok", true)) }
             else -> reply(id, null, "The phone has no '$type'.")
         }
     }
@@ -178,7 +178,7 @@ class HostJsBridge(
     /** A hardware back press, for the page's overlay stack. */
     fun pressBack() = push("system:back", JSONObject())
 
-    fun release() { main.post { voice?.release(); voice = null } }
+    fun release() { main.post { voice?.release(); voice = null }; phoneVoice?.release(); phoneVoice = null }
 
     private fun voiceReadiness(): JSONObject = when {
         !android.speech.SpeechRecognizer.isRecognitionAvailable(context) ->
@@ -189,9 +189,8 @@ class HostJsBridge(
     }
 
     /**
-     * Copy a picked content:// file into files/tmp/attachments (the backend cannot open content:// links); returns its path.
-     * WHY (2026-11-09 final review, Q-15): throws AttachmentStore.Refused with a sentence to show when the file is
-     * too large or unreadable, instead of returning nothing (which looked exactly like cancelling).
+     * Copies a content:// pick to a file the backend can open. Throws with a sentence to show: returning
+     * nothing would look like a cancel.
      */
     private fun copyForBackend(uri: android.net.Uri): String {
         val resolver = context.contentResolver
@@ -202,8 +201,7 @@ class HostJsBridge(
                 if (it.moveToFirst()) it.getString(0) else null
             }
         }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
-        // Keep the name readable but safe: no folders or unsafe characters, but accented and non-Latin letters stay
-        // (Destin, 2026-11-17). Rules and tests live in AttachmentStore.safeName.
+        // AttachmentStore.safeName keeps non-Latin letters and drops unsafe characters.
         val name = AttachmentStore.safeName(displayName)
         val root = java.io.File(context.filesDir, "tmp/attachments")
         val input = runCatching { resolver.openInputStream(uri) }.getOrNull()
@@ -246,10 +244,11 @@ class HostJsBridge(
         private const val DEVICES = "paired_devices"
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
-            "android:get-tier", "android:set-tier", "android:get-about", "android:get-paired-devices",
+            "android:get-about", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
             "android:tailscale-status", "android:open-tailscale",
-            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
+            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
+            "speech:status", "speech:speak", "speech:stop",
         )
     }
 }

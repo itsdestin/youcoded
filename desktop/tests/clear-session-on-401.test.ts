@@ -10,11 +10,8 @@ import { log } from '../src/main/logger';
 import type { MarketplaceAuthStore } from '../src/main/marketplace-auth-store';
 
 /**
- * The 401 decorator is what signs the account out when the server stops
- * recognising a session. Clearing the token is correct — leaving it would
- * strand the user "signed in" with every call failing. Doing it SILENTLY was
- * the bug: presence drops with the session, friends see the user offline
- * forever, and nothing anywhere recorded that it happened.
+ * The 401 decorator signs the account out when the server stops recognising a session. It must not do so
+ * silently: friends would see the user offline with nothing recording why.
  */
 function fakeStore(token: string | null) {
   return {
@@ -74,10 +71,8 @@ describe('makeClearSessionOn401', () => {
   });
 
   it('caps the logged server message — it is an untrusted response BODY', () => {
-    // marketplace-api-client falls back to the raw response text when a 401
-    // body is not JSON, so a proxy or captive portal answering with an HTML
-    // page puts that whole page in `message`. The log keeps only its last 500
-    // lines; one unbounded entry evicts everything useful around it.
+    // A non-JSON 401 body (a proxy or captive-portal page) lands whole in `message`, and one unbounded entry
+    // would evict the rest of the 500-line log.
     const store = fakeStore('tok');
     const clear = makeClearSessionOn401(asStore(store), 'social');
 
@@ -97,8 +92,8 @@ describe('makeClearSessionOn401', () => {
   });
 });
 
-// The notice (card #216): the same moment that is logged must also reach the screen — once per sign-out
-// event, for every path that signs the account out because the server said 401, and never for a chosen sign-out.
+// The notice: every path that signs the account out on a 401 reaches the screen, once per sign-out, and never
+// for a chosen sign-out.
 describe('the "signed out by itself" notice', () => {
   const lost = vi.fn();
   beforeEach(() => { lost.mockClear(); vi.mocked(log).mockClear(); setSessionLostListener(lost); });
@@ -118,7 +113,7 @@ describe('the "signed out by itself" notice', () => {
     expect(lost).not.toHaveBeenCalled();
   });
 
-  // The three account handlers that used to clear the session silently (no log, no notice).
+  // The account handlers clear the session through this.
   const asDeps = (store: ReturnType<typeof fakeStore>, client: Record<string, unknown>) =>
     bindAccountDeps({ store: store as unknown as MarketplaceAuthStore, client: client as never, installedSkillSource: null });
   const ownerCtx = { door: 'desktop', broadcast: vi.fn() } as never;

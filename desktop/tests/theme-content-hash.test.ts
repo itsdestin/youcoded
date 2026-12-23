@@ -81,7 +81,7 @@ describe('computeThemeContentHash', () => {
     expect(h1).toBe(h2);
   });
 
-  // Regression: nested manifest values (colours, fonts) used to be ignored by the hash.
+  // Nested manifest values (colours, fonts) must be hashed.
   it('changes when a nested manifest value changes', async () => {
     await fs.promises.writeFile(path.join(tmp, 'manifest.json'), JSON.stringify({ name: 'N', tokens: { canvas: '#fff' } }));
     const h1 = await computeThemeContentHash(tmp);
@@ -98,8 +98,7 @@ describe('computeThemeContentHash', () => {
     expect(h1).toBe(h2);
   });
 
-  // WHY (2026-12-11 fresh review): themes published before the hash fix carry the old hash in the registry.
-  // The old-style hash must stay byte-for-byte what earlier versions wrote, or every one of them reads as edited.
+  // The old-style hash must stay byte-for-byte, or themes published with it read as edited.
   it('keeps the old-style hash exactly as earlier versions computed it', async () => {
     const manifest = { name: 'L', tokens: { canvas: '#123' }, contentHash: 'sha256:x', source: 's', basePath: 'b' };
     await fs.promises.writeFile(path.join(tmp, 'manifest.json'), JSON.stringify(manifest));

@@ -1,26 +1,13 @@
 #!/usr/bin/env node
-// End-to-end test of pty-worker.js's new echo-driven submit logic.
-//
-// Spawns the actual worker (via fork, exactly as session-manager.ts does in
-// production) and exercises every input shape:
-//   - short atomic submit (body+\r ≤ 56 bytes — Path 2)
-//   - long echo-driven submit (body+\r > 56 bytes — Path 3)
-//   - passthrough (single-byte ESC, no \r — Path 1)
-//
-// Submit detection: forwards worker `data` messages into a buffer and
-// matches CC's randomized `<gerund>ing…` spinner suffix, same as
-// test-multiline-submit.mjs.
-//
-// Cost: ~3 worker spawns × short test message; each killed before any
-// significant tokens stream. Negligible.
-//
-// Usage:  cd youcoded/desktop && node test-conpty/test-worker-submit.mjs
+// Drives pty-worker.js as session-manager.ts does through passthrough, short and echo-driven submits.
+//   node test-conpty/test-worker-submit.mjs
 
 import { fork } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import url from 'node:url';
+import { cleanEnv } from './cc-capture-lib.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,7 +40,8 @@ async function runOneTest(name, opts) {
   // Trace dir — gated by YOUCODED_PTY_TRACE so the new instrumentation runs.
   const workerScript = path.join(__dirname, '..', 'src', 'main', 'pty-worker.js');
   const worker = fork(workerScript, [], {
-    env: { ...process.env, YOUCODED_PTY_TRACE: '1' },
+    // WHY: the worker passes its environment on; run from a Claude session, the spawned claude would think it is nested.
+    env: { ...cleanEnv(), YOUCODED_PTY_TRACE: '1' },
     silent: true,
   });
 
@@ -104,10 +92,7 @@ async function runOneTest(name, opts) {
   const sendStart = Date.now();
   worker.send({ type: 'input', data: opts.input });
 
-  // Watch for spinner suffix as proof of submission. Worst-case timing in
-  // the echo-driven path is ECHO_TIMEOUT_MS (12 s) + CC's spinner-render
-  // delay (~7 s on cold start) ≈ 19 s. 30 s leaves a comfortable margin
-  // for both paths and for CC startup variance.
+  // Echo timeout (12s) plus a cold spinner (~7s): 30s is a safe wait.
   const detectDeadline = Date.now() + 30000;
   const turnRegex = /([A-Za-z]+ing)…/;
   let submitMarker = null;
@@ -142,18 +127,13 @@ async function main() {
     input: 'hi friend\r',
   });
 
-  // Path 3: echo-driven. body is 100 chars + \r = 101 bytes — over the
-  // threshold AND over SAFE_ATOMIC_LEN. Worker should chunk + wait for
-  // echo + send \r.
+  // Echo-driven path: over the threshold.
   const longBody = 'x'.repeat(100);
   const r2 = await runOneTest('echo-driven-long', {
     input: longBody + '\r',
   });
 
-  // Path 3 + boundary: exactly at SAFE_ATOMIC_LEN+1 = 57 bytes total.
-  // Should take echo-driven path. Body = "y".repeat(56) = 56 chars + \r
-  // = 57 bytes. Worker compares text.length (57) <= SAFE_ATOMIC_LEN (56)
-  // — false — so echo-driven.
+  // Boundary: SAFE_ATOMIC_LEN + 1 takes the echo-driven path.
   const r3 = await runOneTest('echo-driven-boundary', {
     input: 'y'.repeat(56) + '\r',
   });
