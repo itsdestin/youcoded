@@ -149,6 +149,8 @@ interface State {
   rejoined?: boolean;
   /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
   sharedBase?: string;
+  /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
+  toTrash?: Record<string, string>;
   /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
   aside?: string[];
   asideWas?: string[];
@@ -439,6 +441,7 @@ export class MeshProject {
     if (braked) return { oversize: [], braked };
     this.heldNow = 0; this.heldPaths = new Set();
     await this.writeHeld();
+    await this.retryTrash();
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     await this.loadState();
     await this.saveLeft(this.inner.lastLeftOut, this.state.held ?? {});
@@ -550,6 +553,22 @@ export class MeshProject {
     await this.saveHeld(held);
     if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
   }
+  private async stillIs(rel: string, oid: string): Promise<boolean> {
+    const st = await this.lstatOrNull(path.join(this.root, rel));
+    return !!st?.isFile() && (await this.blobIdOfFile(path.join(this.root, rel)).catch(() => '' /* benign: unreadable now, asked again at the next round */)) === oid;
+  }
+  private async retryTrash(): Promise<void> {
+    const waiting = Object.entries(this.state.toTrash ?? {});
+    if (!waiting.length) return;
+    for (const [rel, oid] of waiting) {
+      if ((await this.stillIs(rel, oid)) && !(await this.blocked(rel))) {
+        if ((await this.removeFile(rel)) === 'left') continue;
+        await this.pruneEmptyDirs(path.dirname(path.join(this.root, rel)));
+      }
+      delete this.state.toTrash![rel]; this.clearAttention('trash-failed', rel);
+    }
+    await this.saveState();
+  }
   private async saveHeld(held: Held): Promise<void> {
     await this.saveLeft((this.state.leftOut ?? []).filter((l) => !this.state.held?.[l.path]), held);
   }
@@ -634,7 +653,10 @@ export class MeshProject {
   private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; this.heldPaths = new Set(r);
     // WHY what is never on disk too, and not only its skip-worktree mark: `add -A` over a shortcut (or a file) standing where its folder was drops the entry, the mark with it, and the absence then read as a deletion
     const head = await this.head();
-    return [...r, ...Object.keys(this.state.held ?? {}), ...(head ? await this.notOnDisk(head) : [])];
+    // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
+    const waiting: string[] = [];
+    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if (await this.stillIs(rel, oid)) waiting.push(rel);
+    return [...r, ...waiting, ...Object.keys(this.state.held ?? {}), ...(head ? await this.notOnDisk(head) : [])];
   }
 
   /** Before ANY write under the project folder: it is there and it is this project's. WHY (fourth live run, E2): a write with "create the folders on the way" brought a renamed-away project folder back to life as a stub holding only hidden bits, which then looked like a different folder and could not be renamed back. */
@@ -873,6 +895,7 @@ export class MeshProject {
     }
     const held = { ...this.state.held };
     const copies: string[] = []; const keptLocal: string[] = [];
+    const toTrash = { ...this.state.toTrash };
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
     // WHY: on such a file system the path of a set-aside name reaches the file of the kept one, which its deletion must not take
     const notMine = new Set(this.state.asideWas);
@@ -885,17 +908,19 @@ export class MeshProject {
         const st = await this.lstatOrNull(full);
         if (await isUnreadable(full)) { keptLocal.push(c.path); continue; }
         // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
-        if (st?.isFile()) { if (was && (await this.blobIdOfFile(full)) === was) { if ((await this.removeFile(c.path)) === 'left') keptLocal.push(c.path); else await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
+        if (st?.isFile()) { if (was && (await this.blobIdOfFile(full)) === was) { if ((await this.removeFile(c.path)) === 'left') { keptLocal.push(c.path); toTrash[c.path] = was; } else await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
       } catch (e) { if (!CANNOT_HERE.has((e as NodeJS.ErrnoException).code ?? '')) throw e; keptLocal.push(c.path); }
     }
     for (const c of changes) {
       if (skip.has(c.path) || c.next === null) continue;
       const base = held[c.path]?.base ?? c.base ?? '';
       const done = await this.put(c.path, c.next, base, true, copies);
+      delete toTrash[c.path];
       if (done === 'written' || done === 'kept') delete held[c.path]; else held[c.path] = { base, why: done };
       if (done === 'kept') keptLocal.push(c.path);
     }
     // WHY saved before the history moves: from then on the next save must know these are waiting, not deleted
+    this.state.toTrash = toTrash;
     await this.saveHeld(held);
     this.o.crash?.('apply:after-files');
     // the index now matches the new head; a crash before the ref moves is finished by recover()

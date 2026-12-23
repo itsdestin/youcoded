@@ -82,6 +82,10 @@ export async function freeBytesNear(somewhere: string): Promise<number> {
  *  (it then keeps the old layout) the real peak can reach files + 2 x history; that case ends in a clear "cannot write" failure, never a damaged project. */
 export function bytesNeeded(o: { bytes: number; historyBytes: number }): number { return Math.ceil(Math.max(2 * o.historyBytes, o.bytes + o.historyBytes) * 1.1); }
 
+/** How far one look through a folder goes before it is called too large. The other device shows it is preparing meanwhile and waits up to two minutes (fetch.ts ask). */
+export const LOOK_MAX_ENTRIES = 1_000_000;
+export const LOOK_MAX_MS = 45_000;
+
 export interface StaysResult { stays: Stay[]; total: number; cut: boolean; /** with `count`: the files that would travel and their size */ files: number; bytes: number }
 /**
  * What on the folder will NOT travel: secrets files and generated or huge folders (named by DEFAULT_IGNORES, found without going into them), plus `oversize` (files left out for size, which staging
@@ -89,7 +93,7 @@ export interface StaysResult { stays: Stay[]; total: number; cut: boolean; /** w
  */
 export async function findStays(root: string, o: { oversize: string[]; /** also count the files that would travel (a project that is not shared yet has no history to ask) */ count?: boolean; maxFileBytes?: number; signal?: AbortSignal; maxVisited?: number; budgetMs?: number; keep?: number; now?: () => number }): Promise<StaysResult> {
   const now = o.now ?? Date.now; const start = now();
-  const maxVisited = o.maxVisited ?? 200_000; const budget = o.budgetMs ?? 15_000; const keep = o.keep ?? 100;
+  const maxVisited = o.maxVisited ?? LOOK_MAX_ENTRIES; const budget = o.budgetMs ?? LOOK_MAX_MS; const keep = o.keep ?? 100;
   const found: Stay[] = [];
   let total = 0; let visited = 0; let cut = false; let files = 0; let bytes = 0;
   const add = (s: Stay): void => { total++; if (found.length < keep) found.push(s); };

@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { CarrierGit } from './git-run';
+import { LOOK_MAX_ENTRIES, LOOK_MAX_MS } from './fetch-place';
 import { keynotesOnDisk } from './keynote';
 import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { cannotTravel, neverSyncRule, scanTree, type Issue, type TreeEntry } from './inbound';
@@ -26,7 +27,7 @@ export interface Survey {
 
 export async function surveyFolder(root: string, o: { workDir: string; signal?: AbortSignal; maxVisited?: number; budgetMs?: number; keep?: number; now?: () => number }): Promise<Survey> {
   const now = o.now ?? Date.now; const start = now();
-  const maxVisited = o.maxVisited ?? 200_000; const budget = o.budgetMs ?? 15_000; const keep = o.keep ?? 100;
+  const maxVisited = o.maxVisited ?? LOOK_MAX_ENTRIES; const budget = o.budgetMs ?? LOOK_MAX_MS; const keep = o.keep ?? 100;
   await fs.promises.mkdir(o.workDir, { recursive: true, mode: 0o700 });
   const gd = await fs.promises.mkdtemp(path.join(o.workDir, 'survey-'));
   try {

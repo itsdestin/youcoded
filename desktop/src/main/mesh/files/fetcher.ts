@@ -2,7 +2,7 @@
 //
 // WHAT THE PERSON GETS (owner decisions, 2026-12-10): one action; a confirmation (facts()) that says what is missing, what stays behind, and the room needed against the room free; real
 // "MB of MB" progress; if the only device with the project is off, the action is unavailable (`holder-offline`); an import never overwrites an existing path (`destination-exists`);
-// secrets and generated or huge folders never travel; copies that do not match are never guessed between (`copies-differ`).
+// secrets and generated or huge folders never travel; where devices' copies differ, one is picked by a fixed rule (findHolder) and the rest arrives by syncing.
 //
 // THE ORDER, and why each step is where it is:
 //   1. probe every device that is on (fetch.ts): who has this chat's project, and how big is it.
