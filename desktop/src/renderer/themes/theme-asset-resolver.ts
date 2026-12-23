@@ -1,3 +1,4 @@
+import { loadableThemeAddress } from './theme-file-address';
 import type { ThemeDefinition, LoadedTheme, ThemeAppIconVariants } from './theme-types';
 
 /**
@@ -6,7 +7,7 @@ import type { ThemeDefinition, LoadedTheme, ThemeAppIconVariants } from './theme
 */
 export function resolveAssetPath(value: string | undefined, slug: string): string | null {
   if (!value) return null;
-  if (value.startsWith('theme-asset://')) return value;
+  if (value.startsWith('theme-asset://')) return loadableThemeAddress(value);
   if (
     value.startsWith('#') ||
     value.startsWith('linear-gradient') ||
@@ -20,7 +21,7 @@ export function resolveAssetPath(value: string | undefined, slug: string): strin
     value.startsWith('https://') ||
     value.startsWith('/')
   ) return value;
-  return `theme-asset://${slug}/${value}`;
+  return loadableThemeAddress(`theme-asset://${slug}/${value}`);
 }
 
 /**
@@ -30,8 +31,9 @@ export function resolveAssetPath(value: string | undefined, slug: string): strin
 */
 export function resolveInlineAssetPath(value: string | undefined, slug: string): string | null {
   const r = resolveAssetPath(value, slug);
-  if (!r) return null;
-  if (r.startsWith('theme-asset://')) return r;
+  if (!r || !value) return null;
+  // The theme's own file, wherever this screen loads it from.
+  if (r === loadableThemeAddress(value.startsWith('theme-asset://') ? value : `theme-asset://${slug}/${value}`)) return r;
   if (r.startsWith('/') && !r.startsWith('//')) return r;
   return null;
 }

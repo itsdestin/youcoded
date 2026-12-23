@@ -3,7 +3,7 @@
 // a Sign out menu.
 
 import { useState, useCallback } from "react";
-import { useAccount } from "../../state/account-context";
+import { signInFailureText, useAccount } from "../../state/account-context";
 import { FieldError, Menu, MenuItem, MenuNote } from "../ui";
 import { Tooltip } from '../ui';
 
@@ -44,7 +44,7 @@ export default function MarketplaceAuthChip() {
     : signInPending
       ? "Sign-in pending — complete in your browser"
       : signInError
-        ? `Sign-in failed: ${signInError}. Click to try again.`
+        ? signInFailureText(signInError, 'Click to try again.')
         : "Sign in to YouCoded";
 
   return (
@@ -94,7 +94,7 @@ export default function MarketplaceAuthChip() {
           className="layer-surface absolute left-0 top-full mt-2 min-w-[200px] max-w-[260px] rounded-md p-2 text-xs shadow-md"
           style={{ zIndex: 62 }}
         >
-          <FieldError as="span" size="2xs">Sign-in failed: {signInError}. Click the icon to try again.</FieldError>
+          <FieldError as="span" size="2xs">{signInFailureText(signInError, 'Click the icon to try again.')}</FieldError>
         </div>
       )}
     </div>
