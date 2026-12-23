@@ -19,6 +19,13 @@ describe('findWord', () => {
     expect(findWord('my_lease.pdf', 'lease')?.whole).toBe(true);
     expect(findWord('report2026', '2026')?.whole).toBe(true);
   });
+  // İ grows by one when lower-cased, which shifted every later position.
+  it('finds words after a Turkish capital I with a dot', () => {
+    expect(findWord('İstanbul tatil planı', 'tatil')).toEqual({ at: 9, whole: true });
+    expect(findWord('İstanbul', 'İstanbul'.toLowerCase())).toEqual({ at: 0, whole: true });
+    // Mac file names spell it as I followed by a separate dot.
+    expect(findWord('I\u0307stanbul', 'İstanbul'.toLowerCase())?.at).toBe(0);
+  });
   it('matches anywhere in scripts written without spaces', () => {
     expect(findWord('我的租约在哪里', '租约')?.at).toBe(2);
   });
