@@ -758,6 +758,23 @@ describe('remote-shim — voice gate', () => {
       });
     });
 
+    // Back on the phone after a computer that could not be reached: if the phone's own assistant is slow to
+    // answer that sign-in, it is asked again, not left at a dead screen.
+    it('retries the phone’s own assistant when the first sign-in after a failed pairing gets nowhere', async () => {
+      setProtocol('file:');
+      const shim = await loadShim();
+      shim.installShim();
+      const pairing = shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw').catch(() => 'refused');
+      const computer = await waitForSocket(1);
+      computer.onclose?.({ code: 1006, reason: '' });
+      await pairing;
+      const local = await waitForSocket(2);
+      local.open();
+      local.onclose?.({ code: 1006, reason: '' });
+      const again = await waitForSocket(3);
+      expect(again.url).toMatch(/^ws:\/\/localhost:/);
+    });
+
     // On the phone with no target the calls really reach the Android app, so the refusal tests cannot pass
     // with a namespace that always refuses.
     it('on the phone the calls actually reach the Android app', async () => {

@@ -1336,7 +1336,8 @@ function fallBackToLocalRuntime(reason: string): void {
   forgetLastComputer();
   forgetConversationPhase();
   // Mode changes with capabilities, on the local runtime's auth:ok.
-  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => {});
+  // A slow sign-in is tried again (retryLocalBridge sets the mode too), or the phone sits on a dead screen.
+  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => retryLocalBridge());
 }
 
 function onSavedKeyAttemptFailed(err: unknown, token: string): void {
@@ -1534,10 +1535,14 @@ export function retryLocalBridge(): void {
   const delay = Math.min(500 * Math.pow(2, localRetryCount), MAX_LOCAL_RETRY_DELAY_MS);
   localRetryTimer = setTimeout(async () => {
     localRetryTimer = null;
+    // Pointed at a computer since this was scheduled: the phone's own token must not be sent there.
+    if (targetUrl) return;
     localRetryCount = Math.min(localRetryCount + 1, 10);
     try {
       await connect('android-local', false);
       localRetryCount = 0; // Reset on success
+      // A retry after leaving a computer: the screen is still in that computer's mode.
+      if (isAndroidAppPage()) setConnectionMode('local');
     } catch {
       retryLocalBridge(); // Schedule next attempt
     }
@@ -1601,7 +1606,7 @@ export async function connectToHost(host: string, port: number, password: string
     targetUrl = null;
     preservePlatform = false;
     localStorage.removeItem('youcoded-remote-target');
-    connect('android-local', false).catch(() => {});
+    connect('android-local', false).catch(() => retryLocalBridge());
     throw err;
   }
 }
@@ -1625,7 +1630,12 @@ export async function disconnectFromHost(): Promise<void> {
   forgetLastComputer();
   preservePlatform = false;
 
-  await connect('android-local', false);
+  try {
+    await connect('android-local', false);
+  } catch (err) {
+    retryLocalBridge();
+    throw err;
+  }
 
   setConnectionMode('local');
 }
