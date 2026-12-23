@@ -21,7 +21,7 @@ import { ClaudeCannotStart } from './ClaudeCannotStart';
 
 /** What a form with no saved default opens on when Claude cannot answer: the model last used, if it can run now.
  *  Offline only a model on this computer can, so its first one stands in. Null: stay as it is and say why. */
-export function fallbackBinding(providers: ProviderRow[], catalog: CatalogRow[], last: Binding | null, offline: boolean): Binding | null {
+function fallbackBinding(providers: ProviderRow[], catalog: CatalogRow[], last: Binding | null, offline: boolean): Binding | null {
   const usable = providers.filter((p) => p.ready && (!offline || p.type === 'local-engine'));
   if (last && usable.some((p) => p.id === last.providerId) && catalog.some((m) => m.providerId === last.providerId && m.id === last.modelId)) return last;
   if (!offline) return null; // never a model nobody chose
