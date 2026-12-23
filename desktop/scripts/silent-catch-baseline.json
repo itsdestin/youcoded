@@ -1194,9 +1194,7 @@
   "renderer/components/ModelProviderBlocks.tsx": {
     "onBack": 1,
     "OpenRouterBlock": 2,
-    "startSignIn": 1,
-    "retest": 1,
-    "cancelSignIn": 1
+    "retest": 1
   },
   "renderer/components/PerformancePopup.tsx": {
     "handleRestart": 1

@@ -46,8 +46,10 @@ async function locate(projectRoot: string, relPath: string): Promise<Located | '
   // escape its project root.
   if (inProject.startsWith('..') || path.isAbsolute(inProject)) return 'outside';
   // From the file's folder, not the project root: a project can hold nested repos (a gitignored worktree)
-  // that the outer repo can never see.
-  const repoRoot = await resolveRepoRoot(path.dirname(abs));
+  // that the outer repo can never see. A deleted folder has no git to ask, so go up to one that exists.
+  let dir = path.dirname(abs);
+  while (dir.length > realProject.length && !(await fs.promises.stat(dir).then(() => true, () => false))) dir = path.dirname(dir);
+  const repoRoot = await resolveRepoRoot(dir);
   if (!repoRoot) return null;
   const rel = path.relative(repoRoot, abs).split(path.sep).join('/');
   return { repoRoot, abs, rel, realProject };
@@ -57,16 +59,23 @@ const NOT_REPO: Omit<GitFileStatusResult, 'ok' | 'error'> = {
   isRepo: false, branch: null, counts: null, hasHistory: false, staged: false, conflicted: false,
 };
 
-// Counts for a file HEAD has no copy of (untracked / staged-new / unborn
-// HEAD): its whole content is the addition. Oversized or unreadable -> 0/0.
-async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
+// A file HEAD has no copy of (untracked / staged-new / unborn HEAD): its whole content is the addition.
+// null where there are no lines to show: not a regular file, oversized, binary or unreadable.
+async function readNewText(abs: string): Promise<string | null> {
   try {
     // lstat, not stat: an untracked symlink must not have its target's content read
-    // (see write-authorization.ts). Non-regular files count as binary.
+    // (see write-authorization.ts).
     const stat = await fs.promises.lstat(abs);
-    if (!stat.isFile() || stat.size > MAX_UNTRACKED_BYTES) return { added: 0, removed: 0 };
-    return countsFromHunks([synthesizeAddHunk(await fs.promises.readFile(abs, 'utf8'))]);
-  } catch { return { added: 0, removed: 0 }; }
+    if (!stat.isFile() || stat.size > MAX_UNTRACKED_BYTES) return null;
+    const bytes = await fs.promises.readFile(abs);
+    // git's own test for binary.
+    return bytes.subarray(0, 8000).includes(0) ? null : bytes.toString('utf8');
+  } catch { return null; }
+}
+
+async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
+  const text = await readNewText(abs);
+  return text === null ? { added: 0, removed: 0 } : countsFromHunks([synthesizeAddHunk(text)]);
 }
 
 // One run at a time per file: an answer costs three git processes, and spawning them blocks the main process.
@@ -155,20 +164,15 @@ export async function gitFileReview(
     const inHead = !entry.untracked
       && (await execGit(repoRoot, ['cat-file', '-e', `HEAD:${rel}`])).code === 0;
     if (!inHead) {
-      let hunks = [] as GitUncommitted['hunks'];
-      let binary = false;
-      try {
-        // lstat: see worktreeAddCounts. Non-regular and oversized files render as the binary stub.
-        const stat = await fs.promises.lstat(abs);
-        if (!stat.isFile()) binary = true;
-        else if (stat.size <= MAX_UNTRACKED_BYTES) hunks = [synthesizeAddHunk(await fs.promises.readFile(abs, 'utf8'))];
-        else binary = true;
-      } catch { binary = true; }
+      const text = await readNewText(abs);
+      const hunks = text === null ? [] : [synthesizeAddHunk(text)];
+      const binary = text === null; // shown as the "no line diff" stub
       uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: entry.untracked, inHead: false, binary, conflicted: entry.kind === 'conflicted' };
     } else {
       const diff = await execGit(repoRoot, ['diff', 'HEAD', '--', rel]);
-      if (diff.code !== 0) return fail<GitFileReviewResult>(base, errText(diff));
-      const { hunks, binary } = parseUnifiedDiff(diff.stdout);
+      // A diff too large to read is a "no line diff" stub: history and Revert must still be reachable.
+      if (diff.code !== 0 && !diff.tooLarge) return fail<GitFileReviewResult>(base, errText(diff));
+      const { hunks, binary } = diff.tooLarge ? { hunks: [], binary: true } : parseUnifiedDiff(diff.stdout);
       uncommitted = { hunks, counts: countsFromHunks(hunks), staged: entry.staged, untracked: false, inHead: true, binary, conflicted: entry.kind === 'conflicted' };
     }
   }
@@ -237,20 +241,31 @@ export function gitStage(projectRoot: string, relPath: string): Promise<GitOpRes
   return simpleOp(projectRoot, relPath, (rel) => ['add', '--', rel]);
 }
 
+// The old name of a staged rename. Asked of the whole repo: a path-limited status cannot see it.
+async function renameSource(repoRoot: string, rel: string): Promise<string | undefined> {
+  const full = await execGit(repoRoot, ['status', '--porcelain=v2', '-z', '--untracked-files=no']);
+  if (full.code !== 0) return undefined;
+  const entry = parsePorcelainV2(full.stdout).files.find((f) => f.path === rel);
+  // Not a copy: its source is a file of its own, with its own staged changes.
+  return entry?.kind === 'renamed' ? entry.origPath : undefined;
+}
+
 export async function gitUnstage(projectRoot: string, relPath: string): Promise<GitOpResult> {
-  const first = await simpleOp(projectRoot, relPath, (rel) => ['restore', '--staged', '--', rel]);
-  if (first.ok) return first;
+  const loc = await locate(projectRoot, relPath);
+  if (loc === 'outside') return { ok: false, error: 'path-outside-project' };
+  if (!loc) return { ok: false, error: 'not-a-git-repository' };
+  // A rename is two staged changes: taking out only the new name leaves the old one's deletion to be committed.
+  const origPath = await renameSource(loc.repoRoot, loc.rel);
+  const first = await execGit(loc.repoRoot, ['restore', '--staged', '--', loc.rel, ...(origPath ? [origPath] : [])]);
+  if (first.code === 0) return { ok: true };
   // With no commits yet, restore --staged cannot resolve HEAD; rm --cached is the equivalent. Fall back only
   // when HEAD verifiably does not resolve.
-  const loc = await locate(projectRoot, relPath);
-  if (loc && loc !== 'outside') {
-    const head = await execGit(loc.repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-    if (head.code !== 0) {
-      const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
-      if (rm.code === 0) return { ok: true };
-    }
+  const head = await execGit(loc.repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (head.code !== 0) {
+    const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
+    if (rm.code === 0) return { ok: true };
   }
-  return first;
+  return { ok: false, error: errText(first) };
 }
 
 export async function gitCommit(projectRoot: string, message: string, relPath?: string): Promise<GitOpResult> {
@@ -285,12 +300,9 @@ export async function gitDiscard(projectRoot: string, relPath: string): Promise<
   if (entry.untracked) return trash();
   const inHead = (await execGit(loc.repoRoot, ['cat-file', '-e', `HEAD:${loc.rel}`])).code === 0;
   if (!inHead) {
-    // No committed copy (staged-new or no commits): unstage with rm --cached, then trash. For a staged rename
-    // the path-limited status cannot see the old path, so ask the whole repo and restore that file too.
-    const full = await execGit(loc.repoRoot, ['status', '--porcelain=v2', '-z', '--untracked-files=no']);
-    const origPath = full.code === 0
-      ? parsePorcelainV2(full.stdout).files.find((f) => f.path === loc.rel)?.origPath
-      : undefined;
+    // No committed copy (staged-new or no commits): unstage with rm --cached, then trash. A staged rename's old
+    // file is restored too.
+    const origPath = await renameSource(loc.repoRoot, loc.rel);
     const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
     if (rm.code !== 0) return { ok: false, error: errText(rm) };
     if (origPath) {

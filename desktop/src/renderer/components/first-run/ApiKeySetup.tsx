@@ -8,16 +8,17 @@ const PILL = 'px-6 py-3 rounded-full font-semibold text-base w-full';
 
 export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit: (key: string, service: KeyService) => void | Promise<void> }) {
   const [apiKey, setApiKey] = useState('');
+  // The check takes up to ~10 s; without this people press again. Back stays usable: it drops the check.
+  const [checking, setChecking] = useState(false);
   // The key prefix names the service; ask only when it cannot.
   const [pickedService, setPickedService] = useState<KeyService>('openai');
   const recognised = recogniseKey(apiKey);
   const unrecognised = !recognised && apiKey.trim().length >= 8;
   const keyService: KeyService | null = recognised ?? (unrecognised ? pickedService : null);
-  // The check can take seconds on a slow connection; without this people press again.
-  const [checking, setChecking] = useState(false);
   const submit = async () => {
-    if (!keyService) return;
+    if (!keyService || checking) return;
     setChecking(true);
+    // A refusal is main's to word (lastError); this only ends the wait.
     try { await onSubmit(apiKey, keyService); } finally { setChecking(false); }
   };
 
@@ -38,6 +39,7 @@ export function ApiKeySetup({ onBack, onSubmit }: { onBack: () => void; onSubmit
         placeholder="Paste your API key"
         value={apiKey}
         onChange={(e) => setApiKey(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
       />
       {recognised && (
         <p className="text-xs text-fg-dim text-center">{KEY_SERVICE_LABEL[recognised]} key</p>
