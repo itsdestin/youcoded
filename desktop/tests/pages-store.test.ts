@@ -65,6 +65,29 @@ describe('the cost of a page', () => {
 });
 
 describe('listing', () => {
+  // A half-swapped page (an update cut short) must not be listed while its repair is still running, by anyone.
+  it('a second listing waits for a page’s repair instead of reading it half-done', async () => {
+    await writePage(personal, 'mid', { name: 'Half swapped' });
+    let finish!: () => void;
+    const repaired = new Promise<void>((resolve) => { finish = resolve; });
+    const started = vi.fn();
+    const slow = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+      recoverSwap: async (_id, dir) => {
+        started();
+        await repaired;
+        await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Repaired' }));
+      },
+    });
+    const first = slow.list();
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    const second = slow.list();
+    setTimeout(finish, 100);
+    expect((await second).map((p) => p.name)).toEqual(['Repaired']);
+    expect((await first).map((p) => p.name)).toEqual(['Repaired']);
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
   it('carries only validated custom icon geometry through summaries and documents', async () => {
     const customIcon = { version: 1, paths: ['M2 2 L10 10 Z'], color: 'red', title: 'authored' };
     await writePage(personal, 'custom', { icon: 'timer', customIcon });

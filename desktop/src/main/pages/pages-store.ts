@@ -98,8 +98,9 @@ async function pathExists(p: string): Promise<boolean> {
 
 export class PagesStore {
   private byId = new Map<string, Located>();
-  /** Page folders already checked for an interrupted update in this run of the app. */
-  private recovered = new Set<string>();
+  /** Each page folder's check for an interrupted update, run once per run of the app. The promise is kept so a
+   *  second reader arriving mid-repair waits for it rather than reading a half-swapped page. */
+  private recovered = new Map<string, Promise<unknown>>();
   constructor(private readonly deps: PagesStoreDeps) {}
 
   /** The last list() may have missed a real page (half-written, unreadable). Do not delete records for
@@ -175,9 +176,13 @@ export class PagesStore {
     // WHY before the page is read: a cut-short update leaves a mixture of two versions; recovery makes it
     // wholly old or wholly new first. Once per folder per run, so listing stays one cheap read per page.
     const { dir, id, home, slug } = loc;
-    if (this.deps.recoverSwap && !this.recovered.has(dir)) {
-      this.recovered.add(dir);
-      await this.deps.recoverSwap(id, dir).catch(() => {}); // benign: a failed recovery leaves its marker; the next start tries again
+    if (this.deps.recoverSwap) {
+      let repair = this.recovered.get(dir);
+      if (!repair) {
+        repair = this.deps.recoverSwap(id, dir).catch(() => {}); // benign: a failed recovery leaves its marker; the next start tries again
+        this.recovered.set(dir, repair);
+      }
+      await repair;
     }
     const manifest = await this.readManifest(dir);
     if (!manifest) {
