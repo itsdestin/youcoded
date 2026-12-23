@@ -42,6 +42,37 @@ function reservationRefusalText(reservation: { reason: 'writer-busy' } | { reaso
     + 'Wait for one of the running specialists to finish before starting another.';
 }
 
+/** A new hire's fixed refusals: everything that can be judged from the call alone. */
+function checkBrief(args: TaskArgs, roster: SpecialistRoster):
+  { refusal: string } | { specialist: SpecialistDefinition; workDir: string; description: string; prompt: string } {
+  const { agent, work_dir: workDir, description, prompt } = args;
+  if (!agent || !workDir || !description || !prompt) {
+    return {
+      refusal: 'Starting a new specialist needs "agent", "work_dir", "description", and "prompt". '
+        + 'Omit all four and pass "task_id" instead to steer, resume, or interrupt a specialist you already started.',
+    };
+  }
+  const specialist = roster.resolve(agent);
+  if (!specialist) {
+    const available = roster.list().map((s) => s.id).join(', ');
+    return { refusal: `Unknown specialist "${agent}". Available specialists: ${available}.` };
+  }
+  const trimmed = prompt.trim();
+  if (trimmed.length < MIN_PROMPT_LENGTH) {
+    return {
+      refusal: `That prompt is too short to be a self-contained brief (needs at least ${MIN_PROMPT_LENGTH} characters). `
+        + 'The specialist has no access to this conversation — include what to do, relevant file paths, and what "done" looks like.',
+    };
+  }
+  if (PLACEHOLDER_RE.test(trimmed)) {
+    return {
+      refusal: 'That prompt looks like an unexpanded placeholder. Write the actual self-contained brief: '
+        + 'what to do, relevant paths, what "done" looks like.',
+    };
+  }
+  return { specialist, workDir, description, prompt };
+}
+
 // Built per tool instance: the specialist roster differs by project folder.
 function buildSchema(roster: SpecialistRoster) {
   return z.object({
@@ -221,6 +252,11 @@ export function createTaskTool(
         : `${specialist.charter}:${workDir}:file:${specialist.id}@${fp}`;
     },
     moreHint: 'narrow the brief, pick a different specialist, or split the work across more than one Task call',
+    async refuseBeforeAsking(args) {
+      if (args.list || args.task_id) return null;
+      const brief = checkBrief(args, roster);
+      return 'refusal' in brief ? brief.refusal : null;
+    },
     async execute(args, ctx: ToolContext): Promise<ToolResultPayload> {
       const services = ctx.services?.specialists;
       if (!services) {
@@ -338,36 +374,9 @@ export function createTaskTool(
       }
 
       // ---- Starting a new specialist. ----
-      if (!args.agent || !args.work_dir || !args.description || !args.prompt) {
-        return {
-          text: 'Starting a new specialist needs "agent", "work_dir", "description", and "prompt". '
-            + 'Omit all four and pass "task_id" instead to steer, resume, or interrupt a specialist you already started.',
-          isError: true,
-        };
-      }
-
-      const specialist = roster.resolve(args.agent);
-      if (!specialist) {
-        const available = roster.list().map((s) => s.id).join(', ');
-        return { text: `Unknown specialist "${args.agent}". Available specialists: ${available}.`, isError: true };
-      }
-
-      const trimmedPrompt = args.prompt.trim();
-      if (trimmedPrompt.length < MIN_PROMPT_LENGTH) {
-        return {
-          text: `That prompt is too short to be a self-contained brief (needs at least ${MIN_PROMPT_LENGTH} characters). `
-            + 'The specialist has no access to this conversation — include what to do, relevant file paths, and what "done" looks like.',
-          isError: true,
-        };
-      }
-
-      if (PLACEHOLDER_RE.test(trimmedPrompt)) {
-        return {
-          text: 'That prompt looks like an unexpanded placeholder. Write the actual self-contained brief: '
-            + 'what to do, relevant paths, what "done" looks like.',
-          isError: true,
-        };
-      }
+      const brief = checkBrief(args, roster);
+      if ('refusal' in brief) return { text: brief.refusal, isError: true };
+      const { specialist, workDir, description, prompt } = brief;
 
       // Omission means Budget; only an explicit `parent` skips catalog resolution.
       const requestedModel = resolveRequestedModel(args.model, specialist.modelPreference);
@@ -438,10 +447,10 @@ export function createTaskTool(
         try {
           const { childId, title } = await services.spawnBackground(parentId, {
             specialist,
-            prompt: args.prompt,
-            workDir: args.work_dir,
+            prompt,
+            workDir,
             parentToolCallId: ctx.toolCallId ?? '',
-            description: args.description,
+            description,
             token: reservation.token,
             // Same resolved binding as foreground, or createChild inherits the
             // parent's model while the record says otherwise.
@@ -461,10 +470,10 @@ export function createTaskTool(
       try {
         const { report } = await services.spawn(parentId, {
           specialist,
-          prompt: args.prompt,
-          workDir: args.work_dir,
+          prompt,
+          workDir,
           parentToolCallId: ctx.toolCallId ?? '',
-          description: args.description,
+          description,
           token: reservation.token,
           ...(resolvedBinding ? { binding: resolvedBinding } : {}),
           ...(model ? { model } : {}),
