@@ -6,6 +6,7 @@ import { app, BrowserWindow, Notification, webContents } from 'electron';
 import { IPC } from '../shared/backend-contract';
 import { atomicWrite } from './atomic-write';
 import { bindAlerts } from './ipc/alerts';
+import { bringForward } from './live-window';
 import { log } from './logger';
 import type { NativeRuntime } from './create-runtime';
 import { SystemNotifications } from './system-notifications';
@@ -42,10 +43,8 @@ export function startDesktopAlerts(deps: DesktopAlertsDeps): void {
     const main = deps.mainWindow();
     const win = (wc && !wc.isDestroyed() ? BrowserWindow.fromWebContents(wc) : null) ?? (main && !main.isDestroyed() ? main : null);
     if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
     if (process.platform === 'darwin') app.focus({ steal: true });
-    win.focus();
+    bringForward(win);
     win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sessionId);
   };
 
