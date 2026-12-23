@@ -12,6 +12,7 @@ import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
 import { attachmentPreviewFor, rememberAttachmentPreview } from '../utils/remote-attachment-previews';
 import { isRemoteMode } from '../platform';
+import { originalFileName } from '../../shared/upload-name';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
 // Keyed by path, holding the promise so chips share one read.
@@ -63,9 +64,7 @@ function useFileHead(path: string, enabled: boolean): HeadState {
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
-export function fileNameOf(path: string): string {
-  return path.replace(/\\/g, '/').split('/').pop() || path;
-}
+export const fileNameOf = originalFileName;
 
 function fileUrl(path: string): string {
   return `file://${path.replace(/\\/g, '/')}`;

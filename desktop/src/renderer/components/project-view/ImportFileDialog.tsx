@@ -72,7 +72,7 @@ export function ImportFileDialog({
     >
       <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-3`}>
         <p className="text-sm text-fg">
-          Copy or move {multiple ? 'these files' : 'this file'} into{' '}
+          {copyOnly ? 'Copy' : 'Copy or move'} {multiple ? 'these files' : 'this file'} into{' '}
           <span className="font-medium font-mono">{destLabel}</span>?
         </p>
 
