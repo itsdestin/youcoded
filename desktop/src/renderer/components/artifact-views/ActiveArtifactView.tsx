@@ -397,7 +397,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           if (onDiskRead) onDiskRead(res);
           else if (disk !== content) onContentChange(disk);
         }
-      // WHY silent: a background refresh; the next change event or Save re-checks the disk. Without this catch it would
+      // benign: a background refresh; the next change event or Save re-checks the disk. Without this catch it would
       // only become an unhandled rejection.
       }).catch(() => {});
     }

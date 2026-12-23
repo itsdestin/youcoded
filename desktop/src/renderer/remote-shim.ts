@@ -1721,9 +1721,9 @@ async function uploadPastedImage(pasted?: File, onUploading?: () => void): Promi
     } catch { /* permission refused or unsupported: same as nothing to paste */ }
   }
   if (!file) return undefined;
-  onUploading?.();
   // Some browsers give a pasted File a generic name.
   const named = file.name && /\.[a-z0-9]+$/i.test(file.name) ? file : new File([file], `pasted-image.${(file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '')}`, { type: file.type });
+  onUploading?.();
   return (await uploadFileToDesktop(named)) ?? undefined;
 }
 
