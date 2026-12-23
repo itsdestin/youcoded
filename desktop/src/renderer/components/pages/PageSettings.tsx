@@ -51,7 +51,7 @@ function homeWords(page: PageSummary): string {
   return page.home.kind === 'personal' ? 'Personal' : page.home.kind === 'builtin' ? 'Built in' : page.home.name;
 }
 
-export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page: PageSummary | null; onClose: () => void; onConnect: (pageId: string) => void; onEdit?: (page: PageSummary) => void }) {
+export function PageSettingsDialog({ page, onClose, onConnect, onEdit, onOpenOnPhone }: { page: PageSummary | null; onClose: () => void; onConnect: (pageId: string) => void; onEdit?: (page: PageSummary) => void; onOpenOnPhone?: () => void }) {
   // WHY (Destin round 4): the Sharing row opens a page INSIDE this popup — the Dialog's back arrow and the title "Sharing"
   // (guide "A page inside a popup"). A page that is not shared has no such page: its row goes straight to the Share popup.
   // WHY the share state is read here and not in the row: the Sharing page behind the row needs the same answer.
@@ -67,7 +67,7 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
       onBack={onSharing ? () => setView('main') : undefined}>
       {page && (onSharing && (sv.kind === 'link' || sv.kind === 'public')
         ? <SharingPage page={page} share={sv} onShare={() => setFlow(true)} />
-        : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} sharing={<SharingRow share={sv} retry={retry} onOpen={() => setView('sharing')} onShare={() => setFlow(true)} />} />)}
+        : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} onOpenOnPhone={onOpenOnPhone} sharing={<SharingRow share={sv} retry={retry} onOpen={() => setView('sharing')} onShare={() => setFlow(true)} />} />)}
       {page && flow && <ShareFlow pageId={page.id} name={page.name} layer={3} onClose={() => setFlow(false)} />}
     </Dialog>
   );
@@ -78,7 +78,7 @@ function photoView(): string | null {
   return isWorkbenchMode() ? new URLSearchParams(location.search).get('pagesSettingsView') : null;
 }
 
-function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSummary; onConnect: (pageId: string) => void; onEdit?: (page: PageSummary) => void; sharing: React.ReactNode }) {
+function PageSettingsBody({ page, onConnect, onEdit, onOpenOnPhone, sharing }: { page: PageSummary; onConnect: (pageId: string) => void; onEdit?: (page: PageSummary) => void; onOpenOnPhone?: () => void; sharing: React.ReactNode }) {
   const all = page.connections ?? [];
   // WHY files apart (deck 2 Q-settingswindow: sections for What it can reach, Files,
   // …): a page's own files are not a place it "reaches" on the network, and each
@@ -119,6 +119,9 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
           Outlined: it only opens more (guide "Buttons"). Full width, alone. */}
       {onEdit && (
         <Button variant="secondary" className="w-full" data-page-settings-edit onClick={() => onEdit(page)}>Edit in chat</Button>
+      )}
+      {onOpenOnPhone && !page.broken && (
+        <Button variant="secondary" className="w-full" onClick={onOpenOnPhone}>Open on your phone or tablet</Button>
       )}
       </div>
 
@@ -248,7 +251,9 @@ function DeletePage({ page }: { page: PageSummary }) {
     {problem && <ErrorState variant="inline" message="This page could not be deleted." details={problem} onRetry={() => { void remove(); }} />}
     <FootConfirm label="Delete page" confirmLabel="Delete" onConfirm={() => { void remove(); }} defaultAsking={photoView() === 'delete'}
       onAskingChange={() => setProblem(null)}>
-      <div>Delete &ldquo;{page.name}&rdquo;? The page, everything you saved in it and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
+      <div>Delete &ldquo;{page.name}&rdquo;? {page.bin
+        ? <>The page and everything you saved in it go to the bin on your computer. Its earlier versions are deleted for good. Its chats stay in Resume.</>
+        : <>The page, everything you saved in it and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</>}</div>
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-1.5" data-page-delete-automations>
           <div className="text-fg-2">Its automations</div>

@@ -81,6 +81,8 @@ export interface PagesStoreDeps {
   refreshState?: (pageId: string) => PageRefreshState | undefined;
   /** Was this saved key turned away since the app started? */
   keyRefused?: (savedKeyId: string) => boolean;
+  /** This computer has a bin that a deleted page goes to. */
+  hasBin?: boolean;
   /** Whether the built-in Office page is listed (add-on installed). PageHost closes a page the list does
    *  not carry. Remote clients get the row and hide it. */
   officeListed?: () => Promise<boolean>;

@@ -14,7 +14,7 @@ import { onePaneLayout } from '../../device';
 import { isWorkbenchDocument, isWorkbenchMode, workbenchPageChat, workbenchScreenFrame } from '../../workbench-mode';
 import { ChatIcon } from '../Icons';
 import { PageChatPane } from './PageChatPane';
-import { blockedWords, pageErrorDraft, PageBlockedNotice, useNoticeHeight } from './page-blocked';
+import { blockedWords, pageErrorDraft, PageBlockedNotice, PageKeyNotice, useNoticeHeight } from './page-blocked';
 import { copyText } from '../context-menu/clipboard';
 import type { PermissionMode } from '../../../shared/types';
 import type { NativePermissionMode } from '../../../shared/permission-types';
@@ -44,7 +44,10 @@ import { getCapabilities, isAndroid } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
 import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE, OPENS_ON_COMPUTER_MESSAGE } from '../wall/use-wall-frame';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
-import { PageApproval, needsApproval } from './page-connections';
+import { PageApproval, needsApproval, setUpHere } from './page-connections';
+import { ConnectionStrip, type ConnectionStripProps } from '../ConnectionStrip';
+import { announceFailed } from '../../utils/announce';
+import { OPEN_REMOTE_ACCESS_EVENT } from '../open-remote-access';
 import { answerPageChats } from './page-chats';
 import { usePhonePlaces } from '../header/phone-place-nav';
 import { PageFreshness } from './PageFreshness';
@@ -66,7 +69,7 @@ import {
   PAGE_DATA_MESSAGE, PAGE_DATA_SET_MESSAGE, PAGE_ESC_MESSAGE, PAGE_FETCH_MESSAGE, PAGE_FETCH_RESULT_MESSAGE,
   PAGE_CHATS_MESSAGE, PAGE_CHATS_RESULT_MESSAGE, PAGE_PROGRAM_MESSAGE, PAGE_PROGRAM_RESULT_MESSAGE,
   PAGE_PLAID_MESSAGE, PAGE_PLAID_RESULT_MESSAGE, PAGE_FILES_MESSAGE, PAGE_FILES_RESULT_MESSAGE,
-  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_COPY_MESSAGE, PAGE_COPY_RESULT_MESSAGE, MAX_PAGE_COPY, PAGE_COPY_KEY, PAGE_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
+  PAGE_OPEN_MESSAGE, PAGE_BLOCKED_MESSAGE, PAGE_COPY_MESSAGE, PAGE_COPY_RESULT_MESSAGE, MAX_PAGE_COPY, PAGE_COPY_KEY, PAGE_REFRESH_MESSAGE, PAGE_LISTENS_REFRESH_MESSAGE, PAGE_SESSION_START_MESSAGE, PAGE_SESSION_START_RESULT_MESSAGE, PAGE_THEME_MESSAGE, paneIsGlass, prepareHostedDocument, readThemeCss, watchThemeCss,
 } from './page-theme';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { pagesBridge } from './pages-bridge';
@@ -119,6 +122,10 @@ interface PageHostProps {
   onStartSession?: (req: PageStartSessionRequest) => boolean;
   /** Page settings' Edit in chat, the same as the library's (step 1 review). */
   onEditPage?: (page: PageSummary) => void;
+  /** Leave the page for this chat, on screen: a file opened from the chat beside a page shows there. */
+  onShowChat?: (sessionId: string) => void;
+  /** A phone's (or the phone app's own) connection, as the message box gets it: a lost one is said on the page. */
+  connection?: Pick<ConnectionStripProps, 'conversationStatus' | 'ownBackend' | 'onUsePhoneOnly'>;
   /** The app's open chats (id and name), for the page assistant's title, and to notice its chat was closed. */
   sessions?: ReadonlyArray<Pick<SessionInfo, 'id' | 'name'> & Partial<Pick<SessionInfo, 'provider' | 'cwd' | 'model' | 'providerType'>>>;
   /** A chat's permission mode and its cycle, from App (which owns every session's mode), for the page chat's chip. */
@@ -143,7 +150,7 @@ const PAGE_CHAT_FLOAT_WIDTH = 340;
 /** How long a page's further "Open this website?" asks are ignored after a Cancel. */
 const OPEN_QUIET_MS = 30_000;
 
-export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission, canAskAboutFiles = false }: PageHostProps) {
+export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onCreatePage, projectRoot = null, onStartSession, onEditPage, sessions, chatPermission, canAskAboutFiles = false, onShowChat, connection }: PageHostProps) {
   const dispatch = useArtifactDispatch();
   const open = useArtifactSelector((s) => s.pageViewOpen);
   const pageId = useArtifactSelector((s) => s.openPageId);
@@ -187,6 +194,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Page settings from the band, and the "Open this website?" ask (pages-finish
   // step 1). Both are about the page on screen.
   const [pageSettingsOpen, setPageSettingsOpen] = useState(false);
+  // It belongs to the page it was opened on: left set after a delete, it opened by itself on the next page.
+  useEffect(() => { setPageSettingsOpen(false); }, [pageId]);
   const [openAsk, setOpenAskState] = useState<string | null>(null);
   // WHY a ref too (design review 1, finding 13): "one ask at a time" must hold
   // between two messages in the same tick, before React has drawn the first.
@@ -320,6 +329,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const listOnTop = phoneLayout && asideShown && (!emptyPages || automationJobs.length > 0) && (pageId === null || phoneListOpen);
   const phoneSlide = listOnTop || !asideShown ? 'translateX(0)' : 'translateX(calc(-100% - var(--frame-edge, 10px)))';
   const frameRef = useRef<HTMLIFrameElement>(null);
+  // The frame that said it listens for the refresh button.
+  const refreshListenerRef = useRef<MessageEventSource | null>(null);
   // What the frame holds, to tell an outside change from the echo of its own save.
   const frameDataRef = useRef<string>('null');
   // WHY a ref beside the value: the message handler below must read the newest list without being rebuilt
@@ -411,6 +422,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         return;
       }
       if (d.type === PAGE_ESC_MESSAGE) { dismissTop(); return; }
+      if (d.type === PAGE_LISTENS_REFRESH_MESSAGE) { refreshListenerRef.current = e.source; return; }
       if (d.type === PAGE_OPEN_MESSAGE) { requestOpenRef.current(d.url); return; }
       if (d.type === PAGE_BLOCKED_MESSAGE) {
         const { kind, text } = d as { kind?: unknown; text?: unknown };
@@ -679,7 +691,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const chatInfo = chatSession ?? assistant.chats.find((c) => c.sessionId === chatSessionId);
   // Edit in chat (Page settings, the library): the page opens with its assistant open.
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
-  useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk, setChatOpen]);
+  // The page whose chat was just asked for by a button: its message box takes the cursor once it is there.
+  const [focusFor, setFocusFor] = useState<string | null>(null);
+  useEffect(() => { if (pageChatAsk > 0) { setChatOpen(true); setFocusFor(chatPageRef.current); } }, [pageChatAsk, setChatOpen]);
   const { forget: forgetAssistant } = assistant;
   // Keep my changes (pages sharing slice 5): "Update and keep my changes" opens this page's chat with the assistant's opening message
   // WAITING in the message box (never sent for the person), and Keep this version / Put back wait above the box.
@@ -693,7 +707,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const [keepMessage, setKeepMessage] = useState<{ pageId: string; text: string } | null>(null);
   const [draftTick, setDraftTick] = useState(0);
   /** Open this page's chat with a message waiting in its box. Never sent for the person. */
-  const askInChat = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setChatOpenBy((by) => ({ ...by, [summary.id]: true })); };
+  const askInChat = (text: string) => { if (!summary) return; setKeepMessage({ pageId: summary.id, text }); setFocusFor(summary.id); setChatOpenBy((by) => ({ ...by, [summary.id]: true })); };
   const onKeepChanges = (text: string) => { if (!summary) return; askInChat(text); setKeepPending(true); setKeepBump((n) => n + 1); };
   useEffect(() => {
     // Only into that page's own chat: the update can finish after another page is shown.
@@ -706,7 +720,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
   // A save that failed outranks a dropped pop-up; either one takes room above the page instead of covering it.
   const blockedShown = !saveProblem && load.state === 'ready' ? blocked : null;
-  const frameInset = bannerInset + (saveProblem || blockedShown ? noticeHeight : 0);
+  // A key the service turned away: said on the page, with the way to replace it.
+  const refusedKey = load.state === 'ready' && !saveProblem && !blockedShown && !awaitingApproval
+    ? summary?.connections?.find((c) => c.approved && c.keyRefused && (c.kind === 'key' || c.kind === 'device')) : undefined;
+  // Removing the permission makes the page ask again, and that card asks for a new key.
+  const askForNewKey = () => {
+    if (pageId === null || !refusedKey) return;
+    void pagesBridge()?.removeConnection?.(pageId, refusedKey.id).then(publishPages).catch((e: unknown) => announceFailed('ask for a new key', e));
+  };
+  const frameInset = bannerInset + (saveProblem || blockedShown || refusedKey ? noticeHeight : 0);
   // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
   // would retry a failed start by itself, over and over; a failure waits for Try again.
   const openAssistantRef = useRef(assistant.open);
@@ -759,7 +781,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   /** The band's refresh button is how a person asks the page for fresh
    *  information; the page hears it through `youcoded.onRefresh` (§5). */
   const askPageToRefresh = () => {
-    frameRef.current?.contentWindow?.postMessage({ type: PAGE_REFRESH_MESSAGE }, '*');
+    const frame = frameRef.current?.contentWindow;
+    // A page that only reads its folder when it opens is opened again; otherwise its button would do nothing.
+    if (frame !== refreshListenerRef.current && loadedPageRef.current?.connections?.some((c) => c.kind === 'files' && c.approved)) { setReloadTick((n) => n + 1); return; }
+    frame?.postMessage({ type: PAGE_REFRESH_MESSAGE }, '*');
   };
   // Stay mounted, hidden, while Office has documents open: unmounting an editor inside its
   // autosave window loses the last changes.
@@ -852,6 +877,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
         </span>}
       />}
 
+      {open && connection && <ConnectionStrip sessionId="" noDraft ownBackend={connection.ownBackend} onUsePhoneOnly={connection.onUsePhoneOnly}
+        conversationStatus={connection.conversationStatus === 'reconnecting' ? 'reconnecting' : undefined} />}
+
       {/* paddingTop: overflow-hidden would clip the panes' top outline on a phone. Inline because
           the unlayered `.screen-body { padding }` beats a Tailwind `pt-px`. */}
       <div data-tab-push className={`screen-body flex-1 min-h-0 flex${phoneLayout ? ' relative overflow-hidden' : ''}`}
@@ -942,7 +970,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {open && <>
           {saveProblem && <PageSaveNotice problem={saveProblem} top={bannerInset} onDiscard={discardSave} onHeight={setNoticeHeight} />}
           {blockedShown && <PageBlockedNotice words={blockedShown.words} top={bannerInset} onHeight={setNoticeHeight} onDismiss={() => setBlocked(null)}
-            onFix={blockedShown.error !== undefined && chatAvailable ? () => { askInChat(pageErrorDraft(blockedShown.error!)); setBlocked(null); } : undefined} />}
+            onFix={blockedShown.error !== undefined && chatAvailable ? () => askInChat(pageErrorDraft(blockedShown.error!)) : undefined} />}
+          {refusedKey && (refusedKey.kind === 'key' || refusedKey.kind === 'device') && <PageKeyNotice service={refusedKey.service} top={bannerInset} onHeight={setNoticeHeight}
+            onPaste={setUpHere() ? askForNewKey : undefined} />}
           {load.state === 'idle' && loaded && !failed && !isBuiltinBody && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
           {load.state === 'idle' && !loaded && <LoadingState what="pages" />}
@@ -961,7 +991,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'loading' && <LoadingState what={title} verb="Opening" />}
           {load.state === 'failed' && (
             <div className="p-6 max-w-xl mx-auto">
-              <ErrorState message={load.failure.message} onRetry={reload} moreActions={chatAvailable ? [
+              <ErrorState message={failedKind === 'damaged-data' && chatAvailable ? `${load.failure.message} Start empty keeps a copy of the old file first.` : load.failure.message} onRetry={reload} moreActions={chatAvailable ? [
                 { label: 'Fix in chat', onClick: () => askInChat(failedKind === 'damaged-data'
                   ? 'This page’s saved entries (data.json) can’t be read. Please repair the file without losing any entries.'
                   : 'This page’s page.json file can’t be read. Please fix it.') },
@@ -1026,7 +1056,10 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
-              onHide={() => setChatOpen(false)}
+              onHide={() => { setFocusFor(null); setChatOpen(false); }}
+              // Not before the waiting draft is in the box: the pane is drawn again then.
+              wantFocus={focusFor === summary.id && !keepMessage} onFocused={() => setFocusFor(null)}
+              onOpenFile={chatSessionId && chatSession && onShowChat ? () => onShowChat(chatSessionId) : undefined}
               notice={<>
                 <PageNotesStrip control={pageNotes} sessionId={chatSessionId} onNewChat={() => { void assistant.startNew(); }} />
                 {keepPending && <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} />}
@@ -1054,7 +1087,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     </div>
     <PageSettingsDialog page={pageSettingsOpen ? summary : null} onClose={() => setPageSettingsOpen(false)} // Connect closes settings; a different page id (Open in Automations) also opens that page.
       onConnect={(id) => { setPageSettingsOpen(false); if (id !== pageId) dispatch({ type: 'PAGE_OPENED', pageId: id }); }}
-      onEdit={onEditPage ? (p) => { setPageSettingsOpen(false); onEditPage(p); } : undefined} />
+      onEdit={onEditPage ? (p) => { setPageSettingsOpen(false); onEditPage(p); } : undefined}
+      onOpenOnPhone={setUpHere() ? () => { setPageSettingsOpen(false); window.dispatchEvent(new CustomEvent(OPEN_REMOTE_ACCESS_EVENT)); } : undefined} />
     <PageFileChooser page={chooser ? summary : null} mode={chooser}
       onChoose={(c) => {
         const call = chooserCallRef.current;

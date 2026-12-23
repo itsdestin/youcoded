@@ -395,7 +395,7 @@ function AppInner() {
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const places = useAppPlaces();
   const {
-    settingsOpen, setSettingsOpen, closeSettings, syncAutoOpen, setSyncAutoOpen, providersAutoOpen, setProvidersAutoOpen,
+    settingsOpen, setSettingsOpen, closeSettings, syncAutoOpen, setSyncAutoOpen, remoteAutoOpen, setRemoteAutoOpen, providersAutoOpen, setProvidersAutoOpen,
     assistantPageAutoOpen, setAssistantPageAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
     setMarketplaceInitialType, marketplaceInitialDetailId, setMarketplaceInitialDetailId, openMarketplace,
     openMarketplaceDetail, clearMarketplaceInitialDetail,
@@ -2652,6 +2652,8 @@ function AppInner() {
         settingsBadge={settingsBadge}
         settingsDangerBadge={settingsDangerBadge} projectRoot={currentSession?.cwd ?? null}
         canAskAboutFiles={!!currentSession && !isShellSession}
+        connection={phoneConnection}
+        onShowChat={(id) => { handleSelectSession(id); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }}
         onCreatePage={() => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' })}
         // A page's button opens the same dialog with its message waiting; nothing is sent until Start. Refused while it is open.
         onStartSession={offerPageSession}
@@ -2710,6 +2712,8 @@ function AppInner() {
         onOpenClaudePreferences={() => { setSettingsOpen(false); setPreferencesOpen(true); }}
         syncAutoOpen={syncAutoOpen}
         onSyncAutoOpenHandled={() => setSyncAutoOpen(false)}
+        remoteAutoOpen={remoteAutoOpen}
+        onRemoteAutoOpenHandled={() => setRemoteAutoOpen(false)}
         providersAutoOpen={providersAutoOpen}
         onProvidersAutoOpenHandled={() => setProvidersAutoOpen(false)}
         assistantPageAutoOpen={assistantPageAutoOpen}

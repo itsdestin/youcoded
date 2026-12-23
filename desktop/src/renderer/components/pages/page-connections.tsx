@@ -18,7 +18,7 @@ import { pagesBridge as bridge } from './pages-bridge';
 /** Keys, programs and folders are set up on the computer only. WHY Android too: the app's own page on the phone reaches
  *  its backend the way a paired phone does, so main refuses a key or a program from it; the card must not offer them.
  *  `?pagesPhone=1` shows the phone state. */
-function setUpHere(): boolean {
+export function setUpHere(): boolean {
   if (isWorkbenchMode() && new URLSearchParams(location.search).get('pagesPhone') === '1') return false;
   return !isRemoteMode() && !isAndroid();
 }

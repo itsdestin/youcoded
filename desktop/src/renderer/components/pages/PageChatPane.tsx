@@ -58,13 +58,18 @@ interface PageChatPaneProps {
   /** A standing notice just above the message box. Part of the bottom strip, so messages end above it. */
   notice?: React.ReactNode;
   className?: string;
+  /** A button asked for this chat: put the cursor in its message box once there is one. */
+  wantFocus?: boolean;
+  onFocused?: () => void;
+  /** The person opened a file here. This small chat has no room for the viewer. */
+  onOpenFile?: () => void;
   /** Size and place, from the host. */
   style?: React.CSSProperties;
 }
 
 type Popover = 'chats' | 'versions' | null;
 
-export function PageChatPane({ page, sessionId, chat, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, className = '', style }: PageChatPaneProps) {
+export function PageChatPane({ page, sessionId, chat, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, notice, wantFocus, onFocused, onOpenFile, className = '', style }: PageChatPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover>(() => (workbenchPageVersionsOpen() ? 'versions' : null));
@@ -89,10 +94,20 @@ export function PageChatPane({ page, sessionId, chat, sessionName, status, error
 
   const { inputBarRef, getSessionState, onSendBlocked, queueActions } = useSideChat(sessionId, chat?.provider, openTerminalView);
 
+  // WHY a short wait: a popup the button was in is still closing. A phone is left alone by focusAfterSwitch.
+  const onFocusedRef = useRef(onFocused);
+  onFocusedRef.current = onFocused;
+  useEffect(() => {
+    if (!wantFocus || !sessionId || status !== 'ready') return;
+    const t = setTimeout(() => { inputBarRef.current?.focusAfterSwitch(true); onFocusedRef.current?.(); }, 250);
+    return () => clearTimeout(t);
+  }, [wantFocus, sessionId, status, inputBarRef]);
+  const surface = React.useMemo(() => ({ ...COMPACT, onOpenFile }), [onOpenFile]);
+
   const starting = status === 'starting' || (status === 'idle' && !sessionId);
 
   return (
-    <CompactSurfaceContext.Provider value={COMPACT}>
+    <CompactSurfaceContext.Provider value={surface}>
       {/* WHY no position class here: the host's layout gives one (relative beside the page, absolute over it);
           two would fight, and `relative` won — the floating card and the phone sheet landed top-left. */}
       <div ref={paneRef} className={`page-chat-pane overflow-hidden select-none ${className}`}

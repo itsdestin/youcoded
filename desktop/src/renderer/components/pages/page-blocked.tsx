@@ -56,3 +56,17 @@ export function PageBlockedNotice({ words, top, onHeight, onDismiss, onFix }: { 
     </div>
   );
 }
+
+/** A saved key the service or device turned away. Without `onPaste` this screen cannot take one (a phone). */
+export function PageKeyNotice({ service, top, onHeight, onPaste }: { service: string; top: number; onHeight: (px: number) => void; onPaste?: () => void }) {
+  const boxRef = useNoticeHeight(onHeight);
+  return (
+    <div ref={boxRef} className="absolute inset-x-0 z-10 p-3" style={{ top }} data-page-key-refused>
+      <div className="bg-panel rounded-lg">
+        <Callout tone="warning" role="status" compact actions={onPaste ? <Button size="sm" onClick={onPaste}>Paste a new key</Button> : undefined}>
+          {onPaste ? `${service} refused your saved key.` : `${service} refused your saved key. Open this page on your computer to paste a new one.`}
+        </Callout>
+      </div>
+    </div>
+  );
+}
