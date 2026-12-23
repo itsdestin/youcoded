@@ -1007,7 +1007,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
-          if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
+          const newer = activeSessionRef.current === sessionId ? saved.sync() : null; // typed beside a page since
+          if (activeSessionRef.current !== sessionId || (newer ? newer.text.trim() || newer.attachments.length : (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length)) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;
           }

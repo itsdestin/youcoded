@@ -142,6 +142,21 @@ describe('words sent or erased in another box do not come back', () => {
     expect(t.box('main').value).toBe('newer words');
   });
 
+  it('a send that fails while the box is covered does not replace the newer words', async () => {
+    let answer!: (r: unknown) => void;
+    (window as any).claude.native.send = vi.fn(() => new Promise((r) => { answer = r; }));
+    const t = setup();
+    t.type('main', 'old');
+    fireEvent.keyDown(t.box('main'), { key: 'Enter' });
+    expect(t.box('main').value).toBe('');
+    t.show('a', 'a', true);
+    t.type('side', 'newer words');
+    t.show('a', null, true);
+    await act(async () => { answer({ status: 'failed', reason: 'refused' }); });
+    t.show('a');
+    expect(t.box('main').value).toBe('newer words');
+  });
+
   it('a saved copy that was merely lost is still given back from memory', () => {
     const t = setup();
     t.type('main', 'keep me');
