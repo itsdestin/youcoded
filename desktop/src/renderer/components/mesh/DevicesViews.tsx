@@ -11,9 +11,10 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Toggle } from '../settings-toggle';
 import { Button, Callout, Checkbox, ErrorState, LoadingState, Menu, MenuItem, OneJobCard, OneJobText, Pill, SectionLabel, SettingRow, TextInput } from '../ui';
 import { useState } from 'react';
-import { CARD_LEVEL_1 } from '../ui';
+import { CARD_LEVEL_1, CARD_LEVEL_2 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
-import { agoText, combineIntroFor, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
+import { switchWords, agoText, combineIntroFor, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
+import { formatBytes } from '../../../shared/format-bytes';
 
 const Gear = () => (
   <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -63,7 +64,7 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
-export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog }: { devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
+export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, hereExtra }: { hereExtra?: React.ReactNode; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
   if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
@@ -90,7 +91,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog }:
       {/* design-2 S-2: a phone that lost its key shows a red box IN PLACE of its own row, with Pair again at the bottom (no extra right margin: his mark) */}
       {here && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{onRepair
         ? <Callout tone="danger" title={<span className="flex items-center gap-2"><span data-testid="repair-dot" className="w-2 h-2 rounded-full shrink-0 bg-red-500" />{here.name} · {repairWords.box}</span>} actionsPlacement="below" actions={<Button size="sm" onClick={onRepair}>{repairWords.pairAgain}</Button>}>{repairWords.detail}</Callout>
-        : row(here)}</section>}
+        : <div className="space-y-2">{row(here)}{hereExtra}</div>}</section>}
       {others.length > 0 && <section><SectionLabel className="mb-2">{W.otherDevices}</SectionLabel><div className="space-y-2">{others.map(row)}</div></section>}
     </div>
   );
@@ -99,6 +100,12 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog }:
 /** The same-wifi switch (design-2 S-4). Shown only when the engine says it is `available`, so shipped builds do not show it until release. */
 export function DirectRow({ enabled, busy, onToggle }: { enabled: boolean; busy: boolean; onToggle: () => void }) {
   return <SettingRow variant="item" title={directWords.title} description={directWords.description} control={<Toggle enabled={enabled} disabled={busy} label={directWords.title} onToggle={onToggle} />} />;
+}
+
+/** "Save old chats in full" (computers) and "Enable cloud caching?" (one value for every device): drawn like the same-wifi switch. */
+export function SwitchRow({ kind, enabled, busy, bytes, onToggle }: { kind: 'cache' | 'old'; enabled: boolean; busy: boolean; bytes?: number; onToggle: () => void }) {
+  const title = kind === 'cache' ? switchWords.cacheTitle : switchWords.oldTitle;
+  return <SettingRow variant="item" title={title} description={kind === 'cache' ? switchWords.cacheBody : switchWords.oldBody(bytes ? formatBytes(bytes, { trimZero: true, kbDecimals: 0 }) : undefined)} control={<Toggle enabled={enabled} disabled={busy} label={title} onToggle={onToggle} />} />;
 }
 
 /** The small window before the computer's own network question (design-2 S-5): only Windows and Mac ask one. */
@@ -183,13 +190,25 @@ export function JoinTypeBody({ value, onChange, onJoin, busy, failure, onReport 
 
 const BigNumber = ({ n }: { n: string }) => <div className="bg-inset border border-edge-dim rounded-lg py-3 text-center text-2xl font-semibold tracking-widest text-fg" aria-label={`Matching number ${n}`}>{n}</div>;
 
-/** The number and the question. On the device already in the set it names the new device; the new device confirms on this same card without a name
- *  (WHY: it cannot tell which of the other devices is showing the number, so it says only "the other device"). */
-export function NumberAskBody({ name, number, onAdd, onCancel, busy }: { name?: string; number: string; onAdd: () => void; onCancel: () => void; busy: boolean }) {
+/** Everyone who will be paired together, one per line in one box. */
+function Network({ names }: { names: string[] }) {
+  return (
+    <div className="space-y-2">
+      <OneJobText><p>{W.pairNetwork}</p></OneJobText>
+      <ul className={`${CARD_LEVEL_2} rounded-lg px-3 py-1.5`}>{names.map((n, i) => <li key={`${i}:${n}`} className="py-1 text-xs text-fg">{n}</li>)}</ul>
+    </div>
+  );
+}
+
+/** The number and the question, the same on both devices: each names the other one.
+ *  WHY the unnamed words stay for a missing name: the joining device is not yet told which device shows the code, and none may be guessed. */
+export function NumberAskBody({ name, number, network, onAdd, onCancel, busy }: { name?: string; number: string; network?: string[]; onAdd: () => void; onCancel: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button onClick={onAdd} disabled={busy}>{W.askAdd}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText><p>{name === undefined ? W.waitBody : <><span className="text-fg font-medium">{name}</span>{W.askAfterName}</>}</p></OneJobText>
+      <OneJobText><p>{name === undefined ? W.waitBody : <>Pair <span className="text-fg font-bold">{name}</span>? {W.pairAsk}</>}</p></OneJobText>
       <BigNumber n={number} />
+      {/* only when it brings in more than the two devices at hand: that is what "additional paired devices" is about */}
+      {network && network.length > 2 && <Network names={network} />}
     </OneJobCard>
   );
 }

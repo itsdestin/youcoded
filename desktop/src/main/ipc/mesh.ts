@@ -54,7 +54,7 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_RESETUP_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.resetupProject(typeof req?.project === 'string' ? req.project : ''), { ok: false as const, failure: { reason: 'off' } }) }),
   // WHY a list: a window opened (or reloaded) after a copy began, or an app restarted with a copy carrying on by itself, asks for the copies in flight once and then follows the events.
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_ACTIVE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.fetchProjectActive(), { jobs: [] }) }),
-  defineChannel({ name: IPC.MESH_FETCH_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.fetchProject(typeof req?.chatId === 'string' ? req.chatId : ''), OFF) }),
+  defineChannel({ name: IPC.MESH_FETCH_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => { const id = typeof req?.chatId === 'string' ? req.chatId : ''; return req?.existing === 'combine' || req?.existing === 'apart' ? ui.fetchProject(id, req.existing) : ui.fetchProject(id); }, OFF) }),
   // WHY (live run 18: the renderer's console line never reached desktop.log): the one line that proves a chat switched to its project's files. Nothing is passed in, so no chat text or name can reach the log; with the Mesh off it does nothing.
   defineChannel({ name: IPC.MESH_NOTE_SWITCHED, kind: 'handle', remoteAllowed: false, handler: () => { if (!activeMeshUi()) return { ok: false }; log('INFO', 'Mesh', 'project-switched'); return { ok: true }; } }),
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_CANCEL, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.cancelFetchProject(typeof req?.job === 'string' ? req.job : ''), { ok: false }) }),
@@ -77,6 +77,8 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_MAKE_SUPER_HOST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.makeSuperHost(), OFF) }),
   defineChannel({ name: IPC.MESH_REMOVE_SUPER_HOST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.stopSuperHost(), OFF) }),
   defineChannel({ name: IPC.MESH_DIRECT_SET, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.directSet(req?.enabled === true), { enabled: false, available: false }) }),
+  defineChannel({ name: IPC.MESH_SET_CLOUD_CACHING, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.setCloudCaching(req?.on === true), OFF) }),
+  defineChannel({ name: IPC.MESH_SET_KEEP_OLD_CHATS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.setKeepOldChats(req?.on === true), OFF) }),
   // Windows and macOS only: nothing listens until the person has answered the network-access window once. Window-only; with the Mesh off the answer is `shown: false` and nothing is saved.
   defineChannel({ name: IPC.MESH_DIRECT_ASK_SHOWN, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.directAskShown(), { shown: false }) }),
   defineChannel({ name: IPC.MESH_DIRECT_ASK_SHOWN_SET, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.setDirectAskShown(req?.shown !== false), { shown: false }) }),

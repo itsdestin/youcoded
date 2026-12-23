@@ -119,9 +119,11 @@ export const W = {
   joinButton: 'Join',
   joinWaitingCamera: 'Opening the camera',
 
-  askTitle: 'Add this device?',
-  askAfterName: ' wants to join your devices. Check that it shows this number.',
-  askAdd: 'Add this device',
+  // Destin's words, mesh deck round 3 (the pairing screen on both devices)
+  askTitle: 'Pair this device?',
+  pairAsk: 'It should show this number:',
+  pairNetwork: 'This will unify additional paired devices into a network consisting of:',
+  askAdd: 'Pair',
   cancel: 'Cancel',
   waitTitle: 'Join your devices',
   waitBody: 'Check that the other device shows this number.',
@@ -314,6 +316,7 @@ export const problemWords = {
 /** The sentence for one reason code. */
 export function problemLine(reason: string, deviceName?: string): string {
   const P = problemWords;
+  if (reason === 'diverged') return sameProjectWords.diverged;
   if (reason === 'file-over-limit') return P.overLimit;
   if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
   if (reason === 'repair-postponed') return P.repairPostponed;
@@ -547,3 +550,55 @@ export const directWords = {
   continue: 'Continue',
   cancel: 'Cancel',
 } as const;
+
+// ── Destin's words from mesh deck rounds 3 to 5. Do not reword or shorten any of them (feature-flow: his quoted words are exact). ──
+
+/** A device that was away longer than the relay keeps things (90 days). */
+export const awayWords = {
+  title: (noun: string) => `Pair this ${noun} again`,
+  body: (noun: string) => `This ${noun} was disconnected from a paired network for more than 90 days. You must pair it again to access new chats and files on your other devices. Existing chats and projects remain on this device.`,
+};
+/** The window on a device that followed a join. */
+export const pairedWords = { title: 'New devices paired', lead: (noun: string) => `This ${noun} is now paired with:` };
+/** The two switches on the Devices screen. */
+export const switchWords = {
+  allDevices: 'All your devices',
+  cacheTitle: 'Enable cloud caching?',
+  cacheBody: 'Temporarily hold your encrypted messages on YouCoded’s server if any of your devices are offline, so they can catch up later. All content is deleted immediately upon confirmation of delivery to all devices.',
+  oldTitle: 'Save old chats in full',
+  oldBody: (figure?: string) => `Lets you open what sub-agents did in old chats while your other devices are off.${figure ? ` Uses about ${figure}.` : ''}`,
+};
+/** A chat's second version, on its Resume card. */
+export const versionWords = {
+  title: 'Second version',
+  popup: 'A copy of this conversation was continued differently on another device. You may read the outdated copy here.',
+  titleSeveral: 'Other versions',
+  popupSeveral: 'Copies of this conversation were continued differently on other devices. You may read the outdated copies here.',
+  read: 'Read it',
+  resume: 'Resume conversation',
+  remove: 'Delete',
+  cancel: 'Cancel',
+  confirmTitle: 'Delete this version?',
+  confirmBody: 'It will be deleted from all of your devices. This can’t be undone. The original conversation isn’t affected.',
+  subtitle: (device?: string, day?: string) => `Read only.${device && day ? ` ${device}, last updated ${day}.` : ''}`,
+};
+/** The strip above the message box for a chat that moved here and cannot run yet. */
+export const stuckWords = {
+  signedOut: (noun: string) => `Claude isn’t signed in on this ${noun}.`,
+  signIn: 'Sign in',
+  sendBack: (device: string) => `Send back to ${device}`,
+  downloading: 'Downloading messages...',
+  failed: 'This device couldn’t start this chat.',
+  failedShort: 'Chat failed',
+};
+
+/** "Is this the same project?" (approved, project-copy P-8), asked before a copy lands on a folder that is there, and about two copies that share no history. */
+export const sameProjectWords = {
+  diverged: 'These copies have diverged',
+  title: 'Is this the same project?',
+  has: (name: string, device: string) => `This device already has a project called “${name}”, and so does ${device}.`,
+  combined: 'If they are the same project, they are combined and no file is replaced.',
+  apart: (name: string, device: string) => `If not, the copy from ${device} is kept apart as “${name} (from ${device})”.`,
+  yes: 'Yes, the same project',
+  no: 'No or not sure, keep both',
+};

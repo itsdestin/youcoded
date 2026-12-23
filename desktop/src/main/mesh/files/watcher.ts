@@ -14,6 +14,8 @@ import chokidar from 'chokidar';
 import fs from 'fs';
 import path from 'path';
 import { isOutOfWatchScope } from '../../sync-spaces/engine';
+import { DEFAULT_IGNORED_DIR_NAMES } from '../../sync-spaces/guards';
+import { MAYBE_GENERATED } from './generated';
 import { reportFailure } from '../../report-failure';
 import { ProjectRootGone } from './project';
 
@@ -245,13 +247,16 @@ export class ProjectWatcher {
   }
 }
 
+// WHY not the ordinary words: a person's own "build" or "out" folder syncs (generated.ts); the generated ones arrive in `ignoredDirs`
+const SKIPPED_BY_NAME: ReadonlySet<string> = new Set([...DEFAULT_IGNORED_DIR_NAMES].filter((d) => !MAYBE_GENERATED.includes(d)));
+
 /** The real watch: chokidar, with the same scope rule as the older sync and a count of what it watches. */
 function chokidarSource(o: ProjectWatcherOptions): (root: string, h: WatchHandlers) => WatchSource {
   return (root, h) => {
     const budget = o.budget ?? 50_000; const seen = new Set<string>(); let scanning = true; let over = false;
     const watcher = chokidar.watch(root, {
       ignored: (p: string, stats?: fs.Stats) => {
-        if (isOutOfWatchScope(root, o.ignoredDirs ?? new Set(), p, stats)) return true;
+        if (isOutOfWatchScope(root, o.ignoredDirs ?? new Set(), p, stats, SKIPPED_BY_NAME)) return true;
         if (scanning && stats && !seen.has(p)) { if (seen.size >= budget) { over = true; return true; } seen.add(p); }
         return false;
       },

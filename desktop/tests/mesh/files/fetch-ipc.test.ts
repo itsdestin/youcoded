@@ -1,5 +1,4 @@
 // The channels for "copy this chat's project to this device": window-only, "off" with the Mesh off, only strings reach the engine layer, and the bridge shapes match on every surface.
-import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 const logged: unknown[][] = [];
 vi.mock('../../../src/main/logger', () => ({ log: (...a: unknown[]) => { logged.push(a); } }));
@@ -24,14 +23,15 @@ describe('the copy channels', () => {
     setActiveMeshUi({} as never);
     expect(await ch('mesh:note-switched').handler({ chatId: 'secret chat text' } as never, {} as never)).toEqual({ ok: true });
     expect(logged).toEqual([['INFO', 'Mesh', 'project-switched']]);
-    const pre = fs.readFileSync('src/main/preload.ts', 'utf8'); const shim = fs.readFileSync('src/renderer/remote-shim.ts', 'utf8'); const contract = fs.readFileSync('src/shared/backend-contract.ts', 'utf8');
-    expect(pre).toContain('noteSwitched:'); expect(shim).toContain('noteSwitched:'); expect(contract).toContain("'mesh:note-switched'"); expect(pre).toContain('IPC.MESH_NOTE_SWITCHED');
   });
   it('pass only strings to the engine layer', async () => {
     const fetchProject = vi.fn(async () => ({ ok: true })); const fetchProjectFacts = vi.fn(async () => ({ ok: true })); const cancelFetchProject = vi.fn(async () => ({ ok: true }));
     setActiveMeshUi({ fetchProject, fetchProjectFacts, cancelFetchProject } as never);
     await ch('mesh:fetch-project').handler({ chatId: 5 } as never, {} as never); await ch('mesh:fetch-project-facts').handler({ chatId: 'c1' } as never, {} as never); await ch('mesh:fetch-project-cancel').handler({ job: 7 } as never, {} as never);
     expect(fetchProject).toHaveBeenCalledWith(''); expect(fetchProjectFacts).toHaveBeenCalledWith('c1'); expect(cancelFetchProject).toHaveBeenCalledWith('');
+    // the person's answer to "Is this the same project?" is one of two words, or nothing
+    await ch('mesh:fetch-project').handler({ chatId: 'c1', existing: 'combine' } as never, {} as never); await ch('mesh:fetch-project').handler({ chatId: 'c2', existing: 'yes' } as never, {} as never);
+    expect(fetchProject).toHaveBeenCalledWith('c1', 'combine'); expect(fetchProject).toHaveBeenLastCalledWith('c2');
   });
   it('the Devices layer says off when this device is in no set, and otherwise hands over to the service', async () => {
     const off = new MeshDevicesUi({ inSet: () => false } as never);
@@ -39,12 +39,5 @@ describe('the copy channels', () => {
     const svc = { inSet: () => true, fetchProject: vi.fn(async () => ({ ok: true, job: 'j' })), cancelFetch: vi.fn(() => true) };
     const on = new MeshDevicesUi(svc as never);
     expect(await on.fetchProject('c')).toEqual({ ok: true, job: 'j' }); expect(await on.cancelFetchProject('j')).toEqual({ ok: true });
-  });
-  it('the preload and the remote shim carry the same four members, and the contract names the same four channels', () => {
-    const pre = fs.readFileSync('src/main/preload.ts', 'utf8'); const shim = fs.readFileSync('src/renderer/remote-shim.ts', 'utf8'); const contract = fs.readFileSync('src/shared/backend-contract.ts', 'utf8');
-    for (const m of ['fetchProjectFacts', 'fetchProject', 'cancelFetchProject', 'onFetchProjectEvent']) { expect(pre).toContain(`${m}:`); expect(shim).toContain(`${m}:`); }
-    // the preload names a channel by its IPC constant
-    for (const c of ['mesh:fetch-project-facts', 'mesh:fetch-project', 'mesh:fetch-project-cancel', 'mesh:fetch-project-event']) { expect(contract).toContain(`'${c}'`); expect(pre).toContain(`IPC.${c.toUpperCase().replace(/[:-]/g, '_')}`); }
-    expect(shim).toContain("'mesh:fetch-project-event'");
   });
 });

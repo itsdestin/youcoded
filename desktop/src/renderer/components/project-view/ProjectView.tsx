@@ -2,12 +2,13 @@
 // Conversations, Instructions & memories) and their overlays. Renders nothing while closed.
 // z-40, the SCREEN layer shared with Marketplace and Library: screens sit BELOW every L1-L4
 // overlay, so a toast or context menu stays visible. Do not raise it; fix the overlay instead.
+import { useMeshPaired } from '../mesh/use-mesh-paired';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
 import { announceFailed } from '../../utils/announce';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
@@ -267,7 +268,10 @@ export function ProjectView(props: ProjectViewProps) {
   const [removeError, setRemoveError] = useState<string | null>(null);
 
   // Per-project sync state for the hero and switcher.
-  const [syncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
+  const [hostSyncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
+  // paired devices: no "Sync is turned off" marks (sync-dot-state.ts). null = not answered yet, treated as paired so the false line never flashes
+  const paired = useMeshPaired();
+  const syncStatus = useMemo(() => (hostSyncStatus ? { ...hostSyncStatus, meshPaired: paired !== false } : null), [hostSyncStatus, paired]);
   // "Add a project" popup.
   const [addOpen, setAddOpen] = useState(false);
   // Turn-on-sync popup for the active project.

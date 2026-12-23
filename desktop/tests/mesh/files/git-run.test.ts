@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { describe, expect, it } from 'vitest';
-import { CarrierGit, writeHardenedAttributes, NEUTRALISED_KEYS, parseGitVersion, versionAtLeast, MIN_GIT_VERSION } from '../../../src/main/mesh/files/git-run';
+import { CarrierGit, writeHardenedAttributes, NEUTRALISED_KEYS, parseGitVersion, versionAtLeast, MIN_GIT_VERSION, noteGitVersion } from '../../../src/main/mesh/files/git-run';
 import { tmp } from '../helpers';
 
 const plain = (cwd: string, args: string[], env: Record<string, string> = {}): string => execFileSync('git', args, { cwd, env: { PATH: process.env.PATH!, HOME: process.env.HOME!, GIT_CONFIG_GLOBAL: '/dev/null', ...env }, encoding: 'utf8' });
@@ -87,12 +87,9 @@ describe('git version gate', () => {
     expect(parseGitVersion('git version 2.43.0.windows.1')).toEqual([2, 43, 0]);
     expect(parseGitVersion('nonsense')).toBeNull();
   });
-  it('2.45.1 and later pass, earlier refuse', () => {
-    expect(versionAtLeast([2, 45, 1], MIN_GIT_VERSION)).toBe(true);
-    expect(versionAtLeast([2, 56, 0], MIN_GIT_VERSION)).toBe(true);
-    expect(versionAtLeast([2, 45, 0], MIN_GIT_VERSION)).toBe(false);
-    expect(versionAtLeast([2, 39, 9], MIN_GIT_VERSION)).toBe(false);
-    expect(versionAtLeast([1, 99, 99], MIN_GIT_VERSION)).toBe(false);
+  it('the git that supported systems ship is enough: Ubuntu 22.04, Debian 12, macOS', () => {
+    for (const has of ['git version 2.34.1', 'git version 2.39.5', 'git version 2.39.5 (Apple Git-154)', 'git version 2.43.0', 'git version 2.56.0']) expect(versionAtLeast(parseGitVersion(has)!, MIN_GIT_VERSION), has).toBe(true);
+    for (const has of ['git version 2.33.9', 'git version 2.30.2', 'git version 1.99.99']) expect(versionAtLeast(parseGitVersion(has)!, MIN_GIT_VERSION), has).toBe(false);
   });
 });
 
@@ -119,5 +116,14 @@ describe('phone runtime variables reach the carrier git (A6)', () => {
       process.env.YOUCODED_ETC = dir; process.env.GIT_EXEC_PATH = dir;
       expect(await new CarrierGit({ gitDir: path.join(dir, 'no'), cwd: dir }).out(['--exec-path'])).toBe(dir);
     } finally { for (const [k, v] of [['YOUCODED_ETC', saved.e], ['GIT_EXEC_PATH', saved.x]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  });
+});
+
+describe('a git from before core.fsync', () => {
+  it('is told to flush new objects by the old name, and a newer one is not', () => {
+    noteGitVersion([2, 34, 1]);
+    expect(CarrierGit.fullArgs(['add'])).toContain('core.fsyncObjectFiles=true');
+    noteGitVersion([2, 36, 0]);
+    expect(CarrierGit.fullArgs(['add'])).not.toContain('core.fsyncObjectFiles=true');
   });
 });

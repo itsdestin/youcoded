@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
+import { useChatStuck } from '../../state/chat-stuck';
+import { StuckStrip } from './StuckStrip';
 import { isGone, subscribeEnded } from '../../state/chat-draft';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
 import type { MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
@@ -110,6 +112,9 @@ function useDelayed(on: boolean, ms: number): boolean {
 /** The band above the message box for a watched chat. Draws nothing when everything is normal (live, or not a watched chat). */
 export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
+  const stuck = useChatStuck(sessionId);
+  // a chat that moved here and cannot run speaks first: it is this device's own chat now
+  if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.
   return watch && sessionId ? <WatchStripBody sessionId={sessionId} watch={watch} /> : null;
 }

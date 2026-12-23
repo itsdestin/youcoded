@@ -14,11 +14,11 @@ describe('unsafe names (G-1: nothing may be written outside the project or into 
     ['.youcoded/sync.git/config', 'app folder'], ['.YouCoded/x', 'app folder case'], ['YOUCOD~1/x', 'app folder short name'],
     ['../escape.txt', 'dot-dot'], ['a/../../b', 'dot-dot inside'], ['./a', 'dot'], ['/etc/passwd', 'absolute'], ['a\\b', 'backslash'], ['C:/x', 'drive'],
     ['a//b', 'empty component'], ['', 'empty'], ['a\0b', 'NUL'],
-    ['node_modules/x/index.js', 'skipped folder'], ['build/out.js', 'skipped folder 2'], ['a/__pycache__/x.pyc', 'skipped folder nested'],
+    ['node_modules/x/index.js', 'skipped folder'],  ['a/__pycache__/x.pyc', 'skipped folder nested'],
     ['x'.repeat(1100), 'too long'],
   ];
   for (const [p, why] of bad) it(`refuses ${JSON.stringify(p.length > 40 ? p.slice(0, 20) + '...' : p)} (${why})`, () => { expect(unsafeNameReason(p)).not.toBeNull(); });
-  const good = ['a.txt', 'docs/readme.md', 'build', '.gitignore', '.github/workflows/ci.yml', 'my.git/x', 'gitignore/x', 'a b/c d.txt', 'ünï/çödé.md'];
+  const good = ['a.txt', 'docs/readme.md', 'build', 'build/out.js', '.gitignore', '.github/workflows/ci.yml', 'my.git/x', 'gitignore/x', 'a b/c d.txt', 'ünï/çödé.md'];
   for (const p of good) it(`allows ${p}`, () => { expect(unsafeNameReason(p)).toBeNull(); });
   it('a FILE named like a skipped folder is allowed (only folders are skipped)', () => { expect(unsafeNameReason('docs/build')).toBeNull(); });
   it('folding sees through case, form and trailing marks', () => { expect(foldComponent('.GIT. ')).toBe('.git'); expect(foldComponent('Ａ')).toBe('a'); });
@@ -42,14 +42,17 @@ describe('size and shape caps', () => {
   it('folders nested too deep are refused', () => { expect(scanTree([file(Array(70).fill('d').join('/') + '/f')]).issues.some((i) => i.code === 'too-deep')).toBe(true); });
 });
 
-describe('case and form collisions (only where the file system folds names)', () => {
-  it('two entries that differ by case collide where names fold', () => {
-    const s = scanTree([file('A.txt'), file('a.txt')], { foldsNames: true });
-    expect(s.issues.map((i) => i.code)).toContain('collision');
+describe('two names one for a file system that folds names (only there)', () => {
+  const scan = (names: string[], setAside?: string[]) => scanTree(names.map((n) => file(n)), { foldsNames: true, ...(setAside ? { setAside: new Set(setAside) } : {}) });
+  it('one is set aside and the update is not refused', () => {
+    expect(scan(['A.txt', 'a.txt', 'b.txt'])).toMatchObject({ issues: [], unwritable: ['a.txt'], aside: ['a.txt'] });
+    expect(scan(['A.txt', 'a.txt'], ['A.txt'])).toMatchObject({ unwritable: ['A.txt'] });
   });
-  it('NFC and NFD forms collide', () => { expect(scanTree([file('\u00e9.txt'), file('e\u0301.txt')], { foldsNames: true }).issues.length).toBeGreaterThan(0); });
-  it('a file and a folder of the same folded name collide', () => { expect(scanTree([file('Docs'), file('docs/x')], { foldsNames: true }).issues.length).toBeGreaterThan(0); });
-  it('the same entries are fine where names do not fold (Linux)', () => { expect(scanTree([file('A.txt'), file('a.txt')], { foldsNames: false }).issues).toEqual([]); });
+  it('NFC and NFD forms, and a file against a folder, are the same', () => {
+    expect(scan(['\u00e9.txt', 'e\u0301.txt']).aside).toHaveLength(1);
+    expect(scan(['Docs', 'docs/x', 'docs/y']).aside).toEqual(['docs/x', 'docs/y']);
+  });
+  it('the same entries are fine where names do not fold (Linux)', () => { expect(scanTree([file('A.txt'), file('a.txt')], { foldsNames: false })).toMatchObject({ issues: [], aside: [] }); });
 });
 
 describe('never-sync paths are dropped inbound, case-insensitively (G-7, D-11)', () => {
@@ -83,4 +86,11 @@ describe('parsing', () => {
     ]);
   });
   it('an unreadable listing is an error, not a guess', () => { expect(() => parseLsTree('garbage\0')).toThrow(); });
+});
+
+describe('a huge .gitattributes', () => {
+  it('is refused under any spelling, long before the file size cap; a real one is not', () => {
+    for (const name of ['.gitattributes', 'sub/.GitAttributes']) expect(scanTree([file(name, { size: 2 * 1024 * 1024 })]).issues.map((i) => i.code), name).toEqual(['too-big']);
+    expect(scanTree([file('.gitattributes', { size: 4000 }), file('big.bin', { size: 2 * 1024 * 1024 })]).issues).toEqual([]);
+  });
 });

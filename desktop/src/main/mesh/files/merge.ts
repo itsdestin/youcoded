@@ -20,6 +20,7 @@ import { CarrierGit } from './git-run';
 import { conflictCopyName } from '../../sync-spaces/guards';
 import { neverSyncRule } from './inbound';
 import { Notes } from './large';
+import { isKeynoteBytes } from './keynote';
 
 const ZERO = '0000000000000000000000000000000000000000';
 export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -211,7 +212,9 @@ export class HistoryRepo {
       const xWins = x.next.oid < y.next.oid; // lower blob id keeps the name
       events.push(`clash ${p}`);
       // WHY no copy for a secret: a "(from ...)" copy would be a NEW file carrying a secret (isNeverSyncPath rule of git-transport.ts, re-applied here).
-      if (neverSyncRule(p)) { if (!xWins) upd.set(p, y.next); events.push(`secret-clash ${p}`); continue; }
+      // (a Keynote presentation ends like a key file and is not one: it gets its copy)
+      const keynote = /\.key$/i.test(p) && isKeynoteBytes((await this.git.bytes(['cat-file', 'blob', x.next.oid])).out);
+      if (neverSyncRule(p, keynote ? new Set([p]) : undefined)) { if (!xWins) upd.set(p, y.next); events.push(`secret-clash ${p}`); continue; }
       if (xWins) copyList.push({ path: p, ent: y.next, side: p2 }); else { upd.set(p, y.next); copyList.push({ path: p, ent: x.next, side: p1 }); }
     }
     const final = await this.treeEntries(t1);

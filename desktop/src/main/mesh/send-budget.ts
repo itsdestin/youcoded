@@ -1,7 +1,7 @@
 // One send budget per relay connection, shared by everything the device sends on it: the link's holds, passes, fetches and acknowledgements and the replicator's asks, announcements and batches.
 // WHY one budget and not one per feature (review 8, finding 1): the relay counts every message of the connection together, so separate limits per feature add up past its ceiling.
 // `spend` records traffic that cannot wait (an answer, an ack: it is never refused, but it uses up room); `try*` is for traffic that can wait (bulk work), which asks first and is told when to come back.
-import { RELAY_ACK_MAX, RELAY_BULK_MAX, RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS, RELAY_SELF_SHARE } from './relay-limits';
+import { RELAY_ACK_MAX, RELAY_BULK_FLOOR, RELAY_BULK_MAX, RELAY_HOLD_FLOOR, RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS, RELAY_SELF_SHARE } from './relay-limits';
 
 /** How long room taken in advance waits for its write before it is forgotten (a send that never happened must not hide a later, unreserved write). */
 const RESERVE_MS = 5_000;
@@ -10,6 +10,7 @@ export class SendBudget {
   readonly #msgs: number[] = [];
   readonly #holds: number[] = [];
   readonly #acks: number[] = [];
+  readonly #bulk: number[] = [];
   /** Room taken in advance (by the try and spend calls) that a socket write has not yet claimed, by time; see noteWrite. */
   readonly #reserved: number[] = [];
   readonly maxMessages: number;
@@ -23,6 +24,7 @@ export class SendBudget {
     while (this.#msgs.length && t - this.#msgs[0] >= RELAY_RATE_WINDOW_MS) this.#msgs.shift();
     while (this.#holds.length && t - this.#holds[0] >= RELAY_RATE_WINDOW_MS) this.#holds.shift();
     while (this.#acks.length && t - this.#acks[0] >= RELAY_RATE_WINDOW_MS) this.#acks.shift();
+    while (this.#bulk.length && t - this.#bulk[0] >= RELAY_RATE_WINDOW_MS) this.#bulk.shift();
     while (this.#reserved.length && t - this.#reserved[0] >= RESERVE_MS) this.#reserved.shift();
   }
   /** A message really written to the socket. WHY (review): the relay counts every write; room taken in advance by the try and spend calls covers the write that follows it, and a write nobody took room for (a ping, the sign-in, a store or fetch the client makes itself) is counted here, so the list is the truth about the socket. */
@@ -38,19 +40,28 @@ export class SendBudget {
   /** One message if there is room under this device's share, recorded; else false. */
   tryMessage(): boolean { this.trim(); if (this.#msgs.length >= this.maxMessages) return false; this.#msgs.push(this.now()); this.#reserved.push(this.now()); return true; }
   /** One BULK message (a piece of project files) if the connection is under the bulk share of the relay's allowance; recorded. WHY a SMALLER share than `tryMessage` (the chat line): pieces are the one stream that can run flat out; stopped below the chat line, chat batches, holds and fetches always find room however long a copy runs. */
-  tryBulk(): boolean { this.trim(); if (this.#msgs.length >= RELAY_BULK_MAX) return false; this.#msgs.push(this.now()); this.#reserved.push(this.now()); return true; }
-  hasBulkRoom(): boolean { this.trim(); return this.#msgs.length < RELAY_BULK_MAX; }
+  tryBulk(): boolean { if (!this.hasBulkRoom()) return false; const t = this.now(); this.#msgs.push(t); this.#bulk.push(t); this.#reserved.push(t); return true; }
+  hasBulkRoom(): boolean { this.trim(); return this.#msgs.length < RELAY_BULK_MAX || this.#bulk.length < RELAY_BULK_FLOOR; }
   /** Milliseconds until a bulk message would fit, at least 20. */
-  bulkRetryInMs(): number { this.trim(); const cap = RELAY_BULK_MAX; const t = this.now(); return this.#msgs.length < cap ? 20 : Math.max(20, this.#msgs[this.#msgs.length - cap] + RELAY_RATE_WINDOW_MS - t + 1); }
+  bulkRetryInMs(): number {
+    if (this.hasBulkRoom()) return 20;
+    const t = this.now();
+    const shared = this.#msgs[this.#msgs.length - RELAY_BULK_MAX] + RELAY_RATE_WINDOW_MS - t;
+    const own = this.#bulk[this.#bulk.length - RELAY_BULK_FLOOR] + RELAY_RATE_WINDOW_MS - t;
+    return Math.max(20, Math.min(shared, own) + 1);
+  }
   /** One hold (which is also a message) if there is room for both; else false. */
   tryHold(): boolean {
-    this.trim(); if (this.#msgs.length >= this.maxMessages || this.#holds.length >= this.maxHolds) return false;
+    this.trim(); if (this.#holds.length >= this.maxHolds || (this.#msgs.length >= this.maxMessages && this.#holds.length >= RELAY_HOLD_FLOOR)) return false;
     const t = this.now(); this.#msgs.push(t); this.#holds.push(t); this.#reserved.push(t); return true;
   }
   /** Milliseconds until a message (or a hold) would fit, at least 20. */
   retryInMs(hold = false): number {
     this.trim(); const t = this.now(); let wait = 0;
-    if (this.#msgs.length >= this.maxMessages) wait = Math.max(wait, this.#msgs[this.#msgs.length - this.maxMessages] + RELAY_RATE_WINDOW_MS - t);
+    if (this.#msgs.length >= this.maxMessages && !(hold && this.#holds.length < RELAY_HOLD_FLOOR)) {
+      const room = this.#msgs[this.#msgs.length - this.maxMessages] + RELAY_RATE_WINDOW_MS - t;
+      wait = hold && this.#holds.length >= RELAY_HOLD_FLOOR ? Math.min(room, this.#holds[this.#holds.length - RELAY_HOLD_FLOOR] + RELAY_RATE_WINDOW_MS - t) : room;
+    }
     if (hold && this.#holds.length >= this.maxHolds) wait = Math.max(wait, this.#holds[this.#holds.length - this.maxHolds] + RELAY_RATE_WINDOW_MS - t);
     return Math.max(20, wait + 1);
   }

@@ -37,6 +37,12 @@ export class HereRecord {
     const have = await this.load();
     const all = new Set(tracked);
     for (const p of have.keys()) if (!all.has(p)) { have.delete(p); this.dirty = true; }
+    await this.see(all);
+  }
+  /** Note which of `paths` are on disk as files now, forgetting nothing. */
+  async see(paths: Iterable<string>): Promise<void> {
+    const have = await this.load();
+    const all = new Set(paths);
     const rootDev = (await fs.promises.stat(this.root)).dev;
     const folders = new Map<string, { names: Set<string> | null; other: boolean }>();
     for (const rel of all) {

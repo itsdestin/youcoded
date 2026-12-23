@@ -2,6 +2,8 @@
 
 export interface SyncStatusData {
   enabled: boolean;
+  /** Added by the screen, not the host: this device is paired with another one (mesh). */
+  meshPaired?: boolean | null;
   // `displayName`/`state` come from the cross-device project registry. `remote` null = no repo yet for this device;
   // `lastSyncAt` = last completed real sync (null = never). Optional for payloads from an older host.
   spaces: Array<{
@@ -44,6 +46,8 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   if (!space) return { color: 'gray', label: 'Only on this computer' };
   // A stopped project is detached on every device: never an error.
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
+  // WHY no mark at all for paired devices: "Sync is turned off" would be false (their projects travel without GitHub sync), and nothing here knows more
+  if (!status.enabled && status.meshPaired) return null;
   if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you turn on Sync in Settings' };
   const last = latestEventFor(space.id, status);
   if (last?.type === 'error') return { color: 'red', label: "Sync isn't working — open Manage projects" };

@@ -175,8 +175,8 @@ export class FetchHolder {
     if (this.#running.size >= 4) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'busy' })); return; }
     this.#probing.set(ck, { orig: b.id, ids: new Set() });
     this.#running.set(k, ctl);
-    // WHY a time limit of its own: the answer is only useful while the person watches the confirmation; the search for what stays behind has its own, shorter budget
-    const timer = setTimeout(() => ctl.abort(), 60_000);
+    // WHY a time limit of its own: the answer is only useful while the person watches the confirmation. Two looks through the folder fit in it (LOOK_MAX_MS), and it ends before the asker gives up (ask: 120 s)
+    const timer = setTimeout(() => ctl.abort(), 110_000);
     try {
       const r = await bounded(this.#o.port.projectOfChat(b.chat), ctl.signal);
       if (r === 'not-shared') return await this.probeUnshared(sender, b, ctl.signal);
@@ -225,7 +225,7 @@ export class FetchHolder {
   /** The look at a folder that is not shared yet, as a refusal when the first snapshot of it would not be copied (too large to look at, files that are refused, nothing to copy). */
   private async surveyRefusal(folder: string, signal: AbortSignal): Promise<{ reason: HolderRefusal | null; look?: Survey }> {
     const look = await surveyFolder(folder, { workDir: this.#o.workDir ?? path.join(os.tmpdir(), 'yc-survey'), signal, ...this.#o.survey });
-    // WHY too-large when the look was cut: the same limits as every probe (200,000 entries, 15 seconds); a project that does not fit them is not copied
+    // WHY too-large when the look was cut: the same limits as every probe (LOOK_MAX_ENTRIES, LOOK_MAX_MS); a project that does not fit them is not copied
     if (look.cut) return { reason: 'too-large' };
     if (look.issues.length) return { reason: 'unsafe-files' };
     if (look.files === 0) return { reason: 'no-project' };

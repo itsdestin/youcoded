@@ -31,10 +31,12 @@ import { conflictCopyName, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards'
 import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trust';
 import { reportFailure } from '../../report-failure';
 import { removeToTrash, sweepHolding, type TrashFn } from './trash';
-import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../fs-durable';
-import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
+import { ensureDir, ensureDirOne, readFileIfExists, syncDir, writeFileDurable } from '../fs-durable';
+import { CarrierGit, writeHardenedAttributes, installedGitVersion, oldGitFlush, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
+import { MAYBE_GENERATED, generatedAmong } from './generated';
+import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
@@ -151,6 +153,11 @@ interface State {
   rejoined?: boolean;
   /** The last version this device got from GitHub before the Mesh took over: the other device that synced with the same repository has it, or a newer one. */
   sharedBase?: string;
+  /** Files another device deleted that could not be moved to the trash (path -> the version to move). Left out of saves meanwhile, or they would come back everywhere. */
+  toTrash?: Record<string, string>;
+  /** Names set aside because this device's file system takes them for another name (keepOneName), now and before the last apply. */
+  aside?: string[];
+  asideWas?: string[];
 }
 type Why = 'blocked' | 'unwritable' | 'unreadable' | 'arriving';
 type Held = Record<string, { base: string; why: Why }>;
@@ -184,13 +191,16 @@ const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
 const STOPPED_RETRY_MS = 5 * 60_000;
 
 /** One bundle on its way to one device over the live lane (nothing of it is stored at the relay). `have` is what the receiver last said it holds, `inflight` what was sent and not yet confirmed. */
-interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; of: number; sha: Buffer; head: string; count: number; base: string | null; have: Set<number>; inflight: Set<number>; lastMove: number; restarts: number; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean }
+interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; of: number; sha: Buffer; head: string; count: number; base: string | null; have: Set<number>; inflight: Set<number>; lastMove: number; restarts: number; /** `head` is only part of the way to our head (stepToward) */ step?: boolean; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean }
 const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
 export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
 export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
+
+/** syncDir for a folder of the person's own: some disks (a phone's shared storage, a network share) cannot flush a folder at all, and that must not stop sync. */
+const flushFolder = (dir: string): Promise<void> => syncDir(dir).catch((e: NodeJS.ErrnoException) => { if (!['EINVAL', 'ENOTSUP', 'EPERM', 'EACCES'].includes(e.code ?? '')) throw e; });
 
 export class MeshProject {
   readonly inner: GitTransport;
@@ -235,13 +245,45 @@ export class MeshProject {
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
     this.here = new HereRecord(this.root, path.join(this.meshDir, 'here.json'));
     this.large = new LargeStage({ crash: o.crash, root: this.root, git: this.sgit, notes: this.hist.notes, limit: o.largeFileBytes ?? Number.MAX_SAFE_INTEGER,
-      keptOut: async (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
-    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), travelsApart: (rel) => this.large.noted.has(rel), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
-      ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
+      keptOut: async (rel) => (await this.secretsStaged([rel])).length > 0 || cannotTravel(rel) || this.neverHere(rel) || this.cannotTouch(rel) });
+    this.inner = o.gitTransport ?? new GitTransport({ keepEntries: (deleted) => this.notDeleted(deleted), seen: (rels) => this.seenHere(rels), moreConfig: oldGitFlush, travelsApart: (rel) => this.large.noted.has(rel), commitBytes: Math.floor((o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) / 4), oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path), unsafe: (rel) => cannotTravel(rel) || this.large.notYet.has(rel), generated: async (untracked, anythingSynced) => this.noteGenerated(await generatedAmong(this.root, untracked, anythingSynced)) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, secretsAmong: (rels) => this.secretsStaged(rels),
+      // WHY "*.key" is let back in here: whether one is a presentation or a secret is told by looking at it (keynote.ts), which git cannot
+      extraIgnores: ['!*.key', ...MAYBE_GENERATED.map((d) => `!${d}/`), ...(o.projectId === PERSONAL_FILES_ID ? personalExcludeLines() : [])] });
   }
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
   private get keepOut(): ((rel: string) => boolean) | undefined { return this.o.projectId === PERSONAL_FILES_ID ? isAppPersonalPath : undefined; }
+  /** Folders the watcher need not look into (the generated ones of the last save, and whatever the service adds). The same set for as long as the project lives. */
+  readonly unwatched = new Set<string>();
+  private generatedDirs: string[] = [];
+  private noteGenerated(dirs: string[]): string[] {
+    for (const d of this.generatedDirs) this.unwatched.delete(d);
+    for (const d of dirs) this.unwatched.add(d);
+    return (this.generatedDirs = dirs);
+  }
+  private async secretsStaged(rels: string[]): Promise<string[]> {
+    // WHY the saved version answers for what is gone: the removal of a presentation must travel like any other
+    const keynotes = await keynotesOnDisk(this.root, rels, async (k) => {
+      const saved = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', 'HEAD', '--', k], { ok: true })).out);
+      return (await this.keynoteBlobs(saved, this.sgit)).size > 0 || saved.some((e) => KEYNOTE_MARKS.includes(e.path.slice(k.length + 1).split('/')[0]));
+    });
+    return rels.filter((rel) => neverSyncRule(rel, keynotes) !== null || this.keepOut?.(rel) === true);
+  }
+  private readonly keynoteSeen = new Map<string, boolean>();
+  private async keynoteBlobs(entries: readonly TreeEntry[], git: CarrierGit): Promise<Set<string>> {
+    const found = new Set<string>();
+    for (const e of entries) {
+      if (e.type !== 'blob' || !/\.key$/i.test(e.path)) continue;
+      let is = this.keynoteSeen.get(e.oid);
+      if (is === undefined) {
+        // (over the cap it is refused whatever it is)
+        is = (e.size ?? 0) <= (this.o.maxFileBytes ?? MAX_SYNC_FILE_BYTES) && isKeynoteBytes((await git.bytes(['cat-file', 'blob', e.oid])).out);
+        this.keynoteSeen.set(e.oid, is);
+      }
+      if (is) found.add(e.oid);
+    }
+    return found;
+  }
   private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, windowsNames: this.windowsNames, keepOut: this.keepOut }; }
   private get windowsNames(): boolean { return this.o.windowsNames ?? process.platform === 'win32'; }
   /** Never create, change or remove this path in the folder. WHY by name too, not only the scan of the new version: a DELETION is not in it, and on Windows "notes." would reach the file "notes". */
@@ -286,7 +328,7 @@ export class MeshProject {
   private initOnce(): Promise<void> {
     return this.serial(async () => {
       const v = await installedGitVersion();
-      // WHY refuse: older gits have known ways for a crafted history to write outside the folder (design 5.7)
+      // WHY refuse: an older git lacks options the carrier depends on (git-run.ts)
       if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);
       // WHY refused here and not only in the request guard: the older sync keeps its GitHub history in the same hidden place; adopting it would write one history from two systems
       const olderHistory = await hasOriginRemote(this.root);
@@ -389,6 +431,7 @@ export class MeshProject {
     this.loaded = true;
     // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
     if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');
+    for (const sender of Object.keys(this.state.diverged)) this.noteAttention('diverged', undefined, sender.slice(0, 8));
   }
   private async saveState(): Promise<void> { await this.rootStill(); await this.gone(() => writeFileDurable(path.join(this.meshDir, 'state.json'), Buffer.from(JSON.stringify(this.state)), 0o600, true)); }
 
@@ -421,6 +464,7 @@ export class MeshProject {
     if (braked) return { oversize: [], braked };
     this.heldNow = 0; this.heldPaths = new Set();
     await this.writeHeld();
+    await this.retryTrash();
     if (this.o.largeFileBytes !== undefined) {
       await this.large.prepare(before, new Set(Object.keys(this.state.held ?? {})), new Set(this.unsettledFn ? await this.unsettledFn() : []));
       if (this.large.noted.size) await this.markNotes();
@@ -440,6 +484,10 @@ export class MeshProject {
     if (!head) return;
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
     await this.here.observe((await this.entriesOf(head)).keys());
+  }
+  private async seenHere(rels: string[]): Promise<void> {
+    await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
+    await this.here.see(rels);
   }
   /** Of the files this save would record as deleted, those that were not. One this device simply does not have is also put on the waiting list, so it is written again. */
   private async notDeleted(paths: string[]): Promise<string[]> {
@@ -566,7 +614,7 @@ export class MeshProject {
 
   /** A file that does not sync (a secret, or ignored) exists nowhere else: it is never moved or replaced. */
   private async keptOnlyHere(rel: string): Promise<boolean> {
-    if (neverSyncRule(rel) !== null || this.keepOut?.(rel)) return true;
+    if (neverSyncRule(rel, await keynotesOnDisk(this.root, [rel])) !== null || this.keepOut?.(rel)) return true;
     // WHY the variable off: check-ignore refuses to run with literal pathspecs. `./` keeps a name starting with ":" a name. Anything but a clear "not ignored" (1) protects the file.
     return (await this.sgit.run(['check-ignore', '-q', '--no-index', '--', `./${rel}`], { workTree: this.root, ok: true, env: { GIT_LITERAL_PATHSPECS: '0' } })).code !== 1;
   }
@@ -589,6 +637,22 @@ export class MeshProject {
     }
     await this.saveHeld(held);
     if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
+  }
+  private async stillIs(rel: string, oid: string): Promise<boolean> {
+    const st = await this.lstatOrNull(path.join(this.root, rel));
+    return !!st?.isFile() && (await this.fileIs(rel, oid).catch(() => false /* benign: unreadable now, asked again at the next round */));
+  }
+  private async retryTrash(): Promise<void> {
+    const waiting = Object.entries(this.state.toTrash ?? {});
+    if (!waiting.length) return;
+    for (const [rel, oid] of waiting) {
+      if ((await this.stillIs(rel, oid)) && !(await this.blocked(rel))) {
+        if ((await this.removeFile(rel)) === 'left') continue;
+        await this.pruneEmptyDirs(path.dirname(path.join(this.root, rel)));
+      }
+      delete this.state.toTrash![rel]; this.clearAttention('trash-failed', rel);
+    }
+    await this.saveState();
   }
   private async saveHeld(held: Held): Promise<void> {
     await this.saveLeft((this.state.leftOut ?? []).filter((l) => !this.state.held?.[l.path]), held);
@@ -674,7 +738,10 @@ export class MeshProject {
   private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; this.heldPaths = new Set(r);
     // WHY what is never on disk too, and not only its skip-worktree mark: `add -A` over a shortcut (or a file) standing where its folder was drops the entry, the mark with it, and the absence then read as a deletion
     const head = await this.head();
-    return [...r, ...Object.keys(this.state.held ?? {}), ...(head ? await this.notOnDisk(head) : [])];
+    // (a file still waiting for the trash is left out only while it is still the deleted version: changed since, it is the person's new file)
+    const waiting: string[] = [];
+    for (const [rel, oid] of Object.entries(this.state.toTrash ?? {})) if (await this.stillIs(rel, oid)) waiting.push(rel);
+    return [...r, ...waiting, ...Object.keys(this.state.held ?? {}), ...(head ? await this.notOnDisk(head) : [])];
   }
 
   /** Before ANY write under the project folder: it is there and it is this project's. WHY (fourth live run, E2): a write with "create the folders on the way" brought a renamed-away project folder back to life as a stub holding only hidden bits, which then looked like a different folder and could not be renamed back. */
@@ -695,7 +762,11 @@ export class MeshProject {
   private async mkdirBelowRoot(dir: string): Promise<void> {
     const rel = path.relative(this.root, dir); if (!rel || rel.startsWith('..')) return;
     let cur = this.root;
-    for (const seg of rel.split(path.sep)) { cur = path.join(cur, seg); await ensureDirOne(cur); }
+    for (const seg of rel.split(path.sep)) {
+      const parent = cur; cur = path.join(cur, seg);
+      const had = await this.lstatOrNull(cur); await ensureDirOne(cur);
+      if (!had) await flushFolder(parent);   // a new folder is only as durable as its entry in the folder above
+    }
   }
   private async rootOurs(): Promise<void> {
     try { await fs.promises.readdir(this.root); }
@@ -748,9 +819,11 @@ export class MeshProject {
 
   private async scanOf(commit: string, git: CarrierGit): Promise<Scan> {
     const out = (await git.run(['ls-tree', '-r', '-l', '-z', commit])).out;
-    return scanTree(parseLsTree(out), this.scanOptions());
+    const entries = parseLsTree(out);
+    return scanTree(entries, { ...this.scanOptions(), setAside: new Set(this.state.aside), keynoteBlobs: await this.keynoteBlobs(entries, git) });
   }
   private async ownScanOf(commit: string): Promise<Scan> {
+    await this.loadState();   // WHY: which of two same names is set aside is remembered there
     let s = this.ownScan.get(commit);
     if (!s) { s = await this.scanOf(commit, this.sgit); this.ownScan.set(commit, s); }
     return s;
@@ -776,7 +849,9 @@ export class MeshProject {
     // matches neither the new bytes nor "unchanged", so comparing with the new blob alone left a stale file that no later check could see (the file is
     // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
     for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
-    for (const p of hiddenPrev) {
+    // (a name set aside until now and no longer so is written like a copy that stopped being a duplicate)
+    const backAgain = (this.state.asideWas ?? []).filter((p) => !(this.state.aside ?? []).includes(p));
+    for (const p of [...hiddenPrev, ...backAgain]) {
       if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)).catch(() => null /* benign: put looks again */))) {
         const done = await this.put(p, (await this.hist.treeEntries(cur)).get(p)!, '', false, []);
@@ -788,7 +863,7 @@ export class MeshProject {
     const skip = [...new Set([...hiddenCur, ...scan.dropped, ...scan.unwritable, ...notes.keys()])].filter((p) => curEntries.has(p));
     // clear the mark first for paths that are visible again, so a stale mark never hides a real edit
     if (skip.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skip.join('\0') + '\0' });
-    const unmark = [...hiddenPrev, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
+    const unmark = [...hiddenPrev, ...backAgain, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
     if (unmark.length) await this.sgit.run(['update-index', '--no-skip-worktree', '-z', '--stdin'], { input: unmark.join('\0') + '\0' });
   }
 
@@ -831,10 +906,14 @@ export class MeshProject {
     const tmpDir = path.join(this.meshDir, 'tmp');
     await this.rootStill(); await this.gone(() => ensureDirOne(tmpDir));
     const tmp = path.join(tmpDir, `w-${process.pid}-${this.tmpCounter++}`);
-    await fs.promises.writeFile(tmp, bytes, { mode: mode === '100755' ? 0o755 : 0o644 });
+    // WHY flushed before the rename, and the folder after it: the history moves on only after this. A power cut must not leave an empty or missing file behind a history that says it arrived:
+    // the next save would record that as this person's change (or deletion) and send it to every device
+    const h = await fs.promises.open(tmp, 'w', mode === '100755' ? 0o755 : 0o644);
+    try { await h.writeFile(bytes); await h.datasync(); } finally { await h.close(); }
     const full = path.join(this.root, rel);
     await this.gone(() => this.mkdirBelowRoot(path.dirname(full)));
     await fs.promises.rename(tmp, full);
+    await flushFolder(path.dirname(full));
   }
 
   private async freeCopyPath(rel: string): Promise<string> {
@@ -858,9 +937,27 @@ export class MeshProject {
       this.emit({ type: 'blocked', project: this.o.projectId, why: `the combined project holds files this app will not write (${scan.issues[0].detail}: ${scan.issues[0].path})` });
       throw new Error('blocked: unsafe entries in the combined project');
     }
+    await this.keepOneName(from, to);
     await this.rootOurs(); await this.gone(() => writeFileDurable(this.journalFile(), Buffer.from(JSON.stringify({ from, to })), 0o600, true));   // the full look once per apply
     this.o.crash?.('apply:after-journal');
     return this.finishApply(from, to);
+  }
+
+  /**
+   * Choose, of names this device takes for one ("report.txt" and "Report.txt"), which is written: the one it already has, and then the
+   * same one for as long as both exist. Saved before the folder is touched, so a finished-after-a-crash apply chooses the same.
+   */
+  private async keepOneName(from: string | null, to: string): Promise<void> {
+    const list = async (c: string): Promise<TreeEntry[]> => parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', c])).out);
+    const was = this.state.aside ?? [];
+    // (what is in `from` and was not set aside is what the folder holds: it is preferred over anything that only now arrives)
+    const had = new Set(from ? (await list(from)).map((e) => e.path) : []);
+    for (const p of was) had.delete(p);
+    const next = await list(to);
+    const arriving = next.map((e) => e.path).filter((p) => !had.has(p));
+    const aside = scanTree(next, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(next, this.sgit), setAside: new Set(had.size ? [...was, ...arriving] : was) }).aside;
+    this.state.asideWas = was; this.state.aside = aside;
+    if (was.length || aside.length) { this.ownScan.clear(); await this.saveState(); }
   }
 
   // WHY all the files TOGETHER against the room left: each file is under the size cap, but their sum was never looked at, and git keeps identical content
@@ -897,9 +994,12 @@ export class MeshProject {
     }
     const held = { ...this.state.held };
     const copies: string[] = []; const keptLocal: string[] = [];
+    const toTrash = { ...this.state.toTrash };
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
+    // WHY: on such a file system the path of a set-aside name reaches the file of the kept one, which its deletion must not take
+    const notMine = new Set(this.state.asideWas);
     for (const c of changes) {
-      if (skip.has(c.path) || this.neverHere(c.path) || c.next !== null) continue;
+      if (skip.has(c.path) || notMine.has(c.path) || this.neverHere(c.path) || c.next !== null) continue;
       const was = held[c.path]?.base || c.base; delete held[c.path];
       const full = path.join(this.root, c.path);
       try {
@@ -907,17 +1007,19 @@ export class MeshProject {
         const st = await this.lstatOrNull(full);
         if (await isUnreadable(full)) { keptLocal.push(c.path); continue; }
         // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
-        if (st?.isFile()) { if (was && (await this.fileIs(c.path, was))) { if ((await this.removeFile(c.path)) === 'left') keptLocal.push(c.path); else await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
+        if (st?.isFile()) { if (was && (await this.fileIs(c.path, was))) { if ((await this.removeFile(c.path)) === 'left') { keptLocal.push(c.path); toTrash[c.path] = was; } else await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
       } catch (e) { if (!CANNOT_HERE.has((e as NodeJS.ErrnoException).code ?? '')) throw e; keptLocal.push(c.path); }
     }
     for (const c of changes) {
       if (skip.has(c.path) || c.next === null) continue;
       const base = held[c.path]?.base ?? c.base ?? '';
       const done = await this.put(c.path, c.next, base, true, copies);
+      delete toTrash[c.path];
       if (done === 'written' || done === 'kept') delete held[c.path]; else held[c.path] = { base, why: done };
       if (done === 'kept') keptLocal.push(c.path);
     }
     // WHY saved before the history moves: from then on the next save must know these are waiting, not deleted
+    this.state.toTrash = toTrash;
     await this.saveHeld(held);
     this.o.crash?.('apply:after-files');
     // the index now matches the new head; a crash before the ref moves is finished by recover()
@@ -1119,7 +1221,9 @@ export class MeshProject {
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false), to: Buffer.from(sender, 'hex') });
-        return false;
+        if (!t.step) { this.stepped.delete(sender); return false; }
+        this.stepped.set(sender, t.head); this.sentHead.delete(sender); this.sentBase.delete(sender);
+        return true;   // a round now cuts the next step
       }
       // WHY an empty answer is a refusal (review, S2): the receiver threw the transfer away (a damaged piece, or no room) and holds nothing. The old test also required nothing in flight, which was never true (the piece that
       // caused it is still counted), so the sender sent it again at wire speed for ever and never said so. Now each such answer counts as one start-over, the next try waits for the quiet-transfer timer (20 s) instead of
@@ -1223,7 +1327,8 @@ export class MeshProject {
         await this.mgit.run(['update-ref', '-d', ref]); await this.sgit.run(['update-ref', '-d', `refs/remotes/mesh/${sender}/${tip}`], { ok: true });
         continue;
       }
-      if (this.state.diverged[sender] || this.state.refused[tip]) continue;
+      // WHY only THAT tip: when the person answers "same project" on the other device, its next tip has ours inside it and must be taken, or this device would stay diverged for good
+      if (this.state.diverged[sender] === tip || this.state.refused[tip]) continue;
       // 3. the whole tree, in the carrier repository, before anything of it reaches sync.git
       let scan = this.scanCache.get(tip);
       if (!scan) { scan = await this.scanOf(tip, this.mgit); this.scanCache.set(tip, scan); }
@@ -1246,10 +1351,11 @@ export class MeshProject {
       // A device that says it is rebuilding right now is waited for the same way: it takes ours in first, and its next tip is related.
       else if (head && bases.length === 0 && this.waitsForRebuild(sender, tip)) continue;
       else if (head && bases.length === 0) {
-        this.state.diverged[sender] = tip; await this.saveState();
+        this.state.diverged[sender] = tip; await this.saveState(); this.noteAttention('diverged', undefined, sender.slice(0, 8));
         this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
         continue;
       }
+      if (this.state.diverged[sender]) { delete this.state.diverged[sender]; await this.saveState(); if (!Object.keys(this.state.diverged).length) this.clearAttention('diverged'); }
       // WHY no hold for files that execute (owner, 2026-12-11: continuous sync "should literally be the same as enabling the existing sync feature for a project"): they are applied like any other file; the whole-tree scan above still refuses unsafe names and links.
       if (scan.dropped.length && !this.state.noted.includes(tip)) {
         this.state.noted.push(tip); await this.saveState();
@@ -1276,7 +1382,16 @@ export class MeshProject {
   rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
   private async rejoinNow(): Promise<void> { await this.loadState(); this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {};
     // WHY what we believed about the peers is forgotten: it named OLD heads of ours; with nothing remembered the next round says hello again, so each peer learns our new history and answers with its own
-    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.noteAttention('history-rebuilt'); }
+    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.clearAttention('diverged'); this.noteAttention('history-rebuilt'); }
+  /** After rejoinWithoutBase(): has another device's history been taken in yet? */
+  async hasJoined(): Promise<boolean> {
+    await this.loadState(); if (!this.state.rejoin || this.state.rejoined) return true;
+    // WHY also this: asked a second time (the app restarted after the first merge) there is nothing left to take in: the other device's history is already inside ours
+    const head = await this.head(); if (!head) return false;
+    for (const tip of Object.values(this.state.peerHeads)) if (!/^0+$/.test(tip) && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head))) return true;
+    return false;
+  }
+  async hasDiverged(): Promise<boolean> { await this.loadState(); return Object.keys(this.state.diverged).length > 0; }
 
   /** Refusals and divergences, for a screen to show. */
   async status(): Promise<{ refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }>; leftOut: LeftOut[] }> {
@@ -1517,9 +1632,13 @@ export class MeshProject {
         if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
-      const base = known && !this.forceFull.has(peer) ? ph : shared;
+      // WHY the last step comes first: a device with changes of its own answers with a head we do not hold yet, and it has that step all the same
+      const had = this.stepped.get(peer);
+      const past = had && !this.forceFull.has(peer) && (await this.hist.has(had)) && (!known || (await this.hist.isAnc(ph!, had))) ? had : null;
+      const base = past ?? (known && !this.forceFull.has(peer) ? ph : shared);
       const t = this.out.get(peer);
-      if (t && t.head === head && t.base === base) {
+      // WHY a step on its way is not replaced when our head moves on: a long send would start over at every edit and never finish
+      if (t && (t.head === head || t.step) && t.base === base) {
         if (t.stopped) {
           if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
           await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
@@ -1536,23 +1655,44 @@ export class MeshProject {
 
   /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and start sending it to a CONNECTED device as live pieces. A bundle already on its way
    *  to this device is replaced (the new one holds everything the old one did). The tip goes when the receiver says the whole bundle was taken in (onHave). */
-  private async sendBundle(peer: string, head: string, count: number, base: string | null): Promise<void> {
+  private async sendBundle(peer: string, head: string, headCount: number, base: string | null): Promise<void> {
+    let count = headCount;
     await this.dropTransfer(peer);
     const outDir = path.join(this.meshDir, 'out'); await this.rootStill(); await this.gone(() => ensureDirOne(outDir));
     const file = path.join(outDir, `${peer}-${randomBytes(6).toString('hex')}.bundle`);
     await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
     this.cutting.add(file);
     try {
+      const to = await this.stepToward(head, base);
+      if (to !== head) { await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, to]); count = await this.hist.count(to); }
       await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`, ...(base ? [`^${base}`] : [])]);
       const total = (await fs.promises.stat(file)).size;
       if (total > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
       // WHY hashed from the file in pieces: a bundle can be hundreds of megabytes and is no longer read into memory whole
       const sha = await new Promise<Buffer>((resolve, reject) => { const h = createHash('sha256'); fs.createReadStream(file).on('data', (d) => h.update(d)).on('error', reject).on('end', () => resolve(h.digest())); });
-      const t: Transfer = { best: 0, id: randomBytes(16), file, total, of: Math.max(1, Math.ceil(total / CHUNK_BYTES)), sha, head, count, base, have: new Set(), inflight: new Set(), lastMove: this.now(), restarts: 0 };
+      const t: Transfer = { best: 0, id: randomBytes(16), file, total, of: Math.max(1, Math.ceil(total / CHUNK_BYTES)), sha, head: to, count, base, have: new Set(), inflight: new Set(), lastMove: this.now(), restarts: 0, ...(to !== head ? { step: true } : {}) };
       this.out.set(peer, t); this.cutting.delete(file);   // from here the transfer names the file
       await this.sendPieces(peer, t);
     } catch (e) { this.cutting.delete(file); await this.dropTransfer(peer); await fs.promises.rm(file, { force: true }); throw e; }
   }
+
+  /** How far towards `head` one transfer can go from `base`: `head` itself when everything fits, else the furthest commit on the way that does (the rest follows once that one is taken in). */
+  private async stepToward(head: string, base: string | null): Promise<string> {
+    // WHY three quarters: the sizes on disk are a close guess at the bundle's, not the same number
+    const room = (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES) * 0.75;
+    const since = base ? [`^${base}`] : [];
+    const size = async (to: string): Promise<number> => Number((await this.sgit.run(['rev-list', '--objects', '--disk-usage', to, ...since])).out.trim());
+    if (await size(head) <= room) return head;
+    const way = (await this.sgit.run(['rev-list', '--reverse', '--topo-order', head, ...since])).out.split('\n').filter(Boolean);
+    let fits = 0; let low = 0; let high = way.length - 2;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (await size(way[mid]) <= room) { fits = mid; low = mid + 1; } else high = mid - 1;
+    }
+    return way[fits] ?? head;
+  }
+  /** Per device: the last step it took in (memory only; after a restart its own reported head says where it is). */
+  private readonly stepped = new Map<string, string>();
 
   /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
   private async dropTransfer(peer: string): Promise<void> {
@@ -1628,7 +1768,7 @@ export class MeshProject {
       const head = await this.head();
       if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [] };
       const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', head], { signal })).out);
-      const scan = scanTree(entries, this.scanOptions());
+      const scan = scanTree(entries, { ...this.scanOptions(), keynoteBlobs: await this.keynoteBlobs(entries, this.sgit) });
       const hidden = hiddenCopies(new Map(entries.map((e) => [e.path, e.oid] as const)));
       const dropped = new Set([...scan.dropped, ...hidden]);
       const travelling = entries.filter((e) => !dropped.has(e.path));

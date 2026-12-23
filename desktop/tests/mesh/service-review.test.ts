@@ -12,7 +12,7 @@ import { RelaySyncState } from '../../src/main/mesh/relay-sync';
 import { FrameSender } from '../../src/main/mesh/crypto/frames';
 import { sealSecretTo } from '../../src/main/mesh/crypto/keygen';
 import { encodeStatement, signStatement } from '../../src/main/mesh/crypto/generation';
-import { makeAddEntry, makeRemoveEntry, makeRenameEntry, encodeEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
+import { makeAddEntry, makeRemoveEntry, makeRenameEntry, encodeEntry, seenForNextEntry, MAX_ROSTER_ENTRIES } from '../../src/main/mesh/crypto/roster';
 import { deviceIdFor, generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { GROUP_ROSTER, KIND_REMOVAL, KIND_ROSTER, removalBody, rosterBody } from '../../src/main/mesh/wire';
@@ -354,7 +354,7 @@ describe('roster headroom', () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
     await A.createSet(); await A.openRelay();
-    expect(A.status().rosterHeadroom).toBe(8192 - 1);
+    expect(A.status().rosterHeadroom).toBe(MAX_ROSTER_ENTRIES - 1);
     void makeRemoveEntry; void makeRenameEntry; void deviceIdFor; void setIdFor; void RosterStore; void fs;
   });
 });

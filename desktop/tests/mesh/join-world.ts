@@ -10,9 +10,11 @@ import { FakeRelay } from './fake-relay';
 import { tmp } from './helpers';
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** WHY: on a machine busy with other builds everything here runs several times slower; MESH_TIME_SCALE stretches every wait. */
+const SCALE = Number(process.env.MESH_TIME_SCALE ?? 1) || 1;
 export async function until(cond: () => boolean | Promise<boolean>, what: string, ms = 20_000): Promise<void> {
   const t0 = performance.now();
-  while (!(await cond())) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await sleep(20); }
+  while (!(await cond())) { if (performance.now() - t0 > ms * SCALE) throw new Error(`timed out waiting for ${what}`); await sleep(20); }
 }
 
 export interface JDev { name: string; dir: string; claudeDir: string; svc: MeshService }
@@ -22,7 +24,12 @@ export class JoinWorld {
   readonly devs = new Map<string, JDev>();
   readonly logs: string[] = [];
   private readonly extra = new Map<string, Partial<MeshServiceOptions>>();
-  async init(): Promise<this> { this.relay = await new FakeRelay().ready(); return this; }
+  /** WHY the env switch: the same scenarios can be run against the real Worker in its local runner (`wrangler dev --env test`), MESH_REAL_RELAY=ws://127.0.0.1:<port>. Tests that look inside the stand-in do not run that way. */
+  async init(): Promise<this> {
+    const real = process.env.MESH_REAL_RELAY;
+    this.relay = real ? ({ url: real, close: async () => undefined } as unknown as FakeRelay) : await new FakeRelay().ready();
+    return this;
+  }
   get(n: string): MeshService { return (this.devs.get(n) as JDev).svc; }
   /** Start (or restart on the same folders) one device. */
   async boot(name: string, o: Partial<MeshServiceOptions> = {}): Promise<MeshService> {

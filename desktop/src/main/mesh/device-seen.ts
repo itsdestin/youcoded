@@ -22,6 +22,7 @@ export class DeviceSeen {
   readonly #first = new Map<string, number>();
   readonly #offered = new Set<string>();
   #ownUp: number | null = null;
+  #longGap = false;
   #dirty = false;
   #lastSave = 0;
   #saving: Promise<void> = Promise.resolve();
@@ -34,11 +35,12 @@ export class DeviceSeen {
     if (!raw) return;
     const now = this.now();
     try {
-      const j = JSON.parse(raw.toString('utf8')) as { seen?: Record<string, unknown>; first?: Record<string, unknown>; offered?: unknown[]; ownUp?: unknown };
+      const j = JSON.parse(raw.toString('utf8')) as { seen?: Record<string, unknown>; first?: Record<string, unknown>; offered?: unknown[]; ownUp?: unknown; longGap?: unknown };
       for (const [k, v] of Object.entries(j.seen ?? {})) if (ID.test(k) && typeof v === 'number' && Number.isFinite(v)) this.#at.set(k, Math.min(v, now));
       for (const [k, v] of Object.entries(j.first ?? {})) if (ID.test(k) && typeof v === 'number' && Number.isFinite(v)) this.#first.set(k, Math.min(v, now));
       for (const o of j.offered ?? []) if (typeof o === 'string' && ID.test(o)) this.#offered.add(o);
       if (typeof j.ownUp === 'number' && Number.isFinite(j.ownUp)) this.#ownUp = j.ownUp;
+      this.#longGap = j.longGap === true;
     } catch (cause) { reportFailure({ what: 'read when each device was last seen (every device is treated as not seen yet)', cause, where: 'mesh.devices' }); }
   }
   /** Forget every device that is not a member now (a removed device, or an id nobody ever listed). Run after the roster is loaded. */
@@ -49,6 +51,7 @@ export class DeviceSeen {
   /** This device just heard `dev` (it is, or was a moment ago, on). A sighting is never later than this device's own "now". */
   note(dev: string, at: number = this.now()): void {
     if (!ID.test(dev)) return;
+    if (this.#longGap) { this.#longGap = false; this.#dirty = true; }
     const t = Math.min(at, this.now());
     if ((this.#at.get(dev) ?? 0) >= t) return;
     this.#at.set(dev, t);
@@ -66,7 +69,17 @@ export class DeviceSeen {
   }
   /** When this device last ran (null = never recorded). */
   get ownUp(): number | null { return this.#ownUp; }
-  setOwnUp(at: number = this.now()): void { this.#ownUp = at; this.#dirty = true; }
+  /** THIS device was away from the relay for longer than `keepsMs`, and has heard no other device since. WHY remembered: hearing nobody for that long is also what a device sees that stayed on while every other one was off. */
+  get longGap(): boolean { return this.#longGap; }
+  /** This device just reached the relay. Call it BEFORE noting who else is on. */
+  reachedRelay(keepsMs: number): void {
+    const t = this.now();
+    if (this.#ownUp !== null) {
+      if (t - this.#ownUp > keepsMs) this.#longGap = true;
+      else if (t < this.#ownUp - 3600_000) this.#longGap = false; // the clock went back: the gap was a wrong clock
+    }
+    this.#ownUp = t; this.#dirty = true;
+  }
   /** The one-time offer for this device has been answered. */
   wasOffered(dev: string): boolean { return this.#offered.has(dev); }
   async markOffered(dev: string): Promise<void> { if (!ID.test(dev)) return; this.#offered.add(dev); this.#dirty = true; await this.flush(); }
@@ -77,7 +90,7 @@ export class DeviceSeen {
       this.#dirty = false;
       this.#lastSave = this.now();
       try {
-        await writeFileDurable(this.#file, Buffer.from(JSON.stringify({ seen: Object.fromEntries(this.#at), first: Object.fromEntries(this.#first), offered: [...this.#offered], ownUp: this.#ownUp })), 0o600);
+        await writeFileDurable(this.#file, Buffer.from(JSON.stringify({ seen: Object.fromEntries(this.#at), first: Object.fromEntries(this.#first), offered: [...this.#offered], ownUp: this.#ownUp, longGap: this.#longGap })), 0o600);
       } catch (e) { this.#dirty = true; throw e; }
     };
     const run = this.#saving.then(step);

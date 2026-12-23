@@ -13,6 +13,7 @@ import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
 import SessionPreviewPane from './SessionPreviewPane';
+import { SecondVersion } from './mesh/SecondVersion';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
@@ -1348,6 +1349,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         <Tooltip text="Pinned to top">
           <span className="px-1 py-2 flex items-center"><PinIcon className="w-3 h-3 text-fg-2" /></span>
         </Tooltip>
+      )}
+      {!!s.mesh?.secondVersions?.length && previewLaneFor(s.provider) && (
+        <SecondVersion versions={s.mesh.secondVersions} chatId={s.mesh.chatId} provider={previewLaneFor(s.provider)!} id={s.sessionId} title={s.name} name={s.name} />
       )}
       {/* Tags and note. Always visible rather than hover-revealed — a
           hover-only affordance is invisible on touch and undiscoverable on
