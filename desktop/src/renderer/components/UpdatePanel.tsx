@@ -11,6 +11,8 @@ import { BugReportPopup } from './development/BugReportPopup';
 import { BetaChannelRow, useAutoInstall } from './BetaChannelToggle';
 import { plainMessage, stripInvokeWrapper } from '../utils/ipc-error';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 // Error codes where a fresh download may succeed; for the rest the browser link is the way out.
 // verify-failed: main deleted the bad file. install-cancelled: retry raises the password prompt.
@@ -43,6 +45,11 @@ function updateErrorMessage(code: string): string {
   // Linux packages need an administrator password.
   if (code === 'install-cancelled') return 'The password prompt was closed, so nothing was installed.';
   if (code === 'install-failed') return "Your package manager wouldn't install the update.";
+  if (code === 'appimage-not-writable') return "YouCoded is in a folder it can't change, so the update couldn't be installed.";
+  // Only that it did not open is known, not that the file is corrupt.
+  if (code === 'dmg-corrupt') return "macOS couldn't open the installer.";
+  if (code === 'file-missing') return 'The downloaded update is no longer on this computer.';
+  if (code === 'unsupported-platform') return "This copy of YouCoded can't install updates itself.";
   return 'Launch failed';
 }
 
@@ -181,11 +188,9 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
     : undefined;
 
   const copyFinishCommand = useCallback(async (command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopiedCommand(true);
-      setTimeout(() => setCopiedCommand(false), 1500);
-    } catch { /* clipboard blocked — the command is on screen and selectable */ }
+    if (!(await copyText(command))) { announceFailed('copy'); return; }
+    setCopiedCommand(true);
+    setTimeout(() => setCopiedCommand(false), 1500);
   }, []);
 
   const runFinishCommand = useCallback(async (command: string) => {

@@ -16,7 +16,7 @@ import { useOpenButtons } from './MediaOpenButtons';
 import { MaybeChargedLine } from './MaybeChargedLine';
 import { VideoResult } from './MediaVideo';
 import { SoundResult } from './MediaSound';
-import { FileBox } from './MediaFileBox';
+import { FileBox, LoadFailed } from './MediaFileBox';
 
 /** A height cap (32rem) written as a width limit: min(column, 32rem * aspect). The loading stand-in uses the
  *  same style, so nothing moves. */
@@ -32,6 +32,7 @@ function PictureResult({ sessionId, mediaId }: { sessionId: string; mediaId: str
       ? <div role="status" aria-label="Loading the picture" style={pictureShape(load.size.width, load.size.height)} className="my-2 rounded-lg bg-well animate-pulse" />
       : <div role="status" aria-label="Loading the picture" className="my-2 h-40 w-full rounded-lg bg-well animate-pulse" />;
   }
+  if (load.state === 'failed') return <LoadFailed what="picture" onRetry={load.retry} />;
   if (load.state === 'gone') return <FileBox name="This picture isn’t on this computer" />;
   const { info, src, missing } = load.media;
   // No company word: the money card names the service.

@@ -61,7 +61,7 @@ const CHATGPT_ORIGINATOR = 'youcoded';
 // OpenRouter asks apps to identify themselves and shows these on its app leaderboard
 // (see docs/provider-dependencies.md).
 const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://youcoded.ai', 'X-Title': 'YouCoded' };
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 // fetch() throws before sending a key with a line break or a pasted '…' in it, which would read as
 // "could not be checked" and let a key that can never work be saved.
 const UNSENDABLE_KEY = /[^\x20-\x7e]/;

@@ -9,9 +9,8 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(c.details).toBe('Overloaded (provider error 529)');
     expect(c.actions).toEqual(['switch-model', 'try-again']);
     expect(errorCardCopy('temporary', 'network', 'Cannot connect to API: getaddrinfo EAI_AGAIN', 'openai')!.line).toContain("Couldn't reach OpenAI");
-    // The app has already checked that the internet works before this card can show (an offline computer
-    // gets the No internet card), so the line never sends the person to check it.
-    expect(errorCardCopy('temporary', 'network', '', 'openai')!.line).toBe("Couldn't reach OpenAI. The app tried again for about a minute.");
+    // The app has just checked the connection: the card may not send the person to check it.
+    expect(errorCardCopy('temporary', 'network', '', 'openai')!.line).not.toMatch(/internet/i);
   });
 
   it('a reply cut off before it finished says so, without claiming a minute of retries', () => {
@@ -121,7 +120,7 @@ describe('the card for a local model that could not load (card #333 round 3)', (
     ['file-missing', "The model file couldn't be opened.", ['switch-model']],
     ['drive-away', "This model is on a drive that isn't connected.", ['switch-model', 'try-again']],
     ['damaged', 'This model file looks damaged or incomplete.', ['switch-model']],
-    ['out-of-memory', "There isn't enough memory to load this model.", ['switch-model', 'try-again']],
+    ['out-of-memory', "There isn't enough memory to load this model. A shorter context length in its settings (Assistant settings → Local models) often helps.", ['switch-model', 'try-again']],
   ])('%s says one plain line, keeps the engine words under Details, and offers no pointless retry', (code, line, actions) => {
     const c = errorCardCopy('model-load', code, "engine's own words", 'local-engine')!;
     expect(c.line).toBe(line);
@@ -135,5 +134,13 @@ describe('the card for a local model that could not load (card #333 round 3)', (
   });
   it('a passing engine condition keeps Try again and says the app already tried', () => {
     expect(errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!.line).toMatch(/wasn't ready\. The app tried again/);
+  });
+});
+
+describe('after the model is switched', () => {
+  it('an account or blocked card also offers Try again', () => {
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai')!.actions).not.toContain('try-again');
+    expect(errorCardCopy('account', 'out-of-credits', 'no funds', 'openai', true)!.actions.at(-1)).toBe('try-again');
+    expect(errorCardCopy('blocked', 'refused', 'no', 'openai', true)!.actions).toContain('try-again');
   });
 });

@@ -1,4 +1,5 @@
 import { formatAgyError } from '../../../../shared/agy-errors';
+import { setLimitResume } from '../../../state/limit-resume-store';
 import type { TranscriptEvent } from '../../../../shared/types';
 import { resolveFixture } from '../fixtures/chatsearch';
 import type { MockState, MockSessionMeta } from '../scenarios';
@@ -55,6 +56,7 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
   const { agyAccount } = accounts;
   const { chatsearch } = files;
   // This one review ask needs a mock response, or Submit reports it expired.
+  let made = 0;
   let visualNativeAskOpen = typeof location !== 'undefined'
     && new URLSearchParams(location.search).get('seed') === 'bubbles-questions-native';
   // A typed message gets a scripted answer, for both send channels (session.sendInput and native.send).
@@ -161,7 +163,9 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'signed-out') throw new Error(formatAgyError('auth-required', 'Antigravity says you need to sign in.'));
       if (opts.provider === 'antigravity' && agyAccount.status.state === 'not-installed') throw new Error(formatAgyError('not-installed', 'Antigravity (agy) is not installed on this computer.'));
       // No Date.now(): ids stay stable across reloads.
-      const id = `wb-new-${store.getState().sessions.length + 1}`;
+      // Never an id already handed out: a closed chat's number stays taken.
+      made = Math.max(made, store.getState().sessions.length) + 1;
+      const id = `wb-new-${made}`;
       // A resume is created as "Resuming..." and main renames it on the first hook. With no main, take the Resume
       // row's title and send that hook, or the pill and "Initializing session..." stick. Ids from the chatsearch
       // index need it too.
@@ -217,6 +221,12 @@ export function createSessionMocks(ctx: MockContext, accounts: Pick<ReturnType<t
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
     // Titles for the session codes in the sample cross-session messages (main/peer-sessions.ts).
+    // The row's buttons move its own state, as the computer would (main/limit-resume.ts).
+    limitResume: async (sessionId: string, action: 'arm' | 'cancel' | 'continue') => {
+      const resetsAt = Date.now() + 2 * 3_600_000 + 10 * 60_000;
+      setLimitResume(sessionId, action === 'continue' ? null : { phase: action === 'arm' ? 'waiting' : 'offer', resetsAt });
+      return { ok: true };
+    },
     peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // No Claude process: take the scripted fallback. `?autoFit=busy` refuses the size change mid-reply.
     control: async (_sessionId, request) => (request.kind === 'command' && request.command === 'autocompact'

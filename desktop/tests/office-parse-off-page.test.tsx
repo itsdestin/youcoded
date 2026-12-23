@@ -347,6 +347,14 @@ describe('a spreadsheet that never finishes reading cannot hang the viewer', () 
     expect(worker.terminated).toBe(true);
   });
 
+  it('a reader that crashes fails the job and does NOT re-read the file on the page', async () => {
+    const onPage = vi.spyOn((await import('exceljs')).Workbook.prototype, 'xlsx', 'get');
+    const worker = new CrashingWorker();
+    await expect(parseXlsx(new Uint8Array([1, 2, 3]), () => worker as any).promise).rejects.toThrow('stopped unexpectedly');
+    expect(worker.terminated).toBe(true);
+    expect(onPage).not.toHaveBeenCalled();
+  });
+
   it('a spreadsheet that opens in time never trips the limit', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const bytes = await workbookBytes(FIXTURES['hidden sheets are skipped, visible kept in order']);

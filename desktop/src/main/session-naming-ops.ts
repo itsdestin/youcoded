@@ -1,5 +1,5 @@
 // The four naming channels' bodies (table entries in ipc/session.ts). A `sessionId` is a live desktop id or
-// a saved conversation id; the id map resolves the first and passes the second through.
+// a saved conversation id; storeIdOf resolves the first and passes the second through.
 import type { ModelBinding } from '../shared/provider-types';
 import type { NativeRuntime } from './create-runtime';
 import { checkNamingModel } from './naming-model-check';
@@ -8,12 +8,13 @@ import { emitConversationMetaChanged, resolveSessionName, setManualSessionName }
 
 export interface NamingOpsDeps {
   runtime: Pick<NativeRuntime, 'namingSettings' | 'modelCatalog' | 'providerRegistry' | 'sessionNamer' | 'queueTitle' | 'publishNamingMode'>;
-  sessionIdMap: Map<string, string>;
+  /** The id the chat is saved under; null when it ended before it had one. */
+  storeIdOf: (sessionId: string) => string | null;
   /** Paint a new name on every screen, under the DESKTOP id the rows are keyed by. */
   onRenamed: (desktopId: string, name: string) => void;
 }
 
-export function createSessionNamingOps({ runtime, sessionIdMap, onRenamed }: NamingOpsDeps) {
+export function createSessionNamingOps({ runtime, storeIdOf, onRenamed }: NamingOpsDeps) {
   const { namingSettings, modelCatalog, providerRegistry, sessionNamer, queueTitle, publishNamingMode } = runtime;
 
   const get = async () => {
@@ -52,16 +53,16 @@ export function createSessionNamingOps({ runtime, sessionIdMap, onRenamed }: Nam
   };
 
   const title = async (sessionId: string, fallback: string) => {
-    const resolved = sessionIdMap.get(sessionId) || sessionId;
+    const resolved = storeIdOf(sessionId) ?? sessionId;
     const provider = await sessionProviderFor(resolved);
     const { name, manual } = await resolveSessionName(provider, resolved, String(fallback ?? ''));
     return { title: name, manual };
   };
 
   const rename = async (sessionId: string, title: string) => {
-    const resolved = sessionIdMap.get(sessionId) || sessionId;
-    // The store is keyed by the resolved id, the broadcast by the desktop id; they differ for Claude Code.
-    const desktopId = sessionIdMap.has(sessionId) ? sessionId : resolved;
+    // The store is keyed by the resolved id, the broadcast by the id the screen asked with; they differ for Claude Code.
+    const resolved = storeIdOf(sessionId);
+    if (resolved === null) return { ok: false, error: "This session ended before anything was saved, so it can't be renamed." };
     const provider = await sessionProviderFor(resolved);
     // Invalidate before queueing, so an automatic name in flight cannot land after this one.
     sessionNamer.invalidate(sessionId);
@@ -70,7 +71,7 @@ export function createSessionNamingOps({ runtime, sessionIdMap, onRenamed }: Nam
       try {
         const res = await setManualSessionName(provider, resolved, String(title ?? ''));
         if (!res.ok) return res;
-        onRenamed(desktopId, res.name);
+        onRenamed(sessionId, res.name);
         emitConversationMetaChanged();
         return { ok: true, name: res.name };
       } catch (e: any) {

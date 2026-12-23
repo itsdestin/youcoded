@@ -45,6 +45,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // So the context panel has file text without a filesystem.
   'native.sessionContextText', 'native.onSessionContext',
   'fs.readHead', 'fs.findFiles', 'fs.savePastedText',
+  // Your assistants, held in memory.
+  'assistants.list', 'assistants.save', 'assistants.remove',
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
@@ -60,7 +62,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'dev.logTail', 'dev.summarizeIssue', 'dev.submitIssue',
   'dev.setupWorkspace', 'dev.setupStatus', 'dev.clearSetupStatus',
   'shell.openPath',
-  'chatsearch.resolve', 'chatsearch.read',
+  'chatsearch.resolve', 'chatsearch.read', 'chatsearch.search',
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
@@ -113,12 +115,13 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
   // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).
   'commands.list',
-  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured',
+  'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured', 'skills.updates', 'skills.getLists', 'skills.setList', 'skills.createOwn',
   'marketplace.getPackages', 'theme.marketplace',
   // Marketplace integrations (fixtures/marketplace/integrations.ts).
   'integrations.list', 'integrations.status', 'integrations.install', 'integrations.connect', 'integrations.uninstall',
   // The workbench's own seeding (mock-only.ts lists it): no real bridge has it.
   'on.seedChat',
+  'usage.history', 'usage.accounts',
   // The status-bar scenarios need status:data and modes.get for the usage, cost and fast-mode chips.
   'on.statusData', 'modes.get', 'modes.set',
   // ?remote= / ?lease= switches.

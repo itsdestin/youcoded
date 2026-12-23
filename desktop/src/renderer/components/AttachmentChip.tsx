@@ -11,6 +11,7 @@ import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
 import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
+import { fileUrlFromPath } from '../utils/sounds';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
@@ -68,10 +69,6 @@ export function fileNameOf(path: string): string {
   return path.replace(/\\/g, '/').split('/').pop() || path;
 }
 
-function fileUrl(path: string): string {
-  return `file://${path.replace(/\\/g, '/')}`;
-}
-
 /** Fallback preview: type glyph and extension. */
 function GlyphPreview({ path }: { path: string }) {
   const ext = fileExtension(path);
@@ -93,7 +90,7 @@ function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
     return (
       <img
         // A phone-picked picture shows from the browser's own copy.
-        src={imageSrc ?? attachmentPreviewFor(path) ?? fileUrl(path)}
+        src={imageSrc ?? attachmentPreviewFor(path) ?? fileUrlFromPath(path)}
         alt=""
         loading="lazy"
         className="w-full h-full object-cover"

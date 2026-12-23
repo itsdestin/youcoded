@@ -18,12 +18,13 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import type { ProposalContext } from '../../../shared/propose-automation';
 import type {
   PrepareAnswer, PublishAnswer, PackageBytesAnswer, SaveFileAnswer, ChooseFileAnswer, UploadAnswer, InspectAnswer, AddAnswer,
-  UpdateApplyAnswer, UpdateChangedEntry, ShareStateAnswer, ListingAnswer, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
+  UpdateApplyAnswer, UpdateChangedEntry, ShareStateAnswer, PageNotesAnswer, BrowseAnswer, ListingAnswer, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
 } from '../../../shared/page-share-types';
 import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
 import type { ScanContext } from './content-scan';
 import { askedItemViews } from './asked-items';
+import { answerPageNotes, readPageNotes } from './page-notes';
 import { readRecord, writeRecord, pageNotYours as notYours, nextShareVersion, versionSeed, type ShareRecord, type ShareState } from './share-record';
 import { publishGist, deleteGist, readGistPackage, GistError, type GistDeps } from './carrier-gist';
 import { publishPublic, mayRemovePrivateLink, RegistryError, type RegistryDeps } from './carrier-registry';
@@ -390,6 +391,18 @@ export class PageSharingService {
   }
   private pluginScan: Promise<void> | null = null;
 
+  /** The notes that came with someone else's page, and Allow / Don't use for them (page-notes.ts). */
+  async notes(pageId: string): Promise<PageNotesAnswer> {
+    const pageDir = await this.deps.pages.pageDir(pageId);
+    if (!pageDir) return fail('NO_PAGE', 'This page is no longer in your library.');
+    return { ok: true, ...(await readPageNotes(pageDir)) };
+  }
+  async answerNotes(pageId: string, allow: boolean, hash: string): Promise<{ ok: true } | PageShareFailure> {
+    const pageDir = await this.deps.pages.pageDir(pageId);
+    if (!pageDir) return fail('NO_PAGE', 'This page is no longer in your library.');
+    return (await answerPageNotes(pageDir, allow, hash)) ? { ok: true } : fail('NOTES_CHANGED', 'The notes changed. Read them again, then choose.');
+  }
+
   /** What the page's Sharing row says, read from the page's own record (design "Changed while building" 42). */
   async state(pageId: string): Promise<ShareStateAnswer> {
     const pageDir = await this.deps.pages.pageDir(pageId);
@@ -425,6 +438,22 @@ export class PageSharingService {
     let forkedFrom: string | undefined;
     if (row.basedOnId) { const base = await catalog.lookup(row.basedOnId).catch(() => null); forkedFrom = base?.name; } // benign: no name, no line
     return { ok: true, listing: { id: row.id, name: row.name, description: row.description, owner: row.owner, version: row.version, icon: row.icon, installs, connections: row.connections, programs: row.programs, ...(forkedFrom ? { forkedFrom } : {}) } };
+  }
+
+  /** Every published page, for the marketplace's Pages tab. No list on the server is said as such, never as "no pages". */
+  async browse(): Promise<BrowseAnswer> {
+    const catalog = this.deps.catalog;
+    const r = await catalog?.read();
+    if (!catalog || !r || (!r.ok && r.missing)) return { ok: true, pages: null, offline: false };
+    if (!r.ok) return fail('OFFLINE', 'The marketplace could not be reached.');
+    // The first count fetches the public numbers once; the rest read that copy.
+    if (r.pages[0]) await catalog.installs(r.pages[0].id).catch(() => null); // benign: the count is only a nicety
+    const pages = await Promise.all(r.pages.map(async (row) => {
+      const installs = await catalog.installs(row.id).catch(() => null); // benign: the count is only a nicety
+      const forkedFrom = row.basedOnId ? r.pages.find((p) => p.id === row.basedOnId)?.name : undefined;
+      return { id: row.id, name: row.name, description: row.description, owner: row.owner, version: row.version, icon: row.icon, installs, connections: row.connections, programs: row.programs, ...(forkedFrom ? { forkedFrom } : {}) };
+    }));
+    return { ok: true, pages, offline: r.offline };
   }
 
   private applyDeps(): ApplyDeps & ChatDeps {

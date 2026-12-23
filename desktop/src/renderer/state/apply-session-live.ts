@@ -3,6 +3,7 @@ import { routeSessionLive, type TranscriptBatcher } from './transcript-batch';
 import { claudeAliasForModelId } from '../../shared/model-ids';
 import { setScreenInputBlock } from './screen-input-store';
 import { setNativeStartup } from './native-startup-store';
+import { setLimitResume } from './limit-resume-store';
 
 export interface SessionLiveDeps {
   batcher: Pick<TranscriptBatcher, 'push'>;
@@ -22,6 +23,7 @@ export function applySessionLive(live: SessionLive, deps: SessionLiveDeps): void
   // Straight to the gates' store, not the frame batcher: a gate reads it at the instant of a send.
   if (live.kind === 'input-block') { setScreenInputBlock(live.sessionId, live.block); return; }
   if (live.kind === 'native-startup') { setNativeStartup(live.sessionId, live.state); return; }
+  if (live.kind === 'limit-resume') { setLimitResume(live.sessionId, live.limit); return; }
   routeSessionLive(live, { batcher: deps.batcher, contextTokens: deps.contextTokens });
   if (live.kind !== 'model') return;
   const native = deps.isNative(live.sessionId);

@@ -131,6 +131,9 @@ export default defineConfig({
   base: './',
   build: {
     outDir: '../../dist/renderer',
+    // WHY: the screen's libraries are devDependencies (compiled in here, not packed as raw packages), so their licence texts
+    // travel as this file. It lists what the build actually bundled.
+    license: { fileName: 'third-party-licenses.md' },
     rolldownOptions: {
       output: {
         codeSplitting: {

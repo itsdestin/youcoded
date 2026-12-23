@@ -40,6 +40,7 @@ import { RunStatusLine } from '../specialists/RunStatusLine';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
+import { copyText } from '../context-menu/clipboard';
 
 // Parsed views for expanded tool cards: one dispatcher and inline view functions.
 // Falls back to a polished raw view for anything we haven't specialized.
@@ -66,9 +67,10 @@ function unescapeForDisplay(s: string): string {
 
 // Strip CR-prefixed progress lines ("\rUpdating files: 42%…\rUpdating files: 91%…")
 // and keep just the final state of each line group. Common in git / npm output.
-function stripCarriageReturns(s: string): string {
+export function stripCarriageReturns(s: string): string {
   return s.split('\n').map(line => {
-    const parts = line.split('\r');
+    // A return at the END is a Windows (or HTTP header) line ending, not a redraw: keeping "what follows it" left the line blank.
+    const parts = line.replace(/\r+$/, '').split('\r');
     return parts[parts.length - 1];
   }).join('\n');
 }
@@ -241,11 +243,9 @@ function Chip({ children, tone = 'neutral' }: { children: React.ReactNode; tone?
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const handle = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch { /* clipboard may be blocked — silently ignore */ }
+    if (!(await copyText(text))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
   return (
     <Tooltip text="Copy">

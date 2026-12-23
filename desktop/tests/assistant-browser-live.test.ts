@@ -396,6 +396,37 @@ describe('Browser, live', () => {
     expect(fs.readFileSync(m![1], 'utf8')).toBe('downloaded content');
   }, 60_000);
 
+  // Its own browser: killing the page processes takes every tab with them.
+  // (A crash forced over the debug protocol is not reported under Chrome's sandbox; a killed process is.)
+  live()('a tab whose process dies is reopened once at its address, then says it crashed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-browser-crash-'));
+    const own = new BrowserService({ rootDir: dir, chromium, forceHeadless: true, getLaunchConfig: async () => ({ showWindow: false, myChrome: false, browser }) });
+    try {
+      await own.personOpen('s', `${base}/results`);
+      const kill = async () => {
+        const page = (await own.activePage('s', false))!;
+        await page.waitForLoadState('load');
+        const cdp = await page.context().browser()!.newBrowserCDPSession();
+        const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+        for (const p of processInfo) if (p.type === 'renderer') process.kill(p.id, 'SIGKILL');
+        return page;
+      };
+      const first = await kill();
+      await vi.waitFor(() => {
+        expect(first.isClosed()).toBe(true);
+        expect(own.state('s').tabs).toMatchObject([{ url: `${base}/results`, loading: false }]);
+      });
+      await kill();
+      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ crashed: true }]));
+      await own.personNav('s', 'reload');
+      await vi.waitFor(() => expect(own.state('s').tabs).toMatchObject([{ url: `${base}/results`, loading: false }]));
+      expect(own.state('s').tabs[0].crashed).toBeFalsy();
+    } finally {
+      await own.dispose();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 60_000);
+
   live()('a page cannot close the untrusted frame early', async () => {
     const r = await runBrowserTool(env, 'BrowserNavigate', { url: `${base}/inject` }, ctx('s-inj'));
     // Exactly one real closing tag: the frame's own, at the very end.

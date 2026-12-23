@@ -43,7 +43,7 @@ describe('the buddy pictures in the build', () => {
   });
 
   it('leaves every other file alone', () => {
-    expect(plugin.load(`${ASSETS}/youcoded-wallpaper.jpg`)).toBeNull();
+    expect(plugin.load(`${ASSETS}/youcoded-wallpaper.webp`)).toBeNull();
     expect(plugin.load(`${ASSETS}/youcoded-mascot-rig.svg`)).toBeNull();   // only the ?raw text import is rewritten
   });
 });

@@ -160,6 +160,8 @@ export function SessionName({ name }: { name: string }) {
 
 export interface SessionEntry {
   id: string;
+  /** Its process crashed: the tab is only a notice, so it cannot move to another window. */
+  ended?: boolean;
   name: string;
   cwd: string;
   permissionMode: string;
@@ -171,6 +173,7 @@ export interface SessionEntry {
   // Resolved native preset id ('assistant' | 'coder', post legacy-mapping).
   // Absent for Claude sessions.
   harnessId?: string;
+  harnessName?: string;
   // Model id the session runs on — a Claude alias or a native model id.
   model?: string;
   // provider='shell' only — the shell that was spawned ('fish'), which the

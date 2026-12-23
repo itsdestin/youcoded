@@ -364,6 +364,27 @@ export class ModelCatalog {
     return lists.flat();
   }
 
+  /** The loaded model lists, waiting only briefly for them: a usage screen must not sit behind two slow fetches. */
+  private async listsSoon(): Promise<CacheShape> {
+    // A saved copy of any age will do for naming and pricing past work.
+    this.memo ??= this.readCache();
+    if (this.memo) return this.memo;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<CacheShape>((r) => { timer = setTimeout(() => r(EMPTY_CACHE), 2000); });
+    try { return await Promise.race([this.ensureFresh().then((r) => r.shape), late]); }
+    finally { clearTimeout(timer); }
+  }
+
+  /** A model's name and pay-per-use price as its maker publishes it, whatever account actually ran it: how a
+   *  monthly plan's work gets its dollar estimate. Null when the model is not listed. */
+  async listPrice(vendor: DirectProviderType, modelId: string): Promise<{ label: string; pricing?: CatalogModel['pricing'] } | null> {
+    const rows = this.modelsdevModels((await this.listsSoon()).modelsdev, vendor, vendor, vendor);
+    // Transcripts carry dated and context-tagged ids (`claude-…-20250929`, `…[1m]`) the list may not.
+    const plain = modelId.replace(/\[.*\]$/, '');
+    const hit = [modelId, plain, plain.replace(/-\d{8}$/, '')].map((id) => rows.find((m) => m.id === id)).find(Boolean);
+    return hit ? { label: hit.label, ...(hit.pricing ? { pricing: hit.pricing } : {}) } : null;
+  }
+
   /** What Add provider can search: models.dev OpenAI-compatible providers with models, not on this
    *  computer, one per address. Offline with nothing cached → []. Never throws. */
   async services(): Promise<ServiceEntry[]> {
@@ -469,17 +490,6 @@ export class ModelCatalog {
     if (p?.type === 'local-engine') return factsForLocalModel(binding.modelId) ?? null;
     const hit = (await this.get(p ? [p] : providers, opts)).find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
     return hit?.reasoning ?? null;
-  }
-
-  /** Whether the model's own listing says it reads pictures; null = no listing says (treated as no: a wrong
-   *  yes fails the whole turn). */
-  async supportsVisionFor(binding: ModelBinding, providers: ProviderStatus[]): Promise<boolean | null> {
-    const p = providers.find((x) => x.id === binding.providerId);
-    if (p?.type !== 'openrouter' && p?.type !== 'local-engine' && p?.type !== 'openai-compatible') return null;
-    // `[p]`, not the whole list: get() fetches upstream for any listed provider, and 'openrouter' is enabled by
-    // default, so an offline local session start would wait. An added service never waits on its model list.
-    const hit = (await this.get([p], { cacheOnly: p.type === 'openai-compatible' })).find((m) => m.id === binding.modelId);
-    return hit?.supportsVision ?? null;
   }
 
   /** The published per-reply output maximum, or null. providers/output-cap.ts decides the cap. */

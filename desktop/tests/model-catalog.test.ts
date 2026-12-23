@@ -535,10 +535,8 @@ describe('custom endpoints matched to models.dev by address', () => {
     const cat = new ModelCatalog(dir, vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('openrouter') ? { data: [] } : md })) as any);
     const providers = [custom('https://api.moonshot.example/v1')] as any;
     await cat.get(providers); // the model menu read it before any chat started
-    const sees = (modelId: string) => cat.supportsVisionFor({ providerId: 'c1', modelId }, providers);
-    expect(await sees('eyes')).toBe(true);
-    expect(await sees('blind')).toBe(false);
-    expect(await sees('silent')).toBeNull();
+    const rows = await cat.get(providers, { cacheOnly: true }); // as a session start reads it
+    expect(rows.map((r) => [r.id, r.supportsVision])).toEqual([['eyes', true], ['blind', false], ['silent', undefined]]);
   });
   it('two entries on one address: the one with more models wins', async () => {
     const rows = await make().get([custom('https://gw.example.com/')] as any);

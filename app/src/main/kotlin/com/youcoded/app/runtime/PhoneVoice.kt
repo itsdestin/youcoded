@@ -83,19 +83,50 @@ class PhoneReading(val readId: String, val generation: Int, private val lastId: 
     fun onError(id: String?, message: String): PhoneVoiceEvent = mine(id)?.let { PhoneVoiceEvent.Error(message) } ?: PhoneVoiceEvent.None
 }
 
+/** An engine that starts asynchronously: calls made before it is up wait for it, and get null if it could not start.
+ *  WHY a failed start is not kept: the next call lets that engine go and makes another, so one hiccup is not "no engine" until the app restarts. */
+class EngineGate<E : Any>(private val create: (started: (Boolean) -> Unit) -> E, private val discard: (E) -> Unit) {
+    private var engine: E? = null
+    private var ready = false
+    private var failed = false
+    private val waiting = mutableListOf<(E?) -> Unit>()
+
+    fun current(): E? = engine
+
+    @Synchronized fun whenReady(block: (E?) -> Unit) {
+        if (ready) { block(engine); return }
+        if (failed) drop()
+        waiting.add(block)
+        if (engine != null) return
+        engine = create { ok -> started(ok) }
+        // WHY: with no engine installed the report can arrive inside create(), before there is anything to hand to the callers.
+        if (ready || failed) answer()
+    }
+
+    @Synchronized fun drop() { engine?.let(discard); engine = null; ready = false; failed = false }
+
+    @Synchronized private fun started(ok: Boolean) {
+        ready = ok; failed = !ok
+        if (engine != null) answer()
+    }
+
+    private fun answer() {
+        val run = waiting.toList()
+        waiting.clear()
+        val e = if (ready) engine else null
+        run.forEach { it(e) }
+    }
+}
+
 /** The phone's speaking voice. All calls come from HostJsBridge's worker thread; TextToSpeech is thread-safe for these calls. */
 class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
     private val appContext = context.applicationContext
-    private var tts: TextToSpeech? = null
-    private var ready = false
-    private var failed = false
-    private var waiting = mutableListOf<() -> Unit>()
+    private val engine = EngineGate({ started -> TextToSpeech(appContext) { started(it == TextToSpeech.SUCCESS) } }, { e: TextToSpeech -> e.shutdown() })
     @Volatile private var reading: PhoneReading? = null
 
     /** Whether the phone has a speaking voice it can use for the page's language, as {available, reason?, voices}. */
-    fun status(done: (JSONObject) -> Unit) = whenReady {
-        val e = tts
-        if (failed || e == null) {
+    fun status(done: (JSONObject) -> Unit) = engine.whenReady { e ->
+        if (e == null) {
             done(JSONObject().put("available", false).put("reason", "This phone has no text-to-speech engine installed.").put("voices", JSONArray()))
         } else {
             val ok = e.isLanguageAvailable(Locale.getDefault()) >= TextToSpeech.LANG_AVAILABLE
@@ -108,9 +139,8 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
 
     private var generation = 0
 
-    fun speak(readId: String, sentences: List<String>, from: Int, voiceName: String?, rate: Float, done: (String?) -> Unit) = whenReady {
-        val e = tts
-        if (failed || e == null) { done("This phone has no text-to-speech engine installed."); return@whenReady }
+    fun speak(readId: String, sentences: List<String>, from: Int, voiceName: String?, rate: Float, done: (String?) -> Unit) = engine.whenReady { e ->
+        if (e == null) { done("This phone has no text-to-speech engine installed."); return@whenReady }
         reading?.stop()
         e.stop()
         // WHY: the chosen voice if the phone still has it, else the engine's own default (a voice that was uninstalled must not stop a reading,
@@ -152,8 +182,8 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
         }
         done(null)
     }
-    fun stop() { reading?.stop(); reading = null; tts?.stop() }
-    fun release() { stop(); tts?.shutdown(); tts = null; ready = false }
+    fun stop() { reading?.stop(); reading = null; engine.current()?.stop() }
+    fun release() { stop(); engine.drop() }
 
     private fun emit(ev: PhoneVoiceEvent, readId: String) {
         val type = ev.wireType() ?: return
@@ -164,23 +194,5 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
             else -> {}
         }
         push(o)
-    }
-
-    /** TextToSpeech starts asynchronously; calls made before it is up wait for it. */
-    private fun whenReady(block: () -> Unit) {
-        synchronized(this) {
-            if (ready || failed) { block(); return }
-            waiting.add(block)
-            if (tts == null) {
-                tts = TextToSpeech(appContext) { status ->
-                    val run: List<() -> Unit>
-                    synchronized(this) {
-                        if (status == TextToSpeech.SUCCESS) ready = true else failed = true
-                        run = waiting; waiting = mutableListOf()
-                    }
-                    run.forEach { it() }
-                }
-            }
-        }
     }
 }

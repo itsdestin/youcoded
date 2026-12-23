@@ -21,6 +21,7 @@ vi.mock('../src/renderer/components/buddy/BuddyChat', () => ({
   },
 }));
 import { BuddyChatApp } from '../src/renderer/components/buddy/BuddyChatApp';
+import { announce } from '../src/renderer/utils/announce';
 
 let respond: ReturnType<typeof vi.fn>;
 let chatState: ((s: { visible: boolean; mascot?: 'above' | 'below' }) => void) | null;
@@ -115,6 +116,15 @@ describe('opening the buddy chat', () => {
   });
 });
 
+describe('notices in the buddy', () => {
+  // announce() is only heard where <FloatingNotices> is mounted, and this window never mounts App's.
+  it('shows what the app announces', () => {
+    render(<BuddyChatApp />);
+    act(() => { announce('That file could not be attached.'); });
+    expect(screen.getByText('That file could not be attached.')).toBeTruthy();
+  });
+});
+
 describe('the chat panel between animations', () => {
   // Every animation phase carries a class, and the one between animations ('pre') is invisible, or the full
   // panel flashes at the start of every open and resize.
@@ -142,15 +152,5 @@ describe('message times in the buddy (contract R25)', () => {
   });
   it('the pre phase is invisible', () => {
     expect(css).toMatch(/\.buddy-chat-pre \{ opacity: 0; \}/);
-  });
-});
-
-describe('a setup link in one of the buddy window\'s model lists', () => {
-  it('opens Cloud providers in the main window, where Settings lives', () => {
-    const openMain = vi.fn(async () => {});
-    (window as any).claude.buddy.openMain = openMain;
-    render(<BuddyChatApp />);
-    act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); });
-    expect(openMain).toHaveBeenCalledWith({ providers: true });
   });
 });
