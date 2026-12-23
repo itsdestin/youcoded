@@ -1,15 +1,21 @@
 // Pure logic + IPC handler bodies for the Settings → Development feature.
 
 import type { DevIssueKind, SessionInfo } from '../shared/types';
+import type { DevSetupStatus, DevSetupStep, DevSetupWorkspaceResult } from '../shared/dev-types';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import * as https from 'https';
 import { app } from 'electron';
-import { getShell } from './harness/tools/bash';
+import { detectShell, getShell } from './harness/tools/bash';
+import { detectGit, installGit, nodeRefusal } from './prerequisite-installer';
 import { hostOs } from './headless/host-bridge';
 import { redactSecretShapes } from './secret-shapes';
+import { log } from './logger';
+import { buildIssueBody, buildPrefillUrl } from '../shared/issue-link';
+
+export { buildIssueBody, buildPrefillUrl };
 import { backendDeviceNoun } from './device-noun';
 
 
@@ -45,89 +51,6 @@ export function redactLog(text: string, homeDir: string): string {
     out = out.replace(new RegExp(fwd, 'gi'), '~');
   }
   return redactSecretShapes(out);
-}
-
-export interface BuildIssueBodyArgs {
-  kind: DevIssueKind;
-  summary: string;
-  description: string;
-  log: string;
-  version: string;
-  platform: 'desktop' | 'android' | 'ios';
-  os: string;
-}
-
-/** The issue body. `log` ships as passed: the renderer must preview it for editing. */
-export function buildIssueBody(args: BuildIssueBodyArgs): string {
-  const header = [
-    args.summary.trim(),
-    '',
-    '---',
-    '**User description:**',
-    args.description.trim(),
-    '',
-    `**Environment:** YouCoded v${args.version} · ${args.platform} · ${args.os}`,
-  ].join('\n');
-
-  if (args.kind === 'feature') return header;
-
-  return [
-    header,
-    '',
-    '**Logs:**',
-    '<details><summary>desktop.log</summary>',
-    '',
-    '```',
-    args.log,
-    '```',
-    '',
-    '</details>',
-  ].join('\n');
-}
-
-const URL_CAP_BYTES = 7500; // leave headroom under GitHub's ~8KB practical cap
-const REPO_ISSUES_BASE = 'https://github.com/itsdestin/youcoded/issues/new';
-
-export interface BuildPrefillUrlArgs {
-  title: string;
-  body: string;
-  label: 'bug' | 'enhancement';
-}
-
-/** Prefilled "new issue" URL. Over the cap, the body is cut and marked `[truncated]`. */
-export function buildPrefillUrl(args: BuildPrefillUrlArgs): string {
-  const build = (body: string) => {
-    const params = new URLSearchParams({
-      title: args.title,
-      body,
-      labels: args.label,
-    });
-    return `${REPO_ISSUES_BASE}?${params.toString()}`;
-  };
-
-  let url = build(args.body);
-  if (url.length <= URL_CAP_BYTES) return url;
-
-  let body = args.body;
-  while (url.length > URL_CAP_BYTES && body.length > 100) {
-    body = body.slice(0, Math.floor(body.length * 0.8));
-    url = build(`${body}\n\n[truncated]`);
-  }
-
-  // A very long title can still exceed the cap.
-  if (url.length > URL_CAP_BYTES) {
-    const safeTitle = args.title.length > 200
-      ? `${args.title.slice(0, 200)}…`
-      : args.title;
-    const params = new URLSearchParams({
-      title: safeTitle,
-      body: '[body omitted — title was too long to fit URL cap]\n\n[truncated]',
-      labels: args.label,
-    });
-    url = `${REPO_ISSUES_BASE}?${params.toString()}`;
-  }
-
-  return url;
 }
 
 // gatherDiagnostics: environment snapshot for bug reports. Probes are best-effort and timeout-bounded;
@@ -317,10 +240,12 @@ export interface SummaryResult {
 
 /**
  * Ask `claude -p` to summarise a report. The prompt goes via stdin (Windows escaping and the
- * ~32KB arg cap). Any failure returns the user's own text with `assisted: false`; no Claude Code
- * CLI is a normal state.
+ * ~32KB arg cap). No Claude Code CLI is a normal state: `ownModel` (the person's own model, null when
+ * they have none) is asked instead. Any failure returns their text with `assisted: false`.
+ * When Claude Code is there but fails, `onlyDefault`: the ticket goes no further than the model they chose as
+ * their default, never to whatever else happens to be open (cost, and where their words travel).
  */
-export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult> {
+export async function summarizeIssue(args: SummarizeArgs, ownModel?: (prompt: string, onlyDefault: boolean) => Promise<string | null>): Promise<SummaryResult> {
   const prompt = buildSummarizerPrompt(args);
   try {
     const { command, shell } = resolveCmd('claude');
@@ -343,13 +268,20 @@ export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult
     // parseSummary sets `assisted` itself: an unparseable reply must stay false.
     return parseSummary(stdout, args.description);
   } catch (e: any) {
+    const missing = String(e?.message || e).includes('ENOENT');
+    // The command and its error output go to the log, never onto the screen.
+    if (!missing) log('WARN', 'dev', 'Claude Code could not rewrite a ticket', { error: String(e?.message || e) });
+    const failed = 'The assistant couldn’t rewrite it just now, so your wording is unchanged.';
+    try {
+      const text = await ownModel?.(prompt, !missing);
+      if (text != null) return parseSummary(text, args.description);
+    } catch (err) {
+      log('WARN', 'dev', 'the chosen model could not rewrite a ticket', { error: String(err) });
+      return { ...fallbackSummary(args.description), unavailable: failed };
+    }
     return {
       ...fallbackSummary(args.description),
-      assisted: false,
-      // Say which thing was not there. Never a guessed cause.
-      unavailable: String(e?.message || e).includes('ENOENT')
-        ? `No assistant is set up on this ${backendDeviceNoun()} to rewrite it.`
-        : `The assistant could not be reached: ${String(e?.message || e).slice(0, 200)}`,
+      unavailable: missing ? `No assistant is set up on this ${backendDeviceNoun()} to rewrite it.` : failed,
     };
   }
 }
@@ -567,16 +499,10 @@ export function openDevSessionIn(
 // It must stay outside ~/YouCoded/Projects: everything there is synced, and this is ~1GB.
 // State lives in main so closing the dialog cannot cancel setup.
 
-export type WorkspaceSetupStatus = {
-  state: 'idle' | 'running' | 'ready' | 'failed';
-  path?: string;
-  error?: string;
-};
+let setupStatusState: DevSetupStatus = { state: 'idle' };
+let setupInFlight: Promise<DevSetupWorkspaceResult> | null = null;
 
-let setupStatusState: WorkspaceSetupStatus = { state: 'idle' };
-let setupInFlight: Promise<{ ok: true; path: string } | { ok: false; error: string }> | null = null;
-
-export async function workspaceSetupStatus(): Promise<WorkspaceSetupStatus> {
+export async function workspaceSetupStatus(): Promise<DevSetupStatus> {
   // Memory is lost on restart; a finished copy on disk is ready, or it is downloaded again.
   if (setupStatusState.state !== 'idle') return setupStatusState;
   const found = await findManagedWorkspace();
@@ -629,14 +555,32 @@ function freeWorkspacePath(): string {
   throw new Error('Too many development workspaces already exist in YouCoded/Development.');
 }
 
+/**
+ * Git, Node and a bash, BEFORE the 1 GB download. A Windows computer may have none, and its Git does not
+ * put bash on PATH (a bare `bash` there is WSL's). Returns the bash to run setup.sh with.
+ */
+async function readySetupTools(): Promise<string> {
+  if (!(await detectGit()).installed) {
+    const git = await installGit();
+    if (!git.success) throw new Error(`Git is needed and couldn't be installed: ${git.error}`);
+  }
+  const noNode = await nodeRefusal('to set up YouCoded’s code');
+  if (noNode) throw new Error(noNode);
+  // Looked up now, not the remembered answer: Git may have been installed a moment ago.
+  const shell = detectShell();
+  if (!shell.label.startsWith('bash')) throw new Error('Git Bash was not found, and setup needs it.');
+  return shell.cmd;
+}
+
 export function setupManagedWorkspace(
   registerFolder: (absPath: string) => void,
-): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+): Promise<DevSetupWorkspaceResult> {
   // A second press joins the first run.
   if (setupInFlight) return setupInFlight;
   setupInFlight = (async () => {
     setupStatusState = { state: 'running' };
     let target = '';
+    let step: DevSetupStep = 'tools';
     // An exit code says nothing; keep the output tail to show the user.
     const output: string[] = [];
     const keep = (line: string) => { output.push(line); if (output.length > 40) output.shift(); };
@@ -652,10 +596,14 @@ export function setupManagedWorkspace(
         setupStatusState = { state: 'ready', path: existing };
         return { ok: true as const, path: existing };
       }
+      const bash = await readySetupTools();
+      step = 'download';
       target = freeWorkspacePath();
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      await runStreamed('git', ['clone', '--depth', '50', WORKSPACE_REPO, target], keep);
-      await runStreamed('bash', ['setup.sh'], keep, { cwd: target });
+      // autocrlf off: Git for Windows would otherwise write setup.sh with line endings bash cannot run.
+      await runStreamed('git', ['clone', '-c', 'core.autocrlf=false', '--depth', '50', WORKSPACE_REPO, target], keep);
+      step = 'setup';
+      await runStreamed(bash, ['setup.sh'], keep, { cwd: target });
       registerFolder(target);
       setupStatusState = { state: 'ready', path: target };
       return { ok: true as const, path: target };
@@ -667,8 +615,8 @@ export function setupManagedWorkspace(
         try { fs.rmSync(target, { recursive: true, force: true }); }
         catch { /* a tree we cannot remove is not worth failing the report over */ }
       }
-      setupStatusState = { state: 'failed', error };
-      return { ok: false as const, error };
+      setupStatusState = { state: 'failed', error, step };
+      return { ok: false as const, error, step };
     } finally {
       setupInFlight = null;
     }

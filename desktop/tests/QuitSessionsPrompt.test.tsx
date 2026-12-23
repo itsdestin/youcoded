@@ -51,4 +51,11 @@ describe('QuitSessionsPrompt', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it('says restart, not close, when Settings asked for a restart', () => {
+    render(<QuitSessionsPrompt count={1} reason="restart" onCancel={() => {}} onConfirm={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy();
+    expect(screen.getByText(/Restarting will end your active sessions/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Restart YouCoded' })).toBeTruthy();
+  });
 });

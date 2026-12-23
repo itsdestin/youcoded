@@ -5,7 +5,7 @@ import { useTheme } from '../state/theme-context';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useSaveNotice } from '../hooks/useSaveNotice';
 import { announce } from '../utils/announce';
-import { Button, CARD_LEVEL_1, Dialog, Toggle, TextInput, Textarea, LoadingState, RadioGroup, SegmentedTabs, SectionLabel, SettingRow } from './ui';
+import { Button, CARD_LEVEL_1, Dialog, Toggle, TextInput, Textarea, LoadingState, ErrorState, RadioGroup, SegmentedTabs, SectionLabel, SettingRow } from './ui';
 
 // Native replacement for Claude Code's /config, over ~/.claude/settings.json. Opened by /config in chat view or
 // from Assistant settings. "Advanced" opens Claude Code's own /config in the terminal.
@@ -62,6 +62,8 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
   useEscClose(open, onClose);
   const [prefs, setPrefs] = useState<PrefsState>(DEFAULTS);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0); // Try again re-runs the load
   // `saved` is each field's last value known on disk: what a failure snaps back to.
   const { run, notice } = useSaveNotice(open);
   const saved = useRef<PrefsState>(DEFAULTS);
@@ -72,6 +74,7 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
     // A later load wins, and waits for a close-time write.
     let cancelled = false;
     setLoaded(false);
+    setLoadFailed(false);
     const api = window.claude.settings;
     if (!api) {
       setPrefs(DEFAULTS);
@@ -103,13 +106,11 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
       setPrefs(loadedPrefs);
       setLoaded(true);
     }).catch(() => {
-      if (cancelled) return;
-      latest.current = DEFAULTS;
-      setPrefs(DEFAULTS);
-      setLoaded(true);
+      // No controls until a read succeeds: defaults shown as saved values get typed over the real ones.
+      if (!cancelled) setLoadFailed(true);
     });
     return () => { cancelled = true; clearTimeout(giveUp); };
-  }, [open]);
+  }, [open, attempt]);
 
   // Write-through, no save button. `latest` is what the person chose (Try again sends it); `saved` is on disk.
   const latest = useRef<PrefsState>(DEFAULTS);
@@ -230,7 +231,9 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
   return createPortal(
     <>
       <Dialog screen="chat/preferences" open={open} onClose={onClose} title="Claude Code preferences" size="panel">
-        {!loaded ? (
+        {loadFailed ? (
+          <ErrorState mode="recoverable" message="Couldn't load your preferences." onRetry={() => setAttempt((n) => n + 1)} />
+        ) : !loaded ? (
           <LoadingState what="preferences" />
         ) : (
           <>
