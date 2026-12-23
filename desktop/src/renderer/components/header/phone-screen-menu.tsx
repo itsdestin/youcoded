@@ -13,6 +13,7 @@ import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { ThemeWordmark } from '../brand/theme-wordmark';
+import UpdateCount from '../marketplace/UpdateCount';
 
 // ── The search box's text ──────────────────────────────────────────────────
 // WHY a tiny store, not state in SessionStrip: the box (top of the menu), the open-session
@@ -178,7 +179,7 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   );
 }
 
-export interface PlaceTile { key: string; label: string; icon: React.ReactNode; dot?: string | null; onOpen: () => void; current?: boolean }
+export interface PlaceTile { key: string; label: string; icon: React.ReactNode; dot?: string | null; count?: number; onOpen: () => void; current?: boolean }
 
 /** One tile: the app's first-level card, a quarter of the row so four always fit the screen. */
 function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
@@ -194,6 +195,7 @@ function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
       <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
         {t.icon}
         {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
+        {!!t.count && <UpdateCount count={t.count} />}
       </span>
       {/* A two-line name takes no more room than a one-line one (-my-1 cancels the extra height), so every
           tile is the same size and the icon does not move. */}
