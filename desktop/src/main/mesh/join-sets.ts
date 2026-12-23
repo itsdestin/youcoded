@@ -17,7 +17,7 @@ import { MeshCryptoError } from './crypto/errors';
 import { setIdFor, type DeviceIdentity } from './crypto/identity';
 import { openSecret, sealSecretTo } from './crypto/keygen';
 import { parseStatement, secretMatches, verifyStatement } from './crypto/generation';
-import { encodeEntry, entryToValue, makeAddEntry, makeRemoveEntry, parseEntryValue, seenForNextEntry, signEntry, verifyRosterLog, MAX_ROSTER_ENTRIES, type RosterDevice, type RosterVerifier, type SignedEntry } from './crypto/roster';
+import { encodeEntry, entryToValue, freeDeviceName, makeAddEntry, makeRemoveEntry, parseEntryValue, seenForNextEntry, signEntry, verifyRosterLog, MAX_ROSTER_ENTRIES, type RosterDevice, type RosterVerifier, type SignedEntry } from './crypto/roster';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
 import { RelaySyncState } from './relay-sync';
@@ -90,7 +90,7 @@ export function carryOver(o: { me: DeviceIdentity; old: readonly SignedEntry[]; 
   const tellRelay: string[] = []; const added: RosterDevice[] = []; const adds: string[] = [];
   const seen = (): Buffer[] => seenForNextEntry(roster, o.me.deviceId);
   const push = (e: SignedEntry): string => { roster.push(e); return toHex(e.id); };
-  const add = (d: RosterDevice): string => { const id = push(makeAddEntry(o.me, { name: d.name, platform: d.platform, signKey: d.signKey, agreeKey: d.agreeKey }, seen(), o.now)); adds.push(id); return id; };
+  const add = (d: RosterDevice, name = d.name): string => { const id = push(makeAddEntry(o.me, { name, platform: d.platform, signKey: d.signKey, agreeKey: d.agreeKey }, seen(), o.now)); adds.push(id); return id; };
   for (const id of [...old.removed].sort()) {
     const d = old.devices.get(id) as RosterDevice;
     if (!x.devices.has(id)) { add(d); push(makeRemoveEntry(o.me, d.deviceId, seen(), o.now)); }
@@ -98,7 +98,8 @@ export function carryOver(o: { me: DeviceIdentity; old: readonly SignedEntry[]; 
   }
   for (const d of old.active().sort((a, b) => Buffer.compare(a.deviceId, b.deviceId))) {
     if (d.deviceId.equals(o.me.deviceId) || x.devices.has(toHex(d.deviceId))) continue;
-    tellRelay.push(add(d)); added.push(d);
+    // WHY here too: two groups joining may each have a device of one name
+    tellRelay.push(add(d, freeDeviceName(d.name, verifyRosterLog(roster).active().map((a) => a.name)))); added.push(d);
   }
   const have = legacySetIds(o.into, x);
   const names = [old.setId, ...legacySetIds(o.old, old).filter((s) => !s.equals(old.setId))].slice(0, MAX_LEGACY);

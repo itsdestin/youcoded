@@ -184,6 +184,10 @@ export interface MeshState {
   othersSilentSince?: number;
   /** A device was removed after it had brought others into the group: the removed device, and the devices it listed that are still in. */
   removedInviters?: Array<{ by: MeshDeviceRef; listed: MeshDeviceRef[] }>;
+  /** The super-host will not come back after a restart (it says so to the whole set). */
+  superHostRestartRefused?: true;
+  /** Projects the super-host could not copy: why, and the device that has each. Read-only on other devices. */
+  superHostWaiting?: Array<{ name: string; reason: MeshFetchFailure['reason']; from: string }>;
   /** This computer was the super-host and stopped because the device named is. */
   superHostStoodDown?: MeshDeviceRef;
   /** Set while a paired device's same-wifi connection is being refused only because its clock and this one differ by more than 2 minutes. `peer` = its device id, `peerName` its name when known, `seconds` = its clock minus this one's (negative: it is behind). Cleared when a connection to it works, or after 10 minutes without another refusal. Absent otherwise. A clock more than about 15 minutes off cannot be told from a stranger, so it is not reported. */

@@ -11,13 +11,15 @@ import path from 'path';
 import { installUnit, UNIT_NAME, uninstallUnit } from '../headless/superhost-unit';
 import { holdDataFolder } from '../headless/superhost-lock';
 import { writePreStart } from '../headless/superhost-appimage';
+import { holdLinger, releaseLinger } from '../headless/superhost-linger';
+import { reportFailure } from '../report-failure';
 
 /** WHY its own name: the typed `--super-host setup` has its own unit and its own data folder; neither may replace the other. */
 export const APP_UNIT = 'youcoded-superhost-app.service';
-export type Run = (cmd: string, args: string[]) => Promise<{ code: number }>;
+export type Run = (cmd: string, args: string[]) => Promise<{ code: number; out?: string }>;
 export interface BootServiceInput { userData: string; configDir: string; execPath: string; launcherPath: string; appImage?: string; user: string; run: Run }
 
-const realRun: Run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 100_000 }, (err) => res({ code: err ? 1 : 0 })));
+const realRun: Run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 100_000 }, (err, out) => res({ code: err ? 1 : 0, out: String(out) })));
 export const bootServiceInput = (userData: string): BootServiceInput => ({
   userData, configDir: process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), execPath: process.execPath,
   launcherPath: path.join(__dirname, '../headless/superhost-main.js'), appImage: process.env.APPIMAGE, user: os.userInfo().username, run: realRun,
@@ -35,15 +37,26 @@ export async function takeOverFromBootService(i: BootServiceInput): Promise<bool
   return (await holdDataFolder(i.userData)) !== null;
 }
 
+let refused = false;
+/** The role is on here and the computer would not set it to start after a restart (the Devices screen says so). */
+export const restartSettingRefused = (): boolean => refused;
+
 /** Turn starting after a restart on or off. Returns false when the computer would not do it (the role itself is unaffected). */
 export async function setBootService(i: BootServiceInput, on: boolean): Promise<boolean> {
+  const ok = await applyBootService(i, on).catch((cause: unknown) => { reportFailure({ what: 'set the super-host to start after a restart', cause, where: 'mesh.boot-service' }); return false; });
+  refused = on && !ok;
+  return ok;
+}
+
+async function applyBootService(i: BootServiceInput, on: boolean): Promise<boolean> {
   if (!on) {
-    if (!(await exists(path.join(userUnits(i), APP_UNIT)))) return true;
-    await i.run('systemctl', ['--user', 'disable', APP_UNIT]);
+    if (!(await exists(path.join(userUnits(i), APP_UNIT)))) { await releaseLinger(i); return true; }
+    await i.run('systemctl', ['--user', 'disable', '--now', APP_UNIT]);
     await uninstallUnit(i.configDir, { name: APP_UNIT });
     // the unpacked copy this made (hundreds of MB); nothing else uses it
     for (const p of [path.join(i.userData, 'app'), path.join(i.userData, 'pre-start.sh')]) await fs.promises.rm(p, { recursive: true, force: true });
     await i.run('systemctl', ['--user', 'daemon-reload']);
+    await releaseLinger(i);
     return true;
   }
   const appDir = path.join(i.userData, 'app');
@@ -55,6 +68,6 @@ export async function setBootService(i: BootServiceInput, on: boolean): Promise<
   await installUnit(i.configDir, { nodePath: i.execPath, launcherPath: i.launcherPath, userDataDir: i.userData, appImage }, { name: APP_UNIT });
   await i.run('systemctl', ['--user', 'daemon-reload']);
   const enabled = (await i.run('systemctl', ['--user', 'enable', APP_UNIT])).code === 0;
-  const lingers = (await i.run('loginctl', ['enable-linger', i.user])).code === 0;
+  const lingers = await holdLinger(i);
   return enabled && lingers;
 }

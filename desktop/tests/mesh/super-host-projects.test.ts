@@ -20,9 +20,9 @@ beforeEach(() => { homeA = tmp('homeA-'); name = `proj-${crypto.randomBytes(4).t
 
 async function setup(superHost: boolean) {
   W = serviceWorld(['A', 'B'], { files: true });
-  const A = await W.boot('A', { homeFolder: homeA });
+  const A = await W.boot('A', { homeFolder: homeA, keeperPath: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
-  const B = await W.boot('B', { keeper: superHost, homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(homeA) && fs.existsSync(p) });
+  const B = await W.boot('B', { keeper: superHost, keeperPath: true, homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(homeA) && fs.existsSync(p) });
   const online = [B.svc.status().deviceId]; (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => online;
   const onA = [A.svc.status().deviceId]; (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => onA;
   await A.svc.createSet(); await W.pair('A', 'B');
@@ -46,7 +46,11 @@ describe('a super-host copies every shared project by itself', () => {
     const { A, B } = await setup(true);
     await A.svc.shareFolder(folderA);
     await wait(() => B.svc.superHostWaitingProjects().length === 1, 'it waits');
-    expect(B.svc.superHostWaitingProjects()).toEqual([{ name, reason: 'destination-exists' }]);
+    const waiting = [{ name, reason: 'destination-exists', from: A.svc.selfName() }];
+    expect(B.svc.superHostWaitingProjects()).toEqual(waiting);
+    // and the other device reads the same, so its card for the super-host can show it
+    await W.until(async () => ((await A.svc.superHostStatus())?.waiting.length ?? 0) === 1, 'the other device hears of it', 120_000);
+    expect(await A.svc.superHostStatus()).toEqual({ restartRefused: false, waiting });
     expect(fs.readdirSync(dest())).toEqual(['mine.txt']);
     expect(B.svc.projectShared(dest())).toBe(false);
   });

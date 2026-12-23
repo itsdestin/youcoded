@@ -111,7 +111,7 @@ import { githubProjectId, olderGitHubHistory, repositoryName } from './files/git
 import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
-import { PROJECT_REF, SuperHostProjects, type WaitingProject } from './super-host-projects';
+import { PROJECT_REF, SuperHostProjects, readStatus, statusText, type SuperHostStatus, type WaitingProject } from './super-host-projects';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
@@ -206,6 +206,8 @@ export interface MeshServiceOptions {
   keeperPath?: boolean;
   /** Super-host phase 2: told whenever THIS device starts or stops holding the role (by the person's choice, or because a newer statement moved it away), so the app can keep the setting in its own small file
    *  (boot-hook.ts writes `<userData>/super-host.json` next to `mesh-switch.json`) and pass it back as `keeper` at the next start. */
+  /** This computer will not bring the super-host back after a restart. */
+  restartRefused?: () => Promise<boolean>;
   onSuperHostChange?: (on: boolean) => void | Promise<void>;
   /** Holding automation grace times (holding-policy.ts); defaults 20 s each. The rig shrinks them. */
   holdingGraceMs?: number;
@@ -482,6 +484,20 @@ export class MeshService {
   /** A super-host's own copying of the other devices' projects (super-host-projects.ts). */
   #superProjects: SuperHostProjects | null = null;
   superHostWaitingProjects(): WaitingProject[] { return this.#superProjects?.waiting() ?? []; }
+  /** How the super-host says things stand (its own words to the group, so every device reads the same). */
+  async superHostStatus(): Promise<SuperHostStatus | null> {
+    const holder = this.superHostId();
+    return holder ? readStatus((await this.settingsOf(SET_PREFS_KEY)).superHostStatus, holder) : null;
+  }
+  async #publishSuperHostStatus(waiting: WaitingProject[]): Promise<void> {
+    if (!this.holdsRole()) return;
+    const restartRefused = (await this.o.restartRefused?.()) ?? false;
+    const cur = (await this.settingsOf(SET_PREFS_KEY)).superHostStatus;
+    const text = statusText(toHex(this.id.deviceId), { restartRefused, waiting });
+    if (cur === text || (cur === undefined && !restartRefused && !waiting.length)) return;
+    await this.setSetting(SET_PREFS_KEY, 'superHostStatus', text);
+    this.o.onPresenceChange?.();
+  }
   #fetchClient: FetchClient | null = null;
   #fetchListeners = new Set<(e: FetchEvent & { chat: string | null }) => void>();
   /** The latest event of every copy still going (progress or waiting), so a window opened later can show the strip. Removed when the copy ends. */
@@ -1134,7 +1150,7 @@ export class MeshService {
     const records = new ControlLog({
       store, identity: id, signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.quietWhenStopped,
       scope: { name: 'records', owns: isRecordKey },
-      onChange: (key) => { if (key === SET_PREFS_KEY) this.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.tellRecordListeners(key); },
+      onChange: (key) => { if (key === SET_PREFS_KEY) { this.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.o.onPresenceChange?.(); /* the super-host's status lives here too: the screens read again */ } this.tellRecordListeners(key); },
     });
     this.#records = records;
     this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped, sleep: (ms) => new Promise<void>((res) => this.#clock.setTimeout(() => res(), ms)), now: () => this.#clock.now() });
@@ -2000,6 +2016,8 @@ export class MeshService {
       have: async (id) => this.#listedProjects().some((h) => h.id === id) || (await ids.folderOf(id)) !== undefined && (await projectFolderIsHere((await ids.folderOf(id))!)),
       start: async (ref) => this.#fetcher?.start(ref) ?? { ok: false, failure: { reason: 'off' } },
       timer: (fn, ms) => this.#clock.setTimeout(fn, ms) as { cancel(): void },
+      nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? '',
+      publish: (waiting) => this.#publishSuperHostStatus(waiting),
     });
     this.#superProjects?.start();
     // WHY after the window is up and not here in line (performance rule 14): a copy cut short by a crash is cleaned up, and every folder this device shares is registered again

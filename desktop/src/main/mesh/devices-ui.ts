@@ -209,9 +209,16 @@ export class MeshDevicesUi {
       stale: inSet ? this.staleOffer(rows) : null,
       ...(inSet ? this.skewView(rows) : {}),
       ...(inSet ? await this.groupFacts() : {}),
+      ...(inSet ? await this.superHostFacts() : {}),
       direct: svc.directSetting(),
       ...(backupForState() ? { backup: backupForState() } : {}),   // WHY: a GitHub backup that stopped must be visible, not quiet
     };
+  }
+
+  private async superHostFacts(): Promise<Pick<MeshState, 'superHostRestartRefused' | 'superHostWaiting'>> {
+    const s = await this.#svc.superHostStatus();
+    if (!s) return {};
+    return { ...(s.restartRefused ? { superHostRestartRefused: true as const } : {}), ...(s.waiting.length ? { superHostWaiting: s.waiting } : {}) };
   }
 
   private combineView(them: { devices: Array<Pick<DeviceSummary, 'name'>>; counts: MeshHoldings | null }, mine: MeshHoldings | null): NonNullable<MeshHosting['combine']> {

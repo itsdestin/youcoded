@@ -10,17 +10,40 @@ export const PROJECT_REF = 'project:';
 export const projectRef = (id: string): string => `${PROJECT_REF}${id}`;
 const LOOK_MS = 60_000;
 
-export interface WaitingProject { name: string; reason: FetchFailure['reason'] }
+/** `from`: the device that has the project (the "Is this the same project?" question names it). */
+export interface WaitingProject { name: string; reason: FetchFailure['reason']; from: string }
+/** What a super-host tells the group about itself (a screenless one has nobody else to show it to), as one set-wide setting. `by` = its device id: a status left by an earlier super-host is not shown. */
+export interface SuperHostStatus { restartRefused: boolean; waiting: WaitingProject[] }
+const STATUS_MAX = 8000;
+export function statusText(by: string, s: SuperHostStatus): string {
+  const waiting = [...s.waiting];
+  for (;;) {
+    const text = JSON.stringify({ by, restartRefused: s.restartRefused, waiting });
+    if (text.length <= STATUS_MAX || !waiting.length) return text;
+    waiting.pop();
+  }
+}
+export function readStatus(text: unknown, holder: string): SuperHostStatus | null {
+  if (typeof text !== 'string') return null;
+  try {
+    const v = JSON.parse(text) as { by?: unknown; restartRefused?: unknown; waiting?: unknown };
+    if (v.by !== holder || !Array.isArray(v.waiting)) return null;
+    return { restartRefused: v.restartRefused === true, waiting: (v.waiting as WaitingProject[]).filter((w) => typeof w?.name === 'string' && typeof w.reason === 'string' && typeof w.from === 'string') };
+  } catch { return null; /* benign: not ours to read (a newer build's shape) */ }
+}
 export interface SuperHostProjectsPort {
   holdsRole(): boolean;
   /** Other devices that are on (hex). */
   online(): Promise<string[]>;
   list(deviceHex: string): Promise<ListedProject[] | null>;
+  nameOf(deviceHex: string): string;
   /** This device already has the project (by its id). */
   have(id: string): Promise<boolean>;
   /** The one copy job; refuses `busy` while another runs. */
   start(ref: string): Promise<{ ok: true } | { ok: false; failure: FetchFailure }>;
   timer(fn: () => void, ms: number): { cancel(): void };
+  /** After each look: tell the group how things stand (nothing is sent when it has not changed). */
+  publish(waiting: WaitingProject[]): Promise<void>;
 }
 
 export class SuperHostProjects {
@@ -45,7 +68,7 @@ export class SuperHostProjects {
   }
   /** One look: start the first copy that can start. WHY it then returns: one project at a time; the next look takes the next. */
   look(): Promise<void> {
-    this.#looking ??= this.#lookOnce().catch((cause) => reportFailure({ what: 'copy the other devices\' projects to this super-host (tried again in a minute)', cause, where: 'mesh.super-host-projects' })).finally(() => { this.#looking = null; });
+    this.#looking ??= this.#lookOnce().then(() => this.p.publish(this.waiting())).catch((cause) => reportFailure({ what: 'copy the other devices\' projects to this super-host (tried again in a minute)', cause, where: 'mesh.super-host-projects' })).finally(() => { this.#looking = null; });
     return this.#looking;
   }
   async #lookOnce(): Promise<void> {
@@ -61,7 +84,7 @@ export class SuperHostProjects {
         const r = await this.p.start(ref);
         if (r.ok) { this.#waiting.delete(project.id); return; }
         if (r.failure.reason === 'busy') return;
-        this.#waiting.set(project.id, { name: project.name, reason: r.failure.reason });
+        this.#waiting.set(project.id, { name: project.name, reason: r.failure.reason, from: this.p.nameOf(device) });
       }
     }
   }

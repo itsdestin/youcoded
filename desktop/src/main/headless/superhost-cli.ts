@@ -14,6 +14,7 @@ import { dataFolderInUse } from './superhost-lock';
 import { START_LIMIT_MS } from './superhost-health';
 import { compareVersions } from '../update-manifest-verify';
 import { socketTarget, type PairTarget } from './superhost-control';
+import { holdLinger, releaseLinger } from './superhost-linger';
 import { AppImageDownloadError, appImageLayout, defaultDownloadDir, downloadOfficialAppImage, installAppImageFile, keptIsProven, readSkippedVersion, realSourceDeps, writePreStart, type AppImageLayout } from './superhost-appimage';
 
 export interface RunResult { code: number; out: string }
@@ -205,7 +206,7 @@ const unitState = async (c: CliEnv): Promise<string> => (await c.run!('systemctl
 const ROLE_SEND_MS = 3_000;
 
 /** `stop`: off until someone turns it back on (owner, 2026-12-21). WHY disable and not only stop: a stopped unit that stays enabled comes back at the next
- *  restart or login. Nothing else turns it on again: the nightly update and the rollback run inside the super-host. Linger is left alone (other things may use it). */
+ *  restart or login. Nothing else turns it on again: the nightly update and the rollback run inside the super-host. Running while signed out is turned off only if a super-host turned it on. */
 async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   const p = superHostPaths(c);
   const [state, setUp] = [await unitState(c), await isSetUp(p.configDir)];
@@ -218,6 +219,7 @@ async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   const t = await isUp(c, p.socket); // one started by hand, outside systemd
   if (t) await t.quit().catch(() => ({ ok: false }));
   if (setUp && off.code !== 0) { io.print('Could not turn the super-host off.'); io.print(`To do it yourself, run: systemctl --user disable --now ${UNIT_NAME}`); return 1; }
+  await releaseLinger({ configDir: p.configDir, user: c.env.USER ?? os.userInfo().username, run: c.run! });
   if (!running) { io.print(setUp ? 'The super-host is already stopped.' : 'The super-host is not running.'); return 0; }
   io.print(setUp ? `Stopped. It stays off, also after a restart, until you run: ${await commandName(c)} setup` : 'Stopped.');
   return 0;
@@ -440,11 +442,12 @@ async function startAtLogin(c: CliEnv, io: PairIo, tx: Changes, o: { layout: App
   if (enable.code !== 0) return false;
   io.print(`Start at login is on (${unit.file}).`);
   const who = c.env.USER ?? os.userInfo().username;
+  const account = { configDir: p.configDir, user: who, run };
   const linger = await run('loginctl', ['show-user', who, '--property=Linger', '--value']);
   if (linger.code === 0 && linger.out.trim() !== 'yes') {
     // WHY no question (owner, 2026-12-19): a super-host that stops when nobody is logged in is not a super-host. A refusal (permission) is told plainly and setup carries on.
-    const r = await tx.make(null, () => run('loginctl', ['enable-linger', who]));
-    io.print(r.code === 0 ? 'Turned on running with nobody logged in.' : `To do it later, run: loginctl enable-linger ${who}`);
+    const r = await tx.make(null, () => holdLinger({ ...account, known: linger.out }));
+    io.print(r ? 'Turned on running with nobody logged in.' : `To do it later, run: loginctl enable-linger ${who}`);
   } else await tx.make(null, async () => undefined); // still wanted?
   return true;
 }

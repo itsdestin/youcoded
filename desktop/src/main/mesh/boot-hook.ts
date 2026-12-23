@@ -91,7 +91,8 @@ async function startIfSwitchedOn(i: MeshBootInput): Promise<MeshHandle | null> {
   if (bootServiceApplies(i)) {
     // WHY before anything is read: two copies must never write one device's Mesh data, and two devices must not both work these chats (boot-service.ts)
     const bs = await import('./boot-service'); const at = bs.bootServiceInput(i.userData);
-    if (await bs.typedSuperHostIsOn(at)) { log('INFO', 'Mesh', 'left-off', { reason: 'typed-super-host-on-this-account' }); return null; }
+    // WHY the app's own unit goes too: left enabled, a restart would run it beside the typed one
+    if (await bs.typedSuperHostIsOn(at)) { await bs.setBootService(at, false); log('INFO', 'Mesh', 'left-off', { reason: 'typed-super-host-on-this-account' }); return null; }
     if (!(await bs.takeOverFromBootService(at))) { log('WARN', 'Mesh', 'left-off', { reason: 'windowless-super-host-did-not-stop' }); setMeshStartFailed(true); return null; }
     if (!sw.testMode) await bs.setBootService(at, await readSuperHostSetting(i.userData));
   }
@@ -253,12 +254,18 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       keeper: (sw.testMode && process.env[KEEPER_ENV] === '1') || superHostSaved,
       // WHY every device speaks the keeper path in a normal build (phase 2): the role can be switched on at run time on any computer, and every other device must already understand its offers. It does nothing while the set has no super-host.
       keeperPath: sw.testMode ? process.env.YOUCODED_MESH_KEEPER_PATH === '1' : true,
+      // WHY the windowless one asks the system: its setup only warns when running-while-signed-out is refused, and that is what brings it back
+      restartRefused: async () => {
+        if (sw.testMode || (i.platform ?? process.platform) !== 'linux') return false;
+        if (process.env[LAUNCHER_ENV] !== '1') return (await import('./boot-service')).restartSettingRefused();
+        return (await import('../headless/superhost-linger')).lingerIsOff();
+      },
       onSuperHostChange: async (on) => {
         await writeSuperHostSetting(i.userData, on);
         if (bootServiceApplies(i) && !sw.testMode) {
+          const bs = await import('./boot-service');
           try {
             if (on && sealer.kind === 'os-secret-store') { under = await (await import('./superhost-sealer')).superHostFileSealer(i.userData); await svc.resealKeys(); event('key-store', { store: 'file', moved: 'to-file' }); }
-            const bs = await import('./boot-service');
             if (!(await bs.setBootService(bs.bootServiceInput(i.userData), on))) event('start-after-restart', { problem: 'not-set' });
           } catch (cause) { await import('../report-failure').then((r) => r.reportFailure({ what: 'set the super-host to start after a restart', cause, where: 'mesh.boot-hook' })); }
         }

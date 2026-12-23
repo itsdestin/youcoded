@@ -136,6 +136,14 @@ export function sanitizeDeviceName(raw: string): string {
   const cleaned = Array.from(String(raw).replace(UNSAFE_CHARS, '').replace(/\p{Z}+/gu, ' ').trim()).slice(0, MAX_DEVICE_NAME).join('').trim();
   return cleaned || 'Unnamed device';
 }
+/** The name a JOINING device is saved under: "name 2", then 3, when a device already listed has it. Names are never changed afterwards by this. */
+export function freeDeviceName(name: string, taken: readonly string[]): string {
+  const used = new Set(taken.map((t) => t.toLowerCase()));
+  const want = sanitizeDeviceName(name);
+  let out = want;
+  for (let n = 2; used.has(out.toLowerCase()); n++) out = `${Array.from(want).slice(0, MAX_DEVICE_NAME - ` ${n}`.length).join('').trim()} ${n}`;
+  return out;
+}
 /** Platform strings ("linux", "android", "Win32 (x64)"): allow-list of ASCII letters, digits and a little punctuation. */
 export function sanitizePlatform(raw: string): string {
   const cleaned = String(raw).replace(/[^A-Za-z0-9 ._+/()-]/g, '').replace(/ +/g, ' ').trim().slice(0, MAX_PLATFORM).trim();

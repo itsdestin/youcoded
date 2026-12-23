@@ -3,10 +3,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { APP_UNIT, setBootService, takeOverFromBootService, typedSuperHostIsOn, type BootServiceInput } from '../../src/main/mesh/boot-service';
+import { APP_UNIT, restartSettingRefused, setBootService, takeOverFromBootService, typedSuperHostIsOn, type BootServiceInput } from '../../src/main/mesh/boot-service';
 import { chooseSuperHostSealer, SUPER_HOST_KEY_FILE } from '../../src/main/mesh/superhost-sealer';
 import { MeshKeyStore, safeStorageSealer } from '../../src/main/mesh/keystore';
 import { holdDataFolder } from '../../src/main/headless/superhost-lock';
+import { carryOver } from '../../src/main/mesh/join-sets';
+import { freeDeviceName, makeAddEntry, makeGenesisEntry, verifyRosterLog } from '../../src/main/mesh/crypto/roster';
+import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { tmp } from './helpers';
 
 function input(extra: Partial<BootServiceInput> = {}) {
@@ -23,12 +26,13 @@ describe('start after a restart', () => {
     expect(text).toContain(`Environment="YOUCODED_USER_DATA=${i.userData}"`);
     expect(text).toContain('ExecStart="/opt/YouCoded/youcoded"');
     expect(text).not.toContain('SUPERHOST_UPDATES');
-    expect(calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable ${APP_UNIT}`, 'loginctl enable-linger sam']);
+    expect(calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable ${APP_UNIT}`, 'loginctl show-user sam --property=Linger --value', 'loginctl enable-linger sam']);
     calls.length = 0;
     expect(await setBootService(i, false)).toBe(true);
     expect(fs.existsSync(unit)).toBe(false);
     expect(fs.existsSync(path.join(i.userData, 'app'))).toBe(false);
-    expect(calls[0]).toBe(`systemctl --user disable ${APP_UNIT}`);
+    expect(calls[0]).toBe(`systemctl --user disable --now ${APP_UNIT}`);
+    expect(calls).toContain('loginctl disable-linger sam');
   });
 
   it('for an AppImage runs an unpacked copy and never updates or rolls back the app\'s own file', async () => {
@@ -39,6 +43,18 @@ describe('start after a restart', () => {
     expect(text).toContain(`ExecStart="${path.join(i.userData, 'app', 'youcoded')}"`);
     expect(text).toContain('ExecStartPre=');
     expect(text).not.toMatch(/ExecStopPost|SUPERHOST_UPDATES|Restart=always/);
+  });
+
+  it('leaves running-while-signed-out alone when it was already on, and notes a refusal', async () => {
+    const calls: string[] = [];
+    const { i } = input({ run: async (c, a) => { calls.push([c, ...a].join(' ')); return { code: 0, out: c === 'loginctl' && a[0] === 'show-user' ? 'yes\n' : '' }; } });
+    await setBootService(i, true); await setBootService(i, false);
+    expect(calls.some((c) => c.includes('-linger'))).toBe(false);
+    const refusing = input({ run: async (_c, a) => ({ code: a[1] === 'enable' ? 1 : 0 }) }).i;
+    expect(await setBootService(refusing, true)).toBe(false);
+    expect(restartSettingRefused()).toBe(true);
+    await setBootService(refusing, false);
+    expect(restartSettingRefused()).toBe(false);
   });
 
   it('the app stops the windowless copy and holds the data folder, so it cannot start again while the app runs', async () => {
@@ -74,5 +90,27 @@ describe('start after a restart', () => {
     const back = await chooseSuperHostSealer({ userData, openKeeper: keeper });
     expect(back.moved).toBe('to-keeper');
     expect(fs.existsSync(path.join(meshDir, SUPER_HOST_KEY_FILE))).toBe(false);
+  });
+});
+
+describe('two devices of one name', () => {
+  it('the one that joins is numbered; others keep theirs', () => {
+    expect(freeDeviceName('box', ['laptop'])).toBe('box');
+    expect(freeDeviceName('box', ['Box'])).toBe('box 2');
+    expect(freeDeviceName('box', ['box', 'box 2'])).toBe('box 3');
+    const long = 'x'.repeat(40);
+    expect(freeDeviceName(long, [long])).toBe(`${'x'.repeat(38)} 2`);
+  });
+
+  it('two groups joining: the second "box" is written as "box 2"', () => {
+    const [A, B, C] = [generateIdentity(), generateIdentity(), generateIdentity()];
+    const info = (d: typeof A, name: string) => ({ name, platform: 'linux', signKey: d.signKey, agreeKey: d.agreeKey });
+    const into = [makeGenesisEntry(A, 'box', 'linux', 1)];
+    into.push(makeAddEntry(A, info(B, 'laptop'), [into[0].id], 2));
+    // B's old group: B itself and C, which is also called "box"
+    const old = [makeGenesisEntry(B, 'laptop', 'linux', 1)];
+    old.push(makeAddEntry(B, info(C, 'box'), [old[0].id], 2));
+    const out = carryOver({ me: B, old, into, now: 3 });
+    expect(verifyRosterLog(out.roster).active().map((d) => d.name).sort()).toEqual(['box', 'box 2', 'laptop']);
   });
 });
