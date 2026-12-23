@@ -11,7 +11,7 @@ export const TOOL_GROUPS: ReadonlyArray<{ id: ToolGroupId; label: string; hint: 
   { id: 'change', label: 'Change files', hint: 'Create and edit files and comments', tools: ['Write', 'Edit', 'AddComment', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'MoveComment', 'MakeDocument', 'mcp__youcoded-pages__UpdatePageData'] },
   // An outside agent (AskAgent) can do anything a command can, so the same switch holds it back.
   { id: 'commands', label: 'Run commands', hint: 'Commands and other agents can also read and change files, and go online', tools: ['Bash', 'BashOutput', 'KillShell', 'AskAgent'] },
-  { id: 'web', label: 'Web', hint: 'Search and read web pages', tools: ['WebSearch', 'WebFetch'] },
+  { id: 'web', label: 'Web', hint: 'Search and read web pages. Browser also goes online', tools: ['WebSearch', 'WebFetch'] },
   { id: 'browser', label: 'Browser', hint: 'Click and type on websites', tools: ['BrowserNavigate', 'BrowserHistory', 'BrowserZoom', 'BrowserSnapshot', 'BrowserAct', 'BrowserScreenshot', 'BrowserTabs', 'BrowserWait', 'BrowserAskUser'] },
   { id: 'media', label: 'Pictures and sound', hint: 'Make pictures, sound and video', tools: ['make_picture', 'make_sound', 'make_video'] },
   { id: 'connected', label: 'Connected services', hint: 'Tools from services you have connected', tools: [] },

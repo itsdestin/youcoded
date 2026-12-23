@@ -8,6 +8,8 @@ import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, EmptyState, ErrorState, Fi
 import type { ExplainerSection } from './SettingsExplainer';
 import { refreshSpecialistRoster, reloadSpecialistRosters, useSpecialistRoster, provenanceWithinGroup, NOT_IMPLEMENTED_ON_MOBILE } from '../hooks/useSpecialists';
 import { AUTOMATIC_SPECIALIST_MODEL_COPY, SPECIALIST_DEFAULTS_CHANGED_EVENT } from './SpecialistModelUnavailable';
+import { AUTOMATIC_DELEGATED_MODELS } from '../../shared/delegated-model-defaults';
+import { useAvailabilityData } from './model/availability';
 import { getCapabilities } from '../platform';
 
 // Settings → Specialists: the model tiers the assistant may hire onto (an explicit choice
@@ -389,6 +391,9 @@ function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
   onPick: (c: ModelChoice) => void;
   onClear: () => void;
 }) {
+  // No connected provider has a default: an unset tier will not start anywhere.
+  const ready = useAvailabilityData().providers.filter((p) => p.ready && p.enabled !== false);
+  const needsModel = ready.length > 0 && !ready.some((p) => AUTOMATIC_DELEGATED_MODELS[p.id]);
   const choice: ModelChoice | null = value ? { runtime: 'native', providerId: value.providerId, modelId: value.modelId } : null;
   // Stacked: the dialog is too narrow for side by side.
   return (
@@ -404,7 +409,7 @@ function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
           onSelect={onPick}
           includeClaude={false}
         runsOn="host" // the tier model is run by the computer
-          emptyLabel={loaded ? AUTOMATIC_SPECIALIST_MODEL_COPY : 'Loading models…'}
+          emptyLabel={!loaded ? 'Loading models…' : needsModel ? 'No Selection – A model is needed' : AUTOMATIC_SPECIALIST_MODEL_COPY}
           // Nested-control default trigger.
           triggerClassName=""
           // "No selection" (the picker's first row) clears the tier.

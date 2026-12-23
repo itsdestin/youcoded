@@ -120,7 +120,7 @@ export function assembleSystemPromptParts(i: PromptInputs): PromptPart[] {
       // The same prompt serves every model, so say it is not any vendor's product.
       text: 'You are the YouCoded assistant, an agentic AI running inside the YouCoded app. You may be running on any model the user chose, cloud or local — Claude, GPT, Grok, Gemini, Qwen, Gemma and others.',
     },
-    { id: 'preset', label: i.presetName ? `Its preset — ${i.presetName}` : 'Its preset', text: i.presetBody },
+    { id: 'preset', label: i.presetName ? `Its assistant — ${i.presetName}` : 'Its assistant', text: i.presetBody },
     partOrNull('project', 'Your project instructions', projectInstructions(i.cwd, i.instructionBudgetTokens ?? DEFAULT_INSTRUCTION_BUDGET_TOKENS, i.projectInstructionFiles)),
     // A page's assistant (pages-finish step 3): the page it is about. Fixed for the session, like the parts around it.
     partOrNull('page', 'The page this chat is for', i.pageNote ?? null),
