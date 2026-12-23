@@ -46,6 +46,8 @@ import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
 import { onWanted, takeWanted } from './mesh/resume-elsewhere';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, meshPreviewWords, type MeshPrompt } from './MeshChatBits';
+import { continueWhenArrived } from './mesh/continue-wait';
+import type { MeshContinueResult } from '../../shared/mesh-devices-types';
 import { reportFailure } from '../utils/report-failure';
 import { confirmStarted } from './mesh/confirm-started';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
@@ -1031,7 +1033,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const [wantedTick, setWantedTick] = useState(0);
   useEffect(() => onWanted(() => setWantedTick((n) => n + 1)), []);
   useEffect(() => { const row = open ? takeWanted(sessions) : null; if (row) void handleMeshResume(row); }, [open, sessions, wantedTick]);
+  // the press being waited on; closing its popup stops it
+  const meshPress = useRef({ stopped: false });
   const handleMeshContinue = async () => {
+    const mine = meshPress.current = { stopped: false };
     const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
     if (!p) return;
     // WHY shown: the row can leave the list while the popup is open (a quiet re-read); the press must not do nothing
@@ -1045,7 +1050,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       const why = facts?.ok ? facts.facts?.targetRefuses : null;
       if (why === 'signed-out' || why === 'claude-missing') { setMeshPrompt(null); setSignInStop(why); return; }
     } catch { /* benign: a failed check claims nothing; the takeover's own checks still run */ }
-    const r = await (window as any).claude.mesh?.continueHere({ chatId: p.fact.chatId });
+    const r = await continueWhenArrived<MeshContinueResult | undefined>(async () => (window as any).claude.mesh?.continueHere({ chatId: p.fact.chatId }), {
+      stopped: () => mine.stopped, waiting: () => setMeshPrompt({ ...p, busy: true, waiting: true, failure: undefined }),
+    });
+    if (r === 'stopped') return;
     // WHY the offer instead of the dead end: the chat can still continue here without its project
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setMeshPrompt(null); setOffer({ target: { chatId: p.fact.chatId }, rowId: s.sessionId }); return; }
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
@@ -1909,7 +1917,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         </OverlayPanel>
       </div>
       {/* Mesh: the one popup for a chat whose device is off (chats-3 O-1 / D-2). Drawn only when asked, so with the Mesh off nothing of it exists. */}
-      <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => setMeshPrompt(null)} />
+      <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => { meshPress.current.stopped = true; setMeshPrompt(null); }} />
       {signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}
       <TalkOnlyOfferFlow target={offer?.target ?? null} onClose={() => setOffer(null)}
         onStarted={() => { const id = offer?.rowId; if (wb && id) setLaunched((prev) => new Set(prev).add(id)); else onClose(); }}

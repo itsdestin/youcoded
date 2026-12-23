@@ -10,6 +10,8 @@
 //
 // AFTER A MOVE: the other device now owns the chat. This window ends its own copy (a chat that ran here), opens the chat the way any chat on another device is opened (mesh:open-chat),
 // and closes the old watched copy (a chat that ran on a third device). A failure is the standard error with Try again, named through `failureWords`.
+import { StatusStrip } from '../ui/StatusStrip';
+import { continueWhenArrived } from './continue-wait';
 import { startSignIn } from '../../state/provider-sign-in-store';
 import { reportFailure } from '../../utils/report-failure';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -24,7 +26,7 @@ import { claudeAliasForModelId } from '../../../shared/model-ids';
 import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
 import ModelPicker from '../model/ModelPicker';
-import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSituation } from './mesh-words';
+import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSituation, stuckWords } from './mesh-words';
 import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
@@ -106,6 +108,8 @@ type Step =
   | { kind: 'checking' }
   | { kind: 'ask'; facts: MeshMoveFacts | null }
   | { kind: 'busy' }
+  /** "Continue here" was pressed and the chat's messages are still arriving: the popup can still be left. */
+  | { kind: 'arriving' }
   | { kind: 'failed'; failure: MeshFailure; again: 'move' | 'open'; chatId?: string };
 
 export interface MoveDialogProps {
@@ -173,15 +177,19 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   }), [req, target.id, sessionId, onClose]);
 
   // WHY these two end in 'retry' for a reply or message still going: the running device said "not yet", which is not a failure but a wait (pending-move.ts)
+  const stopWaiting = useRef(false);
   const continueHere = useCallback(async (): Promise<'retry' | 'finished'> => {
     const b = bridge();
     if (!b) return 'finished';
     // WHY shown: the watch view can have gone while the popup was open; a press must never do nothing at all
     if (!watch) { setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'move' }); return 'finished'; }
     setStep({ kind: 'busy' });
-    let ack: MeshContinueResult;
+    stopWaiting.current = false;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    try { ack = await b.continueHere({ version: watch.version }); } catch { ack = { ok: false, failure: { reason: 'error' } }; }
+    const ack = await continueWhenArrived<MeshContinueResult>(async () => { try { return await b.continueHere({ version: watch.version }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
+      stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); },
+    });
+    if (ack === 'stopped') return 'finished';
     if (!ack.ok) {
       if (isWait(ack.failure)) { if (alive.current) setStep(lastAsk.current); return 'retry'; }
       // WHY the offer instead of the dead end (owner deck mesh-sync-talk-only-offer): a chat whose project is not on this device can still continue here; the popup is replaced by the offer, and Cancel leaves everything as it was
@@ -248,7 +256,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (
-    <Dialog open onClose={onClose} busy={step.kind === 'busy'} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
+    <Dialog open onClose={() => { stopWaiting.current = true; onClose(); }} busy={step.kind === 'busy'} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
         {/* WHY OK and Cancel (the words the popup already has): OK leaves the move waiting, Cancel drops it; the person reaches this again from the same device menu */}
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
@@ -257,8 +265,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
       ) : (<>
         {/* WHY no main button while the error shows: its own Try again does the same thing, and two buttons for one action read as two choices. */}
-        {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy' || (pickModel && !model)}>{step.kind === 'busy' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
-        <Button variant="secondary" onClick={onClose} disabled={step.kind === 'busy'}>{M.cancel}</Button>
+        {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy' || step.kind === 'arriving' || (pickModel && !model)}>{step.kind === 'busy' || step.kind === 'arriving' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
+        <Button variant="secondary" onClick={() => { stopWaiting.current = true; onClose(); }} disabled={step.kind === 'busy'}>{M.cancel}</Button>
       </>)}>
         {pending && step.kind !== 'busy' ? (
           <OneJobText><p>{MOVE_WAITS_LINE}</p></OneJobText>
@@ -276,6 +284,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
           </OneJobText>
         ) : refuses ? (
           <OneJobText><FailureLine failure={{ reason: refuses }} /></OneJobText>
+        ) : step.kind === 'arriving' ? (
+          <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>
         ) : step.kind === 'checking' ? (
           <OneJobText><p>{M.checking}</p></OneJobText>
         ) : (

@@ -10,9 +10,10 @@
 //   - a chat only on a device that is off: the same pattern, one button OK (chats-3 D-2, awaiting the owner's confirmation).
 import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
 import BrailleSpinner from './BrailleSpinner';
+import { StatusStrip } from './ui/StatusStrip';
 import { MonitorIcon } from './mesh/MonitorIcon';
 import { COPY } from '../../shared/chatsearch-refs';
-import { deviceLabel, failureWords, watchWords } from './mesh/mesh-words';
+import { deviceLabel, failureWords, stuckWords, watchWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
@@ -87,7 +88,7 @@ function continueFailure(failure: MeshFailure, name: string): string {
 }
 
 /** `ask`: raised from a chat that is open here and takes nothing, so the title is the question itself whatever the reason. */
-export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; failure?: string; ask?: boolean };
+export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; /** pressed, and the chat's messages are still arriving */ waiting?: boolean; failure?: string; ask?: boolean };
 
 /**
  * The popup for a chat whose device is off. The shared one-job card, the same shape as Switch model and "Remove backup?": the words, buttons stacked full width, the main one on top.
@@ -120,6 +121,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
             : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
             : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
         </OneJobText>
+        {prompt.waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
         {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}
       </OneJobCard>
     </Dialog>
