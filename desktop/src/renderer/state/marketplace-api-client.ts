@@ -204,7 +204,12 @@ export function createMarketplaceApiClient(opts: {
     }
     // `auth` is ours, not a fetch option.
     const { auth: _auth, ...fetchInit } = init;
-    const res = await fetch(`${host}${path}`, { ...fetchInit, headers });
+    // A request that never arrived rejects with Node's "fetch failed", which screens print as it is.
+    // Said once here, in plain words; a cancel stays a cancel.
+    const res = await fetch(`${host}${path}`, { ...fetchInit, headers }).catch((e: unknown) => {
+      if (init.signal?.aborted) throw e;
+      throw new MarketplaceApiError(0, "Couldn't reach YouCoded's server.");
+    });
     // 202 = poll still pending.
     if (res.status === 202) return { status: "pending" } as T;
     if (!res.ok) {

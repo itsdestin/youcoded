@@ -33,6 +33,7 @@ import { usePillMenu } from './header/use-pill-menu';
 import { usePillMetrics, usePackedRow } from './header/use-pill-packing';
 import { SessionMenuLists } from './header/SessionMenuLists';
 import { SessionMenuFooter } from './header/SessionMenuFooter';
+import { SPECIALIST_SETTINGS_EVENT } from './SpecialistModelUnavailable';
 
 interface Props {
   sessions: SessionEntry[];
@@ -107,6 +108,12 @@ export default function SessionStrip({
   // A past chat continued from the reader closes the menu that was waiting under it.
   const continuedCount = usePastChatContinued();
   useEffect(() => { if (continuedCount) setMenuOpen(false); }, [continuedCount]);
+  // "Set up" in the new chat form's model list opens Settings, which this popover would cover.
+  useEffect(() => {
+    const close = () => setMenuOpen(false);
+    window.addEventListener(SPECIALIST_SETTINGS_EVENT, close);
+    return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, close);
+  }, []);
   useTagRegistry(); // loads the tags before the menu opens: the buddy's window has no other early reader
   const [shiftNavIdx, setShiftNavIdx] = useState<number>(-1);
   const shiftNavActive = useRef(false);

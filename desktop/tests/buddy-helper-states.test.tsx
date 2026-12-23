@@ -297,6 +297,19 @@ describe('the two gates that would otherwise survive deletion', () => {
   });
 });
 
+describe('the helper was switched off under a buddy that was on', () => {
+  it('shows the buddy as off, and switching on asks to add the helper again', async () => {
+    localStorage.setItem('youcoded-buddy-enabled', '1');
+    fakeClaude(NEEDS_HELPER);
+    await openPopup();
+
+    await waitFor(() => expect(toggleSwitch()).toHaveAttribute('aria-checked', 'false'));
+    expect(localStorage.getItem('youcoded-buddy-enabled')).toBe('0');
+    fireEvent.click(toggleSwitch()!);
+    expect(screen.getByText(CONSENT_CARD)).toBeInTheDocument();
+  });
+});
+
 describe('adding the helper again after removing it', () => {
   it('offers Add helper again, not a greyed-out "Adding…"', async () => {
     const calls = fakeClaude(NEEDS_HELPER);

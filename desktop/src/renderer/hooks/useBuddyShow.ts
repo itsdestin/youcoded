@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { requestOpenRouterKeyBox } from '../openrouter-key-request';
 import type { BuddyShowRequest } from '../../shared/types';
+import { SPECIALIST_SETTINGS_EVENT } from '../components/SpecialistModelUnavailable';
+import { showOtherAgents } from '../components/linked-agents-nav';
 
 interface Target {
   sessionId: string | null;
@@ -25,6 +27,10 @@ export function useBuddyShow({ sessionId, has, openResume, openModelPicker, open
     else if (pending.show === 'providers') {
       if (pending.keyBox) requestOpenRouterKeyBox();
       window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
+    } else if (pending.show === 'specialists') {
+      window.dispatchEvent(new CustomEvent(SPECIALIST_SETTINGS_EVENT));
+    } else if (pending.show === 'agents') {
+      showOtherAgents();
     // A chat another window owns is not on screen here: a picker would change the wrong one.
     } else if (pending.show === 'terminal') {
       const chat = theirs ?? sessionId;

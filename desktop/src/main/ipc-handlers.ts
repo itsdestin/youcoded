@@ -4,6 +4,7 @@ import { spendPrefill } from '../shared/handoff-draft';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { createSessionNamingOps } from './session-naming-ops';
 import { app, IpcMain, BrowserWindow, webContents } from 'electron';
+import { DEFAULT_AUTOMATION_MODEL } from '../shared/propose-automation';
 import { startAutomations, noteAutomationProposal } from './automations/start-automations';
 import fs from 'fs';
 import path from 'path';
@@ -35,7 +36,7 @@ import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
 import type { NativeRuntime } from './create-runtime';
-import { bindAppearance, settleThemeDefault } from './ipc/appearance';
+import { bindAppearance, settleThemeDefault, watchThemes } from './ipc/appearance';
 import { bindWindow } from './ipc/window';
 import { bindShell } from './ipc/shell';
 import { bindApp } from './ipc/app';
@@ -74,7 +75,6 @@ import { adminCapabilityReady } from './harness/admin-capability';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { resolveMappingAction, findLiveSessionForConversation } from './session-id-mapping';
 import { readSessionTranscriptMeta } from './session-browser';
-import { startThemeWatcher } from './theme-watcher';
 import { ThemeMarketplaceProvider } from './theme-marketplace-provider';
 import { installHelper, removeHelper } from './kwin-helper';
 import { refreshBuddyHelperStatus, buddyShowRefusal } from './buddy-helper-status';
@@ -299,7 +299,8 @@ export function registerIpcHandlers(
   };
 
   // --- Theme file watcher ---
-  const stopThemeWatcher = startThemeWatcher();
+  // Phones and remote browsers have no window here; without the broadcast a removed theme stays in their list.
+  const stopThemeWatcher = watchThemes((slug) => remoteServer?.broadcast({ type: IPC.THEME_RELOAD, payload: { slug } }));
 
   // The channels are table entries; the theme favourites and window controls act on objects built here.
   bindAppearance(skillProvider.configStore);
@@ -1466,7 +1467,7 @@ export function registerIpcHandlers(
     // The same Open and Save windows a page's own files use (page-file-dialogs.ts).
     dialogs: { showOpen: (sender, o) => pageFileDialogs.showOpen!(sender, o), showSave: (sender, o) => pageFileDialogs.showSave!(sender, o) },
     saveAutomationDraft: async (draft) => { await automationsService.save(draft); },
-    automationModel: () => ({ name: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true }),
+    automationModel: () => DEFAULT_AUTOMATION_MODEL,
     // WHY by manifest identity, and null when two plugins claim it (code review, finding 7): the folder name alone can match two plugins.
     pluginDirOf: (pluginId) => pickPluginDir(listInstalledPluginDirs(), pluginId),
     broadcastUpdates: (list) => {

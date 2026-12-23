@@ -472,6 +472,8 @@ export interface ToolCallState {
   /** Native only: permission mode when the ask fired. 'full-auto' + denyListed shows the safety-stop footer. */
   permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   chainsHonoured?: boolean;
+  /** A native hire ask only: the model each unset tier would get for this chat's provider. */
+  automaticModels?: { budget?: string; frontier?: string };
   /** On a TOP-LEVEL card only when a child's ask could not be nested, to label who asked. */
   specialist?: { childId: string; agentType: string; title: string };
   /**
@@ -1008,6 +1010,8 @@ export interface BuddyHelperStatus {
   installed: boolean;
   /** Why this desktop is unsupported — shown, never guessed at. */
   reason?: string;
+  /** KDE did not answer, so `supported`/`installed` are unknown rather than "no". */
+  unanswered?: boolean;
 }
 
 /**
@@ -1020,10 +1024,12 @@ export interface BuddyShowResult {
   ok: boolean;
   /** Main's own words for the refusal. Surfaced as-is; never re-worded. */
   reason?: string;
+  /** Refused only because KDE did not answer the check: keep the preference. */
+  unanswered?: boolean;
 }
 
 /** A screen only the main window has, asked for from a buddy button. */
-type BuddyScreen = 'resume' | 'providers' | 'model' | 'terminal';
+type BuddyScreen = 'resume' | 'providers' | 'model' | 'terminal' | 'specialists' | 'agents';
 /** `keyBox`: open the OpenRouter key box too ("Paste a new key").
  *  @public (app-channel-types.ts and preload.ts, by import()) */
 export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };

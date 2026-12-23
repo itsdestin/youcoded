@@ -13,13 +13,13 @@ import { RemoteFileCard } from '../src/renderer/components/artifact-views/Remote
 const saved = (window as any).claude;
 afterEach(() => { (window as any).claude = saved; });
 
-async function noticeFor(answer: unknown): Promise<string> {
+async function noticeFor(answer: unknown, file = '/home/me/proj/report.pdf'): Promise<string> {
   const messages: string[] = [];
   const listen = (e: Event) => messages.push((e as CustomEvent).detail.message);
   window.addEventListener(APP_NOTICE_EVENT, listen);
   (window as any).claude = { artifacts: { download: vi.fn(async () => answer) } };
   try {
-    await downloadFile('/home/me/proj/report.pdf');
+    await downloadFile(file);
   } finally {
     window.removeEventListener(APP_NOTICE_EVENT, listen);
   }
@@ -30,6 +30,10 @@ async function noticeFor(answer: unknown): Promise<string> {
 describe('the Download notice says what the computer decided', () => {
   it('a started download says it is saving', async () => {
     expect(await noticeFor({ ok: true, url: 'http://h/download/t/report.pdf' })).toBe('Saving report.pdf to this device…');
+  });
+
+  it('names a file held on a Windows computer by its own name', async () => {
+    expect(await noticeFor({ ok: true }, 'C:\\Users\\sam\\notes.md')).toBe('Saving notes.md to this device…');
   });
 
   it('each refusal code gets its own words', async () => {

@@ -54,3 +54,13 @@ describe('the Share button in the page band', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save as a file' })).toBeNull());
   });
 });
+
+describe('what the "Your entries" switch says it carries', () => {
+  it('names a single saved value beside the lists, and does not promise an empty page', async () => {
+    const { prepare } = setup({ ok: true, mode: 'none', unpublished: false, installs: null });
+    prepare.mockImplementation(async () => ({ ok: true, prepId: 'p1', changes: [], notIncluded: [], entries: [{ key: 'gateCode', count: 1, single: true }, { key: 'kids', count: 2 }], size: 10, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 } }) as any);
+    render(<PageShareButton pageId="personal:money" name="Money" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    expect(await screen.findByText(/^Your gate code and 2 kids\. Off: they are left out/)).toBeInTheDocument();
+  });
+});

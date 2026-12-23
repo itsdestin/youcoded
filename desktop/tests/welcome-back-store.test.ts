@@ -432,6 +432,8 @@ describe('a list that cannot be read is never written over', () => {
       const file = path.join(dir, 'welcome-back.json');
       await realFs.writeFile(file, '{"version":1,"off');
       vi.spyOn(console, 'warn').mockImplementation(() => {});
+      // Earlier tests' damaged files are still queued for the notice on Windows, where their made-up folder can be created.
+      while (takeSetAsideFile('window'));
       await createWelcomeBackStore(file, realFs).startup();
       const copy = (await realFs.readdir(dir)).find((n) => n.startsWith('welcome-back.json.damaged-'))!;
       expect(await realFs.readFile(path.join(dir, copy), 'utf8')).toBe('{"version":1,"off');

@@ -57,6 +57,27 @@ beforeEach(() => {
 });
 
 describe('bootBuddyOnLaunch', () => {
+  it('keeps the buddy on when KDE did not answer, and tries again shortly', async () => {
+    const { bootBuddyOnLaunch } = await loadApp();
+    const calls = installFakeClaude();
+    (window as any).claude.buddy.show = async () => {
+      calls.show++;
+      return calls.show < 3 ? { ok: false, reason: "KDE didn't answer", unanswered: true } : { ok: true };
+    };
+    localStorage.setItem(ENABLED, '1');
+
+    vi.useFakeTimers();
+    try {
+      await bootBuddyOnLaunch();
+      expect(localStorage.getItem(ENABLED)).toBe('1');
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(calls.show).toBe(3);
+      expect(localStorage.getItem(ENABLED)).toBe('1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('re-opens a buddy that was on, without asking about or installing the helper', async () => {
     const { bootBuddyOnLaunch } = await loadApp();
     const calls = installFakeClaude();

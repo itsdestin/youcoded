@@ -352,3 +352,15 @@ describe('gameReducer — server ended the room', () => {
     expect(gameReducer(ended, { type: 'RETURN_TO_LOBBY' }).roomEnded).toBeNull();
   });
 });
+
+describe('a pending challenge outlives the trip back to the lobby', () => {
+  it('RETURN_TO_LOBBY keeps which game it is for and its room code', () => {
+    const s = gameReducer(createInitialGameState(), {
+      type: 'CHALLENGE_RECEIVED', from: { id: 'jake', name: 'Jake', handle: 'jake' }, gameType: 'chess', code: 'ABC',
+    });
+    const back = gameReducer(s, { type: 'RETURN_TO_LOBBY' });
+    expect(back.challengeFrom?.id).toBe('jake');
+    expect(back.challengeCode).toBe('ABC');
+    expect(back.challengeGame).toBe('chess');
+  });
+});

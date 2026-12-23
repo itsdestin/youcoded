@@ -9,6 +9,7 @@ import { swipeDirection } from './swipe';
 import { Button, Pill } from '../ui';
 import type { SoloGameProps } from './game-registry';
 import RunOverCard from './RunOverCard';
+import { useRunReport } from './use-run-report';
 import {
   SIZE, createGame, move, type Direction, type Game, type Rng, type Tile,
 } from './twenty-forty-eight';
@@ -45,15 +46,11 @@ export default function TwentyFortyEightGame({ onEnd, best, onExit, onlineBestUn
   const [focused, setFocused] = useState(false);
   const swipeStart = useRef<{ x: number; y: number; id: number } | null>(null);
   const [boardPx, setBoardPx] = useState(0);
-  // Report the score exactly once.
-  const reported = useRef(false);
+  const run = useRunReport(onEnd, () => game.score);
 
   useEffect(() => {
-    if (game.over && !reported.current) {
-      reported.current = true;
-      onEnd(game.score);
-    }
-  }, [game.over, game.score, onEnd]);
+    if (game.over) run.over();
+  }, [game.over, run]);
 
   // Sized off the measured board, not `vw`: the pane is resizable.
   useLayoutEffect(() => {
@@ -73,10 +70,10 @@ export default function TwentyFortyEightGame({ onEnd, best, onExit, onlineBestUn
   }, []);
 
   const restart = useCallback(() => {
-    reported.current = false;
+    run.next();
     setGame(createGame(rng));
     boardRef.current?.focus({ preventScroll: true });
-  }, [rng]);
+  }, [rng, run]);
 
   // Bound to the board, not `window`, so it never eats the chat's arrow keys.
   const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {

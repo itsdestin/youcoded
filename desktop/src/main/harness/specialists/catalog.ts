@@ -9,6 +9,7 @@ import * as os from 'os';
 import { NativeHome } from '../../native-home';
 import {
   loadClaudeCodeDefinition,
+  isUntouchedStarter,
   loadPersonalDefinition,
   STARTER_FILE_CONTENTS,
   STARTER_FILE_NAME,
@@ -178,6 +179,7 @@ function loadFolder(
       skipped.push({ path: filePath, source, error: e?.message ?? String(e) });
       continue;
     }
+    if (source === 'personal' && isUntouchedStarter(raw)) continue;
     const result = loader(filePath, raw);
     if (!result.ok) {
       skipped.push({ path: filePath, source, error: result.error });
@@ -345,7 +347,8 @@ export function toListResult(snapshot: CatalogSnapshot): SpecialistsListResult {
       path: e.path,
       warnings: e.warnings,
       offered: e.offered,
-      fullDescription: e.fullDescription,
+      // A built-in's own `description` is written for the assistant; Settings shows the plain line.
+      fullDescription: e.fullDescription ?? e.definition.plainDescription,
     })),
     skipped: snapshot.skipped,
     folders: snapshot.folders,
