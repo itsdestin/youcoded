@@ -108,15 +108,22 @@ export class AutomationsService {
     // WHY checked: these two name files on disk and arrive from a screen (a paired phone included).
     if (![id, runId].every((n) => /^[A-Za-z0-9_-]{1,80}$/.test(n))) return missing;
     const own = this.transcriptFor(id, runId);
+    const outcome = (await this.store.runs(id)).find((r) => r.id === runId)?.outcome;
+    const going = outcome === 'running' || outcome === 'waiting';
     for (const [file, format] of [[own, 'native'], [own.replace(/\.jsonl$/, '.claude.jsonl'), 'claude']] as const) {
       if (!await fs.stat(file).then(() => true, () => false)) continue;
       // WHY the preview key: the screen files every event under the preview's own name, as for a past chat
       // (chatsearch-index/transcript-reader.ts); under the run's bare id nothing was drawn.
       const page = await readTranscriptPage({ jsonlPath: file, sessionId: previewSessionKey(runId), endOffset: before ?? null, format });
       // The "still preparing" markers would draw cards that never finish.
-      return { ok: true, ...page, events: page.events.filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId)) };
+      const events = page.events.filter((e) => !(e.type === 'assistant-thinking' && !e.data.text && !e.data.partId));
+      // WHY: a step the app was closed during never got a result, and would draw as running forever.
+      const answered = new Set(events.filter((e) => e.type === 'tool-result').map((e) => e.data.toolUseId));
+      const cut = going ? [] : events.flatMap((e) => (e.type === 'tool-use' && e.data.toolUseId && !answered.has(e.data.toolUseId) ? [e.data.toolUseId] : []));
+      return { ok: true, ...page, events, reconcileInterruptedToolIds: cut };
     }
-    return missing;
+    // Claude Code's conversation is copied beside the run only when the run ends.
+    return going ? { ok: false, error: 'This run is still going. Its conversation opens when it finishes.' } : missing;
   }
 
   async answer(id: string, allow: boolean, note?: string, fromNowOn?: boolean): Promise<AutomationSummary[]> {

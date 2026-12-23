@@ -161,6 +161,20 @@ describe('a run’s saved conversation', () => {
     expect(page.ok && page.events[0]?.type).toBe('user-message');
   });
 
+  // A step the app was closed during never got a result: in a finished run it must not spin forever.
+  it('names the steps of a finished run that never finished', async () => {
+    put('r3.jsonl', [ev('user-message', { text: 'do it' }, 1), ev('tool-use', { toolUseId: 'cut', toolName: 'Bash', toolInput: {} }, 2), ev('tool-use', { toolUseId: 'ok', toolName: 'Bash', toolInput: {} }, 3), ev('tool-result', { toolUseId: 'ok', toolResult: 'x', isError: false }, 4)]);
+    const page = await svc.transcript('one', 'r3');
+    expect(page.ok && page.reconcileInterruptedToolIds).toEqual(['cut']);
+  });
+
+  it('says a run still going opens when it finishes, not that its conversation was lost', async () => {
+    await svc.save(job());
+    await svc.store.updateRun('one', { id: 'r4', startedAt: 1, outcome: 'running', summary: '', tokens: 0 });
+    expect(await svc.transcript('one', 'r4')).toEqual({ ok: false, error: 'This run is still going. Its conversation opens when it finishes.' });
+    await svc.store.whenSaved();
+  });
+
   it('says so when none was kept, and refuses a path for a name', async () => {
     expect(await svc.transcript('one', 'gone')).toEqual({ ok: false, error: 'This run’s conversation wasn’t kept.' });
     expect((await svc.transcript('one', '../../jobs')).ok).toBe(false);

@@ -85,7 +85,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     return read().then((page) => {
       if (genRef.current !== myGen) return;
       dispatch({ type: 'SESSION_INIT', sessionId: key });
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
       jumpToEnd.current = true;
       setPhase({ kind: 'ready' });
       onSettledRef.current?.(id);
@@ -115,7 +115,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       if (genRef.current !== myGen) return;
       const el = scrollRef.current;
       keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
     } catch (e) {
       if (genRef.current !== myGen) return;
       dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: key });

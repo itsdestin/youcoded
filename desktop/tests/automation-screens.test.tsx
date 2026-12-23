@@ -8,6 +8,7 @@ import { afterEach } from 'vitest';
 import { AutomationCheckDialog } from '../src/renderer/components/automations/AutomationCheckDialog';
 import { AutomationDetails } from '../src/renderer/components/automations/AutomationDetails';
 import type { AutomationRun, AutomationSummary } from '../src/shared/automation-types';
+import { ChatProvider } from '../src/renderer/state/chat-context';
 
 const job = (over: Partial<AutomationSummary> = {}): AutomationSummary => ({
   id: 'one', name: 'Morning note', instruction: 'Write it.', links: [], start: { kind: 'schedule', every: 'day', at: '7:00' },
@@ -80,6 +81,17 @@ describe('Automation details', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: 'Open conversation' }))[0]);
     expect(await screen.findByText(/wasn’t kept/)).toBeInTheDocument();
     expect(asked).toEqual([['one', 'a']]);
+  });
+
+  it('draws a step the run was cut off in as stopped, not still running', async () => {
+    const ev = (type: string, data: unknown, i: number) => ({ type, sessionId: 'preview:a', uuid: `u${i}`, timestamp: i, data });
+    (window as any).claude.automations.transcript = async () => ({ ok: true, cursor: null, hasMore: false, reconcileInterruptedToolIds: ['cut'],
+      events: [ev('user-message', { text: 'do it' }, 1), ev('tool-use', { toolUseId: 'cut', toolName: 'Bash', toolInput: { command: 'date' } }, 2)] });
+    // The step's card reads the chat store, as it does in the app.
+    render(<ChatProvider>{details(job({ lastRun: run('b') }), { tab: 'runs' })}</ChatProvider>);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open conversation' }))[0]);
+    expect(await screen.findByText(/Ran a command/)).toBeInTheDocument();
+    expect(screen.queryByText(/Running a command/)).toBeNull();
   });
 
   // WHY: only a question that falls under one of the permissions can be remembered; elsewhere the button did
