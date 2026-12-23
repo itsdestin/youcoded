@@ -473,7 +473,11 @@ export class ClaudeQueueRuntime {
  }
  async dropUnsent(conversationIds: string[], itemId: string): Promise<void> {
   const { queue } = await this.get();
-  for (const conversationId of conversationIds) await queue.dropKept({ provider: 'claude', conversationId }, itemId);
+  for (const conversationId of conversationIds) await queue.dropTaken({ provider: 'claude', conversationId }, itemId);
+ }
+ async takeIn(conversationId: string, rows: Parameters<import('./claude-queue').ClaudeQueue['takeIn']>[1]): Promise<void> {
+  const { queue } = await this.get();
+  await queue.takeIn({ provider: 'claude', conversationId }, rows);
  }
  async hold(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b?.queueId || !this.service) return;

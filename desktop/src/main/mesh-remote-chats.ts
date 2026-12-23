@@ -17,6 +17,8 @@ import type { SessionInfo } from '../shared/types';
 import type { OpenReply, Push } from '../shared/session-open-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude-control-types';
 import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
+import type { MeshUnsentRow } from '../shared/mesh-devices-types';
+import type { QueuedItem } from '../shared/session-live-types';
 import type { NativeSendResult } from '../shared/types';
 import type { SendOutcomesReply } from '../shared/send-outcome-types';
 import { WATCH_CALLS, type MeshWatchCallResult } from '../shared/mesh-watch-types';
@@ -106,6 +108,8 @@ interface Entry {
   repointFailed?: boolean;
   /** The newest numbers the host sent for this chat, or null before the first. */
   status: Record<string, unknown> | null;
+  /** The messages the running computer last said are waiting there. Kept after it goes quiet: they may be all that is left of them. */
+  waiting: MeshUnsentRow[];
   off: () => void;
 }
 
@@ -185,7 +189,7 @@ export class RemoteChats {
       ...(o.replacesTab ? { replacesTab: o.replacesTab } : {}),
       ...(chatId ? { chatId } : {}),
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, waiting: [], off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
@@ -602,7 +606,15 @@ if (r.state === 'sent') {
     if (ev?.type === 'PermissionRequest') e.asks.add(id);
     else if (ev?.type === 'PermissionResolved' || ev?.type === 'PermissionExpired') e.asks.delete(id);
   }
-  private trackFill(e: Entry, r: Extract<OpenReply, { ok: true }>): void { e.asks.clear(); for (const p of r.before) this.trackAsk(e, p); for (const p of r.after) this.trackAsk(e, p); }
+  private trackFill(e: Entry, r: Extract<OpenReply, { ok: true }>): void { e.asks.clear(); for (const p of r.before) { this.trackAsk(e, p); this.trackWaiting(e, p); } for (const p of r.after) { this.trackAsk(e, p); this.trackWaiting(e, p); } }
+  /** Only messages nothing has been done with: one being delivered, edited or unconfirmed stays where it is. */
+  private trackWaiting(e: Entry, p: Push): void {
+    const live = p.type === 'session:live' ? p.payload as { kind?: string; queue?: QueuedItem[] } | null : null;
+    if (live?.kind !== 'queue' || !Array.isArray(live.queue)) return;
+    e.waiting = live.queue.filter((q) => typeof q?.queueId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(q.queueId) && typeof q.content === 'string' && (q.status ?? 'waiting') === 'waiting' && !q.editing)
+      .map((q) => ({ id: q.queueId, content: q.content, text: q.content, attachments: (q.attachments ?? []).filter((a) => typeof a === 'string'), timestamp: q.timestamp ?? 0 }));
+  }
+  waitingOf(chatId: string): MeshUnsentRow[] { return [...this.#by.values()].filter((e) => this.#d.chatOfVersion?.(e.version) === chatId).flatMap((e) => e.waiting); }
 
   private onRefill(e: Entry, reply: Extract<OpenReply, { ok: true }>): void {
     // WHY no "first fill" swallow any more (Mesh test rig): the entry used to skip the FIRST refill it heard, on the idea that it was the fill show() had already taken. show() takes its fill BEFORE this listener
@@ -617,6 +629,7 @@ if (r.state === 'sent') {
   }
   private onPush(e: Entry, push: Push): void {
     this.trackAsk(e, push);
+    this.trackWaiting(e, push);
     e.since.push(push);
     if (e.since.length > MAX_SINCE) {
       // too much to keep: ask the host for a fresh fill instead of keeping an unbounded copy (never a guess)

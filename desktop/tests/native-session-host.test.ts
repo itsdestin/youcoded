@@ -2179,6 +2179,33 @@ describe('NativeSessionHost', () => {
       await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
     });
 
+    it('a waiting message is still there, not sent, after the app is killed', async () => {
+      host.send(id, 'first');
+      host.send(id, 'second');
+      const file = path.join(new NativeHome(root).root, 'held-queue', `${id}.json`);
+      await vi.waitFor(() => expect(fs.readFileSync(file, 'utf8')).toContain('second'));
+      const killed = host;   // no close, no destroy: the next app only has what is on disk
+      killed.holdsDelivery = () => true;
+      host = queueHost();
+      expect(await host.resume(id, root)).toBe(true);
+      await vi.waitFor(() => expect(words()).toEqual([['second', true]]));
+      await killed.destroyAll();
+    });
+
+    it('takes in a message typed on another computer, not sent, whether or not the chat is open, and can give it up', async () => {
+      const row = { id: 'from-elsewhere', text: 'typed there', attachments: [], at: 1 };
+      await host.takeInWaiting(id, [row]);
+      await host.takeInWaiting(id, [row]);   // told twice: still once
+      expect(words()).toEqual([['typed there', true]]);
+      await host.dropUnsent(id, row.id);
+      expect(words()).toEqual([]);
+      await host.destroy(id);
+      await host.takeInWaiting(id, [row]);
+      expect(await host.unsentOf(id)).toMatchObject([{ text: 'typed there' }]);
+      expect(await host.resume(id, root)).toBe(true);
+      await vi.waitFor(() => expect(words()).toEqual([['typed there', true]]));
+    });
+
     it('a message still waiting when the chat is handed away is kept, not sent', async () => {
       host.send(id, 'first');
       host.send(id, 'second');

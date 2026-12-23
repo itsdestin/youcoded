@@ -85,7 +85,9 @@ export const oldGitFlush = (): string[] => (flushByOldName ? ['-c', 'core.fsyncO
 export function noteGitVersion(v: readonly number[] | null): void { flushByOldName = v !== null && !versionAtLeast(v, [2, 36, 0]); }
 
 export class CarrierGit {
-  constructor(private readonly o: { gitDir: string; cwd: string; timeoutMs?: number }) {}
+  // WHY a `workTree` for every call of a project's history: without it git reads the folder from the repository's own config, which can name a folder that is gone (a copy is
+  // built in a temporary folder; a project gets moved), and then index calls fail for good.
+  constructor(private readonly o: { gitDir: string; cwd: string; workTree?: string; timeoutMs?: number }) {}
   get gitDir(): string { return this.o.gitDir; }
 
   /** The full argument list a call gets, exposed so a test can assert it. */
@@ -128,7 +130,8 @@ export class CarrierGit {
       LC_ALL: 'C', TZ: 'UTC',
       ...(o.env ?? {}),
     };
-    if (o.workTree) e.GIT_WORK_TREE = o.workTree;
+    const workTree = o.workTree ?? this.o.workTree;
+    if (workTree) e.GIT_WORK_TREE = workTree;
     return e;
   }
 

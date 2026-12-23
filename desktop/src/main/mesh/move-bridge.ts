@@ -34,6 +34,10 @@ export interface MoveHostApp {
   /** Messages kept here for a chat that runs elsewhere, under any of the conversation ids it has had on this device. */
   unsent?(runtime: MeshChatKind, conversationIds: string[]): Promise<MeshUnsentRow[]>;
   dropUnsent?(runtime: MeshChatKind, conversationIds: string[], id: string): Promise<void>;
+  /** The messages a watched tab of this chat shows as waiting on the computer that runs it: the newest this window heard. */
+  watchedWaiting?(chat: string): MeshUnsentRow[];
+  /** Keep messages typed elsewhere as not sent in this computer's own list for the chat. */
+  takeInWaiting?(runtime: MeshChatKind, conversationId: string, rows: MeshUnsentRow[]): Promise<void>;
   /** A session that has just started and may still exit at once: whether it came up. Null when nothing is being judged. */
   settling?(sessionId: string): Promise<boolean | 'closed'> | null;
   /** Is a reply being written in ANY live session on this device? WHY (mesh/awake.ts): the device is kept awake per reply. Optional so a fake without it simply never holds the device awake. */

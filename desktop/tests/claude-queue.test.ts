@@ -510,3 +510,25 @@ describe('messages kept for a chat that runs elsewhere', () => {
     expect(f.q.snapshot(id).items.map((i) => i.sendId).sort()).toEqual(['one', 'two']);
   });
 });
+
+describe('messages typed on another computer for a chat that now runs here', () => {
+  const row = { id: '0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a00', text: 'typed there', content: 'typed there', attachments: ['/theirs/a.png'], timestamp: 5 };
+  it('are kept under their ids, held, before the chat is opened here, and are there when it is', async () => {
+    const m = memory(); const q = new ClaudeQueue({ storage: m.store, ready: () => true }); await q.restore();
+    await q.takeIn(alias, [row]); await q.takeIn(alias, [row]);
+    expect(q.keptFor(alias).map((i) => [i.queueItemId, i.originalText, i.held, i.attachments])).toEqual([[row.id, 'typed there', true, ['/theirs/a.png']]]);
+    const id = await q.bind(alias, 'live-one');
+    expect(q.snapshot(id).items.map((i) => i.queueItemId)).toEqual([row.id]);
+    expect(await claim(q, id), 'never goes out by itself').toBeNull();
+    await q.prioritize(id, row.id, 'live-one');
+    expect((await claim(q, id, 'two'))!.item.originalText).toBe('typed there');
+  });
+  it('can be given up again, open or not, and taken back in later', async () => {
+    const { q, id } = await fixture();
+    await q.takeIn(alias, [row]);
+    await q.dropTaken(alias, row.id);
+    expect(q.snapshot(id).items).toEqual([]);
+    await q.takeIn(alias, [row]);
+    expect(q.snapshot(id).items.map((i) => i.queueItemId)).toEqual([row.id]);
+  });
+});
