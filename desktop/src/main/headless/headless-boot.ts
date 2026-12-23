@@ -59,6 +59,7 @@ function headlessPlatform(): Platform {
       isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
       encryptString: (v) => safeStorage.encryptString(v),
       decryptString: (v) => safeStorage.decryptString(v),
+      unavailableReason: () => (safeStorage as { unavailableReason?: () => string }).unavailableReason?.(),
     },
     // The sudo helper is a computer feature; a phone has no sudo.
     resolveAskpassPaths: async () => null,
