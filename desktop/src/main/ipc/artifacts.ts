@@ -16,10 +16,11 @@ import { listProjects, removeProject } from '../artifacts/central-index';
 import { listProjectsIndex } from '../artifacts/projects-index';
 import { invalidateDiscoveryCache } from '../artifacts/project-file-discovery';
 import { ensureProject, ensureProjectCoalesced, applyGitTreatmentCoalesced } from '../artifacts/project-manager';
-import { sweepStaleTmp, renameReplacing } from '../artifacts/cas-write';
+import { sweepStaleTmp, renameReplacing, tmpPathFor } from '../artifacts/cas-write';
 import { watchProject, unwatchProject, dropSubscriber, noteOwnWrite, invalidateSidecarIdCache } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { importFile } from '../artifacts/import-file';
+import { moveFileComments } from '../doc-comments/doc-comments-store';
 import { noteProjectActive } from '../artifacts/sidecar-cleanup';
 import {
   listSessionFiles, listProjectFiles, listAllFiles, listFolder, readArtifactText, readArtifactBytes,
@@ -187,7 +188,8 @@ export const artifactsChannels: MainChannelDef[] = [
     // A recording is readable by a phone only for a chat it can see.
     remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // `raw` (bytes, not base64) for computer windows and phones that accept binary frames.
-    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
+    // `sessionFolders`: on the computer a chat's own folder counts, as it does for text. Never for a phone.
+    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true), sessionFolders: ctx.door === 'remote' ? undefined : ctx.desktop?.sessionRoots?.() }),
   }),
 
   defineChannel({
@@ -353,9 +355,11 @@ export const artifactsChannels: MainChannelDef[] = [
       invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
       if (result.ok) {
         invalidateDiscoveryCache(projectRoot); // or the project's file list keeps the old name
-        // Its earlier versions are kept by path, so they move with it.
+        // Its earlier versions and comments are kept by path, so they move with it.
         if (result.newPath && before.ok) {
-          await getFileVersions()?.move(before.fullPath, path.join(path.dirname(before.fullPath), path.basename(result.newPath)));
+          const renamed = path.join(path.dirname(before.fullPath), path.basename(result.newPath));
+          await getFileVersions()?.move(before.fullPath, renamed);
+          if (renamed !== before.fullPath) await moveFileComments({ from: before.fullPath, to: renamed });
         }
         sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
       }
@@ -394,11 +398,16 @@ export const artifactsChannels: MainChannelDef[] = [
       if (!auth.ok) return auth;
       const realPath = auth.realPath;
 
+      // A rename would replace a read-only file, and the person locked it on purpose (Restore checks the same).
+      // A file that is not there yet is fine: saving recreates it.
+      const locked = await fs.promises.access(realPath, fs.constants.W_OK).then(() => false, (e) => e.code !== 'ENOENT');
+      if (locked) return { ok: false as const, error: 'not-writable' as const };
+
       // Atomic write with a pid+time temp name (dev and built app must not share one). It lands in
       // the user's tree and is never overwritten, so sweep orphans and unlink on failure.
       noteOwnWrite(realPath);
       await sweepStaleTmp(path.dirname(realPath), path.basename(realPath));
-      const tmpPath = `${realPath}.${process.pid}.${Date.now()}.tmp`;
+      const tmpPath = tmpPathFor(realPath);
       try {
         // Copy the original's mode: a fresh temp file would drop the executable bit or privacy.
         const origMode = await fs.promises.stat(realPath).then((s) => s.mode & 0o7777).catch(() => null); // benign: no original file yet, keep default mode
@@ -458,12 +467,19 @@ export const artifactsChannels: MainChannelDef[] = [
   // the names the dialog showed the user.
   defineChannel({
     name: IPC.ARTIFACTS_IMPORT_FILE, kind: 'handle', remoteAllowed: false,
-    handler: ({ projectRoot, sourcePath, destDir, opts }) => importFile({
-      projectRoot, sourcePath, destDir,
-      mode: opts.mode,
-      onCollision: opts.onCollision,
-      disclosedCollisions: opts.disclosedCollisions,
-    }),
+    handler: async ({ projectRoot, sourcePath, destDir, opts }) => {
+      const result = await importFile({
+        projectRoot, sourcePath, destDir,
+        mode: opts.mode,
+        onCollision: opts.onCollision,
+        disclosedCollisions: opts.disclosedCollisions,
+      });
+      // A moved file takes its comments; a copy leaves them with the original.
+      if (result?.ok && !result.skipped && opts.mode === 'move') {
+        await moveFileComments({ from: sourcePath, to: path.join(projectRoot, result.relPath), intoProject: projectRoot });
+      }
+      return result;
+    },
   }),
 
   // Pins a file into the tracked set. No renderer calls it; existing sidecars still carry pins.

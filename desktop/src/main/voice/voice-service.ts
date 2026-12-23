@@ -12,6 +12,7 @@ import { MIC_REFUSED_SENTENCE } from '../../shared/voice-types';
 export { MIC_REFUSED_SENTENCE };
 import { expectedPassMs } from './voice-worker';
 import * as path from 'path';
+import { log } from '../logger';
 import type { VoiceEvent, VoiceReadiness } from '../../shared/voice-types';
 import type { InstalledVoiceAssets, VoiceAssetProgress } from './voice-assets';
 import type { VoiceWorkerInbound, VoiceWorkerOutbound } from './voice-worker';
@@ -38,7 +39,9 @@ export interface VoiceWorkerHandle {
 /** The slice of VoiceAssets used here. */
 export interface VoiceAssetsApi {
   installed(): InstalledVoiceAssets | null;
-  install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets>;
+  install(onProgress: (p: VoiceAssetProgress) => void, signal?: AbortSignal): Promise<InstalledVoiceAssets>;
+  /** After a load failure: forget an install whose files are cut short. True if it did. */
+  removeIfDamaged?(): Promise<boolean>;
 }
 
 export interface VoiceServiceDeps {
@@ -118,6 +121,7 @@ export class VoiceService {
   private downloadState: VoiceReadiness | null = null;
   /** Every window that pressed Download or asked while it ran: each gets the progress. */
   private watching = new Set<number>();
+  private downloadStop: AbortController | null = null;
 
   constructor(private deps: VoiceServiceDeps) {}
 
@@ -143,23 +147,25 @@ export class VoiceService {
       return this.downloading;
     }
     const tell = (readiness: VoiceReadiness) => { for (const id of this.watching) this.push(id, { type: 'readiness', readiness }); };
+    const stop = this.downloadStop = new AbortController();
     const run = (async () => {
       try {
         // Shown at once: the install may first wait for a Read aloud voice to finish downloading.
         this.downloadState = { state: 'downloading', engine: VOICE_ENGINE_LABEL, sizeMb: this.downloadSizeMb(), percent: 0 };
         tell(this.downloadState);
         await this.deps.assets.install((p) => {
+          if (stop.signal.aborted) return; // a last slice must not bring the bar back
           const readiness = this.readinessForProgress(p);
           if (!readiness) return;
           // Held for status() mid-download.
           this.downloadState = readiness.state === 'ready' ? null : readiness;
           tell(readiness);
-        });
+        }, stop.signal);
       } catch (e) {
         // The reason travels on the rejection, verbatim.
         this.downloadState = null;
         tell(this.status());
-        throw e;
+        if (!stop.signal.aborted) throw e; // Cancel is not a failure
       } finally {
         this.downloading = null;
         this.watching.clear();
@@ -167,6 +173,11 @@ export class VoiceService {
     })();
     this.downloading = run;
     return run;
+  }
+
+  /** What arrived stays on disk, so a later download carries on. Unpacking is left to finish. */
+  cancelDownload(): void {
+    if (this.downloadState?.state === 'downloading') this.downloadStop?.abort();
   }
 
   /** Open the mic for one window; refuses with a reason. */
@@ -338,6 +349,8 @@ export class VoiceService {
         return;
       case 'pass-begin':
         this.beginPass(m.segmentSeconds);
+        // A long finish takes several passes: the words clock is per pass, not for all of them.
+        if (this.session?.finishing && !this.session.terminated) this.armStopDeadline();
         return;
       case 'pass-end':
         // Stop the clock and heartbeat; the composer's watchdog arms on that silence.
@@ -359,11 +372,20 @@ export class VoiceService {
         this.endPass();
         this.clearTimer('load');
         this.clearTimer('stop');
+        const owner = this.session?.webContentsId;
         this.emitTerminal({ type: 'error', message: m.message });
         // Only a LOAD failure discards the engine; one bad pass doesn't justify a reload.
-        if (m.stage === 'load') this.unloadWorker();
+        if (m.stage === 'load') { this.unloadWorker(); if (owner !== undefined) void this.offerRepair(owner); }
         return;
     }
+  }
+
+  /** A file cut short still counts as installed, so every tap would fail the same way. Only damage that
+   *  can be seen brings the download back: it is large, and a load can fail for other reasons. */
+  private async offerRepair(webContentsId: number): Promise<void> {
+    const removed = await this.deps.assets.removeIfDamaged?.().catch((e) => { log('WARN', 'VoiceService', 'could not check the voice files', { error: String(e) }); return false; });
+    if (!removed) return;
+    this.push(webContentsId, { type: 'readiness', readiness: this.status() });
   }
 
   private onWorkerExit(code: number | null): void {

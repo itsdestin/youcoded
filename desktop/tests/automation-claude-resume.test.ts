@@ -76,6 +76,19 @@ const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({
 const toolResult = (id: string) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } });
 
 describe('claude run: saves its session', () => {
+  // WHY: the session is deleted so a run never shows as a chat, but "Open conversation" still has to show it.
+  it('keeps a copy of the conversation beside the run before deleting the session', async () => {
+    let file = '';
+    const f = fakeClaude([(c) => {
+      file = claudeSessionFile(projects(), workDirFor('one'), noteOf().id)!;
+      mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, `${JSON.stringify(userRow)}\n`);
+      ok(c);
+    }]);
+    await engineWith(f)(runOf()).done;
+    expect(existsSync(file)).toBe(false);
+    expect(readFileSync(path.join(dir(), 'runs', 'one', 'r1.claude.jsonl'), 'utf8')).toContain('do it');
+  });
+
   it('starts with a session id it wrote down, and deletes the session when the run ends', async () => {
     let sessionSeen = ''; let file = '';
     const f = fakeClaude([(c) => {
