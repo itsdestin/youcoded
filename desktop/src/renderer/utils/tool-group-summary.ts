@@ -177,6 +177,10 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: () => 'looked at your pages',
     active: () => 'looking at your pages',
   },
+  'pages:ProposeAutomation': {
+    done: (n) => (n === 1 ? 'drafted an automation' : `drafted ${n} automations`),
+    active: (n) => (n === 1 ? 'drafting an automation' : `drafting ${n} automations`),
+  },
 };
 
 /** Which phrase bucket one of YouCoded's own tools falls in: comments share one, each page tool has its own. */
