@@ -145,14 +145,15 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const earlierUnanswered=mayHaveArrived; mayHaveArrived=true;
     const result = await window.claude.session.queue.action(o.sessionId,request);
-    // A refusal never queued it: forget the request, or every later press reuses its stale id and epoch and is refused again.
-    if (result.status === 'rejected') { clearPendingQueueSend(o.sessionId,request); mayHaveArrived=earlierUnanswered; }
+    // A refusal never queued THIS attempt: forget the request, or every later press reuses its stale id and epoch and is refused again.
+    // Except a passing refusal after an unanswered attempt: the computer may hold that one, and only the same id stops a double.
+    if (result.status === 'rejected') { if (!(earlierUnanswered && result.retryable)) clearPendingQueueSend(o.sessionId,request); mayHaveArrived=earlierUnanswered; }
     if (result.status === 'queued') {clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
     if (result.status === 'unavailable') throw new QueueSendNotice(MESSAGE_UNSURE, true);
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
-    // other answer may have, so the person checks before sending again rather than risking a double.
+    // other answer, or an earlier unanswered attempt, may have, so the person checks before sending again.
     console.warn('[queue] send not accepted:', result);
-    throw result.status === 'rejected'
+    throw result.status === 'rejected' && !earlierUnanswered
       ? new QueueSendNotice((result.reason && QUEUE_REFUSED[result.reason]) || CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
@@ -434,10 +435,10 @@ export function discardUnsent(args: {
   attachments: readonly string[] | undefined;
   dispatch: (action: ChatAction) => void;
 }): void {
-  const { ptyText } = splitSentContent(args.content, args.attachments);
-  // WHY before the dispatch: nothing the person typed may vanish without a trace; the composer keeps it unless it already holds a draft.
-  if (typeof window !== 'undefined' && ptyText.trim()) {
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: args.sessionId, text: ptyText } }));
+  const { ptyText, paths } = splitSentContent(args.content, args.attachments);
+  // WHY before the dispatch: nothing the person typed or attached may vanish without a trace; the composer keeps it unless it already holds a draft.
+  if (typeof window !== 'undefined' && (ptyText.trim() || paths.length)) {
+    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: args.sessionId, text: ptyText, paths } }));
   }
   args.dispatch({ type: 'SEND_DISCARD', sessionId: args.sessionId, sendId: args.sendId });
 }

@@ -203,6 +203,42 @@ describe('host queued Claude submission',()=>{
   sendToClaudeCode(outgoing);
   await vi.waitFor(()=>expect(action.mock.calls.map(([,a])=>a.kind)).toEqual(['identity','enqueue','identity','enqueue']));
  });
+ it('a passing refusal after a lost answer keeps the saved send, so the next press cannot queue it twice',async()=>{
+  // First answer lost (the computer may hold it), then "queue is still starting": a new id would deliver it twice.
+  const requests:any[]=[];vi.spyOn(console,'warn').mockImplementation(()=>{});
+  const action=vi.fn(async(_sid:string,a:any)=>{
+   if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
+   if(a.kind==='lookup')return{status:'unavailable'};
+   requests.push(structuredClone(a));
+   if(requests.length===1)throw Error('lost ack');
+   if(requests.length===2)return{status:'rejected',message:'Conversation queue is still starting.',retryable:true};
+   return{status:'queued'};});
+  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
+  const outgoing={sessionId:'s',provider:'claude' as const,ptyText:'once',content:'once',paths:[],dispatch:vi.fn()};
+  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(1));
+  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(2));
+  expect(pendingQueueSend('s','once',[])?.payload.sendId).toBe(requests[0].payload.sendId);
+  // The earlier attempt may have arrived, so nothing may claim this one "wasn't sent".
+  expect(outgoing.dispatch.mock.calls[1][0]).toMatchObject({type:'UNSENT_RETAINED',note:'unsure'});
+  expect(announce).not.toHaveBeenCalled();
+  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(requests).toHaveLength(3));
+  expect(requests[2]).toEqual(requests[0]);
+ });
+ it('a lasting refusal after a lost answer drops the old request but still does not claim it was not sent',async()=>{
+  let enqueues=0;vi.spyOn(console,'warn').mockImplementation(()=>{});
+  const action=vi.fn(async(_sid:string,a:any)=>{
+   if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
+   if(a.kind==='lookup')return{status:'unavailable'};
+   if(++enqueues===1)throw Error('lost ack');
+   return{status:'rejected',message:'Conversation identity changed.'};});
+  (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
+  const outgoing={sessionId:'s',provider:'claude' as const,ptyText:'old',content:'old',paths:[],dispatch:vi.fn()};
+  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(1));
+  sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(outgoing.dispatch).toHaveBeenCalledTimes(2));
+  expect(pendingQueueSend('s','old',[])).toBeUndefined();
+  expect(outgoing.dispatch.mock.calls[1][0]).toMatchObject({type:'UNSENT_RETAINED',note:'unsure'});
+  expect(announce).not.toHaveBeenCalled();
+ });
  it('an unconfirmed send kept as a message is not also put back in the message box by the later check',async()=>{
   const action=vi.fn(async(_sid:string,a:any)=>{
    if(a.kind==='identity')return{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};
