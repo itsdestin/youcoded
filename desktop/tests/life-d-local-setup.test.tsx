@@ -12,6 +12,11 @@ import { LocalModelSetup } from '../src/renderer/components/first-run/LocalModel
 import { LocalModelDownloadStrip, type SetupDownloadStatus } from '../src/renderer/components/LocalModelDownloadStrip';
 import { clearSetupDownloadFor, computeSetupDownloadStatus, readSetupDownload, writeSetupDownload } from '../src/main/first-run-local';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { modelsChannels } from '../src/main/ipc/models';
+import { IPC } from '../src/shared/backend-contract';
+
+const stateDir = vi.hoisted(() => ({ path: '' }));
+vi.mock('../src/main/first-run', () => ({ firstRunStateDir: () => stateDir.path }));
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -104,6 +109,18 @@ describe('a paused setup download', () => {
   it('names its model, so it can be deleted', () => {
     const s = computeSetupDownloadStatus({ record, otherUsable: false, live: null, installed: [row], now: 0, runner: { installed: true, error: null } });
     expect(s).toMatchObject({ state: 'stopped', modelId: 'qwen' });
+  });
+
+  it('the delete channel reads the model before its files go, then ends the band', async () => {
+    const dir = stateDir.path = mkdtempSync(path.join(tmpdir(), 'life-d-'));
+    try {
+      writeSetupDownload(dir, record);
+      let files = [row];
+      const engineManager = { refuseWhileAnswering: () => {}, installedModels: async () => files, deleteModel: async () => { files = []; } };
+      const del = modelsChannels.find((d) => d.name === IPC.MODELS_DELETE)!;
+      await del.handler({ id: 'qwen' } as never, { door: 'desktop', runtime: { engineManager } } as never);
+      expect(readSetupDownload(dir)).toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it('deleting its model ends the setup band; deleting another does not', () => {

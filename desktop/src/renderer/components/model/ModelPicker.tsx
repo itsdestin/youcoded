@@ -716,7 +716,7 @@ export default function ModelPicker({
       ...ordered.filter((e) => e.unavailable === undefined),
       ...ordered.filter((e) => e.unavailable !== undefined),
     ];
-  }, [entries, providers, catalog, favorites, recent, searching, localOnly, sources, q, value, recommendedHidden]);
+  }, [entries, providers, catalog, favorites, recent, searching, localOnly, sources, q, value, terminal?.selected, recommendedHidden]);
 
   // WHY: reset on the query VALUES, not `rows` identity, so starring a row mid-scroll does not
   // collapse the window.
