@@ -189,7 +189,7 @@ describe('copy, script errors and Not now', () => {
     say({ type: 'youcoded:copy', id: 'w1', text: 'on its own', key: PAGE_COPY_KEY });
     pressed(true);
     frame.focus();
-    // Page code posting on its own has no key, even right after the person pressed something in the app.
+    // Only the bootstrap's own request, which carries the key, is taken.
     say({ type: 'youcoded:copy', id: 'w2', text: 'on its own' });
     say({ type: 'youcoded:copy', id: 'w3', text: 'invoice', key: PAGE_COPY_KEY });
     await waitFor(() => expect(answers).toEqual([{ ok: false }, { ok: false }, { ok: true }]));

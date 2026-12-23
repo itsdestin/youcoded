@@ -36,7 +36,7 @@ export const PAGE_COPY_RESULT_MESSAGE = 'youcoded:copy:result';
 /** The longest text a page may put on the clipboard. */
 export const MAX_PAGE_COPY = 1_000_000;
 /** Carried by every copy request from the bootstrap, which sends one only after a press inside the page.
- *  WHY: the app's own check also passes on the click that opened the page, so it cannot tell that alone. */
+ *  WHY: copying is for a press inside the page, and the bootstrap is where that press is seen. */
 export const PAGE_COPY_KEY = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join('');
 /** Host → page: the refresh button. */
 export const PAGE_REFRESH_MESSAGE = 'youcoded:refresh';
