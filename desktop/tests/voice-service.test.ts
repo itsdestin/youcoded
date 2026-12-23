@@ -450,6 +450,21 @@ describe('voice-service: exactly one ending per start', () => {
     expect((ends[0] as { message: string }).message).toContain('did not return your words');
   });
 
+  it('7f. each pass of a long finish gets the words clock afresh', async () => {
+    const h = harness();
+    await h.service.start(1);
+    h.worker.say({ type: 'ready' });
+    h.service.stop();
+    for (let i = 0; i < 10; i++) { // 30 s in all, past one words clock
+      h.worker.say({ type: 'pass-begin', segmentSeconds: 15 });
+      vi.advanceTimersByTime(3_000);
+      h.worker.say({ type: 'pass-end', segmentSeconds: 15, ms: 3_000 });
+    }
+    expect(h.endings()).toEqual([]);
+    h.worker.say({ type: 'final', text: 'all of it' });
+    expect(h.endings()).toEqual([{ type: 'final', text: 'all of it' }]);
+  });
+
   it('8. a second window is refused, with a reason a person can act on', async () => {
     const h = harness();
     await h.service.start(1);

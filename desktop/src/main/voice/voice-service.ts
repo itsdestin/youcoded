@@ -338,6 +338,8 @@ export class VoiceService {
         return;
       case 'pass-begin':
         this.beginPass(m.segmentSeconds);
+        // A long finish takes several passes: the words clock is per pass, not for all of them.
+        if (this.session?.finishing && !this.session.terminated) this.armStopDeadline();
         return;
       case 'pass-end':
         // Stop the clock and heartbeat; the composer's watchdog arms on that silence.
