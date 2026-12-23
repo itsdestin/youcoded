@@ -75,6 +75,7 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'searched the web' : `ran ${n} web searches`),
     active: (n) => (n === 1 ? 'searching the web' : `running ${n} web searches`),
     refused: () => "didn't search the web",
+    notDone: (n) => (n === 1 ? "couldn't search the web" : `couldn't run ${n} web searches`),
   },
   WebFetch: {
     done: (n) => (n === 1 ? 'opened a webpage' : `opened ${n} webpages`),

@@ -14,13 +14,15 @@ import { useAgyModeCycle } from './useAgyModeCycle';
 import { usePhoneSessionActions } from './usePhoneSessionActions';
 import { useFirstTimeGate } from '../components/FirstTimeWarning';
 import type { SessionRegistry } from './useSessionRegistry';
+import { PERMISSION_MODE_MEANING } from './permission-mode-words';
 
-export function usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow }: {
+export function usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow, toast }: {
   sessionId: string | null;
   registry: SessionRegistry;
   showBlockedSend: ReturnType<typeof useBlockedSend>['showBlockedSend'];
   cycleNativeNow: ReturnType<typeof usePhoneSessionActions>['cycleNativeNow'];
   cycleClaudeNow: ReturnType<typeof usePhoneSessionActions>['cycleClaudeNow'];
+  toast?: (message: string) => void;
 }) {
   const chatStore = useChatStore();
   // The native chip cycles by its own call and shows the mode returned.
@@ -39,7 +41,7 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     const next = typeof update === 'function' ? update(new Map(before)) : update;
     next.forEach((mode, id) => { if (before.get(id) !== mode) registry.dispatch({ type: 'nativeMode', id, mode }); });
   }, [registry]);
-  const cycleNativePermission = useNativePermissionCycle({ latest, setNativePermissionModes, gateFullAuto, cycleNativeNow });
+  const cycleNativePermission = useNativePermissionCycle({ latest, setNativePermissionModes, gateFullAuto, cycleNativeNow, toast });
 
   // With a popup open the key is the popup's (Shift+Tab moves focus back), not the hidden chat's.
   const popupOpen = usePopupOpen();
@@ -81,6 +83,7 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     const apply = () => {
       // Again: a card can arrive while the Skip permissions warning is open.
       if (refused()) return;
+      toast?.(PERMISSION_MODE_MEANING[next]);
       if (cycleClaudeNow(sessionId, currentPermissionMode, next, refused)) return;
       registry.dispatch({ type: 'permissionMode', id: sessionId, mode: next });
       window.claude.session.sendInput(sessionId, '\x1b[Z');
@@ -88,7 +91,7 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     // 'bypass' is Skip permissions: same first-time warning as the toggle.
     if (next === 'bypass') { gateSkip(apply); return; }
     apply();
-  }, [gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend]);
+  }, [gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend, toast]);
   cyclePermissionRef.current = cyclePermission;
 
   useEffect(() => {

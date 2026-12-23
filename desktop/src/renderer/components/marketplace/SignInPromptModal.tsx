@@ -36,7 +36,7 @@ export default function SignInPromptModal({ open, onClose, title, message }: Pro
           {signInPending ? "Waiting for browser…" : "Sign in to YouCoded"}
         </Button>
         <p className="text-3xs text-fg-muted text-center">
-          Uses your GitHub profile to sign in — GitHub only shares your public info.
+          Signing in needs a free GitHub account. GitHub only shares your public info.
         </p>
         {signInPending && (
           <p className="text-xs text-fg-muted text-center">

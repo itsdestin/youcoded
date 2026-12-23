@@ -266,7 +266,7 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(cleared).toBeDefined();
   });
 
-  it('Retry erases the abandoned text, re-runs the step, and completes', async () => {
+  it('Retry replaces the abandoned text once the re-run writes, and completes', async () => {
     const model = modelFromStreams([
       () => hangingStream(...textChunks('a', 'Now I will dispatch')),          // stalls mid-sentence
       () => completingStream(...textChunks('a', 'recovered'), finishChunk('stop')),
@@ -292,10 +292,7 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(types(events)).not.toContain('session-error');
   });
 
-  it("Retry erases the abandoned sentence from the MODEL's memory, not just the screen", async () => {
-    // Retry must also erase the partial text the model would push into history
-    // (`reportPartial('')`); nothing visible breaks without it. The re-run ends in
-    // a PROVIDER ERROR because only that path reaches the catch that pushes it.
+  it("a Retry that fails before writing keeps the old sentence on screen and in the model's memory", async () => {
     const model = modelFromStreams([
       () => hangingStream(...textChunks('a', 'Now I will dispatch')), // stalls mid-sentence
       () => completingStream({ type: 'error', error: new Error('upstream 502 from the provider') }),
@@ -316,7 +313,27 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
       .filter((m) => m.role === 'assistant')
       .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
       .join('\n');
-    expect(assistantText).not.toContain('Now I will dispatch');
+    expect(assistantText).toContain('Now I will dispatch');
+    expect(events.find((e) => e.type === 'assistant-thinking' && e.data.dropPart)).toBeUndefined();
+  });
+
+  it('Retry then Stop before anything new is written keeps the old text', async () => {
+    const model = modelFromStreams([
+      () => hangingStream(...textChunks('a', 'Six sections so far')),
+      () => hangingStream(),
+    ]);
+    const session = new HarnessSession(makeOpts({}), async () => model as any);
+    const events = collect(session);
+    const sent = session.send('go');
+    await waitForEvent(events, (e) => e.type === 'assistant-thinking' && e.data.stalled === true);
+    expect(session.retryStalledStep()).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    session.interrupt();
+    await sent;
+    expect(types(events)).toContain('user-interrupt');
+    expect(events.find((e) => e.type === 'assistant-thinking' && e.data.dropPart)).toBeUndefined();
+    expect(JSON.stringify((session as any).history)).toContain('Six sections so far');
+    expect(JSON.stringify(session.acceptedHistory())).toContain('Six sections so far');
   });
 
   it('Retry is a no-op when nothing is parked', async () => {
@@ -338,8 +355,7 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
 
     await waitForEvent(events, (e) => e.type === 'assistant-thinking' && e.data.stalled === true);
     session.retryStalledStep();
-    // Wait on the COUNT: "a stalled card after dropPart" races, because dropPart
-    // is not emitted yet and the first card would satisfy it.
+    // Wait on the COUNT, or the first card would satisfy it.
     await waitForEvent(events, () => stalledCards(events).length >= 2);
     expect(stalledCards(events).length).toBeGreaterThanOrEqual(2);
     expect(types(events)).not.toContain('session-error');
@@ -347,11 +363,8 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     session.interrupt();
     await sent;
 
-    // The second stalled card must come after the dropPart.
-    const dropIdx = events.findIndex((e) => e.type === 'assistant-thinking' && e.data.dropPart);
-    expect(dropIdx).toBeGreaterThanOrEqual(0);
-    const secondStalledIdx = events.indexOf(stalledCards(events)[1]);
-    expect(secondStalledIdx).toBeGreaterThan(dropIdx);
+    // Neither attempt wrote anything new, so the first answer is never dropped.
+    expect(events.find((e) => e.type === 'assistant-thinking' && e.data.dropPart)).toBeUndefined();
   });
 
   it('Retry is a no-op once a real chunk has un-parked the stream — it must not tear down a live stream', async () => {

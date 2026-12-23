@@ -153,7 +153,7 @@ describe('the welcome screen', () => {
     const { firstRun, antigravity } = open({ state: 'signed-in' });
     await plans();
     fireEvent.click(await screen.findByText('Use Antigravity'));
-    expect(screen.getByText('Signed in with your Google account')).toBeTruthy();
+    expect(screen.getByText('Signed in with your Google account. Uses your Gemini plan.')).toBeTruthy();
     expect(firstRun.startAuth).toHaveBeenCalledWith('antigravity');
     expect(antigravity.status).toHaveBeenCalledWith({ refresh: true }); // what the launch check used may be old
   });
@@ -181,7 +181,7 @@ describe('the welcome screen', () => {
   it("where Google has no installer YouCoded can run, it opens Google's install page instead", async () => {
     const { firstRun, openExternal, antigravity } = open({ state: 'not-installed' });
     await plans();
-    expect(await screen.findByText("Antigravity isn't installed, or can't be run. Install it from Google, then log in here.")).toBeTruthy();
+    expect(await screen.findByText("Antigravity isn't installed, or can't be run. Install it from Google, then log in here. Uses your Gemini plan.")).toBeTruthy();
     fireEvent.click(screen.getByText('Install Antigravity'));
     expect(openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started#setup');
     expect(antigravity.install).not.toHaveBeenCalled();

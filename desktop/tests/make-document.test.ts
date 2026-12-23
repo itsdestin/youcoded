@@ -173,6 +173,7 @@ describe('never a silent overwrite', () => {
     const r = await call(doc('new'));
     expect(r).toMatchObject({ isError: true });
     expect(r.text).toMatch(/different file name/);
+    expect(r.text).toContain('Insert > Chart');
     expect(read().toString()).toBe('the person\'s own file');
   });
 

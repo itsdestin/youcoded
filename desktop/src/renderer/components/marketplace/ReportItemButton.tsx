@@ -111,7 +111,7 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
         </div>
       ) : !signedIn ? (
         <div className="flex flex-col gap-3">
-          <p className="text-xs text-fg-dim">Reports go to the YouCoded team, who review every one. Sign in so they can follow up.</p>
+          <p className="text-xs text-fg-dim">Reports go to the YouCoded team, who review every one. Sign in so they can follow up — it needs a free GitHub account.</p>
           <Button variant="primary" size="lg" className="w-full" onClick={() => void startSignIn()} disabled={signInPending}>
             {signInPending ? 'Waiting for browser…' : 'Sign in to report'}
           </Button>

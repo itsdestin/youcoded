@@ -30,7 +30,7 @@ const PAGE_CANNOT = 'A page cannot show pop-ups or print: alert(), confirm(), pr
 // What neither the page nor its assistant can do, and two abilities it would otherwise miss. The files line is
 // parsed by the test, so it stays one the app accepts.
 const PAGE_LIMITS = [
-  'A page cannot notify or remind anyone, and only runs while it is open, so never offer a "Remind me" button. If the person wants reminding, say so plainly; an automation (ProposeAutomation) can do a job on a schedule, but a run cannot send a notification, message or alarm yet, and what it did is listed under Automations.',
+  'A page cannot notify or remind anyone, and only runs while it is open, so never offer a "Remind me" button. If the person wants reminding, say so plainly; an automation (ProposeAutomation) can do a job on a schedule, but a run cannot send a notification, message or alarm yet, and what it did is listed under Pages, Automations.',
   "You cannot press the page's buttons or use its connections or keys: and changing what the page has saved is not pressing a button. Never say a device was switched, something was sent or a service was called because you changed that data; ask the person to press it on the page.",
   "A still picture from a camera or website comes through a connection to its address: (await window.youcoded.fetch(url, {as:'picture'})).body is a link to put in an <img> (a plain web address in src is blocked unless the page has an \"open\" connection).",
   'A page can be given one folder the person chooses, with no program: add {"id": "folder", "kind": "files", "level": "folder", "access": "read"} to "connections" in page.json ("readwrite" to change files), then use window.youcoded.files.list("") and readPath(path).',

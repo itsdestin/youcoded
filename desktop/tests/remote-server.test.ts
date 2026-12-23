@@ -1183,7 +1183,8 @@ describe('RemoteServer session meta + browse', () => {
 
       const [activeIdsArg] = mockSessionBrowser.listPastSessions.mock.calls[0];
       expect(activeIdsArg).toBeUndefined(); // nothing is left out of the scan
-      expect(sent[0].payload).toEqual([{ sessionId: 'claude-1', name: 'open one', open: true }, { sessionId: 'past-1', name: 'past one' }]);
+      // The open tab's own id comes with it, so the list can switch to that chat.
+      expect(sent[0].payload).toEqual([{ sessionId: 'claude-1', name: 'open one', open: true, openSessionId: 'desktop-1' }, { sessionId: 'past-1', name: 'past one' }]);
       expect(rows[0]).not.toHaveProperty('open');
     });
 
