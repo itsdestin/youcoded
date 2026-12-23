@@ -31,7 +31,7 @@ export class FilesWorld {
   /** how many durable (relay-stored) sends project files made: it must stay zero, a project's content never goes into the relay */
   durableSent = 0;
   private readonly base: string;
-  constructor(readonly names: string[], readonly opts: { seed?: number; projectId?: string; extra?: Partial<ProjectOptions>; foldsNames?: boolean; maxFileBytes?: number; gateDurable?: boolean } = {}) {
+  constructor(readonly names: string[], readonly opts: { seed?: number; projectId?: string; extra?: Partial<ProjectOptions>; foldsNames?: boolean; maxFileBytes?: number; gateDurable?: boolean; autoLarge?: boolean } = {}) {
     this.r = rng(opts.seed ?? 1);
     this.base = tmp('files-world-');
   }
@@ -59,7 +59,7 @@ export class FilesWorld {
       peers: () => this.names.filter((n) => n !== name && (this.links.get(name)?.has(n) ?? true)).map((n) => this.hexOf(n)),
       online: (h) => !this.offline.has(this.nameOf(h)),
       onEvent: (e) => events.push(e), log: (m) => log.push(m), pumpOnFrame: false,
-      foldsNames: this.opts.foldsNames ?? false, maxFileBytes: this.opts.maxFileBytes, counterDir: path.join(this.base, name, 'app'),
+      foldsNames: this.opts.foldsNames ?? false, maxFileBytes: this.opts.maxFileBytes, autoLarge: this.opts.autoLarge, counterDir: path.join(this.base, name, 'app'),
     });
     const project = transport.register(space, { projectId: this.opts.projectId ?? 'p1', extra: { now: () => this.tick * 2000, ackMinMs: 0, ...this.opts.extra, ...extra } });
     await project.init();

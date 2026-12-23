@@ -190,6 +190,8 @@ export class GitTransport implements SyncTransport {
   private readonly moreConfig: () => string[];
   /** Mesh project files only. Given the files this save would record as deleted, those that must KEEP their entry (files/here.ts). */
   private readonly keepEntries?: (deleted: string[]) => Promise<string[]>;
+  /** Mesh project files only: paths whose history entry is a note about a large file (files/large.ts), so the size limit does not apply to the file behind it. */
+  private readonly travelsApart?: (rel: string) => boolean;
   /** Mesh project files only: told the files a save is about to commit, BEFORE it commits any of them. */
   private readonly seen?: (rels: string[]) => Promise<void>;
   /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
@@ -205,7 +207,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; secretsAmong?: (rels: string[]) => string[] | Promise<string[]>; travelsApart?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; keepEntries?: (deleted: string[]) => Promise<string[]>; seen?: (rels: string[]) => Promise<void>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: LeaveOut; takeBackFromMesh?: boolean; commitBytes?: number; moreConfig?: () => string[] }) {
     this.leaveOut = opts.leaveOut;
     this.takeBack = opts.takeBackFromMesh === true;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
@@ -214,6 +216,7 @@ export class GitTransport implements SyncTransport {
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
     this.keepEntries = opts.keepEntries;
+    this.travelsApart = opts.travelsApart;
     this.seen = opts.seen;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
     this.commitBytes = opts.commitBytes;
@@ -526,6 +529,7 @@ export class GitTransport implements SyncTransport {
     const staged: Array<{ rel: string; mode: string; oid: string }> = [];
     for (let i = 0; i + 1 < raw.length; i += 2) { const [, mode, , oid] = raw[i].split(' '); staged.push({ rel: raw[i + 1], mode, oid }); }
     const sizes = await mapLimit(staged, 16, async (f) => {
+      if (this.travelsApart?.(f.rel)) return 0;   // only its note is committed
       try { return (await fs.promises.lstat(path.join(space.root, f.rel))).size; } catch { return 0; /* a removal */ }
     });
     const steps: (typeof staged)[] = [[]];
@@ -572,6 +576,7 @@ export class GitTransport implements SyncTransport {
       .split('\0').filter(Boolean);
     // Stats are async and bounded (every staged file, every cycle); order is preserved.
     const isOver = await mapLimit(staged, 16, async (rel) => {
+      if (this.travelsApart?.(rel)) return false;
       try { return (await fs.promises.stat(path.join(space.root, rel))).size > this.maxFileBytes; }
       catch { return false; /* deleted while staging — fine */ }
     });

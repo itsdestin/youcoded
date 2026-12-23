@@ -78,7 +78,7 @@ export interface HolderOptions {
   retainMs?: number;
   now?: () => number;
   /** Test seam: the limits of the look at a folder that is not shared yet (default 200,000 entries, 15 seconds). */
-  survey?: { maxVisited?: number; budgetMs?: number };
+  survey?: { maxVisited?: number; budgetMs?: number; largeBytes?: number };
   /** A folder of this app's own where the throw-away git folder of a look is made (never inside a project). Default: the system's temporary folder. */
   workDir?: string;
   /** Test seam: the room free near a path. Default: the real, async statfs. */

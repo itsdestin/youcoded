@@ -1,4 +1,6 @@
 import type { NativeTool } from './types';
+import { ProjectFilesTool } from './project-files';
+import { activeMeshUi } from '../../mesh/active';
 import { ReadTool } from './read';
 import { WriteTool } from './write';
 import { EditTool } from './edit';
@@ -29,5 +31,6 @@ export const CORE_TOOLS: NativeTool[] = [ReadTool, WriteTool, EditTool, BashTool
 /** The tools a session on this device can be given; today all of them (iOS has a
  *  built-in shell). One place to withhold a tool if a device ever needs it. */
 export function deviceTools(): NativeTool[] {
-  return CORE_TOOLS;
+  // only while devices are synced: otherwise there is nothing it could ever list
+  return activeMeshUi() ? [...CORE_TOOLS, ProjectFilesTool] : CORE_TOOLS;
 }

@@ -100,6 +100,9 @@ import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-dur
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
+import { LARGE_FILE_BYTES } from './files/large';
+import type { LargeRow } from './files/large-fetch';
+import { within } from './files/missing-words';
 import { MeshFilesTransport } from './files/transport';
 import { MeshProject } from './files/project';
 import { githubProjectId, olderGitHubHistory, repositoryName } from './files/github-history';
@@ -624,6 +627,7 @@ export class MeshService {
     // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
     await this.#link?.stop().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
     this.#unNet?.(); this.#unNet = null;
+    this.#files?.large.stop();
     await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
@@ -798,7 +802,7 @@ export class MeshService {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.#watchOpens?.wake(); this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); this.#watchOpens?.wake(); this.#side?.changed(); this.#files?.large.retry(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -1830,12 +1834,38 @@ export class MeshService {
     finally { if (!check) { if (moved) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); else this.#initiated.delete(chat); } }
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */
+  /** Large files of the synced project at `folder` that are not on this device. Null: that folder is not a synced project. */
+  async largeFiles(folder: string): Promise<ReturnType<MeshFilesTransport['large']['rows']> | null> {
+    const at = this.#files?.projectAt(folder);
+    if (!at) return null;
+    await this.#files!.large.refresh(at.o.projectId);
+    return this.#files!.large.rows(at.o.projectId);
+  }
+  /** The synced project that holds `file`, with its files that are not here and, for a file inside it, that file's path in the project. */
+  async missingAt(file: string): Promise<{ folder: string; rel: string | null; rows: LargeRow[] } | null> {
+    const at = this.#files?.projectHolding(file);
+    if (!at) return null;
+    const r = await this.largeFiles(at.o.space.root);
+    return { folder: at.o.space.root, rel: within(at.o.space.root, file), rows: r ?? [] };
+  }
+  async largeFile(what: 'get' | 'stop' | 'delete', folder: string, rel: string): Promise<boolean> {
+    const at = this.#files?.projectAt(folder);
+    if (!at) return false;
+    const id = at.o.projectId;
+    if (what === 'get') return this.#files!.large.get(id, rel);
+    if (what === 'stop') return this.#files!.large.stopOne(id, rel);
+    const done = await at.deleteMissing(rel);
+    await this.#files!.large.refresh(id);
+    return done;
+  }
   projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
     this.#files = new MeshFilesTransport({
       deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem, counterDir: path.join(this.dir, 'files', 'seen'),
+      // phones fetch a large file only when it is asked for (owner decision); so nothing downloads by itself on mobile data
+      autoLarge: this.o.platform !== 'android', largeFileBytes: LARGE_FILE_BYTES,
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
@@ -1849,7 +1879,7 @@ export class MeshService {
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'),
+      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
         projectOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
