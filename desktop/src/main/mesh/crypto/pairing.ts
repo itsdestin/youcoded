@@ -506,6 +506,15 @@ export class Existing {
         // WHY said to the host's person: a device of THIS set that the joining set has removed will be removed here too by this join
         const willRemove = summarize(verifyRosterLog(this.#state.roster), (d) => theirs.removed.has(toHex(d.deviceId)));
         joining = { setId: toHex(theirs.setId), joiner: toHex(deviceIdFor(n.signKey)), devices: summarize(theirs), counts: n.merge.counts, willRemove };
+      } else {
+        // WHY refused before anyone is asked: a set can only ever know MAX_KNOWN_KEYS devices, removed ones included, and saying yes to a new one past that used to end in an unexplained closed code
+        let full: { have: number } | null = null;
+        try { const x = verifyRosterLog(this.#state.roster); if (x.knownDeviceIds().length >= MAX_KNOWN_KEYS && !x.devices.has(toHex(deviceIdFor(n.signKey)))) full = { have: x.active().length }; } catch { /* benign: a fault in this device's own list is found when the welcome is built */ }
+        if (full) {
+          this.#conns.delete(conn);
+          this.events.push('refused:too-many-keys');
+          return [msg('refused', { why: 'too-many-keys', have: full.have, joining: 1, max: MAX_SET_DEVICES })];
+        }
       }
       this.events.push('prompt'); // the only place "Add this device?" can be raised
       const answer = this.#o.onAddPrompt({ name: n.name, platform: n.platform, fingerprint: toBuf(fingerprintFor(n.signKey, n.agreeKey)).toString('hex').slice(0, 8), sas: c.sas, ...(joining ? { joining } : {}) }, conn);

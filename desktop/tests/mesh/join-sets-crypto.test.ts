@@ -193,6 +193,27 @@ describe('a join that cannot work is refused by name before anyone is asked', ()
   });
 });
 
+describe('the 24 devices a set can ever know', () => {
+  it('a new device that would be the 25th is refused by name before anyone is asked, and both sides are told it is that limit', () => {
+    const X = makeSet(1, 'X');
+    for (let i = 0; i < 23; i++) {
+      const d = generateIdentity();
+      X.log.push(makeAddEntry(X.ids[0], { name: `Old${i}`, platform: 'linux', signKey: d.signKey, agreeKey: d.agreeKey }, seenForNextEntry(X.log, X.ids[0].deviceId), 100 + i * 2));
+      X.log.push(makeRemoveEntry(X.ids[0], d.deviceId, seenForNextEntry(X.log, X.ids[0].deviceId), 101 + i * 2));
+    }
+    const prompts: AddPromptInfo[] = []; const refused: string[] = [];
+    const E = new Existing(X.ids[0], { setId: X.setId, secrets: new Map([[1, X.secret]]), roster: [...X.log] }, { onAddPrompt: (i) => { prompts.push(i); return undefined; } });
+    const inv = E.openInvite();
+    const N = new NewDevice(generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'New', platform: 'linux' });
+    let toE = [N.start()];
+    for (let i = 0; i < 20 && toE.length; i++) toE = toE.flatMap((m) => E.onMessage('c', m)).flatMap((m) => N.onMessage(m));
+    refused.push(...E.events.filter((e) => e.startsWith('refused:')));
+    expect(refused).toEqual(['refused:too-many-keys']);
+    expect(prompts).toEqual([]);
+    expect(N.refusal?.why).toBe('too-many-keys');
+  });
+});
+
 describe('what one person agreed to is what is delivered', () => {
   it('a host whose welcome holds other devices than its offer listed (a third set spliced in) is refused by the joiner, which stores nothing', () => {
     const X = makeSet(2, 'X'); const Y = makeSet(1, 'Y'); const Z = makeSet(2, 'Z');

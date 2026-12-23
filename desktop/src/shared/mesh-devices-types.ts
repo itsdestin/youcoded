@@ -93,6 +93,8 @@ export interface MeshFailure {
     | 'name-empty' | 'name-too-long' // a rename that is blank or over 120 characters
     | 'error';            // anything else: the engine reported it (never a guessed cause)
   detail?: string | number;
+  /** With `too-many-devices`: the limit of devices a set can EVER know was hit, so removing devices frees nothing. */
+  forGood?: boolean;
   /** THIS device could not start the chat (every "that device" sentence would be false). */
   here?: boolean;
   /** With `here`: the chat whose give-back worked, so it runs where it did before and the window opens it there. */
