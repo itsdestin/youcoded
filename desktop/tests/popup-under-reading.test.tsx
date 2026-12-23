@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Something that takes Escape but is no popup (a message being read aloud) starts while a popup is open: the popup
 // keeps Enter and the keyboard.
-import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { EscCloseProvider, useEscClose, useEscCovered } from '../src/renderer/hooks/use-esc-close';

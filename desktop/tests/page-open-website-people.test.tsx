@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // The "Write this email?" box scrolls, so how many people are on each line is said above it.
-import React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
