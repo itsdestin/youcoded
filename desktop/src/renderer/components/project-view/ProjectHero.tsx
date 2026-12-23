@@ -3,7 +3,8 @@
 // and New conversation (the card's one accent button).
 import { announce, announceFailed } from '../../utils/announce';
 import { openFile } from '../../utils/open-file';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useEscClose } from '../../hooks/use-esc-close';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
 import { type SyncDot } from '../sync-dot-state';
@@ -147,7 +148,12 @@ export function ProjectHero({
   const [renaming, setRenaming] = useState(false);
   const [nickname, setNickname] = useState(shownName);
   useEffect(() => { setNickname(shownName); setRenaming(false); }, [project.path, shownName]);
+  // Set by Escape, so the closing field's blur cannot save the dropped text.
+  const dropRename = useRef(false);
+  useEscClose(renaming, () => { dropRename.current = true; setNickname(shownName); setRenaming(false); });
+  const startRename = () => { dropRename.current = false; setRenaming(true); };
   const commitRename = async () => {
+    if (dropRename.current) return;
     const n = nickname.trim();
     setRenaming(false);
     if (!n || n === shownName) return;
@@ -172,7 +178,12 @@ export function ProjectHero({
     el.style.height = `${el.scrollHeight}px`;
   };
 
+  const dropDesc = useRef(false);
+  useEscClose(editingDesc, () => { dropDesc.current = true; setDescDraft(description ?? ''); setEditingDesc(false); });
+  const startDescription = () => { dropDesc.current = false; setEditingDesc(true); };
+
   const commitDescription = async () => {
+    if (dropDesc.current) return;
     const d = descDraft.trim();
     setEditingDesc(false);
     if (d === (description ?? '').trim()) return;
@@ -210,7 +221,7 @@ export function ProjectHero({
 
   // Path and repo are click targets on the card itself, so not repeated here.
   const menuItems: MenuItem[] = [
-    { key: 'rename', label: 'Rename', onClick: () => setRenaming(true) },
+    { key: 'rename', label: 'Rename', onClick: startRename },
     ...(destructiveAction ? [destructiveAction] : []),
   ];
 
@@ -280,7 +291,7 @@ export function ProjectHero({
             aria-label="Project nickname"
             className="text-2xl font-semibold w-full"
             onChange={(e) => setNickname(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitRename(); if (e.key === 'Escape') { setNickname(shownName); setRenaming(false); } }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitRename(); }}
             onBlur={() => void commitRename()}
           />
         ) : (
@@ -355,7 +366,6 @@ export function ProjectHero({
             onKeyDown={(e) => {
               // Commit instead of inserting a newline.
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commitDescription(); }
-              if (e.key === 'Escape') { setDescDraft(description ?? ''); setEditingDesc(false); }
             }}
             onBlur={() => void commitDescription()}
           />
@@ -363,7 +373,7 @@ export function ProjectHero({
           <Tooltip text="Edit description">
             <button
               type="button"
-              onClick={() => setEditingDesc(true)}
+              onClick={startDescription}
               // Hangs into the margin so the words line up with the name.
               className="mt-1.5 block text-left rounded-lg border border-transparent -ml-2.5 px-2.5 py-1.5 hover:bg-inset transition-colors max-w-[46rem]"
             >
@@ -374,7 +384,7 @@ export function ProjectHero({
           // Dashed outline so it reads as a control, not a label.
           <button
             type="button"
-            onClick={() => setEditingDesc(true)}
+            onClick={startDescription}
             className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-dashed border-edge-dim px-2 py-1 text-xs text-fg-muted hover:text-fg hover:border-edge hover:bg-inset transition-colors"
           >
             <span aria-hidden="true" className="text-sm leading-none">+</span>
@@ -460,7 +470,7 @@ export function ProjectHero({
               </button>
             )}
             {!narrow && !renaming && (
-              <Button variant="secondary" size="sm" onClick={() => setRenaming(true)}>
+              <Button variant="secondary" size="sm" onClick={startRename}>
                 Rename
               </Button>
             )}
