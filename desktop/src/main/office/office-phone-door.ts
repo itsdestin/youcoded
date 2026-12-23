@@ -85,7 +85,7 @@ const PHONE_SCRIPT = `(function(){
     on('asc_onCountPages',count); on('asc_onCurrentPage',count); try{ count(); }catch(x){}
     function busy(){ try{ var c=a.WordControl.m_oLogicDocument.GetCurrentController(); return c&&c.selectedObjects.length>0; }catch(x){ return false; } }
     w.document.addEventListener('touchstart',function(e){ s=e.touches.length===1&&!busy()?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null; },{passive:true,capture:true});
-    w.document.addEventListener('touchend',function(e){ if(!s) return; var c=e.changedTouches[0], dx=c.clientX-s.x, dy=c.clientY-s.y, quick=Date.now()-s.t<700; s=null;
+    w.document.addEventListener('touchend',function(e){ if(!s) return; var c=e.changedTouches[0], dx=c.clientX-s.x, dy=c.clientY-s.y, quick=Date.now()-s.t<400; s=null;
       if(quick&&Math.abs(dx)>60&&Math.abs(dx)>2*Math.abs(dy)){ turn(a,a.getCurrentPage()+(dx<0?1:-1)); } },{passive:true,capture:true}); }
   function turn(a,n){ if(n>=0&&n<a.getCountPages()) a.WordControl.GoToPage(n); }
   function paint(h){ var c=rgb(h); return window.__ycEditorWindow().AscCommon.CreateAscColorCustom(c[0],c[1],c[2]); }
