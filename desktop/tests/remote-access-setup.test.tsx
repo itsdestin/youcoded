@@ -146,6 +146,47 @@ describe('setup checks this computer at the end', () => {
     expect(screen.getByText(`This computer is ready for connections at ${address}.`)).toBeTruthy();
   });
 
+  it('waits for the browser sign-in to finish instead of saying "not signed in" at once', async () => {
+    let done = false;
+    const fake = claude({
+      detectTailscale: vi.fn(async () => (done ? running : signedOut)),
+      authTailscale: vi.fn(async () => ({ url: 'https://login.tailscale.com/a/abc' })),
+    });
+    await openRemote();
+    await click('Sign in');
+    await tick(5000);
+    screen.getByText('Waiting for Tailscale sign-in…');
+    expect(screen.queryByText(/not signed in yet/)).toBeNull();
+    done = true;
+    await tick(5000);
+    expect(screen.getByText(`This computer is ready for connections at ${address}.`)).toBeTruthy();
+    expect(fake.remote.authTailscale).toHaveBeenCalledTimes(1);
+  });
+
+  it('Cancel stops waiting for the sign-in', async () => {
+    const fake = claude({ authTailscale: vi.fn(async () => ({ url: 'https://login.tailscale.com/a/abc' })) });
+    await openRemote();
+    await click('Sign in');
+    await tick(10);
+    await click('Cancel');
+    const asked = fake.remote.detectTailscale.mock.calls.length;
+    await tick(10_000);
+    expect(fake.remote.detectTailscale.mock.calls.length).toBe(asked);
+  });
+
+  it('reads Tailscale again when the popup is reopened, so a finished sign-in shows', async () => {
+    let done = false;
+    claude({ detectTailscale: vi.fn(async () => (done ? running : signedOut)) });
+    await openRemote();
+    screen.getByText(/not signed in yet/);
+    done = true;
+    await click('Close Remote access');
+    await tick(500);
+    await click(/^Remote access/);
+    await tick(10);
+    expect(screen.queryByText(/not signed in yet/)).toBeNull();
+  });
+
   it('a refused sign-in is shown, not walked past', async () => {
     const fake = claude({ authTailscale: vi.fn(async () => ({ error: 'login refused' })) });
     await openRemote();
@@ -191,14 +232,14 @@ describe('saved defaults do not wait for the network check', () => {
 });
 
 describe('the phone app honours "take me to" requests', () => {
-  it.each([['providersAutoOpen', 'cloud'], ['specialistsAutoOpen', 'specialists']] as const)('%s opens the %s page and is marked handled', async (which, page) => {
+  it.each([['providersAutoOpen', 'cloud'], ['assistantPageAutoOpen', 'specialists']] as const)('%s opens the %s page and is marked handled', async (which, page) => {
     claude();
     // Both pages exist only where the assistant runs natively.
     (window as any).claude.native = { supported: true };
     (window as any).__PLATFORM__ = 'android';
     const handled = vi.fn();
-    const handlers = which === 'providersAutoOpen' ? { onProvidersAutoOpenHandled: handled } : { onSpecialistsAutoOpenHandled: handled };
-    render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} {...{ [which]: true }} {...handlers} /></AccountProvider>);
+    const handlers = which === 'providersAutoOpen' ? { onProvidersAutoOpenHandled: handled } : { onAssistantPageAutoOpenHandled: handled };
+    render(<AccountProvider pollIntervalMs={100000}><SettingsPanel open onClose={() => {}} onSendInput={() => {}} {...{ [which]: which === 'providersAutoOpen' ? true : page }} {...handlers} /></AccountProvider>);
     await tick(400);
     expect(handled).toHaveBeenCalled();
     // The open page is the one its list marks as current; the label comes from the page list, so rewording is free.

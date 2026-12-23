@@ -1057,6 +1057,7 @@ export class EngineManager extends EventEmitter {
   private swapGate: Promise<void> | null = null;
   /** Engine starts in progress (rebuildSupervisor), see there. */
   private startsPending = 0;
+  private closing = false;
   /** Set by installAndVerify when a new build downloaded but would not start. */
   private lastBootFailed = false;
   private mtpHeaderCache: GgufHeaderCache | null = null;
@@ -1192,6 +1193,7 @@ export class EngineManager extends EventEmitter {
       this.clearLoadErrorsOfLoaded(models);
       this.emit('models-changed', this.withReasons(models));
     });
+    if (this.closing) void this.supervisor.close(); // one built during quit must never start
   }
 
   /** Best-effort per-model unload — used when the last session bound to a model
@@ -1812,7 +1814,8 @@ export class EngineManager extends EventEmitter {
 
   /** App-quit teardown: nothing writes or spawns once this resolves. */
   async stopAll(): Promise<void> {
+    this.closing = true;
     await this.settingsApply.stop();
-    if (this.supervisor) await this.supervisor.stop();
+    if (this.supervisor) await this.supervisor.close();
   }
 }

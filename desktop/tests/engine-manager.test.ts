@@ -2311,8 +2311,10 @@ describe('a model that needs a newer engine, when an update is waiting', () => {
       fs.writeFileSync(path.join(dir, '.complete'), JSON.stringify({ version, backend: 'cpu', binaryRelPath: 'llama-server' }));
       const mgr = new EngineManager(new NativeHome(root), userData, 9999);
       (mgr as any).supervisor = { latestModels: () => null, loadFailureOutput: () => "0.1 E llama_model_load: error loading model: unknown model architecture: 'x'\nsrv operator(): instance name=m exited with status 1\n" };
+      const noted = vi.spyOn(mgr as any, 'noteLoadError');
       const f = await mgr.explainLoadFailure('m', 500, JSON.stringify({ error: { message: 'model name=m failed to load' } }));
       expect(f?.code).toBe(code);
+      await noted.mock.results[0]?.value; // it saves in the background: removing the folder under it fails now and then
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); }
   });
 });

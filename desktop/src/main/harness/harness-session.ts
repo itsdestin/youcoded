@@ -1,5 +1,6 @@
 // The native runtime's turn driver: each step is one streamText call; its tool calls run in the model's order; results
 // feed the next step. Only existing TranscriptEventType values are emitted; budget stops are permission asks.
+import { DECLINED_RESULT } from '../../shared/declined-result';
 import { followNotifySentence } from './prompts/shared-doctrine';
 import { guardDownload } from './download-guard';
 import { withChatGptRequest } from '../providers/chatgpt-request-diagnostics';
@@ -8,7 +9,7 @@ import { isContextOverflow, ContextCannotFitError } from '../providers/context-o
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
 import { attemptWasCostly } from './retry-cost';
-import { classifyFailure, isToolsRefusal, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
+import { classifyFailure, isToolsRefusal, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, longWaitLine, closedLocalAppLine, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
 import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
 import { judgeToolCall } from './tool-loop-guard';
@@ -37,6 +38,7 @@ import {
 } from './accepted-history-capture';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf, InjectedMeta, FloorStop } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
+import { CANCELED_TOOL_TEXT } from '../../shared/tool-result-words';
 import type { HarnessManifest } from '../../shared/harness-manifest';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 import { adminRuleFor } from '../../shared/admin-approval';
@@ -390,10 +392,9 @@ export function describeProviderError(err: any): string {
     return status && errObj?.type !== 'model_load_failed' ? `${detail.trim()} (provider error ${status})` : detail.trim();
   }
   const sdkMessage = api?.message ?? err?.message;
-  return isUsableMessage(sdkMessage) ? sdkMessage.trim() : 'The model request failed.';
+  // The SDK writes "Cannot connect to API: " and then an empty reason for a refused connection.
+  return isUsableMessage(sdkMessage) ? sdkMessage.trim().replace(/:$/, '') : 'The model request failed.';
 }
-// Every tool call needs a result, or the saved history is rejected by providers.
-const CANCELED_TOOL_TEXT = 'Canceled: the user interrupted this action.';
 
 // States that the user took the turn back; inviting a guess kept the model working.
 const DISMISSED_TOOL_TEXT =
@@ -1913,8 +1914,9 @@ export class HarnessSession extends EventEmitter {
         const sorted = logTurnFailure(this.opts.sessionId, failure, this.profile.providerType);
         // Model-load is sorted first: classifyProviderError names the engine's bare 500 by its HTTP status.
         // A load failure keeps its own code for the card.
-        const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
-        const words = describeProviderError(failure);
+        const closedApp = closedLocalAppLine(failure, this.profile.providerType);
+        const errorCode = closedApp ? 'local-app-closed' : sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
+        const words = closedApp ?? describeProviderError(failure);
         const text = sorted.code === 'long-wait' ? `${longWaitLine(sorted.retryAfterSec!)}\n${words}` : words;
         // Who failed: the card must still name it after the person switches model.
         this.emitEvent('session-error', { text, ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind,
@@ -1967,8 +1969,14 @@ export class HarnessSession extends EventEmitter {
       // The reply cap uses the same occupancy as the pre-request gate.
       estimatedInput });
     // Typed, so it shows the same 'too-long' card as the engine's refusal.
-    if (requestPlan.replyCap <= 0)
-      throw new ContextCannotFitError();
+    if (requestPlan.replyCap <= 0) {
+      // Summarising only helps with an earlier exchange to shorten, and never when the app's own instructions and tools
+      // alone fill the window.
+      const nothingOlder = !this.history.some((m) => m.role === 'assistant');
+      const fixed = requestPlan.fixedCost;
+      const tooSmall = fixed + requestPlan.margin >= requestPlan.contextLength || (nothingOlder && fixed * 2 > requestPlan.contextLength);
+      throw new ContextCannotFitError(tooSmall ? 'model-too-small' : nothingOlder ? 'message-too-long' : undefined);
+    }
     const streamArgs: any = {
       model,
       system: this.systemText,
@@ -2314,6 +2322,9 @@ export class HarnessSession extends EventEmitter {
     // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
+      // Not outside the folder: what is there may not be told to the model before the person agrees.
+      const certain = externalAsk ? null : await tool.refuseBeforeAsking?.(args, { cwd: this.opts.cwd, readRegistry: this.readRegistry });
+      if (certain) return { text: certain, isError: true };
       // An ABSENT handler is a WIRING gap, not a user cancel — surface it as a
       // decline RESULT (the model can't proceed) instead of the 'interrupted'
       // sentinel, so a misconfiguration never masquerades as an ESC/interrupt.
@@ -2329,7 +2340,7 @@ export class HarnessSession extends EventEmitter {
       // d.message carries specific copy for a deny that ISN'T a real user decline (e.g. a specialist's
       // outside-the-folder refusal, where no user was asked, must not read as "the user said no"); else the
       // real-decline copy.
-      if (d.behavior !== 'allow') return { text: d.message ?? 'The user declined this action. Ask what they would like instead, or try a different approach.', isError: true };
+      if (d.behavior !== 'allow') return { text: d.message ?? DECLINED_RESULT, isError: true };
       // Yes on a website's first-visit card covers that site for the rest of this chat.
       if (call.toolName === 'WebFetch' && typeof subject === 'string') this.approvedSites.add(subject);
       // WHY: only the specific outside-file ask can authorize this memory-only
@@ -2453,7 +2464,7 @@ export class HarnessSession extends EventEmitter {
         if (spent) this.meter?.addFailedAttempt(spent);
         // A refused thinking level: learn the accepted ones and re-run once.
         if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
-        const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
+        const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays, this.profile.providerType);
         const givingUp = waitMs === null || lastChance;
         // On the first network failure, and again when giving up (the connection may have dropped since), ask whether
         // the computer is offline: the card may not blame a provider for that, nor the connection for a provider (not

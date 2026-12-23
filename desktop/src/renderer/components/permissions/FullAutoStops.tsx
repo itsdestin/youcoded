@@ -12,7 +12,7 @@ export const BROAD_ALLOW_COLORS = 'bg-blue-600/60 hover:bg-blue-600/80 text-blue
  * widens consent for the whole session.
  */
 export function FullAutoStops({ kind, confirmingExternal, toolName, command, floorStop, suppressAlwaysAllow, adminOutsideFullAuto, specialistName, folderName,
-  inset = false, responding, focusIdx, buttonsRef, pad, ring, unconfirmedNote, onAllow, onDeny, onAlways,
+  commandShownAbove = false, inset = false, responding, focusIdx, buttonsRef, pad, ring, unconfirmedNote, onAllow, onDeny, onAlways,
   onOpenExternal, onBackExternal, onGrantExternal,
 }: {
   kind: 'external' | 'budget' | 'danger';
@@ -23,6 +23,8 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
   suppressAlwaysAllow?: boolean;
   /** Outside Full auto the subline must not claim "Full auto still stops here". */
   adminOutsideFullAuto?: boolean;
+  /** See PermissionButtons. */
+  commandShownAbove?: boolean;
   specialistName?: string;
   folderName?: string;
   /** Popup asks sit inside another card. */
@@ -83,7 +85,7 @@ export function FullAutoStops({ kind, confirmingExternal, toolName, command, flo
         <p className="text-2xs text-fg-dim leading-relaxed">{subline}</p>
       </div>
       {/* An admin command shows its exact line before the buttons. */}
-      {floorStop === 'admin' && command && (
+      {floorStop === 'admin' && command && !commandShownAbove && (
         <p className="text-2xs leading-relaxed text-fg-2 bg-inset/70 px-2 py-1.5 rounded-sm break-all font-mono">{command}</p>
       )}
       <div className="flex items-center gap-2 flex-wrap">

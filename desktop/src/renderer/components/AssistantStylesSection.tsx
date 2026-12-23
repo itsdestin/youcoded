@@ -11,6 +11,7 @@ import {
   TextInput, Textarea, Toggle,
 } from './ui';
 import { plainMessage } from '../utils/ipc-error';
+import { ASSISTANTS_CHANGED_EVENT } from '../../shared/assistant-types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { featureWorks } from '../feature-gate';
 import { useScreenOpen } from '../shoot-mode';
@@ -102,7 +103,7 @@ export default function AssistantStylesSection() {
       </div>
 
       {editing && <AssistantForm start={editing} askDelete={askDelete} onClose={() => { setEditing(null); setAskDelete(false); }}
-        onChanged={() => { setEditing(null); setAskDelete(false); void load(); }} />}
+        onChanged={() => { setEditing(null); setAskDelete(false); window.dispatchEvent(new Event(ASSISTANTS_CHANGED_EVENT)); void load(); }} />}
     </section>
   );
 }

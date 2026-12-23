@@ -9,7 +9,9 @@ import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
-import { mayReplaceFile, toolActionLabel } from '../../utils/tool-group-summary';
+import { isPartialRead, mayReplaceFile, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
+import { didNotRun } from '../../utils/tool-outcome';
+import { notRunKind } from '../../../shared/tool-result-words';
 import { appToolDisplay } from '../../utils/app-tool-words';
 
 export function basename(filepath: string): string {
@@ -100,6 +102,15 @@ export function friendlyToolDisplay(
   tool: ToolCallState,
   ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string; peer?: { title?: string; delivery?: import('../../../shared/peer-delivery').PeerDeliveryState } },
 ): { label: string; detail: string } {
+  const shown = describeCall(tool, ctx);
+  // WHY: "Ran a command" over a command that was refused reads as if it ran.
+  return didNotRun(tool) && !shown.label.startsWith("Didn't") ? { ...shown, label: toolRefusedLabel(tool.toolName) } : shown;
+}
+
+function describeCall(
+  tool: ToolCallState,
+  ctx?: Parameters<typeof friendlyToolDisplay>[1],
+): { label: string; detail: string } {
   // The model is still GENERATING this call's arguments, so `input` is empty and
   // every per-tool detail line below would render blank. Show the argument
   // character count instead: it is the only thing on a preparing card that
@@ -124,6 +135,7 @@ export function friendlyToolDisplay(
   if (browserTool) return browserToolDisplay(browserTool, input, active);
   // Failed is its own state: the card says what did NOT happen.
   const failed = tool.status === 'failed';
+  const notRun = failed ? notRunKind(tool.error) : null;
   // YouCoded's own comment and Pages tools, in every chat type's spelling (utils/app-tool-words.ts), before the generic MCP fallback.
   const own = appToolDisplay(toolName, input, active ? 'active' : failed ? 'failed' : 'done');
   if (own) return own;
@@ -155,7 +167,7 @@ export function friendlyToolDisplay(
     // File names only: raw device paths are long; the expanded card has the full path.
     case 'Read': {
       const fp = asString(input.file_path);
-      const label = toolActionLabel('Read', active);
+      const label = isPartialRead(tool) ? 'Read part of a file' : toolActionLabel('Read', active);
       let detail = fp ? `· ${basename(fp)}` : '';
       const offset = typeof input.offset === 'number' ? input.offset : undefined;
       const limit = typeof input.limit === 'number' ? input.limit : undefined;
@@ -279,6 +291,12 @@ export function friendlyToolDisplay(
       // relabel an old note "Resumed" the moment the specialist later finished.
       const resp = tool.status === 'complete' ? (tool.response ?? '') : '';
       const targetRunning = resp ? resp.startsWith('Steer delivered') : ctx?.taskTargetRunning;
+      // A hire stopped or refused before any helper existed must not read "Hiring".
+      if (notRun && !tool.specialistRun && !input.task_id && input.list !== true) {
+        const agent = asString(input.agent) || 'specialist';
+        const desc = asString(input.description);
+        return { label: `Didn't hire ${/^[aeiou]/i.test(agent) ? 'an' : 'a'} ${agent}`, detail: desc ? `· ${desc}` : '' };
+      }
       return taskDisplay(input, {
         title: tool.specialistRun?.title,
         runStatus: tool.specialistRun?.status,

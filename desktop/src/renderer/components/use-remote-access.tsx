@@ -29,6 +29,10 @@ export interface RemoteDeviceRow {
   expired?: boolean;
 }
 
+// How often, and for how long, the panel asks whether the browser sign-in has finished.
+const SIGN_IN_POLL_MS = 2000;
+const SIGN_IN_WAIT_MS = 10 * 60_000;
+
 // Mirrors MIN_REMOTE_PASSWORD_LENGTH in main/remote-config.ts.
 export const MIN_REMOTE_PASSWORD_LENGTH = 8;
 
@@ -103,6 +107,13 @@ export function useRemoteAccess(open: boolean) {
   }
   useOnRemoteReconnect(() => { if (open) loadRemotePanel(); });
 
+  /** For each reopening of the Remote access popup: Tailscale may have changed since Settings was opened, and an old
+   *  setup result must not outlive it. A setup still under way is left alone. */
+  const refresh = useCallback(() => {
+    setSetupStatus((s) => (s === 'checked' || s === 'error' ? 'idle' : s));
+    loadRemotePanel();
+  }, []);
+
   const handleSetPassword = useCallback(async () => {
     if (!newPassword.trim() || confirmPassword !== newPassword) return;
     if (newPassword.length < MIN_REMOTE_PASSWORD_LENGTH) {
@@ -129,7 +140,30 @@ export function useRemoteAccess(open: boolean) {
     }
   }, [newPassword, confirmPassword]);
 
+  // A sign-in waiting on the browser. Bumped to stop the wait (Cancel, the panel closing, a new attempt).
+  const signInWait = useRef(0);
+  useEffect(() => () => { signInWait.current += 1; }, [open]);
+
+  /** `tailscale up` hands back a link at once; the person signs in later. Ask until it reads connected, so the panel
+   *  never says "not signed in" while they are doing just that. False: stop here (cancelled, or gave up waiting). */
+  const waitForSignIn = async (): Promise<boolean> => {
+    const mine = ++signInWait.current;
+    const until = Date.now() + SIGN_IN_WAIT_MS;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, SIGN_IN_POLL_MS));
+      if (mine !== signInWait.current) return false;
+      // benign: a check that fails is simply asked again
+      const ts = await (window as any).claude?.remote?.detectTailscale?.().catch(() => null);
+      if (mine !== signInWait.current) return false;
+      if (ts) setTailscale(ts);
+      if (ts?.connected) return true;
+    }
+    setSetupStatus('idle');
+    return false;
+  };
+
   const handleRunSetup = useCallback(() => {
+    signInWait.current += 1;
     setSetupStatus('confirm');
     setSetupError('');
     setSetupDetails(undefined);
@@ -137,6 +171,7 @@ export function useRemoteAccess(open: boolean) {
   }, []);
 
   const handleCancelSetup = useCallback(() => {
+    signInWait.current += 1;
     setSetupStatus('idle');
     setSetupError('');
     setSetupCheck(null);
@@ -193,6 +228,7 @@ export function useRemoteAccess(open: boolean) {
         setTailscale(check);
         const auth = await (window as any).claude.remote.authTailscale();
         if (auth?.error) return fail(String(auth.error), auth.details);
+        if (auth?.url && !(await waitForSignIn())) return;
         await runSetupCheck();
         return;
       }
@@ -209,6 +245,7 @@ export function useRemoteAccess(open: boolean) {
         setSetupStatus('authenticating');
         const auth = await (window as any).claude.remote.authTailscale();
         if (auth?.error) return fail(String(auth.error), auth.details);
+        if (auth?.url && !(await waitForSignIn())) return;
         await runSetupCheck();
       } else {
         // No fallback reason: empty shows the general error with Report bug / Diagnose.
@@ -261,6 +298,7 @@ export function useRemoteAccess(open: boolean) {
   return {
     // Only while there is nothing to show: a failed refresh keeps the last answer.
     unread: readFailed && (!config || !tailscale),
+    refresh,
     retryRead: () => { setLoading(true); loadRemotePanel(); },
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword: editPassword,
     confirmPassword, setConfirmPassword: editConfirm, passwordStatus, copied,

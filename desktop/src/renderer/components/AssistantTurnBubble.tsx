@@ -125,6 +125,7 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
   // The group icon shows the latest call; earlier failures are in the detail text.
   const latestToolFailed = outcomes.at(-1) === 'failed';
   const stoppedCount = outcomes.filter((o) => o === 'stopped').length;
+  const refusedCount = outcomes.filter((o) => o === 'refused').length;
   const askingCount = tools.filter(hasNestedAsk).length;
   const headline = buildToolGroupHeadline(tools);
 
@@ -141,7 +142,7 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
           <BrailleSpinner size="sm" />
         ) : latestToolFailed ? (
           <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
-        ) : stoppedCount > 0 ? (
+        ) : stoppedCount > 0 || outcomes.at(-1) === 'refused' ? (
           <span data-testid="tool-group-stopped"><StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /></span>
         ) : outcomes.includes('ended') ? (
           <EndedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
@@ -154,6 +155,7 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
           {/* The headline already folds in failures while something runs; this suffix is for a settled group. */}
           {runningCount === 0 && failedCount > 0 && ` — ${failedCount} failed`}
           {runningCount === 0 && stoppedCount > 0 && ` — ${stoppedCount} stopped`}
+          {runningCount === 0 && refusedCount > 0 && (refusedCount === tools.length ? ' — you said no' : ` — you said no to ${refusedCount}`)}
           {/* Plain text: no coloured body text. */}
           {askingCount > 0 && <span>{` — ${askingCount} waiting on you`}</span>}
         </span>
@@ -554,7 +556,7 @@ const ReplyBlock = React.memo(function ReplyBlock({ bubble, sentFiles, media, to
             {formatBubbleTime(turn.timestamp)}
           </div>
         )}
-        {showCopy && turn && <ReplyCopyButton segments={turn.segments} />}
+        {showCopy && turn && <ReplyCopyButton segments={turn.segments} readable={!!bubble.text && !errorCard} />}
       </ReadAloudShell>
     </div>
   );
@@ -588,6 +590,7 @@ function ReplySteps({ id, steps, fileCount, skillCount, children }: { id: string
   const status = outcomes.includes('running')
     ? <BrailleSpinner size="sm" />
     : outcomes.at(-1) === 'failed' ? <FailIcon className="w-3 h-3 shrink-0 text-fg-dim" />
+    : outcomes.at(-1) === 'stopped' || outcomes.at(-1) === 'refused' ? <span data-testid="reply-steps-stopped"><StoppedIcon className="w-3 h-3 shrink-0 text-fg-dim" /></span>
     : outcomes.includes('ended') ? <EndedIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : toolCount ? <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : <FilesGlyph className="w-3 h-3 shrink-0 text-fg-dim" />;

@@ -189,6 +189,8 @@ export interface ActiveArtifactViewProps {
   contentState?: ArtifactContentState;
   /** Re-runs the failed read — wired to the error state's Retry button. */
   onRetryRead?: () => void;
+  /** An earlier version was put back: the host's file list is out of date. */
+  onRestored?: () => void;
   /** Hand a whole artifacts:get response back to the host, so text and its facts (size,
    *  truncation) update together. */
   onDiskRead?: (res: any) => void;
@@ -211,7 +213,7 @@ export interface ActiveArtifactViewProps {
 }
 
 export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifactViewProps>(function ActiveArtifactView({
-  artifact, content, contentInfo, contentState, onRetryRead, projectRoot, projectId, projectName, sessionId, onContentChange, onDiskRead,
+  artifact, content, contentInfo, contentState, onRetryRead, onRestored, projectRoot, projectId, projectName, sessionId, onContentChange, onDiskRead,
   onEditStateChange, onCommentsStateChange, commentsActionsInPane, findBarOpen = false,
 }, ref) {
   // A caller without contentState treats null content as missing.
@@ -491,6 +493,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
       clearDraft(draftKey(projectRoot, artifact.id));
+      // WHY now, not at the next render: the watcher's re-read of this very write can land first, would
+      // still see the old text as "unsaved typing over it", and put that old text back on screen.
+      watchRef.current = { ...watchRef.current, dirty: false, content: fileText };
       // The file now IS what was written: whole, not binary, this size. Hand back the facts too, so
       // the next editability check is right.
       if (onDiskRead) {
@@ -545,6 +550,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
       setSaveError(null);
+      watchRef.current = { ...watchRef.current, content: next };
       if (onDiskRead) {
         onDiskRead({ ok: true, content: next, binary: false, truncated: false,
                      sizeBytes: new TextEncoder().encode(next).length, mtimeMs: res.mtimeMs });
@@ -574,6 +580,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // The refused-quit prompt's Discard reaches the latest cancel.
   const cancelRef = useRef(handleCancel);
   cancelRef.current = handleCancel;
+  // …and so does its Save.
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
 
   // ── Conflict resolution actions ──
   const resolveKeepMine = useCallback(() => {
@@ -644,7 +653,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', handler);
     // Listed and discardable in the refused-quit prompt (file name only).
-    const release = holdUnsavedEditor({ name: artifact.path.split(/[\\/]/).pop() || artifact.path, discard: () => cancelRef.current() });
+    const release = holdUnsavedEditor({ name: artifact.path.split(/[\\/]/).pop() || artifact.path, save: () => saveRef.current(), discard: () => cancelRef.current() });
     return () => { window.removeEventListener('beforeunload', handler); release(); };
   }, [dirty]);
 
@@ -809,7 +818,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       artifactId={artifact.id}
       fileName={artifact.path.split(/[\\/]/).pop() || artifact.path}
       // Read again here: the change event reaches this computer's windows only, not the phone app.
-      onRestored={() => onRetryRead?.()}
+      onRestored={() => { onRetryRead?.(); onRestored?.(); }}
     />
   );
 

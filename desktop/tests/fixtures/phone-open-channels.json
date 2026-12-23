@@ -69,6 +69,7 @@
   "automations:page-start",
   "automations:remove",
   "automations:run-now",
+  "automations:stop",
   "automations:runs",
   "automations:transcript",
   "automations:save",

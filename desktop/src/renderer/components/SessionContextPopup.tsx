@@ -6,6 +6,7 @@ import { getCapabilities, isRemoteMode } from '../platform';
 import { UnifiedDiff } from './diff/UnifiedDiff';
 import MarkdownContent from './MarkdownContent';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
+import { OPEN_ASSISTANTS_EVENT } from './open-assistants';
 import type { SessionContext, SessionContextSkill } from '../state/chat-types';
 import type { SessionContextFile } from '../../shared/types';
 import type { ProjectInstructionSummary } from '../../shared/project-instruction-summary';
@@ -239,7 +240,7 @@ function SkillCard({ skill, sessionId, openFile }: { skill: SessionContextSkill;
 }
 
 /** Collapsed it is a few words, so it never clips at panel width. */
-function WarnCard({ label }: { label: string }) {
+function WarnCard({ tokens }: { tokens?: number | null }) {
   const [open, setOpen] = useState(false);
   return (
     <Callout tone="warning">
@@ -252,7 +253,7 @@ function WarnCard({ label }: { label: string }) {
       >
         <span className={`flex-1 min-w-0 font-medium ${open ? '' : 'truncate'}`}>
           {open
-            ? `This model’s context window is small (${label}), so some rules and skills were cut and it may miss steps it would normally follow (see details below).`
+            ? `${tokens ? `This model’s context window is small (${windowLabel(tokens)})` : 'YouCoded doesn’t know this model’s context window'}, so some rules and skills were cut and it may miss steps it would normally follow (see details below).`
             : 'Not everything fit'}
         </span>
         <svg
@@ -441,8 +442,8 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
 
   const skillsWarning = skillsHidden && (
     <Callout tone="warning" title="The assistant wasn’t told about these">
-      This model’s window is too small to carry the list, so it won’t reach for one
-      on its own. Typing / and picking one still works.
+      {context.contextWindowTokens ? 'This model’s window is too small to carry the list, so' : 'YouCoded doesn’t know how big this model’s window is, so it left the list out and'}{' '}
+      it won’t reach for one on its own. Typing / and picking one still works.
     </Callout>
   );
 
@@ -476,7 +477,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
         {tab === 'overview' && (
           <>
             {trimmed ? (
-              <WarnCard label={windowLabel(context.contextWindowTokens)} />
+              <WarnCard tokens={context.contextWindowTokens} />
             ) : (
               <div className="rounded-lg bg-inset/50 px-3 py-2.5 flex items-start gap-2">
                 <span className="mt-1.5"><Dot ok /></span>
@@ -557,7 +558,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <SettingRow
                   variant="item"
                   title="Context window"
-                  description={trimmed ? 'How much it can hold at once — small' : 'How much it can hold at once'}
+                  description={trimmed && context.contextWindowTokens ? 'How much it can hold at once — small' : 'How much it can hold at once'}
                   // Never a number we cannot check: Claude Code's window depends on plan and model.
                   value={context.contextWindowTokens ? `${windowLabel(context.contextWindowTokens)} tokens` : otherEngine ? `Set by ${engine}` : 'Unknown'}
                 />
@@ -668,6 +669,20 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       body={<Md text={s.text} />}
                     />
                   ))}
+                </div>
+              )}
+              {/* Only YouCoded's own instructions can be swapped for yours. */}
+              {!otherEngine && window.claude?.native?.supported === true && (
+                <div className="mt-1.5">
+                  <SettingRow
+                    variant="item"
+                    title="Want different instructions?"
+                    accessory={(
+                      <Button variant="secondary" size="sm" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT)); }}>
+                        Make your own assistant
+                      </Button>
+                    )}
+                  />
                 </div>
               )}
             </Group>

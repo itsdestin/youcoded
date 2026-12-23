@@ -20,10 +20,11 @@ const m = vi.hoisted(() => {
     authorizeArtifactWrite: f(), importFile: f(), noteProjectActive: f(),
     listSessionFiles: f(), listProjectFiles: f(), listAllFiles: f(), listFolder: f(), readArtifactText: f(), readArtifactBytes: f(),
     searchArtifactContent: f(), checkArtifactExistence: f(), resolveArtifactPath: f(), judgeRecordLocation: f(), isKnownRoot: f(),
-    refuseUnknownRoot: f(), refuseUnknownProject: f(),
+    refuseUnknownRoot: f(), refuseUnknownProject: f(), refuseUnlessRecorded: f(), restoreVersionStore: f(),
   };
 });
 
+vi.mock('../src/main/artifacts/file-versions', () => ({ getFileVersions: () => ({ restore: m.restoreVersionStore }) }));
 vi.mock('../src/main/artifacts/artifact-store', () => ({
   appendVersion: m.appendVersion, readSidecar: m.readSidecar, readSidecarShared: m.readSidecarShared,
   writeSidecar: m.writeSidecar, renameArtifact: m.renameArtifact, removeArtifactRecord: m.removeArtifactRecord,
@@ -610,5 +611,17 @@ describe('import-file', () => {
     m.importFile.mockResolvedValue({ ok: true });
     await chan(IPC.ARTIFACTS_IMPORT_FILE).handler({ projectRoot: '/p', sourcePath: '/s', destDir: 'd', opts: { mode: 'copy', onCollision: 'replace', disclosedCollisions: ['a.md'], extra: 1 } }, desktopCtx());
     expect(m.importFile).toHaveBeenCalledWith({ projectRoot: '/p', sourcePath: '/s', destDir: 'd', mode: 'copy', onCollision: 'replace', disclosedCollisions: ['a.md'] });
+  });
+});
+
+describe('restoring an earlier version', () => {
+  it('records the change, so the file list redraws its little picture', async () => {
+    const record = { id: 'a1', path: 'notes.txt', kind: 'internal', lastModified: '2026-01-01T00:00:00.000Z', versions: [] };
+    m.readSidecarShared.mockResolvedValue({ projectId: 'p1', name: 'garden', artifacts: [record] });
+    m.judgeRecordLocation.mockResolvedValue({ ok: true, realPath: '/p/notes.txt' });
+    m.restoreVersionStore.mockResolvedValue({ ok: true });
+    m.appendVersion.mockResolvedValue({ committed: true, artifactId: 'a1' });
+    await chan(IPC.ARTIFACTS_RESTORE_VERSION).handler({ projectRoot: '/p', artifactId: 'a1', versionId: 'v1' }, desktopCtx());
+    expect(m.appendVersion).toHaveBeenCalledWith('/p', 'p1', 'garden', expect.objectContaining({ path: 'notes.txt', type: 'edit', author: 'user' }));
   });
 });

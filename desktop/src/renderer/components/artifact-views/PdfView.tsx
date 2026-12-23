@@ -11,6 +11,8 @@ import type { ArtifactViewProps } from './types';
 import { ZoomPill } from '../ui';
 import { Loupe, ZOOM_RUNGS } from './zoom';
 import { useEscClose } from '../../hooks/use-esc-close';
+import { PdfPageNumber } from './PdfPageNumber';
+import { onPdfPageRequest, takePdfPage } from './pdf-page-request';
 
 /** The base render scale: 100% on the zoom pill. */
 const BASE_SCALE = 1.5;
@@ -28,17 +30,24 @@ export function pdfScaleCeiling(pageW: number, pageH: number): number {
   return Math.max(1, Math.min(byArea, byDim));
 }
 
-export function PdfView({ absolutePath, findBarOpen }: ArtifactViewProps) {
+export function PdfView({ absolutePath, artifactId, findBarOpen }: ArtifactViewProps) {
   // BinaryContent owns the byte read; PdfPages remounts per file.
   return (
     <BinaryContent absolutePath={absolutePath} noun="PDF">
-      {(bytes) => <PdfPages bytes={bytes} absolutePath={absolutePath} findBarOpen={findBarOpen} />}
+      {(bytes) => <PdfPages bytes={bytes} absolutePath={absolutePath} artifactId={artifactId} findBarOpen={findBarOpen} />}
     </BinaryContent>
   );
 }
 
-function PdfPages({ bytes, absolutePath, findBarOpen }: { bytes: Uint8Array; absolutePath: string; findBarOpen?: boolean }) {
+function PdfPages({ bytes, absolutePath, artifactId, findBarOpen }: { bytes: Uint8Array; absolutePath: string; artifactId?: string; findBarOpen?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  // The page at the top of the view, and a page still waiting to be jumped to.
+  const [current, setCurrent] = useState(1);
+  const goalRef = useRef<number | null>(null);
+  const sizedRef = useRef(new Set<number>());
+  // Where the last jump left the view: the number stays on the page asked for until the person scrolls, even when
+  // several short pages (slides) or the end of the file are in view.
+  const landedRef = useRef<number | null>(null);
   // Held in a ref: `scale` in the loading effect's deps would re-parse the file on every zoom.
   const docRef = useRef<any>(null);
   const [numPages, setNumPages] = useState(0);
@@ -98,6 +107,52 @@ function PdfPages({ bytes, absolutePath, findBarOpen }: { bytes: Uint8Array; abs
 
   useEscClose(loupeOn, () => setLoupeOn(false));
 
+  // A jump waits until every page above its target has its true size, or it would land short.
+  const tryJump = useCallback(() => {
+    const root = rootRef.current;
+    const goal = goalRef.current;
+    if (!root || !goal) return;
+    const canvases = root.querySelectorAll('canvas');
+    if (!canvases.length) return;
+    const target = Math.min(goal, canvases.length);
+    for (let i = 1; i <= target; i++) if (!sizedRef.current.has(i)) return;
+    goalRef.current = null;
+    root.scrollTop += canvases[target - 1].getBoundingClientRect().top - root.getBoundingClientRect().top - 8;
+    landedRef.current = root.scrollTop;
+    setCurrent(target);
+  }, []);
+  const jumpTo = useCallback((page: number) => { goalRef.current = page; tryJump(); }, [tryJump]);
+  const onSized = useCallback((page: number) => { sizedRef.current.add(page); tryJump(); }, [tryJump]);
+
+  // A citation's page, asked before the file opened or while it is already showing.
+  useEffect(() => {
+    if (!artifactId) return;
+    const take = () => { const page = takePdfPage(artifactId); if (page) jumpTo(page); };
+    take();
+    return onPdfPageRequest(take);
+  }, [artifactId, jumpTo]);
+
+  // The page number follows the scroll: the first page still showing below the top third, or with half of itself on
+  // screen when pages are shorter than that.
+  const onScroll = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (landedRef.current !== null && Math.abs(root.scrollTop - landedRef.current) < 2) return;
+    landedRef.current = null;
+    const canvases = root.querySelectorAll('canvas');
+    const box = root.getBoundingClientRect();
+    let lo = 0;
+    let hi = canvases.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const r = canvases[mid].getBoundingClientRect();
+      if (r.bottom - box.top > Math.min(box.height / 3, r.height / 2)) hi = mid;
+      else lo = mid + 1;
+    }
+    const atEnd = root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+    setCurrent(atEnd ? canvases.length : lo + 1);
+  }, []);
+
   // One canvas per page, so the lens hit-tests them by rect (elementFromPoint is missing in jsdom).
   const resolveSource = useCallback((cx: number, cy: number) => {
     const root = rootRef.current;
@@ -121,11 +176,13 @@ function PdfPages({ bytes, absolutePath, findBarOpen }: { bytes: Uint8Array; abs
   // the window.
   return (
     <div data-zoomable className="relative h-full">
-      <div ref={rootRef} className="scroll-mask absolute inset-0 overflow-auto p-4">
+      <div ref={rootRef} onScroll={onScroll} className="scroll-mask absolute inset-0 overflow-auto p-4">
         {Array.from({ length: numPages }, (_, i) => (
-          <PdfPage key={i} doc={docRef} version={version} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} scroller={rootRef} />
+          <PdfPage key={i} doc={docRef} version={version} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} scroller={rootRef} onSized={onSized} />
         ))}
       </div>
+
+      {numPages > 1 && <PdfPageNumber page={current} count={numPages} onJump={jumpTo} />}
 
       <ZoomPill
         // Same corner and find-bar dodge as the image viewer.
@@ -147,7 +204,8 @@ function PdfPages({ bytes, absolutePath, findBarOpen }: { bytes: Uint8Array; abs
 
 /** One page, owning its canvas and render task. The task must be cancelled before redrawing:
  *  pdf.js refuses two render() calls on one canvas. */
-function PdfPage({ doc, version, index, scale, fitWidth, scroller }: {
+function PdfPage({ doc, version, index, scale, fitWidth, scroller, onSized }: {
+  onSized: (page: number) => void;
   doc: React.MutableRefObject<any>;
   version: number;
   /** The scrolling list: a page draws only while it is within about a screen of what is shown. */
@@ -194,9 +252,10 @@ function PdfPage({ doc, version, index, scale, fitWidth, scroller }: {
       canvas.height = viewport.height;
       canvas.style.maxWidth = fitWidth ? '100%' : 'none';
       canvas.style.marginBottom = '8px';
+      onSized(index);
     })();
     return () => { cancelled = true; };
-  }, [doc, version, index, scale, fitWidth, near]);
+  }, [doc, version, index, scale, fitWidth, near, onSized]);
 
   useEffect(() => {
     const want = `${version}|${scale}|${fitWidth}`;
@@ -210,7 +269,7 @@ function PdfPage({ doc, version, index, scale, fitWidth, scroller }: {
       taskRef.current?.cancel?.();
       let page: any;
       try { page = await pdf.getPage(index); }
-      catch (e) { if (!cancelled) { console.warn(`[pdf] page ${index} failed to load:`, e); setFailed(true); } return; }
+      catch (e) { if (!cancelled) { console.warn(`[pdf] page ${index} failed to load:`, e); setFailed(true); onSized(index); } return; }
       if (cancelled) return;
       // Resizing clears the canvas, so nothing counts as drawn until this finishes.
       drawnRef.current = '';
@@ -219,6 +278,7 @@ function PdfPage({ doc, version, index, scale, fitWidth, scroller }: {
       canvas.height = viewport.height;
       canvas.style.maxWidth = fitWidth ? '100%' : 'none';
       canvas.style.marginBottom = '8px';
+      onSized(index);
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       taskRef.current = page.render({ canvasContext: ctx, viewport, canvas });
@@ -233,7 +293,7 @@ function PdfPage({ doc, version, index, scale, fitWidth, scroller }: {
       cancelled = true;
       taskRef.current?.cancel?.();
     };
-  }, [doc, version, index, scale, fitWidth, near]);
+  }, [doc, version, index, scale, fitWidth, near, onSized]);
 
   return (
     <>

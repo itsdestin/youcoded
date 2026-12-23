@@ -396,7 +396,7 @@ function AppInner() {
   const places = useAppPlaces();
   const {
     settingsOpen, setSettingsOpen, closeSettings, syncAutoOpen, setSyncAutoOpen, providersAutoOpen, setProvidersAutoOpen,
-    specialistsAutoOpen, setSpecialistsAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
+    assistantPageAutoOpen, setAssistantPageAutoOpen, resumeRequested, setResumeRequested, activeView, setActiveView, marketplaceInitialType,
     setMarketplaceInitialType, marketplaceInitialDetailId, setMarketplaceInitialDetailId, openMarketplace,
     openMarketplaceDetail, clearMarketplaceInitialDetail,
   } = places;
@@ -1072,6 +1072,7 @@ function AppInner() {
   }, []);
 
   const handleCloseDrawer = useCallback(() => {
+    inputBarRef.current?.clearLoneSlash();
     setDrawerOpen(false);
     setDrawerFilter(undefined);
   }, []);
@@ -2560,7 +2561,11 @@ function AppInner() {
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeForm.willSkip ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
+                      {welcomeForm.willSkip ? 'Create (dangerous)' : (
+                        // One line: beside Cancel in this narrow card the label broke in two. It borrows from the
+                        // button's padding; the longer red label cannot fit, so it may still wrap.
+                        <span className="-mx-2 whitespace-nowrap">{firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}</span>
+                      )}
                     </Button>
                   </div>
                 </div>
@@ -2660,7 +2665,7 @@ function AppInner() {
         request={pageCreate}
         onCancel={() => setPageCreate(null)}
         // Adopts the new chat and leaves Pages and Projects, so it is what shows.
-        onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }}
+        onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); if (pageCreate?.leaveScreen) setActiveView('chat'); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); guardProjectEditor(() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })); }}
         onManageProjects={() => { setPageCreate(null); dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }); }}
       />
       {/* The game panel now renders inside the active session's framed-shell
@@ -2707,8 +2712,8 @@ function AppInner() {
         onSyncAutoOpenHandled={() => setSyncAutoOpen(false)}
         providersAutoOpen={providersAutoOpen}
         onProvidersAutoOpenHandled={() => setProvidersAutoOpen(false)}
-        specialistsAutoOpen={specialistsAutoOpen}
-        onSpecialistsAutoOpenHandled={() => setSpecialistsAutoOpen(false)}
+        assistantPageAutoOpen={assistantPageAutoOpen}
+        onAssistantPageAutoOpenHandled={() => setAssistantPageAutoOpen(null)}
         // Help & feedback → Show me around: replays the tour from stop one.
         onShowMeAround={() => { setSettingsOpen(false); setTourOpen(true); }}
       />
@@ -2854,6 +2859,7 @@ function AppInner() {
             initialTypeChip={marketplaceInitialType}
             initialDetailId={marketplaceInitialDetailId}
             onDetailConsumed={clearMarketplaceInitialDetail}
+            onAskAssistant={(request) => setPageCreate({ ...request, leaveScreen: true })}
           />
         ) : (
           <LibraryScreen

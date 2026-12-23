@@ -32,6 +32,8 @@ export interface AskRequest {
   chainsHonoured?: boolean;
   /** A hire only: see automaticDelegatedModels. */
   automaticModels?: { budget?: string; frontier?: string };
+  /** A hire only: tools this chat's assistant has switched off, which its helpers never get. */
+  blockedTools?: string[];
   /** The specialist child that raised a routed ask; `sessionId` is already the parent's. Kept so
    * cancelSession(childId) finds it. */
   raisedBy?: string;
@@ -136,6 +138,7 @@ export class PermissionBroker extends EventEmitter {
           ...(req.permissionMode ? { permissionMode: req.permissionMode } : {}),
           ...(req.chainsHonoured !== undefined ? { chainsHonoured: req.chainsHonoured } : {}),
           ...(req.automaticModels ? { automaticModels: req.automaticModels } : {}),
+          ...(req.blockedTools ? { blockedTools: req.blockedTools } : {}),
         },
       };
       const entry: PendingAsk = {

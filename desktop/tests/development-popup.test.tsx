@@ -246,6 +246,23 @@ describe('the ticket form on its next open', () => {
   });
 });
 
+describe('a ticket written while not connected to GitHub', () => {
+  it('says before sending that it finishes on GitHub with an account, and never asks for attachments nobody chose', async () => {
+    const submitIssue = vi.fn().mockResolvedValue({ ok: false, needsBrowser: true, fallbackUrl: 'https://github.com/x', truncated: false });
+    Object.assign(window, { claude: { dev: { submitIssue }, github: { status: vi.fn().mockResolvedValue({ authed: false }) }, shell: { openExternal: vi.fn().mockResolvedValue(undefined) } } });
+    render(<BugReportPopup open onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It shuts the window.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    const send = await screen.findByRole('button', { name: 'Continue in GitHub' });
+    expect(screen.getByText(/needs a free GitHub account/)).toBeInTheDocument();
+    fireEvent.click(send);
+    await screen.findByText('Finish in GitHub');
+    expect(screen.getByText(/Submit it there\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Attach your screenshots/)).toBeNull();
+  });
+});
+
 // A computer that says it accepts changes from a paired screen sends the ticket itself.
 describe('a ticket written on a paired screen of a current computer', () => {
   beforeEach(() => setConnectionMode('remote'));

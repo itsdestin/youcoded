@@ -1,7 +1,8 @@
 import { useEffect, useRef, useCallback, type MutableRefObject, type SetStateAction } from 'react';
 import { cycleTarget, useNativePermissionCycle, usePageChatPermission, type PermissionLatest } from './usePermissionCycles';
 import { type ModelAlias } from '../components/StatusBar';
-import { isTypingTarget } from '../utils/is-typing-target';
+import { isInteractiveTarget, isTypingTarget } from '../utils/is-typing-target';
+import { focusCameFromPointer } from '../utils/input-modality';
 import { usePopupOpen } from './use-esc-close';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { useChatStore } from '../state/chat-context';
@@ -95,6 +96,9 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
       // Shift+Tab in a text editor is outdent; in a popup it moves back a control, and must not change the mode behind it.
       // The read-aloud card floats beside the chat for as long as its download runs, so only focus inside it counts.
       if (isTypingTarget(e.target as Element) || popupOpen({ coveringOnly: true }) || (e.target as Element).closest?.('[role="dialog"]')) return;
+      // WHY: on a button or link reached by keyboard Shift+Tab goes back one. One that was merely clicked keeps the
+      // key for the mode, as it did before.
+      if (!focusCameFromPointer() && (isInteractiveTarget(e.target as Element) || (e.target as HTMLElement).tabIndex >= 0)) return;
       if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         cyclePermissionRef.current?.();

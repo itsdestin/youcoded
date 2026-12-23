@@ -44,12 +44,12 @@ export interface SettingsBodyProps {
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
-  specialistsAutoOpen?: boolean;
-  onSpecialistsAutoOpenHandled?: () => void;
+  assistantPageAutoOpen?: 'specialists' | 'assistants' | null;
+  onAssistantPageAutoOpenHandled?: () => void;
   onShowMeAround?: () => void;
 }
 
-export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
+export default function SettingsBody({ open, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: SettingsBodyProps) {
   // Phone apps have no sound, remote access or shortcuts of their own.
   const phoneApp = isAndroid();
   const { defaults, setDefaults, loaded } = useEditableSessionDefaults(open);
@@ -96,9 +96,9 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
           onDefaultsChange={handleDefaultsChange}
           cwd={activeSessionCwd}
           onOpenClaudePreferences={phoneApp ? undefined : onOpenClaudePreferences}
-          autoOpen={providersAutoOpen || specialistsAutoOpen}
-          autoOpenPage={specialistsAutoOpen ? 'specialists' : 'cloud'}
-          onAutoOpenHandled={specialistsAutoOpen ? onSpecialistsAutoOpenHandled : onProvidersAutoOpenHandled}
+          autoOpen={providersAutoOpen || !!assistantPageAutoOpen}
+          autoOpenPage={assistantPageAutoOpen ?? 'cloud'}
+          onAutoOpenHandled={assistantPageAutoOpen ? onAssistantPageAutoOpenHandled : onProvidersAutoOpenHandled}
         />
 
         <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />

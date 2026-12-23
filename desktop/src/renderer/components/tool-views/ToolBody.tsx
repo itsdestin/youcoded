@@ -1,4 +1,5 @@
 import { isAgyAsk } from './AgyAskDetails';
+import { didNotRun } from '../../utils/tool-outcome';
 import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
@@ -11,6 +12,8 @@ import { buildTasksByIdShared, TASK_LIFECYCLE, TaskState, TaskStatus } from '../
 import { SubagentTimeline } from './SubagentTimeline';
 import { AgentStepDetails, LinkedRunError } from './LinkedAgentViews';
 import { linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
+import { notRunKind } from '../../../shared/tool-result-words';
+import { specialistFailureText } from '../../utils/specialist-failure';
 import { ChevronIcon } from '../Icons';
 import { useExpandAllToggle, getInitialExpanded, isExpandModeActive } from '../../hooks/useExpandAllToggle';
 import { useArtifactSelectorOptional, useArtifactDispatchOptional } from '../../state/ArtifactContext';
@@ -27,6 +30,7 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // Tool inputs are unknown-typed JSON from the model. Never `input.x as string`: a truthy object passes `|| ''` and
 // crashes basename() or React rendering. asString treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { appToolOf } from '../../utils/app-tool-words';
 import { documentOutline } from '../../utils/document-outline';
 import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
 import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
@@ -261,6 +265,23 @@ function CopyButton({ text }: { text: string }) {
 }
 
 function ErrorBlock({ error }: { error: string }) {
+  // A Stop or a No is not an error: one quiet line, plus anything the person typed with their No.
+  const notRun = notRunKind(error);
+  if (notRun) {
+    // What the person typed with a No; after a Stop, what a command had printed or whether anything was charged.
+    const said = /the user said:\n([\s\S]+)$/.exec(error)?.[1]?.trim()
+      ?? (/^Canceled: the user [^.\n]*\./.test(error)
+        ? error.replace(/^Canceled: the user [^.\n]*\./, '').replace(/\[cwd: [^\n]*\]\s*$/, '').trim()
+        : '');
+    return (
+      <div className="text-xs text-fg-muted">
+        {notRun === 'stopped' ? 'You stopped this.' : 'You said no, so this did not run.'}
+        {said && (notRun === 'stopped'
+          ? <CollapsibleBlock maxLines={20} className="mt-1 bg-canvas">{said}</CollapsibleBlock>
+          : <div className="mt-1 whitespace-pre-wrap text-fg-dim">{said}</div>)}
+      </div>
+    );
+  }
   return (
     <div>
       {/* Words in the text colour; the red is the box's tint and outline (small-fixes-3#SF3-10). */}
@@ -379,6 +400,24 @@ function DocumentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
   );
 }
 
+/** The comment tools: the file (opening it shows its comments), the words commented on and what was said.
+ *  Never the tool's answer: it is written for the model (ids, or JSON under Claude Code). */
+function CommentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const place = (tool.input.newSelector ?? tool.input.selector) as { selector?: { exact?: unknown; cell?: unknown; sheet?: unknown } } | undefined;
+  const quote = asString(place?.selector?.exact);
+  const cell = [asString(place?.selector?.sheet), asString(place?.selector?.cell)].filter(Boolean).join(' ');
+  const said = asString(tool.input.text);
+  return (
+    <div className="space-y-2">
+      <ToolFilePreview fp={asString(tool.input.path)} sessionId={sessionId} />
+      {quote && <div className="text-xs text-fg-muted break-words">On “{quote}”</div>}
+      {cell && <div className="text-xs text-fg-muted">On cell {cell}</div>}
+      {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
 // --- Bash / PowerShell ---
 
 // Shared renderer for shell-like tools (Bash, MCP PowerShell, etc.). Shows the
@@ -422,8 +461,8 @@ function ShellView({ tool, commandField, sessionId }: {
   // Memoised: a split/map/join over the whole output on every render of the card.
   const response = useMemo(() => (tool.response ? stripCarriageReturns(tool.response) : ''), [tool.response]);
   const kind = run ? shellEndKind(run) : undefined;
-  // A signal kill or an unknown exit is not a failure (native-run-facts.ts).
-  const failed = tool.status === 'failed' || kind === 'failed';
+  // A signal kill or an unknown exit is not a failure (native-run-facts.ts), nor is the person's Stop or No.
+  const failed = (tool.status === 'failed' && !notRunKind(tool.error)) || kind === 'failed';
   // A rebuilt record (app quit) has no start time — show no timer rather than "0s".
   const elapsed = useElapsed(run?.startedAt || undefined, run?.endedAt);
   const [stopping, setStopping] = useState(false);
@@ -463,7 +502,7 @@ function ShellView({ tool, commandField, sessionId }: {
     chips.push(<Chip key="exit" tone={run.exitCode === 0 ? 'add' : 'remove'}>Exit {run.exitCode ?? '?'}{elapsed ? ` · ${elapsed}` : ''}</Chip>);
   } else if (run?.status === 'stopped') {
     chips.push(<Chip key="stopped" tone="warn">{STOP_REASON[run.stopReason ?? 'user']}{elapsed ? ` · after ${elapsed}` : ''}</Chip>);
-  } else if (failed) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
+  } else if (failed && !didNotRun(tool)) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
   // The output shown is the run's own tail once a run record exists (it keeps
   // growing while the command runs); the tool result only for foreground calls.
   const output = run ? run.tail : response;
@@ -853,7 +892,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           prompt={asString(tool.input.prompt)}
           workDir={asString(tool.input.work_dir)}
         />
-      ) : tool.error ? (linked ? <LinkedRunError agent={linkedAgentName(subagent)} error={tool.error} /> : <ErrorBlock error={tool.error} />) : null}
+      ) : tool.error ? (linked ? <LinkedRunError agent={linkedAgentName(subagent)} error={tool.error} /> : <ErrorBlock error={specialistFailureText(tool.error)} />) : null}
     </div>
   );
 }
@@ -988,7 +1027,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
 // the section starts at the report body itself. Display-only: the model's
 // copy is untouched.
 function displayReport(text: string): string {
-  let t = stripAgentFrame(text);
+  let t = specialistFailureText(stripAgentFrame(text));
   if (/^\[Background specialist/.test(t)) {
     const idx = t.indexOf('\n\n');
     t = idx === -1 ? t : t.slice(idx + 2);
@@ -1358,6 +1397,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
     }
     // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
     if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} />;
+    // Every spelling of the comment tools (native bare, Claude Code and Antigravity `mcp__…`).
+    if (appToolOf(tool.toolName)?.kind === 'comments') return <CommentView tool={tool} sessionId={sessionId} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;

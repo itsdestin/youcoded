@@ -324,6 +324,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           tests/drawer-card-glass.test.ts. */}
       <div
         ref={resize.drawerRef}
+        // Closed, it is only slid off screen: inert keeps its buttons out of the Tab order.
+        inert={!open}
         className={`command-drawer fixed bottom-0 left-0 right-0 z-50 flex flex-col bg-panel border-t border-edge-dim rounded-t-xl overflow-hidden transition-transform duration-300 ease-out`}
         // A set height, not a 45vh cap: it opens at 70%, the handle moves it, and the box keeps its height when
         // few skills are listed. Laid out at FULL height and slid down (useDrawerResize.ts).

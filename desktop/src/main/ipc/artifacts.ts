@@ -494,6 +494,15 @@ export const artifactsChannels: MainChannelDef[] = [
       const result = await store.restore({ projectRoot, fullPath: file.fullPath, mustStayInRoot: file.mustStayInRoot, versionId, confirmed: confirmed === true });
       if (result.ok) {
         invalidateDiscoveryCache(projectRoot);
+        // A change like Save: the record's time is what tells a file card to redraw its picture.
+        const sidecar = file.artifact ? await readSidecarShared(projectRoot) : null;
+        if (file.artifact && sidecar && !('corrupted' in sidecar)) {
+          invalidateSidecarIdCache(projectRoot);
+          const { path: recordPath, kind, absolutePath } = file.artifact;
+          await appendVersion(projectRoot, sidecar.projectId, sidecar.name, {
+            path: recordPath, kind, absolutePath, sessionId: 'project-view', type: 'edit', author: 'user',
+          }).catch((e) => console.warn('[artifacts] restored, but the file history could not be updated:', e));
+        }
         sendChanged(ctx, { projectRoot, artifactId, kind: 'edit', by: 'user' });
       }
       return result;

@@ -65,7 +65,7 @@ describe('Voice vocabulary preview', () => {
     const field = await open();
     expect((field as HTMLInputElement).value).toBe('');
     expect(screen.getByRole('button', { name: 'Remove YouCoded' })).toBeTruthy();
-    expect(screen.getByText(/hints for Parakeet, not text replacements/)).toBeTruthy();
+    expect(screen.getByText(/hints for voice typing, not text replacements/)).toBeTruthy();
     expect(screen.getByText(/stay on this computer/)).toBeTruthy();
     expect(screen.getByText(/next recording/)).toBeTruthy();
     // Fidelity notes never appear in the app UI.

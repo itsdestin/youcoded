@@ -28,13 +28,13 @@ interface Props {
   onSyncAutoOpenHandled?: () => void;
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
-  specialistsAutoOpen?: boolean;
-  onSpecialistsAutoOpenHandled?: () => void;
+  assistantPageAutoOpen?: 'specialists' | 'assistants' | null;
+  onAssistantPageAutoOpenHandled?: () => void;
   // Replays the buddy's tour; the phone app has none.
   onShowMeAround?: () => void;
 }
 
-function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: Props) {
+function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, assistantPageAutoOpen, onAssistantPageAutoOpenHandled, onShowMeAround }: Props) {
   useEscClose(open, onClose);
   const phone = usePhoneLayout();
   const noChatYet = usePhoneNoChatYet();
@@ -82,6 +82,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
       <div
         // Below 640px a full-screen page; on a phone it comes in from the right.
         data-tab-scope
+        // Closed, it is only slid off screen: inert keeps its buttons out of the Tab order.
+        inert={!open}
         className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
           phone ? `w-full phone-page-shell phone-page ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
         }`}
@@ -123,8 +125,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSession
               onSyncAutoOpenHandled={onSyncAutoOpenHandled}
               providersAutoOpen={providersAutoOpen}
               onProvidersAutoOpenHandled={onProvidersAutoOpenHandled}
-              specialistsAutoOpen={specialistsAutoOpen}
-              onSpecialistsAutoOpenHandled={onSpecialistsAutoOpenHandled}
+              assistantPageAutoOpen={assistantPageAutoOpen}
+              onAssistantPageAutoOpenHandled={onAssistantPageAutoOpenHandled}
               onShowMeAround={onShowMeAround}
             />
           </div>

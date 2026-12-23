@@ -131,11 +131,15 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
 
         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
         <p className="text-2xs text-fg-2 leading-relaxed">
-          This will send your theme as a request (a “pull request”) to the{' '}
-          <span className="text-fg-2 font-medium">wecoded-themes</span>{' '}
-          repository on GitHub. Your theme will be reviewed and, if approved, added to the marketplace for all users.
-          {previewPath && ' A preview image will be included in the submission.'}
+          Publishing uploads your theme’s settings, every picture and other file in it (wallpaper included) and a preview
+          to GitHub, under your GitHub name. <span className="font-medium">Anyone can see them there as soon as you
+          publish.</span> The theme appears in the marketplace only if it passes review.
         </p>
+        {githubAuthed === false && (
+          <p className="text-2xs text-fg-2 leading-relaxed">
+            Signing in to YouCoded only shares your public profile. Publishing adds files to your GitHub account, so GitHub asks you to approve that separately.
+          </p>
+        )}
 
         <div className="pt-1">
           {renderPublishButton({

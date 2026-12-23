@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
+import { globalShortcutsBlocked } from '../utils/shortcut-gate';
 import { announce, announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
 import { useChatDispatch } from '../state/chat-context';
@@ -85,6 +86,7 @@ export interface InputBarHandle {
   fillQueuedDraftIfCurrent: (before: import('../state/queued-edit-actions').QueueDraftSnapshot, text: string, files: string[]) => boolean;
   /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
   clearSlashSearch: () => void;
+  clearLoneSlash: () => void;
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
   /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
@@ -394,6 +396,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       return true;
     },
     clearSlashSearch: () => { if (textValue.current.startsWith('/')) setText(''); },
+    // A dismissed list leaves no stray "/" for the next message to start with.
+    clearLoneSlash: () => { if (textValue.current === '/') setText(''); },
     // Read the LIVE DOM value, not the `text` closure (as send()'s currentText does): stale closure.
     hasDraft: () => (inputRef.current?.value ?? text).trim().length > 0 || filesValue.current.length > 0,
     // See hooks/use-focus-composer-after-switch.ts. Each refusal below is a case where taking focus would
@@ -483,6 +487,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // WHY: a focused prompt/menu control owns Enter and arrows. Taking focus
       // here briefly moves it to the composer before that control can respond.
       if (isTypingTarget(e.target as Element) || isInteractiveTarget(e.target as Element)) return;
+      // A popup holds focus: a letter typed at it must not jump to the box behind.
+      if ((e.target as Element).closest?.('[role="dialog"]')) return;
       // Focus textarea for paste shortcuts so Ctrl+V lands in the input
       // even after the idle blur timer has unfocused it
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
@@ -546,6 +552,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         // Never blur during a space-hold dictation: the hold releases on blur, and the key-repeat delay is a
         // system setting that can exceed this timer (or be off).
         if (holdingSpace()) return;
+        // Beside a full-screen page the shortcuts this frees are off, and so is type-anywhere: a box that let
+        // go there lost every later key, Enter included.
+        if (globalShortcutsBlocked()) return;
         // Reading the "@" list is not idling: blurred, Enter and the arrows would act on the chat instead.
         if (mentionOpenRef.current) return;
         if (lastPointerWasTouch.current) return;

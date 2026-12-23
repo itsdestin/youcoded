@@ -743,6 +743,8 @@ function requireString(args, field) {
 function callTool(id, params) {
   var name = params && params.name;
   var args = (params && params.arguments) || {};
+  // ReadFileComments answers each comment's id as "id", and models pass it back under that name.
+  if (args.commentId === undefined && typeof args.id === 'string') args.commentId = args.id;
   var tool = null;
   for (var i = 0; i < TOOLS.length; i++) if (TOOLS[i].name === name) tool = TOOLS[i];
   if (!tool) {

@@ -139,14 +139,16 @@ export function IntegrationDetailOverlay({
 function setupFacts(entry: IntegrationCardItem): Array<{ title: string; detail?: string }> {
   const out: Array<{ title: string; detail?: string }> = [];
   if (entry.setup.type === 'api-key' && entry.setup.keyName) out.push({ title: 'Needs an API key', detail: entry.setup.keyName });
-  if (entry.setup.requiresOAuth) out.push({ title: `Signs in with ${entry.setup.oauthProvider || 'your account'}` });
+  const provider = entry.setup.oauthProvider;
+  // The registry writes the company in lower case.
+  if (entry.setup.requiresOAuth) out.push({ title: `Signs in with ${provider ? provider[0].toUpperCase() + provider.slice(1) : 'your account'}` });
   if (entry.platforms && entry.platforms.length > 0) out.push({ title: `Works on ${platformListDisplay(entry.platforms)}` });
   if (entry.setup.postInstallCommand) out.push({ title: 'Finishes setup in a chat', detail: `Runs ${entry.setup.postInstallCommand}` });
   return out;
 }
 
-// The command the user must run, with Copy and a shortcut to an empty "Set up <X>" session
-// (typing it for them raced the CLI's boot).
+// The command the user must run, with Copy and a shortcut to a new "Set up <X>" chat that has it waiting
+// in the message box (typing it into a starting terminal raced the CLI's boot).
 function SetupHint({ command, onDismiss, onOpenSetupSession }: {
   command: string;
   onDismiss(): void;
