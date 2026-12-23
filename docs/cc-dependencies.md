@@ -576,7 +576,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 ### Saved connection keys handed over at use (Desktop)
 
 - **What:** a tool connection's saved key or value is never written into `~/.claude.json`. `connection-key-handout.ts` serves it over a private socket; the entry `mcp-reconciler.ts` writes starts a small script instead (a program connection), or names it as `headersHelper` (a web connection).
-- **Depends on (checked 2026-12-22, CC 2.1.353 and 2.1.356):** CC running `headersHelper` for a user-scope server in `~/.claude.json`, reading its stdout as a JSON object of headers, and putting the server's name in its `CLAUDE_CODE_MCP_SERVER_NAME`. Pinned by `tests/mcp-key-handout.test.ts` (our side only).
+- **Depends on (checked 2026-12-22, CC 2.1.353 and 2.1.356):** CC running `headersHelper` for a user-scope server in `~/.claude.json`, reading its stdout as a JSON object of headers, and putting the server's name in its `CLAUDE_CODE_MCP_SERVER_NAME`. Pinned by `tests/mcp-key-handout.test.ts` (our side only). The saved token and script are on the secret-file list (`credential-paths.ts`).
 - **If it changes:** keyed web connections fail to connect in Claude Code chats; program connections and the app's own assistant are unaffected.
 - **Review trigger:** CC CHANGELOG entries touching `headersHelper` or MCP server configuration.
 
