@@ -125,7 +125,7 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
           <div className="text-3xs text-fg-muted select-none shrink-0">
             {q.editing ? 'Editing' : q.status === 'uncertain' ? 'Unconfirmed' : q.status === 'delivering' ? 'Sending' : q.paused ? 'Paused' : 'Queued'}
           </div>
-          <div className={`flex-1 ${hasNote ? 'min-w-[12rem]' : 'min-w-0'}`}>
+          <div className={`flex-1 ${hasNote ? 'min-w-48' : 'min-w-0'}`}>
             {/* File chips sit inline after the words; a long message truncates so
                 they stay visible. On a phone the row may wrap (words keep 6rem). */}
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 gap-y-1" data-testid="queued-row-text">
