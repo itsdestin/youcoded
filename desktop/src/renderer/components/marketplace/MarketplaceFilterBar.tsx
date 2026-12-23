@@ -1,4 +1,4 @@
-// Sticky filter bar. Wide: one row (type switch, two dropdowns, search). Narrow: the search
+// Sticky filter bar. Wide: type switch, dropdowns and search. Narrow: the search
 // pill, a type row, and a filter sheet. The Filters count excludes the query (already visible).
 
 import React, { useState } from "react";
@@ -132,7 +132,7 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
     );
   }
 
-  // One row, never wraps; the search shrinks first.
+  // One row where it fits; otherwise the kinds on top and the dropdowns with the search under them.
   return (
     <div className="layer-surface sticky top-0 z-20 flex flex-wrap items-center gap-2 p-3">
       {/* Fixed-width boxes around the dropdowns: they draw full-width and would squeeze the switch. */}
@@ -145,18 +145,21 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
           aria-label="Type"
         />
       </div>
-      {selects.length > 0 && <Divider />}
-      {selects.map((sel) => (
-        <div key={sel.label} className="w-36 shrink-0"><Select size="sm" aria-label={sel.label} options={sel.options} value={sel.value} onChange={sel.set} /></div>
-      ))}
-      <div className="ml-auto min-w-[9rem] w-56 shrink">
-        <SearchFilterPill
-          value={value.query}
-          onChange={(q) => onChange({ ...value, query: q })}
-          placeholder="Search…"
-          inputAriaLabel="Search the marketplace"
-          className="w-full"
-        />
+      {/* WHY one group: with four dropdowns the row no longer fits most windows, and a lone "Recommended" plus the
+          search box fell onto a second line. They now move down together. */}
+      <div className="flex flex-1 items-center gap-2">
+        {selects.map((sel) => (
+          <div key={sel.label} className="w-36 shrink-0"><Select size="sm" aria-label={sel.label} options={sel.options} value={sel.value} onChange={sel.set} /></div>
+        ))}
+        <div className="ml-auto min-w-[9rem] w-56 shrink">
+          <SearchFilterPill
+            value={value.query}
+            onChange={(q) => onChange({ ...value, query: q })}
+            placeholder="Search…"
+            inputAriaLabel="Search the marketplace"
+            className="w-full"
+          />
+        </div>
       </div>
     </div>
   );
@@ -273,8 +276,4 @@ function TypeRow({ tabs, value, onChange }: { tabs: ReturnType<typeof useTypeTab
       <SegmentedTabs variant="pill" tabs={tabs} value={value} onChange={onChange} aria-label="Type" />
     </div>
   );
-}
-
-function Divider() {
-  return <span className="w-px h-5 bg-edge-dim mx-1 shrink-0" aria-hidden />;
 }
