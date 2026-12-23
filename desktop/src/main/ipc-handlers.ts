@@ -1338,7 +1338,7 @@ export function registerIpcHandlers(
   // session:menu-lock / :set-flag / :set-tag are table entries (main/ipc/session.ts).
 
   const naming = createSessionNamingOps({
-    runtime, storeIdOf,
+    runtime, storeIdOf, topicDir,
     onRenamed: (desktopId, name) => {
       sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, name]);
       broadcastRename(desktopId, name);
