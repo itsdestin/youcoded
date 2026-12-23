@@ -1001,14 +1001,15 @@ export interface BuddyShowResult {
   reason?: string;
 }
 
-/** @public (backend-contract.ts, by import()) */
 /** A screen only the main window has, asked for from a buddy button. */
-export type BuddyScreen = 'resume' | 'providers' | 'model';
-/** `keyBox`: open the OpenRouter key box too ("Paste a new key"). */
+type BuddyScreen = 'resume' | 'providers' | 'model';
+/** `keyBox`: open the OpenRouter key box too ("Paste a new key").
+ *  @public (app-channel-types.ts and preload.ts, by import()) */
 export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
 /** What main forwards to the main window for `show`. */
 export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; sessionId: string | null };
 
+/** @public (backend-contract.ts, by import()) */
 export interface BuddyApi {
   // The Linux/KDE helper. Optional because this screen also runs in remote browsers and Android, where `?.()` should
   // silently do nothing.
