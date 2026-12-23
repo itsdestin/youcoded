@@ -51,7 +51,7 @@ export interface ModelsChannelTypes {
   'antigravity:plugin-install': { request: void; response: AgyReporterResult };
   'antigravity:plugin-remove': { request: void; response: AgyReporterResult };
   'claude-code:status': { request: { refresh?: boolean } | undefined; response: ClaudeAccountStatus };
-  'claude-code:install': { request: void; response: { success: boolean; error?: string } };
+  'claude-code:install': { request: void; response: { success: boolean; error?: string; offline?: boolean } };
   'claude-code:sign-in': { request: void; response: boolean };
   'claude-code:cancel-sign-in': { request: void; response: boolean };
   // The connection check never throws; offline means both probes failed.

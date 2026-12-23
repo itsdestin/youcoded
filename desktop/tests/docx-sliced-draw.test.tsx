@@ -11,6 +11,7 @@ vi.mock('../src/renderer/components/artifact-views/docx-convert-jobs', () => ({
 }));
 
 import { DocxView } from '../src/renderer/components/artifact-views/DocxView';
+import { FileReloadContext } from '../src/renderer/components/artifact-views/useArtifactBytes';
 import { sanitizeDocHtml, splitDocHtml } from '../src/renderer/components/artifact-views/sanitize-doc-html';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete (window as any).claude; });
@@ -24,14 +25,18 @@ const longDoc = () => {
 };
 
 async function open() {
-  (window as any).claude = { artifacts: { readBinary: async () => ({ ok: true, bytes: new Uint8Array(8) }) } };
+  let reads = 0;
+  (window as any).claude = { artifacts: { readBinary: async () => ({ ok: true, bytes: new Uint8Array(8).fill(reads++) }) } };
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f));
   vi.stubGlobal('cancelAnimationFrame', () => {});
-  const view = render(<DocxView path="a.docx" absolutePath="/t/a.docx" content="" isEditable={false} />);
+  const at = (changes: number) => (
+    <FileReloadContext.Provider value={changes}><DocxView path="a.docx" absolutePath="/t/a.docx" content="" isEditable={false} /></FileReloadContext.Provider>
+  );
+  const view = render(at(0));
   const page = () => view.container.querySelector('.doc-html') as HTMLElement;
   await waitFor(() => expect(page()?.textContent).toContain('paragraph 0'));
-  return { page, frames };
+  return { page, frames, fileChanged: () => view.rerender(at(1)) };
 }
 
 describe('DocxView, a long document', () => {
@@ -50,6 +55,22 @@ describe('DocxView, a long document', () => {
     whole.innerHTML = sanitizeDocHtml(converted.html);
     expect(page().querySelector(':scope > div')!.innerHTML).toBe(whole.innerHTML);
     expect(page().innerHTML).not.toMatch(/javascript:|onerror|<script/i);
+  });
+
+  it('a changed file keeps the old page up until the new one is whole, so the reader is not thrown to the top', async () => {
+    converted.html = longDoc();
+    const { page, frames, fileChanged } = await open();
+    while (frames.length) act(() => frames.shift()!(0));
+    converted.html = longDoc().replace('paragraph 0 ', 'paragraph zero ');
+    fileChanged();
+    await waitFor(() => expect(frames).toHaveLength(1));
+    while (frames.length) {
+      expect(page().textContent).toContain('paragraph 899');
+      expect(page().textContent).not.toContain('paragraph zero');
+      act(() => frames.shift()!(0));
+    }
+    expect(page().textContent).toContain('paragraph zero');
+    expect(page().textContent).toContain('paragraph 899');
   });
 
   it('a short document is one piece, drawn in one step', async () => {

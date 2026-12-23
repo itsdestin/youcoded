@@ -3,6 +3,7 @@
 // append); stall heartbeats stay display-only.
 import { looseData, type TranscriptEvent, type EventOf } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
+import type { HarnessManifest } from '../../shared/harness-manifest';
 // nativeStoreSlug is the frozen app-private rule, not Claude Code's: changing it orphans existing
 // transcripts. conversations/service.ts localJsonlPath mirrors it.
 import { nativeStoreSlug } from '../slug-encoding';
@@ -21,6 +22,8 @@ export interface NativeSessionHeader {
   title?: string;
   /** Creation-time snapshot for ordinary root sessions. */
   stepGuard?: number;
+  /** A person's own assistant as it was when the chat started, so editing it changes new chats only. */
+  assistant?: HarnessManifest;
   // Specialists are ordinary sessions marked by parentage (additive, no migration).
   parentSessionId?: string;
   sessionKind?: 'root' | 'specialist';
@@ -439,8 +442,10 @@ export class SessionStore {
         }
       }
     }
+    // The saved instructions are only for resume; a list of chats has no use for them.
+    const { assistant: _assistant, ...listed } = header;
     return {
-      ...header,
+      ...listed,
       ...(title !== undefined ? { title } : {}),
       mtimeMs: file.mtimeMs,
       sizeBytes: file.sizeBytes,

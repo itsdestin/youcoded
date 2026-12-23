@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ArtifactViewProps } from './types';
-import { BinaryContent, CenterLoading, CenterNote } from './BinaryContent';
+import { BinaryContent, CenterLoading } from './BinaryContent';
+import { UnreadableFile } from './UnreadableFile';
 import { sanitizeDocHtml, splitDocHtml } from './sanitize-doc-html';
 import { requestFindRewalk } from './artifact-find-bridge';
 // A Word document shares the markdown comment layout (CommentableDocument).
@@ -15,6 +16,7 @@ export function DocxView({ absolutePath, path, commentsMode, onOpenComments, foc
       {(bytes) => (
         <DocxContent
           bytes={bytes}
+          absolutePath={absolutePath}
           path={path}
           commentsMode={commentsMode}
           onOpenComments={onOpenComments}
@@ -31,17 +33,34 @@ interface Converted { first: string; rest: string[] }
 
 /** A long document goes in a run per frame: cleaning and drawing it in one step froze the window. It ends as the
  *  same single div with the same children as a short one, and every run goes through the same cleaner. */
-function SlicedDocument({ doc, onDone }: { doc: Converted; onDone: (doc: Converted) => void }) {
+function DrawnDocument({ doc, onDone }: { doc: Converted; onDone: (doc: Converted) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const shownWhole = useRef(false);
   useLayoutEffect(() => {
     const host = hostRef.current!;
-    host.innerHTML = doc.first;
+    // A changed file is built aside and swapped in whole: drawing it over the old one a run at a time would
+    // throw the reader back to the top.
+    const aside = shownWhole.current && doc.rest.length > 0;
+    const target = aside ? document.createElement('div') : host;
+    target.innerHTML = doc.first;
     let next = 0;
-    let frame = requestAnimationFrame(function draw() {
-      host.insertAdjacentHTML('beforeend', sanitizeDocHtml(doc.rest[next++]));
-      if (next < doc.rest.length) frame = requestAnimationFrame(draw);
-      else onDone(doc);
-    });
+    let frame = 0;
+    const step = () => {
+      if (next < doc.rest.length) {
+        frame = requestAnimationFrame(() => {
+          target.insertAdjacentHTML('beforeend', sanitizeDocHtml(doc.rest[next++]));
+          step();
+        });
+        return;
+      }
+      if (aside) {
+        host.textContent = '';
+        while (target.firstChild) host.appendChild(target.firstChild);
+      }
+      shownWhole.current = true;
+      onDone(doc);
+    };
+    step();
     return () => cancelAnimationFrame(frame);
   }, [doc, onDone]);
   return <div ref={hostRef} />;
@@ -49,7 +68,7 @@ function SlicedDocument({ doc, onDone }: { doc: Converted; onDone: (doc: Convert
 
 type CommentProps = Pick<ArtifactViewProps, 'path' | 'commentsMode' | 'onOpenComments' | 'focusThreadId' | 'projectRoot'>;
 
-function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId, projectRoot }: { bytes: Uint8Array } & CommentProps) {
+function DocxContent({ bytes, absolutePath, path, commentsMode, onOpenComments, focusThreadId, projectRoot }: { bytes: Uint8Array; absolutePath: string } & CommentProps) {
   const [doc, setDoc] = useState<Converted | null>(null);
   const [drawn, setDrawn] = useState<Converted | null>(null);
   const onDrawn = useCallback((done: Converted) => {
@@ -70,6 +89,8 @@ function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId,
         if (cancelled) return;
         const [first, ...rest] = splitDocHtml(value);
         setDoc({ first: sanitizeDocHtml(first), rest });
+        setParseError(null);
+        setTimedOut(false);
       })
       .catch((e: any) => {
         if (cancelled) return;
@@ -80,9 +101,12 @@ function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId,
   }, [bytes]);
 
   // Only the 60-second limit has a known cause, so only it gets the extra sentence.
-  if (parseError) return <CenterNote>Couldn’t open this document.{timedOut ? ' This document took too long to open.' : ''}</CenterNote>;
+  if (parseError) {
+    return timedOut
+      ? <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this document. This document took too long to open." />
+      : <UnreadableFile absolutePath={absolutePath} message="Couldn’t open this document" unknownCause={parseError} />;
+  }
   if (doc === null) return <CenterLoading what="document" />;
-  const sliced = doc.rest.length > 0;
 
   return (
     // .doc-html (globals.css) styles the converted elements with theme tokens.
@@ -95,9 +119,9 @@ function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId,
       source="rendered"
       contentClassName="doc-html max-w-none"
       // Comment highlights wait for the whole document, or a comment further down reads as lost.
-      loading={sliced && drawn !== doc}
+      loading={doc.rest.length > 0 && drawn !== doc}
     >
-      {sliced ? <SlicedDocument doc={doc} onDone={onDrawn} /> : <div dangerouslySetInnerHTML={{ __html: doc.first }} />}
+      <DrawnDocument doc={doc} onDone={onDrawn} />
     </CommentableDocument>
   );
 }
