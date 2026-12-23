@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs';
 import { basename, dirname, join } from 'path';
+import { atomicWrite } from '../atomic-write';
 
 export interface CasResult {
   committed: boolean;
@@ -111,20 +112,11 @@ export async function renameReplacing(
   }
 }
 
-async function atomicWrite(target: string, content: string): Promise<void> {
-  await sweepStaleTmp(dirname(target), basename(target));
-  // pid+time name: two processes must not share a tmp file.
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await fs.writeFile(tmp, content, 'utf8');
-    const fh = await fs.open(tmp, 'r+');
-    await fh.sync();
-    await fh.close();
-    await renameReplacing(tmp, target);
-  } catch (e) {
-    try { await fs.unlink(tmp); } catch { /* already gone */ }
-    throw e;
-  }
+// A settings file kept as a link stays linked, and a private one stays private (atomic-write.ts does both).
+async function replaceFile(target: string, content: string): Promise<void> {
+  const real = await fs.realpath(target).catch(() => target); // benign: no file yet, so nothing is linked
+  await sweepStaleTmp(dirname(real), basename(real));
+  await atomicWrite(target, content, { fsync: true });
 }
 
 /**
@@ -151,7 +143,7 @@ export async function mutateFileUnderLock(
       if (e.code !== 'ENOENT') throw e;
     }
     const next = await mutate(onDisk);
-    if (next !== null) await atomicWrite(target, next);
+    if (next !== null) await replaceFile(target, next);
     return true;
   } finally {
     await fs.rm(lock, { recursive: true, force: true });
@@ -221,7 +213,7 @@ export async function casWrite(
       }
     }
 
-    await atomicWrite(target, content);
+    await replaceFile(target, content);
 
     return { committed: true, actualUpdatedAt: null };
   } finally {
