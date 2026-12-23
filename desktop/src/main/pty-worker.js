@@ -400,6 +400,13 @@ async function handleInput(text) {
   trace('CR', 'after-echo');
 }
 
+// A worker with no PTY has nothing left to do, and main never kills one whose session ended by itself: it ends
+// itself, once the exit message has left.
+function reportFailedStart() {
+  try { process.send({ type: 'exit', exitCode: 1 }, (error) => process.exit(error ? 1 : 0)); }
+  catch { process.exit(1); }
+}
+
 process.on('message', (msg) => {
   switch (msg.type) {
     case 'queue-acquire': case 'queue-revoke': case 'queue-enter': case 'queue-release': case 'queue-abandon':
@@ -410,7 +417,7 @@ process.on('message', (msg) => {
         // WHY stderr: the parent drains this pipe into its log ("Worker stderr"), so a refused start leaves a reason there
         // instead of a bare exit code 1 that looks like the program crashed.
         try { process.stderr.write('pty-worker: refusing to start — the spawn message named no command\n'); } catch { /* stderr gone */ }
-        try { process.send({ type: 'exit', exitCode: 1 }); } catch { /* parent gone */ }
+        reportFailedStart();
         break;
       }
       const shell = resolveCommand(msg.command);
@@ -454,10 +461,8 @@ process.on('message', (msg) => {
         // Without this the throw kills the worker and nothing says why. The text goes to the terminal (which an ended chat keeps).
         const why = `Couldn't start ${msg.command}: ${(err && err.message) || err}`;
         try { process.stderr.write(`pty-worker: ${why}\n`); } catch { /* stderr gone */ }
-        try {
-          process.send({ type: 'data', data: `${why}\r\n` });
-          process.send({ type: 'exit', exitCode: 1 });
-        } catch { /* parent gone */ }
+        try { process.send({ type: 'data', data: `${why}\r\n` }); } catch { /* parent gone */ }
+        reportFailedStart();
         break;
       }
       guardExitDrain(ptyProcess);

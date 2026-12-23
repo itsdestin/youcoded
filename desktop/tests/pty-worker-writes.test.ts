@@ -41,6 +41,17 @@ describe('a program that cannot be launched', () => {
       { type: 'exit', exitCode: 1 },
     ]);
   });
+
+  // Nothing in main kills a worker whose session ended on its own, so one that stays up lives until the app quits.
+  it.each([['/no/such/program'], [undefined]])('ends the worker once the exit message is out (command %s)', (command) => {
+    const w = loadWorker();
+    if (command) w.failNextSpawn(new Error('posix_spawnp failed'));
+    w.deliver({ type: 'spawn', command, args: [], cwd: '/tmp', cols: 80, rows: 24, sessionId: 'broken' });
+    const [, flushed] = w.fakeProcess.send.mock.calls.filter((c: any[]) => c[0].type === 'exit').at(-1)!;
+    expect(w.fakeProcess.exit).not.toHaveBeenCalled(); // not before the message has left
+    flushed(null);
+    expect(w.fakeProcess.exit).toHaveBeenCalledWith(0);
+  });
 });
 
 describe('Claude control environment isolation', () => {
