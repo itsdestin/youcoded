@@ -449,7 +449,6 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // Saving a prefix would overwrite the whole file, and main cannot detect truncation.
     if (!canEditArtifact(contentInfo, content, tier)) {
       // Never a silent no-op: the button would otherwise do nothing at all.
-      // Say why; never a silent no-op.
       setSaveError(contentInfo?.olderEncoding
         ? 'This file is now saved in an older text format, so saving would change it. Copy your changes out before closing.'
         : `YouCoded is only showing part of this file (it is over ${formatBytes(EDIT_MAX_BYTES)}), so saving would overwrite the rest. Copy your changes out before closing.`);
