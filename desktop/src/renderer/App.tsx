@@ -881,7 +881,7 @@ function AppInner() {
   const fillAgain = useCallback((fresh: boolean) => {
     // WHY only the watched ones on a phone: refilling a chat starts watching it. The rest catch up when opened.
     const watched = remoteWatch.watchedIds();
-    const ids = (watched ?? registry.get().sessions.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:') && !isPastTabId(id));
+    const ids = (watched ?? registry.get().sessions.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:') && !isPastTabId(id) && !registry.get().ended.has(id));
     // Changes whose answer was lost are settled against what the fills put on screen.
     refillRetry.cancel();
     void Promise.all(ids.map((id: string) => firstPages.refill(id, { fresh }))).then((outcomes) => {
@@ -918,7 +918,7 @@ function AppInner() {
     // WHY: session:created may precede the attempt's admitted reply. Its
     // unlocated first page must not consume the receiver's one locator read.
     // A phone fills only what it watches (useRemoteWatch fills the one on screen when it is chosen); every other conversation is not sent to it.
-    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id);
+    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && !registry.get().ended.has(s.id) && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
 
   // A window that reloaded while a past chat was reopening: the message that was waiting goes back ahead of that chat's unsent draft, and when
@@ -1444,7 +1444,8 @@ function AppInner() {
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
   }, [dispatch, dispatchArtifact, registry]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
-  useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
+  // WHY not an ended one: it stays to say it ended, and the computer answers "gone" for it (a request sent before the crash, or a phone opening it).
+  useEffect(() => { goneRef.current = (id) => { if (!registry.get().ended.has(id)) removeSessionLocally(id); }; }, [removeSessionLocally, registry]);
   // A phone's instant Close and mode chip; the computer's own window acts directly.
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({

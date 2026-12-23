@@ -17,6 +17,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
+import { REMOTE_REFRESH_EVENT } from '../src/renderer/remote-events';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 import { ReplyAttention } from '../src/main/reply-attention';
 
@@ -486,6 +487,53 @@ describe('App: a chat that crashes', () => {
     await app.wait(500);
     expect(document.body.textContent).not.toContain('Initializing session');
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
+  });
+
+  // The computer answers 'gone' for a chat that has ended; asking for its history again must not take the tab away.
+  it('stays after the chat list changes or the screen is refreshed, even if its history never loaded', async () => {
+    const ended = new Set<string>();
+    const opened: string[] = [];
+    await mount(3, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k !== 'open' ? session[k] : async (req: { sessionId: string }) => {
+          opened.push(req.sessionId);
+          if (req.sessionId !== 'broken-1') return session.open(req);
+          if (ended.has(req.sessionId)) return { ok: false, gone: true, error: 'not open' };
+          throw new Error('not ready yet');
+        }),
+      });
+    });
+    await announce('broken-1', { awaitingStart: true });
+    ended.add('broken-1');
+    await app.emit('sessionDestroyed', 'broken-1', 1);
+    opened.length = 0;
+    await announce('later-1');
+    await app.wait(500);
+    await act(async () => { window.dispatchEvent(new Event(REMOTE_REFRESH_EVENT)); });
+    await app.wait(500);
+    expect(await openIds()).toContain('broken-1');
+    // Nothing is left to ask about it, so it is not asked for.
+    expect(opened).not.toContain('broken-1');
+  });
+
+  // The answer to a request already on its way can still arrive after the chat ended.
+  it('stays when a history request made before it ended answers that it is gone', async () => {
+    let answer: (() => void) | undefined;
+    await mount(3, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k !== 'open' ? session[k] : (req: { sessionId: string }) => (req.sessionId !== 'broken-1'
+          ? session.open(req)
+          : new Promise((resolve) => { answer = () => resolve({ ok: false, gone: true, error: 'not open' }); }))),
+      });
+    });
+    await announce('broken-1', { awaitingStart: true });
+    await app.emit('sessionDestroyed', 'broken-1', 1);
+    expect(answer).toBeDefined();
+    await act(async () => { answer!(); });
+    await app.wait(500);
+    expect(await openIds()).toContain('broken-1');
   });
 
   it('a shell that exits with an error just closes, as before', async () => {
