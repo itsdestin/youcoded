@@ -5,14 +5,14 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
-const seen = vi.hoisted(() => ({ input: null as any, chat: null as any, surfaces: [] as any[] }));
+const seen = vi.hoisted(() => ({ input: null as any, chat: null as any, surface: null as any }));
 vi.mock('../src/renderer/components/InputBar', async () => {
   const React = await import('react');
   return { default: React.forwardRef((props: any, _ref: any) => { seen.input = props; return null; }) };
 });
 vi.mock('../src/renderer/components/ChatView', async () => {
   const { useCompactSurface } = await import('../src/renderer/state/compact-surface-context');
-  return { default: function ChatViewStub(props: any) { seen.chat = props; seen.surfaces.push(useCompactSurface()); return null; } };
+  return { default: function Chat(props: any) { seen.chat = props; seen.surface = useCompactSurface(); return null; } };
 });
 
 import { PageChatPane } from '../src/renderer/components/pages/PageChatPane';
@@ -32,7 +32,6 @@ function show(chat: any) {
 
 beforeEach(() => {
   seen.input = seen.chat = null;
-  seen.surfaces = [];
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
   (window as any).claude = {};
 });
@@ -60,20 +59,20 @@ describe('the chat beside a page', () => {
     expect(seen.chat.onSendQueuedNow).toBeTypeOf('function');
   });
 
-  it('keeps the small chat\u2019s settings the same object while the page redraws, and calls the newest opener', () => {
-    const first = vi.fn();
-    const second = vi.fn();
-    const pane = (onOpenFile: () => void) => (
+  // Every message and tool card in the small chat reads this; a new object redraws them all.
+  it('keeps what its messages read from it the same while the page around it redraws', () => {
+    const opened: number[] = [];
+    const pane = (n: number) => (
       <ChatProvider>
-        <PageChatPane page={page} sessionId="s1" chat={{ provider: 'native', cwd: '/x' } as any} sessionName="n" status="ready" error={null} chats={[]}
-          onListChats={noop} onOpenChat={noop} onNewChat={noop} onRetry={noop} onHide={noop} onOpenFile={onOpenFile} />
+        <PageChatPane page={page} sessionId="s1" chat={{ provider: 'claude', cwd: '/x' } as any} sessionName="n" status="ready" error={null} chats={[]}
+          onListChats={noop} onOpenChat={noop} onNewChat={noop} onRetry={noop} onHide={noop} onOpenFile={() => opened.push(n)} />
       </ChatProvider>
     );
-    const view = render(pane(() => first()));
-    view.rerender(pane(() => second()));
-    expect(new Set(seen.surfaces).size).toBe(1);
-    seen.surfaces[0].onOpenFile();
-    expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledTimes(1);
+    const view = render(pane(1));
+    const first = seen.surface;
+    view.rerender(pane(2));
+    expect(seen.surface).toBe(first);
+    seen.surface.onOpenFile();
+    expect(opened).toEqual([2]);
   });
 });

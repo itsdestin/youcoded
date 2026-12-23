@@ -13,6 +13,7 @@ Object.defineProperty(window, 'localStorage', { configurable: true, value: {
 import { useNewSessionForm, NewSessionFields } from '../src/renderer/components/NewSessionForm';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { LOCAL_MODELS_CHANGED_EVENT } from '../src/shared/model-manager-types';
+import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
 
 const LOCAL = { id: 'local', type: 'local-engine', label: 'Local models', ready: true };
 const row = { id: 'Tiny-Q4_K_M', providerId: 'local', label: 'Tiny' };
@@ -61,5 +62,23 @@ describe('new-chat form, models', () => {
     expect(screen.queryByText(/Claude Code isn.t installed/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Choose' }));
     expect(onManageModels).toHaveBeenCalled();
+  });
+
+  it('stops asking how to power answers once a model was connected in Settings over the form', async () => {
+    let providers: unknown[] = [];
+    bridge(async () => providers, async () => (providers.length ? [row] : []), 'not-installed');
+    function Form() {
+      const form = useNewSessionForm({ active: true });
+      return <NewSessionFields form={form} />;
+    }
+    function Settings({ open }: { open: boolean }) { useEscClose(open, () => {}); return null; }
+    const app = (open: boolean) => <EscCloseProvider><Form /><Settings open={open} /></EscCloseProvider>;
+    const view = render(app(false));
+    expect(await screen.findByText('Choose how answers are powered')).toBeInTheDocument();
+    view.rerender(app(true));
+    providers = [LOCAL];
+    view.rerender(app(false));
+    expect(await screen.findByText(/Claude Code isn.t installed/)).toBeInTheDocument();
+    expect(screen.queryByText('Choose how answers are powered')).toBeNull();
   });
 });

@@ -68,6 +68,8 @@ export function useOfficeVersions(absolutePath: string | null | undefined, onRes
   // The file asked about, so switching files closes the window.
   const [shownFor, setShownFor] = useState<string | null>(null);
   const target = absolutePath && available && isOfficeEditable(absolutePath) ? absolutePath : null;
+  // Forgotten, not only hidden: coming back to that file must not reopen it.
+  if (shownFor !== null && shownFor !== target) setShownFor(null);
   const open = target ? () => setShownFor(target) : null;
   const dialog = target && shownFor === target
     // After "Save a copy…" the edit lives in the copy, so those are the versions meant.
