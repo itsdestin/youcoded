@@ -279,8 +279,12 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     // judged by counted lines too (a copy with extra invisible bookkeeping lines is not longer, it is the same chat; design 5.4 rule 5). Raw relations keep the raw order.
     const key = (e: ParsedEntry, combine: boolean): [number, number] => { if (combine) return [0, (combineOf(e) as { head: { lines: number } }).head.lines]; const h = headOf(e); return [h.segment, h.lines]; };
     const lt = (x: [number, number], y: [number, number]): boolean => x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]);
-    const rank = (e: ParsedEntry): [number, string] => [e.body?.kind === 'claim' && e.body.ranHere !== null ? 0 : 1, e.idHex];
-    const better = (y: ParsedEntry, x: ParsedEntry): boolean => { const a = rank(y); const b = rank(x); return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); };
+    // WHY a claim that had seen another ranks after it: the first computer keeps the chat unless the joining one had it open and the first did not,
+    // so a claim arriving late never takes a chat over by the luck of its id
+    const joined = (e: ParsedEntry): number => (cv.some((o) => o !== e && o.body?.kind === 'claim' && before(o.idHex, e.idHex)) ? 1 : 0);
+    // (and a person's move or "Continue here" outranks any claim, which is the app's own note)
+    const rank = (e: ParsedEntry): [number, number, string] => [e.body?.kind === 'takeover' ? 0 : e.body?.kind === 'claim' && e.body.ranHere !== null ? 1 : 2, joined(e), e.idHex];
+    const better = (y: ParsedEntry, x: ParsedEntry): boolean => { const a = rank(y); const b = rank(x); return a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2]; };
     const dom = (y: ParsedEntry, x: ParsedEntry): boolean => {
       // a line never takes in one that beats it, however much longer it is: the person said to carry on from the other
       if (y === x || beats(x, y)) return false;

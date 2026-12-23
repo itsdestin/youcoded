@@ -74,6 +74,24 @@ describe('entry kinds', () => {
 });
 
 describe('who hosts the chat', () => {
+  it('first pairing: the computer with the chat open keeps it; with both open or both closed, the one that claimed first, whatever the ids', () => {
+    // many logs, so that the ids fall both ways
+    for (let i = 0; i < 12; i++) {
+      for (const [first, second, winner] of [[true, false, A], [false, false, A], [false, true, B], [true, true, A]] as const) {
+        const l = new Log(); l.at = i * 10;
+        const a = l.mk(A, claim(A, 4, first)); const b = l.mk(B, claim(B, 4, second)); l.mk(B, relation(a, b, true));
+        expect(mainOf(run(l)).host, `${first} ${second} ${i}`).toBe(id(winner));
+      }
+    }
+  });
+  it('a move made after first pairing is not undone by the other computer\'s identical claim', () => {
+    for (let i = 0; i < 12; i++) {
+      const l = new Log(); l.at = i * 10;
+      const a = l.mk(A, claim(A)); const b = l.mk(B, claim(B)); l.mk(B, relation(a, b, true));
+      const t = l.mk(C, takeover(C, [a], 4, 'chip')); l.mk(C, relation(b, t, true));
+      expect(mainOf(run(l)).host, `${i}`).toBe(id(C));
+    }
+  });
   it('one claim: that device hosts; no takeover', () => {
     const l = new Log(); l.mk(A, claim(A)); const d = run(l);
     expect(mainOf(d)).toMatchObject({ host: id(A), pending: false }); expect(d.takeover).toBe('none'); expect(d.control.host).toBe(id(A));

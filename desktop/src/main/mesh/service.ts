@@ -1114,7 +1114,7 @@ export class MeshService {
       onChange: (key) => { if (key === SET_PREFS_KEY) this.bg('apply the cloud caching switch (it is tried again within half a minute)', this.applyCloudCaching()); this.tellRecordListeners(key); },
     });
     this.#records = records;
-    this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped, sleep: (ms) => new Promise<void>((res) => this.#clock.setTimeout(() => res(), ms)), now: () => this.#clock.now() });
+    this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped, sleep: (ms) => new Promise<void>((res) => this.#clock.setTimeout(() => res(), ms)), now: () => this.#clock.now(), openHere: (c) => this.openHere(c) });
     this.#ctl = ctl;
     await ctl.start();
     await records.start();
@@ -1175,15 +1175,12 @@ export class MeshService {
     const mv = dec.versions[dec.main];
     // WHY a removed device stops here: it is in no Mesh any more, so nothing a paired device wrote may gate, end or place anything of its own.
     if (this.removedHere()) return;
-    // WHY claims alone gate nothing: a claim is the app's own note (two devices that imported the same old chat each wrote one). Only a person's
-    // move or "Continue here" takes a chat away from a session that is open.
+    // WHY only a person's move or "Continue here" ENDS a session that is open: a claim is the app's own note (two devices that imported the same old chat each wrote one).
     const moved = dec.takeover !== 'none';
     this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null, moved);
-    // WHY unchanged while pending: copies still being compared are no verdict; the chat keeps working where it is open
-    if (!mv?.pending) {
-      if (moved && (needsContinue(mv) || (typeof mv?.host === 'string' && mv.host !== toHex(this.id.deviceId)))) this.#shut.add(chat); else this.#shut.delete(chat);
-    }
+    if (moved) await this.gate(chat);   // at once: nothing below may run before a moved chat is shut
     await hc.duties(chat);
+    if (!moved) await this.gate(chat);
     await this.placeIfHost(chat);
     // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
     // that was closed, so a chat started again since (a resume, a move, "Continue here"), or a close that arrives late, can never end a newer session. It is checked on every change and on start, so a device that was off
@@ -1197,6 +1194,17 @@ export class MeshService {
       await meshHost()?.closeChat?.(chat, fresh);
       meshWatcher()?.closeChat?.(chat, fresh);
     }
+  }
+  /** May a session of this chat that is open here still take messages? A chat has ONE device: once the copies are compared, every other one asks first.
+   *  WHY unchanged while they are compared: that is no verdict yet, so the chat keeps working where it is open. A reply being written is never cut by this. */
+  private async gate(chat: string): Promise<void> {
+    const hc = this.#hostChange; if (!hc || this.#stopped || this.removedHere()) return;
+    const dec = await hc.decision(chat); const mv = dec.versions[dec.main];
+    if (!mv || mv.pending) return;
+    const elsewhere = typeof mv.host === 'string' && mv.host !== toHex(this.id.deviceId);
+    const moved = dec.takeover !== 'none';
+    if (!moved && elsewhere && this.holdsChatFile(chat) && await hc.comparing(chat)) return;
+    if (elsewhere || (moved && needsContinue(mv))) this.#shut.add(chat); else this.#shut.delete(chat);
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
   async userClosedChat(chat: string, open: string): Promise<void> { await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
@@ -1272,6 +1280,8 @@ export class MeshService {
     const app = meshHost();
     return app === null ? true : app.sessionIdForChat(chat) != null;
   }
+  /** Open and running here, as far as the app can say (unlike chatInUse, "cannot tell" is no). */
+  private openHere(chat: string): boolean { return this.o.chatInUse ? this.o.chatInUse(chat) : meshHost()?.sessionIdForChat(chat) != null; }
   /** What the last "Continue here" data step answered for a chat (named outcome and, when waiting, why), or null when none ran. */
   hostStatus(chat: string): BecomeHostResult | null { return this.#hostResult.get(chat) ?? null; }
   /** The takeover child this device writes for a chat, if it took the chat over (the chat feed writes the file's lines into it). */
@@ -2550,9 +2560,9 @@ export class MeshService {
     // only the host writes a chat's summary, and only a chat with no host at all gets a first claim (a chat another device took over is not ours to claim again)
     const host = dec.control.host;
     // another device is the host: say so with this device's own claim when its copy is the same chat (identical or a prefix); a longer or different copy is left as it is
-    if (host !== null && host !== toHex(this.id.deviceId)) { await this.#hostChange!.claimOwnCopy(c.chatId); return; }
+    if (host !== null && host !== toHex(this.id.deviceId)) { await this.#hostChange!.claimOwnCopy(c.chatId); await this.gate(c.chatId); return; }
     if (host === toHex(this.id.deviceId) && dec.control.summary) return;
-    if (host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash }, ...(await this.#hostChange!.combineHead(c.chatId).then((x) => (x ? { combine: x } : {}))) });
+    if (host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash }, ranHere: this.openHere(c.chatId), ...(await this.#hostChange!.combineHead(c.chatId).then((x) => (x ? { combine: x } : {}))) });
     // WHY the app's own title reader: the chat list on this device derives a chat's title from the transcript this way (session-browser), so the title other devices see matches.
     let title: string | null = null;
     try { title = (await readSessionTranscriptMeta(c.path, true)).fallbackTitle ?? null; } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }

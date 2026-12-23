@@ -37,6 +37,8 @@ export interface HostChangeDeps {
   /** The service's clock (virtual in tests); the default is real time. */
   sleep?(ms: number): Promise<void>;
   now?(): number;
+  /** Is this chat open and running on this device? A claim says so, and such a claim keeps the chat. */
+  openHere?(chat: string): boolean;
 }
 /** The old host's final transcript of a chat, as it names it at a hand-over: the version (wire id, hex), how many lines it holds and the chain value at that many. */
 export interface FinalCopy { v: string; lines: number; hash: string }
@@ -299,7 +301,7 @@ export class HostChange {
     const entries = await this.#d.ctl.entries(chat);
     if (entries.some((e) => e.body?.kind === 'claim' && toHex(e.entry.device) === this.#self && (e.body as ClaimBody).head.hash === h.hash)) return;
     const combine = await combineHeadFor(chat, this.source(mine));
-    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ...(combine ? { combine } : {}) });
+    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ranHere: this.#d.openHere?.(chat) === true, ...(combine ? { combine } : {}) });
   }
 
   /** What was last decided about claiming this device's copy of a chat (so a long chat is not scanned again until something it depends on changed). */
@@ -315,6 +317,8 @@ export class HostChange {
   /** Chats whose claim waits for the host's copy to reach this device. WHY remembered: nothing else says "the host's lines just arrived", so the service looks at these again on its own timer. */
   readonly #waiting = new Set<string>();
   waitingChats(): string[] { return [...this.#waiting]; }
+  /** Is this device's own copy of the chat still to be compared with its host's? */
+  async comparing(chat: string): Promise<boolean> { return this.#waiting.has(chat) || !(await this.ownCopy(chat)); }
   private async claimOwnCopyOnce(chat: string): Promise<'claimed' | 'skipped' | 'waiting'> {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
@@ -346,7 +350,7 @@ export class HostChange {
     // WHY wait, not "different", when the host's copy here is still SHORTER than my copy: it is only partly replicated so far (it is not a different chat, it has not all arrived)
     if (scan.at.get(my.lines) === null) return 'waiting';
     if (scan.at.get(my.lines) !== my.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }   // not the same lines / not a prefix of the host's copy: different
-    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, combine: my });
+    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ranHere: this.#d.openHere?.(chat) === true && (hostClaim?.body as ClaimBody).ranHere === null, combine: my });
     this.#claimMemo.set(chat, memoKey);
     return 'claimed';
   }
