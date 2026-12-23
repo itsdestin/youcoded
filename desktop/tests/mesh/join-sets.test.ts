@@ -7,6 +7,7 @@ import { cc } from './support/store/fixtures';
 import { SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
 import { RelayClient } from '../../src/main/mesh/relay-client';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { JoinWorld, sameRoster, sleep, until } from './join-world';
 
 let W: JoinWorld;
@@ -363,6 +364,7 @@ describe('every device of both sets ends up in one, asking nothing', () => {
     await sameRoster(W, ['A', 'B', 'C', 'D']);
     expect((await W.get('D').joinedBy())!.by).toBe(W.deviceId('C'));
     expect((await W.get('C').joinedBy())!.by).toBe(W.deviceId('B'));
+    expect((await new MeshDevicesUi(W.get('C')).state()).joinedBy?.id).toBe(W.deviceId('B')); // what the windows are given
   }, 240_000);
 
   it('a device that removed the joining one before reading its note stays where it is, keeps the others with it, and can say who was invited', async () => {
@@ -381,6 +383,7 @@ describe('every device of both sets ends up in one, asking nothing', () => {
     expect(await inSet('C')).toBe(bSet);
     expect(await inSet('D')).toBe(bSet);
     expect(W.get('C').status().removedInviters).toEqual([{ by: W.deviceId('B'), listed: expect.arrayContaining([W.deviceId('D')]) }]);
+    expect((await new MeshDevicesUi(W.get('C')).state()).removedInviters).toEqual([{ by: { id: W.deviceId('B'), name: 'B' }, listed: expect.arrayContaining([{ id: W.deviceId('D'), name: 'D' }]) }]);
   }, 180_000);
 
   it('a device back after longer than the relay keeps things, with nobody there, can say so', async () => {
@@ -391,5 +394,6 @@ describe('every device of both sets ends up in one, asking nothing', () => {
     const later = Date.now() + 100 * 24 * 3_600_000;
     await W.boot('A', { now: () => later + Math.floor(performance.now()) });
     await until(() => W.get('A').status().othersSilentSince !== null, 'A says it has heard nobody');
+    expect((await new MeshDevicesUi(W.get('A')).state()).othersSilentSince).toEqual(expect.any(Number));
   }, 60_000);
 });

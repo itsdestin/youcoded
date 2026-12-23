@@ -16,7 +16,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -150,6 +150,22 @@ export class MeshDevicesUi {
     return k ? { clockSkew: { peer: k.peer, peerName: rows.find((r) => r.id === k.peer)?.name ?? null, seconds: k.seconds } } : {};
   }
 
+  /** What the engine knows about joined groups and super-hosts, with names where this device has them. */
+  private async groupFacts(): Promise<Partial<MeshState>> {
+    const svc = this.#svc;
+    const st = svc.status();
+    const known = svc.roster.verified?.devices;
+    const ref = (id: string): MeshDeviceRef => ({ id, name: known?.get(id)?.name ?? null });
+    const joined = await svc.joinedBy();
+    return {
+      ...(joined ? { joinedBy: ref(joined.by) } : {}),
+      ...(st.leftInOldSet ? { leftInOldSet: ref(st.leftInOldSet.by) } : {}),
+      ...(st.othersSilentSince !== null ? { othersSilentSince: st.othersSilentSince } : {}),
+      ...(st.removedInviters.length ? { removedInviters: st.removedInviters.map((x) => ({ by: ref(x.by), listed: x.listed.map(ref) })) } : {}),
+      ...(st.superHostStoodDown ? { superHostStoodDown: ref(st.superHostStoodDown) } : {}),
+    };
+  }
+
   async state(): Promise<MeshState> {
     const svc = this.#svc;
     const st = svc.status();
@@ -166,6 +182,7 @@ export class MeshDevicesUi {
       joining: this.joiningView(),
       stale: inSet ? this.staleOffer(rows) : null,
       ...(inSet ? this.skewView(rows) : {}),
+      ...(inSet ? await this.groupFacts() : {}),
       direct: svc.directSetting(),
       ...(backupForState() ? { backup: backupForState() } : {}),   // WHY: a GitHub backup that stopped must be visible, not quiet
     };
@@ -194,7 +211,7 @@ export class MeshDevicesUi {
     else stage = 'waiting';
     // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
     const live = stage === 'waiting' || stage === 'asking';
-    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}) };
+    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(prompt ? { id: prompt.conn } : {}), ...(h.combine ? { combine: h.combine } : {}), ...(prompt?.joining?.willRemove.length ? { willRemove: prompt.joining.willRemove.map((d) => ({ name: d.name, platform: d.platform })) } : {}) };
   }
 
   private joiningView(): MeshJoining | null {

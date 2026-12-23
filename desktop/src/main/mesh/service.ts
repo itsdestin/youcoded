@@ -502,6 +502,7 @@ export class MeshService {
   /** The owner's own switch: relay fallback OFF (never hold). Saved in <mesh>/relay-fallback.json. */
   #fallbackOff = false;
   #stoodDown: string | null = null;
+  #saidLeft = false;
   #holdPolicy: HoldingPolicy | null = null;
   #holdWake: { cancel(): void } | null = null;
   readonly o: MeshServiceOptions;
@@ -1010,7 +1011,11 @@ export class MeshService {
       const core = this.#core;
       if (!core || this.#stopped) return;
       // A companion of a set that joined another one finds out here (a `moved` entry of its own set). NOT awaited: following it restarts this service, which waits for this very step to end.
-      this.bg('follow a device set that was joined to another (it is looked at again at the next change)', this.#join.maybeMove().then(() => undefined));
+      this.bg('follow a device set that was joined to another (it is looked at again at the next change)', this.#join.maybeMove().then(() => {
+        // WHY: being left behind changes no device list, so nothing else would tell this device's windows
+        const left = this.#join.leftBehind() !== null;
+        if (left !== this.#saidLeft) { this.#saidLeft = left; this.o.onRosterChange?.(); }
+      }));
       // WHY not stopped for good (convergence): a removal this roster shows can later turn out to have no effect (its signer was itself removed
       // at the same moment, see roster.ts VOID), so a device that sees itself removed only goes QUIET (no secrets made, nothing sent of its own,
       // no notes) and still reads and answers roster traffic; it resumes by itself if the removal is voided. A removal by the RELAY is final.
