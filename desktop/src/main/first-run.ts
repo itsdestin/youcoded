@@ -702,8 +702,12 @@ export class FirstRunManager extends EventEmitter {
         await drop();
         if (check.ok && check.models === 0) noModels = true;
         else if (check.status === 401 || check.status === 403) refused = check.message;
-        else if (check.ok || check.status) notAModelService = true;
-        else { unanswered = check.message; break; } // nothing there: the other path is the same place
+        else if (check.ok || check.status === 404) notAModelService = true;
+        else {
+          // Busy, loading or broken: the address may well be right, so the check's own words are kept.
+          unanswered = check.message;
+          if (!check.status) break; // nothing there: the other path is the same place
+        }
       }
       this.noteSetupFailure(noModels ? 'localnomodels' : 'localnoanswer');
       const app = label === 'Local endpoint' ? null : label;
@@ -711,7 +715,7 @@ export class FirstRunManager extends EventEmitter {
         ok: false,
         message: noModels
           ? `${app ?? 'The app at that address'} is running but has no models. Download one in ${app ?? 'it'}, then connect again.`
-          : !refused && notAModelService
+          : !refused && !unanswered && notAModelService
             ? `Something answered at ${url}, but it is not a model service. Check the address.`
             : `Couldn't connect to ${label}: ${refused || unanswered}`,
       };

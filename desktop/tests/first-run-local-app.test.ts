@@ -101,3 +101,21 @@ describe('an address typed without /v1', () => {
     expect(await saved()).toEqual([]);
   });
 });
+
+// What a model app answers while it loads or is overloaded: the address is right, so it must not be called wrong.
+describe('an app that answers with an error', () => {
+  const answer = (at: Record<string, number>) => vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+    new Response('{}', { status: at[url] ?? 404 })));
+
+  it.each([503, 500, 429])('says it could not be checked just now (HTTP %d)', async (status) => {
+    answer({ 'http://localhost:8080/v1/models': status });
+    expect((await connect('http://localhost:8080/v1')).message)
+      .toBe(`Couldn't connect to Local endpoint: Local endpoint couldn't be checked just now (HTTP ${status}). Try again in a moment.`);
+    expect(await saved()).toEqual([]);
+  });
+
+  it('says so for a bare address too, though its other path is a 404', async () => {
+    answer({ 'http://localhost:8080/models': 503 });
+    expect((await connect('http://localhost:8080')).message).toContain('(HTTP 503)');
+  });
+});
