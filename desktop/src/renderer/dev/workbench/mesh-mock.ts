@@ -71,16 +71,16 @@ function meshVariant(v: string | null): MeshState {
     case 'one': return base([DESKTOP]);
     case 'unpaired': return base([], { inSet: false });
     case 'add-waiting': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('waiting') });
-    case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', network: NETWORK }) });
-    case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', network: NETWORK, combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
-    case 'host-waiting': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('waiting-agree', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
+    case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '472918', network: NETWORK }) });
+    case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '472918', network: NETWORK, combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
+    case 'host-waiting': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('waiting-agree', { who: { name: 'Phone', platform: 'android' }, number: '472918' }) });
     case 'host-added': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('added', { who: { name: 'Phone', platform: 'android' } }) });
     case 'join-connecting': return base([], { inSet: false, ...joining({ stage: 'connecting' }) });
-    case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '47 29' }) });
-    case 'join-confirm': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '47 29', hostName: 'Laptop', network: NETWORK }) });
+    case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '472918' }) });
+    case 'join-confirm': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '472918', hostName: 'Laptop', network: NETWORK }) });
     // the engine as it is today: the joining device is not told the other one's name
-    case 'join-unnamed': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '47 29', network: NETWORK }) });
-    case 'join-combine': return base([DESKTOP], joining({ stage: 'combine', number: '47 29', hostName: 'Laptop', network: NETWORK, combine: { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } } }));
+    case 'join-unnamed': return base([], { inSet: false, ...joining({ stage: 'confirm', number: '472918', network: NETWORK }) });
+    case 'join-combine': return base([DESKTOP], joining({ stage: 'combine', number: '472918', hostName: 'Laptop', network: NETWORK, combine: { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } } }));
     case 'join-wrong': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'wrong-code' } }) });
     case 'join-closed': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'code-closed' } }) });
     case 'join-error': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'error' } }) });
@@ -185,7 +185,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     addOpen: async () => {
       if (flow) {
         set({ hosting: hosting('waiting') });
-        setTimeout(() => { if (s.hosting?.stage === 'waiting') set({ hosting: hosting('asking', { who: { name: 'Tablet', platform: 'android' }, number: '47 29', id: 'q1' }) }); }, 600);
+        setTimeout(() => { if (s.hosting?.stage === 'waiting') set({ hosting: hosting('asking', { who: { name: 'Tablet', platform: 'android' }, number: '472918', id: 'q1' }) }); }, 600);
       }
       return ok;
     },

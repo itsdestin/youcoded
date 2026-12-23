@@ -38,7 +38,9 @@ export const CONTROL_KINDS: ReadonlySet<string> = new Set([KIND_CTL_ENTRIES, KIN
 /** The group every control frame travels in. Hashed so the relay, which sees group names, learns nothing about the set. */
 const controlGroup = (setId: Buffer, scope?: string): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).update(scope ? `\0${scope}` : '').digest('hex').slice(0, 32);
 
-const MAX_ENTRIES_PER_FRAME = 32;
+// WHY answers cover many chats at once: the relay takes about five stored messages a second from a device, so one message per chat kept a person with a thousand chats waiting for many minutes
+const MAX_ENTRIES_PER_FRAME = 128;
+const MAX_ENTRY_BYTES_PER_FRAME = 256 * 1024;
 const MAX_CHATS_PER_SUM = 200;
 const MAX_IDS_PER_HAVE = 20000;
 const MAX_CHAT = 256;
@@ -217,10 +219,10 @@ export class ControlLog {
   }
 
   // ---------------------------------------------------------------- frames
-  private send(kind: string, body: CborValue, to?: Buffer): void {
+  private send(kind: string, body: CborValue, to?: Buffer, settled?: () => void): void {
     this.#o.link.sendDurable({ group: this.#group, kind, body, ...(to ? { to } : {}) }).catch((e) => {
       this.#o.log?.('control-send-failed', { kind, reason: e instanceof Error ? e.message.slice(0, 60) : 'error' });
-    });
+    }).finally(() => settled?.());
   }
 
   /** Tell peers (one, or all) which chats this device holds and a fingerprint of each; they ask for whatever differs. Live and best effort: it is repeated. */
@@ -261,26 +263,72 @@ export class ControlLog {
   private async onSum(from: Buffer, body: unknown): Promise<void> {
     const sums = guard(() => { const m = asMap(body, 'ctl.sum'); onlyKeys(m, ['chats'], 'ctl.sum'); return asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'sum'); onlyKeys(c, ['chat', 'n', 'digest'], 'sum'); return { chat: asText(c.chat, 'chat', MAX_CHAT), n: asUint(c.n, 'n'), digest: asBytes(c.digest, 'digest', 32).toString('hex') }; }); });
     await this.serial(async () => {
+      const differing: Array<{ chat: string; c: Cached }> = [];
       for (const s of sums) {
         const mine = await this.load(s.chat);
         if (mine.digest === s.digest && mine.parsed.length === s.n) continue;
-        this.send(KIND_CTL_HAVE, this.haveBody(s.chat, mine, true), from);
+        differing.push({ chat: s.chat, c: mine });
       }
+      this.sendHaves(differing, true, from);
     });
   }
 
-  private haveBody(chat: string, c: Cached, ask: boolean): CborValue {
-    return { chat, ids: c.parsed.slice(0, MAX_IDS_PER_HAVE).map((p) => p.entry.id), ask };
+  /** "These are the entry ids I hold", for many chats at once. WHY on the live lane only: the next announcement asks again, so keeping them would only pile the same question up behind itself. */
+  private sendHaves(chats: Array<{ chat: string; c: Cached }>, ask: boolean, to: Buffer): void {
+    let page: CborValue[] = []; let ids = 0;
+    const flush = (): void => {
+      if (page.length) this.#o.link.sendLive({ group: this.#group, kind: KIND_CTL_HAVE, body: { chats: page, ask }, to });
+      page = []; ids = 0;
+    };
+    for (const { chat, c } of chats) {
+      const own = c.parsed.slice(0, MAX_IDS_PER_HAVE).map((p) => p.entry.id);
+      if (page.length >= MAX_CHATS_PER_SUM || ids + own.length > MAX_IDS_PER_HAVE) flush();
+      page.push({ chat, ids: own }); ids += own.length;
+    }
+    flush();
+  }
+
+  /** Entries already on their way to each device. WHY: the same question arrives again with every announcement, and answering it again while the first answer still waits its turn made the queue grow without end. */
+  readonly #leaving = new Map<string, Set<string>>();
+  private sendEntries(entries: Array<{ idHex: string; entry: SignedEntry }>, to: Buffer): void {
+    const key = to.toString('hex');
+    const leaving = this.#leaving.get(key) ?? new Set<string>();
+    this.#leaving.set(key, leaving);
+    let page: Buffer[] = []; let ids: string[] = []; let bytes = 0;
+    const flush = (): void => {
+      if (!page.length) return;
+      const sent = ids;
+      this.send(KIND_CTL_ENTRIES, { entries: page }, to, () => { for (const id of sent) leaving.delete(id); });
+      page = []; ids = []; bytes = 0;
+    };
+    for (const p of entries) {
+      if (leaving.has(p.idHex)) continue;
+      const raw = encodeEntry(p.entry);
+      if (page.length >= MAX_ENTRIES_PER_FRAME || (page.length && bytes + raw.length > MAX_ENTRY_BYTES_PER_FRAME)) flush();
+      leaving.add(p.idHex); ids.push(p.idHex); page.push(Buffer.from(raw)); bytes += raw.length;
+    }
+    flush();
   }
 
   private async onHave(from: Buffer, body: unknown): Promise<void> {
-    const h = guard(() => { const m = asMap(body, 'ctl.have'); onlyKeys(m, ['chat', 'ids', 'ask'], 'ctl.have'); return { chat: asText(m.chat, 'chat', MAX_CHAT), ids: new Set(asArray(m.ids, 'ids', MAX_IDS_PER_HAVE).map((v) => asBytes(v, 'id', 32).toString('hex'))), ask: m.ask === true ? true : m.ask === false ? false : bad('ask') }; });
+    const h = guard(() => {
+      const m = asMap(body, 'ctl.have'); onlyKeys(m, ['chats', 'ask'], 'ctl.have');
+      let total = 0;
+      const chats = asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'have'); onlyKeys(c, ['chat', 'ids'], 'have'); const ids = asArray(c.ids, 'ids', MAX_IDS_PER_HAVE).map((i) => asBytes(i, 'id', 32).toString('hex')); total += ids.length; return { chat: asText(c.chat, 'chat', MAX_CHAT), ids: new Set(ids) }; });
+      if (total > MAX_IDS_PER_HAVE) bad('ids');
+      return { chats, ask: m.ask === true ? true : m.ask === false ? false : bad('ask') };
+    });
     await this.serial(async () => {
-      const mine = await this.load(h.chat);
-      const lacking = mine.parsed.filter((p) => !h.ids.has(p.idHex));
-      for (let i = 0; i < lacking.length; i += MAX_ENTRIES_PER_FRAME) this.send(KIND_CTL_ENTRIES, { entries: lacking.slice(i, i + MAX_ENTRIES_PER_FRAME).map((p) => encodeEntry(p.entry)) }, from);
+      const lacking: Array<{ idHex: string; entry: SignedEntry }> = [];
+      const mine: Array<{ chat: string; c: Cached }> = [];
+      for (const one of h.chats) {
+        const c = await this.load(one.chat);
+        lacking.push(...c.parsed.filter((p) => !one.ids.has(p.idHex)));
+        mine.push({ chat: one.chat, c });
+      }
+      this.sendEntries(lacking, from);
       // WHY the answer carries ask = false: the other side then sends what I lack, and neither side answers an answer, so two devices exchange one round and stop.
-      if (h.ask) this.send(KIND_CTL_HAVE, this.haveBody(h.chat, mine, false), from);
+      if (h.ask) this.sendHaves(mine, false, from);
     });
   }
 }

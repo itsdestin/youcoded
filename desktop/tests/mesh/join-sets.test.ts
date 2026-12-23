@@ -7,6 +7,7 @@ import { cc } from './support/store/fixtures';
 import { SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
 import { RelayClient } from '../../src/main/mesh/relay-client';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { JoinWorld, sameRoster, sleep, until } from './join-world';
 
 let W: JoinWorld;
@@ -369,6 +370,7 @@ describe('every device of both sets ends up in one, asking nothing', () => {
     await W.get('D').ackDeviceNotices([told[0].key, ...told[0].alsoAck!]);
     expect((await W.get('D').deviceNotices()).filter((n) => n.kind === 'followed' || n.kind === 'added')).toEqual([]);
     expect((await W.get('C').joinedBy())!.by).toBe(W.deviceId('B'));
+    expect((await new MeshDevicesUi(W.get('C')).state()).joinedBy?.id).toBe(W.deviceId('B')); // what the windows are given
   }, 240_000);
 
   it('a device that removed the joining one before reading its note stays where it is, keeps the others with it, and can say who was invited', async () => {
@@ -387,15 +389,47 @@ describe('every device of both sets ends up in one, asking nothing', () => {
     expect(await inSet('C')).toBe(bSet);
     expect(await inSet('D')).toBe(bSet);
     expect(W.get('C').status().removedInviters).toEqual([{ by: W.deviceId('B'), listed: expect.arrayContaining([W.deviceId('D')]) }]);
+    expect((await new MeshDevicesUi(W.get('C')).state()).removedInviters).toEqual([{ by: { id: W.deviceId('B'), name: 'B' }, listed: expect.arrayContaining([{ id: W.deviceId('D'), name: 'D' }]) }]);
   }, 180_000);
 
-  it('a device back after longer than the relay keeps things, with nobody there, can say so', async () => {
+  const DAY = 24 * 3_600_000;
+  /** A with a clock the test moves, B switched off; `look` is what a screen on A would be told now. */
+  const alone = async (): Promise<{ clock: () => number; move: (days: number) => void; look: () => Promise<string | undefined> }> => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B'); await W.makeSet('A', 'B');
-    expect(W.get('A').status().othersSilentSince).toBeNull();
     await W.stop('B'); await W.stop('A');
-    const later = Date.now() + 100 * 24 * 3_600_000;
-    await W.boot('A', { now: () => later + Math.floor(performance.now()) });
-    await until(() => W.get('A').status().othersSilentSince !== null, 'A says it has heard nobody');
+    let off = 0;
+    const clock = (): number => Date.now() + off;
+    await W.boot('A', { now: clock });
+    const look = async (): Promise<string | undefined> => {
+      await until(() => W.get('A').status().relay === 'ready', 'A reaches the relay');
+      return (await new MeshDevicesUi(W.get('A'), { now: clock, graceMs: 0, longGraceMs: 0 }).state()).pairAgain;
+    };
+    expect(await look()).toBeUndefined();
+    return { clock, move: (days) => { off += days * DAY; }, look };
+  };
+
+  it('a device back after longer than the relay keeps things, with nobody there, can say so', async () => {
+    const a = await alone();
+    await W.stop('A'); a.move(100);
+    await W.boot('A', { now: a.clock });
+    expect(await a.look()).toBe('away');
+    // and still after another restart
+    await W.stop('A'); await W.boot('A', { now: a.clock });
+    expect(await a.look()).toBe('away');
+  }, 60_000);
+
+  it('a device that stayed on while every other one was off that long is not told it was disconnected', async () => {
+    const a = await alone();
+    for (let i = 0; i < 12; i++) { a.move(10); expect(await a.look()).toBeUndefined(); }
+    expect(W.get('A').status().othersSilentSince).not.toBeNull();
+  }, 60_000);
+
+  it('a clock that was wrong for a while does not leave the claim behind', async () => {
+    const a = await alone();
+    a.move(100); await a.look();
+    a.move(-100);
+    expect(await a.look()).toBeUndefined();
+    for (let i = 0; i < 12; i++) { a.move(10); expect(await a.look()).toBeUndefined(); }
   }, 60_000);
 });

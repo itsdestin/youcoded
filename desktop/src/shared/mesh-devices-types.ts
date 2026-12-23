@@ -122,9 +122,14 @@ export interface MeshHosting {
   id?: string;
   /** Two sets joining: the joining device's own set and what each side holds. Absent for a plain add. */
   combine?: { together: Array<{ name: string }>; theirs: MeshHoldings | null; mine: MeshHoldings | null };
+  /** Devices of this group that the joining group has removed: saying yes removes them here too. */
+  willRemove?: Array<{ name: string; platform: string }>;
   /** Every device that ends up paired together if this is accepted (names). */
   network?: string[];
 }
+
+/** A device named in a fact; `name` is null when this device no longer knows it. */
+export interface MeshDeviceRef { id: string; name: string | null }
 
 /** This device while it joins another set (it typed or scanned a code). */
 export interface MeshJoining {
@@ -154,7 +159,7 @@ export interface MeshState {
   backup?: { lastOkMs: number | null; failures: Array<{ spaceId: string; code: string }> };
   /** This phone lost its Mesh key (Android removed it) and must be paired again. Chats and projects on the phone are untouched. Clears when a pairing succeeds. */
   needsRepair?: boolean;
-  /** Why this device, still listed, must be paired again: 'away' = nobody was heard for longer than the relay keeps things (90 days). */
+  /** Why this device, still listed, must be paired again: 'away' = this device itself was disconnected for longer than the relay keeps things (90 days) and has heard nobody since. */
   pairAgain?: 'away';
   /** "Enable cloud caching?": one value for all the person's devices. */
   cloudCaching?: boolean;
@@ -168,6 +173,17 @@ export interface MeshState {
   hosting?: MeshHosting | null;
   joining?: MeshJoining | null;
   stale?: MeshStaleOffer | null;
+  // Facts about joined groups and super-hosts, for screens not drawn yet (data only, no wording).
+  /** Which device brought this one into the group it is in now. */
+  joinedBy?: MeshDeviceRef;
+  /** Pair this device again: its group joined another one and this device was not included. The device named moved the group. */
+  leftInOldSet?: MeshDeviceRef;
+  /** Pair this device again: nothing has been heard from the other devices since this time, longer than the relay keeps messages. */
+  othersSilentSince?: number;
+  /** A device was removed after it had brought others into the group: the removed device, and the devices it listed that are still in. */
+  removedInviters?: Array<{ by: MeshDeviceRef; listed: MeshDeviceRef[] }>;
+  /** This computer was the super-host and stopped because the device named is. */
+  superHostStoodDown?: MeshDeviceRef;
   /** Set while a paired device's same-wifi connection is being refused only because its clock and this one differ by more than 2 minutes. `peer` = its device id, `peerName` its name when known, `seconds` = its clock minus this one's (negative: it is behind). Cleared when a connection to it works, or after 10 minutes without another refusal. Absent otherwise. A clock more than about 15 minutes off cannot be told from a stranger, so it is not reported. */
   clockSkew?: { peer: string; peerName: string | null; seconds: number };
   /** The same-wifi setting, so a screen needs no second call. */
