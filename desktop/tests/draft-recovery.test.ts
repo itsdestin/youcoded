@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft, storedAt, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
+import { bringBackDrafts, moveStoredDraft, noteDraftConversation, writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 
 // This test setup's jsdom has no working localStorage; a Map-backed one stands in.
 const disk = new Map<string, string>();
@@ -14,6 +15,32 @@ beforeEach(() => { sessionStorage.clear(); window.localStorage.clear(); vi.useFa
 afterEach(() => { flushRecoveryDrafts(); sessionStorage.clear(); window.localStorage.clear(); vi.useRealTimers(); });
 
 describe('draft recovery', () => {
+  it('brings unsent words back when their conversation is resumed under a new chat id', () => {
+    noteDraftConversation('old-chat', 'conv-1');
+    writeComposerDraft('composer:old-chat', { text: 'half a letter', attachments: ['/a.png'] });
+    writeComposerDraft('composer:other-chat', { text: 'someone else', attachments: [] });
+    flushRecoveryDrafts();
+    bringBackDrafts('conv-1', 'new-chat', moveStoredDraft); // Resume after a quit
+    flushRecoveryDrafts();
+    expect(readRecoveryDraft('composer:new-chat')).toMatchObject({ text: 'half a letter', attachments: ['/a.png'] });
+    expect(readRecoveryDraft('composer:old-chat')).toBeNull();
+    expect(readRecoveryDraft('composer:other-chat')?.text).toBe('someone else');
+  });
+
+  it('learns the conversation after the words were typed, and keeps it across a window reload', async () => {
+    writeComposerDraft('composer:early', { text: 'typed first', attachments: [] });
+    noteDraftConversation('early', 'conv-2');
+    flushRecoveryDrafts();
+    vi.resetModules(); // a reload forgets which chat is which conversation
+    const fresh = await import('../src/renderer/components/composer-draft-recovery');
+    const store = await import('../src/renderer/state/draft-recovery');
+    fresh.writeComposerDraft('composer:early', { text: 'typed first, then more', attachments: [] });
+    store.flushRecoveryDrafts();
+    const move = vi.fn();
+    fresh.bringBackDrafts('conv-2', 'next', move);
+    expect(move.mock.calls).toEqual([['early', 'next']]);
+  });
+
   it('keeps an unsent message on disk, so closing the app does not lose it; file edits stay with the window', () => {
     writeRecoveryDraft('composer:s9', { text: 'half a letter' });
     writeRecoveryDraft('file:notes', { text: 'edit', mtimeMs: 1 });
