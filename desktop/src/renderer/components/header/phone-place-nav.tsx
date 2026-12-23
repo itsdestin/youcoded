@@ -6,7 +6,7 @@ import { DialogBackButton } from '../ui/Dialog';
 import { CloseButton } from '../ui/CloseButton';
 import { ScreenMenuFooter, type PhoneTab } from '../OverflowMenu';
 import { goPhone } from './phone-tabs';
-import { releaseSpeed, trailPush } from './phone-session-menu';
+import { held, releaseSpeed, trailPush } from './phone-session-menu';
 import { usePhoneNoChatYet } from './phone-first-session';
 
 const noop = () => {};
@@ -79,7 +79,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
     if (!enabled) return;
     const root = document.documentElement;
     root.setAttribute('data-phone-swipe', '');
-    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; el: HTMLElement; dim: HTMLElement | null; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
+    let g: { id: number; x0: number; y0: number; t0: number; on: boolean; dx: number; el: HTMLElement; dim: HTMLElement | null; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
     const down = (e: PointerEvent) => {
       g = null;
       if (e.pointerType === 'mouse' || !e.isPrimary) return;
@@ -96,7 +96,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       // appears dark and then brightens. Found by position: SettingsPanel draws it just before the panel.
       const before = el.classList.contains('phone-page-shell') ? el.previousElementSibling as HTMLElement | null : null;
       const dim = before?.classList.contains('layer-scrim') ? before : null;
-      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, el, dim, raf: 0, trail: [] };
+      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, on: false, dx: 0, el, dim, raf: 0, trail: [] };
     };
     const move = (e: PointerEvent) => {
       const s = g;
@@ -104,7 +104,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
       if (!s.on) {
         if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-        if (dx > -10 || Math.abs(dy) >= Math.abs(dx)) { g = null; return; }
+        if (dx > -10 || Math.abs(dy) >= Math.abs(dx) || held(s.t0, e)) { g = null; return; }
         s.on = true; s.x0 = e.clientX;
         s.el.style.transition = 'none';
         s.el.style.willChange = 'transform';

@@ -48,6 +48,10 @@ export function releaseSpeed(trail: Array<{ x: number; t: number }>, now: number
   const a = recent[0], b = recent[recent.length - 1];
   return (b.x - a.x) / Math.max(1, b.t - a.t);
 }
+// A finger that rested before it moved is pressing and holding (selecting words, dragging them), not swiping.
+const HOLD_MS = 350;
+export const held = (since: number, e: { timeStamp: number }): boolean => e.timeStamp - since > HOLD_MS;
+
 /** Note one position on a swipe's trail, keeping only what releaseSpeed reads. */
 export function trailPush(trail: Array<{ x: number; t: number }>, x: number, t: number): void {
   trail.push({ x, t });
@@ -90,7 +94,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       if (!s.on) {
         if (Math.abs(dx) < OPEN_SLOP && Math.abs(dy) < OPEN_SLOP) return;
         // Rightward and clearly more sideways than up or down; anything else stays the list's scroll.
-        if (dx < OPEN_SLOP || Math.abs(dy) * 1.2 >= dx) { g = null; return; }
+        if (dx < OPEN_SLOP || Math.abs(dy) * 1.2 >= dx || held(s.t, e)) { g = null; return; }
         s.on = true; s.x0 = e.clientX;
         // Held for the whole drag: this listener is outside React, so the open renders later.
         dragOpening = true;
@@ -187,7 +191,7 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
     if (!s.on) {
       // Decide once, after 10px: sideways-left claims the gesture, anything else gives it up for good.
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      if (dx > -10 || Math.abs(dy) >= Math.abs(dx)) { g.current = null; return; }
+      if (dx > -10 || Math.abs(dy) >= Math.abs(dx) || held(s.t, e)) { g.current = null; return; }
       s.on = true;
       s.x0 = e.clientX; // start following from here, so the panel does not jump by the 10px dead zone
       try { s.el.setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the swipe still follows the moves it gets */ }
