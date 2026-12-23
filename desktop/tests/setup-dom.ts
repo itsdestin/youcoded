@@ -24,8 +24,11 @@ afterEach(async () => {
   const { cleanup } = await import('@testing-library/react');
   cleanup();
   // WHY: recovery deliberately survives a React unmount. Tests still need independent windows.
-  const { flushRecoveryDrafts } = await import('../src/renderer/state/draft-recovery');
+  const { flushRecoveryDrafts, recoveryDraftIds, clearRecoveryDraft } = await import('../src/renderer/state/draft-recovery');
   flushRecoveryDrafts();
+  // A save the store refused stays in memory (Node 26 leaves jsdom without localStorage), so the next test would read it.
+  try { for (const prefix of ['', 'composer:']) for (const id of recoveryDraftIds(prefix)) clearRecoveryDraft(prefix + id); }
+  catch { /* a test may mock the draft store */ }
   try {
     for (const key of Object.keys(window.sessionStorage)) {
       if (key.startsWith('youcoded-draft-v1:')) window.sessionStorage.removeItem(key);
