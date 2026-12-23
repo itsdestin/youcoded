@@ -552,22 +552,6 @@ export class MeshProject {
   // ---- large files: what waits, what can be served, putting an arrived one in place (files/large-fetch.ts drives these) -------------------------------------
   get largeDir(): string { return path.join(this.meshDir, 'large'); }
   private async headNotes(): Promise<Awaited<ReturnType<LargeStage['notesOf']>>> { const head = await this.head(); return head ? this.large.notesOf(head) : new Map(); }
-  /** Delete a file that has not arrived here, as the person asked: the next round records it for every device. False: it is not one that is waiting. */
-  async deleteMissing(rel: string): Promise<boolean> {
-    const done = await this.serial(async () => {
-      await this.loadState();
-      const held = { ...this.state.held };
-      if (held[rel]?.why !== 'arriving' || await this.away(rel) || await this.lstatOrNull(path.join(this.root, rel))) return false;
-      await this.here.add(rel); await this.here.save();   // the person's word stands in for having seen it here (files/here.ts)
-      await this.sgit.run(['update-index', '--force-remove', '--', rel]);
-      delete held[rel];
-      await this.saveHeld(held);
-      return true;
-    });
-    if (done) { await this.pump(); this.o.onArriving?.(this.o.projectId); }
-    return done;
-  }
-
   /** A folder was renamed or moved outside the app: the files waiting under its old name follow it, when every file that WAS here under it is now under one new folder. Anything less and they stay. */
   private async followMoves(head: string | null): Promise<void> {
     const arriving = Object.entries(this.state.held ?? {}).filter(([, h]) => h.why === 'arriving');

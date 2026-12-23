@@ -130,18 +130,6 @@ describe('files that are not here, as the person handles them', () => {
     expect(has(w, 'A', 'docs/v.mp4', v)).toBe(true);
   }, 900_000);
 
-  it('deleting a file the phone does not have deletes it everywhere, and it stays deleted after a restart', async () => {
-    const w = await phone(); const v = big();
-    fs.writeFileSync(file(w, 'A', 'v.mp4'), v); await sync(w);
-    expect(await w.devs.get('B')!.project.deleteMissing('v.mp4')).toBe(true);
-    await sync(w);
-    expect(fs.existsSync(file(w, 'A', 'v.mp4'))).toBe(false);
-    await w.device('B'); await sync(w);
-    expect(w.files('B')).toEqual(w.files('A'));
-    expect(fs.existsSync(file(w, 'A', 'v.mp4'))).toBe(false);
-    expect(await w.devs.get('B')!.project.deleteMissing('seed.txt')).toBe(false);
-  }, 900_000);
-
   it('stop means stop: nothing starts again by itself, and asking again goes on from there', async () => {
     const w = await world(); const v = randomBytes(12_000_000);
     const t = w.devs.get('B')!.transport.large;
