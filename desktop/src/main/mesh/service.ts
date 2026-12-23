@@ -2965,7 +2965,6 @@ export class MeshService {
   readonly #erasing = new Set<string>();
   private makeEraser(store: ChatStore): Eraser {
     const roots = this.o.chatRoots ?? [];
-    // (cannot tell counts as open: a left file is looked at again)
     const own = async (chat: string): Promise<string[]> => {
       const p = splitChatId(chat); if (!p) return [];
       const ids = new Set([p.id, ...this.localIdsOf(chat)]); const out = new Set<string>();
@@ -2987,7 +2986,7 @@ export class MeshService {
       },
       chatFiles: own,
       sideFiles: async (chat, file) => new Map([...(await listSide({ chat, roots, file })).list].map(([k, f]) => [k, f.file])),
-      inUse: (chat) => this.chatInUse(chat),
+      inUse: (chat) => this.chatInUse(chat),   // cannot tell counts as open: the file is left, and looked at again
       catchUp: async () => { await this.#feed?.poke(); },
       refollow: (chat) => this.#feed?.refollow(chat), step: this.o.eraseStep,
     });

@@ -135,9 +135,16 @@ export class Eraser {
     const named = new Set(Object.keys(flags).filter((n) => n.startsWith(ERASE)).map((n) => n.split(':')[1]));
     const had = await this.#note(chat);
     if (!named.size && !had) return;
+    const chatWires = (): Buffer[] => d.rep.versions().filter((w) => d.rep.describe(w)?.chatId === chat);
+    // WHY a signature: this runs on every tick; reading the chat files again is only worth it when a flag, a copy, a file or "is it open" changed
+    const signature = async (): Promise<string> => JSON.stringify([Object.keys(flags).filter((n) => n.startsWith(ERASE) || n.startsWith(KEPT)).sort(), d.inUse(chat),
+      await Promise.all(chatWires().map((w) => d.rep.localId(w).then((l) => d.store.head(l)).then((h) => h.hash, () => '-'))),
+      await Promise.all([...await d.chatFiles(chat), ...await walk(path.join(d.sideDir, 'files', sideChatDir(chat)))].map((f) => fsp.stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}`, () => f)))]);
+    const seen = await signature();
+    if (this.#seen.get(chat) === seen) return;
     await d.catchUp();
     flags = await d.flags(chat);
-    const wires = d.rep.versions().filter((w) => d.rep.describe(w)?.chatId === chat);
+    const wires = chatWires();
     const runtime = d.rep.describe(wires[0] ?? Buffer.alloc(0))?.runtime ?? 'claude-code';
 
     // a version written on since it was deleted comes back
@@ -149,11 +156,6 @@ export class Eraser {
       note.versions = note.versions.filter((v) => !revived.includes(v)); note.lines = []; note.keys = []; note.left = {};
       await this.#save(note);
     }
-
-    const seen = JSON.stringify([Object.keys(flags).filter((n) => n.startsWith(ERASE) || n.startsWith(KEPT)).sort(),
-      await Promise.all(wires.map(async (w) => d.rep.localId(w).then((l) => d.store.head(l)).then((h) => h.hash, () => '-'))),
-      await Promise.all([...await d.chatFiles(chat), ...await walk(path.join(d.sideDir, 'files', sideChatDir(chat)))].map((f) => fsp.stat(f).then((s) => `${f}:${s.size}:${s.mtimeMs}`, () => f)))]);
-    if (this.#seen.get(chat) === seen) return;
 
     const copies = new Map<string, Copy>();
     for (const w of wires) {
@@ -260,7 +262,7 @@ export class Eraser {
     await this.#eraseCopies(chat, targets, wires, gone, mark, step);
     d.refollow(chat);
     step('done');
-    if (!files.some((f) => !f.remove)) this.#seen.set(chat, seen);   // (a file left in use is looked at again)
+    this.#seen.set(chat, seen);   // (what this pass changed makes the next one look once more)
   }
 
   async #eraseCopies(chat: string, targets: Set<string>, wires: Buffer[], gone: Set<string>, mark: (l: Uint8Array) => string, step: (n: string) => void): Promise<void> {
