@@ -63,7 +63,7 @@ function ArtifactListItemImpl({ artifact, projectRoot, isActive, isDeleted, sess
           <CloseButton
             // w-6 h-6 survives as a className override: hover-revealed row affordance,
             // sized to the row rather than the standard 28px panel-header closer.
-            className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-6 h-6 rounded-md"
+            className="touch-reveal absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-6 h-6 rounded-md"
             label={`Remove ${fileName} from this list`}
             onClick={(e) => { e.stopPropagation(); onRemoveId(artifact.id); }}
           />
