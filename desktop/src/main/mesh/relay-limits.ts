@@ -28,3 +28,5 @@ export const RELAY_BULK_FLOOR = 12;
 export const RELAY_HOLD_FLOOR = 25;
 /** Fetches of the chat log ("who has which chat") that go out per window even when this device's share is used up. */
 export const RELAY_NEWS_FLOOR = 20;
+/** Stored messages someone is waiting for (a line just typed, a chat moving here) that go out per window even when copying has used the whole share. Under the same headroom as the news fetches. */
+export const RELAY_URGENT_HOLDS = 5;
