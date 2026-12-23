@@ -47,7 +47,10 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
       const result: any = await (confirmed ? mp.update(id, kind, true) : mp.update(id, kind));
       if (result?.needsOk) setAsking(result.needsOk);
       else if (result && result.ok === false) setError(result.error || NO_REASON);
-      else if (result?.keptCopy) announceKept(asking?.name ?? id);
+      else if (result?.keptCopy) {
+        const listed = kind === 'theme' ? mp.themeEntries?.find((t) => t.slug === id)?.name : mp.skillEntries?.find((s) => s.id === id)?.displayName;
+        announceKept(asking?.name ?? listed ?? id);
+      }
     } catch (err: any) {
       // Repeat it beside the pressed button.
       setError(err?.message || NO_REASON);

@@ -93,8 +93,8 @@ export default function MarketplaceDetailOverlay({
         updateAvailable={!!mp.updateAvailable[target.id]}
         onNavigate={onNavigate}
         member={member}
-        // benign: a failed install is kept in installError and shown on this page
         // With the bundle already in part, "all of it" means the rest of that bundle.
+        // benign: a failed install is kept in installError and shown on this page
         onInstall={() => (bundleId && mp.packages[bundleId]?.parts ? mp.installSkill(bundleId, '*') : mp.installSkill(entry.id)).catch(() => undefined)}
         // benign: a failed install is kept in installError and shown on this page
         onInstallPart={ref && bundleId ? () => mp.installSkill(bundleId, ref).catch(() => undefined) : undefined}
@@ -348,7 +348,7 @@ function SkillDetail({
   const sections: DetailSection[] = [];
   // Before the description, open in every layout: read what it can do, then decide.
   if (catalog) sections.push({ id: "can-do", label: "What this can do", node: <CapabilityList catalog={catalog} />, side: true });
-  // WHY first in the reading column: (pages sharing, round 4 drawings): the photo-only build can show a DRAWN "Includes a page" card so it is seen without scrolling. Always null in the real app.
+  // Photo-only build: a drawn "Includes a page" card, first so it is seen. Always null in the real app.
   if (pagePart) sections.push({ id: "includes-page", label: "Includes a page", node: pagePart });
   sections.push({
     id: "about",

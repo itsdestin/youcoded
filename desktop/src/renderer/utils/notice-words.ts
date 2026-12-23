@@ -61,6 +61,8 @@ export const NOTHING_TO_COMPACT = 'Nothing to compact yet — there needs to be 
 /** The too-long card's Summarise, with everything already kept. Claims no cause: the message or the model's own
  *  instructions can each be what does not fit. */
 export const NOTHING_OLDER_TO_SUMMARISE = 'There’s nothing older left to summarise. Send a shorter message, or pick a model with more room.';
+/** /skill while messages sit held after a failed reply. */
+export const MESSAGES_WAITING = 'Your earlier messages are still waiting to be sent. Send or remove them, then start the skill again.';
 export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, or it only works in Claude Code chats. Browse the marketplace to install skills.";
 
 // ---- /compact or /clear failed after it ran (the in-chat card) ----
