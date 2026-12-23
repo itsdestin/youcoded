@@ -151,6 +151,15 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/resume', 'dialog'),
   { ...chat('chat/resume#failed', 'dialog'), params: { resumeNotice: 'failed' } },
   { ...chat('chat/resume#unavailable', 'dialog'), params: { resumeNotice: 'unavailable' } },
+  // Searching inside chats: a name match with chats that only mention it, then nothing, still reading, and failed.
+  { ...chat('chat/resume#search', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'chat' }], waitMs: 1200 },
+  // Opening a chat that matched by what was said: the preview lands on that message, words highlighted.
+  { ...chat('chat/resume#search-preview', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }, 'theme contrast pass'], waitMs: 1500 },
+  { ...chat('chat/resume#search-none', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'zebra' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-building', 'dialog'), params: { contentSearch: 'building' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-failed', 'dialog', 'error-state'), params: { fail: 'chatsearch.search' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'scroll' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }], waitMs: 1200 },
+  { ...chat('chat/resume#tags-menu', 'dialog'), open: ['Tags'] },
   { ...chat('chat/handoff', 'view'), session: 'wb-1' },
   { ...chat('chat/handoff#note', 'view'), session: 'wb-1', params: { handoffNote: '1' } },
   { ...chat('chat/resume#stress', 'dialog'), scenario: 'stress' },

@@ -5,6 +5,7 @@ import { useEscClose } from '../../hooks/use-esc-close';
 import type { TagRecord } from '../../../shared/tags';
 import { DEFAULT_TAG_COLOR } from '../../../shared/tags';
 import type { TagRegistryApi } from '../../hooks/useTagRegistry';
+import { formatFullDateTime } from '../../utils/format-time';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError, InputGroup, SectionLabel, SettingRow, Textarea, Toggle } from '../ui';
 import { ChipAction, TagWord, mix } from './TagChip';
 import { NewTagFields, TagFields } from './TagCloud';
@@ -25,12 +26,14 @@ type Props = {
   complete: { done: boolean; onComplete: (next: boolean) => void };
   /** The chat behind these details, for "Save as document". */
   chat?: SaveChatTarget & { title?: string };
+  /** A past conversation's last activity, shown exactly: a phone has no hover to ask the card for it. */
+  lastActive?: number | string;
 };
 
 export function SessionDetails(p: Props) {
   return (
     <div className="flex flex-col gap-4">
-      <SessionHeaderCard name={p.name} onRename={p.onRename} note={p.note} onNote={p.onNote} />
+      <SessionHeaderCard name={p.name} onRename={p.onRename} note={p.note} onNote={p.onNote} lastActive={p.lastActive} />
       <SessionTagsCard {...p} />
       <SessionListsCard pin={p.pin} complete={p.complete} />
       {p.chat && <SaveChatCard key={p.chat.sessionId} chat={p.chat} title={p.chat.title ?? p.name ?? 'Chat'} />}
@@ -75,10 +78,12 @@ function CompleteGlyph({ done, className = '' }: { done: boolean; className?: st
  * The project card's title recipe. Without `onNote` the name shows alone, so nothing suggests
  * an unreadable note is empty or editable.
  */
-export function SessionHeaderCard({ name, onRename, note, onNote, children }: { name?: string; onRename?: () => void; note: string; onNote?: (t: string) => void; children?: ReactNode }) {
+export function SessionHeaderCard({ name, onRename, note, onNote, children, lastActive }: { name?: string; onRename?: () => void; note: string; onNote?: (t: string) => void; children?: ReactNode; lastActive?: number | string }) {
+  const when = formatFullDateTime(lastActive);
   return (
     <div className={`${CARD_LEVEL_1} p-4`}>
       <NoteBlock name={name} onRename={onRename} note={note} onNote={onNote} />
+      {when && <div className="mt-2 text-xs text-fg-muted">Last active {when}</div>}
       {/* A notice about this session sits inside its card. */}
       {children && <div className="mt-3 space-y-2">{children}</div>}
     </div>

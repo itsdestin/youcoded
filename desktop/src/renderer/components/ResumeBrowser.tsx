@@ -3,7 +3,7 @@ import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import { Scrim, OverlayPanel, CONTENT_Z } from './overlays/Overlay';
 import { ScreenNotice, type ScreenNoticeData } from './ScreenNotice';
-import { Button, Dialog, Toggle, LoadingState, EmptyState, ErrorState, FilterChip, FilterMenuChip, Checkbox, CheckboxMark, SearchFilterPill, SectionLabel } from './ui';
+import { Button, CloseButton, Dialog, Toggle, LoadingState, EmptyState, ErrorState, FilterChip, FilterMenuChip, Checkbox, CheckboxMark, SearchFilterPill, SectionLabel } from './ui';
 import SessionRenameDialog from './SessionRenameDialog';
 import { namingApi } from './assistant-settings/naming-api';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
@@ -22,6 +22,8 @@ import {
   groupSessions,
   getAvailableProjects,
   pickLabel,
+  splitSearchResults,
+  PINNED_FILTER,
   type FilterState,
   type FlagName,
 } from './resume-browser-filters';
@@ -38,6 +40,8 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
+import { useContentSearch } from './resume-browser/use-content-search';
+import { SearchSnippet } from './resume-browser/SearchSnippet';
 
 // ── The conversation preview panel ──────────────────────────────────────────
 // The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
@@ -265,7 +269,7 @@ const RowMemo = React.memo(
 // it on screen is a paint, and hidden text is out of tab order and
 // find-in-page. Addressed by primitives so a keystroke in the search box
 // re-renders no layer — and so re-reads nothing.
-const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, projectSlug, visible, onSettled, onGone, topInset, onTopReserved }: {
+const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, projectSlug, visible, onSettled, onGone, topInset, onTopReserved, matchAnchor, matchWords }: {
   id: string;
   provider: ChatsearchProvider;
   title: string;
@@ -276,6 +280,9 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
   /** The floating card's measured height (see SessionPreviewPane). */
   topInset: number;
   onTopReserved: (id: string, reserved: boolean) => void;
+  /** Set when the row matched only by what was said (see SessionPreviewPane). */
+  matchAnchor?: string;
+  matchWords?: string;
 }) {
   useEffect(() => () => onGone(id), [id, onGone]);
   const onReserved = useCallback((reserved: boolean) => onTopReserved(id, reserved), [id, onTopReserved]);
@@ -284,7 +291,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
     // screen from the hidden ones (see onPreviewScroll).
     <div className="absolute inset-0 flex flex-col" data-preview-id={id} style={{ visibility: visible ? 'visible' : 'hidden' }}>
       {visible && <ScreenMark name="chat/resume/preview" />}
-      <SessionPreviewPane provider={provider} id={id} title={title} projectSlug={projectSlug} onSettled={onSettled} backdrop={false} topInset={topInset} onTopReserved={onReserved} active={visible} />
+      <SessionPreviewPane provider={provider} id={id} title={title} projectSlug={projectSlug} onSettled={onSettled} backdrop={false} topInset={topInset} onTopReserved={onReserved} active={visible} matchAnchor={matchAnchor} matchWords={matchWords} />
     </div>
   );
 });
@@ -619,6 +626,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const organizeTarget = (organizeId ?? cloneOrganizeId) ? sessions.find((x) => x.sessionId === (organizeId ?? cloneOrganizeId)) ?? null : null;
   useScreenOpen('chat/resume/organize', () => { const first = filteredRef.current[0]; if (first) setOrganizeId(first.sessionId); }, undefined, !welcomeBack);
 
+  // Words inside chats, asked of the computer; names and tags match here at once. Not on Welcome back: no search box.
+  const content = useContentSearch(search, open && !welcomeBack);
+  const contentWords = content.terms.join(' ');
+  const tagLabelById = useMemo(() => Object.fromEntries(registry.tags.map((t) => [t.id, t.label])), [registry.tags]);
+
   const filtered = useMemo(() => {
     // Welcome back shows exactly the conversations that were open — completed
     // ones included, since marking one complete here must not make it vanish
@@ -632,10 +644,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       stickyComplete,
       selectedProjects,
       selectedTagIds,
-      tagLabelById: Object.fromEntries(registry.tags.map((t) => [t.id, t.label])),
+      tagLabelById,
+      contentHits: content.hits,
     };
     return applyFilters(sessions, state);
-  }, [wb, launched, sessions, search, showComplete, stickyComplete, selectedProjects, selectedTagIds, registry.tags]);
+  }, [wb, launched, sessions, search, showComplete, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, content.hits]);
 
   // Every resumable row starts ticked (Q-ticks: "All ticked"), once, when the
   // list first arrives. A row that cannot be resumed here (folder not on this
@@ -742,6 +755,16 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return sortSessions(filtered, sortDir);
   }, [filtered, sortDir]);
 
+  // Searching: detail matches first, then the chats that only mention it (resume-browser-filters).
+  const found = useMemo(
+    () => (search.trim() ? splitSearchResults(filtered, sortDir, search, tagLabelById, content.hits) : null),
+    [filtered, sortDir, search, tagLabelById, content.hits],
+  );
+  const insideHits = useMemo(
+    () => new Map((found?.inside ?? []).map((s) => [s.sessionId, content.hits.get(s.sessionId)])),
+    [found, content.hits],
+  );
+
   // Both modes flatten into ONE ordered list of headers + rows, so the reveal window is mode-agnostic.
   const items = useMemo<ListItem[]>(() => {
     if (grouped) {
@@ -758,8 +781,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       }
       return out;
     }
-    return flatSorted.map((s) => ({ kind: 'row' as const, session: s, showPath: true }));
-  }, [grouped, flatSorted]);
+    const row = (s: PastSession) => ({ kind: 'row' as const, session: s, showPath: true });
+    if (found?.inside.length) {
+      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found in your messages', first: found.details.length === 0 };
+      return [...found.details.map(row), header, ...found.inside.map(row)];
+    }
+    return flatSorted.map(row);
+  }, [grouped, flatSorted, found]);
 
   // Reset the window to the top whenever the user changes WHAT THEY ARE LOOKING
   // FOR — a new search, filter, or sort order is a new list, and it should start
@@ -792,6 +820,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return m;
   }, [countable]);
 
+  const pinnedCount = useMemo(() => countable.filter((s) => s.flags?.priority).length, [countable]);
+
   // Chip labels: nothing picked → the category; one picked → its name; more →
   // the category and a count (design guide G-19: label, space, numeral — never
   // parentheses). The old 2–3 → comma-joined names made one chip as wide as the
@@ -804,7 +834,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   }, [selectedProjects, availableProjects]);
   const liveTags = useMemo(() => registry.tags.filter((t) => !t.archived), [registry.tags]);
   const tagsLabel = useMemo((): React.ReactNode => {
-    const picked = [...selectedTagIds].map((id) => liveTags.find((t) => t.id === id)?.label ?? id);
+    const picked = [...selectedTagIds].map((id) => (id === PINNED_FILTER ? 'Pinned' : liveTags.find((t) => t.id === id)?.label ?? id));
     return <PickLabel {...pickLabel('Tags', picked)} />;
   }, [selectedTagIds, liveTags]);
 
@@ -1002,7 +1032,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const renderStamp = {};
   const rowDeps = (s: PastSession, showPath: boolean): readonly unknown[] => {
     const opened = organizeId === s.sessionId || expandedId === s.sessionId;
-    return [s, showPath, previewOn, previewOn && previewId === s.sessionId, registry.byId, !!namingApi(), opened ? renderStamp : null, ticked.has(s.sessionId), needsModel.has(s.sessionId)];
+    const hit = insideHits.get(s.sessionId);
+    return [s, showPath, previewOn, previewOn && previewId === s.sessionId, registry.byId, !!namingApi(), opened ? renderStamp : null, ticked.has(s.sessionId), needsModel.has(s.sessionId), hit, hit ? contentWords : ''];
   };
 
   const handleConfirmResume = async (s: PastSession) => {
@@ -1172,6 +1203,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               corner icons, not a chip. Complete has no chip: its state is the hide
               icon on the right of this row. */}
           <SessionCardTags session={s} tagsById={registry.byId} className={ICON_GUTTER} />
+          {/* Why this row is here, when nothing on the card says so. Not on the preview's header copy. */}
+          {!clone && insideHits.get(s.sessionId) && <SearchSnippet text={insideHits.get(s.sessionId)!.snippet} terms={content.terms} />}
           {/* Bottom line: one dotted trail of context (project, model, size) on the left, timestamp on the right.
               The model sits inside the trail because it is a fact about the conversation, not part of the timestamp.
               Segments joined by "·" rather than a template string, because two are conditional. The timestamp is
@@ -1366,6 +1399,25 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               className="layer-surface w-52 max-w-[calc(100vw-1rem)] overflow-hidden"
               style={{ position: 'fixed', top: tagsDropdownPos.top, left: tagsDropdownPos.left, zIndex: 60 }}
             >
+              {/* Pinned is a flag, not a tag, but this is where a person looks to narrow to it. */}
+              <div role="listbox" aria-multiselectable aria-label="Filter by pinned" className="pt-1">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selectedTagIds.has(PINNED_FILTER)}
+                  onClick={() => setSelectedTagIds((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(PINNED_FILTER)) next.delete(PINNED_FILTER); else next.add(PINNED_FILTER);
+                    return next;
+                  })}
+                  className={MENU_ROW}
+                >
+                  <CheckboxMark checked={selectedTagIds.has(PINNED_FILTER)} />
+                  <PinIcon className="w-3 h-3 text-fg-2" />
+                  <span>Pinned</span>
+                  <span className="ml-auto text-2xs text-fg-muted shrink-0 tabular-nums">{pinnedCount}</span>
+                </button>
+              </div>
               {/* A failed tag read is not "No tags yet". */}
               {registry.error && registry.tags.length === 0 ? (
                 <div className="px-3 py-3">
@@ -1443,6 +1495,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           <SessionDetails
             name={organizeTarget.name || 'Untitled'}
             chat={{ sessionId: organizeTarget.sessionId, provider: organizeTarget.provider, projectSlug: organizeTarget.projectSlug }}
+            // A phone has no hover, so the exact date lives here.
+            lastActive={organizeTarget.lastModified}
             onRename={() => setRenameSession(organizeTarget)}
             appliedIds={new Set(organizeTarget.tags ?? [])}
             onToggleTag={(tagId, next) => toggleTag(organizeTarget.sessionId, tagId, next)}
@@ -1467,7 +1521,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
           // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
           className={`w-full pointer-events-auto flex flex-col ${previewOn
-            ? 'max-w-[1000px] h-[76vh]'
+            ? 'max-w-250 h-[76vh]'
             : 'max-w-md max-h-[70vh] max-sm:max-h-[calc(100dvh-3rem)]'}`}
           style={{ position: 'relative', zIndex: 'auto' }}
           onClick={(e) => e.stopPropagation()}
@@ -1521,6 +1575,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                   onChange={setShowComplete}
                   aria-label="Show complete"
                 />
+                <CloseButton onClick={onClose} className="-mr-2" />
               </div>
             </div>
             {/* Phones get the shared search pill with its docked filter button (opens the filter panel); desktop
@@ -1576,6 +1631,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
           {/* Between filters and list, where the person is looking when a Resume press fails. */}
           {notice && <ScreenNotice className="px-4 pb-2" notice={notice} onDismiss={onNoticeDismiss} />}
+          {/* Searching inside chats: what is still to come, or why it did not. Name matches stay listed below. */}
+          {content.building && <p role="status" className="px-4 pt-2 pb-1 text-xs text-fg-muted">Still searching older chats…</p>}
+          {content.error !== null && (
+            <ErrorState className="mx-4 my-2" mode="recoverable" variant="inline"
+              message={content.error ? `Couldn\u2019t search inside chats: ${content.error}` : 'Couldn\u2019t search inside chats.'}
+              onRetry={content.retry} />
+          )}
 
               {/* Session list */}
               {/* No flex-1: OverlayPanel only has max-h (indefinite height), which breaks
@@ -1607,6 +1669,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 ) : (
                   <ErrorState className="mx-4" mode="recoverable" message="Couldn\u2019t load your conversations." onRetry={loadSessions} variant="inline" />
                 )
+              ) : filtered.length === 0 && content.pending ? (
+                // Not "no match" yet: the messages have not answered.
+                <p role="status" className="px-4 py-6 text-center text-xs text-fg-muted">Searching inside chats…</p>
+              ) : filtered.length === 0 && content.building ? (
+                // Nor while older chats are still being read: the line above already says so.
+                null
               ) : filtered.length === 0 ? (
                 <EmptyState
                   message={search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
@@ -1733,6 +1801,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                         onGone={onPreviewGone}
                         topInset={headerHeight}
                         onTopReserved={onTopReserved}
+                        matchAnchor={insideHits.get(id)?.anchor}
+                        matchWords={insideHits.get(id) ? contentWords : undefined}
                       />
                     ) : null;
                   })}

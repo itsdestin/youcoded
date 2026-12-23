@@ -7,6 +7,7 @@ import { signInFailureText } from '../saved-computer-notices';
 import { PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from '../computer-answers';
 import type { SignInFailure } from '../remote-shim';
 import { Button, CARD_LEVEL_1, TextInput, Dialog, SettingRow, Callout, ErrorState, FieldError, SectionLabel } from './ui';
+import { PasswordBox } from './remote/PasswordReveal';
 
 interface PairedDevice {
   name: string;
@@ -336,15 +337,12 @@ export default function ConnectToDesktopButton() {
                       </div>
                       <div>
                         <label className="text-xs font-medium text-fg-muted block mb-1">Password</label>
-                        <TextInput
+                        <PasswordBox
                           ref={passwordRef}
-                          size="sm"
-                          type="password"
                           value={formPassword}
                           onChange={e => setFormPassword(e.target.value)}
                           placeholder="Remote access password"
                           aria-label="Remote access password"
-                          className="w-full"
                         />
                         {passwordError && <FieldError as="p" size="2xs">{passwordError}</FieldError>}
                       </div>

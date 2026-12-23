@@ -70,6 +70,7 @@ import { voiceChannels } from './voice';
 import { socialChannels } from './social';
 import { officeChannels } from './office';
 import { networkChannels } from './network';
+import { chatImportChannels } from './chat-import';
 
 export type { MainChannelCtx, MainChannelDef } from './channel-def';
 
@@ -137,6 +138,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...voiceChannels,
   ...socialChannels,
   ...officeChannels,
+  ...chatImportChannels,
   ...networkChannels,
 ];
 
