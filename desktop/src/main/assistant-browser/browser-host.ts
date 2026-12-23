@@ -145,7 +145,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
         await service.closeSession(c.sessionId, c.forget);
         if (c.forget) env.policy.forget(c.sessionId);
         return true;
-      case 'download': installer.start(); return info();
+      case 'download': installer.start(); service.answerDownloadOffers(); return info();
       case 'cancel-download': installer.cancel(); return true;
       case 'open': {
         // The person's own choice of address: a home-network one is granted for this chat without a card; a

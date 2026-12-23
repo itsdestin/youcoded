@@ -189,6 +189,18 @@ describe('Browser panel', () => {
       expect(b.bridge.open.mock.calls).toEqual([[{ sessionId: 's1', address: 'library.example.org' }]]);
     });
 
+    const asking = { ...none, prompt: { kind: 'no-browser' as const, id: 'p9', message: 'YouCoded can download a browser.' } };
+    it.each([['terminal view', true, false], ['expanded', false, true]])('the assistant\'s own offer can be declined in the panel (%s)', async (_n, chatHidden, expanded) => {
+      const b = installBrowserBridge();
+      setBrowserState(asking);
+      openBrowserPane('s1');
+      if (expanded) toggleBrowserExpanded('s1');
+      render(<ChatProvider><BrowserPanel sessionId="s1" chatHidden={chatHidden} /></ChatProvider>);
+      expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Not now' })); });
+      expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p9', 'no');
+    });
+
     it('says when the download failed and tries it again', () => {
       const b = installBrowserBridge();
       setBrowserState({ ...none, installError: 'ECONNRESET' });

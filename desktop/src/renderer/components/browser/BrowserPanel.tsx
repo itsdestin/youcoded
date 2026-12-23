@@ -631,6 +631,9 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
   const zoom = useMemo(() => (zoomPercent === undefined ? null : { percent: zoomPercent, auto: !!zoomAuto }), [zoomPercent, zoomAuto]);
   // With no browser on the computer: when its download finishes, open what was asked for.
   const noBrowser = state?.run === 'error' && state.errorCode === 'no-browser';
+  // The assistant is waiting on "no browser": that card carries Download AND Not now, so it replaces the panel's own offer.
+  const offering = state?.prompt?.kind === 'no-browser';
+  const panelAsks = narrow || expanded || !!chatHidden;
   const installPhase = info?.install.phase;
   const phaseBefore = useRef(installPhase);
   useEffect(() => {
@@ -689,7 +692,9 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
 
   let body: React.ReactNode;
   let showingPicture = false;
-  if (noBrowser) {
+  if (noBrowser && panelAsks && offering) {
+    body = null;
+  } else if (noBrowser) {
     body = (
       <div className="m-3">
         {state!.downloadPercent != null ? <BrowserDownloadProgress percent={state!.downloadPercent} />
@@ -807,7 +812,7 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
       {state?.sandboxOff && state.run === 'running' && !myChrome && !sandboxNoticeHidden && (
         <SandboxNotice onDismiss={() => { sandboxNoticeDismissedThisLaunch = true; setSandboxNoticeHidden(true); }} />
       )}
-      {(narrow || expanded || chatHidden) && !noBrowser && <BrowserAskCard sessionId={sessionId} inPanel />}
+      {panelAsks && (!noBrowser || offering) && <BrowserAskCard sessionId={sessionId} inPanel />}
       {body}
       {state?.dialog && <PageQuestion key={state.dialog.id} sessionId={sessionId} question={state.dialog} />}
       <Dialog

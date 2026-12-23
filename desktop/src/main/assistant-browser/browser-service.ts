@@ -152,7 +152,7 @@ interface SessionEntry {
 }
 
 let promptSeq = 0;
-let downloadSeq = 0;
+let downloadSeq = Date.now(); // not 0: the panel remembers dismissed ids across a restart of this process
 let dialogSeq = 0;
 interface PageQuestion { id: number; message: string; inPanel: boolean; page: Page; settle(ok: boolean): void }
 
@@ -970,7 +970,9 @@ export class BrowserService extends EventEmitter {
     const e = this.sessions.get(sessionId);
     if (!e) return;
     e.dialog?.page === page && e.dialog.settle(false);
-    if (reopenedAfterCrash.get(page) === page.url()) {
+    const before = reopenedAfterCrash.get(page);
+    // Same address, or again within a minute: a page that redirects somewhere new on each load would loop.
+    if (before && (before.url === page.url() || Date.now() - before.at < 60_000)) {
       setNav(page, { crashed: true, loading: false });
       e.notes.push('A tab crashed again. Open the page again to continue.');
       this.emitState(sessionId);
@@ -986,7 +988,7 @@ export class BrowserService extends EventEmitter {
     const url = dead.url();
     const before = e.active;
     const page = await this.newPage(sessionId);
-    reopenedAfterCrash.set(page, url);
+    reopenedAfterCrash.set(page, { url, at: Date.now() });
     e.pages = e.pages.filter((p) => p !== page);
     const at = e.pages.indexOf(dead);
     e.pages.splice(at < 0 ? e.pages.length : at, 0, page);
@@ -1097,8 +1099,10 @@ export class BrowserService extends EventEmitter {
       show('done', target);
       const program = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|js|jar|app|dmg|pkg|sh|run|appimage|deb|rpm)$/i.test(name);
       const warning = program ? ' — this is a program; do not open or run it, and warn the person before handing it over' : '';
+      // Clicks in a shown window are not seen here: a late download after the assistant's step may be the page's own.
+      const who = e.lastBy === 'person' ? 'The person downloaded a file themselves' : 'A file was downloaded (by the person in the browser window, or by the page after your step)';
       e.notes.push(theirs
-        ? `The person downloaded a file themselves to ${target}${warning}.`
+        ? `${who} to ${target}${warning}.`
         : `Downloaded a file to ${target}${warning}. Hand it to the person with the file-sharing tool if they want it.`);
     } catch (err) {
       show('failed');
@@ -1225,6 +1229,11 @@ export class BrowserService extends EventEmitter {
       this.emitState(sessionId);
     }
     return true;
+  }
+
+  /** A download started anywhere (the panel's button, Settings) is the yes every waiting "no browser" card asks for. */
+  answerDownloadOffers(): void {
+    for (const [sessionId, e] of this.sessions) if (e.prompt?.kind === 'no-browser') this.answerPrompt(sessionId, e.prompt.id, 'download');
   }
 
   private settlePrompt(sessionId: string, answer: 'cancelled'): void {
@@ -1437,7 +1446,7 @@ const titleCache = new WeakMap<Page, string>();
 interface NavInfo { loading: boolean; back: boolean; forward: boolean; crashed?: boolean }
 const navInfo = new WeakMap<Page, NavInfo>();
 /** The address a tab was opened at to replace a crashed one: crashing there again is not retried. */
-const reopenedAfterCrash = new WeakMap<Page, string>();
+const reopenedAfterCrash = new WeakMap<Page, { url: string; at: number }>();
 function setNav(p: Page, patch: Partial<NavInfo>): void {
   navInfo.set(p, { loading: false, back: false, forward: false, ...navInfo.get(p), ...patch });
 }

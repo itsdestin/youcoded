@@ -9,6 +9,7 @@ import { BrowserService, type BrowserServiceOptions } from '../src/main/assistan
 import { createBrowserHost } from '../src/main/assistant-browser/browser-host';
 import { BrowserPolicy, openForPerson, type RunnerEnv } from '../src/main/assistant-browser/browser-tool-runners';
 import type { MainToWorker, WorkerToMain } from '../src/main/assistant-browser/browser-protocol';
+import { BrowserInstaller } from '../src/main/assistant-browser/browser-installer';
 
 const roots: string[] = [];
 const services: BrowserService[] = [];
@@ -304,5 +305,28 @@ describe('the panel\'s live picture', () => {
     (service as any).retargetWatcher('s');
     await vi.waitFor(() => expect(sessions).toHaveLength(2));
     expect(page.closed).toBe(false);
+  });
+});
+
+describe('a browser download started while the assistant waits on "no browser"', () => {
+  it('answers the waiting offer, so the card goes and the assistant hears it', async () => {
+    const { service } = setup();
+    const answer = service.ask('s', { kind: 'no-browser', message: 'Download one?' }, { timeoutMs: 60_000 });
+    service.answerDownloadOffers();
+    expect(await answer).toBe('download');
+    expect(service.state('s').prompt).toBeNull();
+  });
+
+  it('the panel\'s and Settings\' Download button does that', async () => {
+    const start = vi.spyOn(BrowserInstaller.prototype, 'start').mockImplementation(() => {});
+    const answered = vi.spyOn(BrowserService.prototype, 'answerDownloadOffers');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-browser-host-'));
+    roots.push(root);
+    let receive: (e: { data: MainToWorker }) => void = () => {};
+    createBrowserHost({ postMessage: () => {}, on: (_e: string, fn: any) => { receive = fn; } } as any, root, { discover: async () => [], cliPath: '' });
+    receive({ data: { t: 'cmd', id: 1, command: { cmd: 'download' } } });
+    await vi.waitFor(() => expect(answered).toHaveBeenCalled());
+    expect(start).toHaveBeenCalled();
+    start.mockRestore(); answered.mockRestore();
   });
 });
