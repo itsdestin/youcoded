@@ -15,11 +15,13 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 // The answers go back through `updatedInput`. Words typed with nothing picked ARE the answer; typed beside a single
 // pick they ride along as a note; with several picks allowed they join the list. OTHER never reaches the model.
 
-export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
+export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFailed }: {
   tool: ToolCallState;
   requestId: string;
   onResponded?: () => void;
   onFailed?: () => void;
+  /** A specialist's own question names it. */
+  asker?: string;
 }) {
   // Fix: render (and echo back) the NORMALIZED questions, never the raw input —
   // see normalizeQuestions. Memoized so the array identity is stable for
@@ -152,7 +154,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        const to = e.key === 'ArrowDown' ? (focusedOption + 1) % optionCount : (focusedOption - 1 + optionCount) % optionCount;
+        const to = e.key === 'ArrowDown' ? (focusedOption + 1) % optionCount : (Math.max(focusedOption, 0) - 1 + optionCount) % optionCount;
         setFocusedOption(to);
         // Focus goes along with the highlight, as on a permission card: the message box takes an Enter that reaches
         // the page, so only a focused option hears it. Another card's focused option is left to that card.
@@ -193,9 +195,9 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
   return (
     <div ref={cardRef} data-ask-card>
       <div className="flex items-start gap-2 px-1.5 pt-0.5 pb-2.5 select-none">
-        <p id={`ask-q-${requestId}`} className="min-w-0 flex-1 text-sm leading-5 font-semibold text-fg break-words">{q.question}</p>
+        <p id={`ask-q-${requestId}`} className="min-w-0 flex-1 text-sm leading-5 font-semibold text-fg break-words">{q.question}{asker && <span className="block pt-1 text-xs leading-snug font-normal text-fg-2">{asker} is asking.</span>}</p>
         {place.count && <span className="text-xs leading-5 text-fg-dim tabular-nums whitespace-nowrap">{place.count}</span>}
-        <CloseButton size="icon-sm" label="Skip the questions" disabled={responding} onClick={() => void handleDeny()} />
+        <CloseButton size="icon-sm" label="Skip the questions" disabled={responding} onFocus={() => setFocusedOption(-1)} onClick={() => void handleDeny()} />
       </div>
       <div className="ask-panel p-1" role={q.multiSelect ? 'group' : 'radiogroup'} aria-labelledby={`ask-q-${requestId}`}>
         {q.options.map((opt, oi) => {

@@ -12,7 +12,7 @@ import { basename } from './tool-display';
 export const isCommand = (tool: ToolCallState) => (tool.toolName === 'Bash' || tool.toolName.endsWith('PowerShell')) && !describeChatsearchCall(tool);
 
 /** Our own name for the command, else the assistant's description, else how the command starts. */
-export function commandWords(tool: ToolCallState): string {
+function commandWords(tool: ToolCallState): string {
   const command = asString(tool.input.command);
   return (tool.toolName === 'Bash' && commandTitle(command)) || asString(tool.input.description).trim() || command.trim().split('\n')[0].slice(0, 200) || 'Run a command';
 }

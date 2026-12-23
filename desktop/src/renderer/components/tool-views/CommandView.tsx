@@ -1,5 +1,5 @@
 // An opened command: its parts on numbered lines, then its output as one more line that opens.
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ShellRunView, ToolCallState } from '../../../shared/types';
 import { commandLines } from '../../../shared/command-lines';
 import { declinedNote } from '../../../shared/declined-result';
@@ -63,8 +63,8 @@ function Output({ id, text, live, failed }: { id: string; text: string; live: bo
   const firstError = errors.size ? Math.min(...errors) : 0;
   const boxRef = useRef<HTMLDivElement>(null);
   const reveal = useChunkedReveal(lines, { resetKey: open ? 'open' : 'closed', rootRef: boxRef, active: open, chunk: FILE_BOX_CHUNK, firstChunk: Math.min(Math.max(FILE_BOX_CHUNK, firstError + 50), 2000) });
-  // Opens where it went wrong, or the reader would have to go looking for it.
-  useLayoutEffect(() => {
+  // Opens where it went wrong, or the reader would have to go looking for it. After useChunkedReveal's own scroll to the top.
+  useEffect(() => {
     const box = boxRef.current;
     const line = box?.querySelector<HTMLElement>('[data-error]');
     if (box && line && firstError > 5) box.scrollTop = line.offsetTop - 40;

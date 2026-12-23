@@ -19,7 +19,7 @@ describe('Antigravity permission card', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
   const ask = (suggestions?: string[]): ToolCallState => ({
-    id: 'tool-a', toolName: 'Bash', input: { command: 'ls' }, status: 'awaiting-approval', requestId: 'agy-req-1',
+    id: 'tool-a', toolName: 'Bash', input: { command: 'ls' }, status: 'awaiting-approval', requestId: 'agy:s1:1',
     ...(suggestions ? { permissionSuggestions: suggestions } : {}),
   } as unknown as ToolCallState);
   const renderCard = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
@@ -40,7 +40,7 @@ describe('Antigravity permission card', () => {
     renderCard(ask(['agy:always-allow']));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
-    expect(respond.mock.calls[0][0]).toBe('agy-req-1');
+    expect(respond.mock.calls[0][0]).toBe('agy:s1:1');
     expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' } });
     cleanup();
 
@@ -55,9 +55,9 @@ describe('Antigravity permission card', () => {
     renderCard(ask(['agy:always-allow']));
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     expect(respond).not.toHaveBeenCalled(); // first the card asks how much to allow, as a native one does
-    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^This exact command/ }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
-    expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
+    expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'], grantScope: 'exact' });
   });
 
   it('offers the same widths as a native card: the command\'s, and "only this file" or its folder; the choice travels with the answer', async () => {
@@ -105,10 +105,10 @@ describe('Antigravity permission card', () => {
     const actions: any[] = [];
     applyHookEvent({
       sessionId: 's1', type: 'PermissionRequest', timestamp: 1,
-      payload: { tool_name: 'Bash', tool_input: { command: 'ls' }, _requestId: 'agy-req-1', permission_suggestions: ['agy:always-allow'] },
+      payload: { tool_name: 'Bash', tool_input: { command: 'ls' }, _requestId: 'agy:s1:1', permission_suggestions: ['agy:always-allow'] },
     } as any, (a: any) => actions.push(a));
     const req = actions.find((a) => a.type === 'PERMISSION_REQUEST');
-    expect(req).toMatchObject({ requestId: 'agy-req-1', toolName: 'Bash', permissionSuggestions: ['agy:always-allow'] });
+    expect(req).toMatchObject({ requestId: 'agy:s1:1', toolName: 'Bash', permissionSuggestions: ['agy:always-allow'] });
   });
 });
 
@@ -121,9 +121,10 @@ describe('Antigravity question card', () => {
     const question = (options: string[]) => ({ question: 'Which one?', header: '', multiSelect: false, options: options.map((label) => ({ label })) });
     const tool = { toolUseId: 'call_1', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: 'agy:s1:1', input: { questions: [question(['red', 'blue']), question(['small', 'large'])] } } as unknown as ToolCallState;
     render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
-    fireEvent.click(screen.getByRole('button', { name: 'blue' }));
-    fireEvent.click(screen.getByRole('button', { name: 'small' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'blue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'small' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(respond.mock.calls[0]).toMatchObject(['agy:s1:1', { decision: { behavior: 'allow', updatedInput: { orderedAnswers: [{ answer: 'blue' }, { answer: 'small' }] } } }]);
   });
@@ -133,10 +134,9 @@ describe('Antigravity question card', () => {
     (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
     const input = { questions: [{ question: 'Which?', header: '', multiSelect: true, options: [{ label: 'Red' }, { label: 'Red, Blue' }] }] };
     render(<ChatProvider><ToolCard tool={{ toolUseId: 'c', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId, input } as unknown as ToolCallState} sessionId="s1" /></ChatProvider>);
-    fireEvent.click(screen.getByRole('button', { name: 'Red, Blue' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Other/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Red, Blue' }));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Red, but darker' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     const sent = respond.mock.calls[0][1].decision.updatedInput;
     const joined = 'Red, Blue, Red, but darker';

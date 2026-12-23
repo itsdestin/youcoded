@@ -138,9 +138,7 @@ function SubagentNote({ content, from, specialistName }: { content: string; from
 }
 
 // ---------------------------------------------------------------------------
-// Tool group — one bordered card containing compact rows, click-to-expand
-// per row. Mimics the ToolCard shell (border + rounded-lg + hover header)
-// at a smaller scale suited to a nested timeline.
+// Tool group — one slim box per step, as in the main chat's opened list (StepList).
 // ---------------------------------------------------------------------------
 
 function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { tools: ToolSegment[]; sessionId?: string; specialistName?: string; suppressAsk?: boolean }) {
@@ -168,15 +166,14 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
     () => setExpanded(new Set()),
   );
   return (
-    <div className="rounded-lg border border-edge bg-inset overflow-hidden">
-      {tools.map((t, i) => (
+    <div className="space-y-1">
+      {tools.map((t) => (
         <SubagentToolRow
           key={t.id}
           segment={t}
           expanded={expanded.has(t.id)}
           id={t.id}
           toggle={toggle}
-          separatorAbove={i > 0}
           sessionId={sessionId}
           specialistName={specialistName}
           suppressAsk={suppressAsk}
@@ -190,13 +187,12 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
 // only cheapens paint). `id` + `toggle` instead of a bound `onToggle` keep props stable: `toggle` never changes
 // identity and `id` is a primitive.
 const SubagentToolRow = memo(function SubagentToolRow({
-  segment, expanded, id, toggle, separatorAbove, sessionId, specialistName, suppressAsk,
+  segment, expanded, id, toggle, sessionId, specialistName, suppressAsk,
 }: {
   segment: ToolSegment;
   expanded: boolean;
   id: string;
   toggle: (id: string) => void;
-  separatorAbove: boolean;
   sessionId?: string;
   specialistName?: string;
   suppressAsk?: boolean;
@@ -212,18 +208,17 @@ const SubagentToolRow = memo(function SubagentToolRow({
 
   return (
     <div
-      className={separatorAbove ? 'border-t border-edge/60' : ''}
+      className="step-box"
       style={{ contentVisibility: 'auto' }}
     >
       <button
         type="button"
         onClick={() => toggle(id)}
         aria-expanded={expanded}
-        className="w-full flex items-center gap-1.5 px-3 py-1 text-left hover:bg-inset/50 transition-colors"
+        className="step-head hover:bg-inset/50 transition-colors"
       >
         <StatusIcon status={segment.status} error={segment.error} />
-        <span className="text-fg-faint text-xs select-none">|</span>
-        <span className="text-xs font-medium text-fg-2">
+        <span className="text-xs text-fg-2">
           {awaiting ? `${(isAgyAsk(tool) && segment.askedBy?.title) || specialistName || 'The specialist'} wants to: ` : ''}{label}
         </span>
         {detail && (

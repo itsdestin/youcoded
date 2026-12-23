@@ -8,7 +8,8 @@ import { MediaResults } from '../src/renderer/components/media/MediaResults';
 import { mediaOutcome } from '../src/renderer/components/media/media-result';
 import { clearMediaCache } from '../src/renderer/components/media/media-file';
 import { downsamplePeaks, wavPeaks } from '../src/renderer/components/media/media-audio';
-import { approveLabel, approveNote } from '../src/renderer/components/media/media-copy';
+import { MediaAskCard } from '../src/renderer/components/media/MediaAskCard';
+import { ChatProvider } from '../src/renderer/state/chat-context';
 import { formatMediaLine } from '../src/shared/media-outcome';
 import type { ToolCallState } from '../src/shared/types';
 
@@ -306,9 +307,11 @@ describe('failures say sound', () => {
 });
 
 describe('the money card words for a sound', () => {
-  it('says a sound, and the note says "sounds"', () => {
-    expect(approveLabel({ media: 'sound' })).toBe('Making a sound');
-    expect(approveNote({ id: 'gemini-voice', label: 'Gemini voice', service: 'Google', priceUsd: 0.04, priceKnown: true, approximate: true }, 5, 'sound'))
-      .toBe('It costs about $0.04, charged to your Google account. “Allow for this chat” covers more sounds up to this chat’s $5.00 limit.');
+  it('says a sound, its price, the account charged and the limit', () => {
+    const maker = { id: 'gemini-voice', label: 'Gemini voice', service: 'Google', priceUsd: 0.04, priceKnown: true, approximate: true };
+    render(<ChatProvider><MediaAskCard sessionId="s1" ask={{ id: 'ma_1', kind: 'approve', media: 'sound', prompt: 'rain', makers: [maker], makerId: maker.id, limit: { spentUsd: 0, limitUsd: 5, options: [10] }, at: 1 }} /></ChatProvider>);
+    expect(screen.getByText('Make this sound?')).toBeInTheDocument();
+    expect(screen.getByText('About $0.04, charged to your Google account')).toBeInTheDocument();
+    expect(screen.getByText('Up to $5.00 if you allow it for this chat')).toBeInTheDocument();
   });
 });

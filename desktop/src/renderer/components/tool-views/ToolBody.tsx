@@ -890,9 +890,7 @@ function AgentSection({
         <ChevronIcon className="w-3.5 h-3.5 shrink-0 text-fg-muted ml-auto" expanded={isOpen} />
       </button>
       {isOpen && (
-        <div className="px-3 py-2 border-t border-edge">
-          {children}
-        </div>
+        <><div className="tapered-rule" /><div className="px-3 py-2">{children}</div></>
       )}
     </div>
   );
@@ -1034,9 +1032,7 @@ function WebFetchView({ tool }: { tool: ToolCallState }) {
       </div>
       {prompt && <div className="text-xs text-fg-dim italic">“{prompt}”</div>}
       {tool.response && (
-        <div className="text-sm text-fg-dim border-t border-edge/60 pt-2">
-          <MarkdownContent content={tool.response} />
-        </div>
+        <div className="text-sm text-fg-dim"><MarkdownContent content={tool.response} /></div>
       )}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
@@ -1052,9 +1048,7 @@ function WebSearchView({ tool }: { tool: ToolCallState }) {
     <div className="space-y-2">
       {query && <div className="text-xs text-fg-dim italic">“{query}”</div>}
       {tool.response && (
-        <div className="text-sm text-fg-dim border-t border-edge/60 pt-2">
-          <MarkdownContent content={tool.response} />
-        </div>
+        <div className="text-sm text-fg-dim"><MarkdownContent content={tool.response} /></div>
       )}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>

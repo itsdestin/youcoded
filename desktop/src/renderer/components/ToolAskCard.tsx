@@ -103,7 +103,7 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
       : <ExpiredApprovalActions sessionId={sessionId} words={words} toolName={tool.toolName} input={input} cwd={cwd} onDismiss={settle} />;
   } else if (tool.toolName === 'AskUserQuestion' && isValidQuestions(input)) {
     // Keyed: the picks belong to this request, never the next one.
-    card = <AskUserQuestionCard key={requestId} tool={tool} requestId={requestId} onResponded={answered} onFailed={undeliverable} />;
+    card = <AskUserQuestionCard key={requestId} tool={tool} requestId={requestId} asker={who || undefined} onResponded={answered} onFailed={undeliverable} />;
   } else if (nativePlan) {
     card = <NativePlanCard key={requestId} requestId={requestId} plan={plan} returnMode={tool.permissionMode} onResponded={answered} onFailed={undeliverable} />;
   } else if (isPlan && sessionId) {
@@ -115,7 +115,7 @@ export const ToolAskCard = memo(function ToolAskCard({ tool, sessionId }: { tool
           // Closed FIRST, so letting go of the socket cannot come back as "answered elsewhere". Then the hook is let go
           // with NO decision: a deny that beat the keystroke would reject the approved plan.
           answered();
-          window.claude.session.respondToPermission(requestId, {}).catch(() => {});
+          window.claude.session.respondToPermission(requestId, {}).catch(() => {}); // benign: the card is already closed here
         }}
       />
     );

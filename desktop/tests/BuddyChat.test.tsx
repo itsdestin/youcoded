@@ -67,7 +67,7 @@ describe('the question card in the buddy', () => {
     expect(screen.queryByText('Calm')).toBeNull(); // the explanation is the chip's hover hint, not a line of its own
   });
 
-  it('moves to the next question when one answer is picked, and sends both answers on Submit', async () => {
+  it('moves to the next question when one answer is picked, and sends both answers on Send', async () => {
     vi.useFakeTimers();
     try {
       renderCompact(twoQuestions());
@@ -75,7 +75,7 @@ describe('the question card in the buddy', () => {
       act(() => { vi.advanceTimersByTime(200); });
       expect(screen.getByText('What color for the trim?')).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Green' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     } finally {
       vi.useRealTimers();
     }
@@ -83,10 +83,15 @@ describe('the question card in the buddy', () => {
     expect(respond.mock.calls[0][1].decision.updatedInput.orderedAnswers).toEqual([{ answer: 'Blue' }, { answer: 'Green' }]);
   });
 
-  it('the main window keeps its full card: every question at once, each with its note box', () => {
+  it('the main window keeps its full form: a page a question, each with its explanations and its own box', () => {
     render(<ChatProvider><ToolCard tool={twoQuestions()} sessionId="s1" /></ChatProvider>);
+    expect(screen.getByText('What color for the walls?')).toBeTruthy();
+    expect(screen.getByText('Calm')).toBeTruthy();
+    expect(screen.getByText('1 of 2')).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'for the walls' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByText('What color for the trim?')).toBeTruthy();
-    expect(screen.getAllByRole('textbox')).toHaveLength(2);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
   });
 });
 

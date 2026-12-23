@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The Always-allow WIDTH choice on a native Bash ask: one button, the choice in the confirm
- * behind it. The card sends a SELECTOR, never a pattern: remembered rules outrank the
+ * The Always-allow WIDTH choice on a native Bash ask: one button, the choices in its
+ * menu, or in the confirm behind it for a listed command. The card sends a SELECTOR, never a pattern: remembered rules outrank the
  * destructive deny-list, so a renderer naming its own pattern could grant itself anything.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -37,10 +37,13 @@ const openConfirm = () => fireEvent.click(screen.getByRole('button', { name: 'Al
 const commit = () => fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
 
 describe('grant width — what the card sends', () => {
-  it('sends grantScope "exact" when the narrow option is chosen (the default)', async () => {
+  it('sends grantScope "exact" when the narrow option is chosen (listed first)', async () => {
     renderAsk('npm run build');
     openConfirm();
-    commit();
+    expect(respondToPermission).not.toHaveBeenCalled();
+    const kinds = screen.getAllByRole('menuitem');
+    expect(kinds[0].textContent).toMatch(/^This exact command/);
+    fireEvent.click(kinds[0]);
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'exact' });
   });
@@ -49,7 +52,6 @@ describe('grant width — what the card sends', () => {
     renderAsk('npm run build');
     openConfirm();
     fireEvent.click(screen.getByText('Any npm run command'));
-    commit();
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'wide' });
   });
@@ -83,11 +85,11 @@ describe('grant width — what the card shows', () => {
     expect(screen.queryByText(/exact command/)).toBeNull();
   });
 
-  it('asks a neutral question when there are two options to choose between', () => {
+  it('lists both kinds, and sends nothing, when there are two to choose between', () => {
     renderAsk('npm run build');
     openConfirm();
-    expect(screen.getByText(/^Always allow this\??$/)).toBeTruthy();
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    expect(screen.getAllByRole('menuitem')).toHaveLength(2);
+    expect(respondToPermission).not.toHaveBeenCalled();
   });
 
   it('states what a named grant will NOT cover', () => {
@@ -99,7 +101,7 @@ describe('grant width — what the card shows', () => {
   it('states what an ordinary grant will not cover', () => {
     renderAsk('npm run build');
     openConfirm();
-    expect(screen.getByText(/chained onto another one/)).toBeTruthy();
+    expect(screen.getAllByText(/chained onto another one/).length).toBeGreaterThan(0);
   });
 
   it('does not warn about deleting files on a command that is not deny-listed', () => {
@@ -108,13 +110,13 @@ describe('grant width — what the card shows', () => {
     // error message in a different costume.
     renderAsk('npm run build');
     openConfirm();
-    expect(screen.queryByText(/may delete files/)).toBeNull();
+    expect(screen.queryByText(/delete files|permanently removes/)).toBeNull();
   });
 
   it('still warns on a deny-listed command', () => {
     renderAsk('rm -rf build', { denyListed: true });
     openConfirm();
-    expect(screen.getByText(/can delete files/)).toBeTruthy();
+    expect(screen.getByText(/This permanently removes files\. You won't be asked again/)).toBeTruthy();
   });
 });
 
@@ -166,6 +168,12 @@ describe('grant width — surfaces that must not change', () => {
     );
     expect(screen.queryByText(/Nothing to remember here/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    if (command.startsWith('sudo ')) {
+      // An admin command is confirmed first, whoever keeps the rule.
+      expect(respondToPermission).not.toHaveBeenCalled();
+      expect(screen.getByText(/full control of your computer/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    }
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
     expect(respondToPermission.mock.calls[0][1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [ccRule(command)] });
   });
@@ -197,7 +205,10 @@ describe('a download when commands run through PowerShell', () => {
   });
   it('offers only the exact command under PowerShell', () => {
     renderAsk('curl -o a.zip https://example.com/a.zip', { chainsHonoured: false });
+    expect(screen.getByText(/Always allow covers this exact command/)).toBeTruthy();
     openConfirm();
+    expect(screen.queryByRole('menuitem')).toBeNull();
     expect(screen.queryByText(site)).toBeNull();
+    expect(respondToPermission.mock.calls[0][1]).toMatchObject({ grantScope: 'exact' });
   });
 });

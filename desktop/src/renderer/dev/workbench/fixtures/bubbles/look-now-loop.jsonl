@@ -1,3 +1,0 @@
-{"type": "user_message", "text": "clean up the recipe site"}
-{"type": "tool_use", "id": "now-loop", "name": "doom_loop", "input": {"tool": "Bash", "count": 3}}
-{"type": "permission_request", "tool_use_id": "now-loop", "requestId": "native-now-loop", "permissionMode": "full-auto", "denyListed": false}

@@ -2,7 +2,7 @@
 // The hire card names the model Yes will spend on, and the specialist form is not lost to Escape or a closed window.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { SpecialistEnvelope } from '../src/renderer/components/SpecialistEnvelope';
+import { hireWords, type HireInput } from '../src/renderer/components/ask-card/hire-words';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import SpecialistsSection from '../src/renderer/components/SpecialistsSection';
@@ -37,21 +37,21 @@ function bridge(tiers: unknown = { budget: null, frontier: null }) {
 
 const hire = { description: 'x', agent: 'editor', prompt: 'y', work_dir: '.' };
 const card = () => screen.getByTestId('specialist-envelope');
-const envelope = (props: Partial<React.ComponentProps<typeof SpecialistEnvelope>> = {}) =>
-  render(<SpecialistEnvelope input={hire} definition={view()} cwd="/w/proj" {...props} />);
+const HireCard = (props: HireInput) => <div data-testid="specialist-envelope">{hireWords(props).thing}</div>;
+const envelope = (props: Partial<HireInput> = {}) => render(<HireCard input={hire} definition={view()} cwd="/w/proj" {...props} />);
 
 describe('the hire card’s model line', () => {
   it('a file with no model line runs on the budget model, and names it', async () => {
     bridge({ budget: { providerId: 'p', modelId: 'cheap', label: 'Cheap One' }, frontier: null });
     envelope();
-    await waitFor(() => expect(card().textContent).toContain('Runs on the budget model from Settings (Cheap One).'));
-    expect(card().textContent).not.toContain("this conversation's model");
+    await waitFor(() => expect(card().textContent).toContain('Runs onThe budget model from Settings (Cheap One)'));
+    expect(card().textContent).not.toMatch(/this conversation's model/i);
   });
 
   it('nothing chosen: names the model the chat’s provider gets', async () => {
     bridge();
     envelope({ automaticModels: automaticDelegatedModels('openrouter') });
-    await waitFor(() => expect(card().textContent).toContain("the budget model for this chat's provider."));
+    await waitFor(() => expect(card().textContent).toContain("the budget model for this chat's provider"));
     expect(card().textContent).not.toContain('will not start');
   });
 
@@ -73,7 +73,7 @@ describe('the hire card’s model line', () => {
   it('“parent” is this conversation’s model', async () => {
     bridge();
     envelope({ input: { ...hire, model: 'parent' } });
-    expect(card().textContent).toContain("Runs on this conversation's model.");
+    expect(card().textContent).toContain("Runs onThis conversation's model");
   });
 
   it('the ask carries the providers’ automatic models to the card', async () => {

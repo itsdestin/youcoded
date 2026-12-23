@@ -1,7 +1,7 @@
 // A joined-up command cut into the lines a person reads. For DISPLAY only: permission checks use bash-chain.ts.
 
-/** Shell words that open a block: cutting inside one would show `do` or `fi` as if it were a command. */
-const BLOCK = /(?:^|[\s;&|(])(?:for|while|until|if|case|select|function)\s|\{\s|<</;
+/** What opens a block: cutting inside one would show `do`, or half a `[[ test ]]`, as if it were a command. */
+const BLOCK = /(?:^|[\s;&|(])(?:for|while|until|if|case|select|function)\s|\{\s|\[\[|<</;
 
 /** The parts between unquoted `&&`, `;` and new lines, each word for word; `||`, pipes and redirects stay on their
  *  line. One entry when there is nothing to cut, or when a cut could mislead: the whole command, never less. */

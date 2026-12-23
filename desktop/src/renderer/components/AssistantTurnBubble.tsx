@@ -95,8 +95,8 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
 /** Collapsed summary for 2+ steps, or for reasoning alone. Exported for the workbench tool gallery. */
 export function CollapsedToolGroup({ tools, steps, sessionId, slim = false }: { tools: ToolCallState[]; /** The same calls with the reasoning between them. */ steps?: readonly Step[]; sessionId: string; slim?: boolean }) {
   const reasoning = (steps ?? []).flatMap((s) => s.reasoning ?? []);
-  // Named by the first call: a group keeps its identity as later calls join it.
-  const [expanded, toggle] = useCardOpen(`group:${sessionId}:${tools[0]?.toolUseId ?? reasoning[0]?.id}`);
+  // Named by its first step: a group keeps its identity as later ones join it.
+  const [expanded, toggle] = useCardOpen(`group:${sessionId}:${steps?.[0]?.reasoning?.id ?? tools[0]?.toolUseId}`);
   const thinking = reasoning.some((r) => r.live);
 
   // The work's own record (toolOutcome), not the launch receipt's `status`, says whether a helper is running, failed

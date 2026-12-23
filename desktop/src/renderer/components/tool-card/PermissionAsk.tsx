@@ -11,7 +11,7 @@ import { isTypingTarget, isInteractiveTarget } from '../../utils/is-typing-targe
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { useEscClose, usePopupOpen } from '../../hooks/use-esc-close';
 import { Menu, MenuItem } from '../ui/Menu';
-import { Textarea } from '../ui';
+import { CloseButton, Textarea } from '../ui';
 import { AskButton, AskCommand, AskFoot, AskFrame, AskBox } from '../ask-card/AskCard';
 import type { Glyph } from '../ask-card/glyphs';
 import { dangerOf } from '../ask-card/danger';
@@ -139,8 +139,9 @@ export function PermissionAsk(props: PermissionAskProps) {
   // Shown order. A Yes is where the highlight starts: never the broader answer, or a stray Enter saves a rule.
   const actions = blocked ? [no] : [...(lead ? [lead.run] : []), no, yes];
   const yesAt = actions.length - 1;
-  const [focusIdx, setFocusIdx] = useState(yesAt);
-  const at = Math.min(focusIdx, yesAt);
+  // Counted back from Yes: a third button that arrives late (a specialist being looked up) must not move the highlight.
+  const [fromYes, setFromYes] = useState(0);
+  const at = Math.max(0, yesAt - fromYes);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const act = useRef(actions);
   act.current = actions;
@@ -159,7 +160,7 @@ export function PermissionAsk(props: PermissionAskProps) {
         e.preventDefault();
         const n = act.current.length;
         const next = (at + (e.key === 'ArrowRight' ? 1 : n - 1)) % n;
-        setFocusIdx(next);
+        setFromYes(n - 1 - next);
         buttons.current[next]?.focus();
       } else if (e.key === 'Enter') {
         // A focused button gets its own Enter.
@@ -176,9 +177,12 @@ export function PermissionAsk(props: PermissionAskProps) {
     ? <p role="alert" className="px-1.5 pt-2 text-xs leading-snug text-fg-2">That answer wasn&apos;t accepted: {failure.refusal}. Pick again and send it again.</p>
     : failure || answerUnconfirmed ? <div className="px-1.5 pt-2"><UnconfirmedNote /></div> : null;
 
+  const confirming = step === 'always' || step === 'outside';
+  // A finger has no Esc: without this, a confirm has no way back to No.
+  const aside = confirming ? <>{place.count}<CloseButton size="icon-sm" label="Back" disabled={responding} onClick={back} /></> : place.count;
   const frame = (words: AskWords, isDanger: boolean, body: ReactNode) => (card
-    ? <AskFrame icon={words.icon} title={words.title} why={words.why} danger={isDanger} aside={place.count}>{words.thing}{body}{failed}</AskFrame>
-    : <div>{step !== 'ask' && <p className="text-xs font-medium text-fg">{words.title}</p>}{words.why && <div className="text-xs leading-snug text-fg-2">{words.why}</div>}{step !== 'ask' && words.thing}{body}{failed}</div>);
+    ? <AskFrame icon={words.icon} title={words.title} why={words.why} danger={isDanger} aside={aside}>{words.thing}{body}{failed}</AskFrame>
+    : <div className={isDanger ? 'ask-danger-inline' : undefined}>{(isDanger || step !== 'ask') && <div className="flex items-start gap-2"><p className="min-w-0 flex-1 text-xs font-medium text-fg">{words.title}</p>{confirming && <CloseButton size="icon-sm" label="Back" disabled={responding} onClick={back} />}</div>}{words.why && <div className="text-xs leading-snug text-fg-2">{words.why}</div>}{step !== 'ask' && words.thing}{body}{failed}</div>);
 
   if (step === 'always') {
     const what = command ? <AskCommand command={command} /> : filePath ? <AskBox mono>{filePath}</AskBox> : card?.thing;
@@ -256,7 +260,7 @@ export function PermissionAsk(props: PermissionAskProps) {
   );
   return frame(words, !!danger, (
     // The highlight follows Tab, so it never points at one button while Enter runs another.
-    <div onFocus={(e) => { const i = buttons.current.indexOf(e.target as unknown as HTMLButtonElement); if (i >= 0) setFocusIdx(i); }}>
+    <div onFocus={(e) => { const i = buttons.current.indexOf(e.target as unknown as HTMLButtonElement); if (i >= 0) setFromYes(yesAt - i); }}>
       <AskFoot lead={lead?.menu ? (
         <div className="ask-lead">
           <Menu open={menuOpen} onOpenChange={setMenuOpen} label="Always allow" className="ask-menu" trigger={leadButton}>

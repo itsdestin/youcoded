@@ -13,11 +13,13 @@
 .ask-danger {
   margin: -10px;
   padding: 9px;
-  border: 1px solid color-mix(in srgb, var(--destructive) 40%, transparent);
+  border: 1px solid color-mix(in srgb, var(--destructive, #d04455) 40%, transparent);
   border-radius: calc(var(--radius-control) + 10px);
   border-bottom-left-radius: 6px;
-  background: color-mix(in srgb, var(--destructive) 15%, transparent);
+  background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent);
 }
+/* The same warning inside a card that is already open. */
+.ask-danger-inline { padding: 8px 10px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
 .ask-well { border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; font-size: 12.5px; line-height: 1.6; }
 .ask-panel { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); font-size: 13px; line-height: 1.45; }
 .ask-panel .tapered-rule, .step-box .tapered-rule { margin: 0 10px; flex-shrink: 0; }
@@ -49,7 +51,7 @@
 @media (pointer: coarse) { .ask-btn { min-height: 40px; } }
 
 /* The opened list of steps: about ten rows, then it scrolls. */
-.step-list { max-height: 330px; overflow-y: auto; overscroll-behavior: auto; }
+.step-list { max-height: 330px; }
 .step-box { border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); overflow: hidden; }
 .step-head { display: flex; width: 100%; min-height: 28px; align-items: center; gap: 8px; padding: 0 10px; text-align: left; }
 @media (pointer: coarse) { .step-head { min-height: 40px; } }
@@ -57,7 +59,7 @@
 /* The box's own padding is taken back, so a red line reaches both edges. */
 .step-output { position: relative; max-height: 220px; margin: 0 -10px; }
 .step-output-line { padding: 0 10px 0 calc(1.25rem + 20px); }
-.step-output-line[data-error] { background: color-mix(in srgb, var(--destructive) 15%, transparent); }
+.step-output-line[data-error] { background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
 .shell-text.hljs { padding: 0; background: none; color: inherit; font: inherit; white-space: inherit; }
 /* A command on a row of its own sits in a box; inside the opened list the step is already one. */
 .step-code { padding: 8px 10px; border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; }
@@ -74,7 +76,7 @@
 .ask-foot-snug { flex: 0 0 auto; }
 /* Two buttons that do not share a line stack at full width. */
 @media (max-width: 639px) { .ask-foot-snug { flex: 1 1 auto; } }
-.ask-plan { max-height: 300px; overflow-y: auto; }
+.ask-plan { max-height: 300px; }
 /* Back, own words, count and Next stay on one line at every width. */
 .ask-form-foot { display: flex; align-items: center; gap: 8px; padding-top: 10px; }
 .ask-form-foot .ask-note { flex: 1 1 0; }
@@ -97,7 +99,7 @@
 .ask-tile[data-on] { border-color: var(--accent); }
 .ask-tile[data-current], .ask-tile:focus-visible, .ask-option[data-current]:focus-visible { outline: 2px solid color-mix(in srgb, var(--fg) 45%, transparent); }
 .ask-tile:disabled { opacity: 0.5; }
-.ask-option[data-confirming] { background: color-mix(in srgb, var(--destructive) 15%, transparent); }
+.ask-option[data-confirming] { background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
 /* Claude Code's own colours, not the app's: the sample shows what each choice looks like. */
 .ask-sample { display: block; padding: 8px 10px; border-radius: calc(var(--radius-control) - 4px); background: #fff; color: #2a2433; font-family: var(--font-mono); font-size: 11px; line-height: 1.65; }
 .ask-sample > span { display: block; }

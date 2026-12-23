@@ -456,7 +456,7 @@ function describeCall(
       const steps = Number(input.steps) || 0;
       return {
         label: 'Continue?',
-        detail: `· Claude has taken ${steps} steps on this task without stopping`,
+        detail: `· The assistant has taken ${steps} steps on this task without stopping`,
       };
     }
 
@@ -465,8 +465,8 @@ function describeCall(
       return {
         label: 'Continue?',
         detail: repeated
-          ? `· Claude keeps repeating the same action (${repeated})`
-          : '· Claude appears to be repeating the same action',
+          ? `· The assistant keeps repeating the same action (${repeated})`
+          : '· The assistant appears to be repeating the same action',
       };
     }
 

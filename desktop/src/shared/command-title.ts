@@ -19,7 +19,8 @@ const plain = (args: string[]) => args.filter((a) => !a.startsWith('-'));
 
 /** Words of one plain command, quotes removed; null when the shell would do something to them first. */
 function words(part: string): string[] | null {
-  if (/[\\$`<>&(){}*?~[\]]/.test(part.replace(/'[^']*'/g, ''))) return null;
+  // A leading `~/` is only the home folder.
+  if (/[\\$`<>&(){}*?~[\]]/.test(part.replace(/'[^']*'/g, '').replace(/(^|\s)~\/(?=\w)/g, '$1'))) return null;
   const out = part.match(/(?:[^\s'"]|'[^']*'|"[^"]*")+/g);
   return out?.map((w) => w.replace(/'([^']*)'|"([^"]*)"/g, (_m, a, b) => a ?? b)) ?? null;
 }
@@ -92,8 +93,9 @@ export function commandTitle(command: string): string | null {
     const w = words(piped[i]);
     if (!w?.length) return null;
     if (w[0] === 'cd' && w.length === 2) continue;
-    // `sort -o file` writes: a filter may only print.
-    if (piped[i - 1] === '|' && FILTERS.has(w[0]) && !(w[0] === 'sort' && w.some((a) => /^(-o|--output)/.test(a)))) continue;
+    // `sort -o file` and `uniq - file` write: a filter may only print.
+    const writes = (w[0] === 'sort' && w.some((a) => /^(-\w*o|--output)/.test(a))) || (w[0] === 'uniq' && plain(w).length > 1);
+    if (piped[i - 1] === '|' && FILTERS.has(w[0]) && !writes) continue;
     real.push(piped[i]);
   }
   return real.length === 1 ? oneTitle(real[0]) : null;

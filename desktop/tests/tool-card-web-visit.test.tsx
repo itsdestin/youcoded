@@ -28,8 +28,9 @@ describe('website ask card', () => {
   it('names the site plainly and says what each answer covers', () => {
     renderCard(fetchAsk());
     expect(screen.getByText('Visit example.com?')).toBeTruthy();
-    const note = screen.getByText((_, el) => el?.tagName === 'P' && /^Yes lets the assistant visit example\.com for the rest of this chat\. Always allow remembers example\.com/.test(el.textContent ?? ''));
-    expect(note).toBeTruthy();
+    expect(screen.getByText('https://www.Example.com/docs/page')).toBeTruthy();
+    expect(screen.getByText('Yes covers this website for the rest of this chat.')).toBeTruthy();
+    expect(screen.getByText('Always allow covers it in this project.')).toBeTruthy();
   });
 
   it('sends the same plain answers as every other native card', async () => {
@@ -47,11 +48,11 @@ describe('website ask card', () => {
     expect(JSON.stringify(sent)).not.toContain('example.com');
   });
 
-  it('leaves Claude Code asks and other tools alone', () => {
+  it('promises nothing about the website for Claude Code asks and other tools', () => {
     renderCard(fetchAsk({ requestId: 'cc-123', permissionSuggestions: ['x'] } as any));
-    expect(screen.queryByText(/^Visit /)).toBeNull();
+    expect(screen.queryByText(/Yes covers this website/)).toBeNull();
     cleanup();
     renderCard(fetchAsk({ toolName: 'Bash', input: { command: 'ls' } }));
-    expect(screen.queryByText(/^Visit /)).toBeNull();
+    expect(screen.queryByText(/Yes covers this website/)).toBeNull();
   });
 });

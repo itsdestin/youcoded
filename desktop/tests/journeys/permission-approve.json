@@ -41,7 +41,7 @@
     },
     {
       "do": "expect",
-      "text": "Creating a file"
+      "text": "Write Q3-draft.md?"
     },
     {
       "do": "click",
@@ -61,7 +61,7 @@
     },
     {
       "do": "expect",
-      "text": "Google Calendar: Create Event"
+      "text": "Use Google Calendar: Create Event?"
     },
     {
       "do": "click",

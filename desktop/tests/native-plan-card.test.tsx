@@ -21,23 +21,25 @@ const mount = () => render(<ChatProvider><ToolCard tool={tool} sessionId="s" /><
 const sent = () => respondToPermission.mock.calls[0];
 
 describe('plan card, YouCoded engine', () => {
-  it('names the mode Approve goes back to, and approves', async () => {
+  it('names the mode Yes goes back to, and approves', async () => {
     mount();
-    expect(screen.getByText('Switches to Auto edit and carries it out.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(screen.getByText('Yes switches to Auto edit and carries it out.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(sent()).toEqual(['native-1', { decision: { behavior: 'allow' } }]));
   });
 
   it('sends what to change', async () => {
     mount();
     fireEvent.change(screen.getByLabelText('What to change?'), { target: { value: ' smaller ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    // A Yes would lose the words.
+    expect((screen.getByRole('button', { name: 'Yes' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
     await waitFor(() => expect(sent()).toEqual(['native-1', { decision: { behavior: 'deny', updatedInput: { feedback: 'smaller' } } }]));
   });
 
-  it('keeps discussing', async () => {
+  it('No without words keeps discussing', async () => {
     mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Keep discussing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
     await waitFor(() => expect(sent()).toEqual(['native-1', { decision: { behavior: 'deny' } }]));
   });
 });

@@ -181,7 +181,7 @@ const ToolRow = React.memo(function ToolRow({ tool, sessionId, inGroup = false }
         )
       )}
       {runIcon === null && tool.status === 'failed' && (
-        notRun ? <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /> : <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
+        notRun ? <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /> : <><FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /><span className="sr-only">Failed</span></>
       )}
       </>}
       {!step && <span aria-hidden="true" className="w-px h-3.5 bg-edge shrink-0" />}

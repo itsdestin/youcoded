@@ -1,0 +1,3 @@
+{"type": "user_message", "text": "clean up the recipe site"}
+{"type": "tool_use", "id": "q1", "name": "doom_loop", "input": {"tool": "Bash", "count": 3}}
+{"type": "permission_request", "tool_use_id": "q1", "requestId": "native-q1", "permissionMode": "full-auto", "denyListed": false}

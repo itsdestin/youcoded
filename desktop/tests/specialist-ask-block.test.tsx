@@ -48,9 +48,9 @@ describe('SpecialistAskBlock — copy', () => {
   it('names the specialist and why Full Auto stopped a risky command in the nested card', () => {
     renderBlock({ input: { command: 'git push origin main' }, denyListed: true, permissionMode: 'full-auto' });
     expect(screen.getByText('Stopped before pushing code')).toBeTruthy();
-    expect(screen.getByText(/specialist Wren requested this command/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Allow outside edits for this session' })).toBeNull();
+    expect(screen.getByText('Wren requested this.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'No' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
   });
 
   it('caps the compact permission panel at the popup card width', () => {
@@ -67,13 +67,10 @@ describe('SpecialistAskBlock — copy', () => {
     );
     // jsdom has no layout; pin the width constraint on the real flex item.
     // Browser screenshots verify the resulting wrapping with the real stylesheet.
-    const panel = screen.getByRole('button', { name: 'Run it' }).closest('.shrink-0');
+    const panel = screen.getByRole('button', { name: 'Yes' }).closest('.shrink-0');
     expect(panel).not.toBeNull();
     expect(panel!.classList.contains('max-w-full')).toBe(true);
-    const innerCard = screen.getByText('Stopped before an admin command').parentElement!.parentElement!;
-    expect(innerCard.classList.contains('rounded-lg')).toBe(true);
-    expect(innerCard.classList.contains('border')).toBe(true);
-    expect(innerCard.classList.contains('border-t')).toBe(false);
+    expect(panel!.textContent).toContain('This runs with full control of your computer.');
   });
 
   it('external (outside-the-folder) ask says the helper has to ask every time — and offers no Always allow', () => {

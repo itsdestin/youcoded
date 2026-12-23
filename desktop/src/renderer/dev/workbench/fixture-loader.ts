@@ -331,9 +331,12 @@ export function loadFixture(
         state = chatReducer(state, action);
         actions.push(action);
       } else if (parsed.type === 'password_ask') {
-        // A running Bash whose sudo waits for the password. The ask is attached to the final block below rather
-        // than dispatched: a fixture only pins the state (the lifecycle is reducer-tests' job).
+        // A running Bash whose sudo waits for the password. Also attached to the final block below, for the
+        // tool gallery.
         passwordAsks.set(parsed.tool_use_id, parsed.ask);
+        const action: ChatAction = { type: 'PASSWORD_REQUEST', sessionId, toolUseId: parsed.tool_use_id, ...parsed.ask };
+        state = chatReducer(state, action);
+        actions.push(action);
       } else if (parsed.type === 'permission_expired') {
         // The kept card (PERMISSION_EXPIRED 'hook-closed'): Claude Code's menu may still be live. Follows a
         // permission_request for the same id and swaps its block in place.

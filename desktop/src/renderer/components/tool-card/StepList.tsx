@@ -16,7 +16,7 @@ const CHUNK = 50;
 /** This near an end counts as being at it. */
 const NEAR_PX = 24;
 
-export function ReasoningRow({ step, sessionId }: { step: ReasoningStep; sessionId: string }) {
+function ReasoningRow({ step, sessionId }: { step: ReasoningStep; sessionId: string }) {
   const [open, toggle] = useCardOpen(`reasoning:${sessionId}:${step.id}`);
   return (
     <div className="step-box">
@@ -72,7 +72,7 @@ export function StepList({ steps, sessionId, working }: { steps: readonly Step[]
   const hold = () => { if (follow) { setRange({ from, to: Infinity }); setFollow(false); } };
 
   return (
-    <div ref={boxRef} onScroll={onScroll} onClickCapture={hold} className="step-list scroll-mask-y px-1.5 pb-1.5 space-y-1" data-testid="step-list" tabIndex={0}>
+    <div ref={boxRef} onScroll={onScroll} onClickCapture={hold} className="step-list scroll-mask-y overflow-y-auto px-1.5 pb-1.5 space-y-1" data-testid="step-list" tabIndex={0}>
       {shown.map((s) => (s.tool
         ? <ToolCard key={keyOf(s)} tool={s.tool} sessionId={sessionId} inGroup />
         : <ReasoningRow key={keyOf(s)} step={s.reasoning} sessionId={sessionId} />))}

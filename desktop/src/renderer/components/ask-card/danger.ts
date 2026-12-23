@@ -29,5 +29,5 @@ export function dangerOf({ toolName, command, denyListed, floorStop, risk, exter
   if (floorStop) return { note: `${floorAskNote(floorStop)}.` };
   const clause = (command ? dangerClause(command) : null) ?? (risk ? floorClause(risk) : null);
   if (clause) return { note: clause };
-  return denyListed ? { note: 'This is on the list of commands that always ask.' } : null;
+  return denyListed ? { note: 'This can delete files or change published code.' } : null;
 }

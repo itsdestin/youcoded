@@ -34,7 +34,7 @@ function PlanFrame({ plan, why, under, children }: { plan: string; why?: ReactNo
       <AskFrame icon="list" title="Go ahead with this plan?" why={why} aside={place.count}>
         {plan && (
           <div className="ask-panel overflow-hidden">
-            <div className="ask-plan scroll-mask-y px-3 py-2 text-sm text-fg" tabIndex={0}><MarkdownContent content={plan} /></div>
+            <div className="ask-plan scroll-mask-y overflow-y-auto px-3 py-2 text-sm text-fg" tabIndex={0}><MarkdownContent content={plan} /></div>
           </div>
         )}
         {children && <div className="ask-foot">{children}</div>}

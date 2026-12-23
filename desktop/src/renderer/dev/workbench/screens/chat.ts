@@ -290,12 +290,12 @@ export const CHAT: readonly ScreenEntry[] = [
   ...['curl-download', 'curl-upload', 'npm-install'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
   { ...chat('chat#grant-curl-redirect', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#grant-curl-redirect-site', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow', 'Always allow downloads from example.com only'] },
-  ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow', 'Each part on its own'] })),
+  ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
   // A delete waiting for a Yes: the command and the warning are on the closed card.
   { ...chat('chat#delete-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' } },
   { ...chat('chat#delete-ask-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#edit-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
-  { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow', 'Files in src/components'] },
+  { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#admin-approval', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' } },
   { ...chat('chat#admin-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#admin-choices-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'], viewport: { width: 390, height: 844 } },
@@ -312,6 +312,12 @@ export const CHAT: readonly ScreenEntry[] = [
       ...(phase === 'ready' ? {} : { mark: `chat/native-startup-${phase}` }) },
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
+  // One request of every other kind, and three waiting at once.
+  ...['count', 'long', 'loop', 'secret', 'outside', 'hire', 'service', 'password'].flatMap((k) => [false, true].map((phone) => ({
+    ...chat(`chat#ask-${k}${phone ? '-phone' : ''}`, 'view', 'approval', ...(phone ? ['narrow'] : [])), session: 'wb-2',
+    ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: `bubbles-ask-${k}`, latency: '150', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
+  }))),
+  { ...chat('chat#ask-no', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-ask-count', latency: '150' }, open: ['No'] },
   // A reply's steps: the closed row, the opened list, one opened step, and a list still being added to.
   ...([['', []], ['-open', [STEPS_ROW, 'Build the site and check its size Failed']], ['-command', [STEPS_ROW, 'Build the site and check its size Failed', '# 48 lines of output']], ['-service', [STEPS_ROW, 'Calendar: Create Event · Recipe site review 1s', 'Details']]] as Array<[string, string[]]>).flatMap(([k, open]) => [false, true].map((phone) => ({
     ...chat(`chat#steps${k}${phone ? '-phone' : ''}`, 'view', ...(phone ? ['narrow'] : [])), session: 'wb-2', open,
@@ -321,12 +327,6 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#steps-running', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-running' } },
   { ...chat('chat#steps-working', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-working' }, open: ['Running a command (+60 completed)'] },
   { ...chat('chat#steps-denied', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-denied' }, open: ['Delete dist Permission denied'] },
-  // Proposed chat cards (mockups/CardLooks.tsx), removed once the design is built.
-  ...['ask-count', 'ask-menu', 'ask-no', 'startup-colors', 'steps-list', 'steps-problems', 'steps-kinds', 'steps-fold', 'steps-outline', 'long-closed', 'long-open', 'task-today', 'question-top', 'question-bar', 'question-base', 'question-entry', 'startup-snug', 'startup-stack', 'startup-tiles', 'steps-rowpanel', 'steps-rowrail', 'steps-rowresults', 'steps-rowcommand', 'steps-thinktoday', 'steps-thinkcard', 'steps-thinklist', 'more-plan', 'more-helper', 'more-outside', 'more-delete', 'more-running', 'more-saidno', 'more-short', 'more-signin', 'steps-linespanel', 'steps-linesruled', 'steps-cmdparts', 'steps-cmdfirst', 'steps-cmdterminal', 'more-risknotice', 'more-riskpill', 'more-risktint', 'more-handchips', 'more-handfacts', 'more-planmessage', 'more-plancard', 'more-planmenu', 'more-running2', 'more-saidno2', 'more-signin2', 'steps-lineboxes', 'steps-linefade', 'steps-linetiles', 'steps-linetwo', 'steps-looksoft', 'steps-lookdark', 'steps-looktabs', 'more-risktile', 'more-riskband', 'more-riskblock', 'more-riskaction', 'more-planbox', 'more-denied', 'steps-outrow', 'steps-outrowopen', 'more-riskhead', 'more-risktop', 'more-risklabel', 'more-riskwhole', 'more-moneyfacts', 'more-moneylabel', 'more-moneybutton', 'steps-outplain', 'steps-outplainopen', 'more-icontriangle', 'more-iconcircle', 'more-iconshield', 'more-lastconfirm', 'more-lastoutside', 'more-lastpassword', 'more-lastloop', 'more-lastsite', 'more-lastcomments', 'more-lastlimit', 'more-ruleconfirm', 'more-ruleloop', 'more-rulesite', 'more-rulecomments', 'more-rulelimit', 'more-ruletrust', 'steps-hash', 'steps-hashopen', 'steps-rowtoday', 'steps-rowwords', 'steps-rowpills', 'steps-backstep', 'steps-backrow', 'more-finalmenu', 'more-finalcount', 'steps-finalthink'].flatMap((cards) => [false, true].map((phone) => ({
-    ...chat(`chat#look-${cards}${phone ? '-phone' : ''}`, 'view'), session: 'wb-2', viewport: phone ? { width: 390, height: 844 } : { width: 680, height: 760 },
-    params: { seed: `bubbles-look-${cards.split('-')[0]}`, cards, ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
-  }))),
-  ...['delete', 'secret', 'outside', 'loop'].map((n) => ({ ...chat(`chat#look-now-${n}`, 'view', 'approval'), session: 'wb-2', viewport: { width: 680, height: 760 }, params: { seed: `bubbles-look-now-${n}` } as Record<string, string> })),
   { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
   { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },
   // Plan first: the chip tapped round to Plan, with the assistant's plan waiting.

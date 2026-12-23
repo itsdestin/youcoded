@@ -18,12 +18,18 @@ const FIELD_NAMES: Record<string, string> = {
   description: 'About', text: 'Comment', offset: 'From line', limit: 'Lines', glob: 'In files', subject: 'Title',
 };
 const fieldName = (key: string) => FIELD_NAMES[key] ?? key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
-const fieldValue = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v, null, 2) ?? '');
+const isPlain = (v: unknown) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+/** An empty value is said, never dropped: it can be what empties something. */
+function fieldValue(v: unknown): string {
+  if (v === '' || v === null || (typeof v === 'object' && Object.keys(v).length === 0)) return '(empty)';
+  if (Array.isArray(v) && v.every((x) => isPlain(x) && x !== '')) return v.join('\n');
+  return typeof v === 'string' ? v : JSON.stringify(v, null, 2) ?? '';
+}
 
 /** Every argument of a call, named. Nothing is left out: an unknown tool's Yes covers all of it. */
 export function fieldsOf(input: Record<string, unknown>): Array<{ name: string; value: ReactNode }> {
   const used = new Set<string>();
-  return Object.entries(input).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([key, v]) => {
+  return Object.entries(input).filter(([, v]) => v !== undefined).map(([key, v]) => {
     const nice = fieldName(key);
     const name = used.has(nice) ? key : nice;
     used.add(name);
@@ -92,7 +98,9 @@ function coreWords(tool: ToolCallState, folder?: string): AskWords {
       // The place is a machine's description of a spot in the file; its quoted words are what a person can read.
       const place = (rest.newSelector ?? rest.selector) as { selector?: { exact?: unknown; sheet?: unknown; cell?: unknown } } | undefined;
       const spot = asString(place?.selector?.exact) || [asString(place?.selector?.sheet), asString(place?.selector?.cell)].filter(Boolean).join(' ');
-      if (spot) { delete rest.newSelector; delete rest.selector; }
+      if (spot || !place || Object.keys(place).length === 0) { delete rest.newSelector; delete rest.selector; }
+      // The app's own name for the comment, which means nothing to a person.
+      delete rest.commentId;
       const rows = [...(spot ? [{ name: 'On', value: spot }] : []), ...fieldsOf(rest)];
       return { icon: 'file', title, thing: rows.length ? <AskFacts rows={[{ name: 'File', value: path }, ...rows]} /> : <AskBox mono>{path}</AskBox> };
     }

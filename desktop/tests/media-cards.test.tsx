@@ -37,51 +37,50 @@ const draw = (ask: MediaAskFact) => render(<ChatProvider><MediaAskCard sessionId
 describe('the money card, drawn from the fact', () => {
   it('shows the request, the picked maker with its price, and the approved three buttons', () => {
     draw(approve);
-    expect(screen.getByText('“A quiet valley”')).toBeInTheDocument();
-    expect(screen.getByText('Making a picture')).toBeInTheDocument();
-    // G1, as approved: "<maker> · <service> · <price>" and the account that is charged
-    expect(screen.getAllByText('Nano Banana 2.1 · Google · about $0.03').length).toBeGreaterThan(0);
-    expect(screen.getByText(/It costs about \$0\.03, charged to your Google account\./)).toBeInTheDocument();
-    for (const b of ['Approve', 'Allow for this chat', 'Decline']) expect(screen.getByRole('button', { name: b })).toBeInTheDocument();
-    expect(screen.getByText(/covers more pictures up to this chat’s \$5\.00 limit/)).toBeInTheDocument();
+    expect(screen.getByText('A quiet valley')).toBeInTheDocument();
+    expect(screen.getByText('Make this picture?')).toBeInTheDocument();
+    expect(screen.getAllByText('Nano Banana 2.1, from Google · about $0.03').length).toBeGreaterThan(0);
+    expect(screen.getByText('About $0.03, charged to your Google account')).toBeInTheDocument();
+    for (const b of ['Yes', 'Allow for this chat', 'No']) expect(screen.getByRole('button', { name: b })).toBeInTheDocument();
+    expect(screen.getByText('Up to $5.00 if you allow it for this chat')).toBeInTheDocument();
   });
-  it('Approve sends only the ask id, the choice and the maker id', async () => {
+  it('Yes sends only the ask id, the choice and the maker id', async () => {
     draw(approve);
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_1', choice: 'approve', maker: 'nano-banana' }));
     expect(Object.keys(answer.mock.calls[0][0]).sort()).toEqual(['askId', 'choice', 'maker']); // never a price or a list
   });
-  it('Allow for this chat and Decline map to their own choices', async () => {
+  it('Allow for this chat and No map to their own choices', async () => {
     draw(approve);
     fireEvent.click(screen.getByRole('button', { name: 'Allow for this chat' }));
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_1', choice: 'allow-chat', maker: 'nano-banana' }));
     cleanup(); answer.mockClear();
     draw(approve);
-    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_1', choice: 'decline' }));
   });
   it('an answer that main says is already taken is not an error (another window answered first)', async () => {
     answer.mockResolvedValue({ ok: false, error: 'no such ask' });
     draw(approve);
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(answer).toHaveBeenCalled());
     expect(screen.queryByText(/couldn.t confirm/i)).toBeNull();
   });
   it('with several accounts of one service the note names the account', () => {
     draw({ ...approve, makers: [{ ...makers[0], accountLabel: 'Work key' }, makers[1]] });
-    expect(screen.getByText(/charged to your Work key account/)).toBeInTheDocument();
+    expect(screen.getByText(/^About \$0\.03, charged to your Work key account$/)).toBeInTheDocument();
   });
   it('an edit shows what is being changed', () => {
     draw({ ...approve, edit: { name: 'cabin.png' } });
-    expect(screen.getByText('Changing a picture')).toBeInTheDocument();
+    expect(screen.getByText('Change this picture?')).toBeInTheDocument();
   });
   it('a picture from outside the project shows its folder and has no "Allow for this chat" (it can never apply)', () => {
     draw({ ...approve, edit: { name: 'tax.png', outside: true, folder: '/home/me/Documents' } });
     expect(screen.getByText(/tax\.png/)).toBeInTheDocument();
     expect(screen.getByText(/\/home\/me\/Documents/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Allow for this chat/ })).toBeNull();
-    expect(screen.queryByText(/covers more pictures/)).toBeNull(); // and the sentence about that button goes too
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.queryByText(/if you allow it for this chat/)).toBeNull(); // and the line about that button goes too
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeInTheDocument();
   });
   it('a picture inside the project keeps "Allow for this chat"', () => {
     draw({ ...approve, edit: { name: 'cabin.png' } });
@@ -102,7 +101,12 @@ describe('the money card, drawn from the fact', () => {
     expect(await screen.findByText(/cabin\.png/)).toBeInTheDocument();
     expect(container.querySelector('img')).toBeNull();
   });
-  it('at phone width the maker picker moves under the request', () => {
+  it('money is never spent by a stray Enter', () => {
+    draw(approve);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(answer).not.toHaveBeenCalled();
+  });
+  it('at phone width the maker can still be picked', () => {
     (globalThis as any).__narrow = true;
     draw(approve);
     expect(screen.getByLabelText('Who makes it')).toBeInTheDocument();
@@ -113,18 +117,18 @@ describe('R1: an answer that did not take must not look dead', () => {
   it('a refusal from main shows main\'s own reason (not "could not confirm") and the buttons work again', async () => {
     answer.mockResolvedValueOnce({ ok: false, error: 'that maker was not offered' });
     draw(approve);
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     const note = await screen.findByRole('alert');
     expect(note).toHaveTextContent('that maker was not offered');
     expect(note).not.toHaveTextContent(/couldn.t confirm/i);
-    expect(screen.getByRole('button', { name: 'Approve' })).not.toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(screen.getByRole('button', { name: 'Yes' })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
   });
   it('a call that fails outright says it could not confirm the answer arrived', async () => {
     answer.mockRejectedValueOnce(new Error('socket closed'));
     draw(approve);
-    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t confirm your answer/i);
   });
 });
@@ -134,7 +138,7 @@ describe('R10: one answer, one effect; every window follows', () => {
     let done: (v: unknown) => void = () => {};
     answer.mockImplementation(() => new Promise((r) => { done = r; }));
     draw(approve);
-    const b = screen.getByRole('button', { name: 'Approve' });
+    const b = screen.getByRole('button', { name: 'Yes' });
     fireEvent.click(b); fireEvent.click(b);
     expect(answer).toHaveBeenCalledTimes(1);
     done({ ok: true });
@@ -142,10 +146,10 @@ describe('R10: one answer, one effect; every window follows', () => {
 });
 
 describe('R8: a limit card with nothing to raise it to', () => {
-  it('has Continue switched off (never a silent decline) and still offers Stop', async () => {
+  it('has Yes switched off (never a silent decline) and still offers Stop', async () => {
     draw({ ...limit, limit: { spentUsd: 5, limitUsd: 5, options: [] } });
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('button', { name: 'Raise limit and continue' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Raise limit and continue' }));
     expect(answer).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('New limit')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
@@ -154,15 +158,16 @@ describe('R8: a limit card with nothing to raise it to', () => {
 });
 
 describe('the limit card', () => {
-  it('offers exactly the limits the fact carries, and Continue sends the picked one', async () => {
+  it('offers exactly the limits the fact carries, and Yes sends the picked one', async () => {
     draw(limit);
-    expect(screen.getByText('This chat has reached its $5 spending limit for image, video, and audio generation.')).toBeInTheDocument();
+    expect(screen.getByText('Spending limit reached')).toBeInTheDocument();
+    expect(screen.getByText('This chat has reached its $5 limit for pictures, videos and sound.')).toBeInTheDocument();
     const select = screen.getByLabelText('New limit');
     fireEvent.click(select);
     const labels = screen.getAllByRole('option').map((o) => o.textContent);
-    expect(labels).toEqual(['Raise to $10', 'Raise to $15', 'Raise to $20']);
-    fireEvent.click(screen.getByRole('option', { name: 'Raise to $15' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(labels).toEqual(['$10', '$15', '$20']);
+    fireEvent.click(screen.getByRole('option', { name: '$15' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Raise limit and continue' }));
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_2', choice: 'approve', newLimit: 15 }));
   });
   it('Stop declines', async () => {
@@ -175,18 +180,18 @@ describe('the limit card', () => {
 describe('R13: the same ask with a new price', () => {
   it('the maker list follows a price update that arrives on the same ask', () => {
     const r = draw(approve);
-    expect(screen.getAllByText('Nano Banana 2.1 · Google · about $0.03').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Nano Banana 2.1, from Google · about $0.03').length).toBeGreaterThan(0);
     const updated = { ...approve, makers: [{ ...makers[0], priceUsd: 0.05 }, makers[1]] };
     r.rerender(<ChatProvider><MediaAskCard sessionId="s1" ask={updated} /></ChatProvider>);
-    expect(screen.getAllByText('Nano Banana 2.1 · Google · about $0.05').length).toBeGreaterThan(0);
-    expect(screen.getByText(/It costs about \$0\.05/)).toBeInTheDocument();
+    expect(screen.getAllByText('Nano Banana 2.1, from Google · about $0.05').length).toBeGreaterThan(0);
+    expect(screen.getByText(/^About \$0\.05, charged to/)).toBeInTheDocument();
   });
   it('a maker picked by the person stays picked when the prices change', () => {
     const r = draw(approve);
     fireEvent.click(screen.getByLabelText('Who makes it'));
     fireEvent.click(screen.getByRole('option', { name: /FLUX/ }));
     r.rerender(<ChatProvider><MediaAskCard sessionId="s1" ask={{ ...approve, makers: [makers[0], { ...makers[1], priceUsd: 0.04 }] }} /></ChatProvider>);
-    expect(screen.getByText(/It costs \$0\.04/)).toBeInTheDocument();
+    expect(screen.getByText(/^\$0\.04, charged to/)).toBeInTheDocument();
   });
 });
 

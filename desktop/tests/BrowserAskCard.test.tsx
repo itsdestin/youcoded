@@ -15,7 +15,7 @@ afterEach(() => cleanup());
 function show(prompt: Parameters<typeof browserCardCopy>[0], over = {}) {
   const b = installBrowserBridge();
   setBrowserState(browserState({ prompt, ...over }));
-  // ChatProvider: the permission asks are drawn by ToolCard, which reads the chat store like it does in the chat.
+  // ChatProvider: the permission asks are drawn by PermissionAsk, which reads the chat store like it does in the chat.
   render(<ChatProvider><BrowserAskCard sessionId="s1" /></ChatProvider>);
   return b;
 }
@@ -66,7 +66,7 @@ describe('Browser ask card', () => {
     const site = { kind: 'site', id: 'p1', host: 'github.com', allowAlways: true, message: 'Let the assistant click and type on github.com?' } as const;
     show(site);
     expect(screen.getByText('Let the assistant click and type on github.com?')).toBeInTheDocument();
-    expect(screen.getByText('Using a website')).toBeInTheDocument();
+    expect(screen.getByText('github.com')).toBeInTheDocument();
     expect(screen.getByText(/It still asks before sending, buying or deleting/)).toBeInTheDocument();
     cleanup();
     // The card keeps its buttons off after an answer until the ask goes away, so each answer gets a fresh card.
@@ -84,11 +84,10 @@ describe('Browser ask card', () => {
     expect(screen.getByText(/This is your own Chrome/)).toBeInTheDocument();
   });
 
-  it('every permission ask is drawn BY ToolCard inside the chat\'s frosted ask bubble (reuse, not a look-alike)', () => {
-    // The ask reuses the existing look: ChatView's tool-ask bubble and ToolCard's own card.
+  it('every permission ask is the shared card inside the chat\'s frosted ask bubble (reuse, not a look-alike)', () => {
     for (const kind of ['site', 'form', 'final', 'local'] as const) {
       show({ kind, id: 'p9', host: 'x.example', allowAlways: true, message: 'Question?' });
-      const card = document.querySelector('[data-tool-use-id="browser-ask-p9"]');
+      const card = document.querySelector('[data-tone="yes"]');
       expect(card, kind).not.toBeNull();
       // glass rule is `.in-view .bg-inset`: the bubble must be a DESCENDANT of .in-view, not the same element
       const bubble = card!.closest('.assistant-bubble');
@@ -109,12 +108,12 @@ describe('Browser ask card', () => {
     }
     show(form);
     expect(screen.getByText('Let the assistant submit a form on shop.example?')).toBeInTheDocument();
-    expect(screen.getByText('Sending a form')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Yes' })).toHaveClass('bg-green-400/60');
-    expect(screen.getByRole('button', { name: 'No' })).toHaveClass('bg-red-400/60');
+    expect(screen.getByText('shop.example')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Yes' })).toHaveAttribute('data-tone', 'yes');
+    expect(screen.getByRole('button', { name: 'No' })).toHaveAttribute('data-tone', 'no');
     expect(screen.getByText(/Always allow remembers shop.example/)).toBeInTheDocument();
     cleanup();
-    // The standard keyboard walk: Enter takes the focused (first) button, Yes.
+    // The standard keyboard walk: Enter takes the highlighted button, Yes.
     const k = show({ kind: 'form', id: 'p10', host: 'shop.example', allowAlways: true, message: 'Send?' });
     fireEvent.keyDown(window, { key: 'Enter' });
     await waitFor(() => expect(k.bridge.answer).toHaveBeenCalledWith('s1', 'p10', 'once'));

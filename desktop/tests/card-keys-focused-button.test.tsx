@@ -29,8 +29,8 @@ describe('Enter on a focused control belongs to that control', () => {
     card(tool({}));
     const no = screen.getByRole('button', { name: 'No' });
     focus(no);
-    expect(no.className).toContain('ring-2');
-    expect(screen.getByRole('button', { name: 'Yes' }).className).not.toContain('ring-2');
+    expect(no.dataset.current).toBe('true');
+    expect(screen.getByRole('button', { name: 'Yes' }).dataset.current).toBeUndefined();
     expect(enter(no)).toBe(true);
     expect(respond).not.toHaveBeenCalled();
   });
@@ -59,16 +59,16 @@ describe('Enter on a focused control belongs to that control', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it('question card: Dismiss keeps its Enter, and arrows move focus with the highlight', () => {
+  it('question card: Skip keeps its Enter, and arrows move focus with the highlight', () => {
     card(tool({ toolName: 'AskUserQuestion', requestId: 'native-q', input: { questions: [{ question: 'Color?', header: 'C', multiSelect: false, options: [{ label: 'Blue' }, { label: 'Red' }] }] } }));
-    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    const dismiss = screen.getByRole('button', { name: 'Skip the questions' });
     focus(dismiss);
     expect(enter(dismiss)).toBe(true);
-    expect(screen.getByRole('button', { name: 'Blue' }).className).not.toContain('border-accent');
+    expect(screen.getByRole('radio', { name: 'Blue' }).dataset.current).toBeUndefined();
     // A clicked option keeps DOM focus: ArrowDown must take focus along, or Enter would hit the old one.
-    const blue = screen.getByRole('button', { name: 'Blue' });
+    const blue = screen.getByRole('radio', { name: 'Blue' });
     focus(blue);
     fireEvent.keyDown(blue, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Red' }));
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Red' }));
   });
 });

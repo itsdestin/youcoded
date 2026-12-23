@@ -17,7 +17,7 @@ const question = {
 
 describe.each([
   ['the question card', () => <ChatProvider><ToolCard tool={question} sessionId="s1" /></ChatProvider>],
-  ['the plan card', () => <NativePlanCard requestId="native-p" />],
+  ['the plan card', () => <NativePlanCard requestId="native-p" plan="Sort the receipts" />],
 ])('%s', (_name, card) => {
   it('keeps Esc to itself while there is text, and leaves an empty box alone', () => {
     (window as any).claude = { session: { respondToPermission: vi.fn() }, remote: { broadcastAction: vi.fn() } };

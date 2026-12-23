@@ -17,7 +17,7 @@
       "do": "expect",
       "control": {
         "role": "button",
-        "label": "Continue"
+        "label": "Raise limit and continue"
       }
     },
     {

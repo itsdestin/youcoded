@@ -66,6 +66,14 @@ async function sessionFrom(file: string, onKey: Record<string, string> = {}) {
   return term;
 }
 
+/** The Yes button opens Claude Code's own rows. */
+async function yesRow(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Yes' }));
+  return screen.findByRole('menuitem', { name });
+}
+
+const WORDS = { icon: 'terminal' as const, title: 'Run this command?' };
+
 function mount(sessionId: string, tool = planTool()) {
   return render(<ChatProvider><ToolCard tool={tool} sessionId={sessionId} /></ChatProvider>);
 }
@@ -77,7 +85,7 @@ describe('approval readers in hidden chats', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const read = vi.spyOn(terminalRegistry, 'getVisibleScreenText').mockReturnValue('');
     const pane = (visible: boolean) => <OnScreenContext.Provider value={visible}>
-      <ExpiredApprovalActions sessionId="hidden-kept" toolName="Bash" input={{ command: 'pwd' }} onDismiss={() => {}} />
+      <ExpiredApprovalActions words={WORDS} sessionId="hidden-kept" toolName="Bash" input={{ command: 'pwd' }} onDismiss={() => {}} />
     </OnScreenContext.Provider>;
     const r = render(pane(false));
     expect(read).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0);
@@ -124,20 +132,20 @@ describe('PlanApprovalCard', () => {
   it("shows exactly Claude Code's rows, in its own words", async () => {
     const term = await sessionFrom('cc-2.1.281-clear-context-120x40.json');
     mount(term.id);
-    await screen.findByRole('button', { name: 'Yes, clear context (5% used) and auto-accept edits' });
-    expect(screen.getByRole('button', { name: 'Yes, auto-accept edits' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Yes, manually approve edits' })).toBeTruthy();
-    expect(screen.getByPlaceholderText('Tell Claude what to change')).toBeTruthy();
-    expect(screen.getByRole('button', { name: "Don't proceed" })).toBeTruthy();
-    // None of the old fixed labels survive.
-    expect(screen.queryByText('No, refine plan')).toBeNull();
-    expect(screen.queryByText('Yes, and bypass permissions')).toBeNull();
+    await yesRow('Yes, auto-accept edits');
+    expect(screen.getAllByRole('menuitem').map((r) => r.textContent)).toEqual([
+      'Yes, clear context (5% used) and auto-accept edits', 'Yes, auto-accept edits', 'Yes, manually approve edits',
+    ]);
+    // Opening the menu answers nothing.
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('What to change?')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'No' })).toBeTruthy();
   });
 
   it('a click types only that row\'s number, then releases the socket with NO decision', async () => {
     const term = await sessionFrom('cc-2.1.281-answer-digit2-120x40.json', { '2': 'after-answer-6s' });
     mount(term.id);
-    fireEvent.click(await screen.findByRole('button', { name: 'Yes, manually approve edits' }));
+    fireEvent.click(await yesRow('Yes, manually approve edits'));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalled());
     expect(sendInput.mock.calls).toEqual([[term.id, '2']]);
     // Never a deny: a deny that beat the keystroke would reject what was approved.
@@ -150,9 +158,11 @@ describe('PlanApprovalCard', () => {
       '3': 'after-digit', [text]: 'after-typing', '\r': 'after-answer-6s',
     });
     mount(term.id);
-    const box = await screen.findByPlaceholderText('Tell Claude what to change');
+    const box = await screen.findByPlaceholderText('What to change?');
     fireEvent.change(box, { target: { value: text } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    // A Yes would lose the words.
+    expect((screen.getByRole('button', { name: 'Yes' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
     await waitFor(() => expect(respondToPermission).toHaveBeenCalledWith('req-1', {}));
     const keys = sendInput.mock.calls.map((c) => c[1]);
     expect(keys[0]).toBe('3');
@@ -170,8 +180,8 @@ describe('PlanApprovalCard', () => {
     ));
     mount('half');
     await screen.findByText(/can't read Claude Code's plan options right now/, undefined, { timeout: 5000 });
-    expect(screen.queryByRole('button', { name: 'Yes, auto-accept edits' })).toBeNull();
-    expect(screen.queryByRole('button', { name: "Don't proceed" })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Yes/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'No' })).toBeNull();
     expect(sendInput).not.toHaveBeenCalled();
   });
 
@@ -179,7 +189,7 @@ describe('PlanApprovalCard', () => {
     // (No requestId: the socket is gone, but the terminal menu is still live.)
     const term = await sessionFrom('cc-2.1.281-answer-digit2-120x40.json', { '2': 'after-answer-6s' });
     mount(term.id, planTool({ requestId: undefined, expired: true } as Partial<ToolCallState>));
-    fireEvent.click(await screen.findByRole('button', { name: 'Yes, manually approve edits' }));
+    fireEvent.click(await yesRow('Yes, manually approve edits'));
     await waitFor(() => expect(sendInput).toHaveBeenCalledWith(term.id, '2'));
     // (This harness passes the tool as a prop, so the settle's store update does
     // not unmount the card; once the menu has been gone past the read grace the
@@ -201,7 +211,7 @@ describe('a plan card whose hook is killed while its answer is going in', () => 
   }
 
   for (const [label, file, key] of [
-    ["Don't proceed", 'cc-2.1.281-answer-esc-120x40.json', '\u001b'],
+    ['No', 'cc-2.1.281-answer-esc-120x40.json', '\u001b'],
     ['Yes, clear context (5% used) and auto-accept edits', 'cc-2.1.281-answer-clear1-120x40.json', '1'],
   ] as const) {
     it(`settles after "${label}" even though the card became a kept card mid-answer`, async () => {
@@ -220,7 +230,7 @@ describe('a plan card whose hook is killed while its answer is going in', () => 
       });
       const { container } = render(<Wrapper><LiveCard sessionId={term.id} /></Wrapper>);
       act(() => st.dispatch({ type: 'PERMISSION_REQUEST', sessionId: term.id, toolName: 'ExitPlanMode', input: { plan: 'x' }, requestId: 'req-1' } as never));
-      fireEvent.click(await screen.findByRole('button', { name: label }));
+      fireEvent.click(label === 'No' ? await screen.findByRole('button', { name: label }) : await yesRow(label));
       // Settled by the answer itself: the card leaves 'awaiting-approval'.
       await waitFor(() => expect(container.querySelector('[data-status]')?.getAttribute('data-status')).toBe('complete'));
       expect(screen.queryByText('Sending to Claude Code…')).toBeNull();
@@ -237,7 +247,7 @@ describe('a kept card that is not a plan', () => {
   // Claude Code prints the path relative to the session folder; ToolCard passes it, here it is given.
   const mountKept = (sid: string, file: string) => render(
     <ChatProvider>
-      <ExpiredApprovalActions sessionId={sid} toolName="Write" input={{ file_path: file, content: 'hi' }} cwd="/tmp/plan-e2e/a1" onDismiss={() => {}} />
+      <ExpiredApprovalActions words={WORDS} sessionId={sid} toolName="Write" input={{ file_path: file, content: 'hi' }} cwd="/tmp/plan-e2e/a1" onDismiss={() => {}} />
     </ChatProvider>,
   );
 
@@ -254,7 +264,7 @@ describe('a kept card that is not a plan', () => {
     mountKept('kept', '/tmp/plan-e2e/a1/hello.txt');
     fireEvent.click(await screen.findByRole('button', { name: 'No' }));
     expect(sendInput.mock.calls).toEqual([['kept', '3']]);
-    expect(screen.getByRole('button', { name: 'Dismiss — I answered in the terminal' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'I answered in the terminal' })).toBeTruthy();
     expect(respondToPermission).not.toHaveBeenCalled();
   });
 
@@ -296,7 +306,7 @@ describe('a kept card that is not a plan', () => {
   it('an AskUserQuestion kept card gets Dismiss only — no rows are guessed', async () => {
     await termWith('ask', ' Pick one\n ❯ 1. Red\n   2. Blue\n');
     mount('ask', planTool({ toolName: 'AskUserQuestion', input: { questions: [{ question: 'Pick one', header: 'Q', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] }] }, requestId: undefined, expired: true } as Partial<ToolCallState>));
-    await screen.findByRole('button', { name: 'Dismiss — I answered in the terminal' });
+    await screen.findByRole('button', { name: 'I answered in the terminal' });
     expect(screen.queryByRole('button', { name: 'Red' })).toBeNull();
   });
 });
