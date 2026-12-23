@@ -58,7 +58,7 @@ A ring shows how full the chat is, with the size switch beside it and Clear and 
 
 ## [1.3.4] — 2026-11-19
 
-**Claude Code CLI baseline:** v2.1.328 (desktop review); Android bundles v2.1.346.
+**Claude Code CLI baseline:** v2.1.328 (desktop review); Android bundles v2.1.325.
 
 A rebuilt buddy, a much smoother app, Office Home, faster local models, and a round of phone and safety improvements.
 
