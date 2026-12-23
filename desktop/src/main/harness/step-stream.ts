@@ -257,6 +257,11 @@ export class StepStreams {
       req.replace();
       for (const emit of held.splice(0)) emit();
     };
+    // A card shown ahead of the old words would block their removal, so it waits with the rest.
+    const showPreparing = (toolPreparing: NonNullable<DataOf<'assistant-thinking'>['toolPreparing']>) => {
+      if (holding) this.deps.emit('assistant-thinking', {});   // still alive
+      show(() => this.deps.emit('assistant-thinking', { toolPreparing }));
+    };
     // Only a retry erases an attempt, on every surface.
     const retractAttempt = () => {
       for (const [prepId, entry] of preparing) {
@@ -376,9 +381,7 @@ export class StepStreams {
             const prepName = typeof part.toolName === 'string' ? part.toolName : '';
             if (!prepId || !prepName) break;
             preparing.set(prepId, { toolName: prepName, chars: 0, lastEmitAt: Date.now() });
-            this.deps.emit('assistant-thinking', {
-              toolPreparing: { toolCallId: prepId, toolName: prepName, chars: 0 },
-            });
+            showPreparing({ toolCallId: prepId, toolName: prepName, chars: 0 });
             break;
           }
           case 'tool-input-delta': {
@@ -390,9 +393,7 @@ export class StepStreams {
             const nowMs = Date.now();
             if (nowMs - entry.lastEmitAt < TOOL_PREPARING_EMIT_MS) break;
             entry.lastEmitAt = nowMs;
-            this.deps.emit('assistant-thinking', {
-              toolPreparing: { toolCallId: deltaId, toolName: entry.toolName, chars: entry.chars },
-            });
+            showPreparing({ toolCallId: deltaId, toolName: entry.toolName, chars: entry.chars });
             break;
           }
           case 'tool-call': {
