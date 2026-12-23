@@ -40,7 +40,9 @@ export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
   const anySaving = edits.some((e) => rowStates.get(e)?.kind === 'saving');
 
   const n = edits.length;
-  const files = n === 1 ? '1 file' : `${n} files`;
+  const pages = edits.filter((e) => e.copyData).length;
+  const noun = pages === 0 ? 'file' : pages === n ? 'page' : 'item';
+  const files = n === 1 ? `1 ${noun}` : `${n} ${noun}s`;
   const goOn = r?.mode === 'close' ? 'close' : 'quit';
   const proceed = () => { clearQuitRefused(); window.claude?.office?.proceedClose?.(); };
   // Discarding empties the list at once, but an Office journal is gone only when discardUnsaved resolves: the
@@ -50,10 +52,15 @@ export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
   // A save still running keeps its file listed, so n is not 0 then.
   const allSaved = r !== null && n === 0;
   useEffect(() => { if (allSaved && !discarding.current) proceed(); }, [allSaved]); // eslint-disable-line react-hooks/exhaustive-deps
-  const count = n > 1 ? `${n} files have unsaved changes.` : 'A file has unsaved changes.';
-  const intro = r?.afterTeardown
-    ? `${count} Your chats have stopped. Save ${n > 1 ? 'the files' : 'the file'}, then quit again.`
-    : `${count} Save ${n > 1 ? 'them' : 'it'}, then ${goOn === 'close' ? 'close the window' : 'quit'} again.`;
+  const count = n > 1 ? `${n} ${noun}s have unsaved changes.` : `A ${noun === 'item' ? 'file' : noun} has unsaved changes.`;
+  const stopped = r?.afterTeardown ? ' Your chats have stopped.' : '';
+  const again = goOn === 'close' ? 'close the window' : 'quit';
+  // A page's data has nowhere to be saved, so "save, then quit again" would be a dead end for it.
+  const intro = pages === n && n > 0
+    ? `${count}${stopped} Copy ${n > 1 ? 'their' : 'its'} data to keep it.`
+    : r?.afterTeardown
+      ? `${count}${stopped} Save ${n > 1 ? `the ${noun}s` : 'the file'}, then quit again.`
+      : `${count} ${pages ? 'Save or copy' : 'Save'} ${n > 1 ? 'them' : 'it'}, then ${again} again.`;
   const restartNote = r?.restartDropped ? ' YouCoded will quit instead of restarting.' : '';
   return (
     <Dialog
@@ -73,7 +80,7 @@ export const UnsavedBeforeQuit = React.memo(function UnsavedBeforeQuit() {
         </div>
       ) : (
         <div className="flex flex-col gap-2">
-          <Button variant="primary" className="w-full" onClick={dismiss}>Keep editing</Button>
+          <Button variant="primary" className="w-full" onClick={dismiss}>{pages === n && n > 0 ? 'Cancel' : 'Keep editing'}</Button>
           <Button variant="secondary" className="w-full" disabled={anySaving} onClick={() => { setListed(edits); confirmDiscardForQuit(true); }}>Discard and {goOn}</Button>
         </div>
       )}
@@ -133,7 +140,10 @@ function UnsavedRow({ edit: e, status, onRetry }: { edit: UnsavedEdit; status: D
   let hint: React.ReactNode = null;
   let control: React.ReactNode = null;
   let notice: { tone: 'warning' | 'danger'; text: React.ReactNode; actions: React.ReactNode } | null = null;
-  if (!e.parked) {
+  if (e.copyData) {
+    hint = 'Page data that could not be saved';
+    control = btn('Copy unsaved data', e.copyData);
+  } else if (!e.parked) {
     hint = why ?? 'Open in this window — save it there';
     if (e.review) control = btn('Open', () => { dismiss(); e.review!(); });
   } else if (st?.kind === 'confirm-discard') {

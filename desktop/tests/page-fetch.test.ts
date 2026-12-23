@@ -143,6 +143,12 @@ describe('the key never comes back out', () => {
     expect(res.message).not.toContain(KEY_VALUE);
   });
 
+  it('says the site could not be reached without the raw error words', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
+    const res = await performPageFetch(get('https://api.openweathermap.org/data'), ctx([weather], fetchMock));
+    expect(res).toMatchObject({ ok: false, message: 'The app could not reach api.openweathermap.org. Try again.' });
+  });
+
   it('is redacted from a response header the service reflected', async () => {
     const fetchMock = ok('hi', { headers: { etag: `W/"${KEY_VALUE}"`, 'set-cookie': 'session=abc' } });
     const res = await performPageFetch(get('https://api.openweathermap.org/data'), ctx([weather], fetchMock));
