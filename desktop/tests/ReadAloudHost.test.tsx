@@ -5,6 +5,8 @@ import { ReadAloudHost } from '../src/renderer/components/read-aloud/ReadAloudHo
 import UserMessage from '../src/renderer/components/UserMessage';
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 import { readAloud } from '../src/renderer/components/read-aloud/instance';
+import { FilepathToken } from '../src/renderer/components/FilepathToken';
+import { speakableFromElement } from '../src/renderer/components/read-aloud/speakable';
 import { useIsReading } from '../src/renderer/components/read-aloud/ReadAloudChip';
 
 beforeEach(() => {
@@ -73,6 +75,13 @@ describe('a cloud voice that needs something fixed', () => {
     await act(async () => { (await screen.findByRole('button', { name: 'Open billing page' })).click(); });
     expect(openExternal).toHaveBeenCalledWith('https://openrouter.ai/settings/credits');
     await act(async () => { readAloud().dismissFailure(); });
+  });
+});
+
+describe('what is read out of a sentence that names a file', () => {
+  it('says the file name where its chip is drawn, and still skips other buttons', () => {
+    const { container } = render(<p>I saved the report to <FilepathToken path="docs/budget.pdf" sessionId="s1" />, with <FilepathToken path="docs/notes.md" sessionId="s1" variant="inline" label="my notes" />.<button>Copy</button><button data-file-path="/p/sent.pdf">sent.pdf Open</button></p>);
+    expect(speakableFromElement(container).trim()).toBe('I saved the report to budget.pdf, with my notes.');
   });
 });
 
