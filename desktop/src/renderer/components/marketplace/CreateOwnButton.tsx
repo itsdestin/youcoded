@@ -5,7 +5,7 @@ import { useMarketplace } from '../../state/marketplace-context';
 import { announce } from '../../utils/announce';
 import { plainMessage } from '../../utils/ipc-error';
 
-export default function CreateOwnButton({ id, name }: { id: string; name: string }) {
+export default function CreateOwnButton({ id, name, disabled }: { id: string; name: string; disabled?: boolean }) {
   const mp = useMarketplace();
   const [open, setOpen] = useState(false);
   const [own, setOwn] = useState('');
@@ -31,12 +31,12 @@ export default function CreateOwnButton({ id, name }: { id: string; name: string
 
   return (
     <>
-      <Button variant="secondary" size="lg" onClick={() => { setOwn(`My ${name}`.slice(0, 60)); setError(null); setOpen(true); }}>Create your own</Button>
+      <Button variant="secondary" size="lg" disabled={disabled} onClick={() => { setOwn(`My ${name}`.slice(0, 60)); setError(null); setOpen(true); }}>Create your own</Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Create your own" size="prompt"
         noScreen="A one-field prompt over the detail page; marketplace-create-own.test.tsx covers it">
         <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void create(); }}>
           <p className="text-sm text-fg-2">A separate copy of {name} that you can change. Anything it runs on its own will run twice while both are installed.</p>
-          <TextInput value={own} maxLength={60} aria-label="Name" onChange={(e) => setOwn(e.target.value)} />
+          <TextInput autoFocus value={own} maxLength={60} aria-label="Name" onChange={(e) => setOwn(e.target.value)} />
           {error && <FieldError>{error}</FieldError>}
           <div className="flex justify-end">
             <Button variant="primary" size="lg" type="submit" disabled={busy || !own.trim()}>{busy ? 'Creating…' : 'Create'}</Button>

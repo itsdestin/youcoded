@@ -23,13 +23,13 @@ import { fileTypeGroup, fileTypeLabel } from '../../../../shared/artifacts/categ
 import type { FileTypeGroup } from '../../../../shared/artifacts/categorization';
 import { ProjectDetailOverlay } from '../ProjectDetailOverlay';
 import {
-  TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon, ExternalLinkIcon, DownloadIcon,
+  TOOL_BTN_ACCENT, TOOL_BTN_NEUTRAL, PencilIcon, CheckIcon, FolderIcon, LinkIcon, ExternalLinkIcon, DownloadIcon, ShareFileIcon,
 } from '../detail-tool-icons';
 
 // Compact relative time for the meta strip.
 import { formatRelativeTime as relTime } from '../../../utils/format-time';
-import { getCapabilities, isRemoteMode } from '../../../platform';
-import { downloadFile } from '../../artifact-views/download-file';
+import { getCapabilities } from '../../../platform';
+import { downloadFile, fileExit } from '../../artifact-views/download-file';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 
 // Internal files are relative to the project.
@@ -1146,13 +1146,13 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           </button>
         </>
       )}
-      {/* A phone gets Download instead of Open and Reveal. */}
-      {isRemoteMode() && (
-        <Tooltip text="Download">
-          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleDownload} aria-label="Download">
-            <DownloadIcon size={13} />
+      {/* A phone gets Download (a computer's file) or Share (its own) instead of Open and Reveal. */}
+      {fileExit() && (
+        <Tooltip text={fileExit()!}>
+          <button type="button" className={TOOL_BTN_NEUTRAL} onClick={handleDownload} aria-label={fileExit()!}>
+            {fileExit() === 'Share' ? <ShareFileIcon size={13} /> : <DownloadIcon size={13} />}
             {/* Icon only at phone width, or the file name is crushed. */}
-            {!narrowViewport && 'Download'}
+            {!narrowViewport && fileExit()}
           </button>
         </Tooltip>
       )}
