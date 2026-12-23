@@ -4,6 +4,7 @@ import { act, render, screen, waitFor, fireEvent, cleanup } from '@testing-libra
 import '@testing-library/jest-dom/vitest';
 import UpdatePanel from '../src/renderer/components/UpdatePanel';
 import { resetAutoInstallStoreForTests } from '../src/renderer/components/BetaChannelToggle';
+import { clearQuitRefused, previewQuitRefused } from '../src/renderer/components/office/office-store';
 
 // The StatusBar version pill popup: update-available and up-to-date modes, the forceRefresh flag,
 // changelog fallback, error fallback to GitHub, and closing.
@@ -582,6 +583,16 @@ describe('UpdatePanel — what it promises and how a failed Restart is worded', 
     render(<UpdatePanel open onClose={() => {}} updateStatus={{ ...(READY as object), ...status } as never} />);
     expect(await screen.findByText(MANUAL)).toBeInTheDocument();
     expect(screen.queryByText(INSTALLS)).not.toBeInTheDocument();
+  });
+
+  it('gives the button back when unsaved files hold the restart', async () => {
+    mountApi({ supported: true, enabled: true }, { restartToUpdate: vi.fn().mockResolvedValue({ restarting: true }) });
+    render(<UpdatePanel open onClose={() => {}} updateStatus={READY} />);
+    fireEvent.click(await screen.findByRole('button', { name: /restart to update/i }));
+    expect(await screen.findByRole('button', { name: 'Restarting YouCoded…' })).toBeDisabled();
+    act(() => previewQuitRefused()); // main's "unsaved changes" push
+    expect(await screen.findByRole('button', { name: /restart to update/i })).toBeEnabled();
+    act(() => clearQuitRefused());
   });
 
   it('a Restart that cannot check the release says that, with no bug report, and Try again restarts', async () => {
