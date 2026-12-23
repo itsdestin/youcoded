@@ -18,3 +18,13 @@ it.each(['add', 'change', 'unlink', 'unlinkDir'])('notifies every living theme c
   expect(destroyed.webContents.send).not.toHaveBeenCalled();
   stop();
 });
+
+it('also tells whoever is listening besides the windows (phones and remote browsers)', () => {
+  vi.useFakeTimers();
+  mocks.windows = [];
+  const elsewhere = vi.fn();
+  const stop = startThemeWatcher(elsewhere);
+  mocks.handlers.get('unlinkDir')!(path.join(THEMES_DIR, 'devils-garden'));
+  expect(elsewhere).toHaveBeenCalledWith('devils-garden');
+  stop();
+});

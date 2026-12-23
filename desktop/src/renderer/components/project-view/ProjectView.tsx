@@ -733,8 +733,9 @@ export function ProjectView(props: ProjectViewProps) {
                 onNewConversation={props.onNewConversation}
                 sync={heroSync}
                 onTurnOnSync={() => setTurnOnSyncFor({ path: activeProject.path, name: activeProject.name })}
-                // The phone refuses sync-now; catch it. The dot already shows the outcome.
-                onSyncNow={(spaceId) => { void (window.claude as any).syncSpaces.syncNow(spaceId).catch(() => {}); }}
+                // The dot shows how a sync went; a request that never ran needs saying. (On a phone the
+                // shim has already said it is unsupported, and announceFailed stays quiet.)
+                onSyncNow={(spaceId) => { void (window.claude as any).syncSpaces.syncNow(spaceId).catch((e: unknown) => announceFailed('sync this project', e)); }}
                 onRenamed={async () => {
                   // Path match normalised for Windows drive case and slashes.
                   try {

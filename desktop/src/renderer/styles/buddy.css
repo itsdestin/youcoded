@@ -114,8 +114,8 @@ body[data-mode="buddy-chat"] .input-bar-container {
   overflow: visible !important;
   /* theme-engine.ts blurs .input-bar-container over wallpapers; here that paints a rectangle behind the pill. The form
      keeps its own blur. */
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* That padding reads as a second container around the pill. */
@@ -221,8 +221,8 @@ body[data-mode="buddy-bar"] .buddy-bar-root[data-visible="1"] .buddy-bar-btn:nth
 /* Solid like the chat: a see-through panel would show the desktop. */
 body[data-mode="buddy-bar"] .layer-surface {
   background-color: var(--panel) !important;
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* Mascot motion: transforms inside the fixed 80x80 window. `scale` and `translate` compose without clobbering. Rig
@@ -363,14 +363,14 @@ html[data-mode="buddy-chat"] .buddy-chat-header .header-bar {
    this in every theme). Literal px: Chromium does not repaint a blur set through a variable. */
 html[data-mode="buddy-chat"]:not([data-reduced-effects]) .buddy-chat-header .header-bar {
   background-color: color-mix(in srgb, var(--panel) 62%, transparent) !important;
-  backdrop-filter: blur(14px) saturate(1.2) !important;
   -webkit-backdrop-filter: blur(14px) saturate(1.2) !important;
+  backdrop-filter: blur(14px) saturate(1.2) !important;
 }
 /* The message box's frost, on its own rounded shape. */
 html[data-mode="buddy-chat"]:not([data-reduced-effects]) .input-bar-container form {
   background-color: color-mix(in srgb, var(--inset) 62%, transparent) !important;
-  backdrop-filter: blur(14px) saturate(1.2) !important;
   -webkit-backdrop-filter: blur(14px) saturate(1.2) !important;
+  backdrop-filter: blur(14px) saturate(1.2) !important;
 }
 html[data-mode="buddy-chat"] .buddy-chat-header .header-bar {
   /* Here the header bar is the only content, so it flows and gives the header height. */
