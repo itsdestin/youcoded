@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
-import { unavailableReason, useAvailabilityData } from '../model/availability';
+import { unavailableReason, useAvailabilityData, type AvailabilityData } from '../model/availability';
+import { startingModel } from '../NewSessionForm';
+import { getCapabilities } from '../../platform';
+import EveryChatInstructionsRow from './EveryChatInstructionsRow';
 import { RECOMMENDED_MODELS_HIDDEN_KEY } from '../../../shared/recommended-models';
 import PermissionsSection from '../PermissionsSection';
 import SpecialistsSection, { SPECIALISTS_EXPLAINER_INTRO, SPECIALISTS_EXPLAINER_SECTIONS } from '../SpecialistsSection';
@@ -100,6 +103,29 @@ export function startChoice(defaults: AssistantDefaults): ModelChoice {
   return { runtime: 'claude', alias };
 }
 
+/** What a new chat really opens on with nothing picked, as the new-session form decides it; null = nothing here can run. */
+export function fallbackChoice(defaults: AssistantDefaults, d: AvailabilityData & { loaded: boolean }): ModelChoice | null {
+  const choice = startChoice(defaults);
+  if (defaults.startModel || !d.loaded) return choice;
+  const last = loadLastBinding();
+  switch (defaultRuntime()) {
+    case 'native': {
+      if (last) break;
+      // The app's own engine with nothing remembered: the form takes the first ready provider's first model.
+      const first = d.providers.find((p) => p.ready);
+      const m = first && d.catalog.find((c) => c.providerId === first.id);
+      return m ? { runtime: 'native', providerId: m.providerId, modelId: m.id } : null;
+    }
+    case 'claude':
+    case 'antigravity':
+      break;
+  }
+  if (!unavailableReason(choice, d)) return choice;
+  if (choice.runtime !== 'claude' || !getCapabilities().nativeSessions) return null;
+  const m = startingModel(d.providers, d.catalog, last);
+  return m ? { runtime: 'native', providerId: m.providerId, modelId: m.id } : null;
+}
+
 /** One line for the Settings row; native choices carry their stored words. */
 export function startSummary(defaults: AssistantDefaults, labels?: Map<string, { provider: string; model: string }>): string {
   const c = startChoice(defaults);
@@ -175,6 +201,7 @@ function GeneralPage(ctx: PageContext) {
   const agySetUp = useAgySetUp();
   // Only a default the person picked: the fallback shown before any pick is not "their choice".
   const defaultReason = avail.loaded && defaults.startModel ? unavailableReason(defaults.startModel, avail) : null;
+  const shown = fallbackChoice(defaults, avail);
   // A UI preference, so localStorage, not sessionDefaults.
   const [closePromptDisabled, setClosePromptDisabled] = useState(
     () => localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1',
@@ -192,7 +219,8 @@ function GeneralPage(ctx: PageContext) {
           hint="This model will be pre-filled in the model picker, but you may still switch models at any time."
         >
           <ModelPicker
-            value={startChoice(defaults)}
+            value={shown}
+            emptyLabel="No default yet"
             includeAntigravity={agySetUp}
             // '' = the shared FIELD default: this card is translucent level-1.
             triggerClassName=""
@@ -211,11 +239,12 @@ function GeneralPage(ctx: PageContext) {
           )}
         </FieldRow>
         <ProjectFolderRow {...ctx} />
+        <EveryChatInstructionsRow />
         {window.claude.native.supported === true && <SavedContextSettings />}
         <SessionNaming />
         <ReadAloudVoice />
         {window.claude.native.supported === true && <StepGuardRow />}
-        {window.claude.native.supported === true && <SpendPauseRow choice={startChoice(defaults)} avail={avail} />}
+        {window.claude.native.supported === true && <SpendPauseRow choice={shown ?? startChoice(defaults)} avail={avail} />}
         <SettingRow
           variant="item"
           title="Close-session prompt"

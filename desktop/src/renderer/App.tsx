@@ -1863,7 +1863,7 @@ function AppInner() {
   const currentNativeMode: NativePermissionMode | 'unknown' = sessionId ? (nativePermissionModes.get(sessionId) ?? 'ask') : 'ask';
 
   const { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission, pageChatPermission } =
-    usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow });
+    usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow, toast: setToast });
 
   // No "trust gate passed = started" shortcut: it would switch the startup safety net off for every later dialog. The cover
   // steps aside for any waiting prompt; the first real hook event marks the start.

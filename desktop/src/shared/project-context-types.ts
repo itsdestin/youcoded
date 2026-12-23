@@ -24,7 +24,7 @@ export interface ContextFile {
 export interface ContextGroup {
   scope: ContextScope;
   files: ContextFile[];
-  /** Global group only: where the every-project instructions go when there are none yet. */
+  /** Global group only: where the every-project instructions go when that file does not exist yet. */
   createPath?: string;
 }
 

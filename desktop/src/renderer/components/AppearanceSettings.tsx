@@ -11,12 +11,14 @@ import { Dialog, SettingRow } from './ui';
 export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTheme }: { onSendInput?: (text: string) => void; onRunCommand?: (command: string) => void; onOpenMarketplace?: () => void; onPublishTheme?: (slug: string) => void }) {
   const { activeTheme } = useTheme();
   const [open, setOpen] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
   useScreenOpen('settings/appearance', () => setOpen(true));
   // The first-run tour moving on closes this dialog (guide-events.ts).
-  useGuideReset(useCallback(() => setOpen(false), []));
+  // Every way out drops the About view, so reopening starts on the main page.
+  const close = useCallback(() => { setOpen(false); setShowInfo(false); }, []);
+  useGuideReset(close);
   // ThemeScreen fills this Dialog but cannot reach its header, so the view flags live here and drive title and
   // onBack.
-  const [showInfo, setShowInfo] = useState(false);
   useScreenOpen('settings/appearance/about', () => setShowInfo(true));
 
   const { canvas, panel, inset, accent } = activeTheme.tokens;
@@ -44,7 +46,7 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
       {/* D1: one header for all three of ThemeScreen's views. */}
       <Dialog screen="settings/appearance"
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title={
           showInfo ? 'About Appearance'
             : 'Appearance' // holds Look + Effects too, not only themes
@@ -58,11 +60,11 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
       >
         {showInfo && <ScreenMark name="settings/appearance/about" />}
         <ThemeScreen
-          onClose={() => setOpen(false)}
+          onClose={close}
           onSendInput={onSendInput}
           onRunCommand={onRunCommand}
           onOpenMarketplace={onOpenMarketplace}
-          onPublishTheme={(slug) => { setOpen(false); onPublishTheme?.(slug); }}
+          onPublishTheme={(slug) => { close(); onPublishTheme?.(slug); }}
           showInfo={showInfo}
         />
       </Dialog>
