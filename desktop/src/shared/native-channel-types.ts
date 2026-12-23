@@ -4,6 +4,7 @@ import type {
   NativeSendResult, NativeSwitchResult, NativeContextSizeResult, NativeEffortResult, SessionContextText, SpecialistsListResult, DelegatedModelsView, SpecialistSaveRequest, SpecialistSaveResult, SpecialistReadResult,
   HandoffAttemptResult, HandoffCreateParams,
 } from './types';
+import type { AssistantDraft, AssistantRemoveResult, AssistantSaveResult, AssistantsList } from './assistant-types';
 import type { NativePermissionMode, PermissionRule, StoredProject } from './permission-types';
 import type { ContextMode, ContextPreferences } from './context-preferences';
 import type { ChatEffort } from './reasoning-types';
@@ -58,6 +59,10 @@ export interface NativeChannelTypes {
   'specialists:delegated-set': { request: { tier: 'budget' | 'frontier'; binding: ModelBinding | null }; response: SpecialistsWriteResult };
   'specialists:steer': { request: { sessionId: string; childId: string; text: string }; response: SpecialistsWriteResult };
   'specialists:interrupt': { request: { sessionId: string; childId: string }; response: SpecialistsWriteResult };
+  // The person's own assistants: list is for every screen; save and delete are the computer's.
+  'assistants:list': { request: void; response: AssistantsList };
+  'assistants:save': { request: AssistantDraft; response: AssistantSaveResult };
+  'assistants:remove': { request: { id: string }; response: AssistantRemoveResult };
   'specialists:read': { request: { id: string; cwd?: string }; response: SpecialistReadResult };
   'specialists:save': { request: SpecialistSaveRequest; response: SpecialistSaveResult };
   'specialists:delete': { request: { id: string; cwd?: string }; response: SpecialistsWriteResult };
