@@ -1,10 +1,10 @@
 // Switching a Claude Code chat's model: the guarded send, the check that the next reply used it, and quiet repair when
 // Claude reports another model than the status bar shows.
-import { pendingModelAfterClose } from '../state/closed-session-state';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { MODELS, type ModelAlias } from '../components/StatusBar';
 import { supportsAliasCycling } from '../components/model-chip';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { usePopupOpen } from './use-esc-close';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../../shared/model-ids';
 import { useActiveSessionModel } from './useActiveSessionModel';
 import { announce } from '../utils/announce';
@@ -19,15 +19,14 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
   registry: SessionRegistry;
   guardedPtySend: (sessionId: string, text: string, notice?: 'model-switch') => boolean;
 }) {
-  const [pendingModel, setPendingModel] = useState<ModelAlias | null>(null);
-  // A ref: App registers its push listeners once.
-  const openSessionIdRef = useRef<string | null>(null); openSessionIdRef.current = sessionId;
+  // WHY with its chat: the person can move to another chat before the reply that proves the switch.
+  const [pending, setPending] = useState<{ sessionId: string; model: ModelAlias } | null>(null);
   const consecutiveFailures = useRef(0);
   // Replies from the turn already running still carry the old model.
   const postSwitchTurnReady = useRef(false);
   // A closed or moved chat takes its pending check with it.
   const forgetPendingSwitch = useCallback((closedId: string) => {
-    setPendingModel((prev) => pendingModelAfterClose(prev, closedId, openSessionIdRef.current));
+    setPending((prev) => (prev?.sessionId === closedId ? null : prev));
   }, []);
 
   const rememberSessionModel = useCallback((sid: string, m: ModelAlias) => {
@@ -41,7 +40,7 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     // Guarded send first, so the chip stays truthful. `typed` draws the "Model switched" line on every screen.
     if (!guardedPtySend(sid, `/model ${target}\r`, typed ? 'model-switch' : undefined)) return 'blocked';
     rememberSessionModel(sid, target);
-    setPendingModel(target);
+    setPending({ sessionId: sid, model: target });
     // Verify only from the next user turn.
     postSwitchTurnReady.current = false;
     // Persisted optimistically; a later mismatch overwrites it with the actual model.
@@ -70,10 +69,13 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     return switchSessionModel(sessionId, alias, true);
   }, [sessionId, switchSessionModel]);
 
+  // With a popup open the key is the popup's (Space presses its button), not the hidden chat's. Same rule as
+  // Shift+Tab (usePermissionCycling): a floating card beside the chat only counts with focus inside it.
+  const popupOpen = usePopupOpen();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Shift+Space is ordinary typing in a text box.
-      if (isTypingTarget(e.target as Element)) return;
+      if (isTypingTarget(e.target as Element) || popupOpen({ coveringOnly: true }) || (e.target as Element).closest?.('[role="dialog"]')) return;
       if (e.shiftKey && e.key === ' ') {
         e.preventDefault();
         cycleModelRef.current?.();
@@ -81,14 +83,15 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, []);
+  }, [popupOpen]);
 
   // Verify against the transcript.
   useEffect(() => {
-    if (!pendingModel) return;
+    if (!pending) return;
+    const { sessionId: switchedId, model: wantedModel } = pending;
 
     const handler = window.claude.on.transcriptEvent?.((event) => {
-      if (!event || event.sessionId !== sessionId) return;
+      if (!event || event.sessionId !== switchedId) return;
 
       if (event.type === 'user-message') {
         postSwitchTurnReady.current = true;
@@ -102,27 +105,26 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
       const actualModel = event.data.model;
       // `<synthetic>` is Claude Code talking (usage limit, "run /login"): wait for a real model.
       if (isPlaceholderModelId(actualModel)) return;
-      const matches = claudeAliasForModelId(actualModel) === pendingModel;
+      const matches = claudeAliasForModelId(actualModel) === wantedModel;
       if (matches) {
-        setPendingModel(null);
+        setPending(null);
         consecutiveFailures.current = 0;
       } else {
         const actual = claudeAliasForModelId(actualModel);
         // Revert the session and the preference to what Claude actually uses.
         if (actual) {
-          if (sessionId) rememberSessionModel(sessionId, actual);
+          rememberSessionModel(switchedId, actual);
           window.claude.model?.setPreference(actual);
         }
         const failures = consecutiveFailures.current + 1;
         consecutiveFailures.current = failures;
-        setPendingModel(null);
+        setPending(null);
         // Stays until closed (the next message quietly uses the old model): Try again, or a second time Report bug.
-        const wanted = pendingModel.charAt(0).toUpperCase() + pendingModel.slice(1);
-        const failedSid = sessionId;
+        const wanted = wantedModel.charAt(0).toUpperCase() + wantedModel.slice(1);
         if (failures >= 2) {
           announce(modelSwitchFailedAgain(wanted), { action: { label: 'Report bug', onClick: () => setModelReportOpen(true) }, untilClosed: true });
         } else {
-          announce(modelSwitchFailed(wanted), { action: { label: 'Try again', onClick: () => { if (failedSid) switchModelRef.current?.(failedSid, pendingModel as ModelAlias); } }, untilClosed: true });
+          announce(modelSwitchFailed(wanted), { action: { label: 'Try again', onClick: () => { switchModelRef.current?.(switchedId, wantedModel); } }, untilClosed: true });
         }
       }
     });
@@ -132,13 +134,13 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
         window.claude.off?.('transcript:event', handler);
       }
     };
-  }, [pendingModel, sessionId]);
+  }, [pending, rememberSessionModel]);
 
   // Silently match the chip to what Claude used (terminal /model, rate-limit downshift, resume). Writes nothing to the
   // terminal; off while a switch is being checked.
   const activeSessionModel = useActiveSessionModel(sessionId);
   useEffect(() => {
-    if (!sessionId || pendingModel) return;
+    if (!sessionId || pending?.sessionId === sessionId) return;
     // A taken-over chat keeps its messages: repairing it would save a preference nobody chose.
     if (registry.get().moved.has(sessionId)) return;
     if (!activeSessionModel) return;
@@ -149,7 +151,7 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
       (window.claude as any).model?.setPreference(activeSessionModel);
       registry.dispatch({ type: 'model', id: sessionId, model: activeSessionModel });
     }
-  }, [sessionId, activeSessionModel, sessionModels, pendingModel]);
+  }, [sessionId, activeSessionModel, sessionModels, pending]);
 
   return { switchSessionModel, handleModelSwitchCommand, modelReportOpen, setModelReportOpen, forgetPendingSwitch };
 }

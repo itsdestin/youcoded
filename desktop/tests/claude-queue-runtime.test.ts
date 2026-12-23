@@ -362,3 +362,29 @@ describe('instance-owned Claude queue runtime', () => {
   await runtime.close();
  });
 });
+describe('terminal output with nothing queued', () => {
+ // wake() runs on every chunk of terminal output: with an empty queue it must do no queue work at all.
+ it('asks Claude Code for nothing and copies no journal until a message is waiting', async () => {
+  const f=await fixture(); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  const transport=f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport;
+  const idle=vi.spyOn(transport,'requestIdle'); const copies=vi.spyOn(ClaudeQueue.prototype,'snapshot');
+  const wake=async()=>{ for(let i=0;i<20;i++)f.runtime.wake('s'); await new Promise(r=>setTimeout(r,0)); };
+  await wake();
+  expect(idle).not.toHaveBeenCalled(); expect(copies).not.toHaveBeenCalled();
+  await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'w',originalText:'hi',displayContent:'hi',attachments:[]}});
+  idle.mockClear(); await wake();
+  expect(idle).toHaveBeenCalled();
+  copies.mockRestore(); await f.runtime.close();
+ });
+ it('keeps waking while Claude Code’s own box was last seen holding text, so that reading cannot go stale', async () => {
+  const f=await fixture(); f.safe(); await f.runtime.action('s',{kind:'identity'});
+  const transport=f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport;
+  const offer=(boundarySeq:number,composerBusy?:true)=>transport.offer('s','inc',{boundaryId:'b'+boundarySeq,boundarySeq,conversationId:'conversation',turnId:null,kind:'idle',expiresAt:Date.now()+10000,...(composerBusy?{composerBusy}:{})});
+  const idle=vi.spyOn(transport,'requestIdle');
+  await offer(1,true); f.runtime.wake('s'); await new Promise(r=>setTimeout(r,0));
+  expect(idle).toHaveBeenCalledTimes(1);
+  await offer(2); idle.mockClear(); f.runtime.wake('s'); await new Promise(r=>setTimeout(r,0));
+  expect(idle).not.toHaveBeenCalled();
+  await f.runtime.close();
+ });
+});

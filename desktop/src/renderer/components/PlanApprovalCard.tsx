@@ -1,13 +1,16 @@
 import { fingerSized } from '../device';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, TextInput } from './ui';
+import { usePermissionRespond, UnconfirmedNote } from './tool-card/use-permission-respond';
+import type { NativePermissionMode } from '../../shared/permission-types';
 import { usePlanMenu, nextTerminalUpdate } from '../hooks/usePlanMenu';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { feedbackOption, type PlanMenu } from '../parser/plan-menu-parser';
 import { answerPlanMenu, sanitizeFeedback, PLAN_TIMING, type PlanAnswer, type PlanAnswerFailure } from '../state/plan-menu-driver';
 
-// ExitPlanMode approval card. Claude Code's plan menu is not fixed, so each button is a row it is actually showing;
+// ExitPlanMode approval cards. Claude Code's plan menu is not fixed, so each button is a row it is actually showing;
 // answering types that row's number after re-checking the screen. An unreadable menu shows NO buttons: never guess.
+// YouCoded's own engine asks us instead (NativePlanCard, at the end).
 
 const READ_GRACE_MS = 1500;
 
@@ -147,6 +150,58 @@ export function PlanApprovalCard({ sessionId, onAnswered }: {
       {error && (
         <p role="alert" className="text-3xs text-fg-muted leading-relaxed">{error}</p>
       )}
+    </div>
+  );
+}
+
+const MODE_NAMES: Partial<Record<NativePermissionMode, string>> = { ask: 'Ask first', 'auto-edit': 'Auto edit', 'full-auto': 'Full auto' };
+
+/** The same card for a YouCoded-engine chat in plan mode: the answer goes to our own permission broker. */
+export function NativePlanCard({ requestId, returnMode, onResponded, onFailed }: {
+  requestId: string;
+  /** The mode Approve goes back to. */
+  returnMode?: NativePermissionMode;
+  onResponded?: () => void;
+  onFailed?: () => void;
+}) {
+  const [feedback, setFeedback] = useState('');
+  const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
+  const answer = (decision: object) => void respond(() => window.claude.session.respondToPermission(requestId, { decision }));
+  const text = feedback.trim();
+  const canSend = !responding && text.length > 0;
+  const sendFeedback = () => { if (canSend) answer({ behavior: 'deny', updatedInput: { feedback: text } }); };
+  const back = returnMode && MODE_NAMES[returnMode];
+
+  return (
+    <div className="px-3 py-2 border-t border-edge bg-inset/30 space-y-2" data-testid="plan-approval-card">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" size="sm" disabled={responding} onClick={() => answer({ behavior: 'allow' })}>
+          Approve
+        </Button>
+        <span className="text-3xs text-fg-muted">
+          {back ? `Switches to ${back} and carries it out.` : 'Carries it out.'}
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <TextInput
+          size="sm"
+          className="flex-1 min-w-0"
+          value={feedback}
+          maxLength={PLAN_TIMING.maxFeedback}
+          disabled={responding}
+          placeholder="What to change?"
+          aria-label="What to change?"
+          onChange={(e) => setFeedback(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
+        />
+        <Button size="sm" disabled={!canSend} onClick={sendFeedback}>
+          Send
+        </Button>
+      </div>
+      <Button variant="ghost" size="sm" disabled={responding} onClick={() => answer({ behavior: 'deny' })}>
+        Keep discussing
+      </Button>
+      {failure && <UnconfirmedNote />}
     </div>
   );
 }

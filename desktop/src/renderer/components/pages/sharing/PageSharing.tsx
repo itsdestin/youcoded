@@ -13,7 +13,11 @@ import type { PageSummary } from '../../../../shared/pages-types';
 import { signInName } from './SharePieces';
 import { SettingsSharingR2, SharingPageR2, PublishPopupR2, ListingDetails, type ShareDone, type ShareStep, type Who } from './ShareDesignsR2';
 import { AddFlow } from './PageAdd';
-import { copyText, openAddress, pageShareBridge, pageShareChanged, saveAsFile, usePageShare, type ShareView } from './use-page-share';
+import { openAddress, pageShareBridge, pageShareChanged, saveAsFile, usePageShare, type ShareView } from './use-page-share';
+import { copyText } from '../../context-menu/clipboard';
+import { announceFailed } from '../../../utils/announce';
+
+const copyLink = (url: string) => { void copyText(url).then((ok) => { if (!ok) announceFailed('copy'); }); };
 
 /** The one large row in Page settings, or — while the answer is on its way or failed — the shared loading / error part under
  *  the same "Sharing" label, so the section never jumps in and out. */
@@ -60,7 +64,7 @@ export function PageSharingPage({ page, share, onShare }: { page: PageSummary; s
       {saveError && <ErrorState variant="inline" message={saveError} onRetry={() => { void save(); }} />}
       <SharingPageR2
         share={{ mode: share.kind, url: share.url, version: share.version, installs: share.installs, unpublished: share.unpublished }}
-        onCopy={() => { void copyText(share.url); }}
+        onCopy={() => copyLink(share.url)}
         // WHY hidden on Android (owner): its app cannot offer a Save window or a download to the person.
         onSave={isAndroid() ? undefined : () => { void save(); }}
         onShare={onShare}
@@ -164,7 +168,7 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
     pending: r.mode === 'public' && r.status === 'submitted',
     link: r.mode === 'private' ? r.url : (r.listingUrl ?? r.prUrl),
     installs: null, // the marketplace cannot give a count yet; never a made-up number
-    onCopy: () => { void copyText(r.mode === 'private' ? r.url : (r.listingUrl ?? r.prUrl)); },
+    onCopy: () => copyLink(r.mode === 'private' ? r.url : (r.listingUrl ?? r.prUrl)),
     onView: () => openAddress(r.mode === 'private' ? r.url : (r.listingUrl ?? r.prUrl)),
     onSave: isAndroid() ? undefined : () => { void saveFile(); },
   } : undefined;

@@ -10,6 +10,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { canonicalize } from '../../shared/artifacts/canonicalize';
+import { programProblem } from './page-interpreter';
 import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../store-file';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
@@ -23,9 +25,10 @@ import type {
 import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY, AUTOMATIONS_PAGE_SUMMARY } from '../../shared/pages-types';
 
 /** A folder as the card shows it: `~/Pictures/Family` under home, else as stored. */
-function homeRelative(folder: string): string {
-  const home = os.homedir().replace(/\\/g, '/').replace(/\/+$/, '');
-  const f = folder.replace(/\\/g, '/');
+export function homeRelative(folder: string): string {
+  // WHY canonicalize: on Windows the saved folder has a lower-case drive letter and the home folder an upper-case one.
+  const home = canonicalize(os.homedir(), null);
+  const f = canonicalize(folder, null);
   return f === home ? '~' : f.startsWith(`${home}/`) ? `~/${f.slice(home.length + 1)}` : f;
 }
 
@@ -185,6 +188,14 @@ export class PagesStore {
         // Session, chats and program lines fetch nothing, so they alone give the page no "last updated" band.
         // Files lines (pages-finish step 2) fetch nothing either.
         const reachesNetwork = manifest.connections.some((c) => c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program' && c.kind !== 'files');
+        // A program still waiting for its yes: find out whether this computer has anything to run it, so the card says
+        // so before Allow rather than the page failing afterwards.
+        const cannotRun = new Map<string, string>();
+        for (const m of manifest.connections) {
+          if (m.kind !== 'program' || isApproved.get(m.id) === true) continue;
+          const why = await programProblem(m.file).catch(() => null); // benign: a check that fails says nothing; running it still reports why
+          if (why) cannotRun.set(m.id, why);
+        }
         const connections: PageConnectionStatus[] = manifest.connections.map((m) => {
           const approved = isApproved.get(m.id) === true;
           // An approved device shows the allowed address; a waiting one the suggestion.
@@ -192,6 +203,7 @@ export class PagesStore {
           return {
             ...c,
             approved,
+            ...(cannotRun.has(c.id) ? { cannotRun: cannotRun.get(c.id) } : {}),
             ...(c.kind === 'key' || c.kind === 'device' ? { savedKey: !!saved.keys[savedKeyId(c.service, c.address)] } : {}),
             // A files line's folder is shown as `~/…`; remembered files by name only — a
             // screen (a phone included) never learns a full path (step 2 design §1).

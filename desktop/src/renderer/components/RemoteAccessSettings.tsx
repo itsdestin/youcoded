@@ -6,8 +6,9 @@ import { DEVICE_EXPIRY_DAYS } from '../../shared/remote-close-codes';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import type { ReportContext } from './development/BugReportPopup';
 import { useScreenOpen } from '../shoot-mode';
-import { Button, CARD_LEVEL_1, CloseButton, InputGroup, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip } from './ui';
+import { Button, CARD_LEVEL_1, CloseButton, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip } from './ui';
 import { Toggle } from './settings-toggle';
+import { RemotePasswordFields } from './remote/RemotePasswordFields';
 import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-access-setup';
 import { useRemoteAccess, MIN_REMOTE_PASSWORD_LENGTH } from './use-remote-access';
 
@@ -38,8 +39,8 @@ const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } =
         { term: '"Switched off" or "Not signed in"', text: 'Tailscale is installed but not running. The Remote access panel has a button that fixes whichever one it is.' },
         { term: "Phone can't connect", text: 'Make sure Tailscale is also installed on your phone and signed in to the same account. Both devices need it running at the same time.' },
         { term: "QR code won't scan", text: 'Tap "Copy link" instead, send the link to your phone (text it to yourself), and open it in your phone\'s browser.' },
-        { term: 'Forgot the password', text: 'Just type a new one into the password box and hit "Set". The old one is replaced — there\'s nothing to recover.' },
-        { term: 'Connected device should be removed', text: 'Use the Disconnect button next to a device under "Connected devices". They\'ll need the password again to reconnect.' },
+        { term: 'Forgot the password', text: 'Just type a new one into both password boxes and hit "Set". The old one is replaced — there\'s nothing to recover.' },
+        { term: 'Connected device should be removed', text: 'Use the Unpair button next to a device under "Devices". They\'ll need the password again to reconnect.' },
       ],
     },
   ],
@@ -73,9 +74,10 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
     return () => { live = false; unsub?.(); };
   }, []);
   const {
-    config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword, passwordStatus, copied,
+    config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword,
+    confirmPassword, setConfirmPassword: onSetConfirmPassword, passwordStatus, copied,
     showSetupQR, setShowSetupQR: onSetShowSetupQR, showAddDevice, setShowAddDevice: onSetShowAddDevice,
-    enableError, setupStatus, setupError, setupCheck, saveNotices,
+    enableError, setupStatus, setupError, setupDetails, setupCheck, saveNotices,
     toggleEnabled: onToggleEnabled, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
     runSetup: onRunSetup, cancelSetup: onCancelSetup, confirmSetup: onConfirmSetup,
     unpairDevice: onUnpairDevice, copyLink: onCopyLink,
@@ -105,6 +107,13 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   useEffect(() => {
     if (!open) setShowInfo(false);
   }, [open]);
+
+  // The question, progress and result are drawn at the top; the button that asks may be far below.
+  const setupRef = useRef<HTMLElement>(null);
+  const setupRunning = setupStatus !== 'idle';
+  useEffect(() => {
+    if (setupRunning) setupRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [setupRunning]);
 
   const hasClients = clients.length > 0;
   // Read `status`, not `config.enabled`: a switched-on server whose port never bound is not connected.
@@ -171,9 +180,9 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                   <LoadingState what="remote access" />
                 ) : (
                   <>
-                    {/* Setup banner while no device is connected. */}
-                    {!hasClients && (
-                      <section>
+                    {/* Setup banner while no device is connected, or while setup is under way. */}
+                    {(!hasClients || setupRunning) && (
+                      <section ref={setupRef}>
                         <SectionLabel className="mb-2">Status</SectionLabel>
                         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
                         <p className="text-xs text-fg-2">
@@ -181,7 +190,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         </p>
 
                         {/* Setup-in-motion is tested BEFORE ready, or the ready branch hides the end-of-setup result. */}
-                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup)
+                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup, { tailscale, details: setupDetails })
                           : tailscale?.installed && tailscale.url && config?.hasPassword ? (
                           showSetupQR ? (
                             <div className="mt-2">
@@ -231,25 +240,16 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         )}
 
                         <FieldRow title="Password" hint={`At least ${MIN_REMOTE_PASSWORD_LENGTH} characters.`}>
-                          <InputGroup size="sm">
-                            <InputGroup.Field
-                              type="password"
-                              placeholder={config?.hasPassword ? 'Change password...' : 'Set password...'}
-                              value={newPassword}
-                              onChange={(e) => onSetNewPassword(e.target.value)}
-                              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onSetPassword() /* not while an IME word is being confirmed */}
-                              aria-label="Remote access password"
-                              disabled={hostOnly}
-                            />
-                            {/* A text box's own action is a small filled button inside it. */}
-                            <Button
-                              size="sm"
-                              onClick={onSetPassword}
-                              disabled={hostOnly || !newPassword.trim() || passwordStatus === 'saving'}
-                            >
-                              {passwordStatus === 'saved' ? '✓' : passwordStatus === 'saving' ? '...' : 'Set'}
-                            </Button>
-                          </InputGroup>
+                          <RemotePasswordFields
+                            value={newPassword}
+                            confirm={confirmPassword}
+                            onValue={onSetNewPassword}
+                            onConfirm={onSetConfirmPassword}
+                            onSave={onSetPassword}
+                            status={passwordStatus}
+                            hasPassword={!!config?.hasPassword}
+                            hostOnly={hostOnly}
+                          />
                           {/* "Saved", not "Set": the button already says Set. */}
                           {config?.hasPassword && (
                             <p className="text-3xs text-fg-muted">Saved</p>
@@ -336,6 +336,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             />
                           ))}
                         </div>
+                        {saveNotices.unpair}
                       </section>
                     )}
 
@@ -398,7 +399,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             onClick={onRunSetup}
                             disabled={setupStatus === 'installing' || setupStatus === 'authenticating'}
                           >
-                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : 'Install Tailscale'}
+                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : tailscale?.canInstall === false ? 'How to install Tailscale' : 'Install Tailscale'}
                           </Button>
                         </div>
                       )}

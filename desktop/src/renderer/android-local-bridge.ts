@@ -15,7 +15,7 @@ interface YouCodedHostObject {
   invoke(id: string, type: string, payloadJson: string, token: string): void;
 }
 
-type HostPending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+type HostPending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> | undefined };
 const hostPending = new Map<string, HostPending>();
 let hostCounter = 0;
 let hostEventSink: ((type: string, payload: unknown) => void) | null = null;
@@ -38,7 +38,9 @@ export function invokeAndroidHost(type: string, payload?: unknown): Promise<any>
   if (!host) return Promise.reject(new Error('This is only available in the Android app.'));
   const id = `host-${Date.now()}-${++hostCounter}`;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, HOST_TIMEOUT_MS);
+    // The file picker is the person browsing, for as long as they like: a deadline would throw away what they then pick.
+    const timer = type === 'android:pick-files' ? undefined
+      : setTimeout(() => { hostPending.delete(id); reject(new Error('The phone did not answer.')); }, HOST_TIMEOUT_MS);
     hostPending.set(id, { resolve, reject, timer });
     try {
       // Android exposes this object to EVERY frame (previews, Pages), so calls carry this run's
@@ -73,12 +75,16 @@ const hostReceiver = {
     try { payload = json ? JSON.parse(json) : undefined; } catch { return; }
     // Only a nudge: the page asks for the session id (takePendingSession), so an early tap is kept.
     if (type === 'system:open-session') { window.dispatchEvent(new CustomEvent(OPEN_SESSION_NUDGE)); return; }
+    if (type === 'system:share') { window.dispatchEvent(new CustomEvent(SHARE_NUDGE)); return; }
     hostEventSink?.(type, payload);
   },
 };
 
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
+
+/** Fired when another app shared something in (hooks/use-shared-into-app.ts takes it). */
+export const SHARE_NUDGE = 'youcoded:android-shared';
 
 /** The tapped alert's session (once), or null. */
 export async function takePendingSession(): Promise<string | null> {

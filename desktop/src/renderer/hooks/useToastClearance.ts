@@ -1,9 +1,22 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useSyncExternalStore, type RefObject } from 'react';
 import { KEYBOARD_OFFSET_EVENT } from './keyboard-live-lift';
 
 // The Toast sits just above the message box, measured (the box grows, the chip row can hide) instead of a fixed offset that
 // covered it. Without a usable box it keeps the default.
-export const TOAST_CLEARANCE_VAR = '--toast-clearance';
+// A tiny store, not a CSS variable on <html>: only the notices read the number, and writing it there restyled the whole
+// page on every view switch and each time the box grew a line.
+let clearance: number | null = null;
+const listeners = new Set<() => void>();
+function publishClearance(next: number | null): void {
+  if (next === clearance) return;
+  clearance = next;
+  listeners.forEach((l) => l());
+}
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+const bottomNow = () => (clearance === null ? '4rem' : `${clearance}px`);
+
+/** The CSS `bottom` for a floating notice. */
+export const useToastBottom = (): string => useSyncExternalStore(subscribe, bottomNow, bottomNow);
 
 /** Really on screen: laid out, not inert (terminal view keeps the bar mounted), top inside the window. */
 function barIsUsable(el: HTMLElement, windowHeight: number): boolean {
@@ -19,12 +32,11 @@ export function useToastClearance(ref: RefObject<HTMLElement | null>, enabled: b
   useEffect(() => {
     const el = ref.current;
     if (!el || !enabled || typeof window === 'undefined') return undefined;
-    const root = document.documentElement;
     const publish = () => {
-      if (!barIsUsable(el, window.innerHeight)) { root.style.removeProperty(TOAST_CLEARANCE_VAR); return; }
+      if (!barIsUsable(el, window.innerHeight)) { publishClearance(null); return; }
       const top = el.getBoundingClientRect().top;
       // 0.5rem gap.
-      root.style.setProperty(TOAST_CLEARANCE_VAR, `${Math.max(0, Math.round(window.innerHeight - top + 8))}px`);
+      publishClearance(Math.max(0, Math.round(window.innerHeight - top + 8)));
     };
     publish();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(publish) : null;
@@ -46,7 +58,7 @@ export function useToastClearance(ref: RefObject<HTMLElement | null>, enabled: b
       vv?.removeEventListener('resize', publish);
       vv?.removeEventListener('scroll', publish);
       window.removeEventListener(KEYBOARD_OFFSET_EVENT, publish);
-      root.style.removeProperty(TOAST_CLEARANCE_VAR);
+      publishClearance(null);
     };
   }, [ref, enabled]);
 }

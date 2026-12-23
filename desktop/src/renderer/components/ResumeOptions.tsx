@@ -19,9 +19,11 @@ export type ResumeHandler = (
 ) => void | boolean | Promise<void | boolean>;
 
 /** Launch choices, held as long as the host is open. */
-export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?: boolean) {
+export function useResumeOptions(defaultModel?: string, skipUnlocked?: boolean) {
   const [model, setModel] = useState<string>(defaultModel || 'sonnet');
-  const [dangerous, setDangerousRaw] = useState(defaultSkipPermissions || false);
+  // `skipUnlocked` (Settings) shows the switch, which starts off; with the unlock off nothing skips.
+  const [skipSwitch, setDangerousRaw] = useState(false);
+  const dangerous = !!skipUnlocked && skipSwitch;
   // First-time Skip permissions warning.
   const { gate, dialog } = useFirstTimeGate('skip-permissions');
   // Never auto-launch a native binding. Owned by its conversation, else the next picker won't
@@ -41,7 +43,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
   /** Fresh choices for `s`, or app defaults. */
   const resetFor = (s: PastSession | null) => {
     setModel(s ? modelForRow(s) : (defaultModel || 'sonnet'));
-    setDangerousRaw(defaultSkipPermissions || false);
+    setDangerousRaw(false);
     setNewWindow(false);
     setBinding(null);
   };
@@ -81,7 +83,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
     }
   };
 
-  return { choiceFor, select, dangerous, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
+  return { choiceFor, select, skipUnlocked: !!skipUnlocked, dangerous, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
 }
 
 export type ResumeOptionsApi = ReturnType<typeof useResumeOptions>;
@@ -101,6 +103,13 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
   // Never resume native with no model binding.
   const nativeNeedsPick = s.provider === 'native' && !options.bindingFor(s);
   const busy = options.resumingId === s.sessionId;
+  // The session whose last model turned out not to be set up here. Said only once the picker has looked, so the
+  // line never flashes while the model is still being filled in.
+  const [modelMissingFor, setModelMissingFor] = useState<string | null>(null);
+  const greyedReason = !nativeNeedsPick ? null
+    : !s.lastUsedModel ? 'Pick a model to resume.'
+    : modelMissingFor === s.sessionId ? 'Its last model isn’t set up here. Pick one to resume.'
+    : null;
   return (
     <div className={flush ? '' : 'border-t border-edge-dim'}>
       <div className="p-3 flex flex-col gap-2">
@@ -117,12 +126,13 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
             includeNative={s.provider === 'native'}
           runsOn="host" // resume runs on the computer, which has the engine
             prefill={s.lastUsedModel}
+            onPrefillMissed={() => setModelMissingFor(s.sessionId)}
             onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
           />
         </div>}
 
-        {/* Claude Code only. */}
-        {isClaudeCode(s.provider) && (
+        {/* Claude Code only, once Settings unlocks it. */}
+        {isClaudeCode(s.provider) && options.skipUnlocked && (
           <>
             <div className="flex items-center justify-between">
               {/* Same words in the aria-label, titles and hints. */}
@@ -144,6 +154,8 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
             <Toggle checked={options.newWindow} onChange={options.setNewWindow} aria-label="Launch in new window" />
           </div>
         )}
+
+        {greyedReason && <p className="text-2xs text-fg-muted">{greyedReason}</p>}
 
         {/* Filled danger when skipping permissions. */}
         <Button

@@ -61,6 +61,8 @@ export interface GameState {
   /** Which game the incoming challenge is for. */
   challengeGame: string | null;
   challengeDeclinedBy: { id: string; name: string; handle: string | null } | null;
+  /** One dismissible line in the lobby about a challenge or game that did not happen. */
+  lobbyNotice: string | null;
   rematchRequested: boolean;
   /** Apart from rematchRequested so our button can read "Accept rematch" and stay pressable. */
   opponentWantsRematch: boolean;
@@ -89,7 +91,7 @@ export type GameAction =
   | { type: 'ROOM_FULL' }
   | { type: 'ROOM_ENDED'; message: string }
   | { type: 'TOGGLE_PANEL' }
-  | { type: 'RETURN_TO_LOBBY' }
+  | { type: 'RETURN_TO_LOBBY'; notice?: string }
   | { type: 'RESET' }
   | { type: 'CHALLENGE_RECEIVED'; from: { id: string; name: string; handle: string | null }; gameType: string; code: string }
   | { type: 'CHALLENGE_ACCEPTED'; by: { id: string; name: string; handle: string | null } }
@@ -146,6 +148,7 @@ export function createInitialGameState(): GameState {
     challengeCode: null,
     challengeGame: null,
     challengeDeclinedBy: null,
+    lobbyNotice: null,
     rematchRequested: false,
     opponentWantsRematch: false,
     opponentDisconnected: false,
