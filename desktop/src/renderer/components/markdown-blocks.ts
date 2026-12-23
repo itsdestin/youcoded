@@ -236,10 +236,31 @@ function completesFenceOpener(last: string, text: string): boolean {
 }
 
 /**
+ * Whether the appended text cannot leave the list that `last` is: every line it touches is blank, indented as
+ * deep as the current item, or the next item. A spaced-out list holds blank lines, so without this it is
+ * re-parsed per word on top of being drawn.
+ */
+function stillInsideList(last: Piece, text: string): boolean {
+  const first = /^([-+*]|\d{1,9}([.)])) {1,4}(?:\*\*)?[A-Za-z]/.exec(last.text);
+  if (!first || last.blocks.length !== 1 || last.blocks[0].kind !== 'other' || text.includes('\r')) return false;
+  const marker = first[2] ? `\\d{1,9}\\${first[2]}` : `\\${first[1]}`;
+  const item = new RegExp(`^${marker} {1,4}(?:\\*\\*)?[A-Za-z]`);
+  let offset = 0; // where the current item's text starts
+  for (const m of last.text.matchAll(new RegExp(`(?:^|\\n)(${marker} {1,4})`, 'g'))) offset = m[1].length;
+  for (const line of text.slice(lineStart(text, last.text.length)).split('\n')) {
+    if (line.trim() === '') continue;
+    const next = item.test(line) && new RegExp(`^${marker} {1,4}`).exec(line);
+    if (next) offset = next[0].length;
+    else if (/^ */.exec(line)![0].length < offset) return false;
+  }
+  return true;
+}
+
+/**
  * The previous pieces with only the LAST one grown by the appended text, or null
  * when the tail must be parsed. Safe when:
  *  - an open top-level fence: no appended line could close it;
- *  - otherwise: no blank line and no line that could start a definition or HTML.
+ *  - otherwise: no blank line (or a list the new lines stay inside) and no line that could start a definition or HTML.
  * Either way the piece's first line must be final (`startIsFinal`).
  */
 function extendLastPiece(prev: MarkdownBlocks, content: string): MarkdownBlocks | null {
@@ -253,7 +274,7 @@ function extendLastPiece(prev: MarkdownBlocks, content: string): MarkdownBlocks 
     // Lines of the fence before the old text's last line were already checked.
     const from = Math.max(last.fenceBody, lineStart(text, Math.max(0, last.text.length - 1)));
     if (FENCE_CLOSE_LINE.test(text.slice(from))) return null;
-  } else if (hasBlankLine(text) || mayHoldDefinitionOrHtml(text)) {
+  } else if ((hasBlankLine(text) && !stillInsideList(last, text)) || mayHoldDefinitionOrHtml(text)) {
     return null;
   } else if (completesFenceOpener(last.text, text)) {
     // One parse per fence, so the piece records where the code starts.
@@ -863,41 +884,58 @@ export function fenceChunks(frozen: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// A long tight list that is still being typed.
+// A long list (or table: markdown-open-table.ts) that is still being typed.
 
-/** Items per frozen chunk of an open list (see splitOpenList). */
+/** A finished chunk of a list or table closes at this many items or characters, whichever comes first. */
 export const OPEN_LIST_CHUNK_ITEMS = 20;
+export const OPEN_CHUNK_CHARS = 1500;
+/** A chunk of a spaced-out list needs two items: one alone would be drawn tight. */
+const MIN_CHUNK_ITEMS = 2;
 
-/**
- * Where a scan of a growing list has got to, so each update reads only new lines.
- * A missing or stale scan gives the same answer, only slower.
- */
-export interface ListScan {
+/** What a scan of a growing list or table carries from one update to the next. */
+export interface OpenScanState {
   /** The text scanned so far (the new text must start with this to resume). */
   source: string;
-  /** Where the list starts in `source` (0, or the line after the last blank line when text comes before it). */
+  /** Where the block starts in `source` (0, or after other text). */
   at: number;
-  /** The list cannot be drawn in chunks (and never will be, however much text follows). */
+  /** The block cannot be drawn in chunks (and never will be, however much text follows). Text merely following it does not count. */
   bad: boolean;
-  ordered: boolean;
-  /** The bullet character, or the `.`/`)` after the number. */
-  marker: string;
-  /** First item's number (ordered lists; react-markdown's `start`). */
-  start: number;
   /**
-   * Offsets of item marker lines. Shared and appended in place; only the first
+   * Offsets of item marker (or table row) lines. Shared and appended in place; only the first
    * `itemCount` are this scan's own, so a discarded render cannot leak entries.
    */
   itemStarts: number[];
   itemCount: number;
   /** Offset of the first line not read yet (the line still being typed is never read). */
   scanned: number;
+  /** The frozen head, cut into chunks (each ends right before the next item); `ends` = item index each stops at. */
+  chunks: string[];
+  ends: number[];
+}
+
+/**
+ * Where a scan of a growing list has got to, so each update reads only new lines.
+ * A missing or stale scan gives the same answer, only slower.
+ */
+export interface ListScan extends OpenScanState {
+  kind: 'list';
+  ordered: boolean;
+  /** The bullet character, or the `.`/`)` after the number. */
+  marker: string;
+  /** First item's number (ordered lists; react-markdown's `start`). */
+  start: number;
   /** What the last line read was: a marker line, a plain col-0 line that continues its paragraph, or an indented line. */
   lastKind: 'marker' | 'lazy' | 'indented';
   /** Columns the current item's content starts at (marker + spaces); deeper lines belong to it. */
   offset: number;
-  /** The frozen head, cut into chunks of OPEN_LIST_CHUNK_ITEMS items (each ends right before the next item's marker). */
-  chunks: string[];
+  /** Blank lines between items (spaced-out) or none (tight); null until the second item. */
+  loose: boolean | null;
+  /** The last line read was blank. */
+  blank: boolean;
+  /** The first item holds a blank line, which makes a list spaced-out. */
+  innerBlank: boolean;
+  /** An open code fence inside the current item: blank lines in it are code. */
+  fence: { ch: string; len: number } | null;
 }
 
 const LIST_MARKER = /^(?:([-+*])|(\d{1,9})([.)]))( {1,4})(?=\S)/;
@@ -907,12 +945,37 @@ const LIST_MARKER = /^(?:([-+*])|(\d{1,9})([.)]))( {1,4})(?=\S)/;
 const LIST_ITEM_NOT_PLAIN = /^(?:[`~]{3}|#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|<|\||\[[ xX]\](?:\s|$)|\[[^\]]*\]:|[-=]+\s*$|\t)/;
 // A column-0 line that is not a marker but only continues the item's paragraph: starts with a
 // letter or any non-ASCII character, never a character that can open another kind of block.
-const LAZY_START = /^[A-Za-z -￿]/;
+const LAZY_START = /^[A-Za-z\u00a0-\uffff]/;
+// Looser than LIST_MARKER, to find where a list might start: any marker line.
+const ANY_MARKER = /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+
+/** Whether the text before a list or table leaves its chunks standing alone (they are separate documents). */
+export function standsAloneAfter(before: string): boolean {
+  // No code fence left open above (a fence only closes with its own character and at least its own length)...
+  let open: { ch: string; len: number } | null = null;
+  for (const m of before.matchAll(/(?:^|\n) {0,3}(`{3,}|~{3,})([^\n]*)/g)) {
+    const ch = m[1][0];
+    if (open) {
+      if (ch === open.ch && m[1].length >= open.len && m[2].trim() === '') open = null;
+    } else if (!(ch === '`' && m[2].includes('`'))) {
+      open = { ch, len: m[1].length };
+    }
+  }
+  if (open) return false;
+  // ...and no definitions: the finished chunks would show a literal "[foo]".
+  return !holdsDefinition(before);
+}
+
+/**
+ * A link or footnote definition. Finished chunks are separate documents, so none may be in the block, before
+ * it OR after it (footnotes are listed under the list that cites them).
+ */
+export const holdsDefinition = (text: string) => /(?:^|\n)[ \t>*+\-0-9.)]*\[[^\]\n]*\]:/.test(text);
 
 /**
  * Where a list that ENDS `source` starts, or -1. Text may precede it (a bubble
  * that mounted mid-reply is one group); the block before must not be a list, or
- * a blank line would merge the two into one loose list.
+ * a blank line would merge the two into one.
  */
 export function openListStart(source: string): number {
   // Complete lines, last to first, as [start, end) offsets; the line still being typed is not looked at.
@@ -925,73 +988,118 @@ export function openListStart(source: string): number {
     lineEnd = start - 1;
     return [start, end];
   };
+  // Back over blank-separated blocks that can belong to one spaced-out list: each begins with a marker or is
+  // indented. `at` = the earliest of them that begins with a marker.
   let at = -1;
-  for (let l = lineBefore(); l; l = lineBefore()) {
-    if (source.slice(l[0], l[1]).trim() === '') { at = l[1] + 1; break; }
-  }
-  if (at < 0) return LIST_MARKER.test(source.slice(0, 40)) ? 0 : -1;
-  if (!LIST_MARKER.test(source.slice(at, at + 40))) return -1;
-  // The block just before the blank line(s): no list marker or indented line in it...
-  lineEnd = at - 1;
+  let first = -1; // start of the earliest line of the block being walked
+  let cut = false; // a blank line was passed, so `first` begins a block
+  const endsBlock = () => {
+    const head = source.slice(first, first + 40);
+    if (LIST_MARKER.test(head)) { at = first; return true; }
+    return head.startsWith(' ');
+  };
   let l = lineBefore();
+  for (; l; l = lineBefore()) {
+    if (source.slice(l[0], l[1]).trim() === '') {
+      if (first >= 0 && !endsBlock()) break;
+      first = -1;
+      cut = true;
+    } else first = l[0];
+  }
+  if (!l && first >= 0 && endsBlock() && at === first) return at;
+  if (!cut) return LIST_MARKER.test(source.slice(0, 40)) ? 0 : -1;
+  if (at < 0) return -1;
+  // The block just before the list: no list marker or indented line in it...
+  lineEnd = at - 1;
+  l = lineBefore();
   while (l && source.slice(l[0], l[1]).trim() === '') l = lineBefore();
   for (; l; l = lineBefore()) {
     const line = source.slice(l[0], l[1]);
     if (line.trim() === '') break;
-    if (/^[ \t]/.test(line) || /^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(line)) return -1;
+    if (/^[ \t]/.test(line) || ANY_MARKER.test(line)) return -1;
   }
-  // ...and no code fence left open above (a fence only closes with its own character and at least its own length).
-  const before = source.slice(0, at);
-  let open: { ch: string; len: number } | null = null;
-  for (const m of before.matchAll(/(?:^|\n) {0,3}(`{3,}|~{3,})([^\n]*)/g)) {
-    const ch = m[1][0];
-    if (open) {
-      if (ch === open.ch && m[1].length >= open.len && m[2].trim() === '') open = null;
-    } else if (!(ch === '`' && m[2].includes('`'))) {
-      open = { ch, len: m[1].length };
-    }
+  return standsAloneAfter(source.slice(0, at)) ? at : -1;
+}
+
+/** `prev` with room to grow, when `source` only appends to it; null = scan from the start. */
+export function resumeScan<S extends OpenScanState>(source: string, prev: S | null | undefined): S | null {
+  if (!prev || !source.startsWith(prev.source)) return null;
+  if (prev.bad) return prev; // a bad line is final, whatever follows it
+  // Line endings were checked once; text arriving later was not.
+  if (source.indexOf('\r', prev.source.length) !== -1) return { ...prev, source, bad: true };
+  if (holdsDefinition(source.slice(lineStart(source, prev.source.length)))) return { ...prev, source, bad: true };
+  prev.itemStarts.length = prev.itemCount;
+  return { ...prev, source };
+}
+
+/**
+ * Freeze whole chunks, keeping at least one chunk's worth of finished items live (as splitOpenFence
+ * does with lines). The arrays are copied only when a chunk is new, never per word.
+ */
+export function freezeChunks(s: OpenScanState): void {
+  const starts = s.itemStarts;
+  const worth = (from: number, to: number) =>
+    to - from >= OPEN_LIST_CHUNK_ITEMS || (to - from >= MIN_CHUNK_ITEMS && starts[to] - starts[from] >= OPEN_CHUNK_CHARS);
+  let from = s.ends.length ? s.ends[s.ends.length - 1] : 0;
+  let copied = false;
+  for (;;) {
+    let end = from + MIN_CHUNK_ITEMS;
+    while (end < s.itemCount && !worth(from, end)) end++;
+    const last = s.itemCount - 1;
+    // The live rest must still read as a list on its own: a chunk's worth, counting the newest item.
+    const left = s.itemCount - end;
+    if (end >= s.itemCount || !(left >= OPEN_LIST_CHUNK_ITEMS || (left >= MIN_CHUNK_ITEMS && starts[last] - starts[end] >= OPEN_CHUNK_CHARS))) return;
+    if (!copied) { s.chunks = s.chunks.slice(); s.ends = s.ends.slice(); copied = true; }
+    s.chunks.push(s.source.slice(starts[from], starts[end]));
+    s.ends.push(end);
+    from = end;
   }
-  if (open) return -1;
-  // ...and no definitions: the finished chunks are separate documents and would
-  // show a literal "[foo]".
-  if (/(?:^|\n)[ \t>*+\-0-9.)]*\[[^\]\n]*\]:/.test(before)) return -1;
-  return at;
 }
 
 /** A fresh scan of `source`, or `prev` carried forward when `source` only appends to it. */
 export function scanOpenList(source: string, prev?: ListScan | null): ListScan | null {
-  let s: ListScan;
-  if (prev && source.startsWith(prev.source)) {
-    if (prev.bad) return prev; // a bad line is final, whatever follows it
-    // Line endings were checked once; text arriving later was not.
-    if (source.indexOf('\r', prev.source.length) !== -1) return { ...prev, source, bad: true };
-    s = { ...prev, source };
-    s.itemStarts.length = s.itemCount;
-  } else {
+  let s = resumeScan(source, prev);
+  if (s?.bad) return s;
+  if (!s) {
     if (source.includes('\r')) return null;
     const at = openListStart(source);
     if (at < 0) return null;
     const first = LIST_MARKER.exec(source.slice(at, at + 40))!;
     s = {
-      source, at, bad: false, ordered: first[2] !== undefined, marker: first[1] ?? first[3],
+      kind: 'list', source, at, bad: false, ordered: first[2] !== undefined, marker: first[1] ?? first[3],
       start: first[2] !== undefined ? Number(first[2]) : 1,
-      itemStarts: [], itemCount: 0, scanned: at, lastKind: 'marker', offset: 0, chunks: [],
+      itemStarts: [], itemCount: 0, scanned: at, lastKind: 'marker', offset: 0, chunks: [], ends: [],
+      loose: null, blank: false, innerBlank: false, fence: null,
     };
+    if (holdsDefinition(source.slice(at))) return { ...s, bad: true };
   }
-  const fail = () => { s.bad = true; return s; };
+  const scan = s;
+  const fail = () => { scan.bad = true; return scan; };
   // Only complete lines are read; the one still being typed can change under us.
   while (true) {
     const eol = source.indexOf('\n', s.scanned);
     if (eol === -1) break;
     const line = source.slice(s.scanned, eol);
     const at = s.scanned;
-    if (line.trim() === '') return fail(); // a blank line can make the list loose or end it
+    if (line.trim() === '') {
+      if (!s.fence) s.blank = true;
+      s.scanned = eol + 1;
+      continue;
+    }
     const m = LIST_MARKER.exec(line);
     if (m) {
       // Same kind of list only: another bullet character or number delimiter starts a SECOND list.
-      if ((m[2] !== undefined) !== s.ordered || (m[1] ?? m[3]) !== s.marker) return fail();
+      if ((m[2] !== undefined) !== s.ordered || (m[1] ?? m[3]) !== s.marker || s.fence) return fail();
       const content = line.slice(m[0].length);
       if (LIST_ITEM_NOT_PLAIN.test(content)) return fail();
+      if (s.itemCount > 0) {
+        // Every item must be spaced the same way, so each chunk is drawn as the whole list would draw it.
+        if (s.loose === null) {
+          s.loose = s.blank;
+          if (!s.loose && s.innerBlank) return fail();
+        } else if (s.loose !== s.blank) return fail();
+      }
+      s.blank = false;
       s.itemStarts.push(at);
       s.itemCount++;
       s.offset = m[0].length;
@@ -999,26 +1107,29 @@ export function scanOpenList(source: string, prev?: ListScan | null): ListScan |
     } else if (line[0] === ' ') {
       // Deeper than the item's content: part of the item. Anything shallower is read differently by markdown.
       const indent = /^ */.exec(line)![0].length;
-      if (indent < s.offset || line[indent] === '\t') return fail();
+      // In a tight list, more of an item after a blank line makes the whole list spaced-out.
+      if (indent < s.offset || line[indent] === '\t' || (s.blank && s.loose === false)) return fail();
+      if (s.blank && s.loose === null) s.innerBlank = true;
+      const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.slice(s.offset));
+      if (mark && s.fence) {
+        if (mark[1][0] === s.fence.ch && mark[1].length >= s.fence.len && mark[2].trim() === '') s.fence = null;
+      } else if (mark && !(mark[1][0] === '`' && mark[2].includes('`'))) {
+        s.fence = { ch: mark[1][0], len: mark[1].length };
+      }
+      s.blank = false;
       s.lastKind = 'indented';
-    } else if (LAZY_START.test(line) && s.lastKind !== 'indented') {
+    } else if (LAZY_START.test(line) && s.lastKind !== 'indented' && !s.blank && !s.fence) {
       s.lastKind = 'lazy';
+    } else if (s.blank && !s.fence && line[0] !== '\t' && !ANY_MARKER.test(line)) {
+      // Text or another block under a blank line: the list is over. What follows is drawn with the live tail,
+      // and the finished items stay as they are.
+      break;
     } else {
       return fail();
     }
     s.scanned = eol + 1;
   }
-  // Freeze whole chunks, always leaving a live tail of 20-39 items (as splitOpenFence does with lines).
-  const items = s.itemCount;
-  const frozenItems = items < 2 * OPEN_LIST_CHUNK_ITEMS ? 0 : Math.floor((items - OPEN_LIST_CHUNK_ITEMS) / OPEN_LIST_CHUNK_ITEMS) * OPEN_LIST_CHUNK_ITEMS;
-  if (frozenItems > s.chunks.length * OPEN_LIST_CHUNK_ITEMS) {
-    // Copy only when a chunk is new, never per word.
-    const chunks = s.chunks.slice();
-    for (let i = chunks.length * OPEN_LIST_CHUNK_ITEMS; i < frozenItems; i += OPEN_LIST_CHUNK_ITEMS) {
-      chunks.push(source.slice(s.itemStarts[i], s.itemStarts[i + OPEN_LIST_CHUNK_ITEMS]));
-    }
-    s.chunks = chunks;
-  }
+  freezeChunks(s);
   return s;
 }
 
@@ -1036,20 +1147,34 @@ export interface OpenListSplit {
 }
 
 /**
- * Cut a message piece that is ONE tight list (no blank line, one kind of marker, plain
- * paragraph items) into finished chunks and a small live tail, or null when it is not that
- * or is still short.
+ * Cut a message piece that is ONE list (one kind of marker, plain paragraph items, spaced all alike)
+ * into finished chunks and a small live tail, or null when it is not that or is still short.
  *
- * Re-drawing a long list with no blank line per word stalls the renderer. An item
- * is final once the next marker arrives. `prev` makes the cost the new text only.
+ * Re-drawing a long list per word stalls the renderer. An item is final once the next marker
+ * arrives. `prev` makes the cost the new text only.
  */
 export function splitOpenList(whole: string, prev?: ListScan | null): OpenListSplit | null {
   return listSplitOf(whole, scanOpenList(whole, prev));
 }
 
+/**
+ * Whether the line still being typed may turn out to belong to the list. Only its OWN marker: "**Note:**"
+ * under a "-" list must not redraw the whole list.
+ */
+function mayBeNextItem(rest: string, scan: ListScan): boolean {
+  if (/^[ \t]/.test(rest)) return true;
+  if (!scan.ordered) return rest[0] === scan.marker && /^.(?:[ \t]|$)/.test(rest);
+  const number = /^\d{1,9}/.exec(rest)?.[0];
+  if (!number) return false;
+  const after = rest.slice(number.length);
+  return after === '' || (after[0] === scan.marker && /^.(?:[ \t]|$)/.test(after));
+}
+
 /** The split for a scan already made (so a caller can keep the scan, even a bad one, for the next update). */
 export function listSplitOf(whole: string, scan: ListScan | null): OpenListSplit | null {
   if (!scan || scan.bad || scan.chunks.length === 0) return null;
-  const tailAt = scan.itemStarts[scan.chunks.length * OPEN_LIST_CHUNK_ITEMS];
+  // A tight list, a blank line, and the start of what may be another item: that would space the whole list out.
+  if (scan.loose === false && scan.blank && mayBeNextItem(whole.slice(scan.scanned), scan)) return null;
+  const tailAt = scan.itemStarts[scan.ends[scan.ends.length - 1]];
   return { prefix: whole.slice(0, scan.at), ordered: scan.ordered, start: scan.start, chunks: scan.chunks, tail: whole.slice(tailAt), scan };
 }

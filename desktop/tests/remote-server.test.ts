@@ -837,6 +837,7 @@ describe('RemoteServer session meta + browse', () => {
         listAsync: async () => opts.nativeEntries ?? [],
       },
       canWriteStoreRecord: () => opts.canWrite ?? true,
+      storeIdOf: (id: string) => opts.map?.[id] ?? id,
       // A real publish over the two spies, so the assertions pin delivery, not call shape.
       publish: createPublish({
         records: new SessionRecords(),

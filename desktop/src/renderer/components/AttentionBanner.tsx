@@ -53,6 +53,8 @@ interface Props {
   errorKind?: string | null;
   /** The session's provider type, for the provider's name and billing page. */
   providerType?: string | null;
+  /** The chat's model is no longer the one that failed, so trying again can help. */
+  modelChanged?: boolean;
   /** Too-long card: summarise older messages, then try the reply again. */
   onSummarise?: () => void;
   /** A summary is running: Try again, Summarise and Restart engine would be refused, so they are not offered. */
@@ -122,7 +124,7 @@ export function isPlanLimitMessage(message: string | null | undefined): boolean 
   return isChatGptLimitMessage(message) || isChatGptAppLimitMessage(message) || isAgyLimitMessage(message);
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider, ended }: Props) {
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider, modelChanged, ended }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
@@ -146,7 +148,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // The app's own connection check failed twice (main sets this code).
   if (state === 'error' && errorCode === 'no-internet') return <NoInternetNotice onRetry={onRetry} />;
 
-  const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType) : null;
+  const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType, modelChanged) : null;
   if (sorted) return <SortedErrorCard copy={sorted} providerType={providerType ?? null} anthropicRequestId={anthropicRequestId}
     rawError={errorMessage ?? ''} handlers={{ onOpenProviderSettings, onSwitchProviders, ...(summarising ? {} : { onRetry, onSummarise, onRestartEngine }) }} />;
 

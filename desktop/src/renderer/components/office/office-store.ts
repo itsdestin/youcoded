@@ -84,11 +84,20 @@ export function reloadAfterOfficeSave(reload: () => void = () => window.location
 // Unsaved Office documents count in the one quit prompt (main/unsaved-quit.ts): unsaved is any
 // save state but "Saved". Discard there runs the editor's discard, dropping its journal too.
 const unsavedHolds = new Map<string, () => void>();
+// The host that can bring a document forward (OfficeAlerts, mounted with or without the page).
+let reviewer: ((path: string) => void) | null = null;
+export function setOfficeReviewer(fn: (path: string) => void): void { reviewer = fn; }
 function syncUnsavedHold(path: string): void {
   const unsaved = (saves[path]?.phase ?? 'saved') !== 'saved';
   const release = unsavedHolds.get(path);
   if (unsaved && !release) {
-    unsavedHolds.set(path, holdUnsavedEditor({ name: path.split(/[\\/]/).pop() ?? path, discard: () => discarders.get(path)?.() }));
+    unsavedHolds.set(path, holdUnsavedEditor({
+      name: path.split(/[\\/]/).pop() ?? path,
+      discard: () => discarders.get(path)?.(),
+      review: () => reviewer?.(path),
+      // Main's own reason once a save has failed.
+      hint: { subscribe: subscribeSaves, get: () => saves[path]?.message ?? (saves[path]?.phase === 'saving' ? 'Saving…' : 'Not saved yet') },
+    }));
   } else if (!unsaved && release) {
     unsavedHolds.delete(path);
     release();
@@ -127,6 +136,14 @@ export function heldInline(path: string): boolean {
 /** Save the file's unsaved changes, if an editor has it open. */
 export function flushOffice(path: string): Promise<FlushResult> {
   return flushers.get(path)?.() ?? Promise.resolve({ ok: true });
+}
+
+/** Save every editor that may hold this file under any spelling (a linked folder, other capitals or slashes),
+ *  before main copies what is on disk. Matched by name: saving a namesake too is harmless. */
+export async function flushOfficeSpellings(path: string): Promise<FlushResult> {
+  const name = (p: string) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1).toLowerCase();
+  const results = await Promise.all([...flushers].filter(([p]) => name(p) === name(path)).map(([, f]) => f()));
+  return results.find((r) => !r.ok) ?? { ok: true };
 }
 
 // A quit refused for unsaved files (main/unsaved-quit.ts): show their list. Subscribed once per
@@ -299,30 +316,48 @@ export function whenDocGone(path: string, ms = 8000): Promise<boolean> {
   });
 }
 
-// One tab per real file: tabs are keyed by opening path, main by REAL path, so a link or other
-// capitals would give two editors on one working copy. Same token from main = duplicate.
-const tokenTabs = new Map<string, string>();
-/** A frame's open succeeded with `token`. Returns the path of another open tab already showing
- *  that document (the caller then gives way to it), or null after recording this tab as its holder. */
-export function claimOfficeToken(token: string, path: string): string | null {
-  const holder = tokenTabs.get(token);
-  if (holder && holder !== path && state.docs.some((d) => d.file.path === holder)) return holder;
-  tokenTabs.set(token, path);
-  return null;
+// One editor per real file. Tabs and panel editors are keyed by path, main by REAL path, so a link,
+// other capitals or a Windows file panel's forward slashes would give two editors on one working
+// copy. Main's token is the identity: the same token means the same file.
+export interface TokenHolder {
+  path: string;
+  /** Set for a file panel's in-place editor: how to save what it holds. */
+  panel?: { flush: () => Promise<FlushResult> };
+  /** Its frame has gone. */
+  gone?: boolean;
 }
-export function releaseOfficeToken(token: string, path: string): void {
-  if (tokenTabs.get(token) === path) tokenTabs.delete(token);
+const tokenHolders = new Map<string, TokenHolder>();
+/** A frame's open succeeded with `token`. Returns who already shows that document, or null. A
+ *  panel editor in the way hands over at once (the caller saves and ends it, see EditorFrame); a
+ *  tab keeps it and the caller gives way. */
+export function claimOfficeToken(token: string, mine: TokenHolder): TokenHolder | null {
+  const other = tokenHolders.get(token);
+  // A frame that is neither a panel's nor on a tab holds nothing.
+  if (!other || other === mine || (!other.panel && !officeDocFor(other.path))) { tokenHolders.set(token, mine); return null; }
+  if (other.panel) tokenHolders.set(token, mine);
+  return other;
 }
-/** The tab `dupPath` turned out to be `keepPath`'s file under another spelling: drop it (its
- *  editor never started, so nothing is unsaved) and bring the existing tab forward, as opening
- *  the same spelling twice would. */
-export function mergeDuplicateTab(dupPath: string, keepPath: string): void {
+export function releaseOfficeToken(token: string, mine: TokenHolder): void {
+  if (tokenHolders.get(token) === mine) tokenHolders.delete(token);
+}
+/** The panel editor being taken over could not save: it keeps the document. */
+export function returnOfficeToken(token: string, to: TokenHolder): void {
+  tokenHolders.set(token, to);
+}
+/** Leave edit mode in the panel editor of `path`. */
+export function endInline(path: string): void {
+  inlineHolders.get(path)?.();
+}
+/** The tab `dupPath` turned out to be a file already open elsewhere: drop it (its editor never
+ *  started, so nothing is unsaved). `keepPath` is the tab showing that file, brought forward as
+ *  opening the same spelling twice would; null when a file panel keeps it. */
+export function mergeDuplicateTab(dupPath: string, keepPath: string | null): void {
   set({
     ...state,
     docs: state.docs
       .filter((d) => d.file.path !== dupPath)
       .map((d) => (d.file.path === keepPath ? { ...d, asleep: false, closing: false } : d)),
-    active: keepPath,
+    active: keepPath ?? (state.active === dupPath ? HOME_TAB : state.active),
   });
   forgetSaveState(dupPath);
 }
@@ -444,11 +479,11 @@ export function markCopied(path: string, folder: string): void {
 const COPIED_NOTE_MS = 8_000;
 /** Save As wrote (or failed) a separate file: say so; the document itself is not saved. A failure does not fade. */
 const noteSeq: Record<string, number> = {};
-export function markNote(path: string, note: string, opts: { failed?: boolean } = {}): void {
+export function markNote(path: string, note: string, opts: { failed?: boolean; stay?: boolean } = {}): void {
   // Numbered so an earlier note's timer cannot clear a later one.
   const seq = (noteSeq[path] = (noteSeq[path] ?? 0) + 1);
   setSave(path, { ...saveStateFor(path), note, noteFailed: opts.failed });
-  if (!opts.failed) setTimeout(() => { if (noteSeq[path] === seq) clearNote(path); }, COPIED_NOTE_MS);
+  if (!opts.failed && !opts.stay) setTimeout(() => { if (noteSeq[path] === seq) clearNote(path); }, COPIED_NOTE_MS);
 }
 export function clearNote(path: string): void {
   if (saves[path]?.note) setSave(path, { ...saves[path], note: undefined, noteFailed: undefined });
@@ -525,7 +560,7 @@ export function resetOfficeStoreForTests(): void {
   unsavedHolds.clear();
   inlineCopies.clear();
   inlineRevealers.clear();
-  tokenTabs.clear();
+  tokenHolders.clear();
   promptWatched = false;
   reloaders.clear();
   changedSubscribed = false;

@@ -22,6 +22,10 @@ export interface GuideStop {
   text: string;
   /** Said when no anchor is on screen. */
   textWhenMissing?: string;
+  /** Said instead while the model setup finished on is still arriving. */
+  textWhileDownloading?: string;
+  /** Said instead when that download paused or failed. */
+  textWhenDownloadStopped?: string;
   screen: GuideScreen;
   /** `data-guide-anchor` values, tried in order. */
   anchor?: string | string[];
@@ -81,6 +85,9 @@ export const GUIDE_STOPS: readonly GuideStop[] = [
   {
     id: 'models',
     text: 'The account you signed in with is what answers you, and it is already set up. If you ever want a different AI service, or one that runs free on your own computer, you add it here.',
+    // Someone who chose a free local model signed into nothing, and nothing can answer yet.
+    textWhileDownloading: 'The model you are downloading will answer you once it finishes. If you ever want a different AI service, or one that runs free on your own computer, you add it here.',
+    textWhenDownloadStopped: 'Your model download has not finished, so that model cannot answer you yet. If you ever want a different AI service, or one that runs free on your own computer, you add it here.',
     screen: 'settings:cloud',
     anchor: 'providers',
     pose: 'inquisitive',

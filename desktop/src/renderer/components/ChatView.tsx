@@ -5,6 +5,10 @@ import { LimitResumeRow } from './LimitResumeRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
+import { useNoToolsNotice } from '../hooks/useNoToolsNotice';
+import { NotSavedNotice } from './NotSavedNotice';
+import { unfinishedToShow } from '../state/unfinished-reply';
+import { isPastTabId } from '../state/past-chat-reader';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
 import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
@@ -142,6 +146,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const native = provider === 'native';
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
+  useNoToolsNotice(sessionId, state.sessionContext);
   const dispatch = useChatDispatch();
   // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
   // A ref, not a new subscription, so no row re-renders.
@@ -964,6 +969,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 ends — endTurn() clears isThinking — so they must render even
                 when !isThinking. 'stuck' only occurs mid-thinking, so it stays
                 gated on the thinking area. */}
+            {state.sessionContext?.notSaved && <NotSavedNotice error={state.sessionContext.notSaved} />}
             {(() => {
               const thinkingArea = state.isThinking && !hasAwaitingApproval && !hasRunningTools;
               // 'stalled' is here not because it is terminal (the turn is alive) but because it must render even
@@ -999,7 +1005,9 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}
                     errorKind={state.errorKind}
-                    providerType={activeProviderType}
+                    // An error card keeps naming the provider that failed, not the one switched to since.
+                    providerType={(state.attentionState === 'error' && state.errorFrom?.providerType) || activeProviderType}
+                    modelChanged={!!state.errorFrom && !!model && model !== state.errorFrom.model}
                     stalledSince={state.stalledSince}
                     // Native sessions get the stuck line without the
                     // "check Terminal view" pointer — they have no Terminal.
@@ -1027,6 +1035,15 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                       : undefined}
                   />
                 );
+              }
+              // Reopened: the last reply failed for a passing reason, or was cut off. Not on a past-chat preview: no
+              // live chat stands behind it, so the button would do nothing.
+              const unfinished = native && !isPastTabId(sessionId) ? unfinishedToShow(state) : null;
+              if (unfinished) {
+                return <KeepGoingRow
+                  line="This reply didn't finish."
+                  button={unfinished === 'cut-off' ? 'Keep going' : 'Try again'}
+                  onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
               }
               // The newest turn stopped at its step limit and nothing is running: Keep going continues the task.
               const lastEntry = state.timeline[state.timeline.length - 1];

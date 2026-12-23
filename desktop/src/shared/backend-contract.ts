@@ -1171,7 +1171,7 @@ interface ClaudeApi {
     setTrafficLightPosition: (pos: { x: number; y: number } | null) => Promise<any>;
     onFullscreenChanged: Push<boolean>;
     getId: () => Promise<number>;
-    onCloseRequest: Push<{ requestId: string; sessions: number; reason?: 'update' }>;
+    onCloseRequest: Push<{ requestId: string; sessions: number; reason?: 'update' | 'restart' }>;
     answerClose: (answer: { requestId: string; close: boolean; reopen?: boolean }) => Promise<any>;
     onCloseRequestCancelled: Push<{ requestId: string }>;
   };
