@@ -407,8 +407,6 @@ function isAndroidLocal(): boolean {
 const MAX_QUEUE = 256;
 /** How long a request waits, and so how long a queued message has someone waiting. Keep them equal. */
 const REQUEST_TIMEOUT_MS = 30_000;
-// WHY longer for a chat move: the computer waits for the other device to say the chat really started there, up to 75 s past its usual tries (main/mesh/move-chat.ts)
-const MOVE_TIMEOUT_MS = 120_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
 let pendingSendQueue: { data: string; at: number }[] = [];
@@ -2303,48 +2301,15 @@ export function installShim(): void {
     // The Mesh's Devices screens. Refused to a visiting browser (main/ipc/mesh.ts says why): `state` then reads as "off" so the row never shows;
     // the Android app's own screen, the backend's owner, gets the real answers.
     mesh: {
+      ...shared.mesh,
       state: () => invoke('mesh:state').then((r: any) => (r && typeof r === 'object' && typeof r.on === 'boolean' ? r : { on: false }), () => ({ on: false })),
-      addOpen: () => invoke('mesh:add-open'),
-      addClose: () => invoke('mesh:add-close'),
-      addDecide: (approve: boolean, question?: { id: string; number: string }) => invoke('mesh:add-decide', { approve, id: question?.id, number: question?.number }),
-      join: (code: string) => invoke('mesh:join', { code }),
-      joinDecide: (approve: boolean, number?: string) => invoke('mesh:join-decide', { approve, number }),
-      joinCancel: () => invoke('mesh:join-cancel'),
-      removePreview: (device: string) => invoke('mesh:remove-preview', { device }),
-      remove: (devices: string[]) => invoke('mesh:remove', { devices }),
-      staleAnswer: (device: string, remove: boolean) => invoke('mesh:stale-answer', { device, remove }),
       notices: () => invoke('mesh:notices').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no notices
-      ackNotices: (keys: string[]) => invoke('mesh:notices-ack', { keys }),
       chats: () => invoke('mesh:chats').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no chats from other devices
-      openChat: (chatId: string) => invoke('mesh:open-chat', { chatId }),
-      continueHere: (req: { chatId?: string; version?: string; talkOnly?: boolean; restricted?: boolean; startedSession?: string }) => invoke('mesh:continue-here', req, { timeoutMs: MOVE_TIMEOUT_MS }),
-      moveFacts: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-facts', req),
-      moveChat: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-chat', req, { timeoutMs: MOVE_TIMEOUT_MS }),
-      uploadAttachment: (request: unknown) => invoke('mesh:upload-attachment', request),
-      watchCall: (sessionId: string, name: string, payload?: unknown) => invoke('mesh:watch-call', { sessionId, name, payload }),
-      fetchProjectFacts: (req: { chatId?: string; version?: string }) => invoke('mesh:fetch-project-facts', req),
-      fetchProjectActive: () => invoke('mesh:fetch-project-active', {}),
-      fetchProject: (req: { chatId: string }) => invoke('mesh:fetch-project', req),
-      cancelFetchProject: (req: { job: string }) => invoke('mesh:fetch-project-cancel', req),
-      noteSwitched: () => invoke('mesh:note-switched', {}),
-      syncProblems: () => invoke('mesh:sync-problems', {}),
-      resetupProject: (req: { project: string }) => invoke('mesh:resetup-project', req),
-      restoreFromBackup: (req: { provider: 'github' | 'drive' | 'icloud' }) => invoke('mesh:restore-from-backup', req),
-      backupNow: () => invoke('mesh:backup-now', {}),
       trashList: () => invoke('mesh:trash-list', {}).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: true, projects: [] }), () => ({ ok: true, projects: [] })),
-      trashRestore: (ids: string[]) => invoke('mesh:trash-restore', { ids }),
-      trashRestoreAll: () => invoke('mesh:trash-restore-all', {}),
       batteryExemptionStatus: () => invoke('mesh:battery-exemption-status', {}).then((r: any) => (r && typeof r.available === 'boolean' ? r : { available: false, on: false }), () => ({ available: false, on: false })),
-      batteryExemptionRequest: () => invoke('mesh:battery-exemption-request', {}),
       batteryAskShown: () => invoke('mesh:battery-ask-shown', {}).then((r: any) => ({ shown: r?.shown === true }), () => ({ shown: true /* a visiting browser is never asked */ })),
-      setBatteryAskShown: (shown: boolean) => invoke('mesh:battery-ask-shown-set', { shown }),
       directGet: () => invoke('mesh:direct-get'),
-      directSet: (enabled: boolean) => invoke('mesh:direct-set', { enabled }),
-      renameDevice: (name: string) => invoke('mesh:rename-device', { name }),
-      makeSuperHost: () => invoke('mesh:make-super-host'),
-      removeSuperHost: () => invoke('mesh:remove-super-host'),
       directAskShown: () => invoke('mesh:direct-ask-shown'),
-      setDirectAskShown: (shown: boolean) => invoke('mesh:direct-ask-shown-set', { shown }),
       onSyncProblemsChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:sync-problems-changed', handler); return () => removeListener('mesh:sync-problems-changed', handler); },
       onFetchProjectEvent: (cb: (e: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:fetch-project-event', handler); return () => removeListener('mesh:fetch-project-event', handler); },
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
