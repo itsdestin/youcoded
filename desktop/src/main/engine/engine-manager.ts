@@ -827,14 +827,18 @@ export class EngineManager extends EventEmitter {
       let bootedBackend: EngineBackend = backend;
       let installed: InstalledEngine;
       this.lastBootFailed = false;
+      const hadEngine = this.currentInstall() !== null;
       try {
         installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
-      } catch (bootErr) {
+      } catch (bootErr: any) {
         // One CPU retry when Vulkan won't START (no/old driver, headless). A failed download, checksum or
-        // unpack rethrows: Try again resumes it. Never on a background update: that user has a working
-        // graphics engine, and CPU would silently become their saved choice.
-        const cpuAsset = backend === 'vulkan' && !opts.auto ? pickAsset(process.platform, process.arch, 'cpu') : null;
-        if (!cpuAsset || !this.lastBootFailed) throw bootErr;
+        // unpack rethrows: Try again resumes it. Only for a FIRST install: with an engine already working
+        // (Update), CPU would delete it, run far slower and silently become the saved choice.
+        const cpuAsset = backend === 'vulkan' && !opts.auto && !hadEngine ? pickAsset(process.platform, process.arch, 'cpu') : null;
+        if (!this.lastBootFailed) throw bootErr;
+        if (!cpuAsset) {
+          throw hadEngine ? new Error(`Kept the current engine, because the new one would not start. ${bootErr?.message ?? bootErr}`) : bootErr;
+        }
         installed = await this.installAndVerify(cpuAsset, onProgress);
         bootedBackend = 'cpu';
       }

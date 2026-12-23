@@ -1965,6 +1965,20 @@ describe('launch auto-update', () => {
       expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan', 'cpu']);
     });
 
+    // Update on a working graphics engine: a new build that will not start must not swap in the slow one.
+    it.skipIf(process.platform === 'darwin')('a user-pressed update keeps the working graphics engine when the new build will not start', async () => {
+      const oldDir = plant(OLD, 'vulkan');
+      await updateEngineConfig(home, { backend: 'vulkan' });
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = fakeAcquisitionInstall(mgr);
+      vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockRejectedValue(new Error('no Vulkan driver'));
+      await expect(mgr.install()).rejects.toThrow(/Kept the current engine.*no Vulkan driver/s);
+      expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan']);
+      expect(readEngineConfig(home).backend).toBe('vulkan');
+      expect(fs.existsSync(path.join(oldDir, '.complete'))).toBe(true);
+      expect(mgr.status()).toMatchObject({ installedVersion: OLD, backend: 'vulkan' });
+    });
+
     // A dropped download is not a build that will not start: falling back would save the slow build as the choice.
     it.skipIf(process.platform === 'darwin')('a graphics download that fails makes no CPU attempt and saves no backend', async () => {
       const mgr = new EngineManager(home, userData, 9999);
