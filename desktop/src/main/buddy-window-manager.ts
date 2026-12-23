@@ -510,7 +510,7 @@ export class BuddyWindowManager {
     };
   }
 
-  /** Hide-for-this-run (bar hide button). Preference untouched. */
+  /** Hide-for-this-run (bar hide button, or the buddy was lost). Preference untouched. */
   dismiss(): void {
     this.hide();
     this.dismissed = true;
@@ -813,9 +813,11 @@ export class BuddyWindowManager {
     return computeBarPosition(mb, this.workAreaFor(display));
   }
 
+  // A crash dismisses (not just hides) in all three: Settings then says "Hidden until restart" with Show now,
+  // where hide() alone left it saying "on" with no buddy.
   private wireBarLifecycle(win: BrowserWindow): void {
     win.webContents.on('render-process-gone', (_evt, details) => {
-      if (details.reason !== 'clean-exit') this.hide();
+      if (details.reason !== 'clean-exit') this.dismiss();
     });
     win.on('closed', () => { this.bar = null; });
   }
@@ -878,7 +880,7 @@ export class BuddyWindowManager {
     // should NOT trigger hide(), otherwise the buddy vanishes on every hot
     // reload in dev mode.
     win.webContents.on('render-process-gone', (_evt, details) => {
-      if (details.reason !== 'clean-exit') this.hide();
+      if (details.reason !== 'clean-exit') this.dismiss();
     });
     // OS-level close (force-quit via Task Manager or app exit). Clear our
     // ref so show() doesn't try to operate on a destroyed BrowserWindow and
@@ -891,7 +893,7 @@ export class BuddyWindowManager {
     // read — the chat is always re-anchored to the mascot on show. Dead
     // code removed; persistence keys narrowed to 'mascot' in the deps.
     win.webContents.on('render-process-gone', (_evt, details) => {
-      if (details.reason !== 'clean-exit') this.hide();
+      if (details.reason !== 'clean-exit') this.dismiss();
     });
     win.on('closed', () => {
       this.chat = null;

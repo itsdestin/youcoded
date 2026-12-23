@@ -1000,3 +1000,15 @@ describe('the screen turning', () => {
     expect(h.titleCalls()).toBe(n);
   });
 });
+
+describe('a buddy window that crashes', () => {
+  // hide() alone left Settings saying the buddy was on, with no buddy and no way to bring him back.
+  it.each(['mascot', 'chat', 'bar'] as const)('%s crash reads as "hidden until restart", which offers Show now', (role) => {
+    const h = harness();
+    h.manager.show();
+    h.manager.toggleChat();
+    const [, gone] = h.wins[role]!.webContents.on.mock.calls.find((c: unknown[]) => c[0] === 'render-process-gone')!;
+    gone({}, { reason: 'crashed' });
+    expect(h.manager.getStatus()).toMatchObject({ visible: false, dismissed: true });
+  });
+});

@@ -92,7 +92,8 @@ export async function startBuddy(o: BuddyBootOptions): Promise<BuddyWindowManage
     createTray: (handlers) => createBuddyTray(path.join(__dirname, '../../assets'), handlers),
   });
   manager = buddy;
-  setBuddyHelperLostHandler(() => buddy.hide());
+  // dismiss, not hide: Settings then says so and offers Show now.
+  setBuddyHelperLostHandler(() => buddy.dismiss());
   // The consent gate is enforced where the buddy is shown (ipc/buddy.ts), not in the settings screen.
   bindBuddy({ buddyManager: buddy, windowRegistry: o.registry, getMainWindow: o.survivingMainWindow });
   return buddy;
