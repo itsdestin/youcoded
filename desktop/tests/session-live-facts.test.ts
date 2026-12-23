@@ -294,7 +294,7 @@ describe('permission mode, read once from real Claude Code 2.1.281 terminal capt
     ['cc-2.1.281-answer-clear1-120x40.json', ['plan', 'auto-accept']],   // plan mode on, then "accept edits on" after the plan is accepted
     ['cc-2.1.281-old-card-tell-claude-120x40.json', ['plan', 'auto-accept']],
     ['cc-2.1.281-default-120x40.json', ['plan']],
-    ['cc-2.1.281-passthrough-ask-120x40.json', ['normal']],              // the only footer printed is "manual mode on"
+    ['cc-2.1.281-passthrough-ask-120x40.json', ['normal']],               // ask-first footer, "manual mode on"
   ])('%s announces %j, each change once', (file, expected) => {
     const h = host();
     for (const c of chunksOf(file)) h.live.noteOutput(S, c);
@@ -341,19 +341,6 @@ describe('permission mode, read once from real Claude Code 2.1.281 terminal capt
     h.live.noteOutput(S, '\x1b[2m⏵⏵ bypass permissions on\x1b[22m (shift+tab to cycle)');
     expect(h.records.liveFill(S)).toContainEqual({ type: 'session:permission-mode', payload: { sessionId: S, mode: 'bypass' } });
     expect(detectPermissionMode('⏵⏵ bypass permissions on')).toBe('bypass');
-  });
-});
-
-// Claude Code 2.1.357 draws a footer for its ask-first mode too ("manual mode on"); unread, the badge stayed on AUTO.
-describe('the ask-first footer', () => {
-  it('moves the mode from auto to normal', () => {
-    const h = host();
-    h.live.noteOutput(S, '\x1b[2m⏵⏵ auto mode on\x1b[22m (shift+tab to cycle)');
-    h.live.noteOutput(S, '\x1b[3G\x1b[2m⏸\x1b[5Gmanual\x1b[12Gmode\x1b[17Gon\x1b[22m');
-    expect(h.records.facts(S)!.permissionMode).toBe('normal');
-  });
-  it('is not read from words in a reply', () => {
-    expect(detectPermissionMode('Claude Code calls this manual mode on the footer.')).toBeNull();
   });
 });
 

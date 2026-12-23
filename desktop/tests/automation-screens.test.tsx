@@ -180,8 +180,19 @@ describe('Automation details', () => {
     const view = render(details(job({ usage: { dollars: 5, tokens: 1 } })));
     expect(screen.getByRole('button', { name: /Monthly limit reached/ })).toBeDisabled();
     // The newest line may be a "Skipped: still going" note, so the runner says whether one is going.
+    // While one is going, Stop takes the place of a Run now that would do nothing.
     view.rerender(details(job({ going: true, lastRun: { ...run('a'), outcome: 'skipped' } })));
-    expect(screen.getByRole('button', { name: /Running/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Run now|Running/ })).toBeNull();
+  });
+
+  it('stops the run from the automation’s own window, and keeps Run now where runs may overlap', async () => {
+    const stopped: string[] = [];
+    (window as any).claude.automations.stop = async (id: string) => { stopped.push(id); return []; };
+    render(details(job({ going: true, overlap: 'both' })));
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(stopped).toEqual([job().id]));
   });
 
   it('cannot create one with nothing to do', () => {

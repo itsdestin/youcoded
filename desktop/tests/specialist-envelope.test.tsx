@@ -371,3 +371,19 @@ describe('the hire consent card, per origin', () => {
     expect(screen.queryByText(/Its instructions come from a file/)).toBeNull();
   });
 });
+
+describe('a hire card in a chat whose assistant has tools switched off', () => {
+  it('names only the tools the helper will really get, and promises no commands', () => {
+    mockSpecialistsList({ definitions: [], skipped: [], folders: { personal: '', claudeUser: '' } });
+    render(<SpecialistEnvelope
+      input={{ agent: 'worker', prompt: 'y', work_dir: '.' }}
+      definition={{ id: 'worker', displayName: 'Worker', description: 'Does work.', charter: 'read-write',
+        allowedTools: ['Read', 'Write', 'Edit', 'Bash', 'WebFetch'], source: 'builtin', grantScope: 'builtin', warnings: [], offered: true }}
+      blockedTools={['Bash', 'BashOutput', 'KillShell', 'AskAgent', 'WebFetch', 'WebSearch']}
+    />);
+    const card = screen.getByTestId('specialist-envelope').textContent!;
+    expect(card).toContain('using Read, Write, Edit.');
+    expect(card).toContain('Cannot run commands.');
+    expect(card).not.toMatch(/Bash|WebFetch|and run commands/);
+  });
+});

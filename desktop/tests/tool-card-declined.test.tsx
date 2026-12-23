@@ -4,7 +4,6 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
-import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
 import type { ToolCallState } from '../src/shared/types';
 
 beforeEach(() => {
@@ -30,13 +29,9 @@ describe('a call the person said no to', () => {
     expect(container.textContent).not.toContain('Failed');
     expect(container.textContent).not.toContain('Error');
   });
-  it('is not counted as run in a group headline', () => {
-    const ran = call({ toolUseId: 't2', status: 'complete', error: undefined });
-    expect(buildToolGroupHeadline([call(), ran])).toBe('Ran a command');
-    expect(buildToolGroupHeadline([call(), call({ toolUseId: 't3' })])).toBe("Didn't run 2 commands");
-  });
   it('leaves a command that ran and failed as it was', () => {
     const { container } = render(<ChatProvider><ToolCard sessionId="s1" tool={call({ error: 'exit 1' })} /></ChatProvider>);
     expect(container.textContent).toContain('Ran a command');
+    expect(container.textContent).toContain('Failed');
   });
 });

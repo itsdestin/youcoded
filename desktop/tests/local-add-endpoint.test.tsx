@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Settings → Local models: "Add" for Ollama / LM Studio found on this computer.
+// Settings → Local models: "Connect" for Ollama / LM Studio found on this computer.
 import '@testing-library/jest-dom/vitest';
 import { it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen } from '@testing-library/react';
@@ -28,21 +28,21 @@ it('adding once shows the provider below, without a second click or a reopen', a
     models: { detectEndpoints: vi.fn(async () => [{ kind: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', modelCount: 2, alreadyAdded: rows.length > 0 }]) },
   };
   render(<LocalModelsBlock />);
-  fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
-  const add = await screen.findByRole('button', { name: 'Add' });
+  // Looked for as the page opens, without pressing anything.
+  const add = await screen.findByRole('button', { name: 'Connect' });
   fireEvent.click(add);
   fireEvent.click(add);
   expect(upsert).toHaveBeenCalledTimes(1);
   expect(add).toBeDisabled();
   finish();
-  expect(await screen.findByText('Added — manage it below.')).toBeInTheDocument();
+  expect(await screen.findByText('Connected — manage it below.')).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: 'Remove' })).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalled();
   // Removed below: detecting again offers it again.
   rows.length = 0;
-  fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
-  expect(await screen.findByRole('button', { name: 'Add' })).toBeEnabled();
-  expect(screen.queryByText('Added — manage it below.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+  expect(await screen.findByRole('button', { name: 'Connect' })).toBeEnabled();
+  expect(screen.queryByText('Connected — manage it below.')).toBeNull();
 });
 
 it('a failed re-check after adding keeps the row, marked added', async () => {
@@ -56,10 +56,20 @@ it('a failed re-check after adding keeps the row, marked added', async () => {
     models: { detectEndpoints },
   };
   render(<LocalModelsBlock />);
-  fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
-  expect(await screen.findByText('Added — manage it below.')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  expect(await screen.findByText('Connected — manage it below.')).toBeInTheDocument();
   await vi.waitFor(() => expect(detectEndpoints).toHaveBeenCalledTimes(2));
   expect(screen.queryByText('No other local model apps found running.')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+});
+
+it('says "1 model", not "1 models"', async () => {
+  (window as any).claude = {
+    capabilities: {},
+    native: { supported: true },
+    providers: { list: vi.fn(async () => []), upsert: vi.fn(), test: vi.fn() },
+    models: { detectEndpoints: vi.fn(async () => [{ kind: 'lmstudio', label: 'LM Studio', baseUrl: 'http://localhost:1234/v1', modelCount: 1, alreadyAdded: false }]) },
+  };
+  render(<LocalModelsBlock />);
+  expect(await screen.findByText('LM Studio is running on this computer (1 model)')).toBeInTheDocument();
 });

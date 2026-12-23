@@ -70,4 +70,12 @@ describe('QueuedMessagesStrip', () => {
     render(<QueuedMessagesStrip queuedMessages={[{ queueId: 'a', content: 'first', timestamp: 0 }]} onCancel={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Interrupt and send now' })).toBeNull();
   });
+
+  // WHY: beside a page the chat is about 300px wide; side by side, the words became a one-word-wide column.
+  it('lets a row with a note put its buttons under the words when there is no room beside them', () => {
+    render(<QueuedMessagesStrip queuedMessages={[{ queueId: 'a', content: 'unknown delivery', timestamp: 0, status: 'uncertain' }]} onCancel={vi.fn()} />);
+    const note = screen.getAllByText(/Dismiss puts the words back/).at(-1)!;
+    expect(note.parentElement!.className).toContain('min-w-48');
+    expect(note.parentElement!.parentElement!.className).toContain('flex-wrap');
+  });
 });

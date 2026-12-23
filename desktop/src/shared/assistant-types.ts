@@ -17,6 +17,9 @@ export const TOOL_GROUPS: ReadonlyArray<{ id: ToolGroupId; label: string; hint: 
   { id: 'connected', label: 'Connected services', hint: 'Tools from services you have connected', tools: [] },
 ];
 
+/** Window event after an assistant is saved or deleted, so an open new-chat form reads the list again. */
+export const ASSISTANTS_CHANGED_EVENT = 'youcoded:assistants-changed';
+
 export const ALL_TOOL_GROUPS: ToolGroupId[] = TOOL_GROUPS.map((g) => g.id);
 
 export const ASSISTANT_LIMITS = { name: 40, description: 120, instructions: 20_000 } as const;

@@ -1,9 +1,8 @@
 import { browserToolOf } from '../../shared/browser-types';
 import { ToolCallState } from '../../shared/types';
-import { toolOutcome } from './tool-outcome';
+import { didNotRun, toolOutcome } from './tool-outcome';
 import { isSessionMessage } from '../components/management-labels';
 import { appToolOf } from './app-tool-words';
-import { wasDeclined } from '../../shared/declined-result';
 
 // Plain-language headline for a collapsed tool group (2+ calls in one bubble), e.g.
 // "created 2 files and ran 3 commands".
@@ -15,7 +14,7 @@ interface KindPhrasing {
   active: (count: number) => string;
   /** Every item failed or was refused; only kinds whose done words claim a change need it. */
   notDone?: (count: number) => string;
-  /** The person said No, so nothing ran. Kinds with `notDone` use that instead. */
+  /** Every item was refused before it ran; a failed one of these kinds still ran. */
   refused?: (count: number) => string;
 }
 
@@ -65,10 +64,12 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Grep: {
     done: (n) => (n === 1 ? 'searched the code' : `ran ${n} code searches`),
     active: (n) => (n === 1 ? 'searching the code' : `running ${n} code searches`),
+    refused: () => "didn't search the code",
   },
   Glob: {
     done: (n) => (n === 1 ? 'looked for files' : `ran ${n} file searches`),
     active: (n) => (n === 1 ? 'looking for files' : `running ${n} file searches`),
+    refused: () => "didn't look for files",
   },
   WebSearch: {
     done: (n) => (n === 1 ? 'searched the web' : `ran ${n} web searches`),
@@ -83,6 +84,7 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Task: {
     done: (n) => (n === 1 ? 'brought in a specialist' : `brought in ${n} specialists`),
     active: (n) => (n === 1 ? 'bringing in a specialist' : `bringing in ${n} specialists`),
+    refused: (n) => (n === 1 ? "didn't bring in a specialist" : `didn't bring in ${n} specialists`),
   },
   AskAgent: {
     done: (n) => (n === 1 ? 'asked another agent' : `asked other agents ${n} times`),
@@ -228,6 +230,33 @@ export function mayReplaceFile(input: Record<string, unknown> | undefined): bool
   return others?.Overwrite === true || others?.Append === true;
 }
 
+// The two notices the native engine writes on a cut result (tool-result-room.ts, truncate.ts composeNotice).
+const ROOM_CUT_RE = /\n\[(?:truncated — [\d,]+ (?:more characters|characters from the middle) were dropped|output truncated: showing )/;
+const MORE_LEFT_RE = /\n\[showing (?:\d+ of \d+ chars, and )?\d+ of \d+ (?:pages|lines) — [^\n]*\]\s*$/;
+
+type ReadCall = Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>;
+
+/**
+ * Did this Read hand the assistant only part of the file? Cut to fit the model counts always. A first page-sized
+ * answer counts when nobody asked for a range and no later call in `others` went on to read more of the file.
+ */
+export function isPartialRead(t: ReadCall, others: readonly ReadCall[] = []): boolean {
+  if (t.toolName !== 'Read' || t.status !== 'complete' || typeof t.response !== 'string') return false;
+  if (ROOM_CUT_RE.test(t.response)) return true;
+  const ranged = (i: Record<string, unknown> | undefined) => i?.offset != null || i?.limit != null || i?.pages != null;
+  if (ranged(t.input) || !MORE_LEFT_RE.test(t.response)) return false;
+  return !others.slice(others.indexOf(t) + 1).some((o) => o.toolName === 'Read' && o.input?.file_path === t.input?.file_path && ranged(o.input));
+}
+
+/** "read 3 files", "read part of 7 files", "read 12 files, 7 only in part". */
+function readDone(items: ToolCallState[], all: ToolCallState[]): string {
+  const part = items.filter((t) => isPartialRead(t, all)).length;
+  const n = items.length;
+  if (part === 0) return KIND_TABLE.Read.done(n);
+  if (part === n) return n === 1 ? 'read part of a file' : `read part of ${n} files`;
+  return `${KIND_TABLE.Read.done(n)}, ${part} only in part`;
+}
+
 /** A CALL's bucket: Task is a hire only with no `task_id` and not `list`; otherwise its
 *  result says note ("Steer delivered to …") or resume (tools/task.ts). */
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
@@ -268,12 +297,17 @@ function capitalize(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
+/** A single card's words for a call that was refused before it ran. */
+export function toolRefusedLabel(toolName: string): string {
+  const phrasing = phrasingFor(toolName);
+  return capitalize((phrasing.refused ?? phrasing.notDone)?.(1) ?? "didn't run");
+}
+
 /** The group's verb for a single card ("Ran a command" / "Running a command"); the detail
 *  belongs in the card's detail line. */
-export function toolActionLabel(toolName: string, active: boolean, failed = false, declined = false): string {
+export function toolActionLabel(toolName: string, active: boolean, failed = false): string {
   const phrasing = phrasingFor(toolName);
-  const refused = declined ? phrasing.refused : undefined;
-  return capitalize(active ? phrasing.active(1) : refused ? refused(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
+  return capitalize(active ? phrasing.active(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
 }
 
 // Same rule (tool-outcome.ts) as the group icon and "— N failed", so they never disagree.
@@ -322,11 +356,13 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const namedPhrase = namedKinds.map((k) => {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
-    if (!phrasing.notDone) {
-      // A refused call never ran, so it is not counted among those that did.
-      const ran = items.filter((t) => !wasDeclined(t)).length;
-      return ran || !phrasing.refused ? phrasing.done(ran || items.length) : phrasing.refused(items.length);
+    if (phrasing.refused) {
+      const ran = items.filter((t) => !didNotRun(t));
+      if (!ran.length) return phrasing.refused(items.length);
+      return k === 'Read' ? readDone(ran, tools) : phrasing.done(ran.length);
     }
+    if (k === 'Read') return readDone(items, tools);
+    if (!phrasing.notDone) return phrasing.done(items.length);
     // A file kind counts only what went through.
     const through = items.filter((t) => toolOutcome(t) !== 'failed').length;
     return through ? phrasing.done(through) : phrasing.notDone(items.length);

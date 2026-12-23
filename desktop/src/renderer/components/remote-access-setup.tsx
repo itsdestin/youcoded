@@ -139,7 +139,12 @@ export function renderSetupProgress(
     return <StatusStrip tone="busy" detail="This may take a few minutes">Installing Tailscale…</StatusStrip>;
   }
   if (setupStatus === 'authenticating') {
-    return <StatusStrip tone="busy" detail="Check your browser to sign in to Tailscale">Waiting for Tailscale sign-in…</StatusStrip>;
+    return (
+      <StatusStrip tone="busy" detail="Check your browser to sign in to Tailscale"
+        action={<Button size="sm" variant="secondary" onClick={onCancelSetup}>Cancel</Button>}>
+        Waiting for Tailscale sign-in…
+      </StatusStrip>
+    );
   }
   if (setupStatus === 'checking') {
     return <StatusStrip tone="busy" detail="A few seconds. Leave YouCoded open.">Checking this computer&apos;s connection…</StatusStrip>;

@@ -8,7 +8,6 @@ import type { PermissionMode } from './types';
  * Do not prepend a carry-over tail without `newFrom`: with on-before-off priority a stale "plan mode on" would outrank a
  * fresh "plan mode off".
  */
-// "manual mode" is the ask-first mode's footer from Claude Code 2.1.357; it matches none below, so it reads as normal.
 const MAYBE_MODE_RE = /(?:bypass permissions|auto mode|accept edits|plan mode|manual mode) o(?:n|ff)/i;
 const PHRASES_RE = /(bypass permissions|auto mode|accept edits|plan mode|manual mode) o(n|ff)/gi;
 
@@ -39,7 +38,8 @@ export function detectPermissionMode(raw: string, rawNewFrom = 0): PermissionMod
     if (isFooterMatch(data, m.index!, m[0].length)) found.add(m[0].toLowerCase());
   }
   if (found.size === 0) return null;
-  // An "on" outranks an "off" wherever it sits; then bypass, auto, accept edits, plan.
+  // An "on" outranks an "off" wherever it sits; then bypass, auto, accept edits, plan. "manual mode on" (CC's name for
+  // ask-first) and any lone "off" both end at normal.
   if (found.has('bypass permissions on')) return 'bypass';
   if (found.has('auto mode on')) return 'auto';
   if (found.has('accept edits on')) return 'auto-accept';

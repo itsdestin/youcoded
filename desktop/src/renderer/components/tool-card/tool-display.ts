@@ -1,5 +1,4 @@
 // The words a tool card's header shows: a label and a short detail per tool.
-import { wasDeclined } from '../../../shared/declined-result';
 import { browserToolOf } from '../../../shared/browser-types';
 import { browserToolDisplay } from '../browser/browser-tool-display';
 import { ToolCallState } from '../../../shared/types';
@@ -10,7 +9,8 @@ import { describeChatsearchCall, COPY } from '../../../shared/chatsearch-refs';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { linkedAgentName } from '../../../shared/linked-agents';
 import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_USER_TOOL, notifyFieldsOf } from '../../../shared/notify-user';
-import { mayReplaceFile, toolActionLabel } from '../../utils/tool-group-summary';
+import { isPartialRead, mayReplaceFile, toolActionLabel, toolRefusedLabel } from '../../utils/tool-group-summary';
+import { didNotRun } from '../../utils/tool-outcome';
 import { appToolDisplay } from '../../utils/app-tool-words';
 
 export function basename(filepath: string): string {
@@ -101,6 +101,15 @@ export function friendlyToolDisplay(
   tool: ToolCallState,
   ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string; peer?: { title?: string; delivery?: import('../../../shared/peer-delivery').PeerDeliveryState } },
 ): { label: string; detail: string } {
+  const shown = describeCall(tool, ctx);
+  // WHY: "Ran a command" over a command that was refused reads as if it ran.
+  return didNotRun(tool) && !shown.label.startsWith("Didn't") ? { ...shown, label: toolRefusedLabel(tool.toolName) } : shown;
+}
+
+function describeCall(
+  tool: ToolCallState,
+  ctx?: Parameters<typeof friendlyToolDisplay>[1],
+): { label: string; detail: string } {
   // The model is still GENERATING this call's arguments, so `input` is empty and
   // every per-tool detail line below would render blank. Show the argument
   // character count instead: it is the only thing on a preparing card that
@@ -146,7 +155,7 @@ export function friendlyToolDisplay(
         : tool.ccBackground
           ? (tool.ccBackground.status === 'running' ? ' ⟳' : '')
           : (input.run_in_background ? ' ⟳' : '');
-      const label = toolActionLabel('Bash', active, failed, wasDeclined(tool)) + bg;
+      const label = toolActionLabel('Bash', active) + bg;
       // The model's own description reads better quoted than the raw shell
       // command — fall back to the command itself when there's no description.
       const detail = desc ? `· "${truncate(desc, 60)}"` : cmd ? `· ${truncate(cmd, 80)}` : '';
@@ -156,7 +165,7 @@ export function friendlyToolDisplay(
     // File names only: raw device paths are long; the expanded card has the full path.
     case 'Read': {
       const fp = asString(input.file_path);
-      const label = toolActionLabel('Read', active, failed, wasDeclined(tool));
+      const label = isPartialRead(tool) ? 'Read part of a file' : toolActionLabel('Read', active);
       let detail = fp ? `· ${basename(fp)}` : '';
       const offset = typeof input.offset === 'number' ? input.offset : undefined;
       const limit = typeof input.limit === 'number' ? input.limit : undefined;
@@ -329,7 +338,7 @@ export function friendlyToolDisplay(
     case 'WebSearch': {
       const query = asString(input.query);
       return {
-        label: toolActionLabel('WebSearch', active, failed, wasDeclined(tool)),
+        label: toolActionLabel('WebSearch', active),
         detail: query ? `· ${query}` : '',
       };
     }
@@ -345,7 +354,7 @@ export function friendlyToolDisplay(
         }
       }
       return {
-        label: toolActionLabel('WebFetch', active, failed, wasDeclined(tool)),
+        label: toolActionLabel('WebFetch', active),
         detail: domain ? `· ${domain}` : '',
       };
     }

@@ -129,12 +129,15 @@ export function CommentCard({
   const header = (c: { author: DocComment['author']; createdAt: number }, cell?: string, actions?: React.ReactNode) => (
     <>
       <div className="flex items-center gap-1.5 min-w-0">
-        <span className="font-medium text-fg truncate">{authorName(c.author)}</span>
-        {/* Tooltip gives the exact time and adds no wrapper element; a missing time shows none. */}
-        <Tooltip text={formatFullDateTime(c.createdAt)}>
-          <span className="text-2xs text-fg-muted shrink-0">{formatRelativeTime(c.createdAt)}</span>
-        </Tooltip>
-        {actions && <div className="ml-auto shrink-0">{actions}</div>}
+        {/* In a narrow panel the time drops under the name rather than cutting it to "Assista…". */}
+        <div className="flex-1 min-w-0 flex flex-wrap items-baseline gap-x-1.5">
+          <span className="font-medium text-fg truncate max-w-full">{authorName(c.author)}</span>
+          {/* Tooltip gives the exact time and adds no wrapper element; a missing time shows none. */}
+          <Tooltip text={formatFullDateTime(c.createdAt)}>
+            <span className="text-2xs text-fg-muted shrink-0">{formatRelativeTime(c.createdAt)}</span>
+          </Tooltip>
+        </div>
+        {actions && <div className="shrink-0">{actions}</div>}
       </div>
       {cell && <div className="text-2xs text-fg-muted truncate">{cell}</div>}
     </>

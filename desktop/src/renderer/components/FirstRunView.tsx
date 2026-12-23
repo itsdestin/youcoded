@@ -4,7 +4,7 @@ import type { FirstRunState } from '../../shared/first-run-types';
 import BrailleSpinner from './BrailleSpinner';
 import { describeStep, isStopped, stoppedSentence } from './first-run/describe-step';
 import { rememberSetupChoice, setupEndedOn } from './first-run/remember-setup-choice';
-import { Button, FieldError } from './ui';
+import { Button, ErrorState, FieldError } from './ui';
 import { BrandWordmark } from './brand/BrandLockup';
 import { SignInChoices, type WayIn } from './first-run/SignInChoices';
 import { StatusStrip } from './ui/StatusStrip';
@@ -199,8 +199,9 @@ function AuthScreen({
   };
   return (
     <div className="w-full flex flex-col gap-3">
+      {/* Above the choices: under them the reason is off the window, and the press looks like it did nothing. */}
+      {agyInstall.error !== null && !agyWaitLeft && <ErrorState mode="recoverable" variant="inline" message={`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()} onRetry={() => pick('antigravity')} />}
       <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
-      {agyInstall.error !== null && !agyWaitLeft && <FieldError as="p" size="2xs" className="text-center">{`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()}</FieldError>}
       <p className="text-sm text-fg-muted text-center">You can change this at any time.</p>
     </div>
   );

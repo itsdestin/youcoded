@@ -2,7 +2,9 @@
 // IntegrationDetailOverlay.tsx). The shell and sections come from DetailPage.tsx.
 
 import ReportItemButton from './ReportItemButton';
-import { announceFailed } from '../../utils/announce';
+import { announce, announceFailed } from '../../utils/announce';
+import { useUnsupportedOn } from './unsupported-plugins';
+import { isOwnSkill } from './own-skill';
 import React, { useEffect, useState } from "react";
 import { useMarketplace, installTrackingKey, type InstallOp } from "../../state/marketplace-context";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
@@ -110,7 +112,17 @@ export default function MarketplaceDetailOverlay({
         // benign: a failed install is kept in installError and shown on this page
         onInstallRest={() => mp.installSkill(entry.id, '*').catch(() => undefined)}
         // A part is removed with its bundle: there is no removing one alone.
-        onUninstall={() => mp.uninstallSkill(bundleId ?? entry.id).catch(() => undefined)}
+        // WHY it asks and then closes: it removed without a word, leaving a page saying the plugin was not listed.
+        onUninstall={() => {
+          const what = entry.catalog?.partOf?.displayName ?? entry.displayName;
+          if (!window.confirm(isOwnSkill(entry)
+            ? `Remove "${what}"? You made this one.${entry.skillDir ? ' Its folder moves to the trash.' : ''}`
+            : `Uninstall "${what}"? You can install it again from the Marketplace.`)) return;
+          void mp.uninstallSkill(bundleId ?? entry.id).then(
+            () => { announce(`Removed ${what}.`); onClose(); },
+            (e) => announceFailed(`remove ${what}`, e),
+          );
+        }}
         onToggleFavorite={() => mp.setFavorite(entry.id, !favorited).catch((e) => announceFailed('change your favorites', e))}
         onShare={onOpenShareSheet ? () => onOpenShareSheet(entry.id) : undefined}
       />
@@ -253,9 +265,13 @@ function SkillDetail({
   const [fileTarget, setFileTarget] = useState<FileViewerTarget | null>(null);
   const pagePart = useDrawnSlot('plugin-page');
   const offlineInstall = useOfflineInstall();
-  const stats = useMarketplaceStats().plugins[entry.id];
+  // Their own skill is not a listing: nothing to vote on, comment on, share or copy.
+  const own = isOwnSkill(entry);
+  const unsupportedOn = useUnsupportedOn(entry);
+  const marketStats = useMarketplaceStats().plugins[entry.id];
+  const stats = own ? undefined : marketStats;
   const catalog = entry.catalog;
-  const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : "Plugin";
+  const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : own ? "Skill" : "Plugin";
   const kindWord = typeLabel.toLowerCase();
   const installable = isInstallableSource(entry);
   const bundled = isBundledPlugin(entry.id);
@@ -280,9 +296,9 @@ function SkillDetail({
       <DetailActions>
         {/* Bundled plugins cannot be uninstalled (the IPC handler rejects it too). */}
         <Button variant="secondary" size="lg" onClick={onUninstall} disabled={bundled || busy === 'update'} title={bundled ? BUNDLED_REASON : undefined}>
-          {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : 'Uninstall'}
+          {catalog?.partOf ? `Uninstall ${catalog.partOf.displayName}` : own ? 'Remove' : 'Uninstall'}
         </Button>
-        {!partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
+        {!own && !partial && !bundled && !catalog?.partOf && <CreateOwnButton id={entry.id} name={entry.displayName} disabled={busy === 'update'} />}
         {partial && onInstallRest && !installError && <Button size="lg" variant={updateAvailable ? 'secondary' : 'primary'} onClick={onInstallRest} {...offlineInstall} disabled={busy === 'update' || offlineInstall.disabled}>Install the rest</Button>}
         {updateAvailable && <UpdateButton id={entry.id} kind="skill" variant="button" primary block />}
       </DetailActions>
@@ -302,6 +318,8 @@ function SkillDetail({
         </Button>
       </DetailActions>
     );
+  } else if (unsupportedOn) {
+    actions = <Callout tone="info">Only works on {unsupportedOn}.</Callout>;
   } else if (!installError) {
     actions = (
       <DetailActions>
@@ -318,13 +336,14 @@ function SkillDetail({
       quickActions={
         // Favourite drives the drawer's starred list and sharing needs local files: installed only.
         <>
-          <QuickActions listKey={entry.id} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+          <QuickActions listKey={entry.id} installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall noShare={own} />
           {/* Only for what the marketplace lists. */}
           {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} onHidden={onClose} />}
         </>
       }
       chips={
         <>
+          {own && <Chip>Made by you</Chip>}
           {catalog && <ScanBadge scan={catalog.scan} />}
           {catalog && <SourceBadge origin={catalog.origin} />}
           {entry.author && <AuthorBadge author={entry.author} />}
@@ -392,8 +411,10 @@ function SkillDetail({
       ),
     });
   }
-  sections.push({ id: "feedback", label: "Feedback", node: <FeedbackSection pluginId={entry.id} installed={installed} part="votes" /> });
-  sections.push({ id: "comments", label: "Comments", node: <FeedbackSection pluginId={entry.id} installed={installed} part="comments" /> });
+  if (!own) {
+    sections.push({ id: "feedback", label: "Feedback", node: <FeedbackSection pluginId={entry.id} installed={installed} part="votes" /> });
+    sections.push({ id: "comments", label: "Comments", node: <FeedbackSection pluginId={entry.id} installed={installed} part="comments" /> });
+  }
   if (entry.repoUrl || catalog) {
     sections.push({ id: "source", label: "Source", side: true, node: <SourceRows entry={entry} /> });
   }

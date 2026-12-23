@@ -19,6 +19,8 @@ export interface PageCreateRequest {
   screen?: string;
   /** The new chat must be what shows. */
   closeSettingsOnCreate?: boolean;
+  /** Asked from a full screen (Marketplace): leave it for the new chat. */
+  leaveScreen?: boolean;
 }
 
 /** "Build new theme with Claude" when no chat is open. */

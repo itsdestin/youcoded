@@ -1,5 +1,6 @@
 import { isAgyAsk } from './AgyAskDetails';
-import { DECLINED_RESULT, wasDeclined } from '../../../shared/declined-result';
+import { DECLINED_RESULT } from '../../../shared/declined-result';
+import { didNotRun } from '../../utils/tool-outcome';
 import React, { useContext, useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
@@ -28,6 +29,7 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // Tool inputs are unknown-typed JSON from the model. Never `input.x as string`: a truthy object passes `|| ''` and
 // crashes basename() or React rendering. asString treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { appToolOf } from '../../utils/app-tool-words';
 import { documentOutline } from '../../utils/document-outline';
 import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
 import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
@@ -382,6 +384,24 @@ function DocumentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
   );
 }
 
+/** The comment tools: the file (opening it shows its comments), the words commented on and what was said.
+ *  Never the tool's answer: it is written for the model (ids, or JSON under Claude Code). */
+function CommentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const place = (tool.input.newSelector ?? tool.input.selector) as { selector?: { exact?: unknown; cell?: unknown; sheet?: unknown } } | undefined;
+  const quote = asString(place?.selector?.exact);
+  const cell = [asString(place?.selector?.sheet), asString(place?.selector?.cell)].filter(Boolean).join(' ');
+  const said = asString(tool.input.text);
+  return (
+    <div className="space-y-2">
+      <ToolFilePreview fp={asString(tool.input.path)} sessionId={sessionId} />
+      {quote && <div className="text-xs text-fg-muted break-words">On “{quote}”</div>}
+      {cell && <div className="text-xs text-fg-muted">On cell {cell}</div>}
+      {said && <CollapsibleBlock maxLines={20}>{said}</CollapsibleBlock>}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
 // --- Bash / PowerShell ---
 
 // Shared renderer for shell-like tools (Bash, MCP PowerShell, etc.). Shows the
@@ -466,7 +486,7 @@ function ShellView({ tool, commandField, sessionId }: {
     chips.push(<Chip key="exit" tone={run.exitCode === 0 ? 'add' : 'remove'}>Exit {run.exitCode ?? '?'}{elapsed ? ` · ${elapsed}` : ''}</Chip>);
   } else if (run?.status === 'stopped') {
     chips.push(<Chip key="stopped" tone="warn">{STOP_REASON[run.stopReason ?? 'user']}{elapsed ? ` · after ${elapsed}` : ''}</Chip>);
-  } else if (failed && !wasDeclined(tool)) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
+  } else if (failed && !didNotRun(tool)) chips.push(<Chip key="failed" tone="remove">Failed</Chip>);
   // The output shown is the run's own tail once a run record exists (it keeps
   // growing while the command runs); the tool result only for foreground calls.
   const output = run ? run.tail : response;
@@ -1361,6 +1381,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
     }
     // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
     if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} />;
+    // Every spelling of the comment tools (native bare, Claude Code and Antigravity `mcp__…`).
+    if (appToolOf(tool.toolName)?.kind === 'comments') return <CommentView tool={tool} sessionId={sessionId} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;
