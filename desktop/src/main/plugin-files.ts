@@ -68,6 +68,12 @@ export async function keepCopy(dir: string, label: string): Promise<string> {
   return dest;
 }
 
+/** Copy a folder tree while nothing else runs. WHY the filter that keeps everything: without one Node copies in
+ *  native code, which on Windows kills the whole app when the path has letters like "ñ" (seen in CI, Node 22). */
+export function copyTreeSync(from: string, to: string): void {
+  fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, filter: () => true });
+}
+
 /** The same for the one-time plugin move at launch, which runs before anything may read a plugin. */
 export function keepCopySync(dir: string, label: string): void {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -76,7 +82,7 @@ export function keepCopySync(dir: string, label: string): void {
   try {
     fs.renameSync(dir, dest);
   } catch {
-    fs.cpSync(dir, dest, { recursive: true, verbatimSymlinks: true });
+    copyTreeSync(dir, dest);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
