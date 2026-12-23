@@ -189,6 +189,27 @@ describe('moving plugins into the app folder', () => {
     expect(fs.readdirSync(previous).some((n) => n.startsWith('old-marketplace-folder-'))).toBe(true);
   });
 
+  it('a fresh download Claude Code put at the old address never replaces the person\'s own copy', async () => {
+    seedOldHome();
+    const reg = await registry();
+    reg.moveToAppHome();
+    // Claude Code 2.1.250 and older, after 1.3.6 pointed it back: "marketplace update" swaps the link
+    // for a clone of the whole public marketplace, every file newer than the person's.
+    fs.rmSync(oldRoot());
+    w(path.join(oldRoot(), '.git', 'HEAD'), 'ref: refs/heads/master');
+    w(path.join(oldRoot(), 'plugins', 'demo', 'MINE.txt'), 'as published');
+    w(path.join(oldRoot(), 'plugins', 'never-installed', 'plugin.json'), '{"name":"never-installed"}');
+    w(path.join(oldRoot(), '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'youcoded', plugins: [{ name: 'demo', source: './plugins/demo' }, { name: 'never-installed', source: './plugins/never-installed' }] }));
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(path.join(oldRoot(), 'plugins', 'demo'), later, later);
+    reg.moveToAppHome();
+
+    expect(isLink(oldRoot())).toBe(true);
+    intact(path.join(newRoot(), 'plugins', 'demo'));
+    expect(reg.listInstalledPluginDirs().map((d) => path.basename(d))).toEqual(['demo']);
+    expect(json(path.join(newRoot(), '.claude-plugin', 'marketplace.json')).plugins.map((p: any) => p.name)).toEqual(['demo']);
+  });
+
   it('a fresh computer gets the folder and the link, and tells Claude Code nothing yet', async () => {
     const reg = await registry();
     reg.moveToAppHome();

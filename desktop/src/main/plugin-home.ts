@@ -2,11 +2,12 @@
 //
 // WHY not Claude Code's marketplace folder (where they used to be): Claude Code owns it, and
 // `claude plugin marketplace update` downloads it afresh, deleting every plugin in it. The WHOLE
-// folder moves, and its old address becomes one link to it. Measured on Claude Code 2.1.318-2.1.356:
+// folder moves, and its old address becomes one link to it. Measured on Claude Code 2.1.170-2.1.356:
 //  - it refuses a single plugin folder that is a link, so a link per plugin fails as soon as anything
 //    (YouCoded 1.3.6 does) points the marketplace back at the old address;
 //  - through one link for the whole folder it loads everything, from either address;
-//  - it will not download into a link that leads outside its own folder, so nothing gets wiped.
+//  - from 2.1.300 it will not download into a link that leads outside its own folder; 2.1.250 and
+//    older swap the link for a download and leave our files be (adopt() then takes the folder back).
 // Older apps read, install and remove in place through the link (1.3.6's command list alone skips it).
 //
 // Undo: delete the link and move the folder back.
@@ -129,7 +130,11 @@ const readList = (root: string) => readStoreFile<PluginList>(path.join(root, '.c
 /** Something made a real folder at the old address again (Claude Code's "marketplace remove", then an
  *  older app installing). Its plugins are taken in, the newer copy of each winning, and the folder is
  *  set aside whole. Safe to stop anywhere and run again. */
-function adopt(old: string, dest: string): void {
+function adopt(old: string, dest: string, isInstalled: (name: string) => boolean): void {
+  // A git folder is Claude Code's own fresh download of the whole marketplace (2.1.250 and older swap
+  // the link for one): everything in it is newer and none of it is the person's, so it never wins and
+  // never adds a plugin they had not installed.
+  const downloaded = fs.existsSync(path.join(old, '.git'));
   pinOutsideLinks(fs.realpathSync(old));
   const from = path.join(old, 'plugins');
   const to = path.join(dest, 'plugins');
@@ -140,9 +145,9 @@ function adopt(old: string, dest: string): void {
     const src = path.join(from, entry.name);
     const target = path.join(to, entry.name);
     if (isDir(target)) {
-      if (fs.statSync(src).mtimeMs <= fs.statSync(target).mtimeMs) continue;
+      if (downloaded || fs.statSync(src).mtimeMs <= fs.statSync(target).mtimeMs) continue;
       keepCopySync(target, entry.name);
-    }
+    } else if (downloaded && !isInstalled(entry.name)) continue;
     const partial = path.join(to, `.partial-${entry.name}`);
     fs.rmSync(partial, { recursive: true, force: true });
     copyTree(src, partial);
@@ -169,7 +174,7 @@ function adopt(old: string, dest: string): void {
  * and to kill at any point. False when that could not be done; the plugins then stay where they are and
  * it is tried again next launch.
  */
-export function moveMarketplace(): boolean {
+export function moveMarketplace(isInstalled: (name: string) => boolean): boolean {
   const old = legacyMarketplaceRoot();
   const dest = movedMarketplaceRoot();
   try {
@@ -187,7 +192,7 @@ export function moveMarketplace(): boolean {
     } else if (!at.isDirectory()) {
       return false;
     } else if (isDir(dest)) {
-      adopt(old, dest);
+      adopt(old, dest, isInstalled);
     } else {
       moveAndLink(old, dest);
     }

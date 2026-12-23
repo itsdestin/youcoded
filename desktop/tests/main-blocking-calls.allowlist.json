@@ -37,6 +37,7 @@
     {"file": "plugin-home.ts", "fn": "moveAndLink", "call": "fs.mkdirSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"},
     {"file": "plugin-home.ts", "fn": "moveAndLink", "call": "fs.renameSync", "count": 2, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"},
     {"file": "plugin-home.ts", "fn": "adopt", "call": "fs.realpathSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"},
+    {"file": "plugin-home.ts", "fn": "adopt", "call": "fs.existsSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"},
     {"file": "plugin-home.ts", "fn": "adopt", "call": "fs.mkdirSync", "count": 2, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"},
     {"file": "plugin-home.ts", "fn": "adopt", "call": "fs.readdirSync", "count": 1, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"},
     {"file": "plugin-home.ts", "fn": "adopt", "call": "fs.statSync", "count": 2, "reason": "the plugin move at launch, before anything reads plugins; a no-op after it"},

@@ -254,8 +254,9 @@ async function disablePluginInSettings(id: string): Promise<void> {
 export function moveToAppHome(): void {
   // WHY: ~/.claude is shared with the live app; a run-dev.sh copy must never move the real install.
   if (process.env.YOUCODED_PROFILE && process.env.YOUCODED_BUNDLED_UPGRADE !== '1') return;
-  readInstalledPlugins(); // a list we may not rewrite stops the move before anything changes
-  if (!moveMarketplace()) return;
+  // Read first: a list we may not rewrite stops the move before anything changes.
+  const before = readInstalledPlugins();
+  if (!moveMarketplace((name) => !!before.plugins[pluginKey(name)])) return;
   // Nothing installed yet: Claude Code is told about the folder at the first install.
   if (!fs.existsSync(marketplaceManifest())) return;
   ensureMarketplaceRegistered();
