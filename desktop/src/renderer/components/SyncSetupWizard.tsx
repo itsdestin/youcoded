@@ -782,7 +782,7 @@ function AuthStep({
   const [details, setDetails] = useState<string | undefined>();
   const claude = (window as any).claude;
   // From a phone or browser the computer opens the sign-in window, so nothing appears here.
-  const onComputer = isRemoteMode();
+  const fromAway = isRemoteMode();
 
   const handleAuth = async () => {
     setWaiting(true);
@@ -804,6 +804,7 @@ function AuthStep({
           onSuccess({ username: result.username });
         } else {
           setError(result.error || SIGN_IN_NO_REASON);
+          setDetails(result.details);
         }
       }
     } catch (e: any) {
@@ -830,7 +831,7 @@ function AuthStep({
           <SectionLabel className="mb-2">{backendType === 'drive' ? 'Google account' : 'GitHub account'}</SectionLabel>
           <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
             <p className="text-xs text-fg-2">
-              {onComputer
+              {fromAway
                 ? 'A sign-in window opens on your computer. Finish there — this page updates by itself.'
                 : 'A browser window opens for you to sign in. Come back here afterwards — this page updates by itself.'}
             </p>
@@ -845,7 +846,7 @@ function AuthStep({
               </Callout>
             )}
             {waiting ? (
-              <LoadingState variant="inline" verb="Waiting for" what={onComputer ? 'you to finish signing in on your computer' : 'you to finish signing in, in your browser'} />
+              <LoadingState variant="inline" verb="Waiting for" what={fromAway ? 'you to finish signing in on your computer' : 'you to finish signing in, in your browser'} />
             ) : error ? (
               <ErrorState mode="recoverable" variant="inline" message={error} details={details} onRetry={() => void handleAuth()} />
             ) : (
