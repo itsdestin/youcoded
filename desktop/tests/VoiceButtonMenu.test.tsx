@@ -109,3 +109,25 @@ describe('the card after voice typing failed', () => {
   });
 });
 
+
+describe('the voice download with no internet', () => {
+  const needs = { state: 'needs-download', engine: 'x', sizeMb: 650 };
+  const open = (extra: Record<string, unknown> = {}) => {
+    const onDownload = vi.fn();
+    render(<EscCloseProvider><VoiceButton phase="idle" readiness={needs as never} level={0} seconds={0} error={null} onStart={vi.fn()} onStop={vi.fn()} onDownload={onDownload} onCancelDownload={vi.fn()} onRecheck={vi.fn()} onClearError={vi.fn()} onAttachRecording={vi.fn()} {...extra} /></EscCloseProvider>);
+    if (!extra.error) fireEvent.click(screen.getByRole('button', { name: 'Speak your message (one-time download)' }));
+  };
+  const SENTENCE = "You're offline. Voice needs a one-time 650 MB download first.";
+
+  it('says so before offering the download, which cannot be pressed', () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    open();
+    expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
+    vi.restoreAllMocks();
+  });
+  it('a download that failed for want of a connection says that, not only under Details', () => {
+    open({ error: 'net::ERR_INTERNET_DISCONNECTED' });
+    expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+  });
+});

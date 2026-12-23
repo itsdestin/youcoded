@@ -11,14 +11,32 @@ async function foldersIn(dir: string): Promise<string[]> {
   } catch { return []; } // benign: a folder that is missing or unlistable offers no commands
 }
 
-/** Every plugin whose commands are offered. WHY pluginsRoot() as well as Claude Code's marketplaces: our own plugins
- *  live there, and their old address is only a link, which a real-folders walk skips. */
-export async function commandPluginDirs(claudeDir: string): Promise<Array<{ slug: string; root: string }>> {
-  const marketplaces = path.join(claudeDir, 'plugins', 'marketplaces');
-  const parents = [pluginsRoot(), ...(await foldersIn(marketplaces)).map((m) => path.join(marketplaces, m, 'plugins'))];
-  const found = new Map<string, string>(); // folder -> slug; before the move pluginsRoot() is one of the marketplaces
-  for (const parent of parents) {
-    for (const slug of await foldersIn(parent)) found.set(path.join(parent, slug), slug);
+async function jsonIn(file: string): Promise<Record<string, any>> {
+  try { return JSON.parse(await fs.promises.readFile(file, 'utf8')) ?? {}; }
+  catch { return {}; } // benign: a missing or damaged file enables nothing
+}
+
+/** Every plugin whose commands are offered: ours that are not turned off, and others Claude Code has both installed
+ *  and enabled. WHY not every folder under marketplaces/: Claude Code keeps a marketplace's whole catalogue there,
+ *  so "/" listed commands from plugins nobody installed. */
+export async function commandPluginDirs(claudeDir: string, cwd?: string): Promise<Array<{ slug: string; root: string }>> {
+  const settings = [path.join(claudeDir, 'settings.json')];
+  if (cwd) settings.push(path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json'));
+  const enabled: Record<string, unknown> = {};
+  for (const file of settings) Object.assign(enabled, (await jsonIn(file)).enabledPlugins);
+
+  const found = new Map<string, string>(); // folder -> slug
+  const ours = pluginsRoot();
+  for (const slug of await foldersIn(ours)) {
+    if (enabled[`${slug}@youcoded`] !== false) found.set(path.join(ours, slug), slug);
+  }
+  const installed = (await jsonIn(path.join(claudeDir, 'plugins', 'installed_plugins.json'))).plugins ?? {};
+  for (const [key, entries] of Object.entries(installed)) {
+    const [slug, marketplace] = key.split('@');
+    // Ours are the folders above; installed_plugins.json may name them by their old, linked address.
+    if (marketplace === 'youcoded' || enabled[key] !== true) continue;
+    const root = (Array.isArray(entries) ? entries : [entries]).find((e: any) => e?.installPath)?.installPath;
+    if (typeof root === 'string') found.set(root, slug);
   }
   return [...found].map(([root, slug]) => ({ slug, root }));
 }
