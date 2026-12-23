@@ -461,6 +461,18 @@ describe('remote-shim — client:ready', () => {
       expect(readies).toHaveLength(1);
       expect(readies[0].payload.reconnect).toBe(true);
       expect(checkVersion).toHaveBeenCalledTimes(1);            // the computer may have updated while away
+
+      // A reload would lose unsaved edits, so it is not asked for while there are any.
+      const release = (await import('../src/renderer/state/unsaved-editors')).holdUnsavedEditor({ name: 'a.txt', discard: () => {} });
+      ws2.close();
+      vi.advanceTimersByTime(1000);
+      const ws3 = FakeWebSocket.instances[2];
+      ws3.open();
+      ws3.receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop' });
+      await Promise.resolve();
+      expect(ws3.sentOf('client:ready')).toHaveLength(1);
+      expect(checkVersion).toHaveBeenCalledTimes(1);
+      release();
       delete (globalThis as any).__ycCheckPageVersion;
     });
 

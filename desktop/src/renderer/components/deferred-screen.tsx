@@ -20,6 +20,16 @@ interface ScreenSafety {
 
 export type DeferredScreen<P> = ComponentType<P & { load: boolean } & ScreenSafety> & { preload(): void };
 
+/** WHY ask first: over the network, reloading while the computer is unreachable swaps the running app for the
+ *  browser's own error page. Not asked for a page from disk, which cannot be unreachable. */
+function reloadIfReachable(): void {
+  if (!/^https?:$/.test(location.protocol)) { location.reload(); return; }
+  fetch(location.href.split('#')[0], { cache: 'no-store' }).then(
+    (r) => { if (r.ok) location.reload(); },
+    () => { /* benign: still unreachable; the card stays, and says to check the connection */ },
+  );
+}
+
 export function deferredScreen<P extends object>(importScreen: () => Promise<ComponentType<P>>): DeferredScreen<P> {
   let loaded: ComponentType<P> | null = null;
   let loading: Promise<ComponentType<P>> | null = null;
@@ -50,7 +60,7 @@ export function deferredScreen<P extends object>(importScreen: () => Promise<Com
             <ErrorState
               title={`${name} didn’t load`}
               explainer="The screen didn’t finish loading. Check your connection and try again."
-              onRetry={() => (needsReload.current ? location.reload() : setAttempt((a) => a + 1))}
+              onRetry={() => (needsReload.current ? reloadIfReachable() : setAttempt((a) => a + 1))}
               moreActions={crashClose ? [{ label: 'Close', onClick: () => { crashClose(); setFailed(false); } }] : undefined}
             />
           </div>

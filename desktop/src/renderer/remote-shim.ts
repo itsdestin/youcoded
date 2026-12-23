@@ -25,6 +25,7 @@ import { firstFrameProtocols, TOOK_FRAMES_PROTOCOL } from '../shared/first-frame
 import { markPage, startConnection, markConnection, markWake, takeReport } from './remote-timings';
 import { readRemotePlace, remotePlaceStorages, remotePlaceHost } from './state/remote-place';
 import { markScreensReady } from './state/screens-ready';
+import { unsavedEditsNow } from './state/unsaved-editors';
 import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
@@ -1174,7 +1175,9 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           flushSendQueue();
           // A different host's positions mean nothing: forget them BEFORE anything asks for a fill.
           readyReconnect = hasConnectedBefore && lastReadyHost === getWsUrl();
-          if (readyReconnect) (window as any).__ycCheckPageVersion?.(); // index.html: reload if the computer updated
+          // index.html: reload if the computer updated. Never over unsaved edits (a parked draft would be lost);
+          // the next reconnect asks again.
+          if (readyReconnect && !unsavedEditsNow().length) (window as any).__ycCheckPageVersion?.();
           pieceParts.clear(); // a half-arrived answer from the last connection never completes
           openedHere.clear(); // every conversation is opened again on this connection
           ptyEarly.clear();
