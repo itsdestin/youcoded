@@ -50,14 +50,14 @@ vi.mock('../../src/main/mesh/crypto/curves', async (original) => {
 beforeEach(async () => { const { promises } = await import('./sim-fs'); vi.spyOn(fs, 'promises', 'get').mockReturnValue(promises as never); tagDevices(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104];
+const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104, 25, 29, 57];
 const env = process.env;
 const seeds = env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
 const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(env.MESH_SIM_OUT, `${line}\n`); else process.stdout.write(`${line}\n`); };
 
 describe('random moves between devices', () => {
   if (!env.MESH_SIM_SEED && !env.MESH_SIM_COUNT) {
-    for (const [name, one] of KEPT) it(name, async () => { await run(one, env.TRACEK ? say : undefined); }, 120_000);
+    for (const [name, one] of KEPT) for (const kind of ['claude', 'native'] as const) it(`${name} (${kind} chat)`, async () => { await run({ ...one, kind }, env.TRACEK ? say : undefined); }, 120_000);
     // on two real computers: a waiting message was answered seconds before the move went through, and the copy that arrived held neither
     it('a message answered while the chat is being moved arrives with it, on every screen', async () => {
       const seen: string[] = [];
@@ -84,7 +84,7 @@ describe('random moves between devices', () => {
   it(`${seeds.length} seeded sequences keep every promise`, async () => {
     const failed: string[] = []; const shortened = new Set<string>(); let clean = 0;
     for (const seed of seeds) {
-      const seq = sequence(seed, env.MESH_SIM_FOCUS?.split(','));
+      const seq = { ...sequence(seed, env.MESH_SIM_FOCUS?.split(',')), ...(env.MESH_SIM_KIND ? { kind: env.MESH_SIM_KIND as 'claude' | 'native' } : {}) };
       try {
         const hit = await run(seq, env.MESH_SIM_SEED ? say : undefined); clean++;
         if (env.MESH_SIM_OUT && hit.size) say(`EXPECTED ${seed} ${[...hit].join(' ')}`);
