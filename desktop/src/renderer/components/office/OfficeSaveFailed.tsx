@@ -92,6 +92,8 @@ export function ConfirmLoss({ title, body, action, onConfirm, onCancel }: { titl
       open
       onClose={onCancel}
       title={title}
+      // Its own button reads "Close" and throws typing away: the X must not be heard as the same thing.
+      closeLabel={action === 'Close' ? 'Close dialog' : undefined}
       size="prompt"
       layer={3}
       destructive

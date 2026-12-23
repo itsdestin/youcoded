@@ -53,6 +53,8 @@ export type DialogProps = {
   subtitle?: React.ReactNode;
   /** Left of the close button. */
   headerActions?: React.ReactNode;
+  /** The X's spoken name, for a question whose own button would otherwise share it. */
+  closeLabel?: string;
   /** When set, a back chevron appears left of the title. */
   onBack?: () => void;
   /** L2 popup (default) or L3 critical (destructive confirmation: heavier scrim, above popups). */
@@ -115,6 +117,7 @@ export function Dialog({
   title,
   subtitle,
   headerActions,
+  closeLabel,
   onBack,
   layer = 2,
   destructive,
@@ -191,7 +194,7 @@ export function Dialog({
               </div>
               <div className="flex items-center gap-1">
                 {headerActions}
-                <CloseButton onClick={close} disabled={busy} label={title.startsWith('Close') ? 'Close' : `Close ${title}`} />
+                <CloseButton onClick={close} disabled={busy} label={closeLabel ?? (title.startsWith('Close') ? 'Close' : `Close ${title}`)} />
               </div>
             </div>
           )}
