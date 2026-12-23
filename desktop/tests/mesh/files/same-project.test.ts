@@ -107,6 +107,48 @@ describe('a folder is already where the copy should go', () => {
   }, 60_000);
 });
 
+describe('the app restarts before the two are combined', () => {
+  it('remembers nothing: the same question is asked again', async () => {
+    const r = await jobRig({}, { joinExisting: async () => ({ done: async () => false, leave: async () => undefined }) }, { retryMs: 20 });
+    r.world.write('A', 'a.txt', 'hello');
+    const facts = await r.fetcher.facts(CHAT); if (!facts.ok) throw new Error(facts.failure.reason);
+    const dest = facts.facts.destination;
+    fs.mkdirSync(dest, { recursive: true }); fs.writeFileSync(path.join(dest, 'mine.txt'), 'mine');
+    await r.fetcher.start(CHAT, 'combine');
+    await until(() => r.events.some((e) => e.type === 'progress' && e.phase !== 'preparing'));
+    r.fetcher.suspendAll(); await r.fetcher.idle();
+    expect(await r.ids.folderOf('p1')).toBeNull();
+    const again = await r.newFetcher().facts(CHAT);
+    expect(again.ok && again.facts.existing).toBe(true);
+  }, 60_000);
+
+  it('asked again after the merge had already happened, it still finishes', async () => {
+    const w = await strangers();
+    await w.devs.get('B')!.project.rejoinWithoutBase(); await settle(w);
+    await w.devs.get('B')!.project.rejoinWithoutBase();
+    for (let i = 0; i < 40; i++) await w.step();
+    expect(await w.devs.get('B')!.project.hasJoined()).toBe(true);
+    combined(w);
+  }, 300_000);
+});
+
+describe('what arrives is on the disk before the history says so', () => {
+  it('every incoming file is flushed before it takes its name', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 's\n'); await settle(w);
+    const flushed = new Set<string>(); const named: Array<[string, string]> = [];
+    const open = fs.promises.open.bind(fs.promises); const rename = fs.promises.rename.bind(fs.promises);
+    const o = vi.spyOn(fs.promises, 'open').mockImplementation(async (...a: Parameters<typeof open>) => {
+      const h = await open(...a); const sync = h.datasync.bind(h); h.datasync = async () => { await sync(); flushed.add(String(a[0])); }; return h;
+    });
+    const n = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { named.push([String(from), String(to)]); if (String(to).endsWith('new.txt')) expect(flushed.has(String(from)), 'flushed first').toBe(true); return rename(from, to); });
+    w.write('A', 'sub/new.txt', 'n\n'); await settle(w);
+    o.mockRestore(); n.mockRestore();
+    expect(w.read('B', 'sub/new.txt')).toBe('n\n');
+    expect(named.some(([, to]) => to === path.join(w.devs.get('B')!.root, 'sub', 'new.txt'))).toBe(true);
+  }, 300_000);
+});
+
 describe('stopping while the two are being combined', () => {
   it('takes the registration back and leaves the folder as it was', async () => {
     let left = 0;

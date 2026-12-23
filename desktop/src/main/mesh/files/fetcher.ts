@@ -218,8 +218,8 @@ export class ProjectFetcher {
       });
   }
   /**
-   * "Yes, the same project". WHY no journal of its own: from the moment the folder is registered the engine's saved state carries the join across a restart, and an
-   * empty-base join never deletes. A stop before that leaves the folder as it was.
+   * "Yes, the same project". WHY the folder is remembered only once the two ARE combined: an app that restarts before then has nothing half-registered and nothing
+   * half-shown: the chat still says its project is missing, and pressing it asks the same question again. Nothing is lost either way (an empty-base join never deletes).
    */
   private async combine(job: string, chat: string, f: FetchFacts, ctl: AbortController): Promise<void> {
     const emit = (e: FetchEvent): void => { try { this.#o.emit(e); } catch (cause) { reportFailure({ what: 'tell the window how copying a project is going', cause, where: 'mesh.fetch' }); } };
@@ -234,25 +234,27 @@ export class ProjectFetcher {
     let joined: Awaited<ReturnType<NonNullable<FetcherPort['joinExisting']>>>;
     try {
       if (!this.#o.port.joinExisting) throw new Error('joining an existing folder is not available');
-      await this.#o.ids.adopt(f.project, dest);
+      const at = await this.#o.ids.folderOf(f.project);
+      if (at && path.resolve(at) !== path.resolve(dest)) throw new Error('this device already keeps that project somewhere else');
       joined = await this.#o.port.joinExisting(dest, f.project);
-      await this.#o.ids.alias(f.sourceFolder, dest);
     } catch (cause) {
-      await this.#o.ids.forget(dest).catch(() => undefined /* benign: the failure below is the one to report */);
       reportFailure({ what: 'combine a folder with the same project from another device', cause, where: 'mesh.fetch' });
       return failed({ reason: 'error' });
     }
     while (!(await joined.done())) {
       if (ctl.signal.aborted) {
         if (ctl.signal.reason === 'suspend') return;
-        await joined.leave(); await this.#o.ids.forget(dest);
+        await joined.leave();
         return failed({ reason: 'cancelled' });
       }
       const on = await this.#o.port.isOnline(f.holder);
       emit({ type: 'progress', job, phase: on ? 'checking' : 'waiting', bytesDone: 0, bytesTotal: 0, holderName: this.#o.port.nameOf(f.holder) });
       await new Promise<void>((r) => { const t = setTimeout(r, this.#o.retryMs ?? 2000); ctl.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
     }
-    emit({ type: 'done', job, folder: dest, syncing: true, held: [] });
+    let syncing = true;
+    try { await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); }
+    catch (cause) { syncing = false; reportFailure({ what: 'remember a folder that was just combined with the same project (it is asked about again)', cause, where: 'mesh.fetch' }); }
+    emit({ type: 'done', job, folder: dest, syncing, held: [] });
   }
   private startNextQueued(): void {
     if (this.#stopping || this.#jobs.size > 0) return;
