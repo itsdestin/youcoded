@@ -43,9 +43,10 @@ export function SessionContextBanner({ context, onOpen }: Props) {
     >
       <span className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${trimmed ? 'bg-amber-700' : 'bg-green-400'}`} aria-hidden />
       <span className="text-xs leading-snug min-w-0 flex-1">
-        {trimmed
-          ? 'This model’s context window is small, so some rules and skills were left out'
-          : fullSummary(context)}
+        {!trimmed ? fullSummary(context)
+          // A local app's model list often sends no size: not knowing is not the same as small.
+          : context.contextWindowTokens ? 'This model’s context window is small, so some rules and skills were left out'
+          : 'YouCoded doesn’t know this model’s context window, so some rules and skills were left out'}
       </span>
       {/* aria-hidden so the row reads as one thing. */}
       <span aria-hidden className="shrink-0 px-2 text-2xs font-medium text-fg-2 transition-colors group-hover:text-fg">

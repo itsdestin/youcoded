@@ -197,18 +197,24 @@ export const EditTool = defineTool({
   shortDescription: 'Replace an exact string in a file with new text.',
   inputSchema: EDIT_INPUT,
   permissionSubject: (a) => a.file_path,
+  refuseBeforeAsking: (a, ctx) => officeRefusal(a.file_path, ctx.cwd),
   async execute(args, ctx) {
     // Serialised per file: the async read-check-write would race (path-lock.ts).
     return withPathLock(canonicalize(args.file_path, ctx.cwd), () => editLocked(args, ctx));
   },
 });
 
+async function officeRefusal(filePath: string, cwd: string): Promise<string | null> {
+  const office = await officeOverwriteRefusal(resolveP(filePath, cwd));
+  return office ? `Edit rejected: ${filePath} ${office}` : null;
+}
+
 /** The Edit tool's body, run under the per-path lock. */
 async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
-    const office = await officeOverwriteRefusal(abs);
-    if (office) return { text: `Edit rejected: ${args.file_path} ${office}`, isError: true };
+    const office = await officeRefusal(args.file_path, ctx.cwd);
+    if (office) return { text: office, isError: true };
     // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (readFingerprint === undefined) {
