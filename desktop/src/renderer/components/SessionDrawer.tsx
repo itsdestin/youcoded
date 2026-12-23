@@ -760,14 +760,19 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   ? <>No files match “{searchQuery.trim()}”.</>
                   : types.size > 0 && hiddenCount > 0
                     ? <>No files of the selected type{types.size === 1 ? '' : 's'} — {hiddenCount} hidden by the filter.</>
-                    : <>Nothing here yet. Files Claude writes or edits in this chat will appear here.</>
+                    // With no search or type filter, only moved or deleted files are ever hidden.
+                    : types.size === 0 && hiddenCount > 0
+                      ? <>This chat’s files were moved or deleted.</>
+                      : <>Nothing here yet. Files Claude writes or edits in this chat will appear here.</>
               }
               action={
                 searchQuery.trim()
                   ? { label: 'Clear search', onClick: () => setSearchQuery('') }
                   : types.size > 0 && hiddenCount > 0
                     ? { label: 'Show all types', onClick: () => setTypes(new Set()) }
-                    : undefined
+                    : types.size === 0 && hiddenCount > 0
+                      ? { label: 'Show deleted', onClick: () => setShowDeletedArtifacts(true) }
+                      : undefined
               }
             />
           )
