@@ -65,6 +65,7 @@ export const IPC = {
   SESSION_SWITCH: 'session:switch',
   // A window tells main which session it shows.
   SESSION_SELECTED: 'session:selected',
+  SESSION_TERMINAL_PROGRAMS: 'session:terminal-programs',
   SKILLS_LIST: 'skills:list',
   COMMANDS_LIST: 'commands:list',
   SKILLS_LIST_MARKETPLACE: 'skills:list-marketplace',
@@ -971,7 +972,7 @@ interface SessionBridge {
     force(id: string, consent: boolean, expectedHolderId: string): Promise<HandoffAttemptResult>;
     cancel(id: string): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity' | 'shell'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string; startWith?: string }): Promise<any>;
   /** The ONE way a conversation is filled (main/session-open.ts). Undefined when this bridge has no host record (Android's own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
   /** Ends a phone's watch (`open` starts it). A window answers ok and changes nothing. */
@@ -1014,6 +1015,7 @@ interface SessionBridge {
   setNote(sessionId: string, note: string): Promise<unknown>;
   getMeta(sessionId: string): Promise<SessionMetaResult>;
   // Conversation ids open at the last shutdown. Desktop-only (Android answers []/{ok:true}); the renderer skips it off-desktop.
+  terminalPrograms(): Promise<Array<{ id: string; name: string }>>;
   reopenList(): Promise<ReopenEntry[]>;
   forgetReopen(ids: string[]): Promise<{ ok: boolean }>;
 }
