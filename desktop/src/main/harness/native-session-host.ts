@@ -941,7 +941,7 @@ export class NativeSessionHost extends EventEmitter {
       ready: () => {
         try {
           // The size choice is on every copy of the record, so an unchanged one sends nothing.
-          const context = { ...this.buildSessionContext(entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+          const context = { ...this.buildSessionContext(sessionId, entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
           if (JSON.stringify(context) !== JSON.stringify(entry.sessionContext)) {
             entry.sessionContext = context; this.emit('session-context', { sessionId, context });
           }
@@ -1032,8 +1032,7 @@ export class NativeSessionHost extends EventEmitter {
     // Every chat carries the "what the assistant was given" line: after the listeners, before held messages run. Never
     // fatal.
     try {
-      const assistantName = this.getHarnessName(sessionId);
-      entry.sessionContext = { ...this.buildSessionContext(entry), ...(assistantName ? { assistantName } : {}), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
+      entry.sessionContext = { ...this.buildSessionContext(sessionId, entry), contextSize: this.settings.contextSizeInfo(sessionId, entry.session.profileSnapshot.providerType, entry.session.contextWindowTokens), effort: this.settings.effortInfo(sessionId, entry.session.binding) };
       this.emit('session-context', { sessionId, context: entry.sessionContext });
       // Loads without blocking the open.
       void this.refreshEffort(sessionId, entry);
@@ -1046,8 +1045,10 @@ export class NativeSessionHost extends EventEmitter {
 
   /** The "what the assistant was given" record, built once per root session. No file bodies (hundreds of KB);
    *  sessionContextText fetches each when opened. */
-  private buildSessionContext(entry: LiveEntry): SessionContext {
+  private buildSessionContext(sessionId: string, entry: LiveEntry): SessionContext {
     const session = entry.session;
+    // Here, not at one caller: the record is rebuilt when tools finish starting.
+    const assistantName = this.getHarnessName(sessionId);
     const inv = session.contextInventory();
     const ruleFiles = inv.ruleFiles.map((r) => ({
       name: path.basename(r.path), path: r.path, scope: 'project' as const,
@@ -1061,6 +1062,7 @@ export class NativeSessionHost extends EventEmitter {
         scope: e.definition.grantScope === 'project' ? 'project' as const : 'global' as const,
       }));
     return {
+      ...(assistantName ? { assistantName } : {}),
       modelLabel: session.binding.modelId,
       contextWindowTokens: session.contextWindowTokens,
       summary: null,
