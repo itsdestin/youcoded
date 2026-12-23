@@ -1236,7 +1236,8 @@ export class EngineManager extends EventEmitter {
       ensureRunning: async () => {
         const inst = this.currentInstall();
         if (!inst) {
-          throw new Error('Local models need a one-time engine install — open Assistant settings → Local models and press Install.');
+          // 'not-set-up': the chat card shows this sentence with Switch model and Open settings.
+          throw Object.assign(new Error('Local models need a one-time engine install — open Assistant settings → Local models and press Install.'), { errorCode: 'not-set-up' });
         }
         await this.rebuildSupervisor(inst);
         return this.supervisor!.ensureRunning();

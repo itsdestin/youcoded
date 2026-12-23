@@ -2150,3 +2150,13 @@ describe('launch auto-update', () => {
     });
   });
 });
+
+describe('a chat on a computer with no engine', () => {
+  it('is told in the not-set-up card, which has Open settings (Try again could never work)', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-none-'));
+    try {
+      const mgr = new EngineManager(new NativeHome(root), path.join(root, 'userData'), 9999);
+      await expect(mgr.registryHook().ensureRunning()).rejects.toMatchObject({ errorCode: 'not-set-up', message: expect.stringMatching(/engine install/) });
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});

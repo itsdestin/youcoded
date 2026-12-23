@@ -306,7 +306,7 @@ export class ProviderRegistry {
           // An unplugged drive's models are not listed either, and only need plugging in.
           const drive = await this.localEngine.awayDrive?.(binding.modelId);
           if (drive) throw loadFailureError(driveAwayFailure(drive, ''));
-          throw new Error(
+          throw notSetUp(
             `The local engine could not find the model file for '${binding.modelId}'. `
             + 'It may have been deleted, moved, or renamed — re-download it in Assistant settings → Local models.',
           );
