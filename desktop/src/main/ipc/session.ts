@@ -330,13 +330,16 @@ const sessionEntries: MainChannelDef[] = [
       for (const live of sessionManager.listSessions()) {
         if (live.provider === 'native') activeIds.add(live.id);
       }
-      // includeOpen (a page's chat list): everything, with open chats marked `open` here because only
+      // includeOpen (a page's chat list, a Resume search): everything, with open chats marked `open` here because only
       // the app maps transcripts to tabs. New row objects: the in-flight answer is shared.
       if (payload?.includeOpen === true) {
+        // Conversation id to the open chat showing it; native and Antigravity use one id for both.
+        const tabOf = new Map<string, string>();
+        for (const [desktopId, claudeId] of sessionIdMap.entries()) if (sessionManager.getSession(desktopId)) tabOf.set(claudeId, desktopId);
         return browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
           const nativeEntries = await nativeHost.listAsync();
           const rows = await listPastSessions(undefined, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
-          return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
+          return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true, openSessionId: tabOf.get(r.sessionId) ?? r.sessionId } : r));
         });
       }
       return browseOnce([...activeIds].sort().join(','), async () => {

@@ -214,7 +214,7 @@ import { triggerTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
-import { handToBuilder } from './components/automations/use-automations';
+import { handToBuilder, handToView } from './components/automations/use-automations';
 import { AUTOMATIONS_PAGE_ID, type AutomationSummary } from '../shared/automation-types';
 
 // For call sites that need a REAL model to send to CC (new/resumed session
@@ -558,6 +558,10 @@ function AppInner() {
   // anything created there is. Without this the button threw the proposal away.
   const editProposedAutomation = useCallback((job: AutomationSummary) => {
     handToBuilder({ ...job, enabled: true });
+    dispatchArtifact({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID });
+  }, [dispatchArtifact]);
+  const openAutomation = useCallback((jobId: string) => {
+    handToView(jobId);
     dispatchArtifact({ type: 'PAGE_OPENED', pageId: AUTOMATIONS_PAGE_ID });
   }, [dispatchArtifact]);
   // Marketplace and Library leave when Projects or Pages opens: both are drawn at the same layer and earlier in the page, so the
@@ -2104,6 +2108,12 @@ function AppInner() {
       window.claude?.session?.switch?.(id);
     });
   }, [noteUserSwitch]);
+  // A Resume search's "Already open" row. A chat in another window is brought forward there.
+  const showOpenChat = useCallback((id: string) => {
+    const other = registry.has(id) ? undefined : windowDirectory?.windows.find((w: any) => w.sessions?.some((x: any) => x.id === id));
+    if (other) window.claude.detach?.focusAndSwitch?.({ windowId: other.window.id, sessionId: id });
+    else handleSelectSession(id);
+  }, [windowDirectory, handleSelectSession]);
   const handleCloseSession = useCallback((id: string, name?: string) => {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
@@ -2648,7 +2658,7 @@ function AppInner() {
       />
       {/* Pages: the library and, above it, an open page. Both draw nothing while closed. */}
       {/* Automations (pages-finish step 4, design stage): the check a chat-made automation shows before it turns on. */}
-      <AutomationCheckDialog crashName="Automations" load={screensReady} onOpenBuilder={editProposedAutomation} />
+      <AutomationCheckDialog crashName="Automations" load={screensReady} onOpenBuilder={editProposedAutomation} onOpenJob={openAutomation} />
       <PagesView
         crashName="Pages" wanted={artifactState.pagesViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' })}
         load={screensReady || artifactState.pagesViewOpen}
@@ -2777,6 +2787,7 @@ function AppInner() {
         open={resumeRequested}
         onClose={() => setResumeRequested(false)}
         onResume={handleResumeSession}
+        onSwitch={showOpenChat}
         defaultModel={sessionDefaults.model}
         defaultSkipPermissions={sessionDefaults.skipPermissions}
         notice={welcomeBackMode ? null : resumeNotice}

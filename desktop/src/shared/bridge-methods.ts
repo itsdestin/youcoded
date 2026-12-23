@@ -48,7 +48,7 @@ export function bridgeMethods(wire: BridgeWire) {
       destroy: (sessionId: string) => call('session:destroy', { sessionId }),
       // One device at a time answers a menu; the lock lives in main (menu-answer-lock.ts), shared with the remote host.
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
-      // includeOpen: also list the chats open now, marked `open` (a page's chat list; the Resume list leaves them out).
+      // includeOpen: also list the chats open now, marked `open` (a page's chat list; a Resume search).
       browse: (opts?: { includeOpen?: boolean }) => call('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),
       switch: (sessionId: string) => call('session:switch', { sessionId }),
       // Flags, tags and notes persist in conversation-index.json and sync with it.

@@ -1,5 +1,7 @@
 // The assistant proposing an automation from a chat: what becomes of its description, and who sees it.
 import { describe, it, expect } from 'vitest';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { DEFAULT_AUTOMATION_MODEL, draftFromProposal, PROPOSE_AUTOMATION_INPUT_SCHEMA, type ProposalContext } from '../src/shared/propose-automation';
 import { pageNamed, watchProposals } from '../src/main/automations/propose';
 import { ProposeAutomationTool } from '../src/main/harness/tools/propose-automation';
@@ -111,6 +113,37 @@ describe('who sees a proposal', () => {
       ['Morning money check', 'gpt-x', 'personal:money', false], ['From Claude', 'gpt-x', 'personal:money', false],
     ]);
     expect(new Set(shown.map((d) => d.id)).size).toBe(2);
+  });
+});
+
+describe('a step reported again', () => {
+  const ev: TranscriptEvent = { type: 'tool-use', sessionId: 's1', uuid: 'u', timestamp: 1,
+    data: { toolUseId: 't', toolName: 'ProposeAutomation', toolInput: { name: 'Digest', instruction: 'Write it.', start: { kind: 'schedule', every: 'day', at: '7:00' } } } } as unknown as TranscriptEvent;
+
+  it('shows no popup once its automation is saved, which Turn on would overwrite', async () => {
+    const shown: AutomationSummary[] = [];
+    const asked: string[] = [];
+    watchProposals({ pages: async () => [], modelFor: () => null, show: (d) => { shown.push(d); } })(ev);
+    await expect.poll(() => shown.length).toBe(1);
+    watchProposals({ pages: async () => [], modelFor: () => null, exists: async (id) => { asked.push(id); return true; }, show: (d) => { shown.push(d); } })(ev);
+    await expect.poll(() => asked).toEqual([shown[0].id]);
+    expect(shown.length).toBe(1);
+  });
+});
+
+describe('the project a proposal saves into', () => {
+  const ev = (toolUseId: string, permissions: unknown[]): TranscriptEvent => ({ type: 'tool-use', sessionId: 's1', uuid: toolUseId, timestamp: 1,
+    data: { toolUseId, toolName: 'ProposeAutomation', toolInput: { name: 'Digest', instruction: 'Write it.', start: { kind: 'schedule', every: 'day', at: '7:00' }, permissions } } } as unknown as TranscriptEvent);
+
+  it('is linked when it may change files in that project, and not when it only looks', async () => {
+    const shown: AutomationSummary[] = [];
+    const projects = [{ name: 'home', path: homedir() }, { name: 'trees', path: join(homedir(), 'trees') }];
+    const note = watchProposals({ pages: async () => [], projects: async () => projects, modelFor: () => null, show: (d) => { shown.push(d); } });
+    note(ev('a', [{ kind: 'folder', mode: 'allow', folder: '~/trees/digests', change: true }]));
+    note(ev('b', [{ kind: 'folder', mode: 'allow', folder: '~/trees' }]));
+    note(ev('c', [{ kind: 'folder', mode: 'allow', folder: '~/treehouse', change: true }]));
+    await expect.poll(() => shown.length).toBe(3);
+    expect(shown.map((d) => d.links.map((l) => `${l.kind}:${l.name}`))).toEqual([['project:trees'], [], []]);
   });
 });
 
