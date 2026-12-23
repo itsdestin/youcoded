@@ -465,6 +465,27 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
   });
 
+  it('a transcript line still waiting for its frame cannot undo the ended state', async () => {
+    // Every listener for the two events, so both can be fired inside one frame (app.emit waits between calls).
+    const heard: Record<string, Array<(...a: any[]) => void>> = { transcriptEvent: [], sessionDestroyed: [] };
+    await mount(1, (claude) => {
+      const real = claude.on;
+      const on = new Proxy({}, {
+        get: (_t, k: string) => (heard[k] ? (cb: (...a: any[]) => void) => { heard[k].push(cb); return real[k](cb); } : real[k]),
+      });
+      // The harness answers `on` itself, so the bridge is wrapped once more rather than written to.
+      (window as any).claude = new Proxy(claude, { get: (t, k) => (k === 'on' ? on : t[k]) });
+    });
+    const [a] = app.sessionIds;
+    await act(async () => {
+      for (const cb of heard.transcriptEvent) cb({ type: 'assistant-text', sessionId: a, uuid: 'last', timestamp: Date.now(), data: { text: 'last words' } });
+      for (const cb of heard.sessionDestroyed) cb(a, 1);
+    });
+    await app.wait(1000);
+    expect(document.body.textContent).toContain('last words');
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+  });
+
   it('a chat that dies before it ever starts stays on screen; a clean exit still closes its tab', async () => {
     await mount();
     const info = (id: string) => ({ id, name: id, cwd: '/w', provider: 'claude', permissionMode: 'normal', awaitingStart: true });

@@ -720,6 +720,8 @@ function AppInner() {
       // Fire BEFORE removing the session from state — the reducer needs the
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
+      // Flush first: a transcript line still waiting for its frame would land afterwards and mark the dead chat fine.
+      flushTranscriptActions();
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       // WHY kept: a crash or a failed launch (nonzero) used to take the tab and its messages with it before the banner could be read.
