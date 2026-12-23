@@ -24,7 +24,7 @@ afterEach(() => { vi.useRealTimers(); fs.rmSync(dir, { recursive: true, force: t
 describe('listPickerFolders — what the new-session picker shows, on every transport', () => {
   it('seeds Home on first use', () => {
     const list = listPickerFolders(file);
-    expect(list).toEqual([expect.objectContaining({ path: os.homedir(), nickname: 'Home', exists: true })]);
+    expect(list).toEqual([expect.objectContaining({ path: os.homedir(), nickname: 'Home', exists: true, home: true })]);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toHaveLength(1);
   });
 
