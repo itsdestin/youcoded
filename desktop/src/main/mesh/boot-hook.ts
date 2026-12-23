@@ -222,9 +222,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       // A rig can still switch one OFF by setting its variable to 0 (test mode only; see `on`).
       replicator: on('YOUCODED_MESH_REPLICATOR'),
       chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED') ? chatRootDirs() : undefined,
-      // The same-wifi direct path: test mode only, and still needs YOUCODED_MESH_DIRECT=1 (direct/index.ts fence).
-      // WHY discovery is built here (two-computer run 7): the fence below decides whether the direct path starts at all, but nothing used to hand it a way to FIND the other device
-      direct: sw.testMode ? { env: process.env, discovery: (await import('./direct')).defaultDiscovery(process.env, event) } : undefined,
+      // The same-wifi direct path (direct/index.ts). A shipped build reads nothing from the environment: a list of addresses there is a rig's tool.
+      direct: { env: sw.testMode ? process.env : {}, discovery: (await import('./direct')).defaultDiscovery(sw.testMode ? process.env : {}, event) },
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)

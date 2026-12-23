@@ -14,10 +14,23 @@ const reachable = (port: number): Promise<boolean> => new Promise((r) => { const
 function counting() { const c = { starts: 0, stops: 0, running: 0 }; const d: Discovery = { start: () => { c.starts++; c.running++; }, stop: () => { c.stops++; c.running = Math.max(0, c.running - 1); } }; return { c, d }; }
 const withDiscovery = (d: Discovery) => ({ direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'], discovery: d } });
 
+/** A set of two: a lone device never listens (there is nobody to connect to). */
+async function pairOf(A: Awaited<ReturnType<typeof W.boot>>): Promise<void> {
+  const B = await W.boot('B'); await A.svc.createSet(); await W.pair('A', 'B');
+  await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+}
+
 describe('same-wifi setting', () => {
-  it('is on by default and available in test mode; the state carries it', async () => {
+  it('a device with no other device listens and announces nothing', async () => {
+    const { c, d } = counting();
     W = serviceWorld(['A'], { direct: true });
-    const A = await W.boot('A'); await A.svc.createSet();
+    const A = await W.boot('A', withDiscovery(d)); await A.svc.createSet();
+    expect(c.starts).toBe(0);
+    expect(await reachable(A.svc.directPort() as number)).toBe(false);
+  });
+  it('is on by default and available in test mode; the state carries it', async () => {
+    W = serviceWorld(['A', 'B'], { direct: true });
+    const A = await W.boot('A'); await pairOf(A);
     expect(A.svc.directSetting()).toEqual({ enabled: true, available: true });
     expect((await new MeshDevicesUi(A.svc).state()).direct).toEqual({ enabled: true, available: true });
     expect(await reachable(A.svc.directPort() as number)).toBe(true);
@@ -49,8 +62,8 @@ describe('same-wifi setting', () => {
   }, 120_000);
   it('the choice survives a restart: off stays off (nothing listens, discovery never starts); on stays on', async () => {
     const first = counting();
-    W = serviceWorld(['A'], { direct: true });
-    const A = await W.boot('A', withDiscovery(first.d)); await A.svc.createSet();
+    W = serviceWorld(['A', 'B'], { direct: true });
+    const A = await W.boot('A', withDiscovery(first.d)); await pairOf(A);
     await A.svc.setDirectEnabled(false);
     await W.stop('A');
     const second = counting();
@@ -80,8 +93,8 @@ describe('same-wifi setting', () => {
 
   it.each(['darwin', 'win32'])('%s: nothing listens or announces until the network-access window was answered; `needsAsk` says so; answering starts it at once and is remembered', async (platform) => {
     const { c, d } = counting();
-    W = serviceWorld(['A'], { direct: true });
-    const A = await W.boot('A', { platform, ...withDiscovery(d) }); await A.svc.createSet();
+    W = serviceWorld(['A', 'B'], { direct: true });
+    const A = await W.boot('A', { platform, ...withDiscovery(d) }); await pairOf(A);
     expect(A.svc.directSetting()).toEqual({ enabled: true, available: true, needsAsk: true });
     expect((await new MeshDevicesUi(A.svc).state()).direct?.needsAsk).toBe(true);
     expect(c.starts).toBe(0);                                              // no announcement
@@ -103,8 +116,8 @@ describe('same-wifi setting', () => {
   }, 60_000);
   it.each(['linux', 'android'])('%s: no ask at all, listening from the start', async (platform) => {
     const { c, d } = counting();
-    W = serviceWorld(['A'], { direct: true });
-    const A = await W.boot('A', { platform, ...withDiscovery(d) }); await A.svc.createSet();
+    W = serviceWorld(['A', 'B'], { direct: true });
+    const A = await W.boot('A', { platform, ...withDiscovery(d) }); await pairOf(A);
     expect(A.svc.directSetting()).toEqual({ enabled: true, available: true });
     expect(c.running).toBe(1);
   });

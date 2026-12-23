@@ -53,7 +53,7 @@ const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 3
 
 // ---- ask: "which projects do you share?" ------------------------------------------------------------------------------------------
 export interface ListedProject { id: string; name: string; /** where it is on the holder */ folder: string }
-export const MAX_LISTED = 200;
+const MAX_LISTED = 200;
 export const listBody = (b: { id: string }): CborValue => ({ id: b.id });
 export function parseListBody(body: unknown): { id: string } {
   return guard(() => { const m = asMap(body, 'list'); onlyKeys(m, ['id'], 'list'); return { id: text(m.id, 'id', ID, 64) }; }) as { id: string };
