@@ -11,9 +11,11 @@ const spelled = (s: string): string => (process.platform === 'darwin' ? s.normal
 type DevOf = (folder: string) => Promise<number>;
 const diskOf: DevOf = async (folder) => (await fs.promises.stat(folder)).dev;
 
+/** A file on the project's own disk. One on a mounted disk is recorded with its size instead, to know the folder again if it is moved onto this disk. */
+const OWN = -1;
+
 export class HereRecord {
-  /** path -> true when its folder is on another disk than the project's own (a mounted one). */
-  private paths = new Map<string, boolean>();
+  private paths = new Map<string, number>();
   /** Folders seen to be another disk mounted inside the project. Never forgotten: what is written into one while its disk is out would be hidden when it returns. */
   private mounts = new Set<string>();
   private loaded = false;
@@ -27,7 +29,7 @@ export class HereRecord {
     const st = await fs.promises.stat(this.root);
     return `${st.ino}:${Math.round(st.birthtimeMs)}:${this.device}`;
   }
-  private async load(): Promise<Map<string, boolean>> {
+  private async load(): Promise<Map<string, number>> {
     if (this.loaded) return this.paths;
     let text: string | null = null;
     // WHY only "not there" reads as empty: any other failure (a disk fault, no permission) would otherwise drop the evidence for good at the next write; the round stops and is tried again
@@ -38,7 +40,7 @@ export class HereRecord {
     const ours = !!read && read.id === await this.identity();
     // WHY a restored folder forgets: the files the backup did not have were never deleted by a person. No counter at all (a new computer, cleared app data) counts the same
     const behind = !!this.counter && (last === null || Number(read?.n ?? 0) < last);
-    this.paths = new Map(ours && !behind ? Object.entries(read?.paths ?? {}).map(([p, other]) => [p, other === 1]) : []);
+    this.paths = new Map(ours && !behind ? Object.entries(read?.paths ?? {}).map(([p, v]) => [p, typeof v === 'number' && v >= 0 ? v : OWN]) : []);
     this.mounts = new Set(ours && Array.isArray(read?.mounts) ? read.mounts.filter((m): m is string => typeof m === 'string') : []);
     this.count = Math.max(Number(read?.n ?? 0) || 0, last ?? 0);
     if (behind) this.dirty = true;
@@ -50,11 +52,28 @@ export class HereRecord {
     try { const n = Number(await fs.promises.readFile(this.counter, 'utf8')); return Number.isSafeInteger(n) ? n : null; }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; return null; }
   }
-  /** Read the record again at the next look: the folder may have been put back while the app runs. */
-  reload(): void { if (!this.dirty) this.loaded = false; }
+  /** At the start of a round: read the record again (the folder may have been put back while the app runs), and take back a mounted folder that now lives on this disk. */
+  async reload(): Promise<void> {
+    if (!this.dirty) this.loaded = false;
+    for (const m of await this.awayFolders()) await this.takeBack(m);
+    await this.save();
+  }
+  /** WHY by what is in it: a drive taken out leaves its folder empty or gone; a folder moved for good from that drive holds the files, and would otherwise stop syncing without a word. */
+  private async takeBack(mount: string): Promise<void> {
+    const there = [...this.paths].filter(([p, size]) => size !== OWN && p.startsWith(`${mount}/`));
+    const present = new Set<string>(); let same = 0;
+    for (const [p, size] of there) {
+      const st = await fs.promises.lstat(path.join(this.root, p)).catch(() => null /* benign: not there */);
+      if (st?.isFile()) { present.add(p); if (st.size === size) same++; }
+    }
+    if (same * 2 <= there.length) return;   // most of them, by name and size
+    // what is not there is forgotten, not deleted: it is written back from the history
+    for (const [p] of there) if (present.has(p)) this.paths.set(p, OWN); else this.paths.delete(p);
+    this.mounts.delete(mount); this.dirty = true;
+  }
   async save(): Promise<void> {
     if (!this.dirty) return;
-    const paths = Object.fromEntries([...this.paths].map(([p, o]) => [p, o ? 1 : 0]));
+    const paths = Object.fromEntries(this.paths);
     await writeFileDurable(this.file, Buffer.from(JSON.stringify({ id: await this.identity(), n: ++this.count, mounts: [...this.mounts], paths })), 0o600, true);
     // (the record first: stopped in between, it is ahead of the counter, which is believed)
     if (this.counter) { await fs.promises.mkdir(path.dirname(this.counter), { recursive: true }); await writeFileDurable(this.counter, Buffer.from(String(this.count)), 0o600, true); }
@@ -83,7 +102,11 @@ export class HereRecord {
       if ((await this.devOf(path.join(this.root, at))) !== own) { if (!this.mounts.has(at)) { this.mounts.add(at); this.dirty = true; } return; }
     }
   }
-  private put(rel: string, other: boolean): void { if (this.paths.get(rel) !== other) { this.paths.set(rel, other); this.dirty = true; } }
+  private put(rel: string, value: number): void { if (this.paths.get(rel) !== value) { this.paths.set(rel, value); this.dirty = true; } }
+  /** What to record for a file that is there. */
+  private async valueOf(rel: string, other: boolean): Promise<number> {
+    return other ? (await fs.promises.lstat(path.join(this.root, rel)).catch(() => null /* benign: gone this instant */))?.size ?? 0 : OWN;
+  }
 
   /** Every name in a folder that is not itself a folder; null when the folder cannot be read. Exact names, so a rename of capitals only counts as one. */
   private async names(dir: string): Promise<Set<string> | null> {
@@ -115,7 +138,7 @@ export class HereRecord {
         folders.set(dir, f = { names, other: dev !== own });
       }
       if (!f.names?.has(spelled(path.posix.basename(rel)))) continue;
-      this.put(rel, f.other);
+      this.put(rel, await this.valueOf(rel, f.other));
       if (f.other) await this.noteMount(rel, own);
     }
     await this.save();
@@ -125,7 +148,7 @@ export class HereRecord {
     await this.load();
     const own = await this.devOf(this.root);
     const other = (await this.devOf(path.dirname(path.join(this.root, rel)))) !== own;
-    this.put(rel, other);
+    this.put(rel, await this.valueOf(rel, other));
     if (other) await this.noteMount(rel, own);
   }
 
@@ -134,14 +157,15 @@ export class HereRecord {
     if ((await this.load()).delete(rel)) { this.dirty = true; await this.save(); }
   }
   /** Evidence from elsewhere that `rel` was here: the older sync's last state, or an incoming file kept under another name because a folder has this one. Call save() after. */
-  async add(rel: string, other = false): Promise<void> {
-    await this.load(); this.put(rel, other);
+  async add(rel: string): Promise<void> {
+    await this.load(); this.put(rel, OWN);
   }
 
   /** Was `rel` here as a file, and is it gone now? Any doubt is "no". */
   async deleted(rel: string): Promise<boolean> {
-    const other = (await this.load()).get(rel);
-    if (other === undefined || await this.away(rel)) return false;
+    const value = (await this.load()).get(rel);
+    if (value === undefined || await this.away(rel)) return false;
+    const other = value !== OWN;
     const parts = rel.split('/');
     let dir = this.root;
     for (let i = 0; i < parts.length - 1; i++) {
@@ -156,9 +180,8 @@ export class HereRecord {
     const names = await this.names(dir);
     return !!names && !names.has(spelled(parts[parts.length - 1])) && this.sameDisk(dir, other);
   }
-  /** A file that lived on a mounted disk, looked for on the project's own disk: the disk is not there, the file is not deleted. */
+  /** WHY both ways: a file from a mounted disk looked for on the project's own says the disk is out; one from the project's disk looked for on another says a disk was mounted over it. Neither is a deletion. */
   private async sameDisk(dir: string, other: boolean): Promise<boolean> {
-    if (!other) return true;
-    try { return (await this.devOf(dir)) !== (await this.devOf(this.root)); } catch { return false; /* benign: cannot tell */ }
+    try { return ((await this.devOf(dir)) !== (await this.devOf(this.root))) === other; } catch { return false; /* benign: cannot tell */ }
   }
 }
