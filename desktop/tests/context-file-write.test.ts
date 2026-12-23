@@ -57,3 +57,11 @@ describe('a project’s first instructions file', () => {
     expect(fs.existsSync(gone)).toBe(false);
   });
 });
+
+it.skipIf(process.platform === 'win32')('says when an instruction file is a link to a password file, so no draft of it is kept', async () => {
+  const project = fs.mkdtempSync(path.join(root, 'linked-'));
+  fs.writeFileSync(path.join(project, '.env'), 'K=1');
+  const file = path.join(project, 'CLAUDE.md');
+  fs.symlinkSync(path.join(project, '.env'), file);
+  expect(await readContextFile(project, file)).toEqual({ ok: true, content: 'K=1', secret: true });
+});

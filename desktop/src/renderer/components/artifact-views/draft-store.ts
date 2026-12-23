@@ -6,6 +6,8 @@
 // discard / use-disk. A parked draft holds an unsaved
 // mark so the refused-quit prompt lists it, until it is back in an editor (settleDraft).
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
+// The phone's deny list is the widest "this holds a password or key" list there is; it is pure path matching.
+import { isPhoneDeniedPath } from '../../../main/harness/tools/credential-paths';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
 import { clearRecoveryDraft, readRecoveryDraft, writeRecoveryDraft } from '../../state/draft-recovery';
 
@@ -13,6 +15,12 @@ export interface StashedDraft {
   draft: string;
   /** Concurrency token from when editing began: a save after restore still detects a conflict. */
   mtimeMs: number | null;
+  /** The file's full path: a password or key file is never written to storage. */
+  path: string;
+  /** The computer's word that a link ends at one (the path alone cannot tell). */
+  secret?: boolean;
+  /** `fingerprint` of the text the edit started from, to tell a file that changed since. */
+  base?: string;
   /** The file's name (no folder), for the refused-quit prompt. */
   name?: string;
   /** Whether the file could still take the draft (the editor's own edit rules). */
@@ -28,9 +36,23 @@ export function draftKey(projectRoot: string, artifactId: string): string {
   return canonicalize(projectRoot, null) + '|' + artifactId;
 }
 
+const HOME_RE = /^(?:\/(?:home|users|var\/home)\/[^/]+|[a-z]:\/users\/[^/]+|\/root|\/data\/data\/[^/]+\/files\/home)(?=\/)/i;
+function holdsSecrets(path: string): boolean {
+  const c = canonicalize(path, null);
+  return isPhoneDeniedPath(c, HOME_RE.exec(c)?.[0] ?? '/home/unknown');
+}
+
+/** A short stand-in for a file's text (FNV-1a), so a draft need not keep a second copy of it. */
+export function fingerprint(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return `${text.length}:${(h >>> 0).toString(36)}`;
+}
+
 /** Journal live edits too: a crashing renderer never runs its unmount stash. */
 export function rememberDraft(key: string, entry: StashedDraft): void {
-  writeRecoveryDraft(`file:${key}`, { text: entry.draft, mtimeMs: entry.mtimeMs, name: entry.name });
+  if (entry.secret || holdsSecrets(entry.path)) { clearRecoveryDraft(`file:${key}`); return; }
+  writeRecoveryDraft(`file:${key}`, { text: entry.draft, mtimeMs: entry.mtimeMs, base: entry.base, name: entry.name });
 }
 
 export function stashDraft(key: string, entry: StashedDraft): void {
@@ -50,11 +72,11 @@ export function stashDraft(key: string, entry: StashedDraft): void {
 
 /** Hand the parked draft to the editor opening its file. It stays parked until settleDraft;
  *  a second consumer meanwhile gets nothing. */
-export function takeDraft(key: string): StashedDraft | undefined {
+export function takeDraft(key: string): Omit<StashedDraft, 'path' | 'secret'> | undefined {
   const p = stash.get(key);
   if (!p) {
     const recovered = readRecoveryDraft(`file:${key}`);
-    return recovered ? { draft: recovered.text, mtimeMs: recovered.mtimeMs ?? null, name: recovered.name } : undefined;
+    return recovered ? { draft: recovered.text, mtimeMs: recovered.mtimeMs ?? null, base: recovered.base, name: recovered.name } : undefined;
   }
   if (p.taken) return undefined;
   p.taken = true;

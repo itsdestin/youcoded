@@ -167,10 +167,11 @@ async function notYetWritten(projectPath: string, absolutePath: string): Promise
   catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; }
 }
 
-export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string }> {
+export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string; secret?: boolean }> {
   if (await notYetWritten(projectPath, absolutePath)) return { ok: true, content: '' };
   if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
-  try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8') }; }
+  // `secret`: a link ending at a password or key file, of which the editor keeps no draft.
+  try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8'), ...(await isPhoneDeniedFile(absolutePath) ? { secret: true } : {}) }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 }
 

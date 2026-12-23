@@ -10,6 +10,7 @@ import { withLineEndings } from '../src/renderer/components/artifact-views/line-
 import { setConnectionMode } from '../src/renderer/platform';
 import { useArtifactContent, contentPathFor } from '../src/renderer/components/artifact-views/useArtifactContent';
 import { addComment, __resetDocCommentsStoreForTest } from '../src/renderer/state/doc-comments-store';
+import { takeDraft } from '../src/renderer/components/artifact-views/draft-store';
 import { flushRecoveryDrafts, readRecoveryDraft, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
 
 // WHY: CodeMirror schedules range measurements, but jsdom supplies no range
@@ -192,6 +193,39 @@ describe('edit and save guards', () => {
       expect(readRecoveryDraft('file:/proj|crashed-edit')).toMatchObject({ text: 'recovered edit', mtimeMs: 7 });
       await act(async () => { await ref.current!.saveEdit(); });
       expect(save.mock.calls[0][6]).toMatchObject({ baseMtimeMs: 7 });
+    });
+
+    it('says a recovered draft is older than the file, and does not save over it unasked', async () => {
+      const first = mountView({ artifact: { id: 'stale-edit', kind: 'internal', path: 'notes.md' } as any });
+      await act(async () => { first.ref.current!.startEdit(); });
+      fireEvent.change(first.utils.container.querySelector('textarea')!, { target: { value: 'my old draft' } });
+      first.utils.unmount();
+      const second = mountView({ artifact: { id: 'stale-edit', kind: 'internal', path: 'notes.md' } as any, content: 'changed since' });
+      await waitFor(() => expect(second.ref.current!.editing).toBe(true));
+      expect(second.utils.getByText(/changed on disk while you were editing/i)).toBeTruthy();
+      await act(async () => { expect(await second.ref.current!.saveEdit()).toBe(false); });
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('a stale draft parked after the file was only touched still cannot be saved unasked', async () => {
+      const artifact = { id: 'stale-touched', kind: 'internal', path: 'notes.md' } as any;
+      const first = mountView({ artifact });
+      await act(async () => { first.ref.current!.startEdit(); });
+      fireEvent.change(first.utils.container.querySelector('textarea')!, { target: { value: 'my old draft' } });
+      first.utils.unmount();
+      get.mockResolvedValue({ ok: true, content: 'changed since', orphan: false, mtimeMs: 77 });
+      const second = mountView({ artifact, content: 'changed since' });
+      await act(async () => { changedCb!({ projectRoot: '/proj', artifactId: artifact.id, kind: 'change' }); });
+      second.utils.unmount();
+      expect(takeDraft('/proj|stale-touched')?.mtimeMs).toBeNull(); // the quit prompt's Save then asks first
+    });
+
+    it('keeps no draft of a link that ends at a password or key file', async () => {
+      const { ref, utils } = mountView({ artifact: { id: 'linked-key', kind: 'internal', path: 'notes.md' } as any, contentInfo: { secret: true } });
+      await act(async () => { ref.current!.startEdit(); });
+      fireEvent.change(utils.container.querySelector('textarea')!, { target: { value: 'SECRET=1' } });
+      flushRecoveryDrafts();
+      expect(readRecoveryDraft('file:/proj|linked-key')).toBeNull();
     });
 
     it('round-trips the mtime token captured at startEdit into the save', async () => {
