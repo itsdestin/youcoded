@@ -148,11 +148,12 @@ export class ProjectFetcher {
     if (info.historyBytes! + info.bytes! > FETCH_MAX_BYTES) return fail('too-large', { bytes: info.historyBytes! + info.bytes!, maxBytes: FETCH_MAX_BYTES });
     // WHY the destination is NOT the folder the chat names: the chat names the folder as it is on the other device; this device's copy goes to the same place RELATIVE to its own home
     // WHY the mark is looked for first: a folder the person moved would otherwise get a second copy at the old place, and edits in the moved one would stay there
-    const moved = present ? null : await this.#o.port.markedFolder?.(info.project!) ?? null;
+    // (not with nobody at the screen: an old hand-made copy, combined unasked, would bring deleted files back everywhere)
+    const moved = present || beside ? null : await this.#o.port.markedFolder?.(info.project!) ?? null;
     const wanted = moved ?? (present ? local : destinationFor(info.folder!, info.home!, this.#o.home, info.name!));
     let destination = wanted;
     // WHY before the overlap check: the folder in the way may be another synced project of the same name, which is stepped beside and not refused
-    if (beside && !moved) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }
+    if (beside) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }
     // WHY before touching the disk: sync over a folder that already belongs to another synced project would mix two projects' histories
     if (overlapsProject(destination, this.#o.port.syncedFolders())) return fail('inside-another-project');
     let state;
@@ -249,8 +250,6 @@ export class ProjectFetcher {
     let joined: Awaited<ReturnType<NonNullable<FetcherPort['joinExisting']>>>;
     try {
       if (!this.#o.port.joinExisting) throw new Error('joining an existing folder is not available');
-      const at = await this.#o.ids.folderOf(f.project);
-      if (at && path.resolve(at) !== path.resolve(dest)) throw new Error('this device already keeps that project somewhere else');
       joined = await this.#o.port.joinExisting(dest, f.project);
     } catch (cause) {
       reportFailure({ what: 'combine a folder with the same project from another device', cause, where: 'mesh.fetch' });

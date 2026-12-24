@@ -44,11 +44,12 @@ function parseEntry(json: string): ProjectRegistryEntry | null {
   let raw: any;
   try { raw = JSON.parse(json); } catch { return null; }
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.schemaVersion !== PROJECT_REGISTRY_SCHEMA) return null;
+  // WHY a newer version is read, not refused (mesh/PROTOCOL.md): it is not damage; unknown fields are ignored and kept
+  if (!Number.isInteger(raw.schemaVersion) || raw.schemaVersion < PROJECT_REGISTRY_SCHEMA) return null;
   if (typeof raw.name !== 'string' || !isSafeName(raw.name)) return null;
   if (typeof raw.repoName !== 'string' || !raw.repoName) return null;
   return {
-    schemaVersion: PROJECT_REGISTRY_SCHEMA,
+    ...raw,
     name: raw.name,
     repoName: raw.repoName,
     displayName: typeof raw.displayName === 'string' && raw.displayName ? raw.displayName : raw.name,
@@ -143,8 +144,8 @@ async function keepGood(file: string, json: string): Promise<void> {
 
 /**
  * Keep the second copies, and put back any record that cannot be read: from its copy, and as stopped when `stoppedElsewhere` (the person's other devices) says so.
- * A record that cannot be put back is set aside (`<name>.json.damaged`), so one bad file never holds anything back for good.
- * Returns the names of the projects whose record was set aside and has not been written again.
+ * A record that cannot be put back is set aside (`<name>.json.damaged`) and a fresh one written, so one bad file never holds anything back.
+ * Returns the names of the projects whose fresh record could not be written.
  */
 export async function repairProjectRecords(personalRoot: string, repoNameOf: (name: string) => string, stoppedElsewhere: (name: string) => Promise<boolean>): Promise<string[]> {
   const dir = registryDir(personalRoot);
@@ -167,7 +168,15 @@ export async function repairProjectRecords(personalRoot: string, repoNameOf: (na
     if (json !== null) await fs.promises.rename(file, `${file}.damaged`).catch(() => { /* benign: still there, tried again at the next reading */ });
   }
   const after = await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no records */);
-  return after.filter((n) => n.endsWith('.json.damaged') && !after.includes(n.slice(0, -'.damaged'.length))).map((n) => n.slice(0, -'.json.damaged'.length));
+  const failed: string[] = [];
+  for (const n of after.filter((x) => x.endsWith('.json.damaged'))) {
+    const base = n.slice(0, -'.damaged'.length); const name = base.slice(0, -'.json'.length);
+    if (after.includes(base) || isConflictCopyName(base) || !isSafeName(name)) continue;
+    // WHY the clocks are zero: any name or description another device set is newer than this blank one
+    const fresh: ProjectRegistryEntry = { schemaVersion: PROJECT_REGISTRY_SCHEMA, name, repoName: repoNameOf(name), displayName: name, state: 'active', updatedAt: 0, description: null, descriptionUpdatedAt: 0 };
+    try { await atomicWrite(path.join(dir, base), JSON.stringify(fresh, null, 2) + '\n'); } catch { failed.push(name); /* benign: tried again at the next reading */ }
+  }
+  return failed;
 }
 
 /** Can every project record be read? A "stopped" record that cannot is a stop nobody would hear of. */
@@ -210,7 +219,10 @@ async function mutateCanonical(
   const file = path.join(dir, `${name}.json`);
   const committed = await mutateFileUnderLock(file, (onDisk) => {
     const cur = onDisk ? parseEntry(onDisk) : null;
+    // WHY nothing is written over `must`: it names something a change here would not respect (mesh/PROTOCOL.md)
+    if ((cur as { must?: unknown[] } | null)?.must?.length) return null;
     const next = fn(cur);
+    if (next && cur) next.schemaVersion = cur.schemaVersion;
     return next === null ? null : JSON.stringify(next, null, 2) + '\n'; // null → skip write
   });
   if (!committed) throw new Error(`project-registry: could not write ${name} (lock timeout)`);

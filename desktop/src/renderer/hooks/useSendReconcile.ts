@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { REMOTE_RECONNECTED_EVENT, OUTCOME_UNKNOWN_EVENT } from '../remote-events';
-import { reconcileSends, SEND_CHECK_EVENT } from '../state/send-reconcile';
+import { reconcileSends, applySendCheck, SEND_CHECK_EVENT } from '../state/send-reconcile';
 import { settleSavedQueueSends } from '../state/submit-outgoing';
 
 export function useSendReconcile(): void {
@@ -34,7 +34,7 @@ export function useSendReconcile(): void {
               const ask = (window.claude?.session as { sendOutcomes?: (s: string, i: string[]) => Promise<any> } | undefined)?.sendOutcomes;
               return ask ? ask(sessionId, ids) : Promise.resolve(undefined);
             },
-            apply: (sessionId, sendId, note) => dispatch({ type: 'SEND_NOTE', sessionId, sendId, note }),
+            apply: applySendCheck(dispatch),
           });
         } while (again.current);
       } finally { busy.current = false; }

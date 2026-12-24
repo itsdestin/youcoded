@@ -13,8 +13,9 @@ export function localUserMessage(before: SessionChatState, action: LocalUserActi
     // Exact paths preserve file chips with spaces; content remains the transcript's matching key.
     ...(action.attachments?.length ? { attachments: action.attachments } : {}),
   };
-  // WHY only for a send the runner took: lines carry no send id, so a same-worded line may be anyone's. A refused or unanswered send always keeps its own bubble
-  if (action.type === 'USER_PROMPT' && action.accepted && flight?.landed.some((text) => sameUserMessage(message, text))) return session;
+  // WHY only for a send the runner took: a line that names no send may be anyone's with these words. A refused or unanswered send always keeps its own bubble
+  const landed = !!flight?.landed.some((text) => sameUserMessage(message, text));
+  if (action.type === 'USER_PROMPT' && action.accepted && landed) return session;
   if (action.type === 'UNSENT_RETAINED') {
     // A refused draft is not a new turn: keep the error/park/prefill state and its controls.
     return { ...session, timeline: [...session.timeline,
@@ -35,7 +36,7 @@ export function localUserMessage(before: SessionChatState, action: LocalUserActi
   const base = session.timeline.some((e) => e.kind === 'control-failure') ? session.timeline.filter((e) => e.kind !== 'control-failure') : session.timeline;
   return {
     ...session,
-    timeline: [...base, { kind: 'user', message, pending: true, ...(action.sendId ? { sendId: action.sendId } : {}), ...accepted,
+    timeline: [...base, { kind: 'user', message, pending: true, ...(action.sendId ? { sendId: action.sendId } : {}), ...accepted, ...(landed ? { echoed: true as const } : {}),
       ...(action.sendTransport ? { sendTransport: action.sendTransport } : {}), sentAfterTurn: lastTurnId(session.timeline) }],
     // A new send is not the old recorded turn, or an addressed Stop would hit it.
     transcriptTurnUuid: undefined,

@@ -125,8 +125,8 @@ describe('native:send', () => {
     const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send } };
     await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a.png', 7, null, '/b.txt'] }, desktopCtx(rt));
     await call('native:send', { sessionId: 's', text: 'hi', attachments: '/not-an-array' }, phoneCtx(rt));
-    expect(send).toHaveBeenNthCalledWith(1, 's', 'hi', ['/a.png', '/b.txt'], ['/a.png', '/b.txt']);
-    expect(send).toHaveBeenNthCalledWith(2, 's', 'hi', [], []);
+    expect(send).toHaveBeenNthCalledWith(1, 's', 'hi', ['/a.png', '/b.txt'], ['/a.png', '/b.txt'], undefined);
+    expect(send).toHaveBeenNthCalledWith(2, 's', 'hi', [], [], undefined);
   });
   it('prepares every picture attachment against the session limits and hands the host the model-facing paths', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
@@ -139,7 +139,7 @@ describe('native:send', () => {
     expect(prepare.mock.calls[0][1]).toBe(limits);
     // A prepared picture carries its original's path and size (for the "downscaled" note); the rest stay bare paths, byte-identical.
     expect(send).toHaveBeenCalledWith('s', 'hi', ['/a/huge.png', '/b.txt', '/c/ok.png'],
-      [{ path: '/cache/abc-huge.png', original: { path: '/a/huge.png', width: 2904, height: 17528 } }, '/b.txt', '/c/ok.png']);
+      [{ path: '/cache/abc-huge.png', original: { path: '/a/huge.png', width: 2904, height: 17528 } }, '/b.txt', '/c/ok.png'], undefined);
   });
   it('a refused preparation reaches the host as a marker carrying the reason, so the note says what really happened', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
@@ -147,13 +147,13 @@ describe('native:send', () => {
     const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
       imagePreparer: { prepare: async () => ({ kind: 'refused', reason, width: 20000, height: 20000 }), preparedPathFor: () => null } };
     await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/vast.png'] }, desktopCtx(rt));
-    expect(send).toHaveBeenCalledWith('s', 'hi', ['/vast.png'], [{ path: '/vast.png', prepareFailed: reason }]);
+    expect(send).toHaveBeenCalledWith('s', 'hi', ['/vast.png'], [{ path: '/vast.png', prepareFailed: reason }], undefined);
   });
   it('a preparer that throws never blocks the send; the original path is used', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
     const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 1, maxPatches: 1 }) }, records: { noteSend: vi.fn() }, imagePreparer: { prepare: async () => { throw new Error('boom'); }, preparedPathFor: () => null } };
     expect(await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a.png'] }, desktopCtx(rt))).toEqual({ status: 'sent' });
-    expect(send).toHaveBeenCalledWith('s', 'hi', ['/a.png'], ['/a.png']);
+    expect(send).toHaveBeenCalledWith('s', 'hi', ['/a.png'], ['/a.png'], undefined);
   });
   it('sends to one session are serialised: a plain follow-up waits behind a message whose picture is still being prepared', async () => {
     const order: string[] = [];
@@ -291,7 +291,7 @@ describe('an Antigravity chat on the native channels', () => {
     expect(await call('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's2' }, ctx)).toEqual({ status: 'failed', reason: 'not-live' });
     await expect(callAsync('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's3' }, ctx)).rejects.toThrow('died');
     expect(noteSend).toHaveBeenCalledTimes(1); // only the delivered one is noted
-    expect(a.send).toHaveBeenCalledWith('agy-1', 'hi', []);
+    expect(a.send).toHaveBeenCalledWith('agy-1', 'hi', [], [], 's1');
   });
 
   it('native:interrupt is session/cancel for an Antigravity chat', async () => {

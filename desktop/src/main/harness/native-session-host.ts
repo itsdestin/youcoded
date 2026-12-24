@@ -92,7 +92,7 @@ const NOOP_REMEMBERED_STORE: RememberedRuleStore = {
 };
 
 /** One unit of work for the turn drain. */
-type SendUnit = { text: string; attachments: string[]; modelAttachments?: ModelAttachment[] };
+type SendUnit = { text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; sendId?: string };
 
 
 const SEND_QUEUE_LIMIT = 10;
@@ -1409,7 +1409,7 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Synchronous and never throws; the result describes the call, not the turn. 'sent' = dispatched, 'queued' = behind
    *  the running turn, 'failed' = refused. Turn failures arrive as session-error events. */
-  send(sessionId: string, text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[]): NativeSendResult {
+  send(sessionId: string, text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[], sendId?: string): NativeSendResult {
     // `modelAttachments` rides every path: dropping it would resend an over-limit original.
     const entry = this.live.get(sessionId);
     if (!entry) return { status: 'failed', reason: this.starts.has(sessionId) ? 'initializing' : 'not-live' };
@@ -1423,7 +1423,7 @@ export class NativeSessionHost extends EventEmitter {
       if (entry.queue.length >= SEND_QUEUE_LIMIT) return { status: 'failed', reason: 'queue-full' };
       const queueId = randomUUID();
       // The head stays unready until the IPC reply has had a macrotask to flush.
-      const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ready: false, at: Date.now() };
+      const queued = { id: queueId, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ...(sendId ? { sendId } : {}), ready: false, at: Date.now() };
       entry.queue.push(queued);
       this.saveHeld(sessionId, entry);
       this.announceQueue(sessionId); // every screen shows it, not only the sender's
@@ -1434,7 +1434,7 @@ export class NativeSessionHost extends EventEmitter {
       });
       return { status: 'queued', queueId };
     }
-    this.startTurns(sessionId, entry, { text, attachments, modelAttachments });
+    this.startTurns(sessionId, entry, { text, attachments, modelAttachments, ...(sendId ? { sendId } : {}) });
     return { status: 'sent' };
   }
 
@@ -1483,7 +1483,7 @@ export class NativeSessionHost extends EventEmitter {
 
   /** No await between these checks and the shift. */
   private takeReadyBusyMessage(sessionId: string, session: HarnessSession):
-    { id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
+    { id: string; sendId?: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore: () => void } | undefined {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.session !== session || entry.parentSessionId || !entry.inFlight ||
         entry.compacting) return;
@@ -1537,7 +1537,7 @@ export class NativeSessionHost extends EventEmitter {
           }
           try {
             if (typeof next === 'function') await next();
-            else await entry.session.send(next.text, next.attachments, next.modelAttachments);
+            else await entry.session.send(next.text, next.attachments, next.modelAttachments, next.sendId);
           } catch (err) {
             log('ERROR', 'NativeSessionHost', 'send failed', { sessionId, error: String(err) });
           }

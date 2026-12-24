@@ -59,8 +59,6 @@ export interface HolderPort {
   /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
   /** For a project that IS shared here: would the share guard still allow sharing it for this chat? Null when yes; else why not (the same answer the later request gets). Writes nothing. */
   heldRefusal?(chat: string, held: HeldProject): Promise<CannotShareWhy | null>;
-  /** May this device be told which projects are shared here, and ask for one without a chat? Only the set's super-host. */
-  isSuperHost?(deviceHex: string): boolean;
   unsharedOfChat(chat: string): Promise<{ id: string; folder: string; name: string } | HolderRefusal | { refusal: 'cannot-share'; why: CannotShareWhy }>;
   /** Register that folder for sharing under `id` (the same step as sharing it any other way: hidden history, first snapshot) and hand back the project. The id is NOT remembered yet (`keep`); registering twice gives the same project. */
   share(folder: string, id: string): Promise<HeldProject>;
@@ -152,14 +150,13 @@ export class FetchHolder {
     if (this.#o.side && kind !== KIND_FETCH_GET && kind !== KIND_FETCH_END) return;
     if (kind === KIND_FETCH_LIST) {
       const b = parseListBody(f.body);
-      const projects = this.#o.port.isSuperHost?.(sender) ? this.#o.port.allProjects().map((h) => ({ id: h.id, name: h.name, folder: h.folder })) : [];
+      // WHY every paired device (they are all the person's own): a shared project is listed everywhere and can be turned on from any of them
+      const projects = this.#o.port.allProjects().map((h) => ({ id: h.id, name: h.name, folder: h.folder }));
       this.send(sender, KIND_FETCH_LISTED, listedBody({ id: b.id, projects }));
       return;
     }
-    // a project asked for by its own name (not a chat's) is answered to the super-host only: a paired device must not pull any shared project by guessing an id
-    const ref = (b: { chat: string }): boolean => !b.chat.startsWith('project:') || this.#o.port.isSuperHost?.(sender) === true;
-    if (kind === KIND_FETCH_PROBE) { const b = parseProbeBody(f.body); return ref(b) ? this.probe(sender, b) : undefined; }
-    if (kind === KIND_FETCH_BEGIN) { const b = parseBeginBody(f.body); return ref(b) ? this.begin(sender, b) : undefined; }
+    if (kind === KIND_FETCH_PROBE) { const b = parseProbeBody(f.body); return this.probe(sender, b); }
+    if (kind === KIND_FETCH_BEGIN) { const b = parseBeginBody(f.body); return this.begin(sender, b); }
     if (kind === KIND_FETCH_GET) return this.get(sender, parseGetBody(f.body));
     if (kind === KIND_FETCH_END) { this.end(sender, parseEndBody(f.body).id); return; }
     // info / head / chunk are answers: a holder ignores them

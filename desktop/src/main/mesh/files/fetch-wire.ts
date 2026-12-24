@@ -20,7 +20,7 @@ export const KIND_FETCH_END = 'fetch.end';
 export const KIND_FETCH_WORKING = 'fetch.working';
 /** A chat's side files (mesh/side-files): "what is beside this chat?" (no `want`) or "send these". Answered with the same head / pieces / end as a project copy. */
 export const KIND_FETCH_SIDE = 'fetch.side';
-/** A super-host asks which projects a device shares (mesh/super-host-projects.ts), and the answer. */
+/** A device asks which projects another shares (mesh/other-projects.ts, super-host-projects.ts), and the answer. */
 export const KIND_FETCH_LIST = 'fetch.list';
 export const KIND_FETCH_LISTED = 'fetch.listed';
 export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_WORKING, KIND_FETCH_SIDE, KIND_FETCH_LIST, KIND_FETCH_LISTED]);

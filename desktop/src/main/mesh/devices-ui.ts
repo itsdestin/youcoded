@@ -21,7 +21,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -659,12 +659,12 @@ export class MeshDevicesUi {
     const pick = typeof b?.providerId === 'string' && typeof b.modelId === 'string' ? { providerId: b.providerId, modelId: b.modelId } : undefined;
     const named = typeof req?.model === 'string' ? req.model : undefined;
     const alias = plainModel(named) ? named : undefined;
-    if (pick) await svc.chooseModel(chatId, pick);
-    else if (alias) await svc.chooseModel(chatId, { modelId: alias });
+    // WHY not saved here: the pick is the new chat's, not the one it came from, and only once there is a new chat (resumeVersion)
+    const chosen = pick ?? (alias ? { modelId: alias } : undefined);
     // WHY before the chat is made: a model this computer lacks is asked for first, as on every other way of continuing a chat
     if (!alias && await svc.claudeModelMissing?.(chatId)) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
     if ((await svc.bindingHere?.(chatId, pick, pick ? undefined : version))?.state === 'missing') return { ok: false, failure: { reason: 'model-missing' } };
-    const r = await svc.resumeVersion(chatId, version);
+    const r = await svc.resumeVersion(chatId, version, chosen);
     if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'chat-arriving' : r.why } };
     const own = r.runtime === 'native' ? await svc.bindingHere(chatId, pick, pick ? undefined : version) : null;
     return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } };
@@ -692,6 +692,7 @@ export class MeshDevicesUi {
     }
     return r;
   }
+  async otherProjects(): Promise<MeshOtherProject[]> { return this.#svc.inSet() ? this.#svc.otherProjects() : []; }
   /** The copies that are running or waiting, each as its latest event (a window opened later shows them). */
   async fetchProjectActive(): Promise<{ jobs: MeshFetchEvent[] }> { return { jobs: this.#svc.fetchActive() }; }
   /**

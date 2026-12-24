@@ -40,7 +40,7 @@ const device = { full: { device: 'd' }, other: { device: 'd2' } };
 
 const ROWS: Table = {
   'mesh:state': null, 'mesh:add-open': null, 'mesh:add-close': null, 'mesh:join-cancel': null, 'mesh:notices': null, 'mesh:chats': null,
-  'mesh:fetch-project-active': null, 'mesh:note-switched': null, 'mesh:sync-problems': null, 'mesh:restore-from-github': null, 'mesh:backup-now': null,
+  'mesh:fetch-project-active': null, 'mesh:other-projects': null, 'mesh:note-switched': null, 'mesh:sync-problems': null, 'mesh:restore-from-github': null, 'mesh:backup-now': null,
   'mesh:trash-list': null, 'mesh:trash-restore-all': null, 'mesh:battery-exemption-status': null, 'mesh:battery-exemption-request': null,
   'mesh:battery-ask-shown': null, 'mesh:direct-get': null, 'mesh:direct-ask-shown': null, 'mesh:make-super-host': null, 'mesh:remove-super-host': null,
   'mesh:add-decide': { full: { approve: true, id: 'q', number: '1' }, other: { approve: false, id: 'q2', number: '2' } },
