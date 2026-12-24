@@ -548,6 +548,7 @@ export const IPC = {
   MESH_FETCH_PROJECT_FACTS: 'mesh:fetch-project-facts',
   MESH_FETCH_PROJECT: 'mesh:fetch-project',
   MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
+  MESH_OTHER_PROJECTS: 'mesh:other-projects',
   MESH_FETCH_PROJECT_ACTIVE: 'mesh:fetch-project-active',
   MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
   // Sync problems (owner deck project-copy-3 Q-1): read the projects whose sync needs a person, re-create sync for one, and the main -> window "ask again" push (no payload).

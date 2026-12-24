@@ -84,7 +84,7 @@ import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './fi
 import { containedIn } from './entry-copy';
 import { askEverything, pickCarried } from './carried-mode';
 import { carryWaiting } from './waiting-words';
-import { cleanedSetting, stopKey, UNREADABLE } from './control/settings';
+import { cleanedSetting, projectKey, stopKey, UNREADABLE } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -128,13 +128,14 @@ import { githubProjectId, olderGitHubHistory, repositoryName } from './files/git
 import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
+import { OtherProjects } from './other-projects';
 import { PROJECT_REF, SuperHostProjects, readStatus, statusText, type SuperHostStatus, type WaitingProject } from './super-host-projects';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { ProjectRefs, placeInside } from './files/project-refs';
 import { isNewerEntry } from './control/entries';
 import { loadKept, saveKept } from './kept-file';
-import type { SendHold } from '../../shared/mesh-devices-types';
+import type { MeshOtherProject, SendHold } from '../../shared/mesh-devices-types';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
@@ -549,6 +550,7 @@ export class MeshService {
   #fetcher: ProjectFetcher | null = null;
   /** A super-host's own copying of the other devices' projects (super-host-projects.ts). */
   #superProjects: SuperHostProjects | null = null;
+  #otherProjects: OtherProjects | null = null;
   superHostWaitingProjects(): WaitingProject[] { return this.#superProjects?.waiting() ?? []; }
   /** How the super-host says things stand (its own words to the group, so every device reads the same). */
   async superHostStatus(): Promise<SuperHostStatus | null> {
@@ -2414,7 +2416,6 @@ export class MeshService {
     this.#fetchHolder = new FetchHolder({
       link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
-        isSuperHost: (h) => this.superHostId() === h,
         projectOfChat: async (chat) => {
           if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
           const row = (await this.chats()).find((r) => r.chatId === chat);
@@ -2482,7 +2483,7 @@ export class MeshService {
       },
       log: this.o.log,
       port: {
-        chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
+        chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
           const online = new Set(await this.devicesOnline());
           let host: string | null = null;
@@ -2507,11 +2508,31 @@ export class MeshService {
       },
     });
     const client = this.#fetchClient;
+    // already on this device, stopped, or removed: what neither a super-host nor the list of other projects takes
+    const have = async (id: string): Promise<boolean> => {
+      if ((await this.readStop(id)) !== null || this.#listedProjects().some((h) => h.id === id)) return true;
+      const at = await ids.folderOf(id); return at !== null && (await projectFolderIsHere(at));
+    };
+    if (home) this.#otherProjects = new OtherProjects({
+      file: path.join(this.dir, 'files', 'other-projects.json'),
+      members: () => this.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })).filter((d) => d.id !== selfHex),
+      online: () => this.devicesOnline(),
+      list: (h) => client.list(h),
+      size: async (h, ref) => { const r = await client.ask(h, ref); return r.ok ? (r.info.bytes ?? 0) + (r.info.largeBytes ?? 0) : null; },
+      hidden: async (p) => {
+        if ((await have(p.id)) || (await this.settingsOf(stopKey(p.id))).stopped === true) return true;
+        // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
+        const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
+        if (parent !== 'Projects' || root !== 'YouCoded') return false;
+        const s = await this.settingsOf(projectKey(name));
+        return s.stopped === true || s.removed === true;
+      },
+    });
     if (home) this.#superProjects = new SuperHostProjects({
       holdsRole: () => this.holdsRole(),
       online: async () => (await this.devicesOnline()).filter((h) => h !== selfHex && this.isMember(h)),
       list: (h) => client.list(h),
-      have: async (id) => (await this.readStop(id)) !== null || this.#listedProjects().some((h) => h.id === id) || (await ids.folderOf(id)) !== undefined && (await projectFolderIsHere((await ids.folderOf(id))!)),
+      have,
       start: async (ref) => this.#fetcher?.start(ref, this.o.copyBesideExisting ? 'beside' : undefined) ?? { ok: false, failure: { reason: 'off' } },
       timer: (fn, ms) => this.#clock.setTimeout(fn, ms) as { cancel(): void },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? '',
@@ -3156,6 +3177,9 @@ export class MeshService {
     const id = await readMeshMarkerId(local);
     return !(id && (await this.readStop(id))?.removed);
   }
+
+  /** The projects the person's other devices keep in step that are not on this one. Turned on by the chat-copy calls, with `chatId`. */
+  async otherProjects(): Promise<MeshOtherProject[]> { return (await this.#otherProjects?.list()) ?? []; }
 
   // ---- "copy this chat's project to this device" (engine only; the screens come later)
   /** What a copy of this chat's project would do, or why it cannot be done. Changes nothing. */
