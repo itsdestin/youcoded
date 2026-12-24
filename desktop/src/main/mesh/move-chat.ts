@@ -51,6 +51,8 @@ export interface MoveWish {
   start: boolean;
   /** Not a move: a question about, or the start of, a copy of the chat's project onto the target. Answered as `project-missing` with the answer as its detail. */
   copy?: CopyStep;
+  /** When the person's press began, by THIS device's clock (it travels as an age, so no two clocks are compared): a close of the chat since then calls the move off. */
+  began?: number;
   /** Set only for a chat with no message yet: the target starts it new, under the same id, with these. */
   fresh?: FreshChat;
 }
@@ -58,7 +60,7 @@ export interface MoveWish {
 export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null }
 export type CopyStep = 'facts' | 'start' | 'combine' | 'apart' | 'status' | 'stop';
 const COPY_STEPS: readonly string[] = ['facts', 'start', 'combine', 'apart', 'status', 'stop'];
-interface AskBody { id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
+interface AskBody { id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ms since the press began */ age?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
 interface AnswerBody { id: string; ok: boolean; reason?: string; num?: string; /** `cannot-start`: what the program said */ detail?: string }
 const FIN = /^[0-9a-f]{2,128}\.[0-9]{1,10}\.[0-9a-f]{64}$/;
 const finText = (f: FinalCopy): string => `${f.v}.${f.lines}.${f.hash}`;
@@ -70,6 +72,7 @@ const DEV = /^([0-9a-f]{32}|-)$/;
 const PROV = /^([A-Za-z0-9._:/-]{1,80}|-)$/;
 const MODEL = /^([A-Za-z0-9._:/[\]-]{1,80}|-)$/;
 const ENTRY = /^[0-9a-f]{16,64}$/;
+const AGE = /^[0-9]{1,12}$/;
 const DETAIL_MAX = 600;
 /** A `model-missing` refusal carries the refusing device's WHOLE model list as its detail: one message, with room for thousands of models under the 1 MiB frame limit. */
 const OFFER_MAX = 900_000;
@@ -90,7 +93,7 @@ function parseAsk(body: unknown): AskBody {
   return guard(() => {
     const m = asMap(body, 'move.ask'); 
     const role = asText(m.role, 'role', 16);   // a role from a newer build is answered 'update-needed' (serve), not dropped
-    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }) };
+    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.age === undefined ? {} : { age: text(m.age, 'age', AGE, 12) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }) };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
@@ -144,6 +147,8 @@ export interface MoveTargetPort {
   prepare?(chat: string, wish: MoveWish): Promise<MoveRefusal | null>;
   /** The person cancelled: stop that fetch. */
   cancelPrepare?(chat: string): void;
+  /** Has a person closed this chat, on any device, since `began`? Then it is not handed over, started or reopened. */
+  closedSince?(chat: string, began: number | undefined): boolean;
   /** After `ready` said `model-missing`: this device's models for the chat, as text (undefined: none to offer). */
   offer?(chat: string): Promise<string | undefined>;
   /** The hand-over `entry` names this device: take the chat in and, if `wish.start` and the yes is recent, start it. */
@@ -203,7 +208,7 @@ export class ChatMover {
 
   /** Chats whose program is still running after being forced: they take no message until it has ended. */
   readonly #unended = new Set<string>();
-  private async keepEnding(chat: string): Promise<void> {
+  private async keepEnding(chat: string, began: number): Promise<void> {
     if (this.#unended.has(chat)) return;
     this.#unended.add(chat);
     const p = this.#o.port;
@@ -214,13 +219,13 @@ export class ChatMover {
         try { await p.endSession(chat); break; } catch { /* benign: still running: asked again */ }
       }
     } finally { this.#unended.delete(chat); }
-    try { if ((await p.hostNow(chat)) === this.#o.self && !p.runsHere(chat)) await p.reopen(chat); } catch { this.#o.log?.('move-reopen-failed'); /* benign: the chat is still this device's and opens from the list */ }
+    try { if ((await p.hostNow(chat)) === this.#o.self && !p.runsHere(chat) && !p.closedSince?.(chat, began)) await p.reopen(chat); } catch { this.#o.log?.('move-reopen-failed'); /* benign: the chat is still this device's and opens from the list */ }
   }
 
   // ---------------------------------------------------------------- the asker
   /** Move `chat` to `target` (hex), or with `check` only ask whether it could. Each call is a fresh request; one call's own retries share one id. */
-  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; model?: string; provider?: string; talk?: boolean; start?: boolean; copy?: CopyStep; signal?: AbortSignal } = {}): Promise<MoveOutcome> {
-    const wish: MoveWish = { model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false, ...(o.copy ? { copy: o.copy } : {}) };
+  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; model?: string; provider?: string; talk?: boolean; start?: boolean; copy?: CopyStep; signal?: AbortSignal; began?: number } = {}): Promise<MoveOutcome> {
+    const wish: MoveWish = { ...(o.began === undefined ? {} : { began: o.began }), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false, ...(o.copy ? { copy: o.copy } : {}) };
     let owner: string | null;
     try { owner = await this.#o.port.hostNow(chat); } catch { this.#o.log?.('move-host-read-failed'); return { ok: false, reason: 'error' }; }
     if (owner === 'pending') return { ok: false, reason: 'chat-checking' };
@@ -242,15 +247,16 @@ export class ChatMover {
   async askCopy(target: string, chat: string, copy: CopyStep): Promise<MoveOutcome> {
     return this.outcome(await this.call(target, { id: this.newId(), chat, role: 'ready', check: true, wish: { model: null, prov: null, talk: false, start: false, copy } }, { tries: 1, waitMs: 20_000 }));
   }
-  /** Before a hand-over: let `target` fetch the chat's files. True: still coming, ask again. Anything else (ready, refused, an older build, silence) is for the move itself to find out. */
-  async prepare(target: string, chat: string, o: { model?: string; provider?: string; talk?: boolean } = {}): Promise<boolean> {
+  /** Before a hand-over: let `target` fetch the chat's files. `arriving`: ask again. `cancelled`: it was closed there. Anything else (ready, refused, an older build, silence) is for the move itself to find out. */
+  async prepare(target: string, chat: string, o: { model?: string; provider?: string; talk?: boolean; began?: number } = {}): Promise<'chat-arriving' | 'cancelled' | null> {
     let owner: string | null;
-    try { owner = await this.#o.port.hostNow(chat); } catch { return false; /* benign: the move reads it again and says so */ }
-    if (!owner || owner === 'pending' || owner === target) return false;
-    const wish: MoveWish = { model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: true };
-    if (target === this.#o.self) return (await this.#o.port.prepare?.(chat, wish)) === 'chat-arriving';
+    try { owner = await this.#o.port.hostNow(chat); } catch { return null; /* benign: the move reads it again and says so */ }
+    if (!owner || owner === 'pending' || owner === target) return null;
+    const said = (why: string | null | undefined): 'chat-arriving' | 'cancelled' | null => (why === 'chat-arriving' || why === 'cancelled' ? why : null);
+    const wish: MoveWish = { ...(o.began === undefined ? {} : { began: o.began }), model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: true };
+    if (target === this.#o.self) return said(await this.#o.port.prepare?.(chat, wish));
     const a = await this.call(target, { id: this.newId(), chat, role: 'prepare', check: false, wish }, { tries: 2 });
-    return !!a && a !== 'offline' && !a.ok && a.reason === 'chat-arriving';
+    return a && a !== 'offline' && !a.ok ? said(a.reason) : null;
   }
   /** The person cancelled a move to `target`: tell the device that would give the chat and the one fetching for it. Not waited for. */
   async cancel(target: string, chat: string): Promise<void> {
@@ -278,8 +284,10 @@ export class ChatMover {
     const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.wish.fresh ? { fresh: JSON.stringify(r.wish.fresh) } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}) };
     let sentOnce = false; let silent = 0;
     while (silent < tries && this.now() < until) {
+      // WHY said anew at each send: an age from an earlier send would make the press look younger than it is, and a close since it look older than it
+      const age = r.wish.began === undefined ? {} : { age: String(Math.max(0, Math.round(this.now() - r.wish.began))) };
       const answer = this.listen(r.id, waitMs);
-      if (!this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body, to: Buffer.from(to, 'hex') })) { this.#waiting.delete(r.id); if (!sentOnce) return 'offline'; silent++; await this.delay(WORKING_STEP_MS); continue; }
+      if (!this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body: { ...body, ...age }, to: Buffer.from(to, 'hex') })) { this.#waiting.delete(r.id); if (!sentOnce) return 'offline'; silent++; await this.delay(WORKING_STEP_MS); continue; }
       sentOnce = true;
       const a = await answer;
       if (!a) { silent++; continue; }
@@ -303,8 +311,12 @@ export class ChatMover {
     if (p.replyRunning(chat)) return 'reply-running';
     return p.messageWaiting(chat) ? 'message-waiting' : null;
   }
-  private async give(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
+  /** Cancelled, or closed by a person since the press began. */
+  private calledOff(chat: string, began: number | undefined): boolean { return !!this.#giving.get(chat)?.cancelled || !!this.#o.port.closedSince?.(chat, began); }
+  private async give(id: string, chat: string, to: string, check: boolean, asked: MoveWish, asker: string): Promise<AnswerBody> {
     const p = this.#o.port;
+    // (an asker too old to say when the press began is covered from here)
+    const wish: MoveWish = { ...asked, began: asked.began ?? this.now() };
     if (this.#busy.has(chat)) return no(id, 'busy');
     this.#busy.add(chat);
     try {
@@ -351,7 +363,7 @@ export class ChatMover {
     if (first) return refused(first);
     if (check) { const num = this.newId(); bounded(this.#numbers, num, { chat, at: this.now() }); return { id, ok: true, num }; }
     const again = this.stays(chat); if (again) return no(id, again);
-    if (this.#giving.get(chat)?.cancelled) return no(id, 'cancelled');
+    if (this.calledOff(chat, wish.began)) return no(id, 'cancelled');
     const mode = p.modeOf(chat);
     const open = p.runsHere(chat);
     let ended: { windowId: number | null; sessionId?: string } = { windowId: null };
@@ -359,7 +371,7 @@ export class ChatMover {
     // WHY asked twice: the second ask forces it. If it still runs, nothing is given and nothing reopened; keepEnding goes on.
     if (open) {
       const stop = async (): Promise<boolean> => { try { ended = await p.endSession(chat); return true; } catch (e) { this.#o.log?.('move-end-failed'); if (e instanceof Error && e.message === WOULD_NOT_END) return false; throw e; } };
-      try { if (!(await stop()) && !(await stop())) { void this.keepEnding(chat); return no(id, 'error'); } } catch { return no(id, 'error'); }
+      try { if (!(await stop()) && !(await stop())) { void this.keepEnding(chat, wish.began!); return no(id, 'error'); } } catch { return no(id, 'error'); }
     }
     let kept: MoveRefusal | 'offline' | 'no-answer' | null = null;
     try {
@@ -369,7 +381,7 @@ export class ChatMover {
       else if (finText(last) !== finText(fin!)) kept = await this.askReady(to, chat, last, false, w);
       fin = last;
       // the last moment a Cancel counts: once the hand-over is written the chat has moved
-      if (!kept && this.#giving.get(chat)?.cancelled) kept = 'cancelled';
+      if (!kept && this.calledOff(chat, wish.began)) kept = 'cancelled';
       if (!kept) {
         const entry = await p.handOver(chat, to, fin!, mode);
         if (entry) {
@@ -391,6 +403,8 @@ export class ChatMover {
       kept = e instanceof Error && e.message === 'behind' ? 'chat-checking' : 'error';
     }
     this.#leaving.delete(chat);
+    // WHY asked again: a chat a person closed meanwhile is never started again by a move that did not happen
+    if (p.closedSince?.(chat, wish.began)) return no(id, 'cancelled');
     if (open) { try { await p.reopen(chat); } catch { this.#o.log?.('move-reopen-failed'); /* benign: the chat is still this device's and opens from the list */ } }
     return refused(kept);
   }
@@ -408,7 +422,7 @@ export class ChatMover {
   }
   private async doAsk(from: string, a: AskBody): Promise<AnswerBody> {
     const p = this.#o.port;
-    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.fresh ? { fresh: parseFresh(a.fresh) } : {}), ...(a.copy ? { copy: a.copy as CopyStep } : {}) };
+    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.fresh ? { fresh: parseFresh(a.fresh) } : {}), ...(a.copy ? { copy: a.copy as CopyStep } : {}), ...(a.age === undefined ? {} : { began: this.now() - Number(a.age) }) };
     if (a.role === 'give') {
       if (a.to === NONE) return no(a.id, 'error');
       if (!a.check) {

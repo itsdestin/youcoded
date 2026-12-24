@@ -623,6 +623,8 @@ export class MeshDevicesUi {
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
     // the window starts the chat itself, so the wait for the files beside it is asked here
     if ((await svc.filesInPlace?.(chatId)) === false) return fail('chat-arriving');
+    // closed while it was on its way: the window must not start it
+    if (svc.closedSince?.(chatId, svc.pressBegan?.(chatId))) return { ok: false, failure: { reason: 'cancelled' } };
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).

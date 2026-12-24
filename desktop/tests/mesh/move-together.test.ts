@@ -98,7 +98,7 @@ describe('several chats moving at once between the same devices', () => {
   it.each(seeds)('seed %i: every chat ends where its own move put it, whole, and runs exactly once', async (seed) => {
     const r = rng(seed); const w = await world();
     // (its own dice: which files are slow to arrive, which fetches break off and who presses Cancel when do not change what else a seed does)
-    const slowDisk = rng(seed + 7_000_003); const cut = rng(seed + 9_000_011); const cancel = rng(seed + 11_000_027);
+    const slowDisk = rng(seed + 7_000_003); const cut = rng(seed + 9_000_011); const cancel = rng(seed + 11_000_027); const shut = rng(seed + 13_000_049);
     const chats = Array.from({ length: 4 }, () => `claude-code:${randomUUID()}`);
     const typed = new Set<string>();
     const host = new Map<string, string>(); const said = new Map<string, string[]>(); const trail: string[] = [];
@@ -130,6 +130,8 @@ describe('several chats moving at once between the same devices', () => {
       for (const p of plans) if (cut(5) === 0) disk.fail.set(p.c, 1 + cut(2));
       // and Cancel is pressed at a random moment of some moves; `binding`: the program was still running where it was, so nothing was handed over yet
       const cancels = new Map<string, { after: number; at?: number; binding?: boolean }>(plans.filter(() => cancel(4) === 0).map((p) => [p.c, { after: [200, 1_000, 4_000, 12_000, 40_000, 130_000, 260_000][cancel(7)] }]));
+      // and some chats are closed by their person at a random moment of their move, on any of the three computers
+      const closes = new Map<string, { after: number; on: string; at?: number }>(plans.filter((p) => !cancels.has(p.c) && !p.lacks && shut(4) === 0).map((p) => [p.c, { after: [200, 1_000, 4_000, 6_000, 12_000, 40_000, 130_000, 260_000][shut(8)], on: NAMES[shut(3)] }]));
       // typing where the chat runs, while its files are on their way, is taken
       disk.during = async (c) => {
         const p = plans.find((x) => x.c === c); if (!p || !w.run[p.from].has(c) || !w.pressed.has(c) || typed.has(`${round} ${c}`)) return;
@@ -143,13 +145,16 @@ describe('several chats moving at once between the same devices', () => {
         const x = cancels.get(p.c); let over = false;
         // (the screen says it again while the call is out: continue-wait.ts)
         const tell = (): void => { if (!over) { void onDevice(p.by, async () => w.dev[p.by].svc.cancelMove(p.c)); W.clock.setTimeout(tell, 200); } };
+        const z = closes.get(p.c);
+        // (what the app's close does: the program ends where it runs, and the close is noted for the other computers)
+        if (z) W.clock.setTimeout(() => { if (over) return; z.at = W.clock.now(); for (const d of NAMES) w.run[d].delete(p.c); void onDevice(z.on, () => w.dev[z.on].svc.userClosedChat(p.c, `open-${++n}`)); }, z.after);
         if (x) W.clock.setTimeout(() => { if (over) return; x.at = W.clock.now(); x.binding = w.run[p.from].has(p.c); tell(); }, x.after);
         try {
           for (let i = 0; ; i++) {
             const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c));
-            if (a.ok || a.reason !== 'chat-arriving' || i >= 60 || x?.at !== undefined) return a;
-            // (after giving up on the files it may be handed over and not started yet)
-            const on = NAMES.filter((d) => w.run[d].has(p.c)); const gaveUp = W.clock.now() - w.pressed.get(p.c)! >= GAVE_UP_MS;
+            if (a.ok || a.reason !== 'chat-arriving' || i >= 60 || x?.at !== undefined || z?.at !== undefined) return a;
+            // (where the files could not all be had beforehand, after giving up or when the old computer lacks one itself, it may be handed over and not started yet)
+            const on = NAMES.filter((d) => w.run[d].has(p.c)); const gaveUp = W.clock.now() - w.pressed.get(p.c)! >= GAVE_UP_MS || disk.ms >= 45_000;
             expect(on, `${trail.join('\n')}\n${p.c.slice(-4)} ${p.from}->${p.to} "still arriving"`).toEqual(gaveUp && !on.includes(p.from) ? on.filter((d) => d === p.to) : [p.from]);
             await W.elapse(10_000, 1_000);
           }
@@ -160,10 +165,18 @@ describe('several chats moving at once between the same devices', () => {
       for (const p of plans) { w.lacks[p.to].delete(p.c); w.slow.delete(p.c); }
       disk.ms = 0; disk.fail.clear(); disk.during = null; w.pressed.clear();
       await W.elapse(20_000, 1_000); await W.inSync(60_000);
-      await W.until(() => plans.every((p, i) => !(answers[i] as { ok: boolean }).ok || w.run[p.to].has(p.c)), `every moved chat starts\n${trail.join('\n')}`, 900_000, 5_000);
+      // a chat closed while it moved runs nowhere until a person opens it; then they open it where it now is
+      for (const p of plans) {
+        if (closes.get(p.c)?.at === undefined) continue;
+        expect(NAMES.filter((d) => w.run[d].has(p.c)), `${trail.join('\n')}\n${p.c.slice(-4)} closed ${JSON.stringify(closes.get(p.c))} runs nowhere`).toEqual([]);
+        const at = (await hostsSeen(w, p.c))[0]; expect([p.from, p.to], trail.join('\n')).toContain(at);
+        await w.wait(at, () => w.dev[at].svc.startChatHere(p.c)); host.set(p.c, at);
+      }
+      await W.until(() => plans.every((p, i) => closes.get(p.c)?.at !== undefined || !(answers[i] as { ok: boolean }).ok || w.run[p.to].has(p.c)), `every moved chat starts\n${trail.join('\n')}`, 900_000, 5_000);
       for (const [i, p] of plans.entries()) {
         const a = answers[i] as { ok: boolean; reason?: string };
         const x = cancels.get(p.c); const why = `${trail.join('\n')}\n${p.c.slice(-4)}: ${JSON.stringify(a)} ${JSON.stringify(x ?? {})}`;
+        if (closes.get(p.c)?.at !== undefined) continue;
         if (x?.at === undefined) expect(a.ok, why).toBe(!p.lacks);
         else if (x.binding) expect(a.ok, `${why} cancelled while it still ran where it was`).toBe(false);
         if (a.ok) host.set(p.c, p.to);
@@ -212,6 +225,18 @@ describe('a slow disk on the device a chat moves to', () => {
     expect(disk.silent, 'the opened chat asked').toBeNull();
     expect(await move()).toEqual({ ok: true });
     expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
+  }, 300_000);
+  it.each(['A', 'B', 'C'])('closed on %s while its file is fetched: nothing moves and nothing starts', async (on) => {
+    const { w, c } = await moveWithFile(20_000);
+    let answer: unknown;
+    const moving = onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c)).then((r) => { answer = r; });
+    await W.elapse(5_000, 500);
+    for (const d of NAMES) w.run[d].delete(c);
+    await onDevice(on, () => w.dev[on].svc.userClosedChat(c, 'open-1'));
+    await W.until(() => answer !== undefined, 'answered', 600_000, 1_000); await moving;
+    await W.elapse(120_000, 2_000);
+    expect([answer, NAMES.filter((x) => w.run[x].has(c))]).toEqual([{ ok: false, reason: 'cancelled' }, []]);
+    expect(await hostsSeen(w, c)).toEqual(['A', 'A', 'A']);
   }, 300_000);
   it('a long one: "still arriving" with the chat left where it was, and it moves once the file is there', async () => {
     const { w, c, move } = await moveWithFile(90_000);
