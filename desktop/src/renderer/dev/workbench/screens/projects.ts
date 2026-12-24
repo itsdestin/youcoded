@@ -35,6 +35,8 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files#not-synced', 'view'), open: ['youcoded', 'wecoded-marketplace, Not synced'] },
   pr('projects/remove', 'dialog'),
   pr('projects/remove/synced', 'dialog'),
+  { ...pr('projects/remove/synced#devices', 'dialog'), params: { sync: 'mesh' } },
+  { ...pr('projects/remove/synced#devices-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android' } },
   { ...pr('projects/remove/missing', 'dialog'), params: { projects: 'many' } },
   pr('projects/add', 'dialog'),
   pr('projects/turn-on-sync', 'dialog'),
