@@ -53,8 +53,8 @@ const jsonText = (v: unknown, what: string, max = MAX_EVENT_JSON): string => asT
 type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big';
 const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big'];
 
-/** `seen`: which open of the chat the sender's view shows. A view of an open that was closed never starts the chat again. */
-export interface AskBody { version: string; proto: number; appVersion: string; seen?: string }
+/** Who may start a program: `wake` = a person opened this view just now; `seen` = which open of the chat the view shows, which never starts it once that open was closed. Neither: it only looks. */
+export interface AskBody { version: string; proto: number; appVersion: string; seen?: string; wake?: boolean }
 export interface StopBody { version: string }
 export interface OkBody { version: string; hostEntry: string; proto: number; bootId: string; beat: number; beatMs: number; snapId: string; chunks: number }
 export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number }
@@ -83,7 +83,7 @@ export function parseBody(kind: string, body: unknown): Body {
   return guard(() => {
     const m = asMap(body, kind);
     switch (kind) {
-      case K_ask: return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64), ...(m.seen === undefined ? {} : { seen: asText(m.seen, 'seen', 128) }) };
+      case K_ask: return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64), ...(m.seen === undefined ? {} : { seen: asText(m.seen, 'seen', 128) }), ...(m.wake === true ? { wake: true } : {}) };
       case K_stop: return { version: idText(m.version, 'version') };
       case K_ok: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), proto: asUint(m.proto, 'proto', 1000), bootId: idText(m.bootId, 'bootId'), beat: asUint(m.beat, 'beat'), beatMs: asUint(m.beatMs, 'beatMs', 3_600_000), snapId: idText(m.snapId, 'snapId'), chunks: asUint(m.chunks, 'chunks', MAX_SNAP_CHUNKS) };

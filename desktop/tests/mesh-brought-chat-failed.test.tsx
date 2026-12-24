@@ -26,7 +26,7 @@ describe('a chat brought here that did not start', () => {
     noteCarried('abc', { text: 'half a thought', paths: [] });
     confirmStarted({ chatId: 'claude-code:abc' }, 'abc', async () => true);
     await vi.waitFor(() => expect(appendDraft).toHaveBeenCalledWith('watch-tab', 'half a thought', []));
-    expect(b.openChat).toHaveBeenCalledWith('claude-code:abc');
+    expect(b.openChat).toHaveBeenCalledWith('claude-code:abc', true);
     expect(notices.map((n) => n.message)).toEqual(["This device couldn't start this chat."]);
     expect(notices[0].action).toBeUndefined();
   });

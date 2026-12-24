@@ -102,18 +102,60 @@ async function setup(kind: Kind) {
   const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: () => {}, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: (v) => dev.B.svc.chatOfVersion(v) });
   bindRemoteChats(rc);
   bindMeshWatcher({ show: async (p, o) => { const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (i) => rc.close(i), closeChat: (c, i) => rc.closeChat(c, i) });
-  const watch = async () => {
-    const proxy = dev.B.svc.watchChat(dev.A.svc.status().deviceId, version);
+  const watch = async (byPerson?: boolean) => {
+    const proxy = dev.B.svc.watchChat(dev.A.svc.status().deviceId, version, byPerson);
     const showing = onDevice('B', () => rc.show(proxy, {})); await W.until(() => proxy.state === 'live', 'B watches live', 30_000); const shown = await showing;
     expect(shown.ok).toBe(true);
     return { proxy, tab: shown.ok ? shown.sessionId : '' };
   };
-  return { dev, a, chat, id, first, rc, on, watch };
+  return { dev, a, chat, id, first, rc, on, watch, version: () => version };
 }
 
 const CASES = (['claude-code', 'native', 'antigravity'] as const).flatMap((kind) => (['watcher', 'running side'] as const).flatMap((from) => (['before', 'preparing', 'starting', 'after'] as const)
   // the running side has a tab to close only once the new session exists (before that, the dead program's tab is already gone)
   .filter((when) => !(from === 'running side' && (when === 'before' || when === 'preparing'))).map((when) => ({ kind, from, when }))));
+
+// The one gate: after a close, only the person brings the chat back.
+describe('nothing but the person starts a closed chat again', () => {
+  it.each(['claude-code', 'native', 'antigravity'] as const)('%s · a window looking again by itself starts nothing; the person opening it does', async (kind) => {
+    const x = await setup(kind);
+    const { tab } = await x.watch();
+    const open = x.rc.instanceOf(tab)!; x.rc.close(tab); await x.on('B', () => x.dev.B.svc.userClosedChat(x.chat, open));
+    await W.until(() => x.a.running().length === 0, 'closed on A', 60_000);
+    // what a re-point, or the open that follows a move, does
+    const auto = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), false);
+    await W.elapse(60_000, 1_000);
+    expect(x.a.running(), 'no program').toEqual([]);
+    expect(auto.state).not.toBe('live');
+    auto.close();
+    const by = await x.watch();
+    await W.until(() => x.a.running().length === 1, 'the person opening it starts it', 60_000);
+    expect(by.proxy.state).toBe('live');
+  }, 180_000);
+
+  // two real computers: chats moved there and back, closed on the running one, came back a second later because a request from the other's view was still on its way
+  it.each(['claude-code', 'native', 'antigravity'] as const)('%s · a request already on its way when the running side closes starts nothing', async (kind) => {
+    const x = await setup(kind);
+    const { proxy } = await x.watch();
+    const [s] = x.a.running(); const open = x.a.app.instanceOf!(s)!;
+    const late = onDevice('B', () => proxy.call('session:get-meta', {})).catch(() => undefined);
+    await x.a.destroy(s); await x.on('A', () => x.dev.A.svc.userClosedChat(x.chat, open));
+    await W.elapse(60_000, 1_000); await late;
+    expect(x.a.running()).toEqual([]);
+  }, 180_000);
+
+  // a view made by an older build says nothing about what it saw: its calls (late ones included) never start a program
+  it('a request that does not say what it saw starts nothing', async () => {
+    const x = await setup('native');
+    const { proxy } = await x.watch();
+    x.a.die(x.first); await W.elapse(5_000, 500);
+    (proxy as unknown as { forgetSeen(): void }).forgetSeen();
+    const call = (): Promise<unknown> => x.on('B', () => proxy.call('session:get-meta', {}));
+    await call();
+    await W.elapse(30_000, 1_000);
+    expect(x.a.running()).toEqual([]);
+  }, 180_000);
+});
 
 describe('a chat closed around a restart of its program is closed everywhere', () => {
   it.each(CASES)('$kind · closed from the $from · $when the restart', async ({ kind, from, when }: { kind: Kind; from: From; when: When }) => {

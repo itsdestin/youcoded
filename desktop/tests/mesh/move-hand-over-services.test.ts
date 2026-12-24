@@ -79,7 +79,8 @@ describe('the device a chat leaves, whoever started the move', () => {
     await W.until(() => shown.length >= 1, 'A opened a watch of the chat on B in the same window', 30_000);
     expect(shown[0].windowId).toBe(7);
     bRuns();   // B's window resumes the chat under the id the engine gave
-    await W.until(() => proxies[0].state === 'live', 'A\'s tab is a live watch once B runs the chat', 40_000);
+    // (the latest view: A's own look starts nothing on B, so an ask made before B's session was up is asked again)
+    await W.until(() => proxies.at(-1)!.state === 'live', 'A\'s tab is a live watch once B runs the chat', 40_000);
     void A;
   }, 180_000);
 

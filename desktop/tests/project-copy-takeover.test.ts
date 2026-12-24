@@ -15,6 +15,11 @@ describe('takeOverWhenCopied', () => {
   it('a copy that was stopped or failed leaves the chat where it is and asks the engine nothing', async () => {
     const d = deps({ copyEnded: async () => 'ended' }); expect(await takeOverWhenCopied(d)).toEqual({ kind: 'stayed' }); expect(d.continueHere).not.toHaveBeenCalled();
   });
+  it('a chat closed while its files were copied is not taken over or started', async () => {
+    const d = deps({ tabOpen: async () => false }); expect(await takeOverWhenCopied(d)).toEqual({ kind: 'stayed' });
+    expect(d.continueHere).not.toHaveBeenCalled(); expect(d.resume).not.toHaveBeenCalled();
+  });
+
   it('a refused takeover (no Claude sign-in) is reported by name, AFTER the copy, and nothing is resumed', async () => {
     const d = deps({ continueHere: vi.fn(async () => ({ ok: false as const, failure: { reason: 'signed-out' as const } })) });
     expect(await takeOverWhenCopied(d)).toEqual({ kind: 'refused', failure: { reason: 'signed-out' } }); expect(d.resume).not.toHaveBeenCalled();

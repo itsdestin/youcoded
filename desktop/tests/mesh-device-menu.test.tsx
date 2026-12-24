@@ -144,7 +144,7 @@ describe('moving a chat that runs here to another device', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
     expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone' });
-    expect(openChat).toHaveBeenCalledWith('claude-code:abc');
+    expect(openChat).toHaveBeenCalledWith('claude-code:abc', true);
     expect(openChat.mock.invocationCallOrder[0]).toBeLessThan(destroy.mock.invocationCallOrder[0]);
   });
   it('a refusal leaves this copy alone and shows the standard error with Try again, naming the reason', async () => {
@@ -218,7 +218,7 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
-    expect(moveChat).toHaveBeenCalledTimes(2); expect(openChat).toHaveBeenCalledWith('claude-code:abc');
+    expect(moveChat).toHaveBeenCalledTimes(2); expect(openChat).toHaveBeenCalledWith('claude-code:abc', true);
   });
   it('OK closes the popup but the move stays waiting; reopening shows the wait; Cancel from there drops it and nothing ever moves', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
