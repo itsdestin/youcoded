@@ -3,9 +3,9 @@
 // WHY (Destin, manager-chat E-1): he runs several features at once and comes back to a question not knowing which piece
 // of work it belongs to, what it needs from him, or how much it matters. So the bigger job leads, not the chat's name,
 // and every card says why it exists, where it is, what each choice leads to, and how much it asks of him.
-// `?inbox=full|short|jobs|away` picks the drawing.
-import React from 'react';
-import { Button, Chip, Pill, TextInput } from '../ui';
+// `?inbox=full|short|jobs|away|snooze|snoozed|reset` picks the drawing.
+import React, { useState } from 'react';
+import { Button, Chip, Menu, MenuItem, Pill, TextInput } from '../ui';
 import { ChipRow } from '../marketplace/FactChips';
 import { Bar, Glyph, Heading } from './InboxParts';
 import { COLD, type ColdCard } from './inbox-drawing';
@@ -45,7 +45,17 @@ function Choices({ c }: { c: ColdCard }) {
     </div>
   );
 }
-function OpenCard({ c, story, job }: { c: ColdCard; story: boolean; job: boolean }) {
+const TIMES = ['30 minutes', '1 hour', '3 hours', '6 hours', '12 hours', '1 day'];
+function Snooze({ open: startOpen }: { open: boolean }) {
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <Menu open={open} onOpenChange={setOpen} align="right" label="Snooze for" className="min-w-32 z-20"
+      trigger={<Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>Snooze</Button>}>
+      {TIMES.map((t) => <MenuItem key={t} onSelect={() => {}}>{t}</MenuItem>)}
+    </Menu>
+  );
+}
+function OpenCard({ c, story, job, snoozing = false }: { c: ColdCard; story: boolean; job: boolean; snoozing?: boolean }) {
   return (
     <div className="bg-panel border border-edge rounded-lg p-4 flex flex-col gap-4 card-raised">
       <div className="flex items-start gap-3">
@@ -64,7 +74,7 @@ function OpenCard({ c, story, job }: { c: ColdCard; story: boolean; job: boolean
         <Button variant="secondary" size="sm">Open chat</Button>
         <Button variant="secondary" size="sm">{story ? 'Ask about this' : 'Catch me up'}</Button>
         <span className="flex-1" />
-        <Button variant="secondary" size="sm">Later</Button>
+        <Snooze open={snoozing} />
       </div>
     </div>
   );
@@ -85,9 +95,11 @@ function Row({ c, job }: { c: ColdCard; job: boolean }) {
 
 export function ColdCards({ view }: { view: string }) {
   const jobs = [...new Set(COLD.map((c) => c.job))];
+  const grouped = view === 'jobs' || view === 'snooze' || view === 'snoozed' || view === 'reset';
+  const hidden = (c: ColdCard) => (view === 'snoozed' || view === 'reset') && c.id === 'c1';
   return (
     <>
-      <div className="-mb-3"><Bar count={COLD.length} /></div>
+      <div className="-mb-3"><Bar count={COLD.filter((c) => !hidden(c)).length} /></div>
       {view === 'away' && (
         <div className="bg-panel border border-edge rounded-lg p-4 flex flex-col gap-3 card-raised">
           <div className="text-sm font-medium text-fg">You were last here 5 weeks ago</div>
@@ -95,17 +107,28 @@ export function ColdCards({ view }: { view: string }) {
           <div className="flex items-center gap-2"><Button variant="secondary" size="sm">See what finished</Button><span className="flex-1" /><Button size="sm">Start with sign-ups</Button></div>
         </div>
       )}
-      {view === 'jobs' ? jobs.map((j) => {
-        const cards = COLD.filter((c) => c.job === j);
+      {grouped ? jobs.map((j) => {
+        const cards = COLD.filter((c) => c.job === j && !hidden(c));
+        if (cards.length === 0) return null;
         return (
           <section key={j} className="flex flex-col gap-3">
             <div className="flex flex-col gap-0.5"><Heading>{j}</Heading><span className="px-1 text-xs text-fg-muted">{cards[0].project}</span></div>
-            {cards.map((c) => (c === COLD[0] ? <OpenCard key={c.id} c={c} story job={false} /> : <Row key={c.id} c={c} job={false} />))}
+            {cards.map((c) => (c === COLD[0] ? <OpenCard key={c.id} c={c} story job={false} snoozing={view === 'snooze'} /> : <Row key={c.id} c={c} job={false} />))}
           </section>
         );
       }) : (
         <section className="flex flex-col gap-3">
           {COLD.map((c, i) => (i === 0 && view !== 'away' ? <OpenCard key={c.id} c={c} story={view === 'full'} job /> : <Row key={c.id} c={c} job />))}
+        </section>
+      )}
+      {view === 'snoozed' && (
+        <section className="flex flex-col gap-3">
+          <Heading count={1}>Snoozed</Heading>
+          <div className="bg-panel border border-edge rounded-lg px-4 py-3 flex items-center gap-3 card-raised">
+            <Glyph kind="question" />
+            <span className="min-w-0 flex-1 flex flex-col gap-0.5"><span className="text-sm font-medium text-fg truncate">{COLD[0].job}</span><span className="text-xs text-fg-2 truncate">{COLD[0].ask}</span><span className="text-xs text-fg-muted">Back at 4:30 PM</span></span>
+            <Button variant="secondary" size="sm">Bring back now</Button>
+          </div>
         </section>
       )}
     </>

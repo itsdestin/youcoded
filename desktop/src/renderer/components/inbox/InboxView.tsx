@@ -124,7 +124,7 @@ export function InboxView({ chatRoom = 0 }: { chatRoom?: number }) {
     <div className="scroll-mask absolute inset-0 overflow-y-auto" style={chatRoom ? { paddingRight: chatRoom } : undefined}>
       <ScreenMark name="inbox" />
       <div className={`w-full ${wide} mx-auto px-4 py-6 flex flex-col gap-6`}>
-        {v === 'full' || v === 'short' || v === 'jobs' || v === 'away' ? <ColdCards view={v} /> : v === 'notes' ? <Notes /> : v === 'stopped' ? (
+        {v && ['full', 'short', 'jobs', 'away', 'snooze', 'snoozed', 'reset'].includes(v) ? <ColdCards view={v} /> : v === 'notes' ? <Notes /> : v === 'stopped' ? (
           <section className="flex flex-col gap-3">{STOPPED.map((i) => <FullCard key={i.id} item={i} />)}</section>
         ) : (
           <>

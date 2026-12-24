@@ -151,6 +151,11 @@ export function loadFixture(
         };
         state = chatReducer(state, confirm);
         actions.push(confirm);
+      } else if (parsed.type === 'marker' && typeof parsed.label === 'string') {
+        // A plain divider line in the conversation, drawn by the app's own marker.
+        const action: ChatAction = { type: 'MODEL_SWITCH_MARKER', sessionId, markerId: `fixture-marker-${actions.length}`, label: parsed.label, timestamp: FIXTURE_T0 + actions.length * 1000 };
+        state = chatReducer(state, action);
+        actions.push(action);
       } else if (parsed.type === 'turn_complete' && parsed.optIn === 'stepLimit' && opts.providerError !== 'step-limit') {
         // `?providerError=step-limit` only: a turn that stopped at its step limit (Keep going row).
         continue;

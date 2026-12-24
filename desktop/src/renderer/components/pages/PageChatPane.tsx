@@ -103,14 +103,14 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
           </Tooltip>
           {/* WHY here and not a line under each reply (Undo round, Destin picked "versions"): changes still land at once,
               and taking one back is a trip to this list, like any version history. */}
-          <Tooltip text="Earlier versions of this page" placement="bottom">
+          {page.home.kind !== 'builtin' && <Tooltip text="Earlier versions of this page" placement="bottom">
             <Button size="icon-sm" variant="ghost" aria-label={`Earlier versions of ${page.name}`} aria-expanded={popover === 'versions'}
               onClick={() => toggle('versions')} className="w-7 h-7"><VersionsGlyph /></Button>
-          </Tooltip>
-          <Tooltip text="New chat" placement="bottom">
+          </Tooltip>}
+          {page.home.kind === 'builtin' ? <Button size="sm" variant="secondary" onClick={onNewChat}>Reset</Button> : <Tooltip text="New chat" placement="bottom">
             <Button size="icon-sm" variant="ghost" aria-label={`New chat about ${page.name}`} disabled={status === 'starting'}
               onClick={() => { setPopover(null); onNewChat(); }} className="w-7 h-7"><PlusGlyph /></Button>
-          </Tooltip>
+          </Tooltip>}
           <Tooltip text="Hide the chat" placement="bottom">
             <Button size="icon-sm" variant="ghost" aria-label={`Hide the chat about ${page.name}`} onClick={onHide} className="w-7 h-7">
               <HideDownGlyph />
