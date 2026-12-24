@@ -208,6 +208,8 @@ const STATE_VERSION = 1;
 const RING_GAP_MS = 500;
 /** The pace for what goes to or comes from the relay itself, beside the ones per device. */
 const RELAY = 'relay';
+const SMALL_PAGES = 4;
+const SMALL_REPLY_BYTES = 16 * 1024;
 export class Link {
   readonly #o: LinkOptions;
   readonly budget: SendBudget;
@@ -649,21 +651,25 @@ export class Link {
   private position(group: string): number {
     return Math.max(this.#soft.get(group) ?? 0, this.#cursors.get(group) ?? 0);
   }
-  #pageTurn: Promise<unknown> = Promise.resolve();
-  /** One page of stored messages from the relay. WHY one at a time and sized to the link (bulk-pace.ts): a reply holds back every message the relay has for this device behind it. */
-  private fetchPage(group: string): Promise<{ cursor: number; res: Awaited<ReturnType<Carrier['fetchAfter']>> }> {
-    const run = this.#pageTurn.then(async () => {
-      const pace = this.pace('in', RELAY); const max = pace.batchBytes(FETCH_PAGE_BYTES);
-      const ticket = pace.take(max, true) as PaceTicket; const cursor = this.position(group);
-      try {
-        const res = await this.#o.carrier.fetchAfter(group, cursor, max);
-        const bytes = res.frames.reduce((n, f) => n + f.bytes.length, 0);
-        if (bytes) { ticket.resize(bytes); ticket.arrived(); } else ticket.done();   // (an empty answer says nothing about the link's speed)
-        return { cursor, res };
-      } catch (e) { ticket.done(); throw e; }
-    });
-    this.#pageTurn = run.catch(() => undefined /* benign: the caller gets this failure from `run`; the chain only keeps order */);
-    return run;
+  #pagesOut = 0;
+  /** The last reply was next to nothing: most groups a device asks about after joining have nothing, or a line. */
+  #pagesSmall = false;
+  readonly #pageWaiting: Array<() => void> = [];
+  /** One page of stored messages from the relay. WHY sized to the link (bulk-pace.ts) and one at a time while there is much to fetch: a reply holds back every message the relay has for this device behind it. While replies are
+   *  tiny a few go at once, each asking for its share: one round trip each made joining with thousands of chats half as long again. */
+  private async fetchPage(group: string): Promise<{ cursor: number; res: Awaited<ReturnType<Carrier['fetchAfter']>> }> {
+    while (this.#pagesOut >= (this.#pagesSmall ? SMALL_PAGES : 1)) await new Promise<void>((resolve) => this.#pageWaiting.push(resolve));
+    this.#pagesOut++;
+    const pace = this.pace('in', RELAY); const max = Math.ceil(pace.batchBytes(FETCH_PAGE_BYTES) / (this.#pagesSmall ? SMALL_PAGES : 1));
+    const ticket = pace.take(max, true) as PaceTicket; const cursor = this.position(group);
+    try {
+      const res = await this.#o.carrier.fetchAfter(group, cursor, max);
+      const bytes = res.frames.reduce((n, f) => n + f.bytes.length, 0);
+      if (bytes) { ticket.resize(bytes); ticket.arrived(); } else ticket.done();   // (an empty answer says nothing about the link's speed)
+      this.#pagesSmall = !res.more && bytes <= SMALL_REPLY_BYTES;
+      return { cursor, res };
+    } catch (e) { ticket.done(); this.#pagesSmall = false; throw e; }
+    finally { this.#pagesOut--; for (const next of this.#pageWaiting.splice(0)) next(); }
   }
   private async syncOnce(group: string): Promise<void> {
     if (this.#stopped) return;
