@@ -1591,7 +1591,10 @@ export class MeshService {
     if (this.#newer.has(chat)) { await this.endMarked(chat); return; }
     // WHY not Claude Code: its restart is seen when the new file it writes is adopted; a built-in chat writes on in its own record, so a session that starts now has read it
     if (byKind(kindOfChatId(chat), { 'claude-code': false, native: true, antigravity: true })) this.#oldSession.delete(chat);
-    const to = await this.runsElsewhere(chat); if (to) await this.#handOver?.learned(chat, to); else this.#endOwed.add(chat); }
+    const to = await this.runsElsewhere(chat); if (to) { await this.#handOver?.learned(chat, to); return; }
+    this.#endOwed.add(chat);
+    // WHY not left to the first thing the session says: until then a view from when the chat ran elsewhere still names that device
+    const here = meshHost()?.sessionIdForChat(chat); if (here) await this.adoptWatches(chat, here); }
   /** The screen is told first, so it keeps the tab. WHY ended: its program (a reply, or background work) must not go on writing to a chat another device may run. Waiting messages are kept first. */
   private async endMarked(chat: string): Promise<void> {
     const app = this.o.sessions ?? moveHost();
