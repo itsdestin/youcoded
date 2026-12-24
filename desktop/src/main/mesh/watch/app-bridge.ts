@@ -31,8 +31,17 @@ export interface MeshHostApp {
    * app's own teardown, and drops those opens from Welcome back, so a device that was off does not offer them as open when it is back.
    */
   closeChat?(chatId: string, instances: readonly string[]): Promise<void>;
-  /** A close of this open has been applied here and nothing is starting. */
-  forgetOpen?(token: string): void;
+  /** This computer's record of the chat's latest open (session-opens.ts), or null when it has none. */
+  latestOpen?(chatId: string): Promise<string | null>;
+  /** While on, what starts for this chat is its latest open and not a new one. */
+  restarting?(chatId: string, on: boolean): void;
+  /** The chat moved to another device. */
+  forgetOpen?(chatId: string): void;
+  /** A person sent this session a message; `by` is the paired device it came from, or 'here'. */
+  noteSaid?(sessionId: string, by: string): void;
+  /** How many messages a person has sent in the session's open. */
+  saidOf?(sessionId: string): number;
+  usedSince?(chatId: string, open: string, seen: number, closer: string): Promise<boolean>;
   /** Which OPEN of a live session this is (a token minted when the session started; a restart or a re-open is a new one), or null. */
   instanceOf?(sessionId: string): string | null;
   /** This session's terminal screen as drawn (for the look-only view on another device), or null when it has none. */

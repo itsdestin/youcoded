@@ -1,33 +1,90 @@
-// Which OPEN of a chat a running session is, and which chat a session runs. Destin: closing a chat closes it on every device, always; a close names the open it saw.
+// The OPENS of chats this computer runs. One rule (Destin: closing a chat closes it on every device, always; nothing but the person brings it back):
+// this computer keeps each chat's LATEST open on disk; a close names one open and ends that one only; a person's opening is a new one; a message restarting a program that died by itself continues the same one.
+import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
-export function createSessionOpens(conversationOf: (sessionId: string) => string) {
-  /** Running sessions that were asked for their token. */
-  const live = new Map<string, { token: string; conversation: string }>();
-  /** Programs that ended by themselves, by conversation: started again, the chat is still the same open. */
-  const died = new Map<string, string>();
+/** A chat's latest open, how many messages a person has sent in it, and the number of the last one each sender sent. */
+export interface OpenRecord { open: string; said: number; by: Record<string, number> }
+/** Conversation id -> its record. `ready` resolves once what was saved before has been read. */
+export interface OpenStore { get(conversation: string): OpenRecord | undefined; set(conversation: string, record: OpenRecord): void; delete(conversation: string): void; ready?(): Promise<void> }
+
+/** Read once, written whole after a change, never blocking the app. `failed` is told: an unwritten record costs a view its "this was closed" answer after a restart, never a chat. */
+export function fileOpenStore(file: () => string, failed: (cause: unknown) => void): OpenStore {
+  const KEPT = 2_000;
+  const all = new Map<string, OpenRecord>();
+  /** Forgotten before the file was read: not to be brought back by it. */
+  const gone = new Set<string>();
+  const read = (async (): Promise<void> => {
+    try {
+      // (what was recorded while this was being read is newer than the file)
+      for (const [c, o] of Object.entries(JSON.parse(await fs.promises.readFile(file(), 'utf8')) as Record<string, OpenRecord>)) if (!all.has(c) && !gone.has(c)) all.set(c, o);
+    } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') failed(cause); }
+  })();
+  /** One write at a time, each of everything known when it starts. */
+  let saving = read;
+  const save = (): void => {
+    saving = saving.then(async () => {
+      try { const to = file(); await fs.promises.writeFile(`${to}.tmp`, JSON.stringify(Object.fromEntries(all))); await fs.promises.rename(`${to}.tmp`, to); } catch (cause) { failed(cause); }
+    });
+  };
   return {
-    /** A token minted the first time it is asked for, kept until the session ends. */
+    get: (c) => all.get(c),
+    // (most recently written last; the oldest are let go: a chat with no record counts as not closed, and nothing starts by itself on that)
+    set(c, r) { gone.delete(c); all.delete(c); all.set(c, r); if (all.size > KEPT) all.delete(all.keys().next().value as string); save(); },
+    delete(c) { gone.add(c); if (all.delete(c)) save(); },
+    ready: () => read,
+  };
+}
+
+/**
+ * A conversation id as the chat knows itself: a chat that moved back runs under a second id there, and everything kept per chat is kept under its own. Applied where a session
+ * is turned into a conversation (ipc-handlers.ts), so no reader has to translate.
+ */
+export function chatsOwnId(conversation: string, keyFor: ((kind: 'claude-code', id: string) => string) | undefined): string {
+  const keyed: unknown = keyFor?.('claude-code', conversation);
+  return typeof keyed === 'string' ? keyed.slice('claude-code:'.length) : conversation;
+}
+export function createSessionOpens(conversationOf: (sessionId: string) => string, store: OpenStore) {
+  /** Running sessions and the open each one is. */
+  const live = new Map<string, string>();
+  /** The name each running session is recorded under: a new Claude Code session has a temporary one until the program reports in. */
+  const under = new Map<string, string>();
+  /** Conversations being restarted by a message: what starts is the latest open, not a new one. */
+  const restarting = new Set<string>();
+  return {
+    /** The open this session is. Called when it starts and again when its conversation is learned, so the record is under the chat's own id. */
     instanceOf(sessionId: string): string {
-      let s = live.get(sessionId);
-      if (!s) {
-        const conversation = conversationOf(sessionId);
-        // WHY the dead program's token is taken up: a watcher that saw it may close the chat before it has heard of the new one, and that close must end this session
-        live.set(sessionId, (s = { token: died.get(conversation) ?? randomUUID(), conversation }));
-        died.delete(conversation);
+      const conversation = conversationOf(sessionId);
+      let open = live.get(sessionId);
+      if (!open) {
+        open = (restarting.has(conversation) ? store.get(conversation)?.open : undefined) ?? randomUUID();
+        live.set(sessionId, open);
       }
-      return s.token;
+      const before = under.get(sessionId);
+      const moved = before !== undefined && before !== conversation && store.get(before)?.open === open ? store.get(before)! : null;
+      if (moved) store.delete(before!);
+      under.set(sessionId, conversation);
+      if (store.get(conversation)?.open !== open) store.set(conversation, moved ?? { open, said: 0, by: {} });
+      return open;
     },
-    peek: (sessionId: string): string | undefined => live.get(sessionId)?.token,
-    /** Somebody closed or moved it: that open is over for good. */
-    closed(sessionId: string): void { live.delete(sessionId); },
-    /** The program ended by itself. */
-    exited(sessionId: string): void {
-      const s = live.get(sessionId); if (!s) return;
-      live.delete(sessionId);
-      const now = conversationOf(sessionId); died.set(now !== sessionId ? now : s.conversation, s.token);
+    peek: (sessionId: string): string | undefined => live.get(sessionId),
+    /** The session ended, however it did. The record stays: it is what a later close or message is judged against. */
+    ended(sessionId: string): void { live.delete(sessionId); under.delete(sessionId); },
+    latest: async (conversation: string): Promise<string | undefined> => { await store.ready?.(); return store.get(conversation)?.open; },
+    /** A person sent this session a message (`by`: the paired device it came from, or this one). Counted in the same step as the send. */
+    said(sessionId: string, by: string): void {
+      const conversation = conversationOf(sessionId); const r = store.get(conversation);
+      if (r && r.open === live.get(sessionId)) store.set(conversation, { open: r.open, said: r.said + 1, by: { ...r.by, [by.slice(0, 16)]: r.said + 1 } });
     },
-    /** A close of this open has been applied and nothing is starting: a later start is a new open. */
-    forget(token: string): void { for (const [c, t] of died) if (t === token) died.delete(c); },
+    saidIn(sessionId: string): number { return store.get(conversationOf(sessionId))?.said ?? 0; },
+    /** Did somebody other than `closer` send a message in this open after the `seen`-th? Then a close made without knowing of it does not end the chat. */
+    usedSince: async (conversation: string, open: string, seen: number, closer: string): Promise<boolean> => {
+      await store.ready?.();
+      const r = store.get(conversation);
+      return r?.open === open && Object.entries(r.by).some(([by, n]) => by !== closer && n > seen);
+    },
+    restarting(conversation: string, on: boolean): void { if (on) restarting.add(conversation); else restarting.delete(conversation); },
+    /** The chat moved to another device: that one keeps its record now. */
+    forget(conversation: string): void { store.delete(conversation); },
   };
 }

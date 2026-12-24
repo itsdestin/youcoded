@@ -353,6 +353,8 @@ export type MeshNewChatStartResult = { ok: true; sessionId?: string; chatId: str
  * "Run it there" (watching deck 2, T-3..T-5). `to` is the device id (hex) the chat should run on; the chat is named by `chatId` or by the `version` the window watches.
  * `moveFacts` asks what is TRUE about this move right now (only what the app can know); `moveChat` does it. The window ends its own copy of the chat and opens the other device's.
  */
+/** Names the chat one of the three ways a move does. */
+type MeshCancelRequest = { chatId?: string; version?: string; sessionId?: string };
 export type MeshMoveRequest = { /** Only for `moveChat`: the other device runs it without the project's files. */ talk?: boolean; chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string;
   /** Only for `moveChat`: a Claude Code model alias the person picked because the other device lacks the chat's own model; the other device starts the chat on it. */ model?: string;
   /** Only for `moveChat`: an assistant chat's model, picked from the other device's own list (`targetModels`). */ binding?: { providerId: string; modelId: string } };
@@ -471,6 +473,7 @@ export interface MeshChannelTypes {
   'mesh:delete-second-version': { request: MeshResumeVersionRequest; response: MeshAck };
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
+  'mesh:cancel-move': { request: MeshCancelRequest; response: MeshAck };
   'mesh:new-chat-offer': { request: { device: string }; response: MeshNewChatOfferResult };
   'mesh:new-chat-start': { request: MeshNewChatStartRequest; response: MeshNewChatStartResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
@@ -539,6 +542,8 @@ export interface MeshBridge {
   moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult>;
   /** Ask another device that is on to take the chat over. The caller then ends its own copy and opens the chat there. */
   moveChat(req: MeshMoveRequest): Promise<MeshMoveResult>;
+  /** The person pressed Cancel while a move or a "continue here" was still on its way. */
+  cancelMove(req: MeshCancelRequest): Promise<MeshAck>;
   /** What another device that is on can start a new chat with. Optional like the upload. */
   newChatOffer?(device: string): Promise<MeshNewChatOfferResult>;
   /** Start a new chat on another device and show it here, watched. */

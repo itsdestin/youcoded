@@ -322,6 +322,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       if (m === 'failed') return { ok: false, failure: { reason: 'no-answer' } };
       return { ok: true, chatId: 'claude-code:wb-1' };
     },
+    cancelMove: async () => ({ ok: true }),
     notices: async () => pending,
     ackNotices: async (keys) => { pending = pending.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
     onNoticesChanged: () => () => {},

@@ -148,6 +148,7 @@ export const nativeChannels: MainChannelDef[] = [
   // Answers {status:'sent'|'queued'|'failed'} for truthful bubbles; send() never throws.
   defineChannel({
     name: IPC.NATIVE_SEND, kind: 'handle', peerAllowed: true, scope: 'session',
+    personSaid: () => true,
     // A watched chat: the message (its attachments already uploaded to the device running it) goes there. Never to a local runtime, which has no such session.
     watched: ({ sessionId, text, attachments, sendId }) => ifWatched(sessionId, (w, id) => w.nativeSend(id, String(text ?? ''), textPaths(attachments), typeof sendId === 'string' && sendId ? sendId : `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`)),
     // A moving chat takes no NEW message, from a window, a phone or a paired device: the words stay in the box and the sentence names the device.

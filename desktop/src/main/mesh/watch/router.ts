@@ -34,12 +34,14 @@ export interface HostSessionPort {
   hostEntryOf(version: string): string | null;
   /** Which running session serves this chat now (a new one after any restart, same id or not), or null when none runs. Absent = never changes. */
   openKeyOf?(version: string): string | null;
+  /** How many messages a person has sent in the open that is running. */
+  saidOf?(version: string): number | undefined;
   /** The snapshot a watcher is filled from (the OpenReply of session-open.ts, as plain data). */
-  open(version: string, seen?: string, wake?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean }>;
+  open(version: string, wake?: boolean, old?: boolean, send?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
   /** The chat's terminal screen as drawn, or null when it has none here. `gen` only moves when the screen may have changed. Absent = no terminal is shown to others. */
   terminal?(version: string): (WatchScreen & { gen: number }) | null;
   /** Do a channel call as `peer`. Only called after the router's own checks and the closed-schema check. */
-  call(peer: PeerContext, version: string, channel: string, payload: unknown, seen?: string): Promise<unknown>;
+  call(peer: PeerContext, version: string, channel: string, payload: unknown, old?: boolean): Promise<unknown>;
   /** A local note naming the device, for the host's own window (S-13). */
   note?(peer: PeerContext, version: string, what: string): void;
   /** Write a finished, checked upload on this device; answer its path. Absent = uploads are refused. Throws an error with `refusal` to name why. */
@@ -157,6 +159,14 @@ export class SessionRouter {
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
   dropDevice(deviceHex: string): void { this.#terms.forgetDevice(deviceHex); for (const set of [...this.#watchers.values(), ...this.#waiting.values()]) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
   private dropUpload(key: string): void { this.#uploads.get(key)?.timer?.cancel(); this.#uploads.delete(key); }
+  /** A person closed this chat and no program of it is left: every view of it is told, so its tab closes. */
+  sayClosed(isThisChat: (version: string) => boolean): void {
+    for (const version of new Set([...this.#watchers.keys(), ...this.#waiting.keys()])) {
+      if (!isThisChat(version)) continue;
+      for (const d of new Set([...(this.#watchers.get(version) ?? []), ...(this.#waiting.get(version) ?? [])])) this.send(d, K.no, { version, reason: 'closed' } satisfies NoBody);
+      this.#watchers.delete(version); this.#waiting.delete(version); this.#served.delete(version);
+    }
+  }
   chatMoved(version: string): void {
     this.#served.delete(version); this.#waiting.delete(version);
     const set = this.#watchers.get(version);
@@ -183,7 +193,8 @@ export class SessionRouter {
     if (!set || set.size === 0 || !hostEntry) return;
     const json = JSON.stringify(push.payload ?? null);
     if (json.length > MAX_EVENT_JSON) { this.log('live-event-too-big', { n: seq }); return; }
-    for (const d of set) this.send(d, K.live, { version, hostEntry, n: seq, type: push.type, json });
+    const said = this.#o.port.saidOf?.(version);
+    for (const d of set) this.send(d, K.live, { version, hostEntry, n: seq, type: push.type, json, ...(said === undefined ? {} : { said }) });
   }
 
   /** Link frames of the watching kinds come here (the service calls this from its onFrame for group "live"). Returns false for a kind that is not ours. */
@@ -202,6 +213,8 @@ export class SessionRouter {
     return true;
   }
 
+  /** Devices whose build is from before "only a person starts a chat" (wire.ts protocol 3): their asks never start one, and they are told to update instead of being left with "not sent". */
+  readonly #old = new Set<string>();
   /**
    * A watch follows the CHAT, not one running session: when the chat runs as another session than its watchers were filled from (the program died
    * and something started it again, a restart by a message or a setting), they are all filled again, unasked. True when that was started.
@@ -232,19 +245,22 @@ export class SessionRouter {
     let set = this.#watchers.get(a.version);
     if (!set) this.#watchers.set(a.version, (set = new Set()));
     set.add(from);
-    await this.fill(a.version, [from], a.seen, a.wake);
+    if (a.proto < 3) this.#old.add(from); else this.#old.delete(from);
+    await this.fill(a.version, [from], a.wake, a.send);
   }
 
   /** Read the chat once and fill each of `devices` from it. */
-  private async fill(version: string, devices: string[], seen?: string, wake?: boolean): Promise<void> {
+  private async fill(version: string, devices: string[], wake?: boolean, send?: boolean): Promise<void> {
     // (read BEFORE the snapshot: a restart during the read is then seen as a change and filled again)
     const before = this.#o.port.openKeyOf?.(version) ?? '';
-    const opened = await this.#o.port.open(version, seen, wake);
+    const opened = await this.#o.port.open(version, wake, devices.length === 1 && this.#old.has(devices[0]), send);
     const set = this.#watchers.get(version);
     const no = (reason: NoBody['reason']): void => { for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason } satisfies NoBody); } };
     const hostEntry = this.#o.port.hostEntryOf(version);
     if (!hostEntry) return no('not-hosted');
     if (!opened.ok) {
+      // (a view of something closed is not waited for: its tab closes)
+      if (opened.refused) return no(opened.refused);
       let w = this.#waiting.get(version);
       if (!w) this.#waiting.set(version, (w = new Set()));
       for (const d of devices) w.add(d);
@@ -291,11 +307,13 @@ export class SessionRouter {
     }
     this.#o.port.note?.(peer, c.version, c.channel);
     try {
-      const result = await this.#o.port.call(peer, c.version, c.channel, verdict.payload, c.seen);
+      const result = await this.#o.port.call(peer, c.version, c.channel, verdict.payload, this.#old.has(from));
       this.send(from, K.result, { callId: c.callId, ok: true, json: JSON.stringify(result ?? null) });
     } catch (e) {
       // the host's own handler failed: say that it did, never what is inside (no invented cause)
       this.log('call-failed', { channel: c.channel });
+      const why = refusalOf(e);
+      if (why === 'closed' || why === 'too-old') { this.#watchers.get(c.version)?.delete(from); this.send(from, K.no, { version: c.version, reason: why } satisfies NoBody); }
       // a host check that has its own name (an attachment outside the allowed folders) is passed on by that name; anything else stays the general word
       refuse(refusalOf(e) ?? 'host-error');
     }

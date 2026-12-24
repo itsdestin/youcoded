@@ -517,6 +517,9 @@ mesh.batteryExemptionStatus | invoke mesh:battery-exemption-status {} | = | = | 
 mesh.cancelFetchProject#0 | invoke mesh:fetch-project-cancel  | = | = | =
 mesh.cancelFetchProject#1 | invoke mesh:fetch-project-cancel "s0" | = | = | =
 mesh.cancelFetchProject#2 | invoke mesh:fetch-project-cancel {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.cancelMove#0 | invoke mesh:cancel-move  | = | = | =
+mesh.cancelMove#1 | invoke mesh:cancel-move "s0" | = | = | =
+mesh.cancelMove#2 | invoke mesh:cancel-move {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.chats | invoke mesh:chats  | = | = | =
 mesh.continueHere#0 | invoke mesh:continue-here  | = | = | =
 mesh.continueHere#1 | invoke mesh:continue-here "s0" | = | = | =

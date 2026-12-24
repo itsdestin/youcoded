@@ -421,7 +421,9 @@ export class MeshDevicesUi {
     if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
     const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
-    const r = await app.show(look || stillWanted ? svc.watchChat(f.device, version, false) : svc.watchChat(f.device, version), o);
+    const proxy = look || stillWanted ? svc.watchChat(f.device, version, false) : svc.watchChat(f.device, version);
+    const r = await app.show(proxy, o);
+    if (!r.ok && proxy.chatClosed) return { ok: false, reason: 'closed' };
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
@@ -625,6 +627,10 @@ export class MeshDevicesUi {
       }
     }
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
+    // the window starts the chat itself, so the wait for the files beside it is asked here
+    if ((await svc.filesInPlace?.(chatId)) === false) return fail('chat-arriving');
+    // closed while it was on its way: the window must not start it
+    if (svc.closedSince?.(chatId, svc.pressBegan?.(chatId))) return { ok: false, failure: { reason: 'cancelled' } };
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
@@ -822,6 +828,13 @@ export class MeshDevicesUi {
     const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;
     return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row && !answered && await this.#svc.projectNeedsSync(row), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
+  /** Cancel: the chat named stays where it is, unless it has been handed over already. */
+  cancelMove(req: { chatId?: string; version?: string; sessionId?: string }): MeshAck {
+    const svc = this.#svc;
+    const chat = req.chatId ?? (req.version && /^[0-9a-f]{2,128}$/.test(req.version) ? svc.chatOfVersion(req.version) : undefined) ?? (req.sessionId ? meshHost()?.chatIdForSession(req.sessionId) : undefined);
+    if (chat) svc.cancelMove(chat);
+    return { ok: true };
+  }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
     log('INFO', 'Mesh', 'move pressed');
@@ -981,7 +994,7 @@ export class MeshDevicesUi {
   /** The chat a watched version belongs to (or null): the window knows only the version. */
   chatOfVersion(version: string): string | null { return this.#svc.chatOfVersion(version); }
   /** The person closed this chat: every device closes it (service.userClosedChat). */
-  userClosedChat(chatId: string, open: string): Promise<void> { return this.#svc.userClosedChat(chatId, open); }
+  userClosedChat(chatId: string, open: string, said?: number): Promise<void> { return this.#svc.userClosedChat(chatId, open, said); }
   watchChat(hostDevice: string, version: string, byPerson?: boolean): SessionProxy { return this.#svc.watchChat(hostDevice, version, byPerson); }
   deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {

@@ -359,6 +359,7 @@ export class RemoteChats {
    */
   private afterState(e: Entry, s: string): void {
     if (s !== 'not-hosted' && s !== 'gone') return;
+    if (e.proxy.chatClosed) { this.#d.info?.('close: closed the tab (the device running the chat says this one was closed)'); this.close(e.sessionId); return; }
     void (async () => {
       if (await this.closeIfEnded(e)) return;
       if (s === 'not-hosted') await this.repoint(e);
@@ -390,6 +391,7 @@ export class RemoteChats {
         // WHY the slow looks wait while the window is hidden (review E5) and do not use up their tries meanwhile: nothing is lost, the tab only comes back when it is looked at
         if (i >= fast && this.#d.untilVisible) { e.ended ??= new AbortController(); await this.#d.untilVisible([...e.windows], e.ended.signal); if (this.#by.get(e.sessionId) !== e) return; }
         const r = await reopen(e.version, w);
+        if (!r.ok && r.reason === 'closed') { this.#d.info?.('watch re-point: the chat was closed there, closing the tab'); this.close(e.sessionId); return; }
         if (r.ok) {
           // WHY (review fix): closing the old watch used to throw away the sends typed here that the device never confirmed, so a message in doubt just vanished. They are handed to the
           // re-opened watch as "in doubt" (shown with the existing "did not confirm" strip). Never resent: the person decides.
@@ -605,6 +607,8 @@ if (r.state === 'sent') {
   versionOf(sessionId: string): string | null { return this.#by.get(sessionId)?.version ?? null; }
   /** Which open of the chat on the running device this tab shows (the snapshot names it), or null when not known. */
   instanceOf(sessionId: string): string | null { return this.#by.get(sessionId)?.latest?.hostInstance ?? null; }
+  /** How far this tab's view has seen its chat (proxy.ts `said`). */
+  saidOf(sessionId: string): number | undefined { return this.#by.get(sessionId)?.proxy.said; }
   /**
    * The person closed this chat on another device: close this window's tab of it, exactly as a tab closed by hand does (SESSION_DESTROYED), but ONLY when the tab shows one of the named opens. WHY: a tab that
    * shows a newer open (the chat was started again since) is not the thing that was closed. The Mesh names chats `runtime:id` and a watched tab carries the id of the session that runs the chat.
@@ -617,7 +621,9 @@ if (r.state === 'sent') {
       if (this.#d.chatOfVersion?.(e.version) !== chatId && e.sessionId !== id) continue;
       tabs++;
       const shown = e.latest?.hostInstance ?? null;
-      if (shown && instances.includes(shown)) { this.#d.info?.(`close: closed the tab (the person closed this open on another device; open ${shown.slice(0, 8)})`); this.close(e.sessionId); }
+      // WHY asked and not closed while the running device answers: only it knows whether somebody has used the chat since that close was made
+      if (shown && instances.includes(shown) && e.proxy.state === 'live') e.proxy.ask();
+      else if (shown && instances.includes(shown)) { this.#d.info?.(`close: closed the tab (the person closed this open on another device; open ${shown.slice(0, 8)})`); this.close(e.sessionId); }
       else this.#d.info?.(`close: left the tab open (${shown ? 'it shows a different open than the one closed' : 'its open is not known'})`);
     }
     if (tabs === 0) this.#d.info?.('close: no tab for this chat here');
