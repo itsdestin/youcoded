@@ -107,6 +107,8 @@ export type BecomeHostResult =
   | { outcome: 'kept-own-file'; file: string; why: 'reaches-takeover-point' | 'differs' }
   | { outcome: 'not-host-by-takeover' }
   /** Not possible yet; named. Looked at again by the service. */
+  /** The chat has not one line: there is no transcript to put anywhere, and a session started here is the chat. */
+  | { outcome: 'nothing-said' }
   | { outcome: 'waiting'; why: string };
 
 export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<BecomeHostResult> {
@@ -187,6 +189,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   // the source of the file: this device's own copy when it already holds the point (it may hold more), otherwise the takeover child forked from the previous host's copy
   let src = own; let createdChild = false;
   if (!src) {
+    if (!theirs && atLines === 0 && !existing) return { outcome: 'nothing-said' };
     if (!theirs) return { outcome: 'waiting', why: 'the chat lines up to the takeover point are not on this device yet' };
     const desc = d.rep.describe(theirs.wire)!;
     const child = deriveForkId(theirs.wire, atLines, atHash, token);
@@ -207,6 +210,9 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
       await write(Buffer.concat(got));
     }
   };
+
+  // WHY never 'waiting': no line carries a project folder, so it would wait for good, and the session open here would take nothing (no empty file either: Claude Code refuses an id that already has one)
+  if (total === 0 && !existing) return { outcome: 'nothing-said' };
 
   if (mode === 'beside') {
     const j = bound as AliasJournal;
