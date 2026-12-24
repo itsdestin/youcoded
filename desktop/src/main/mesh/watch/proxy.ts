@@ -82,13 +82,14 @@ export class WatchClient {
   readonly #proxies = new Map<string, SessionProxy>(); // by version
   constructor(o: ClientOptions) { this.#o = o; this.clock = o.clock ?? realClock; }
   get options(): ClientOptions { return this.#o; }
-  /** Start (or reuse) watching `version`, hosted by `hostDevice` (hex). */
-  watch(hostDevice: string, version: string): SessionProxy {
+  /** Start (or reuse) watching `version`, hosted by `hostDevice` (hex). `byPerson`: somebody opened it just now, so the host may start a program for it even though it was closed. */
+  watch(hostDevice: string, version: string, byPerson = false): SessionProxy {
     const have = this.#proxies.get(version);
-    if (have && have.hostDevice === hostDevice && have.state !== 'closed') return have;
+    if (have && have.hostDevice === hostDevice && have.state !== 'closed') { if (byPerson) { have.wake = true; have.ask(); } return have; }
     have?.close();
     const p = new SessionProxy(this, hostDevice, version);
     this.#proxies.set(version, p);
+    p.wake = byPerson;
     p.ask();
     return p;
   }
@@ -165,12 +166,20 @@ export class SessionProxy {
   }
 
   /** Ask the host for a (fresh) snapshot. Used at the start, after a gap, and after the host comes back. */
+  /** Which open of the chat this view last showed. */
+  #seen: string | undefined;
+  #saw(): { seen?: string } { return this.#seen ? { seen: this.#seen } : {}; }
+  /** A person's opening, not yet answered. Spent by the first answer: a later ask of this view speaks only of what it saw. */
+  wake = false;
+  #asking(): { seen?: string; wake?: true } { return { ...this.#saw(), ...(this.wake ? { wake: true as const } : {}) }; }
+  /** Tests only: a view that says nothing about what it saw. */
+  forgetSeen(): void { this.#seen = undefined; this.wake = false; }
   ask(): void {
     if (this.#state === 'closed') return;
     if (this.#state !== 'update-needed') this.set('connecting');
     this.#snap = null;
     this.#awaitingSnapTimer?.cancel();
-    const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion });
+    const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
     // no answer in time (or the link could not send): the host is not reachable now. Say so, and keep listening for its heartbeat to ask again.
     this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#o.snapTimeoutMs ?? 5000) : 0);
   }
@@ -215,6 +224,8 @@ export class SessionProxy {
     if (!reply.ok) { this.set('gone'); return; }
     this.#n = reply.headSeq;
     this.#hostSessionId = reply.hostSessionId ?? this.#hostSessionId;
+    this.#seen = (reply as { hostInstance?: string }).hostInstance ?? this.#seen;
+    this.wake = false;
     this.set('live');
     // a fresh fill (the host came back): it has forgotten who was looking
     if (this.#term.on) this.#sayTerm(true);
@@ -300,7 +311,7 @@ export class SessionProxy {
         // WHY a quiet re-ask (a restarted host never beats to a watcher it has forgotten, and the one ask sent when its device came back can
         // reach it before it is ready): without this the watcher would say "offline" forever after the host app restarts. It sends no state
         // change of its own, so a host that really is off shows no flicker; a host that answers fills the view and the state turns live.
-        if (++this.#offlineTicks % OFFLINE_RETRY_TICKS === 0) this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion });
+        if (++this.#offlineTicks % OFFLINE_RETRY_TICKS === 0) this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
         return;
       }
       this.#offlineTicks = 0;
@@ -385,7 +396,7 @@ export class SessionProxy {
     if (json.length > 290_000) return Promise.resolve({ state: 'not-sent', reason: 'too-big', keepText: true });
     const callId = newCallId();
     return new Promise<SendResult>((resolve) => {
-      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json });
+      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json, ...this.#saw() });
       if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
       const timer = this.#c.clock.setTimeout(() => {
         this.#calls.delete(callId);

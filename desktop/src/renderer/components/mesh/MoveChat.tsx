@@ -176,7 +176,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       });
       return r === 'stopped' ? { ok: false as const, failure: { reason: 'cancelled' as const } } : r;
     },
-    openChat: (chatId) => bridge()!.openChat(chatId),
+    openChat: (chatId) => bridge()!.openChat(chatId, true),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
     carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
     destroyOld: () => { void window.claude.session.destroy(sessionId, { only: watch ? 'view' : 'running' }); },

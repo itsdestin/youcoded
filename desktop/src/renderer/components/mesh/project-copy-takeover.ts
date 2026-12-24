@@ -8,6 +8,8 @@ export interface TakeoverDeps {
   chat: string;
   /** Resolves when the copy of this chat has ended: 'done' (every file is here) or 'ended' (stopped or failed: the chat stays where it is). */
   copyEnded(): Promise<'done' | 'ended'>;
+  /** Is the tab the person asked from still there? Absent: there was none. */
+  tabOpen?(): Promise<boolean>;
   continueHere(): Promise<MeshContinueResult>;
   /** The window's own resume of the chat under the engine's answer; true once the local chat started. */
   resume(t: MeshResumeTarget, sessionId: string): Promise<boolean>;
@@ -28,6 +30,8 @@ export type TakeoverOutcome = { kind: 'moved' } | { kind: 'stayed' } | { kind: '
 /** After the copy: move the chat here if the engine's gate allows it. Never touches the copy itself. */
 export async function takeOverWhenCopied(d: TakeoverDeps): Promise<TakeoverOutcome> {
   if ((await d.copyEnded()) !== 'done') return { kind: 'stayed' };
+  // the person closed the chat while its files were copied: the copy is kept, the chat stays closed
+  if (d.tabOpen && !(await d.tabOpen())) return { kind: 'stayed' };
   let r: MeshContinueResult;
   try {
     // WHY it waits (DECISIONS §4, a waiting move is never a hard block): a reply still being written on the other device only means "not yet". Ask again until it is idle, then the move goes on by itself.

@@ -249,15 +249,15 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
  */
 export function withOnDemandStart<P extends {
   hostEntryOf(version: string): string | null;
-  open(version: string): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean }>;
-  call(peer: never, version: string, channel: string, payload: unknown): Promise<unknown>;
-}>(base: P, d: { chatOf(version: string): string | null; hosted(chat: string): string | null; ensure(chat: string): Promise<boolean>; /** did the last start of it here fail? */ failed?(chat: string): boolean }): P {
+  open(version: string, seen?: string, wake?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean }>;
+  call(peer: never, version: string, channel: string, payload: unknown, seen?: string): Promise<unknown>;
+}>(base: P, d: { chatOf(version: string): string | null; hosted(chat: string): string | null; /** `by`: who is asking (watch/wire.ts AskBody) */ ensure(chat: string, by: { seen?: string; wake?: boolean }): Promise<boolean>; /** did the last start of it here fail? */ failed?(chat: string): boolean }): P {
   return {
     ...base,
     hostEntryOf: (v: string) => { const c = d.chatOf(v); return base.hostEntryOf(v) ?? (c ? d.hosted(c) : null); },
-    open: async (v: string) => { const c = d.chatOf(v); // WHY not after a failed start: looking at a chat must not start it behind the back of the box that says it would not start (Try again there does)
-      if (c && d.hosted(c) && !d.failed?.(c) && !(await d.ensure(c))) return { ok: false as const, gone: true }; return base.open(v); },
-    call: async (peer: never, v: string, channel: string, payload: unknown) => { const c = d.chatOf(v); if (c && d.hosted(c)) await d.ensure(c); return base.call(peer, v, channel, payload); },
+    open: async (v: string, seen?: string, wake?: boolean) => { const c = d.chatOf(v); // WHY not after a failed start: looking at a chat must not start it behind the back of the box that says it would not start (Try again there does)
+      if (c && d.hosted(c) && !d.failed?.(c) && !(await d.ensure(c, { seen, wake }))) return { ok: false as const, gone: true }; return base.open(v); },
+    call: async (peer: never, v: string, channel: string, payload: unknown, seen?: string) => { const c = d.chatOf(v); if (c && d.hosted(c)) await d.ensure(c, { seen }); return base.call(peer, v, channel, payload); },
   };
 }
 

@@ -999,9 +999,9 @@ session.control#2 | invoke session:claude-control {"sessionId":{"sessionId":"s",
 session.create#0 | invoke session:create  | = | = | =
 session.create#1 | invoke session:create "s0" | = | = | =
 session.create#2 | invoke session:create {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
-session.destroy#0 | invoke session:destroy {"sessionId":"<undefined>","userClose":false} | = | = | =
-session.destroy#1 | invoke session:destroy {"sessionId":"s0","userClose":false} | = | = | =
-session.destroy#2 | invoke session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"userClose":false} | = | = | =
+session.destroy#0 | invoke session:destroy {"sessionId":"<undefined>","userClose":false,"only":"<undefined>"} | = | = | =
+session.destroy#1 | invoke session:destroy {"sessionId":"s0","userClose":false,"only":"<undefined>"} | = | = | =
+session.destroy#2 | invoke session:destroy {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"userClose":false,"only":"<undefined>"} | = | = | =
 session.forgetReopen#0 | invoke session:forget-reopen {"ids":"<undefined>"} | = | = | =
 session.forgetReopen#1 | invoke session:forget-reopen {"ids":"s0"} | = | = | =
 session.forgetReopen#2 | invoke session:forget-reopen {"ids":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

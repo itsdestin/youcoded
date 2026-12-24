@@ -31,6 +31,9 @@ export interface MeshHostAppDeps {
   instanceOf?(sessionId: string): string | null;
   /** A line for the app log at INFO (ids and words only). */
   info?(line: string): void;
+  /** Sessions started to resume a Claude Code conversation: [session id, conversation id]. They are that chat from the start, before the program has reported in. */
+  resuming?(): Iterable<readonly [string, string]>;
+  forgetOpen?(token: string): void;
   /** Drop one open (by its token) from the Welcome back offer, the screen that lists chats to reopen after a restart. */
   forgetWelcomeBack?(instance: string): void;
   broadcast(channel: string, payload: unknown): void;
@@ -64,6 +67,7 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
         'claude-code': () => {
           // WHY a positive test: the other kinds' ids sit in the same map as Claude Code's, and `!== 'native'` took one for a Claude Code chat.
           for (const [desktopId, claudeId] of d.claudePairs()) if (claudeId === id && d.isLive(desktopId) && isClaudeCode(d.providerOf(desktopId))) return desktopId;
+          for (const [desktopId, claudeId] of d.resuming?.() ?? []) if (claudeId === id && !d.claudeIdOf(desktopId) && d.isLive(desktopId) && isClaudeCode(d.providerOf(desktopId))) return desktopId;
           return null;
         },
       })();
@@ -75,13 +79,14 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
       if (!kind) return null;   // no Mesh id: nothing about this session is listed or sent
       // (the assistant's and Antigravity's conversation id IS the app's session id)
       if (byKind(kind, { 'claude-code': false, native: true, antigravity: true })) return `${kind}:${sessionId}`;
-      const claude = d.claudeIdOf(sessionId);
+      const claude = d.claudeIdOf(sessionId) ?? [...(d.resuming?.() ?? [])].find(([s]) => s === sessionId)?.[1];
       return claude ? `claude-code:${claude}` : null;
     },
     // Destin: closing a chat on any device closes it everywhere. WHY the app's own teardown (destroySession): it is exactly what the chat's own X runs, so a reply being written is stopped the same way and the
     // chat stays on disk and in the Resume list. WHY only a live session whose OPEN is named (instanceOf): a close names the open it saw, so a session started since (a resume on another device, a move) is never touched.
     // WHY Welcome back is cleared by open even with no live session: a device that was off when the chat was closed must not offer that open as still open when it comes back.
     instanceOf: (sessionId) => d.instanceOf?.(sessionId) ?? null,
+    forgetOpen: (token) => d.forgetOpen?.(token),
     async closeChat(chatId, instances) {
       const live = this.sessionIdForChat(chatId);
       const liveOpen = live ? d.instanceOf?.(live) ?? null : null;
