@@ -292,6 +292,8 @@ const SIDE_CATCH_UP_MS = 10_000;
 /** The first answer of a fetch ahead of a move: sooner, because the screen's Cancel works only once it says the chat is still arriving. */
 const SIDE_FIRST_ANSWER_MS = 5_000;
 const SIDE_AHEAD_TRIES = 3;
+/** Failures that asking again can mend. The others (above all: the other device is missing a file itself) would only keep the move waiting. */
+const SIDE_PASSING: ReadonlySet<string> = new Set(['offline', 'no-answer', 'cut', 'verify-failed', 'busy', 'cancelled', 'error']);
 const CLOSED_PREFIX = 'closed:';
 const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
@@ -2007,7 +2009,7 @@ export class MeshService {
   /** Fetches of the files beside a chat that a start is waiting for, by chat; `entry` is the hand-over that began it, `until` when the start stops waiting. */
   readonly #sideComing = new Map<string, { entry: string; done: boolean; until: number; gone: Promise<void> }>();
   /** Fetches made before a hand-over, by chat. `ok`: everything came. */
-  readonly #sideAhead = new Map<string, { since: number; tries: number; doneAt?: number; ok: boolean; gone: Promise<void>; stop: AbortController }>();
+  readonly #sideAhead = new Map<string, { since: number; tries: number; doneAt?: number; ok: boolean; passing: boolean; gone: Promise<void>; stop: AbortController }>();
   private async waited(gone: Promise<void>, ms: number): Promise<void> {
     let t: { cancel(): void } | undefined;
     await Promise.race([gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, ms); })]);
@@ -2018,14 +2020,14 @@ export class MeshService {
     let ahead = this.#sideAhead.get(chat);
     if (ahead?.doneAt !== undefined && this.now() - ahead.doneAt > SIDE_AHEAD_KEPT_MS) ahead = undefined;
     // (a fetch that failed is made again a few times: one dropped connection must not send the chat over without its files)
-    const again = !!ahead && ahead.doneAt !== undefined && !ahead.ok && ahead.tries < SIDE_AHEAD_TRIES && this.now() - ahead.since < SIDE_AHEAD_LIMIT_MS;
+    const again = !!ahead && ahead.doneAt !== undefined && ahead.passing && ahead.tries < SIDE_AHEAD_TRIES && this.now() - ahead.since < SIDE_AHEAD_LIMIT_MS;
     const first = !ahead;
     if (!ahead || again) {
       const from = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
       if (!from || from === toHex(this.id.deviceId) || !this.#side) return true;
-      const next = { since: ahead?.since ?? this.now(), tries: (ahead?.tries ?? 0) + 1, doneAt: undefined as number | undefined, ok: false, gone: Promise.resolve(), stop: new AbortController() };
+      const next = { since: ahead?.since ?? this.now(), tries: (ahead?.tries ?? 0) + 1, doneAt: undefined as number | undefined, ok: false, passing: false, gone: Promise.resolve(), stop: new AbortController() };
       next.gone = this.#side.prefetchSideFiles(chat, from, next.stop.signal)
-        .then((r) => { next.ok = r.ok; }, () => undefined /* benign: said by the fetch itself */).finally(() => { next.doneAt = this.now(); });
+        .then((r) => { next.ok = r.ok; next.passing = !r.ok && SIDE_PASSING.has(r.reason); }, () => undefined /* benign: said by the fetch itself */).finally(() => { next.doneAt = this.now(); });
       this.#sideAhead.set(chat, ahead = next);
     }
     // WHY a limit under the screen's own: after it the move goes ahead, and the start waits for what is left
@@ -2033,7 +2035,7 @@ export class MeshService {
       await this.waited(ahead.gone, first ? this.o.sideFirstAnswerMs ?? SIDE_FIRST_ANSWER_MS : SIDE_FILES_ANSWER_MS);
       if (ahead.doneAt === undefined) return false;
     }
-    return ahead.doneAt === undefined || ahead.ok || ahead.tries >= SIDE_AHEAD_TRIES || this.now() - ahead.since >= SIDE_AHEAD_LIMIT_MS;
+    return ahead.doneAt === undefined || !ahead.passing || ahead.tries >= SIDE_AHEAD_TRIES || this.now() - ahead.since >= SIDE_AHEAD_LIMIT_MS;
   }
   /** Helpers' work and attachments, fetched before the program starts. False: still coming, so the start waits. After the limit it goes on; the fetch does too. */
   private async sideFilesBeforeStart(chat: string, waitMs: number, began?: { entry: string; from: string }): Promise<boolean> {

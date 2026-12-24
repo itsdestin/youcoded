@@ -203,6 +203,16 @@ describe('a slow disk on the device a chat moves to', () => {
     expect(await move()).toEqual({ ok: true });
     expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
   }, 300_000);
+  it('a chat opened there just before, whose request was never answered, does not keep it "still arriving"', async () => {
+    const { w, c, move } = await moveWithFile(0);
+    disk.silent = c;
+    const version = (await w.dev.B.svc.chats()).find((r) => r.chatId === c)!.mainVersion;
+    onDevice('B', () => w.dev.B.svc.watchChat(w.id('A'), version));
+    await W.elapse(5_000, 1_000);
+    expect(disk.silent, 'the opened chat asked').toBeNull();
+    expect(await move()).toEqual({ ok: true });
+    expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
+  }, 300_000);
   it('a long one: "still arriving" with the chat left where it was, and it moves once the file is there', async () => {
     const { w, c, move } = await moveWithFile(90_000);
     expect(await move()).toEqual({ ok: false, reason: 'chat-arriving' });
