@@ -43,13 +43,15 @@ final class OfficeTests: XCTestCase {
     private func open(_ name: String, _ port: Int, inApp: Bool) -> Bool {
         name_ = (inApp ? "app-" : "safari-") + name; page = port
         let more = "&open=1&officePort=\(port + 1000)"
+        _ = json("http://127.0.0.1:\(port + 1000)/__forget")
         if inApp { app = XCUIApplication(); app.launchEnvironment = ["PORT": "\(port)", "MORE": more]; app.launch() }
-        else { app = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari"); app.open(URL(string: "http://127.0.0.1:\(port)/?mode=workbench&child=1&scenario=default&who=safari\(more)")!) }
+        else { app = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari"); app.terminate(); app.launch(); Thread.sleep(forTimeInterval: 6); app.open(URL(string: "http://127.0.0.1:\(port)/?mode=workbench&child=1&scenario=default&who=safari\(more)")!) }
         let end = Date().addingTimeInterval(150)
         while Date() < end { let e = editor(); if e["drawn"] as? Bool == true, e["at"] != nil { break } }
         Thread.sleep(forTimeInterval: 5)
-        snap("open")
-        return editor(0)["at"] != nil
+        let s = snap("open")
+        if s["at"] == nil { print("LAB \(name_) stuck pages=\(s["pages"] ?? "") served=\(s["served"] ?? "") waiting=\(s["waiting"] ?? "") events=\(s["events"] ?? "")") }
+        return s["at"] != nil
     }
     /// Touches a known place in the editor and compares it with what the editor felt.
     private func aim(_ x: CGFloat, _ y: CGFloat) {

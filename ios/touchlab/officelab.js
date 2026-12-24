@@ -1,10 +1,14 @@
 ;(function () {
   // Reports the editor's own view of the selection, its menu and its typing box (the app's page cannot see in here).
   var events = [], wired = null, last = null;
+  ['log', 'warn', 'error'].forEach(function (k) { var was = console[k]; console[k] = function () { if (k !== 'log') events.push(k + ' ' + [].join.call(arguments, ' ').slice(0, 200)); return was.apply(console, arguments); }; });
+  window.addEventListener('error', function (e) { events.push('error ' + (e.message || (e.target && (e.target.src || e.target.href)))); }, true);
+  window.addEventListener('unhandledrejection', function (e) { events.push('rejected ' + String(e.reason).slice(0, 200)); });
+  function pages(w) { try { return { at: w.location.pathname, ready: w.document.readyState, api: !!w.Asc, scripts: w.document.scripts.length, inner: [].map.call(w.frames, pages) }; } catch (e) { return String(e); } }
   function find(w) { try { var a = (w.Asc && w.Asc.editor) || w.editor; if (a && a.asc_registerCallback) return { w: w, a: a }; for (var i = 0; i < w.frames.length; i++) { var r = find(w.frames[i]); if (r) return r; } } catch (e) { } return null; }
   function box(r) { return [r.left, r.top, r.right, r.bottom].map(Math.round); }
   setInterval(function () {
-    var f = find(window), s = { events: events, last: last, inner: [innerWidth, innerHeight], drawn: !!window.__ycDrawn };
+    var f = find(window), s = { events: events, last: last, inner: [innerWidth, innerHeight], drawn: !!window.__ycDrawn, pages: pages(window) };
     if (f) {
       var d = f.w.document, a = f.a;
       if (wired !== d) { wired = d; ['touchstart', 'touchend', 'touchcancel', 'contextmenu', 'focusin', 'focusout', 'copy', 'input', 'click'].forEach(function (n) {
