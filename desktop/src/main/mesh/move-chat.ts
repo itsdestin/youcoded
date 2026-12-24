@@ -50,10 +50,14 @@ export interface MoveWish {
   start: boolean;
   /** Not a move: a question about, or the start of, a copy of the chat's project onto the target. Answered as `project-missing` with the answer as its detail. */
   copy?: CopyStep;
+  /** Set only for a chat with no message yet: the target starts it new, under the same id, with these. */
+  fresh?: FreshChat;
 }
+/** A chat with no message yet has nothing in the store to say where and how it runs, so the device running it says so with the move. `cwd` null: "No folder". */
+export interface FreshChat { cwd: string | null; model: string | null; mode: string | null; effort: string | null; fast: boolean | null }
 export type CopyStep = 'facts' | 'start' | 'combine' | 'apart' | 'status' | 'stop';
 const COPY_STEPS: readonly string[] = ['facts', 'start', 'combine', 'apart', 'status', 'stop'];
-interface AskBody { id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; mdl: string; talk: boolean; start: boolean; copy?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
+interface AskBody { id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; mdl: string; talk: boolean; start: boolean; copy?: string; fresh?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
 interface AnswerBody { id: string; ok: boolean; reason?: string; num?: string; /** `cannot-start`: what the program said */ detail?: string }
 const FIN = /^[0-9a-f]{2,128}\.[0-9]{1,10}\.[0-9a-f]{64}$/;
 const finText = (f: FinalCopy): string => `${f.v}.${f.lines}.${f.hash}`;
@@ -72,11 +76,20 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 const bool = (v: unknown, what: string): boolean => { if (typeof v !== 'boolean') throw new MeshCryptoError('malformed', what); return v; };
 
 function copyStep(v: unknown): string { const s = asText(v, 'copy', 8); if (!COPY_STEPS.includes(s)) throw new MeshCryptoError('malformed', 'copy'); return s; }
+const FRESH_MAX = 4_000;
+function parseFresh(s: string): FreshChat {
+  let v: Partial<FreshChat>;
+  try { v = JSON.parse(s) as Partial<FreshChat>; } catch { throw new MeshCryptoError('malformed', 'fresh'); }
+  const str = (x: unknown): string | null => { if (x !== null && typeof x !== 'string') throw new MeshCryptoError('malformed', 'fresh'); return x; };
+  if (!v || typeof v !== 'object' || (v.fast !== null && typeof v.fast !== 'boolean')) throw new MeshCryptoError('malformed', 'fresh');
+  return { cwd: str(v.cwd), model: str(v.model), mode: str(v.mode), effort: str(v.effort), fast: v.fast };
+}
+function freshText(v: unknown): string { const s = asText(v, 'fresh', FRESH_MAX); parseFresh(s); return s; }
 function parseAsk(body: unknown): AskBody {
   return guard(() => {
-    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'role', 'check', 'to', 'num', 'prov', 'mdl', 'talk', 'start', 'copy', 'fin', 'entry'], 'move.ask');
+    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'role', 'check', 'to', 'num', 'prov', 'mdl', 'talk', 'start', 'copy', 'fresh', 'fin', 'entry'], 'move.ask');
     const role = asText(m.role, 'role', 16); if (!ROLES.includes(role)) throw new MeshCryptoError('malformed', 'role');
-    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }) };
+    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }) };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
@@ -98,6 +111,8 @@ export type PortAnswer = { ok: true } | { ok: false; reason: MoveRefusal; detail
 
 /** What this device is asked to do, as the owner or as the target. */
 export interface MoveTargetPort {
+  /** Where and how a chat with no message yet runs; null for a chat that has messages (its own file says it). */
+  fresh?(chat: string): Promise<FreshChat | null>;
   /** Which device the control log names as running the chat NOW ('pending': not settled), read fresh. Throws when it cannot be read. */
   hostNow(chat: string): Promise<string | null>;
   // ---- the owner
@@ -224,7 +239,7 @@ export class ChatMover {
   private async call(to: string, r: { id: string; chat: string; role: MoveRole; check: boolean; to?: string; num?: string; fin?: FinalCopy; entry?: string; wish: MoveWish }, o: { tries?: number; waitMs?: number; limitMs?: number } = {}): Promise<AnswerBody | null | 'offline'> {
     const tries = o.tries ?? this.#o.tries ?? 3; const waitMs = o.waitMs ?? this.#o.waitMs ?? 6000;
     const until = this.now() + (o.limitMs ?? WORKING_LIMIT_MS);
-    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}) };
+    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.wish.fresh ? { fresh: JSON.stringify(r.wish.fresh) } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}) };
     let sentOnce = false; let silent = 0;
     while (silent < tries && this.now() < until) {
       const answer = this.listen(r.id, waitMs);
@@ -272,7 +287,8 @@ export class ChatMover {
       const stays = this.stays(chat); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
       this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
-      return await this.giveHeld(id, chat, to, check, wish, asker);
+      const fresh = await p.fresh?.(chat);
+      return await this.giveHeld(id, chat, to, check, fresh ? { ...wish, fresh } : wish, asker);
     } catch (e) {
       this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' });
       return no(id, e instanceof Error && e.message === 'behind' ? 'chat-checking' : 'error');
@@ -292,8 +308,8 @@ export class ChatMover {
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : { id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why };
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
-    // WHY refused: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer
-    if (fin && fin.lines === 0) return no(id, 'error');
+    // WHY refused without `fresh`: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer (only one that can be started new under its id moves)
+    if (fin && fin.lines === 0 && !w.fresh) return no(id, 'error');
     const first = await this.askReady(to, chat, fin, check, w);
     if (first) return refused(first);
     if (check) { const num = this.newId(); bounded(this.#numbers, num, { chat, at: this.now() }); return { id, ok: true, num }; }
@@ -352,7 +368,7 @@ export class ChatMover {
   }
   private async doAsk(from: string, a: AskBody): Promise<AnswerBody> {
     const p = this.#o.port;
-    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.copy ? { copy: a.copy as CopyStep } : {}) };
+    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.fresh ? { fresh: parseFresh(a.fresh) } : {}), ...(a.copy ? { copy: a.copy as CopyStep } : {}) };
     if (a.role === 'give') {
       if (a.to === NONE) return no(a.id, 'error');
       if (!a.check) {

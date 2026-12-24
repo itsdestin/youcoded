@@ -2,7 +2,7 @@
 // `makeMoveHost` over a recording stand-in for the session manager. Device B asks, then watches what A started.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { createPublish } from '../../src/main/publish';
 import { SessionRecords } from '../../src/main/session-record';
@@ -14,9 +14,13 @@ import { newChatWish } from '../../src/main/mesh/watch/policy';
 import { NO_FOLDER_CWD } from '../../src/shared/no-folder';
 import type { MeshNewChatWish } from '../../src/shared/mesh-devices-types';
 import { serviceWorld } from './service-world';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { mergeMeshRows } from '../../src/main/mesh/browse-rows';
+import { setActiveMeshUi } from '../../src/main/mesh/active';
+import { bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); bindMeshHost(null); bindMoveHost(null); bindMeshWatcher(null); setActiveMeshUi(null); await W?.stopAll(); });
 
 const CONVERSATION = '7a1d0c52-1b2e-4c3d-9e8f-0a1b2c3d4e5f';
 const CHAT = `claude-code:${CONVERSATION}`;
@@ -29,6 +33,8 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
   const publish = createPublish({ records, toWindows: () => undefined, toSockets: () => undefined, toMesh: (sid, seq, push) => notifyPublish(sid, seq, push) });
   const started: Array<{ opts: Record<string, unknown>; own: NewChatOwn }> = []; const ended: string[] = [];
   const live = new Set<string>();
+  const resumed: Array<{ opts: Record<string, unknown>; own?: NewChatOwn }> = [];
+  let cwdNow: string | null = folder;
   bindMeshHost({
     sessionIdForChat: (c) => (c === CHAT && live.has('app-1') ? 'app-1' : null),
     chatIdForSession: (s) => (s === 'app-1' && live.has(s) && !o.silent ? CHAT : null),
@@ -42,12 +48,19 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
     deviceModes: async () => ({ effort: 'medium', fast: true }),
     createNewSession: async (opts, own) => { started.push({ opts, own }); live.add('app-1'); records.open('app-1'); return { id: 'app-1' }; },
     isLive: (id) => live.has(id),
+    createSession: async (opts, own) => { resumed.push({ opts, own }); live.add('app-1'); records.open('app-1'); return { id: 'app-1' }; },
+    sessionFacts: async () => ({ cwd: cwdNow, model: 'haiku', effort: 'high', fast: true }),
+    modeOf: () => 'plan',
+    holdWaiting: async () => undefined,
+    providerOf: () => 'claude',
+    keepModes: async () => undefined,
+    ownerOf: () => null,
     destroySession: async (id) => { ended.push(id); live.delete(id); return true; },
     newChatWaitMs: 300,
     busy: () => ({ reply: false, waiting: false }),
   };
   bindMoveHost(makeMoveHost(deps as MoveHostDeps));
-  return { publish, started, ended };
+  return { publish, started, ended, resumed, open: (cwd: string | null = folder) => { cwdNow = cwd; live.add('app-1'); records.open('app-1'); }, end: (id: string) => { live.delete(id); } };
 }
 
 async function setup(o: Parameters<typeof appOnA>[1] = {}) {
@@ -92,6 +105,89 @@ describe('starting a new chat on another device', () => {
     await W.until(async () => { const row = (await B.svc.chats()).find((x) => x.chatId === CHAT); return !!row && !row.empty && row.lines > 0 && row.hostDevice === a && row.versions.length === 1 && row.versions[0].version === version; }, 'B lists it as A\'s, one copy', 30_000);
     app.publish('app-1', 'transcript:event', { type: 'assistant-text', seq: 1, text: 'hello' });
     await W.until(() => got.some((g) => g.type === 'transcript:event'), 'the reply streams to B', 10_000);
+  }, 120_000);
+
+  const hostOf = async (svc: { chats(): Promise<Array<{ chatId: string; hostDevice: string; over?: true }>> }) => (await svc.chats()).find((x) => x.chatId === CHAT);
+  const noFileOn = (dir: string) => !fs.existsSync(path.join(dir, '-synthetic-project', `${CONVERSATION}.jsonl`)) && !(fs.readdirSync(dir, { recursive: true }) as string[]).some((f) => f.endsWith(`${CONVERSATION}.jsonl`));
+  const newStart = (folder: string) => [{ opts: expect.objectContaining({ cwd: folder, provider: 'claude', model: 'haiku', meshStart: true }), own: { mode: 'plan', effort: 'high', fast: true, conversationId: CONVERSATION } }];
+
+  it('a chat with nothing said moves like any other: started new there under the same id, with the same folder, model and modes', async () => {
+    const { A, B, app, a, folder } = await setup();
+    const b = B.svc.status().deviceId;
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
+    await W.until(async () => (await hostOf(B.svc))?.hostDevice === a, 'B knows the chat', 30_000);
+    expect(await settled(A.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: true });
+    expect(app.ended).toEqual(['app-1']);
+    expect(app.resumed).toEqual(newStart(folder));
+    expect(app.resumed[0].opts.resumeSessionId).toBeUndefined();
+    await W.until(async () => (await hostOf(A.svc))?.hostDevice === b, 'A sees it on B', 30_000);
+    await W.elapse(30_000, 1_000);
+    expect((await hostOf(A.svc))?.over).toBeUndefined();
+    expect(noFileOn(B.claudeDir)).toBe(true);
+  }, 120_000);
+
+  it('the watching device can bring such a chat to itself, and it is started there', async () => {
+    const { B, app, a, folder } = await setup();
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
+    await W.until(async () => (await hostOf(B.svc))?.hostDevice === a, 'B knows the chat', 30_000);
+    vi.spyOn(B.svc, 'devicesOnline').mockResolvedValue([a, B.svc.status().deviceId]);
+    vi.spyOn(B.svc, 'projectShared').mockReturnValue(true);
+    expect(await settled(new MeshDevicesUi(B.svc).continueHere({ chatId: CHAT }))).toEqual({ ok: true, sessionId: CONVERSATION, started: true });
+    expect(app.resumed).toEqual(newStart(folder));
+  }, 120_000);
+
+  it('a chat opened on a device and never typed in (never yet known to the others) moves too, also from "No folder"', async () => {
+    const { A, B, app } = await setup();
+    const b = B.svc.status().deviceId;
+    app.open(null);
+    // the confirmation popup's question comes first, and must not answer "no such chat"
+    expect(await settled(A.svc.moveChatTo(b, CHAT, true))).toEqual({ ok: true });
+    expect(await settled(A.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: true });
+    expect(app.resumed).toEqual(newStart(NO_FOLDER_CWD));
+  }, 120_000);
+
+  it('is listed on the other device only while it runs: once it ends with nothing said, there is no row', async () => {
+    const { B, app, a } = await setup();
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toMatchObject({ ok: true });
+    vi.spyOn(B.svc, 'devicesOnline').mockResolvedValue([a]);
+    const listed = async () => mergeMeshRows([], await new MeshDevicesUi(B.svc).chatFacts()).map((r) => r.sessionId);
+    await W.until(async () => (await listed()).includes(CONVERSATION), 'B lists the running chat', 30_000);
+    await app.end('app-1');
+    await W.until(async () => !(await listed()).includes(CONVERSATION), 'B stops listing it', 60_000);
+  }, 120_000);
+
+  it('a chat that started but could not be taken is ended again, and the asking device is told it did not start', async () => {
+    const { A, B, app, a } = await setup();
+    vi.spyOn(A.svc as never as { claimNewChat(chat: string): Promise<string | null> }, 'claimNewChat').mockRejectedValue(new Error('disk'));
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toEqual({ ok: false, reason: 'cannot-start' });
+    expect(app.ended).toEqual(['app-1']);
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toEqual({ ok: false, reason: 'cannot-start' });
+    expect(app.started).toHaveLength(1);
+  }, 120_000);
+
+  it('a tab that cannot be shown at once is shown by itself once it can be', async () => {
+    const { B, app, a } = await setup();
+    let can = false; const shown: string[] = [];
+    bindMeshWatcher({
+      // (one process here stands in for both devices: once A has started, its app is unbound so B does not take A's session for one of its own)
+      show: async () => { bindMoveHost(null); if (!can) return { ok: false as const, reason: 'host-offline' }; shown.push('tab'); return { ok: true as const, sessionId: 'watched-1' }; },
+    } as never);
+    vi.spyOn(B.svc, 'devicesOnline').mockResolvedValue([a]);
+    const ui = new MeshDevicesUi(B.svc); setActiveMeshUi(ui);
+    const r = await settled(ui.startChatOn(a, REQUEST, wish(), 1));
+    expect(r).toEqual({ ok: true, chatId: CHAT });
+    can = true;
+    await W.until(() => shown.length === 1, 'the tab appears with no one asking', 120_000);
+    expect(app.started).toHaveLength(1);
+  }, 180_000);
+
+  it('a folder that device never offered is refused without being looked at', async () => {
+    const { B, app, a } = await setup();
+    const seen = vi.spyOn(fs, 'existsSync'); const stat = vi.spyOn(fs.promises, 'stat');
+    const odd = '//someone.invalid/share/x';
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: odd })))).toMatchObject({ ok: false, reason: 'project-missing' });
+    expect([...seen.mock.calls, ...stat.mock.calls].filter((c) => String(c[0]).includes('someone.invalid'))).toEqual([]);
+    expect(app.started).toHaveLength(0);
   }, 120_000);
 
   it('asking again with the same request never starts a second chat, also after that device restarted', async () => {

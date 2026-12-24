@@ -41,6 +41,8 @@ interface ChatVersionRow {
   /** Other devices (hex) that last said they hold lines of this copy. WHY: the Resume list tells "arriving" (a holder is on) from "only on a device that is off" (chats-3 D-2). A claim only; never proof. */
   heldBy: string[];
 }
+/** The control-log flag for a chat that was started for another device and ended before anything was said. */
+export const NEVER_USED_FLAG = 'never-used';
 export interface ChatRow {
   chatId: string;
   runtime: MeshChatKind;
@@ -68,6 +70,8 @@ export interface ChatRow {
   flags: { priority?: boolean; complete?: boolean; [tag: `tag:${string}`]: boolean };
   /** A chat just started for another device with nothing said in it yet: nothing to resume, so lists add no row for it. */
   empty?: true;
+  /** Set with `empty` once the chat ended on its device without a message: there is nothing left to open. */
+  over?: true;
   /** The chat's main version is deleted (it stays listed so "Recently deleted" and restore can show it). */
   deleted: boolean;
   /** The chat's versions as the host-change rules see them (the main one and "Two versions"). `stableId` is what delete and restore name. */
@@ -174,7 +178,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
       ...(mainCopy ? { mainVersion: mainCopy.v.version } : {}),
       ...(needsContinue(mv) ? { needsContinue: needsContinue(mv) } : {}),
       state: checking ? 'checking' : 'ok',
-      ...(dec && !dec.control.summary && !(dec.control.title ?? main?.title) && list.length > 0 && !checking && (byChat.get(chatId) ?? []).every((x) => x.announced === 0) ? { empty: true as const } : {}),
+      ...(dec && !dec.control.summary && !(dec.control.title ?? main?.title) && list.length > 0 && !checking && (byChat.get(chatId) ?? []).every((x) => x.announced === 0) ? { empty: true as const, ...(dec.control.flags[NEVER_USED_FLAG] ? { over: true as const } : {}) } : {}),
       lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
       deleted: !!mv?.deleted,
       // WHY every flag, tags included (`tag:<id>`): only priority and complete were copied, so a tag set on one device never showed on another's list

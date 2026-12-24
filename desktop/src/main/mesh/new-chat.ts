@@ -39,6 +39,8 @@ interface NewChatPort {
   start(wish: MeshNewChatWish): Promise<NewChatStart>;
   /** Take the started chat as this device's own, so it can be watched at once. The version to watch, or null. */
   claim(chat: string): Promise<string | null>;
+  /** The chat could not be taken: end what was started, so nothing runs that the asking device was not given. */
+  abandon(chat: string): Promise<void>;
 }
 
 export type NewChatOutcome<T> = ({ ok: true } & T) | { ok: false; reason: MeshNewChatFailure; detail?: string };
@@ -185,15 +187,25 @@ export class NewChats {
       const record: NewChatRecord = { key, at: this.#o.now() };
       records.set(key, record);
       await this.persist(records);   // before the start; if this cannot be written, nothing is started (the caller answers cannot-start)
-      const started = await this.#o.port.start(wish);
-      if (!started.ok) record.result = started;
-      else {
-        const version = await this.#o.port.claim(started.chat);
-        record.result = version ? { ok: true, chat: started.chat, version } : { ok: false, reason: 'unknown-result' };
-      }
+      record.result = await this.startAndClaim(wish);
       await this.persist(records).catch(() => { this.#o.log?.('new-chat-record-failed'); /* benign: the answer is still sent; after a restart a repeat reads "unknown", never starts again */ });
       send(reply(record.result));
     } finally { this.#working.delete(key); }
+  }
+  private async startAndClaim(wish: MeshNewChatWish): Promise<NonNullable<NewChatRecord['result']>> {
+    const failed = (): { ok: false; reason: 'cannot-start' } => { this.#o.log?.('new-chat-failed'); return { ok: false, reason: 'cannot-start' }; };
+    let started: NewChatStart;
+    try { started = await this.#o.port.start(wish); } catch { return failed(); /* benign: said to the asking device */ }
+    if (!started.ok) return started;
+    let version: string | null = null;
+    try { version = await this.#o.port.claim(started.chat); } catch { this.#o.log?.('new-chat-claim-failed'); /* benign: ended and refused below */ }
+    if (version) return { ok: true, chat: started.chat, version };
+    await this.#o.port.abandon(started.chat).catch(() => { this.#o.log?.('new-chat-abandon-failed'); /* benign: it stays in this device's own open chats */ });
+    return failed();
+  }
+  /** The chats started here for other devices (as far back as the record goes). */
+  async startedChats(): Promise<string[]> {
+    return [...(await this.records()).values()].flatMap((r) => (r.result?.ok ? [r.result.chat] : []));
   }
   private records(): Promise<Map<string, NewChatRecord>> {
     return (this.#records ??= this.#o.store.load().then((all) => new Map(all.map((r) => [r.key, r]))));
