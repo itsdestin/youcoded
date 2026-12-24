@@ -59,8 +59,17 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
     newChatWaitMs: 300,
     busy: () => ({ reply: false, waiting: false }),
   };
+  const asAntigravity = (open: Set<string>): void => {
+    Object.assign(deps, {
+      providerOf: () => 'antigravity', antigravityRefusal: async () => null, modelsFor: async () => ({ provider: 'antigravity', claudeAliases: [], native: [], providerLabels: {}, binding: null }),
+      sessionFacts: async () => ({ cwd: folder, model: null, effort: null, fast: null }), modeOf: () => null,
+      destroySession: async (id: string) => { ended.push(id); open.delete(id); return true; },
+      createSession: async (opts: Record<string, unknown>, own?: NewChatOwn) => { resumed.push({ opts, own }); open.add(CONVERSATION); return { id: CONVERSATION }; },
+    });
+    bindMoveHost(makeMoveHost(deps as MoveHostDeps));
+  };
   bindMoveHost(makeMoveHost(deps as MoveHostDeps));
-  return { publish, started, ended, resumed, open: (cwd: string | null = folder) => { cwdNow = cwd; live.add('app-1'); records.open('app-1'); }, end: (id: string) => { live.delete(id); } };
+  return { asAntigravity, publish, started, ended, resumed, open: (cwd: string | null = folder) => { cwdNow = cwd; live.add('app-1'); records.open('app-1'); }, end: (id: string) => { live.delete(id); } };
 }
 
 async function setup(o: Parameters<typeof appOnA>[1] = {}) {
@@ -188,6 +197,19 @@ describe('starting a new chat on another device', () => {
     expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: odd })))).toMatchObject({ ok: false, reason: 'project-missing' });
     expect([...seen.mock.calls, ...stat.mock.calls].filter((c) => String(c[0]).includes('someone.invalid'))).toEqual([]);
     expect(app.started).toHaveLength(0);
+  }, 120_000);
+
+  it('an Antigravity chat never typed in moves too: started new there under the same id', async () => {
+    const { A, B, app } = await setup();
+    const b = B.svc.status().deviceId; const chat = `antigravity:${CONVERSATION}`;
+    const live = new Set([CONVERSATION]);
+    bindMeshHost({ sessionIdForChat: (c) => (c === chat && live.has(CONVERSATION) ? CONVERSATION : null), chatIdForSession: (s) => (live.has(s) ? chat : null), open: async () => ({ ok: false }) as never, call: async () => ({}) });
+    app.asAntigravity(live);
+    expect(await settled(A.svc.moveChatTo(b, chat, false))).toEqual({ ok: true });
+    expect(app.resumed).toHaveLength(1);
+    expect(app.resumed[0].opts).toMatchObject({ provider: 'antigravity', meshStart: true });
+    expect(app.resumed[0].opts.resumeSessionId).toBeUndefined();
+    expect(app.resumed[0].own).toMatchObject({ conversationId: CONVERSATION });
   }, 120_000);
 
   it('asking again with the same request never starts a second chat, also after that device restarted', async () => {

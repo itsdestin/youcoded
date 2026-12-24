@@ -1010,6 +1010,9 @@ describe('shell sessions', () => {
       manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, resumeSessionId: 'abc', conversationId: 'chosen-id' });
       expect(spawnMessage().args).not.toContain('--session-id');
     });
+    it('an Antigravity chat started new under a chosen id keeps it (an unused chat moving here)', () => {
+      expect(manager.createSession({ name: 'a', cwd: tmpDir, skipPermissions: false, provider: 'antigravity', conversationId: 'chosen-id' }).id).toBe('chosen-id');
+    });
     it('a chat with no values of its own gets neither flag, and a terminal never does', () => {
       manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, resumeSessionId: 'abc' });
       expect(spawnMessage().args).not.toContain('--effort'); expect(spawnMessage().args).not.toContain('--settings');

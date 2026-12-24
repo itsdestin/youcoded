@@ -409,7 +409,7 @@ export function registerIpcHandlers(
     if (own && !opts.resumeSessionId) {
       const { effort } = launchable({ effort: own.effort });
       // WHY an id of our own: Claude Code reports one only after its start-up questions ("Trust this folder?") are answered, and the asking device has to watch the chat to answer them
-      opts = { ...opts, ...(isClaudeCode(opts.provider) ? { conversationId: own.conversationId ?? randomUUID() } : {}), ...(own.mode && !isNativeMode(own.mode) ? { startMode: own.mode } : {}), ...(effort ? { launchEffort: effort } : {}),
+      opts = { ...opts, ...(isClaudeCode(opts.provider) ? { conversationId: own.conversationId ?? randomUUID() } : { conversationId: own.conversationId }), ...(own.mode && !isNativeMode(own.mode) ? { startMode: own.mode } : {}), ...(effort ? { launchEffort: effort } : {}),
         ...(own.fast !== undefined ? { launchFast: own.fast, launchFastSettings: await prepareFastSettings(app.getPath('userData'), own.fast) } : {}) };
     }
     // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
@@ -526,7 +526,7 @@ export function registerIpcHandlers(
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
-    if (opts.conversationId) chosenConversationIds.set(info.id, opts.conversationId);
+    if (opts.conversationId && isClaudeCode(opts.provider)) chosenConversationIds.set(info.id, opts.conversationId);
     if (info.provider === 'claude' && opts.resumeSessionId) firstStarts.expect(info.id, opts.resumeSessionId);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
     if (isClaudeCode(info.provider)) {
