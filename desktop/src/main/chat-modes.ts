@@ -102,6 +102,9 @@ export interface LaunchModes { effort?: string; fast?: boolean }
  * not saved over the device's own default (a saved default comes only from the person's own `/effort` and `/fast`). A chat with no value of its own gets no flag: it starts as it always did.
  */
 export async function launchModesOf(conversationId: string): Promise<LaunchModes> {
-  const own = await chatModesOf(conversationId);
+  return launchable(await chatModesOf(conversationId));
+}
+/** The values Claude Code takes at launch ('auto' is its own default: no flag). */
+export function launchable(own: ChatModes): LaunchModes {
   return { ...(own.effort !== undefined && LAUNCH_EFFORTS.includes(own.effort) ? { effort: own.effort } : {}), ...(own.fast !== undefined ? { fast: own.fast } : {}) };
 }

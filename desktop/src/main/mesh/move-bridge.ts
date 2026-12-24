@@ -1,6 +1,6 @@
 // The seam between the Mesh's "run it there" code and the app's own sessions (the move-chat twin of watch/app-bridge.ts, which another builder is editing, so this lives beside it, not in it).
 // Only functions. The app binds them once (main/mesh-move-host.ts, from ipc-handlers.ts); the Mesh asks. With nothing bound every answer is the safe one: nothing is running, nothing can be started.
-import type { MeshModelOffer, MeshUnsentRow } from '../../shared/mesh-devices-types';
+import type { MeshModelOffer, MeshNewChatFailure, MeshNewChatOffer, MeshNewChatWish, MeshUnsentRow } from '../../shared/mesh-devices-types';
 import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 /** Why this device cannot run a chat of that kind at all: no working sign-in, no program, or a notice nobody accepted here. */
 export type SignInRefusal = 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice';
@@ -14,7 +14,14 @@ interface MoveStart {
   note?: string;
 }
 
+/** A started new chat's mesh id, or why nothing was started (nothing is left running then). */
+export type NewChatStart = { ok: true; chat: string } | { ok: false; reason: MeshNewChatFailure; detail?: string };
+
 export interface MoveHostApp {
+  /** What this device can start a new chat with (told to a paired device). */
+  newChatOffer?(): Promise<MeshNewChatOffer>;
+  /** Start a NEW chat with these choices and answer once it has its chat id. The caller has passed `canStart`. */
+  startNewChat?(wish: MeshNewChatWish): Promise<NewChatStart>;
   /** Is a live session of this chat open on this device? */
   hasSession(chat: string): boolean;
   /** Is a reply being written in this chat's live session right now (the computer's own record of the session, not a window's guess)? */

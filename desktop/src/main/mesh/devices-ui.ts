@@ -6,6 +6,8 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import { newChatWish } from './watch/policy';
+import { openWatchRetrying } from './open-watch';
 import { erasedUpTo } from './version-erase';
 import { stillListed } from './version-done';
 import { toHex } from './crypto/bytes';
@@ -18,7 +20,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -421,6 +423,35 @@ export class MeshDevicesUi {
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
+  }
+  // ---- a new chat that runs on another device (new-chat.ts). The form's choices come from the offer of the device picked.
+  async newChatOffer(device: string): Promise<MeshNewChatOfferResult> {
+    const engine = this.#svc.newChats;
+    if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    if (!(await this.#svc.devicesOnline()).includes(device)) return { ok: false, reason: 'device-offline' };
+    const r = await engine.offer(device);
+    return r.ok ? { ok: true, offer: r.offer } : { ok: false, reason: r.reason };
+  }
+  /** Start it there, then show it here as a watched chat. Safe to repeat with the same `request`. */
+  async startChatOn(device: string, request: string, wish: unknown, windowId?: number): Promise<MeshNewChatStartResult> {
+    const engine = this.#svc.newChats; const app = meshWatcher();
+    if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    const checked = newChatWish(wish);
+    if (!checked) return { ok: false, reason: 'bad-request' };
+    if (!app) return { ok: false, reason: 'not-available' };
+    if (!(await this.#svc.devicesOnline()).includes(device)) return { ok: false, reason: 'device-offline' };
+    const r = await engine.start(device, request, checked);
+    if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail ? { detail: r.detail } : {}) };
+    const name = checked.project ? path.basename(checked.project.replace(/\\/g, '/')) : 'No folder';
+    const o = { windowId, name, cwd: checked.project ?? undefined, provider: providerOfKind(checked.kind) };
+    // WHY asked a few times: the other device's claim and version can reach this one a moment after its answer
+    let shown: string | undefined;
+    await openWatchRetrying(async () => {
+      const w = await app.show(this.#svc.watchChat(device, r.version), o);
+      if (w.ok) shown = w.sessionId;
+      return w.ok ? { ok: true, sessionId: w.sessionId } : { ok: false, reason: w.reason };
+    }, () => new Promise<void>((res) => { setTimeout(res, 800); }), 8);
+    return shown ? { ok: true, sessionId: shown, chatId: r.chatId } : { ok: false, reason: 'not-shown' };
   }
   /** The person closed a tab: no new tab is wanted for a moved chat whose old tab that was. */
   tabClosed(sessionId: string): void { this.#svc.tabClosed?.(sessionId); }

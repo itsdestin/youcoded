@@ -538,6 +538,8 @@ export const IPC = {
   MESH_DELETE_SECOND_VERSION: 'mesh:delete-second-version',
   MESH_MOVE_FACTS: 'mesh:move-facts',
   MESH_MOVE_CHAT: 'mesh:move-chat',
+  MESH_NEW_CHAT_OFFER: 'mesh:new-chat-offer',
+  MESH_NEW_CHAT_START: 'mesh:new-chat-start',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   // Destin, watching deck W-13: full parity. A READ asked of the device running a watched chat (its plan menu, its model list).
   MESH_WATCH_CALL: 'mesh:watch-call',

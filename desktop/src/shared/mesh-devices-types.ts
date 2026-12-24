@@ -265,6 +265,8 @@ export interface MeshChatFact {
   talkOnly?: true;
   /** Set by the Resume list's merge: false when this device has no transcript file for the chat, so there is nothing to read in the list's preview. Absent in the raw facts. */
   transcriptHere?: boolean;
+  /** Nothing said in it yet (a chat just started from another device): the Resume list shows no row for it. */
+  empty?: true;
 }
 
 /** Opening a chat that runs on another device that is on: the chat is shown in this window (the app then selects it). */
@@ -286,6 +288,54 @@ export type MeshContinueRequest = { chatId?: string; version?: string;
 /** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
 export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native' | 'antigravity'; model: string | null; /** Built-in chats: the chat's own model on this device. Absent = this device lacks it, the window asks. */ binding?: { providerId: string; modelId: string } }
 export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget; /** The engine already started the chat here (talk-only): the window must NOT resume it again. */ started?: true } | { ok: false; failure: MeshFailure };
+
+/**
+ * A new chat that runs on another device that is on. That device decides and checks everything itself; the asking device only picks from what it was told.
+ */
+interface MeshNewChatKind {
+  kind: 'claude-code' | 'native' | 'antigravity';
+  /** Why that device cannot start this kind (signed out, not installed, notice not accepted), or null when it can. */
+  refusal: 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | null;
+}
+/** What the other device can start a chat with, right now. */
+export interface MeshNewChatOffer {
+  /** Its own saved project folders that exist. "No folder" is always possible besides these (`project: null`). */
+  projects: Array<{ path: string; name: string }>;
+  kinds: MeshNewChatKind[];
+  /** Claude Code model aliases. */
+  claudeModels: string[];
+  /** The built-in assistant's models, from that device's own providers. */
+  nativeModels: MeshModelOffer;
+  /** Antigravity's model families there (`id` is what `model` takes). */
+  agyModels: Array<{ id: string; label: string }>;
+  /** That device's last effort level and Fast mode: what a Claude Code chat started there gets when neither is named. */
+  defaults: { effort: string; fast: boolean };
+}
+type MeshNewChatMode = 'normal' | 'auto-accept' | 'plan' | 'auto' | 'bypass' | 'ask' | 'auto-edit' | 'full-auto';
+export interface MeshNewChatWish {
+  kind: 'claude-code' | 'native' | 'antigravity';
+  /** A `projects[].path` of the offer, or null for "No folder". */
+  project: string | null;
+  /** Claude Code: a model alias (null: its default). Antigravity: an `agyModels` id (null: its default). Assistant: the model id, with `provider`. */
+  model: string | null;
+  provider: string | null;
+  /** Assistant only. */
+  preset: string | null;
+  /** Claude Code only. Null: that device's last choice. */
+  effort: 'low' | 'medium' | 'high' | 'max' | 'auto' | null;
+  fast: boolean | null;
+  /** Claude Code: normal | auto-accept | plan | auto | bypass (skip permissions). Assistant: ask | auto-edit | full-auto. Null: that device's own default. */
+  mode: MeshNewChatMode | null;
+}
+/** `request`: made once per filled-in form and sent again by "Try again": the other device never starts two chats for one request. */
+interface MeshNewChatStartRequest { device: string; request: string; wish: MeshNewChatWish }
+export type MeshNewChatFailure =
+  | 'off' | 'not-in-set' | 'device-offline' | 'no-answer' | 'busy' | 'bad-request' | 'project-missing' | 'model-missing' | 'signed-out' | 'claude-missing'
+  | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'unknown-result' | 'not-available'
+  /** It started there, but this window could not show it yet. The same request opens it. */
+  | 'not-shown';
+export type MeshNewChatOfferResult = { ok: true; offer: MeshNewChatOffer } | { ok: false; reason: MeshNewChatFailure };
+export type MeshNewChatStartResult = { ok: true; sessionId: string; chatId: string } | { ok: false; reason: MeshNewChatFailure; detail?: string };
 
 /**
  * "Run it there" (watching deck 2, T-3..T-5). `to` is the device id (hex) the chat should run on; the chat is named by `chatId` or by the `version` the window watches.
@@ -407,6 +457,8 @@ export interface MeshChannelTypes {
   'mesh:delete-second-version': { request: MeshResumeVersionRequest; response: MeshAck };
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
+  'mesh:new-chat-offer': { request: { device: string }; response: MeshNewChatOfferResult };
+  'mesh:new-chat-start': { request: MeshNewChatStartRequest; response: MeshNewChatStartResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
   'mesh:watch-terminal': { request: { sessionId: string; on: boolean; since: number | null }; response: import('./mesh-watch-types').MeshWatchTerminalResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
@@ -471,6 +523,10 @@ export interface MeshBridge {
   moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult>;
   /** Ask another device that is on to take the chat over. The caller then ends its own copy and opens the chat there. */
   moveChat(req: MeshMoveRequest): Promise<MeshMoveResult>;
+  /** What another device that is on can start a new chat with. Optional like the upload. */
+  newChatOffer?(device: string): Promise<MeshNewChatOfferResult>;
+  /** Start a new chat on another device and show it here, watched. */
+  startChatOn?(req: MeshNewChatStartRequest): Promise<MeshNewChatStartResult>;
   /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
   uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */

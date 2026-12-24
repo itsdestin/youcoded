@@ -511,6 +511,9 @@ mesh.moveChat#2 | mesh:move-chat {"sessionId":"s","id":"i","toEnd":true,"raw":tr
 mesh.moveFacts#0 | mesh:move-facts "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.moveFacts#1 | mesh:move-facts "s0" wait 30000 | = | = | reject unsupported
 mesh.moveFacts#2 | mesh:move-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.newChatOffer#0 | mesh:new-chat-offer {} wait 30000 | = | = | reject unsupported
+mesh.newChatOffer#1 | mesh:new-chat-offer {"device":"s0"} wait 30000 | = | = | reject unsupported
+mesh.newChatOffer#2 | mesh:new-chat-offer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 mesh.noteSwitched | mesh:note-switched {} wait 30000 | = | = | reject unsupported
 mesh.notices | mesh:notices "<undefined>" wait 30000 | [] | [] | []
 mesh.onFetchProjectEvent |  | fn | fn | fn
@@ -556,6 +559,9 @@ mesh.setKeepOldChats#2 | mesh:set-keep-old-chats {"on":{"sessionId":"s","id":"i"
 mesh.staleAnswer#0 | mesh:stale-answer {} wait 30000 | = | = | reject unsupported
 mesh.staleAnswer#1 | mesh:stale-answer {"device":"s0","remove":"s1"} wait 30000 | = | = | reject unsupported
 mesh.staleAnswer#2 | mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} wait 30000 | = | = | reject unsupported
+mesh.startChatOn#0 | mesh:new-chat-start "<undefined>" wait 120000 | = | = | reject unsupported
+mesh.startChatOn#1 | mesh:new-chat-start "s0" wait 120000 | = | = | reject unsupported
+mesh.startChatOn#2 | mesh:new-chat-start {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 120000 | = | = | reject unsupported
 mesh.state | mesh:state "<undefined>" wait 30000 | {"on":false} | {"on":false} | {"on":false}
 mesh.stopProjectFile#0 | mesh:project-file-stop "<undefined>" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}
 mesh.stopProjectFile#1 | mesh:project-file-stop "s0" wait 30000 | {"ok":true} | {"ok":false} | {"ok":false}

@@ -553,6 +553,9 @@ mesh.moveChat#2 | invoke mesh:move-chat {"sessionId":"s","id":"i","toEnd":true,"
 mesh.moveFacts#0 | invoke mesh:move-facts  | = | = | =
 mesh.moveFacts#1 | invoke mesh:move-facts "s0" | = | = | =
 mesh.moveFacts#2 | invoke mesh:move-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.newChatOffer#0 | invoke mesh:new-chat-offer {"device":"<undefined>"} | = | = | =
+mesh.newChatOffer#1 | invoke mesh:new-chat-offer {"device":"s0"} | = | = | =
+mesh.newChatOffer#2 | invoke mesh:new-chat-offer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.noteSwitched | invoke mesh:note-switched {} | = | = | =
 mesh.notices | invoke mesh:notices  | = | = | =
 mesh.onFetchProjectEvent |  | fn | fn | fn
@@ -599,6 +602,9 @@ mesh.setKeepOldChats#2 | invoke mesh:set-keep-old-chats {"on":{"sessionId":"s","
 mesh.staleAnswer#0 | invoke mesh:stale-answer {"device":"<undefined>","remove":"<undefined>"} | = | = | =
 mesh.staleAnswer#1 | invoke mesh:stale-answer {"device":"s0","remove":"s1"} | = | = | =
 mesh.staleAnswer#2 | invoke mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} | = | = | =
+mesh.startChatOn#0 | invoke mesh:new-chat-start  | = | = | =
+mesh.startChatOn#1 | invoke mesh:new-chat-start "s0" | = | = | =
+mesh.startChatOn#2 | invoke mesh:new-chat-start {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.state | invoke mesh:state  | = | = | =
 mesh.stopProjectFile#0 | invoke mesh:project-file-stop  | = | = | =
 mesh.stopProjectFile#1 | invoke mesh:project-file-stop "s0" | = | = | =
