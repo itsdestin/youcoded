@@ -5,7 +5,7 @@ import { findChannel } from '../../src/main/ipc/channel-table';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindSessionOps } from '../../src/main/ipc/session';
-import { onClosedChatInput } from '../../src/main/ipc/watched';
+import { holdsWaiting, onClosedChatInput } from '../../src/main/ipc/watched';
 
 const sendInput = vi.fn(() => false);
 
@@ -13,7 +13,7 @@ afterEach(() => { setActiveMeshUi(null); bindMeshHost(null); bindSessionOps(null
 function hold(on: boolean) {
   bindSessionOps({ sessionManager: { sendInput, isControlReady: () => false }, liveFacts: undefined } as never);
   bindMeshHost({ chatIdForSession: () => 'claude-code:abc', sessionIdForChat: () => 's1' } as never);
-  setActiveMeshUi({ sendHeld: () => (on ? 'Desktop' : null) } as never);
+  setActiveMeshUi({ sendHeld: () => (on ? { why: 'moving', to: 'Desktop' } : null) } as never);
 }
 const nativeHost = () => ({ sendQueuedNow: vi.fn(() => true), retryStalledStep: vi.fn(), continueTurn: vi.fn(), invokeSkill: vi.fn(async () => ({ ok: true })), compact: vi.fn(async () => ({ ok: true })), clear: vi.fn(() => ({ ok: true })), steerFromUser: vi.fn(() => ({ ok: true })), interrupt: vi.fn() });
 const call = async (name: string, payload: unknown, host: ReturnType<typeof nativeHost>) => {
@@ -56,7 +56,7 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     const input = findChannel('session:input')!;
     input.handler({ sessionId: 's1', text: 'ls\r' } as never, {} as never);
     expect(asked, 'being moved: it has its own words').toEqual([]);
-    setActiveMeshUi({ sendHeld: () => '' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'closed' }) } as never);
     input.handler({ sessionId: 's1', text: 'l' } as never, {} as never);
     expect(asked).toEqual([]);
     input.handler({ sessionId: 's1', text: '\r' } as never, {} as never);
@@ -70,7 +70,7 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     const queueAction = vi.fn(async () => ({ status: 'unavailable' }));
     bindSessionOps({ sessionManager: { sendInput, isControlReady: () => false, getSession: () => undefined }, liveFacts: undefined, queueAction } as never);
     bindMeshHost({ chatIdForSession: () => 'claude-code:abc', sessionIdForChat: () => null } as never);
-    setActiveMeshUi({ sendHeld: () => 'Desktop' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'moving', to: 'Desktop' }) } as never);
     const def = findChannel('session:queue-action')!; const ctx = { runtime: {}, door: 'desktop' } as never;
     expect(await def.handler({ sessionId: 's1', action: enqueue } as never, ctx)).toMatchObject({ status: 'rejected', retryable: true, heldFor: 'Desktop' });
     expect(queueAction).not.toHaveBeenCalled();
@@ -84,10 +84,10 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     bindMeshHost({ chatIdForSession: () => 'claude-code:abc', sessionIdForChat: () => 's1' } as never);
     const def = findChannel('session:queue-action')!; const ctx = { runtime: {}, door: 'desktop' } as never;
     const remove = { sessionId: 's1', action: { kind: 'remove', itemId: '11111111-1111-4111-8111-111111111111' } };
-    setActiveMeshUi({ sendHeld: () => 'Desktop' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'moving', to: 'Desktop' }) } as never);
     expect(await def.handler(remove as never, ctx)).toMatchObject({ status: 'rejected', retryable: true });
     expect(queueAction).not.toHaveBeenCalled();
-    setActiveMeshUi({ sendHeld: () => '' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'closed' }) } as never);
     expect(await def.handler(remove as never, ctx)).toMatchObject({ status: 'done' });
   });
   it('Stop is never held, and with no hold everything is as it was', async () => {
@@ -97,5 +97,26 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     hold(false);
     expect(await call('native:queue-send-now', { sessionId: 's1', queueId: 'q' }, h)).toBe(true);
     expect(h.sendQueuedNow).toHaveBeenCalled();
+  });
+});
+
+describe('a message waiting in line', () => {
+  it('stays there while the chat is closed or needs an update, and travels with a chat that is moving', () => {
+    hold(true);
+    expect(holdsWaiting('s1')).toBe(false);
+    for (const [why, stays] of [['closed', true], ['update', true]] as const) { setActiveMeshUi({ sendHeld: () => ({ why }) } as never); expect(holdsWaiting('s1')).toBe(stays); }
+    setActiveMeshUi({ sendHeld: () => null } as never);
+    expect(holdsWaiting('s1')).toBe(false);
+  });
+});
+
+describe('a message sent to a chat that needs an update', () => {
+  it('says the update sentence in both kinds of chat, never "moving"', async () => {
+    hold(true); setActiveMeshUi({ sendHeld: () => ({ why: 'update' }) } as never);
+    const h = nativeHost();
+    expect(await call('native:send', { sessionId: 's1', text: 'hi', attachments: [] }, h)).toEqual({ status: 'failed', reason: 'update-needed' });
+    const queued = await call('session:queue-action', { sessionId: 's1', action: { kind: 'enqueue', queueId: '11111111-2222-4333-8444-555555555555', payload: { sendEpoch: '66666666-7777-4888-9999-aaaaaaaaaaaa', sendId: 'send-1', originalText: 'hi', displayContent: 'hi', attachments: [] } } }, h);
+    expect(queued).toMatchObject({ status: 'rejected', notSent: { reason: 'update-needed' } });
+    expect(queued).not.toHaveProperty('heldFor');
   });
 });

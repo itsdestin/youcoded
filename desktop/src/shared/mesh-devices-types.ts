@@ -227,8 +227,8 @@ export interface MeshUnsentRow { id: string; /** what the row shows */ content: 
 interface MeshResumeVersionRequest { chatId: string; version: string }
 export interface MeshUnsentRequest { version: string; /** forget this one */ drop?: string }
 
-/** What a chat that needs a newer YouCoded answers instead of a device's name when a message is held back (MeshService.sendHeld). */
-export const UPDATE_NEEDED = 'update-needed';
+/** Why a chat takes no message here (MeshService.sendHeld). `closed` = not on its way anywhere. WHY a type: every switch over `why` must name each one. */
+export type SendHold = { why: 'moving'; to: string } | { why: 'closed' } | { why: 'update' };
 export interface MeshChatFact {
   /** The chat holds something a newer YouCoded wrote; this device shows it but does not act on it until updated. Absent otherwise. */
   updateNeeded?: true;

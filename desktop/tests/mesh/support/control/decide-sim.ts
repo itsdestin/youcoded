@@ -408,7 +408,7 @@ function relate(w: any, d: any): void {
 function attr(w: any, d: any, ev: any): void {
   if (!d || !d.active) return; const v = view(w, d); if (v.members[d.id] !== 'member') return;
   if (ev.t === 'rename') emitCtl(w, d, { kind: 'renamed', title: ev.v }); else if (ev.t === 'flag') emitCtl(w, d, { kind: 'flag', name: ev.name, on: ev.on });
-  else if (ev.t === 'talk') emitCtl(w, d, { kind: 'talk-only', on: ev.on }); else if (ev.t === 'format') emitCtl(w, d, { kind: 'format', minAppVersion: ev.v });
+  else if (ev.t === 'talk') emitCtl(w, d, { kind: 'talk-only', on: ev.on });
   // WHY the explicit version: a delete is about the version its author was looking at (design 5.4 rule 13, review F2b). The writer names that version by its stable id.
   else if (ev.t === 'delete') emitCtl(w, d, { kind: 'deleted', version: mainV(v).stableId ?? null });
   else if (ev.t === 'restore') {
@@ -469,9 +469,6 @@ export function check(w: any): Fail[] {
   // P9 liveness: nothing pending at the end
   for (const [id, v] of Object.entries<any>(V.versions)) if (v.pending) fails.push({ prop: 'P9-pending', detail: 'version ' + id.slice(0, 8) + ' still pending after full exchange' });
   const live = (e: ParsedEntry) => out.isReady(e.idHex);
-  // P10 format: the answer is the highest minAppVersion among valid `format` entries (never an older one)
-  { const fmts = es.filter((e) => e.body?.kind === 'format' && live(e)); const want = fmts.length ? Math.max(...fmts.map((e) => (e.body as any).minAppVersion)) : null;
-    if (V.minAppVersion !== want) fails.push({ prop: 'P10-format', detail: 'minVersion ' + V.minAppVersion + ' expected ' + want }); }
   // P6 restore completeness (per version, rule 13): the main version is deleted unless a restore of one of ITS deletes had seen every one of them
   {
     const mainName = V.versions[V.main].stableId;

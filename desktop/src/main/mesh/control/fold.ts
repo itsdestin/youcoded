@@ -86,9 +86,6 @@ export const inPast = (c: Closed, older: number, newer: number): boolean => (c.a
  * WHY byTime for names (two renames made without seeing each other used to resolve by entry id, which is random, so "my rename vanished" depended on luck): `at` is a tie-break for CONCURRENT edits only.
  * Correctness never rests on clocks: what an edit had seen is checked first, and the writer's hybrid clock (control-log.ts make: at is at least 1 more than every entry it saw) means a device with a wrong clock can win only races, never beat an edit made after seeing it.
  */
-// WHY no format gate for the by-time rename tie-break (review: an older build breaks the same tie by entry id, so two builds could show different titles for two concurrent renames): the rule arrived with chat-name sync, in the same
-// unreleased line as the whole control log, so no released build exists that lacks it; every build that can read a chat's names also applies it, and they all pick the same winner. Gating it on a `format` entry would also make
-// older dev builds say "update needed" for a chat they could otherwise read. If a build WITHOUT this rule is ever released, the gate to add is a `format` entry (decide.ts already folds `minAppVersion`) written with the first rename.
 function latest(c: Closed, candidates: number[], byTime = false): number | null {
   let best: number | null = null;
   for (const i of candidates) {

@@ -19,7 +19,7 @@ import { mapLimit } from '../map-limit';
 import { readProjectRegistry, projectRecordsReadable, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
-import { overlapsMeshRoot, isMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
+import { overlapsMeshRoot, isMeshRoot, meshRootPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
 import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
 import { reportFailure } from '../report-failure';
@@ -576,10 +576,7 @@ export async function syncSpacesStatus() {
     }) ?? [],
     recentEvents,
     // Projects kept in step between the person's own devices. WHY beside `spaces`, not in it: those are GitHub's, and one with no `remote` reads there as a half-finished set-up.
-    mesh: (roots?.listProjects() ?? []).filter((p) => isMeshRoot(p.path)).map((p) => {
-      const rec = byName.get(p.name);
-      return { id: `project:${p.name}`, kind: 'project' as const, root: p.path, displayName: rec?.displayName ?? p.name, description: rec?.description ?? null, state: rec?.state ?? 'active', mesh: true as const };
-    }),
+    mesh: meshEntries(byName),
     // Shared with other devices and failing to save here, over and over.
     failing: deviceSync?.failing?.() ?? [],
     // Removed projects and where their GitHub backup is (Backup & Sync lists them).
@@ -727,6 +724,19 @@ export async function syncSpacesEnable(enabled: boolean) {
   transition = run;
   await run;
   return syncSpacesStatus();
+}
+
+type MeshEntry = { id: string; kind: 'project'; root: string; displayName?: string; description?: string | null; state?: 'active' | 'stopped'; mesh: true };
+/** A folder outside YouCoded Projects has no project record: it says Synced and can be retried, but has no Stop or remove-everywhere (those go by project name). */
+function meshEntries(byName: Map<string, { displayName?: string; description?: string | null; state?: 'active' | 'stopped' }>): MeshEntry[] {
+  const listed = roots?.listProjects() ?? [];
+  const inProjects: MeshEntry[] = listed.filter((p) => isMeshRoot(p.path)).map((p) => {
+    const rec = byName.get(p.name);
+    return { id: `project:${p.name}`, kind: 'project', root: p.path, displayName: rec?.displayName ?? p.name, description: rec?.description ?? null, state: rec?.state ?? 'active', mesh: true };
+  });
+  const names = new Set(listed.map((p) => path.resolve(p.path)));
+  const outside: MeshEntry[] = meshRootPaths().filter((f) => !names.has(path.resolve(f))).map((f) => ({ id: `${MESH_SPACE}${f}`, kind: 'project', root: f, mesh: true }));
+  return [...inProjects, ...outside];
 }
 
 export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {

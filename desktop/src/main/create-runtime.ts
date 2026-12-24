@@ -58,7 +58,7 @@ import type { PortableModelRef } from './conversations/store-core';
 import type { SessionInfo } from '../shared/types';
 import type { Platform } from './platform';
 import { createSessionState, type SessionState } from './ipc/session-state';
-import { meshMoveHold } from './ipc/watched';
+import { holdsWaiting } from './ipc/watched';
 import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
@@ -339,7 +339,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // Thinking facts; the chat-title helper below reads the same lookup.
     (binding) => reasoningFactsFor(binding),
   );
-  nativeHost.holdsDelivery = (id) => meshMoveHold(id) === '';
+  nativeHost.holdsDelivery = holdsWaiting;
 
   // Admin-password card wiring and teardown; it always settles the capability session creation awaits.
   const stopAdminPassword = startAdminPassword(nativeHost, platform.resolveAskpassPaths,

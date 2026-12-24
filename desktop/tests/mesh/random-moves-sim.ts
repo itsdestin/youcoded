@@ -630,7 +630,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const was = app[d].open;
         const gated = was ? held(d) : (await as(d, () => dev[d].svc.mustContinue(CHAT))) || !!(await as(d, () => dev[d].svc.runsElsewhere(CHAT)));
         // (a session that will not end, or a move of the chat still under way, says so itself)
-        if (gated && app[d].fault !== 'old-stuck' && !dev[d].svc.sendHeld(CHAT)?.length) {
+        if (gated && app[d].fault !== 'old-stuck' && [undefined, 'closed'].includes(dev[d].svc.sendHeld(CHAT)?.why)) {
           if (!(await as(d, () => new MeshDevicesUi(dev[d].svc).chatFacts()))?.some((f) => f.chatId === CHAT)) breaksNow('no-way', `${d} takes no message and has nothing to ask about`);
           // the window restarts the chat in its tab
           Object.assign(app[d], { open: false, replying: false }); lastPress = null;

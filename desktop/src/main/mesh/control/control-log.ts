@@ -131,7 +131,6 @@ export class ControlLog {
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
   restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
-  format(chat: string, minAppVersion: number): Promise<SignedEntry> { return this.make(chat, { kind: 'format', minAppVersion }); }
 
   /** The full host-change answer for one chat (decide.ts) against the roster as it is NOW. The service builds `roster` with `rosterView(verifier, rosterEntries)`. */
   decision(chat: string, roster: DecideRoster): Promise<Decision & DecisionTools> {

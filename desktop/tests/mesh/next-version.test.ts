@@ -6,12 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ControlLog } from '../../src/main/mesh/control/control-log';
-import { TAKEOVER_REASONS } from '../../src/main/mesh/control/entries';
-import { MAX_UNKNOWN_BYTES, RosterVerifier, UNDERSTANDS, encodeEntry, makeAddEntry, makeGenesisEntry, makeRemoveEntry, parseEntry, signEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
+import { TAKEOVER_REASONS, readStored, toStoreEntry } from '../../src/main/mesh/control/entries';
+import { MAX_UNKNOWN_BYTES, RosterVerifier, UNDERSTANDS, encodeEntry, makeAddEntry, makeGenesisEntry, makeHelloEntry, makeRemoveEntry, makeSuperHostEntry, parseEntry, signEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { encodeStatement, parseStatement, signStatement, verifyStatement } from '../../src/main/mesh/crypto/generation';
 import { setIdFor } from '../../src/main/mesh/crypto/identity';
 import { carryOver } from '../../src/main/mesh/join-sets';
+import { FRAME_VERSION } from '../../src/main/mesh/crypto/frames';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import type { MeshService } from '../../src/main/mesh/service';
 import { cc } from './support/store/fixtures';
@@ -60,11 +61,11 @@ async function twoDevices() {
     return e;
   };
   /** A moves chat `n` to itself. */
-  const takeover = async (n: number, more: { reason: string; must?: string[]; extra?: Record<string, string> }, by?: DeviceIdentity) => {
+  const takeover = async (n: number, more: { reason: string; must?: string[]; extra?: Record<string, string>; mode?: string }, by?: DeviceIdentity) => {
     const id = by ?? (booted.A.dev.svc as unknown as { id: DeviceIdentity }).id;
     const claim = (await booted.A.log.entries(chatOf(n))).find((e) => e.body?.kind === 'claim')!;
     const head = (claim.body as { head: { lines: number; hash: string } }).head;
-    return fromA(n, { kind: 'takeover', body: { parent: [claim.entry.id], to: id.deviceId, segment: 0, atLines: head.lines, atHash: Buffer.from(head.hash, 'hex'), knowing: true, reason: more.reason, newerField: 'x' }, ...(more.must ? { must: more.must, extra: more.extra } : {}) }, id);
+    return fromA(n, { kind: 'takeover', body: { parent: [claim.entry.id], to: id.deviceId, segment: 0, atLines: head.lines, atHash: Buffer.from(head.hash, 'hex'), knowing: true, reason: more.reason, newerField: 'x', ...(more.mode ? { mode: more.mode } : {}) }, ...(more.must ? { must: more.must, extra: more.extra } : {}) }, id);
   };
   const held = async (log: ControlLog, n: number): Promise<string[]> => (await log.entries(chatOf(n))).map((e) => e.idHex).sort();
   const hostOn = async (svc: MeshService, n: number) => (await row(svc, n))?.hostDevice;
@@ -96,7 +97,7 @@ describe('a newer build\'s chat entries', () => {
       const t = await twoDevices(); let B = t.booted.B.dev;
       const e = await t.takeover(1, more);
       expect((await t.row(B.svc, 1))?.updateNeeded).toBe(true);
-      expect(B.svc.sendHeld(chatOf(1))).toBe('update-needed');
+      expect(B.svc.sendHeld(chatOf(1))).toEqual({ why: 'update' });
       expect(await t.hostOn(B.svc, 1)).toBe(B.svc.status().deviceId);   // not acted on
       expect(await B.svc.moveChatTo(t.booted.A.dev.svc.status().deviceId, chatOf(1))).toMatchObject({ ok: false, reason: 'update-needed' });
       expect((await t.row(B.svc, 2))?.updateNeeded).toBeUndefined();    // only that chat
@@ -116,6 +117,27 @@ describe('a newer build\'s chat entries', () => {
       expect(await t.hostOn(t.booted.A.dev.svc, 1)).toBe(await t.hostOn(B.svc, 1));
     });
   }
+});
+
+describe('a newer build\'s choice that must not fall back', () => {
+  it('an unknown permission mode marks the chat (an earlier, looser one must not apply); an unknown effort level does not', async () => {
+    const t = await twoDevices(); const B = t.booted.B.dev;
+    await t.fromA(2, { kind: 'setting', body: { field: 'effort', value: 'from-the-future' } });
+    expect((await t.row(B.svc, 2))?.updateNeeded).toBeUndefined();
+    await t.fromA(1, { kind: 'setting', body: { field: 'permissionMode', value: 'ask-always' } });
+    expect((await t.row(B.svc, 1))?.updateNeeded).toBe(true);
+    await t.takeover(2, { reason: 'hand-over', mode: 'ask-always' });
+    expect((await t.row(B.svc, 2))?.updateNeeded).toBe(true);
+  });
+
+  it('a reply being written when its chat gets marked is ended, as for a moved chat', async () => {
+    const t = await twoDevices(); const B = t.booted.B.dev;
+    const ended: string[] = [];
+    (B.svc as unknown as { o: { sessions: unknown } }).o.sessions = { hasSession: () => true, replyRunning: () => true, messageWaiting: () => false, needsUpdate: () => {}, watchedWaiting: () => null, dropUnsent: async () => {}, takeInWaiting: async () => {}, endSession: async (c: string) => { ended.push(c); return { windowId: null }; } };
+    await t.takeover(1, { reason: 'chip', must: ['later-limit'] });
+    await W.until(() => ended.length > 0, 'the running reply is ended', 60_000);
+    expect(new Set(ended)).toEqual(new Set([chatOf(1)]));
+  });
 });
 
 describe('a device a newer build added (review)', () => {
@@ -140,6 +162,15 @@ describe('a device a newer build added (review)', () => {
     await W.until(async () => (await t.row(t.booted.A.dev.svc, 3))?.lines === 3, 'A gets the chat B started', 60_000);
   });
 
+  it('once it is removed, what it wrote that this build cannot read marks nothing', async () => {
+    const { t, B, C, idA, put } = await withNewDevice();
+    await t.takeover(1, { reason: 'chip', must: ['later-limit'] }, C);
+    expect((await t.row(B.svc, 1))?.updateNeeded).toBe(true);
+    await put(makeRemoveEntry(idA, C.deviceId, B.svc.roster.heads(), Date.now()));
+    await W.until(async () => !(await t.row(B.svc, 1))?.updateNeeded, 'the mark goes', 60_000);
+    expect(B.svc.sendHeld(chatOf(1))).toBeNull();
+  });
+
   it('2 and 7: its removal of another device is obeyed, and once it is removed its row is gone', async () => {
     const { B, C, idA, put, hexC, ui } = await withNewDevice(); const D = generateIdentity(); const hexD = D.deviceId.toString('hex');
     await put(makeAddEntry(idA, { name: 'Phone', platform: 'android', signKey: D.signKey, agreeKey: D.agreeKey }, B.svc.roster.heads(), Date.now()));
@@ -159,7 +190,7 @@ describe('a device a newer build added (review)', () => {
     await t.takeover(2, { reason: 'chip', must: ['later-limit'] }, C);
     expect((await t.row(B.svc, 2))?.updateNeeded).toBe(true);
     expect(await ui().chatElsewhere('claude-code', session(2))).toBe(chatOf(2));
-    expect(B.svc.sendHeld(chatOf(2))).toBe('update-needed');
+    expect(B.svc.sendHeld(chatOf(2))).toEqual({ why: 'update' });
   });
 });
 
@@ -182,6 +213,18 @@ describe('a newer build\'s device list and key statements', () => {
     expect(read([g, b, c, later]).unusable().size).toBe(0);
   });
 
+  it('a device shows as newer only by what it signed itself: a message version, or a super-host statement this build cannot read', () => {
+    const hex = B.deviceId.toString('hex');
+    const hello = (frames: number) => makeHelloEntry(B, [b.id], 3, frames);
+    expect([...read([g, b, hello(FRAME_VERSION)]).newer()]).toEqual([]);
+    expect([...read([g, b, hello(FRAME_VERSION + 1)]).newer()]).toEqual([hex]);
+    const role = signEntry(B, { kind: 'super-host', body: { to: B.deviceId }, seen: [b.id], at: 3, must: ['later'] });
+    expect([...read([g, b, role]).newer()]).toEqual([hex]);
+    expect([...read([g, b, role, makeSuperHostEntry(B, B.deviceId, [role.id], 4)]).newer()]).toEqual([]);
+    UNDERSTANDS.add('later');
+    expect([...read([g, b, role]).newer()]).toEqual([]);
+  });
+
   it('a rename with an unknown `must` changes nothing until the update', () => {
     const r = signEntry(B, { kind: 'rename', body: { name: 'Other' }, seen: [b.id], at: 3, must: ['later'] });
     expect(names(read([g, b, r]))).toEqual(['Desk', 'Laptop']);
@@ -201,6 +244,16 @@ describe('a newer build\'s device list and key statements', () => {
     expect(() => parseEntry(encodeEntry(signEntry(A, { kind: 'hello', body: {}, seen: [b.id], at: 3, extra: { big } })))).toThrow();
     expect(() => read([g, b, signEntry(B, { kind: 'rename', body: { name: 'N', big }, seen: [b.id], at: 3 })])).toThrow();
     expect(() => parseEntry(encodeEntry(signEntry(A, { kind: 'hello', body: {}, seen: [b.id], at: 3, must: Array.from({ length: 9 }, (_, i) => `n${i}`) })))).toThrow();
+  });
+
+  it('unknown data hidden inside a known field, or in a setting this build does not read, is counted too', () => {
+    const big = 'x'.repeat(MAX_UNKNOWN_BYTES + 1);
+    const entry = (kind: string, body: Record<string, unknown>) => toStoreEntry(signEntry(A, { kind, body: body as never, seen: [b.id], at: 3, chat: chatOf(1) })).body;
+    const head = { segment: 0, lines: 1, hash: Buffer.alloc(32, 1) };
+    expect(() => readStored(entry('claim', { host: A.deviceId, ranHere: null, head: { ...head, big } }))).toThrow('unknown fields');
+    expect(() => readStored(entry('setting', { field: 'aLaterSetting', value: big }))).toThrow('unknown fields');
+    expect(() => readStored(entry('setting', { field: 'effort', value: big }))).toThrow('unknown fields');
+    expect(() => readStored(entry('claim', { host: A.deviceId, ranHere: null, head: { ...head, small: 1 } }))).not.toThrow();
   });
 
   it('a key statement with fields this build does not know is read, and its signature covers them', () => {

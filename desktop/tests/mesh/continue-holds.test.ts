@@ -30,7 +30,7 @@ describe('"Continue here" holds', () => {
     B.carrier.setOnline(true);
     await W.quiet(); await W.elapse(120_000, 1_000);
     for (const d of [A, B]) expect((await rowOf(d))!.hostDeviceName).toBe('B');
-    expect(A.svc.sendHeld(CHAT), 'a session still open on A takes no message').toBe('');
+    expect(A.svc.sendHeld(CHAT), 'a session still open on A takes no message').toEqual({ why: 'closed' });
     expect(B.svc.sendHeld(CHAT)).toBeNull();
   }, 120_000);
 });

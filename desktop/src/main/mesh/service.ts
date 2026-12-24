@@ -133,7 +133,8 @@ import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } f
 import { ProjectIds } from './files/project-ids';
 import { ProjectRefs, placeInside } from './files/project-refs';
 import { isNewerEntry } from './control/entries';
-import { UPDATE_NEEDED } from '../../shared/mesh-devices-types';
+import { loadKept, saveKept } from './kept-file';
+import type { SendHold } from '../../shared/mesh-devices-types';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
@@ -1289,8 +1290,10 @@ export class MeshService {
   /** A chat's control entries changed (or the roster did): note who hosts it, then do what this device owes for it (releases, relations, a rule-9 claim). */
   private async readEntries(chat: string): Promise<void> {
     let newer = false;
+    // WHY removed devices are left out: nothing they wrote may keep a chat marked for good
+    const gone = (this.roster.verified as import('./crypto/roster').RosterVerifier | null)?.removed;
     for (const e of (await this.#ctl?.entries(chat)) ?? []) {
-      newer ||= isNewerEntry(e.entry);
+      newer ||= isNewerEntry(e.entry) && !gone?.has(toHex(e.entry.device));
       const b = e.body; if (b?.kind === 'summary' && b.projectId && b.projectDir) this.#projectRefs.add(b.projectDir, b.projectId, b.projectRel ?? '');
     }
     if (newer) this.#newer.add(chat); else this.#newer.delete(chat);
@@ -1339,7 +1342,14 @@ export class MeshService {
     // WHY a removed device stops here: it is in no Mesh any more, so nothing a paired device wrote may gate, end or place anything of its own.
     if (this.removedHere()) return;
     // WHY nothing below for such a chat: this build cannot tell what the newer entry decided, so acting could give the chat two writers. Other chats go on.
-    if (this.#newer.has(chat)) { this.#shut.add(chat); (this.o.sessions ?? moveHost())?.needsUpdate?.(chat); return; }
+    if (this.#newer.has(chat)) {
+      this.#shut.add(chat);
+      const app = this.o.sessions ?? moveHost();
+      app?.needsUpdate?.(chat);
+      // WHY: a reply already being written would go on writing into the chat; it ends the way a moved chat's does (waiting messages are kept first)
+      if (app?.replyRunning(chat)) await app.endSession(chat);
+      return;
+    }
     // WHY only a person's move or "Continue here" ENDS a session that is open: a claim is the app's own note (two devices that imported the same old chat each wrote one).
     const moved = dec.takeover !== 'none';
     if (moved && mv?.hostEntry) await this.noteCarriedMode(chat, mv.hostEntry);
@@ -1538,18 +1548,16 @@ export class MeshService {
     if (moved && !mine && host && this.#endOwed.delete(chat)) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve());
   }
   private async loadSettings(): Promise<void> {
-    const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));
-    if (!raw) return;
-    try {
-      const j = JSON.parse(raw.toString('utf8')) as { directEnabled?: unknown; directAskShown?: unknown };
-      this.#directAsk = j.directAskShown === true;
-      this.#directChosen = typeof j.directEnabled === 'boolean' ? j.directEnabled : null;
-    }
-    catch (cause) { reportFailure({ what: 'read the mesh settings file (the same-wifi choice stays at its default)', cause, where: 'mesh.service' }); }
+    const got = await loadKept(path.join(this.dir, 'mesh-settings.json'), (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v as { directEnabled?: unknown; directAskShown?: unknown } : undefined));
+    if (!got) return;
+    // WHY off: the choice cannot be read, and "off" must never turn into "on" by itself
+    if (got === 'damaged') { this.#directChosen = false; reportFailure({ what: 'read the mesh settings file (same-wifi stays off until it is switched on)', cause: new Error('both copies are damaged'), where: 'mesh.service' }); return; }
+    this.#directAsk = got.value.directAskShown === true;
+    this.#directChosen = typeof got.value.directEnabled === 'boolean' ? got.value.directEnabled : null;
   }
   /** The file holds the same-wifi choice, and exists only once it was chosen. */
   private async saveSettings(): Promise<void> {
-    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ ...(this.#directChosen === null ? {} : { directEnabled: this.#directChosen }), ...(this.#directAsk ? { directAskShown: true } : {}) })));
+    await saveKept(path.join(this.dir, 'mesh-settings.json'), { ...(this.#directChosen === null ? {} : { directEnabled: this.#directChosen }), ...(this.#directAsk ? { directAskShown: true } : {}) });
   }
   /** The person's same-wifi choice (null = never chosen: on, per DECISIONS section 9: same wifi is used whenever it is available). */
   #directChosen: boolean | null = null;
@@ -1743,8 +1751,8 @@ export class MeshService {
     this.#newChats = new NewChats({
       self: toHex(this.id.deviceId), link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), now: () => this.now(), log: this.o.log,
       store: {
-        load: async () => { const raw = await readFileIfExists(file); if (!raw) return []; try { const v = JSON.parse(raw.toString('utf8')) as unknown; return Array.isArray(v) ? v as NewChatRecord[] : []; } catch { return []; /* benign: a damaged note starts empty */ } },
-        save: (records) => writeFileDurable(file, Buffer.from(JSON.stringify(records))),
+        load: async () => { const got = await loadKept(file, (v) => (Array.isArray(v) ? v as NewChatRecord[] : undefined)); return got && got !== 'damaged' ? got.value : []; },
+        save: (records) => saveKept(file, records),
       },
       port: {
         offer: async () => (this.removedHere() ? null : (await moveHost()?.newChatOffer?.()) ?? null),
@@ -2222,8 +2230,14 @@ export class MeshService {
     if (r?.behind) throw new Error('behind');   // still short after both: refused as "still checking", nothing moved
     return r && r.lines > 0 ? { v: r.v, lines: r.lines, hash: r.hash } : null;
   }
-  /** May a session of `chat` open here take a message? null = yes; a device's name = no, it is being moved there; '' = no. Every send path asks, and answers loudly with the text kept. */
-  sendHeld(chat: string): string | null { return this.removedHere() ? null : this.#newer.has(chat) ? UPDATE_NEEDED : this.#mover?.sendHeld(chat) ?? this.#ending.get(chat) ?? (this.#shut.has(chat) || (this.#oldSession.has(chat) && this.chatInUse(chat)) ? '' : null); }
+  /** May a session of `chat` open here take a message? null = yes. Every send path asks, and answers loudly with the text kept. */
+  sendHeld(chat: string): SendHold | null {
+    if (this.removedHere()) return null;
+    if (this.#newer.has(chat)) return { why: 'update' };
+    const to = this.#mover?.sendHeld(chat) ?? this.#ending.get(chat) ?? null;
+    if (to !== null) return to ? { why: 'moving', to } : { why: 'closed' };
+    return this.#shut.has(chat) || (this.#oldSession.has(chat) && this.chatInUse(chat)) ? { why: 'closed' } : null;
+  }
   /** Move `chat` to `deviceHex` (or, with `check`, only ask whether it could). This device may be the one running it, the one it is going to, or neither. */
   async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string } = {}): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error' };
@@ -3209,6 +3223,9 @@ export class MeshService {
   }
   /** This device's own name: what the set lists it as, else what it would pair as. */
   /** Members a newer YouCoded added in a way this one cannot use (crypto/roster.ts `unusable`). */
+  newerDevices(): Set<string> {
+    return (this.roster.verified as import('./crypto/roster').RosterVerifier | null)?.newer() ?? new Set();
+  }
   unusableDevices(): Set<string> {
     return (this.roster.verified as import('./crypto/roster').RosterVerifier | null)?.unusable() ?? new Set();
   }

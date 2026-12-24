@@ -582,6 +582,10 @@ describe('sync-spaces service transition serialization', () => {
     setMeshRoot(root, true);
     try {
       expect((await svc.syncSpacesStatus()).mesh).toMatchObject([{ id: 'project:held', root, state: 'active', mesh: true }]);
+      // a folder outside YouCoded Projects: it says it is synced, under an id that offers no Stop (no project name to stop)
+      setMeshRoot('/fake/elsewhere/own', true);
+      try { expect((await svc.syncSpacesStatus()).mesh.map((m) => m.id)).toEqual(['project:held', 'mesh:/fake/elsewhere/own']); }
+      finally { setMeshRoot('/fake/elsewhere/own', false); }
     } finally { setMeshRoot(root, false); }
     expect((await svc.syncSpacesStatus()).mesh).toEqual([]);
   });

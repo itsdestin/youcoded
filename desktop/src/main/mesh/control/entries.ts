@@ -1,5 +1,5 @@
 // Control entries (design 5.4, 6.2). Phase 2 kinds: `claim`, `summary`, `renamed`, `flag`, `segment`. Phase 5 (host changes) adds
-// `takeover`, `relation`, `version`, `bound`, `talk-only`, `deleted`, `restored` and `format`; their MEANING is decide.ts.
+// `takeover`, `relation`, `version`, `bound`, `talk-only`, `deleted`, `restored`; their MEANING is decide.ts.
 // This file is PURE: it builds, signs, checks and reads entries. It stores nothing and sends nothing.
 //
 // An entry is the same signed envelope the device roster uses (crypto/roster.ts: id = SHA-256 of the content, signature over the id,
@@ -15,7 +15,7 @@ import { MeshCryptoError, guard } from '../crypto/errors';
 import { verifyEntry, signEntry, encodeEntry, parseEntry, type SignedEntry, understood, unknownFits } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { ControlEntry } from '../store';
-import { SETTING_FIELDS, readSettingValue, type SettingValue } from './settings';
+import { SETTING_FIELDS, PERMISSION_MODES, readSettingValue, type SettingValue } from './settings';
 
 const KIND_CLAIM = 'claim';
 const KIND_SUMMARY = 'summary';
@@ -29,7 +29,6 @@ const KIND_BOUND = 'bound';
 const KIND_TALK_ONLY = 'talk-only';
 const KIND_DELETED = 'deleted';
 const KIND_RESTORED = 'restored';
-const KIND_FORMAT = 'format';
 const KIND_SETTING = 'setting';
 
 const MAX_TITLE = 200;
@@ -67,13 +66,12 @@ export interface BoundBody { kind: 'bound'; runtimeSessionId: string }
 export interface TalkOnlyBody { kind: 'talk-only'; on: boolean; version: string | null }
 export interface DeletedBody { kind: 'deleted'; version: string | null }
 export interface RestoredBody { kind: 'restored'; deleted: string }
-export interface FormatBody { kind: 'format'; minAppVersion: number }
 /**
  * A named value the devices keep in step (settings.ts: the closed list of fields, each with its own reader and merge rule). `known` is false for a field this build does not have: the entry is kept and relayed, never read.
  * WHY a kind of its own and not one kind per field: every new field would otherwise be a new kind older builds cannot read; this way a field is one line in the list and an older build passes it on.
  */
 export interface SettingBody { kind: 'setting'; field: string; value: SettingValue | null; known: boolean }
-export type ParsedBody = SettingBody | ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody | TakeoverBody | RelationBody | VersionBody | BoundBody | TalkOnlyBody | DeletedBody | RestoredBody | FormatBody;
+export type ParsedBody = SettingBody | ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody | TakeoverBody | RelationBody | VersionBody | BoundBody | TalkOnlyBody | DeletedBody | RestoredBody;
 
 /** What a loud refusal is called, so a caller (and a test) can tell WHY an entry was not taken. */
 export type RefusalWhy = 'malformed' | 'unknown-author' | 'bad-signature' | 'bad-body' | 'no-chat' | 'host-not-author';
@@ -104,6 +102,16 @@ const MAX_RUNTIME_ID = 128;
 
 /** A value a newer build added to a known kind: the entry is kept and relayed, never acted on, and its chat says to update (needsUpdate). */
 class NewerValue extends MeshCryptoError { constructor(what: string) { super('unsupported-version', what); } }
+const strangeChoice = (field: string, value: unknown): boolean => { const c = SETTING_FIELDS[field]?.oneOf; return !!c && typeof value === 'string' && !c.includes(value); };
+const HEAD_FIELDS = ['segment', 'lines', 'hash'];
+/** The known fields of the maps inside a body: what else they hold counts as unknown too. */
+const NESTED_FIELDS: Record<string, readonly string[]> = { head: HEAD_FIELDS, previousHead: HEAD_FIELDS, combine: ['rule', 'lines', 'hash'] };
+/** The body fields that are read. A setting's value this build does not read counts as unknown data. */
+function knownFields(e: SignedEntry): readonly string[] | undefined {
+  const b = e.body as { field?: unknown; value?: unknown } | null;
+  if (e.kind === KIND_SETTING && b && typeof b.field === 'string' && (!SETTING_FIELDS[b.field] || strangeChoice(b.field, b.value))) return ['field'];
+  return BODY_FIELDS[e.kind];
+}
 /** The body fields this build knows, per kind (unknownFits). */
 const BODY_FIELDS: Record<string, readonly string[]> = {
   [KIND_CLAIM]: ['host', 'ranHere', 'head', 'combine'],
@@ -111,7 +119,7 @@ const BODY_FIELDS: Record<string, readonly string[]> = {
   [KIND_RENAMED]: ['title'], [KIND_FLAG]: ['name', 'on'], [KIND_SEGMENT]: ['segment', 'previousHead'],
   [KIND_TAKEOVER]: ['parent', 'to', 'segment', 'atLines', 'atHash', 'knowing', 'reason', 'mode'],
   [KIND_RELATION]: ['a', 'b', 'prefix', 'basis'], [KIND_VERSION]: ['from', 'atLines', 'deliberate', 'splitBy'], [KIND_BOUND]: ['runtimeSessionId'],
-  [KIND_TALK_ONLY]: ['on', 'version'], [KIND_DELETED]: ['version'], [KIND_RESTORED]: ['deleted'], [KIND_SETTING]: ['field', 'value'], [KIND_FORMAT]: ['minAppVersion'],
+  [KIND_TALK_ONLY]: ['on', 'version'], [KIND_DELETED]: ['version'], [KIND_RESTORED]: ['deleted'], [KIND_SETTING]: ['field', 'value'],
 };
 
 /** Readers, one per kind: unknown fields are ignored, known ones are type-checked. A reader returns the cleaned body or throws MeshCryptoError('malformed'). */
@@ -149,6 +157,8 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     // WHY: an empty parent list means "there was no host entry left to take over", which only a host-removed takeover can honestly say (rule 4).
     if (parent.length === 0 && reason !== 'host-removed') throw new MeshCryptoError('malformed', 'takeover: no parent');
     if (typeof m.knowing !== 'boolean') throw new MeshCryptoError('malformed', 'takeover knowing');
+    // WHY: an unknown mode would start the chat the taking device's own way, which may be looser
+    if (typeof m.mode === 'string' && m.mode !== 'none' && !PERMISSION_MODES.includes(m.mode)) throw new NewerValue('takeover mode');
     return { kind: 'takeover', parent, to: hex(asBytes(m.to, 'to', 16)), segment: asUint(m.segment, 'segment', 1 << 20), atLines: asUint(m.atLines, 'atLines'), atHash: id32(m.atHash, 'atHash'), knowing: m.knowing, reason, ...(m.mode === undefined ? {} : { mode: asText(m.mode, 'mode', 32) }) };
   },
   [KIND_RELATION]: (b) => {
@@ -176,12 +186,13 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     if (!/^[A-Za-z0-9_]{1,48}$/.test(field)) throw new MeshCryptoError('malformed', 'setting field');
     // an unknown field: keep, relay, ignore (value is not read at all, so a later build's value shape can never make this build refuse it)
     if (!SETTING_FIELDS[field]) return { kind: 'setting', field, value: null, known: false };
-    // a newer build's choice for a known setting: kept, relayed, ignored, like a setting it does not know
-    const choices = SETTING_FIELDS[field].oneOf;
-    if (choices && typeof m.value === 'string' && !choices.includes(m.value)) return { kind: 'setting', field, value: null, known: false };
+    // a newer build's choice for a known setting: ignored like a setting it does not know, unless ignoring could loosen something (mustKnow)
+    if (strangeChoice(field, m.value)) {
+      if (SETTING_FIELDS[field].mustKnow) throw new NewerValue('setting choice');
+      return { kind: 'setting', field, value: null, known: false };
+    }
     return { kind: 'setting', field, value: readSettingValue(field, m.value), known: true };
   },
-  [KIND_FORMAT]: (b) => { const m = asMap(b, 'format'); return { kind: 'format', minAppVersion: asUint(m.minAppVersion, 'minAppVersion', 1 << 20) }; },
 };
 
 /** The body of a kind this build reads, or null for a kind it does not read (kept and relayed, ignored by the fold). Throws on a malformed body of a known kind. */
@@ -204,7 +215,6 @@ export type NewEntry =
   | { kind: 'talk-only'; on: boolean; version?: string | null }
   | { kind: 'deleted'; version?: string | null }
   | { kind: 'restored'; deleted: string }
-  | { kind: 'format'; minAppVersion: number }
   | { kind: 'setting'; field: string; value: SettingValue };
 const bytes32 = (h: string): Buffer => Buffer.from(h, 'hex');
 
@@ -223,7 +233,6 @@ function bodyValue(n: NewEntry): CborValue {
     case 'talk-only': return { on: n.on, version: n.version ? bytes32(n.version) : null };
     case 'deleted': return { version: n.version ? bytes32(n.version) : null };
     case 'restored': return { deleted: bytes32(n.deleted) };
-    case 'format': return { minAppVersion: n.minAppVersion };
     case 'setting': return { field: n.field, value: readSettingValue(n.field, n.value) };
   }
 }
@@ -247,7 +256,7 @@ export function isNewerEntry(e: SignedEntry): boolean {
 function checkShape(e: SignedEntry): ParsedBody | null {
   if (!e.chat) throw new ControlRefused('no-chat');
   let body: ParsedBody | null;
-  if (!unknownFits(e, BODY_FIELDS[e.kind])) throw new ControlRefused('bad-body', 'too many unknown fields');
+  if (!unknownFits(e, knownFields(e), NESTED_FIELDS)) throw new ControlRefused('bad-body', 'too many unknown fields');
   if (!understood(e)) return null;
   try { body = readBody(e.kind, e.body); } catch (err) { if (err instanceof NewerValue) return null; throw new ControlRefused('bad-body', err instanceof Error ? err.message : 'body'); }
   // WHY: a `claim` says "this device hosts this chat". If any member could name another device as host, one device could make another the host of every chat.

@@ -916,7 +916,8 @@ export function ProjectView(props: ProjectViewProps) {
       {/* Remove confirm. It never deletes the folder or the user's files. */}
       {deletingProject && (() => {
         const space = findSpaceFor(deletingProject.path, syncStatus);
-        const kind = deletingProject.missing ? 'missing' : space ? 'synced' : 'folder';
+        // a `mesh:` entry (a folder outside YouCoded Projects) has no remove-everywhere: the ordinary folder dialog
+        const kind = deletingProject.missing ? 'missing' : space && !space.id.startsWith('mesh:') ? 'synced' : 'folder';
         const shown = (space as { displayName?: string } | null)?.displayName || deletingProject.name;
         return (
           <RemoveProjectDialog

@@ -37,6 +37,7 @@ import { CborValue, asArray, asBytes, asMap, asText, asUint, decode, encode, typ
 import { MeshCryptoError, guard } from './errors';
 import { foldAt, plausibleAt } from '../control/clock';
 import { deviceIdFor, requireAgreeKey, setIdFor, signWith, verifySig, type DeviceIdentity } from './identity';
+import { FRAME_VERSION } from './frames';
 import { MAX_KNOWN_KEYS, MAX_SET_DEVICES, ROSTER_MAX_PER_SIGNER } from './limits';
 
 // WHY 16384 (was 8192: raised with the lifetime key limit, so 60 signers' whole allowance still fits): a log has to be verifiable in one welcome message even when long; ancestry
@@ -83,16 +84,22 @@ const MAX_MUST_NAME = 64;
 /** Fields this build does not know, per entry: enough for any real addition, too small to fill a log with. */
 export const MAX_UNKNOWN_BYTES = 16 * 1024;
 const ENVELOPE = ['id', 'kind', 'device', 'chat', 'body', 'seen', 'at', 'signature', 'must'];
-/** False when what this build does not know in `e` (envelope fields, and body fields beyond `known`; the whole body of a kind it does not know) is over the cap. */
-export function unknownFits(e: SignedEntry, known: readonly string[] | undefined): boolean {
-  const b = e.body;
-  const strange: CborValue = known === undefined ? b
-    : b && typeof b === 'object' && !Array.isArray(b) && !(b instanceof Uint8Array) ? Object.fromEntries(Object.entries(b).filter(([k]) => !known.includes(k))) as CborValue : null;
-  return encode(e.extra ?? {}).length + encode(strange).length <= MAX_UNKNOWN_BYTES;
+/** False when what this build does not know in `e` (envelope fields; body fields beyond `known`, also inside the maps named by `nested`; the whole body of a kind it does not know) is over the cap. */
+export function unknownFits(e: SignedEntry, known: readonly string[] | undefined, nested: Record<string, readonly string[]> = {}): boolean {
+  const strange: CborValue[] = [e.extra ?? {}];
+  const isMap = (v: unknown): v is Record<string, CborValue> => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Uint8Array);
+  const rest = (v: Record<string, CborValue>, ok: readonly string[]): void => { strange.push(Object.fromEntries(Object.entries(v).filter(([k]) => !ok.includes(k))) as CborValue); };
+  if (known === undefined) strange.push(e.body);
+  else if (isMap(e.body)) {
+    rest(e.body, known);
+    for (const [k, v] of Object.entries(e.body)) if (known.includes(k) && nested[k] && isMap(v)) rest(v, nested[k]);
+  }
+  // (each part costs a byte or two even when empty, which the cap does not notice)
+  return encode(strange).length <= MAX_UNKNOWN_BYTES;
 }
 /** The body fields of the device-list kinds (join-sets.ts writes `merge` and `moved`). */
 const ROSTER_BODY: Record<string, readonly string[]> = {
-  add: ['name', 'platform', 'signKey', 'agreeKey'], remove: ['target', 'cutoff'], hello: [], rename: ['name'], 'super-host': ['to'], merge: ['from'], moved: ['to', 'roster', 'secrets', 'stmts'],
+  add: ['name', 'platform', 'signKey', 'agreeKey'], remove: ['target', 'cutoff'], hello: ['frames'], rename: ['name'], 'super-host': ['to'], merge: ['from'], moved: ['to', 'roster', 'secrets', 'stmts'],
 };
 
 const entryRest = (e: { chat: string | null; kind: string; body: CborValue; seen: Bytes[]; at: number; device: Bytes; must?: string[]; extra?: Record<string, CborValue> }): CborValue => ({
@@ -207,7 +214,7 @@ export const makeAddEntry = (signer: DeviceIdentity, device: RosterDeviceInfo, s
 export const makeRemoveEntry = (signer: DeviceIdentity, target: Bytes, seen: Bytes[], at: number, cutoff?: CborValue): SignedEntry =>
   signEntry(signer, { kind: 'remove', body: { target, cutoff }, seen, at });
 /** A device's first entry of its own: "I finished joining". Until a device has signed something it is only "pending" (review N8). */
-export const makeHelloEntry = (signer: DeviceIdentity, seen: Bytes[], at: number): SignedEntry => signEntry(signer, { kind: 'hello', body: {}, seen, at });
+export const makeHelloEntry = (signer: DeviceIdentity, seen: Bytes[], at: number, frames: number = FRAME_VERSION): SignedEntry => signEntry(signer, { kind: 'hello', body: { frames }, seen, at });
 /** The ONE super-host role marker. A device signs "the super-host is `to`" or "there is none" (`to: null`, which is how the holder switches off).
  *  WHY a single statement about the whole set: the newest wins (one written after seeing another; between two that did not see each other, signed time, then signer id, then entry id) and every device honours only the newest, so a holder that
  *  was asleep during a move stops acting by itself when it sees the newer one. WHY only the holder's own statement may TAKE the role (`to` must be the signer, see `fold`): any
@@ -357,6 +364,27 @@ export class RosterVerifier implements VerifiedRoster {
     for (const e of this.#order) {
       if (e.kind !== 'add' || understood(e) || this.c.facts.get(toHex(e.id))?.void !== false) continue;
       out.add(toHex(deviceIdFor(readAdd(e.body).signKey)));
+    }
+    return out;
+  }
+  /** The newest message version each device has stated in a signed entry of its own (only entries that count). */
+  statedFrames(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const e of this.#order) {
+      if (e.kind !== 'hello' || this.c.facts.get(toHex(e.id))?.void !== false) continue;
+      const v = (e.body as { frames?: unknown } | null)?.frames;
+      if (typeof v === 'number') out.set(toHex(e.device), Math.max(v, out.get(toHex(e.device)) ?? 0));
+    }
+    return out;
+  }
+  /** Devices whose own signed entries show a newer YouCoded than this one: a newer message version, or a `super-host` statement this build cannot read (and none it can read since).
+   *  WHY signed only: a message that cannot be read cannot be verified either, so it never says anything about anyone. */
+  newer(): Set<string> {
+    const out = new Set([...this.statedFrames()].filter(([, v]) => v > FRAME_VERSION).map(([d]) => d));
+    for (const e of this.#order) {
+      if (e.kind !== 'super-host') continue;
+      const f = this.c.facts.get(toHex(e.id)); const d = toHex(e.device);
+      if (f?.why === 'not-understood') out.add(d); else if (f?.void === false && !(this.statedFrames().get(d)! > FRAME_VERSION)) out.delete(d);
     }
     return out;
   }

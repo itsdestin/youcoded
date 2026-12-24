@@ -151,7 +151,7 @@ export const nativeChannels: MainChannelDef[] = [
     // A watched chat: the message (its attachments already uploaded to the device running it) goes there. Never to a local runtime, which has no such session.
     watched: ({ sessionId, text, attachments, sendId }) => ifWatched(sessionId, (w, id) => w.nativeSend(id, String(text ?? ''), textPaths(attachments), typeof sendId === 'string' && sendId ? sendId : `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`)),
     // A moving chat takes no NEW message, from a window, a phone or a paired device: the words stay in the box and the sentence names the device.
-    holdWhileMoving: { answer: (to) => (to ? { status: 'failed' as const, reason: 'moving' as const, to } : { status: 'failed' as const, reason: 'changed' as const }) },
+    holdWhileMoving: { answer: (to) => (to.why === 'moving' ? { status: 'failed' as const, reason: 'moving' as const, to: to.to } : { status: 'failed' as const, reason: to.why === 'update' ? 'update-needed' as const : 'changed' as const }) },
     handler: async ({ sessionId, text, attachments, sendId }, ctx) => {
       const files = textPaths(attachments);
       if (!ctx.runtime) return NOT_LIVE_SEND;
