@@ -4,6 +4,9 @@ const ANSI_ESCAPE = /\u001b\[[0-9;]*[a-zA-Z]/g;
 
 // Title of CC's folder-trust prompt (an ordinary prompt card).
 export const TRUST_PROMPT_TITLE = 'Trust This Folder?';
+/** Questions Claude Code asks before a chat starts. While one is up nothing is being written, so a move of the chat does not wait on it (session-record busy). */
+export const START_QUESTION_TITLES: ReadonlySet<string> = new Set([TRUST_PROMPT_TITLE, 'Security notes', 'Allow External Imports?', 'New MCP Server Found',
+  'Choose a Theme', 'Select Login Method', 'Skip Permissions Warning', 'Resume Session']);
 /** Claude Code's "Held message from another session" dialog (see OPTION_TITLE_OVERRIDES). */
 export const HELD_MESSAGE_TITLE = 'Message from another session';
 

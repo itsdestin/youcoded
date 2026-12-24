@@ -10,6 +10,7 @@ import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
 import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { SessionRecords } from '../../src/main/session-record';
 import { claudeAliasForModelId, resumeModelArg } from '../../src/shared/model-ids';
 import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
 import type { MeshContinueRequest, MeshContinueResult, MeshMoveFacts } from '../../src/shared/mesh-devices-types';
@@ -41,7 +42,7 @@ const MODELS = { 'claude-code': { has: 'claude-sonnet-9', lacks: 'glm-9', pick: 
 const modelOf = (c: Case): string | null => (c.model === 'own' ? MODELS['claude-code'].own : c.model === 'here' ? MODELS[c.kind].has : MODELS[c.kind].lacks);
 
 interface Start { chat: string; opts: Record<string, unknown>; own?: Record<string, unknown> }
-interface App { live: Map<string, string>; starts: Start[]; host: MoveHostApp }
+interface App { live: Map<string, string>; starts: Start[]; records: SessionRecords; host: MoveHostApp }
 const apps: Record<string, App> = {};
 const dev: Record<string, SDev> = {};
 let W: ReturnType<typeof serviceWorld>;
@@ -53,6 +54,7 @@ const offered: Record<string, Array<{ path: string; nickname: string }>> = {};
 function appOn(d: string): App {
   const live = new Map<string, string>(); const starts: Start[] = [];
   const talk = path.join(dev[d].dir, 'talk-only');
+  const records = new SessionRecords(); // the computer's own, so "is a reply running" is answered by the real rule
   const chatOf = (s: string): string | null => [...live].find(([, id]) => id === s)?.[0] ?? null;
   const deps: Partial<MoveHostDeps> = {
     claudeSignIn: async () => 'signed-in', antigravityRefusal: async () => null,
@@ -76,10 +78,10 @@ function appOn(d: string): App {
     modeOf: () => 'normal', holdWaiting: async () => undefined, keepModes: async () => undefined, ownerOf: () => null,
     providerOf: (s) => (chatOf(s)?.startsWith('native:') ? 'p' : null),
     destroySession: async (s) => { const c = chatOf(s); if (c) live.delete(c); return true; },
-    busy: () => ({ reply: false, waiting: false }),
+    busy: (s) => records.busy(s),
     talkOnlyDir: async () => { fs.mkdirSync(talk, { recursive: true }); return talk; },
   };
-  return { live, starts, host: makeMoveHost(deps as MoveHostDeps) };
+  return { live, starts, records, host: makeMoveHost(deps as MoveHostDeps) };
 }
 
 /** A fresh pair of computers for each case (the store kit removes its folders after every test). */
@@ -294,5 +296,40 @@ describe('a new chat on another computer, chosen from what it offered a moment a
       expect(r).toMatchObject({ ok: false, reason: c.project === 'missing' ? 'project-missing' : 'model-missing' });
       expect(apps.A.starts).toEqual([]);
     }
+  }, 120_000);
+});
+
+// A chat whose program is still at one of Claude Code's own questions before it starts ("Trust this folder?"): nothing is being written, so it moves; the waiting one ends.
+/** The chat is on B with `title` on screen, unanswered; then it is brought back to A, from A. */
+async function atAQuestion(title: string, said: boolean): Promise<{ chat: string; id: string; folderA: string }> {
+  const { chat, id, folderA } = await chatOnA({ action: 'move to', kind: 'claude-code', model: 'here', project: 'here', said });
+  apps.A.records.open(id);
+  apps.A.records.note(id, 'session:live', { sessionId: id, kind: 'prompt-show', promptId: 'p1', title, buttons: [] });
+  return { chat, id, folderA };
+}
+describe('a chat waiting at a question asked before it starts', () => {
+  const STARTING = ['Trust This Folder?', 'Security notes', 'Allow External Imports?', 'New MCP Server Found', 'Choose a Theme', 'Select Login Method', 'Skip Permissions Warning', 'Resume Session'];
+  const cases = STARTING.flatMap((title) => [false, true].flatMap((said) => (['continue here', 'move to'] as const).map((action) => ({ title, said, action }))));
+  it.each(cases)('$title · said $said · $action', async (c) => {
+    await world();
+    const { chat, folderA } = await atAQuestion(c.title, c.said);
+    // the question is on A; the person presses on the other computer (continue here), or on A itself (move to)
+    const press = c.action === 'move to' ? 'A' : 'B';
+    const ui = new MeshDevicesUi(dev[press].svc);
+    const seen = await on(press, () => ui.moveFacts({ chatId: chat, to: dev.B.svc.status().deviceId }));
+    expect(seen.ok && seen.facts.replyRunning, 'nothing is said to be replying').toBe(false);
+    const what: Case = { action: c.action, kind: 'claude-code', model: 'here', project: 'here', said: c.said };
+    const out = c.action === 'move to' ? await moveAway(what, chat, folderA) : await bringHere(what, chat, folderA);
+    expect(out).toEqual({ asked: [] });
+    expect(apps.B.starts).toHaveLength(1);
+    expect(apps.A.live.has(chat), 'the waiting program on A ended').toBe(false);
+  }, 120_000);
+
+  it.each(['Usage Limit Reached', 'Message Flagged', 'Select an Option'])('a question in the middle of a chat still waits: %s', async (title) => {
+    await world();
+    const { chat, folderA } = await atAQuestion(title, true);
+    const out = await bringHere({ action: 'continue here', kind: 'claude-code', model: 'here', project: 'here', said: true }, chat, folderA);
+    expect(out.failed).toBe('reply-running');
+    expect(apps.A.live.has(chat)).toBe(true);
   }, 120_000);
 });
