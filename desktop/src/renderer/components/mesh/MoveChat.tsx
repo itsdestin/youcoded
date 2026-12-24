@@ -169,10 +169,10 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
 
   const stopWaiting = useRef(false);
   const deps = useCallback((model?: string): FollowMoveDeps => ({
-    // WHY asked again by itself: devices still comparing the chat, or a busy device, are a wait in both directions
+    // WHY asked again by itself: devices still comparing the chat, a busy device, or one the hand-over has not reached yet, are a wait
     moveChat: async () => {
       const r = await continueWhenArrived(() => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}), ...(without.current ? { talk: true } : {}) }), {
-        stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); }, notYet: (m) => !m.ok && NOT_YET.includes(m.failure.reason),
+        stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); }, notYet: (m) => !m.ok && (NOT_YET.includes(m.failure.reason) || m.failure.reason === 'chat-arriving'),
       });
       return r === 'stopped' ? { ok: false as const, failure: { reason: 'cancelled' as const } } : r;
     },

@@ -158,7 +158,7 @@ describe('moving a chat that runs here to another device', () => {
     await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
     expect(moveChat).toHaveBeenCalledTimes(2);
   });
-  it.each(['chat-checking', 'target-busy'] as const)('%s is a wait: the move is asked again by itself, with no Try again', async (reason) => {
+  it.each(['chat-checking', 'target-busy', 'chat-arriving'] as const)('%s is a wait: the move is asked again by itself, with no Try again', async (reason) => {
     moveChat.mockResolvedValueOnce({ ok: false, failure: { reason } });
     await pick(); await ready();
     vi.useFakeTimers({ shouldAdvanceTime: true });
