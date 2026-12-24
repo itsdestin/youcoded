@@ -77,7 +77,6 @@ async function world(): Promise<World> {
   } as MoveHostApp);
   await onDevice('A', () => dev.A.svc.createSet()); await pair(dev, 'A', 'B'); await pair(dev, 'A', 'C');
   await W.until(() => NAMES.every((n) => dev[n].svc.status().rosterCount >= 4), 'all know all', 90_000);
-  for (const n of NAMES) (dev[n].svc as { projectShared: (f: string) => boolean }).projectShared = () => true;   // (every folder here is synced)
   for (const n of NAMES) (dev[n].svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => NAMES.filter((x) => x !== n).map(id);
   return w;
 }

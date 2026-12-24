@@ -201,7 +201,8 @@ export class ChatMover {
     if (owner === this.#o.self) return this.outcome(await this.give(this.newId(), chat, target, check, wish, this.#o.self));
     // WHY a number is fetched first: it is how the owner tells this request from a late or replayed one without comparing clocks
     const asked = await this.call(owner, { id: this.newId(), chat, role: 'give', check: true, to: target, wish }, o);
-    if (asked === 'offline' || !asked?.ok || check) return this.outcome(asked);
+    // (a yes with no number: the chat is already where it was asked to be, so there is nothing to ask twice)
+    if (asked === 'offline' || !asked?.ok || check || !asked.num) return this.outcome(asked);
     const id = this.newId();
     const said = await this.call(owner, { id, chat, role: 'give', check: false, to: target, num: asked.num, wish }, o);
     if (said) return this.outcome(said);
@@ -262,7 +263,9 @@ export class ChatMover {
       if (cur === to && to !== this.#o.self) return { id, ok: true };
       if (cur !== this.#o.self) return no(id, 'stale');
       if (to === this.#o.self) {
-        if (check || !wish.start || p.runsHere(chat)) return { id, ok: true };
+        // WHY a number here too: an asker that is neither device asks twice, and without one the second ask is refused and never starts the chat
+        if (check) { const num = this.newId(); bounded(this.#numbers, num, { chat, at: this.now() }); return { id, ok: true, num }; }
+        if (!wish.start || p.runsHere(chat)) return { id, ok: true };
         const why = await p.ready(chat, null, wish);
         return why ? no(id, why) : this.answerOf(id, await p.take(chat, wish));
       }
