@@ -22,6 +22,9 @@ export interface PaceTicket {
   /** Stop counting it: the transfer ended or was given up. */
   done(): void;
 }
+/** A batch of chat lines: not under the floor (holds are few, relay-limits.ts), not over what one frame carries. */
+const BATCH_FLOOR = 60 * 1024;
+const BATCH_CEILING = 640 * 1024;
 interface Flight { bytes: number; at: number; delivered: number }
 
 export class BulkPace {
@@ -34,12 +37,15 @@ export class BulkPace {
 
   private get under(): number { let n = 0; for (const f of this.#out) n += f.bytes; return n; }
 
-  /** Room for `bytes` now? A ticket, or null (ask again shortly). One piece is always allowed, so nothing ever stops altogether. */
-  take(bytes: number): PaceTicket | null {
+  /** Would `take(bytes)` give a ticket? One piece is always allowed, so nothing ever stops altogether. */
+  hasRoom(bytes: number): boolean { return this.#out.size === 0 || this.under + bytes <= this.#window; }
+
+  /** A ticket, or null (ask again shortly). `anyway`: the caller already found room with `hasRoom`. */
+  take(bytes: number, anyway = false): PaceTicket | null {
     const t = this.now();
     for (const f of this.#out) if (t - f.at > FORGET_MS) { this.#out.delete(f); this.#window = FLOOR; }
     if (this.#out.size === 0) { if (this.#idleSince && t - this.#idleSince > IDLE_MS) this.#base = Infinity; }
-    else if (this.under + bytes > this.#window) return null;
+    else if (!anyway && !this.hasRoom(bytes)) return null;
     const f: Flight = { bytes, at: t, delivered: this.#delivered };
     this.#out.add(f);
     const release = (): boolean => { const was = this.#out.delete(f); if (was && this.#out.size === 0) this.#idleSince = this.now(); return was; };
@@ -59,6 +65,8 @@ export class BulkPace {
     if (fits > this.#window) this.#window = Math.min(CEILING, fits, this.#window * 2);
     // shrink only when it really queued: a small or starved transfer also measures a low rate
     else if (took > this.#base + QUEUE_MS) this.#window = Math.max(FLOOR, fits);
+    // WHY also without a higher rate: the relay's message limit can hold the rate down on a fast link; small pieces would then stay small for good.
+    else if (took < this.#base + QUEUE_MS / 2 && f.bytes >= this.#window / 4) this.#window = Math.min(CEILING, this.#window * 1.25);
   }
 
   /** The piece size to ask for now: a few pieces fill the window, and a slow link gets small ones. */
@@ -68,4 +76,7 @@ export class BulkPace {
     for (const s of PIECE_SIZES) if (s <= want) best = s;
     return best;
   }
+
+  /** The size of a batch of chat lines now. */
+  batchBytes(): number { return Math.min(BATCH_CEILING, Math.max(BATCH_FLOOR, Math.floor(this.#window / 2))); }
 }

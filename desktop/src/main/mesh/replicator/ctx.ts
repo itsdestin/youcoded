@@ -1,4 +1,5 @@
 // Shared types and small helpers of the replicator parts (receive, serve, repair, forks), so each file takes ONE context object and none imports another's internals.
+import type { BulkPace, PaceTicket } from '../bulk-pace';
 import type { SendBudget } from '../send-budget';
 import { createHash } from 'node:crypto';
 import type { CborValue } from '../crypto/cbor';
@@ -23,6 +24,8 @@ export interface ReplicatorLink {
   retryPending(): void;
   /** The connection's shared send budget (review 8). */
   readonly budget: SendBudget;
+  /** How much may be under way to that device (bulk-pace.ts). Absent: no limit. */
+  pace?(way: 'in' | 'out', deviceHex: string): BulkPace;
 }
 
 export interface Clock { now(): number; setTimeout(fn: () => void, ms: number): { cancel(): void } }
@@ -107,7 +110,7 @@ export interface VRun {
 /** A line larger than one frame, arriving in parts from one peer (receive.ts). Held in memory under `reassemblyBytes`, one per (peer, version). */
 interface Reasm { from: number; of: number; total: number; chunks: Buffer[]; bytes: number; at: number; peer: string; timer: { cancel(): void } | null }
 /** One peer's catch-up of one version that this device is serving (serve.ts). */
-export interface ServeSession { /** when the place was given */ startedAt: number; /** asked for as a chat open on the asking device */ first?: boolean; cover?: { lines: number; hash: Buffer; sig: Buffer } | null; peer: string; wire: Buffer; next: number; acked: number; through: number; inFlight: Array<{ end: number; bytes: number }>; lastProgress: number; timer: { cancel(): void } | null; pumping: boolean }
+export interface ServeSession { /** when the place was given */ startedAt: number; /** asked for as a chat open on the asking device */ first?: boolean; cover?: { lines: number; hash: Buffer; sig: Buffer } | null; peer: string; wire: Buffer; next: number; acked: number; through: number; inFlight: Array<{ end: number; bytes: number; pace?: PaceTicket }>; lastProgress: number; timer: { cancel(): void } | null; pumping: boolean }
 
 export interface RepCtx {
   store: ChatStore;

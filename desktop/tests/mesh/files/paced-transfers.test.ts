@@ -32,6 +32,15 @@ describe('the pace follows the link', () => {
   });
 });
 
+describe('a fast link held back by the relay\'s message limit', () => {
+  it('still gets full-size pieces', () => {
+    let t = 0; const p = new BulkPace(() => t);
+    // one piece every 80 ms (the message limit), each there in 20 ms: the measured rate alone would keep pieces small
+    for (let i = 0; i < 200; i++) { const k = p.take(p.pieceBytes())!; t += 20; k.arrived(); t += 60; }
+    expect(p.pieceBytes()).toBe(PIECE_SIZES[PIECE_SIZES.length - 1]);
+  });
+});
+
 /** A pace whose pieces change size as it goes, so one transfer mixes sizes. */
 const changing = (): BulkPace => { const p = new BulkPace(); let i = 0; p.pieceBytes = () => PIECE_SIZES[[0, 0, 1, 2, 0, 4, 3][i++ % 7]]; p.take = () => ({ arrived() {}, late() {}, done() {} }); return p; };
 
