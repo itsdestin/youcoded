@@ -32,11 +32,11 @@ A project record that cannot be read is put back from its second copy or from an
 
 ## Files and live messages
 
-Everything between two devices shares one connection, queued first in, first out beyond the sender (at the relay, or in a slow wifi), so file bytes are held to what the link carries in about half a second (`bulk-pace.ts`, one limit per other device and direction, for the relay and the same-wifi path alike). The side that moves the file keeps the limit: the asker of `fetch.get` and `files.large-get`, the sender of `files.bundle-chunk`.
+Everything between two devices shares one connection, queued first in, first out beyond the sender (at the relay, or in a slow wifi), so file bytes are held to what the link carries in about half a second (`bulk-pace.ts`, one limit per other device and direction, for the relay and the same-wifi path alike). The side that moves the file keeps the limit: the asker of `fetch.get` and `files.large-get`, the sender of `files.bundle-chunk`. Two transfers with the same device take turns for the room. A lost or late piece is only asked for again: what the other side supports is never guessed from silence (nothing older than this was released; from the first release on, a side says what it supports).
 
-- `fetch.get`: `size` varies from request to request (31 to 744 KiB, each dividing the larger ones) and `index` counts in that size. A holder from before `size` answers in 256 KiB pieces and is then asked in those.
-- `files.large-get`: optional `at` and `len` name a smaller piece inside the 768 KiB piece `index`; the answer echoes `at`. A holder from before them sends the whole piece with no `at`, and is then asked for whole pieces.
-- `files.bundle-chunk`: the pieces stay 240 KiB (older receivers require it); only how many are under way changes.
+- `fetch.get`: `size` varies from request to request (31 to 744 KiB, each dividing the larger ones) and `index` counts in that size.
+- `files.large-get`: `at` and `len` name the bytes wanted inside the 768 KiB piece `index`; the answer echoes `at`.
+- `files.bundle-chunk` carries `at` (byte offset), `total` and `bytes`: any whole number of 31 KiB units up to 744 KiB (the last piece ends the bundle). `files.bundle-have` has one bit per unit, so a resumed or re-cut transfer sends only what is missing, in whatever sizes fit then.
 - Chat copies answering a `want`: the sender keeps the same limit, releases it on the other device's `rep.ack`, and makes batches of 60 to 640 KiB. No change on the wire. A chat open on the asking device always gets one batch. A repeated `want` for lines still arriving is ignored.
-- Not paced: the live push of new lines, parts of one line over 640 KiB (512 KiB each, fixed), and other stored messages. A watched chat's upload already sends one piece at a time.
-- The relay still answers `fetch-after` with up to 4 MiB at once, so a device catching up on stored frames on a slow link can hold live messages behind one such page.
+- Stored messages: `fetch-after` carries `max`, the frame bytes wanted in one reply (60 KiB to 4 MiB, by the same limit; one page at a time). A relay from before `max` ignores it and answers up to 4 MiB; a relay with it answers an app without it as before. One frame is never split.
+- Not paced: a device's own durable sends (new lines, the parts of a long line at 512 KiB each). They go one `hold` at a time, so a live message from that device waits behind at most one frame (under 1 MiB). A watched chat's upload already sends one piece at a time.

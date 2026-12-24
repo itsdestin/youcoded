@@ -4,13 +4,13 @@ import path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import { describe, expect, it } from 'vitest';
 import { Inbox, InboxRefusal } from '../../../src/main/mesh/files/inbox';
-import { CHUNK_BYTES, type ChunkBody } from '../../../src/main/mesh/files/wire';
+import { BUNDLE_UNIT, CHUNK_BYTES, type ChunkBody } from '../../../src/main/mesh/files/wire';
 import { tmp } from '../helpers';
 
 const SENDER = 'ab'.repeat(16); const OTHER = 'cd'.repeat(16);
 function parts(bytes: Buffer, id = Buffer.alloc(16, 7)): ChunkBody[] {
   const of = Math.ceil(bytes.length / CHUNK_BYTES); const sha = createHash('sha256').update(bytes).digest();
-  return Array.from({ length: of }, (_, i) => ({ project: 'p', bundle: id, index: i, of, total: bytes.length, sha, newTip: 'a'.repeat(40), baseTip: null, bytes: bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) }));
+  return Array.from({ length: of }, (_, i) => ({ project: 'p', bundle: id, at: i * CHUNK_BYTES, total: bytes.length, sha, newTip: 'a'.repeat(40), baseTip: null, bytes: bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) }));
 }
 const data = randomBytes(CHUNK_BYTES * 2 + 100);
 
@@ -24,6 +24,19 @@ describe('inbox', () => {
     expect(done).not.toBeNull();
     expect(fs.readFileSync(done!.file).equals(data)).toBe(true);
     // parts and notes are gone
+    expect(fs.readdirSync(dir).filter((n) => !n.endsWith('.bundle'))).toEqual([]);
+  });
+  it('pieces of different sizes, some sent twice in smaller ones, assemble whole (also after a restart)', async () => {
+    const dir = tmp('inbox-'); const q = { quotaBytes: 10 * 1024 * 1024 };
+    const whole = randomBytes(40 * BUNDLE_UNIT + 77); const sha = createHash('sha256').update(whole).digest(); const id = Buffer.alloc(16, 9);
+    const piece = (unit: number, units: number): ChunkBody => ({ project: 'p', bundle: id, at: unit * BUNDLE_UNIT, total: whole.length, sha, newTip: 'a'.repeat(40), baseTip: null, bytes: whole.subarray(unit * BUNDLE_UNIT, (unit + units) * BUNDLE_UNIT) });
+    const first = new Inbox(dir, q);
+    for (const c of [piece(0, 8), piece(16, 24), piece(16, 2), piece(4, 2)]) expect(await first.accept(SENDER, c)).toBeNull();
+    const after = new Inbox(dir, q);
+    expect((await after.have(SENDER, id, whole.length)).toString('hex')).toBe('ff00ffffff00');
+    expect(await after.accept(SENDER, piece(40, 1))).toBeNull();
+    const done = await after.accept(SENDER, piece(8, 8));
+    expect(fs.readFileSync(done!.file).equals(whole)).toBe(true);
     expect(fs.readdirSync(dir).filter((n) => !n.endsWith('.bundle'))).toEqual([]);
   });
   it('a repeated part changes nothing', async () => {

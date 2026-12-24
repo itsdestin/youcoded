@@ -23,7 +23,7 @@ import { foldComponent } from './inbound';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
-import { FETCH_CHUNK_LEGACY, FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
+import { FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
 import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
@@ -96,14 +96,14 @@ export interface FetcherOptions {
 interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string; /** to continue after a restart: the chat, the device that holds the project, the files' size, when the first try began, and the folders made for the copy (removed again if it is given up) */ chat?: string; holder?: string; bytes?: number; at?: number; madeParent?: string | null; /** how far the copy got when the app stopped: `checking` = unpacking began, `placing` = about to rename (see sweep); `tip` = the head the copy must have */ stage?: 'checking' | 'placing'; tip?: string; /** the copy was given up (a Stop or a failure) and its removal began: the sweep finishes removing it and never continues it */ abandoned?: true; /** set only AFTER the rename succeeded: the one sign that `dest` is the finished copy and not someone's own folder */ renamed?: true }
 const PARTIAL_STATE = path.join('.youcoded', 'fetch-partial.json');
 /** What a cut copy remembers about the file it was pulling: which file (head, size, SHA-256) and which pieces are on disk. */
-interface PartialState { version: 1; project: string; tip: string; total: number; sha: string; parts: number; have: string; /** the piece size `have` counts in (absent: 256 KiB, written before the size could change) */ chunk?: number }
+interface PartialState { version: 1; project: string; tip: string; total: number; sha: string; parts: number; have: string; /** the piece size `have` counts in */ chunk: number }
 const encodeHave = (got: ReadonlySet<number>, parts: number): string => { const b = Buffer.alloc(Math.ceil(parts / 8)); for (const i of got) if (i >= 0 && i < parts) b[i >> 3] |= 1 << (i & 7); return b.toString('base64'); };
 const decodeHave = (s: string, parts: number): Set<number> => { const b = Buffer.from(s, 'base64'); const out = new Set<number>(); for (let i = 0; i < parts && (i >> 3) < b.length; i++) if (b[i >> 3] & (1 << (i & 7))) out.add(i); return out; };
 async function readPartial(file: string): Promise<PartialState | null> {
   const raw = await readFileIfExists(file); if (!raw) return null;
   try {
     const s = JSON.parse(raw.toString('utf8')) as PartialState;
-    return s.version === 1 && typeof s.project === 'string' && typeof s.tip === 'string' && typeof s.sha === 'string' && typeof s.have === 'string' && Number.isSafeInteger(s.total) && Number.isSafeInteger(s.parts) ? s : null;
+    return s.version === 1 && typeof s.project === 'string' && typeof s.tip === 'string' && typeof s.sha === 'string' && typeof s.have === 'string' && Number.isSafeInteger(s.total) && Number.isSafeInteger(s.parts) && Number.isSafeInteger(s.chunk) && s.chunk > 0 ? s : null;
   } catch { /* benign: an unreadable note about a partial file means the file is not trusted (it is started again) */ return null; }
 }
 interface Job { job: string; chat: string; ctl: AbortController; done: Promise<void> }
@@ -426,7 +426,7 @@ export class ProjectFetcher {
       let freshRetry = false; let waited = false;
       // what the window is shown while waiting: the last real numbers, so they never jump back to 0 (also on a resumed copy: from the note about the file)
       let shown = { done: 0, total: 0 }; let busySince: number | null = null; let busyStreak = 0;
-      if (o.resumed) { const n0 = await readPartial(stateFile); if (n0) { const sz = await fs.promises.stat(file).then((x) => x.size, () => 0 /* benign: no file yet */); const c0 = n0.chunk ?? FETCH_CHUNK_LEGACY; const have0 = [...decodeHave(n0.have, n0.parts)].filter((i) => Math.min(n0.total, (i + 1) * c0) <= sz); shown = { done: have0.reduce((n, i) => n + Math.min(c0, n0.total - i * c0), 0), total: n0.total }; } }
+      if (o.resumed) { const n0 = await readPartial(stateFile); if (n0) { const sz = await fs.promises.stat(file).then((x) => x.size, () => 0 /* benign: no file yet */); const c0 = n0.chunk; const have0 = [...decodeHave(n0.have, n0.parts)].filter((i) => Math.min(n0.total, (i + 1) * c0) <= sz); shown = { done: have0.reduce((n, i) => n + Math.min(c0, n0.total - i * c0), 0), total: n0.total }; } }
       // 4a + 4b. the holder prepares, this device pulls; a cut waits and tries again, continuing from what arrived
       for (;;) {
         if (!waited) this.progress(job, 'preparing', 0, 0, emit);   // after a wait the window keeps showing `waiting` with the real numbers
@@ -463,10 +463,10 @@ export class ProjectFetcher {
         // pieces from an earlier try count only for the SAME file: same head, same size, same SHA-256. Anything else (the holder's project moved on, a different cut) is discarded quietly.
         const sha = b.head.sha!.toString('hex'); let have = new Set<number>();
         const st = await readPartial(stateFile);
-        // WHY the note's own size (resume across the size change): a half-finished copy continues counting pieces in the size it began with; a fresh copy uses today's size
+        // WHY the note's own size: a half-finished copy continues counting pieces in the unit it was recorded in
         let chunk = this.#o.client.chunkBytes;
-        if (st && st.project === f.project && st.tip === b.head.tip && st.total === total && st.sha === sha && st.parts === Math.max(1, Math.ceil(total / (st.chunk ?? FETCH_CHUNK_LEGACY)))) {
-          chunk = st.chunk ?? FETCH_CHUNK_LEGACY; const stParts = st.parts;
+        if (st && st.project === f.project && st.tip === b.head.tip && st.total === total && st.sha === sha && st.parts === Math.max(1, Math.ceil(total / st.chunk))) {
+          chunk = st.chunk; const stParts = st.parts;
           const size = await fs.promises.stat(file).then((s) => s.size, () => -1 /* benign: no file = nothing to continue */);
           // WHY a size check: a file shorter than a recorded piece's end lost it (a truncated disk write); only pieces entirely inside the file are trusted
           if (size >= 0) have = new Set([...decodeHave(st.have, stParts)].filter((i) => Math.min(total, (i + 1) * chunk) <= size));
@@ -489,7 +489,7 @@ export class ProjectFetcher {
           latest = { done, tot }; shown = { done, total: tot };
           if (done === tot || Date.now() - last > 250) { if (pending) { clearTimeout(pending); pending = null; } flush(); }
           else if (!pending) pending = setTimeout(flush, 250);
-        }, ctl.signal, { have, chunk, save, sized: (c) => { void save(new Set(), c).catch(() => undefined /* benign: the next save writes it again */); } });
+        }, ctl.signal, { have, chunk, save });
         if (pending) clearTimeout(pending);
         tm.downloadMs += Date.now() - td; tm.bytes = latest.done; tm.began = true;
         if (dl.ok) break;

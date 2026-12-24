@@ -13,13 +13,13 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { ensureDirOne, writeFileDurable } from '../fs-durable';
-import type { ChunkBody } from './wire';
+import { BUNDLE_UNIT, unitsOf, type ChunkBody } from './wire';
 
 export class InboxRefusal extends Error {
   constructor(readonly code: 'quota' | 'inconsistent' | 'checksum' | 'size', msg: string) { super(msg); this.name = 'InboxRefusal'; }
 }
 
-interface Meta { total: number; of: number; sha: string; newTip: string; baseTip: string | null; project: string; started: number }
+interface Meta { total: number; sha: string; newTip: string; baseTip: string | null; project: string; started: number }
 export interface Assembled { sender: string; bundleId: string; file: string; newTip: string; baseTip: string | null }
 
 export class Inbox {
@@ -43,10 +43,10 @@ export class Inbox {
     const metaFile = path.join(this.dir, `${k}.meta.json`);
     let meta: Meta | null = null;
     try { meta = JSON.parse(await fs.promises.readFile(metaFile, 'utf8')) as Meta; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    const declared: Meta = { total: c.total, of: c.of, sha: c.sha.toString('hex'), newTip: c.newTip, baseTip: c.baseTip, project: c.project, started: this.now() };
+    const declared: Meta = { total: c.total, sha: c.sha.toString('hex'), newTip: c.newTip, baseTip: c.baseTip, project: c.project, started: this.now() };
     if (meta) {
       // every chunk of one transfer must say the same thing about the whole
-      if (meta.total !== declared.total || meta.of !== declared.of || meta.sha !== declared.sha || meta.newTip !== declared.newTip) {
+      if (meta.total !== declared.total || meta.sha !== declared.sha || meta.newTip !== declared.newTip) {
         throw new InboxRefusal('inconsistent', 'a chunk disagrees with the transfer it belongs to');
       }
     } else {
@@ -60,12 +60,17 @@ export class Inbox {
       await writeFileDurable(metaFile, Buffer.from(JSON.stringify(declared)), 0o600, true);
     }
     this.o.crash?.('inbox:before-part');
-    await this.writePart(path.join(this.dir, `${k}.${c.index}.part`), c.bytes);
+    const unit = c.at / BUNDLE_UNIT;
+    const part = path.join(this.dir, `${k}.${unit}.part`);
+    // WHY a shorter repeat is left out: a piece is asked again in smaller sizes when the link slows, and must not cut back what is here
+    const size = await fs.promises.stat(part).then((st) => st.size, () => 0 /* benign: not here yet */);
+    if (c.bytes.length > size) await this.writePart(part, c.bytes);
     this.o.crash?.('inbox:after-part');
-    this.known(k).add(c.index);
+    await this.warm(sender, k, c);
+    for (let u = unit; u < unit + unitsOf(c.bytes.length); u++) this.known(k).add(u);
     return this.finish(sender, k, c);
   }
-  /** Pieces known to be on disk, per transfer (memory only; read from the folder the first time a transfer is seen, so a restart resumes). Completion is checked against this, not by touching every part again per piece. */
+  /** Units known to be on disk, per transfer (memory only; read from the folder the first time a transfer is seen, so a restart resumes). Completion is checked against this, not by touching every part again per piece. */
   readonly #got = new Map<string, Set<number>>();
   readonly #warm = new Set<string>();
   private known(k: string): Set<number> { let s = this.#got.get(k); if (!s) { s = new Set(); this.#got.set(k, s); } return s; }
@@ -79,13 +84,28 @@ export class Inbox {
     try { await h.writeFile(bytes); if (++this.#written % 16 === 0) await h.sync(); } catch (e) { await h.close(); await fs.promises.rm(tmpFile, { force: true }); throw e; }
     await h.close(); await fs.promises.rename(tmpFile, target);
   }
-  /** Is the transfer whole? Reads the folder once, on the piece that could complete it (after a restart the memory is empty and the folder is the truth). */
+  /** Is the transfer whole? */
   private async finish(sender: string, k: string, c: ChunkBody): Promise<Assembled | null> {
-    const have = this.known(k);
-    // WHY the folder is read once per transfer per run: after a restart the memory knows only this piece, the folder knows the rest
-    if (!this.#warm.has(k)) { this.#warm.add(k); const bits = await this.have(sender, c.bundle, c.of); for (let i = 0; i < c.of; i++) if (bits[i >> 3] & (1 << (i & 7))) have.add(i); }
-    if (have.size < c.of) return null;
+    if (this.known(k).size < unitsOf(c.total)) return null;
     return this.assemble(sender, k, c);
+  }
+  /** WHY the folder is read once per transfer per run: after a restart the memory knows nothing, the folder is the truth. */
+  private async warm(sender: string, k: string, c: { total: number }): Promise<void> {
+    if (this.#warm.has(k)) return;
+    this.#warm.add(k);
+    for (const p of await this.partsOf(k)) for (let u = p.unit; u < p.unit + unitsOf(p.size) && u < unitsOf(c.total); u++) this.known(k).add(u);
+  }
+  /** The pieces of one transfer on disk, in order. */
+  private async partsOf(k: string): Promise<Array<{ unit: number; size: number; file: string }>> {
+    let names: string[] = [];
+    try { names = await fs.promises.readdir(this.dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    const out: Array<{ unit: number; size: number; file: string }> = [];
+    for (const n of names) {
+      if (!n.startsWith(`${k}.`) || !n.endsWith('.part')) continue;
+      const unit = Number(n.slice(k.length + 1, -'.part'.length)); const file = path.join(this.dir, n);
+      if (Number.isInteger(unit) && unit >= 0) out.push({ unit, file, size: (await fs.promises.stat(file)).size });
+    }
+    return out.sort((a, b) => a.unit - b.unit);
   }
   /** Remove the unfinished transfers of `sender` other than `keep` (a newer bundle replaces them). */
   private async dropOthers(sender: string, keep: string): Promise<void> {
@@ -105,8 +125,11 @@ export class Inbox {
     let size = 0;
     const fh = await fs.promises.open(tmp, 'w', 0o600);
     try {
-      for (let i = 0; i < c.of; i++) {
-        const b = await fs.promises.readFile(path.join(this.dir, `${k}.${i}.part`));
+      // pieces of different sizes may overlap: each contributes what lies past what is already written
+      for (const p of await this.partsOf(k)) {
+        const skip = size - p.unit * BUNDLE_UNIT;
+        if (skip < 0 || skip >= p.size) continue;   // (a hole leaves the size short, refused below)
+        const b = (await fs.promises.readFile(p.file)).subarray(skip);
         h.update(b); size += b.length;
         await fh.write(b);
       }
@@ -117,23 +140,18 @@ export class Inbox {
     await fs.promises.rename(tmp, out);
     this.o.crash?.('inbox:after-assemble');
     // parts are not needed any more; the bundle file is what the importer reads
-    for (let i = 0; i < c.of; i++) await fs.promises.rm(path.join(this.dir, `${k}.${i}.part`), { force: true });
+    for (const p of await this.partsOf(k)) await fs.promises.rm(p.file, { force: true });
     await fs.promises.rm(path.join(this.dir, `${k}.meta.json`), { force: true });
     this.#got.delete(k); this.#warm.delete(k); this.#finished.push(k); if (this.#finished.length > 16) this.#finished.shift();
     return { sender, bundleId: k.slice(sender.length + 1), file: out, newTip: c.newTip, baseTip: c.baseTip };
   }
 
-  /** Which pieces of one transfer are on disk, as a bit per piece (the sender's pace and resume: it sends only what this says is missing). Reads the folder once. */
-  async have(sender: string, bundle: Buffer, of: number): Promise<Buffer> {
+  /** Which units of one transfer are on disk, as a bit each (the sender's pace and resume: it sends only what this says is missing). */
+  async have(sender: string, bundle: Buffer, total: number): Promise<Buffer> {
+    const k = this.key(sender, bundle); const of = unitsOf(total);
+    await this.warm(sender, k, { total });
     const bits = Buffer.alloc(Math.ceil(of / 8));
-    const prefix = `${this.key(sender, bundle)}.`;
-    let names: string[] = [];
-    try { names = await fs.promises.readdir(this.dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    for (const n of names) {
-      if (!n.startsWith(prefix) || !n.endsWith('.part')) continue;
-      const i = Number(n.slice(prefix.length, -'.part'.length));
-      if (Number.isInteger(i) && i >= 0 && i < of) bits[i >> 3] |= 1 << (i & 7);
-    }
+    for (const u of this.known(k)) if (u < of) bits[u >> 3] |= 1 << (u & 7);
     return bits;
   }
 

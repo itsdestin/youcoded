@@ -24,7 +24,7 @@ import { findStays, freeBytesNear } from './fetch-place';
 import { surveyFolder, type Survey } from './survey';
 import { CarrierGit } from './git-run';
 import {
-  FETCH_CHUNK_BYTES, FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, MAX_PARTS, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_WORKING, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
+  FETCH_CHUNK_BYTES, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, MAX_PARTS, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_WORKING, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, parseWorkingBody, probeBody, workingBody,
   type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
   KIND_FETCH_LIST, KIND_FETCH_LISTED, listBody, listedBody, parseListBody, parseListedBody, type ListedProject,
@@ -504,12 +504,12 @@ export class FetchHolder {
     await writeFileDurable(path.join(dir, KEPT_INDEX), Buffer.from(JSON.stringify({ id, req: t.req, tip: t.tip, count: t.count, total: t.total, sha: t.sha.toString('hex'), sender: t.sender, at } satisfies Kept)));
   }
 
-  private async get(sender: string, g: { id: string; index: number; size?: number }): Promise<void> {
+  private async get(sender: string, g: { id: string; index: number; size: number }): Promise<void> {
     const k = `${sender}:${g.id}`; const t = this.#transfers.get(k);
     if (!t) return;                                               // not ours, or already finished: the asker's wait ends in its own time
     this.touch(k);
-    // WHY the asker's size, clamped: the asker counts pieces in its own size (absent: the 256 KiB of every earlier version); more than FETCH_CHUNK_MAX is never sent, so a sealed frame stays inside the relay's limit
-    const size = Math.max(1, Math.min(g.size ?? FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX));
+    // WHY the asker's size, clamped: the asker counts pieces in its own size; more than FETCH_CHUNK_MAX is never sent, so a sealed frame stays inside the relay's limit
+    const size = Math.max(1, Math.min(g.size, FETCH_CHUNK_MAX));
     const start = g.index * size;
     if (start >= t.total) return;
     const len = Math.min(size, t.total - start);
@@ -581,8 +581,8 @@ export interface ClientOptions {
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
 /** Pieces already on disk from an earlier try at the SAME file (same SHA-256), and where to record the ones that arrive. */
-/** `chunk`: the unit `have` counts in (absent: 256 KiB, the size of every earlier version). `save` gets the unit in use, which can change (a paced copy counts in small units; an older holder in 256 KiB). */
-export interface ResumeState { have: Set<number>; chunk?: number; save(have: ReadonlySet<number>, chunk: number): Promise<void>; /** the unit changed: the holder turned out to be an older one */ sized?(chunk: number): void }
+/** `chunk`: the unit `have` counts in. `save` gets the unit in use (a paced copy counts in small units). */
+export interface ResumeState { have: Set<number>; chunk?: number; save(have: ReadonlySet<number>, chunk: number): Promise<void> }
 export type DownloadResult = { ok: true } | { ok: false; reason: 'cut' | 'cancelled' | 'verify-failed' | 'disk'; };
 
 export class FetchClient {
@@ -687,8 +687,8 @@ export class FetchClient {
     const pace = this.#o.link.pace?.('in', to);
     // Progress is counted in units. Without a pace a piece is always one unit (the size a half-finished copy started with); with one, a piece is 1 or more units.
     const before = resume?.chunk ?? this.chunkBytes; const largest = pace ? this.chunkBytes : before;
-    let unit = pace ? Math.min(largest, PIECE_SIZES.find((u) => total / u <= MAX_PARTS) ?? largest) : before;
-    let units = Math.max(1, Math.ceil(total / unit));
+    const unit = pace ? Math.min(largest, PIECE_SIZES.find((u) => total / u <= MAX_PARTS) ?? largest) : before;
+    const units = Math.max(1, Math.ceil(total / unit));
     const lengthAt = (offset: number, size: number): number => Math.min(size, total - offset);
     // the units wholly inside the pieces of size `was` that are already on disk
     const inUnits = (old: ReadonlySet<number>, was: number): Set<number> => {
@@ -700,7 +700,7 @@ export class FetchClient {
       }
       return out;
     };
-    let got = inUnits(resume?.have ?? new Set(), before);
+    const got = inUnits(resume?.have ?? new Set(), before);
     interface Asked { at: number; n: number; size: number; len: number; ticket: PaceTicket | null }
     const asked = new Map<number, Asked>();   // by the unit the piece starts at
     let done = 0; for (const u of got) done += lengthAt(u * unit, unit);
@@ -709,22 +709,14 @@ export class FetchClient {
     // WHY r+ when continuing: the pieces already in the file are kept; a new file is created exclusively (never over something else)
     const fh = await fs.promises.open(dest, resume ? 'r+' : 'wx', 0o600);
     // pieces whose bytes are certainly on disk (written, then synced): only these are ever recorded as received
-    let stored = new Set<number>(got); let lastSave = Date.now();
+    const stored = new Set<number>(got); let lastSave = Date.now();
     const fail = (r: DownloadResult): void => { failed ??= r; };
     const forget = (): void => { for (const a of asked.values()) a.ticket?.done(); asked.clear(); };
-    // WHY only while the holder has never answered in an asked size: an older holder either drops a request with a `size` (it does not know the key) or answers at 256 KiB, and from then on is asked for that
-    let sized = false;
-    const toLegacy = (): void => {
-      const was = unit; forget(); unit = FETCH_CHUNK_LEGACY; units = Math.max(1, Math.ceil(total / unit)); next = 0;
-      got = inUnits(got, was); stored = inUnits(stored, was); done = 0; for (const u of got) done += lengthAt(u * unit, unit);
-      resume?.sized?.(unit);
-    };
-    const legacy = (): boolean => unit === FETCH_CHUNK_LEGACY && (!pace || !sized);
-    const ask = (u: number, size: number): boolean => this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: (u * unit) / size, ...(size !== FETCH_CHUNK_LEGACY ? { size } : {}) }));
+    const ask = (u: number, size: number): boolean => this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: (u * unit) / size, size }));
     const covered = (u: number): boolean => got.has(u) || [...asked].some(([at, a]) => u >= at && u < at + a.size / unit);
     // the biggest piece the pace allows that starts on its own boundary and overlaps nothing held or asked for
     const sizeFrom = (u: number): number => {
-      if (!pace || legacy()) return unit;
+      if (!pace) return unit;
       const want = Math.min(pace.pieceBytes(), largest);
       for (const size of [...PIECE_SIZES].reverse()) {
         if (size > want || size <= unit || (u * unit) % size !== 0) continue;
@@ -737,14 +729,8 @@ export class FetchClient {
       // WHY exact sizes: a piece of the wrong size would shift everything after it; it is dropped and asked for again like a lost one
       let found: [number, Asked] | undefined;
       for (const e of asked) if ((e[0] * unit) / e[1].size === index && bytes.length === e[1].len) { found = e; break; }
-      if (!found) {
-        const old = bytes.length === lengthAt(index * FETCH_CHUNK_LEGACY, FETCH_CHUNK_LEGACY);
-        if (!sized && unit !== FETCH_CHUNK_LEGACY && old) { toLegacy(); take(index, bytes); }
-        else if (legacy() && old && index < units && !got.has(index)) keep(index, unit, bytes);
-        return;
-      }
+      if (!found) return;
       const [u, a] = found; asked.delete(u); a.ticket?.arrived();
-      if (a.size !== FETCH_CHUNK_LEGACY) sized = true;
       keep(u, a.size, bytes);
     };
     const keep = (u: number, size: number, bytes: Buffer): void => {
@@ -763,12 +749,11 @@ export class FetchClient {
         const now = Date.now();
         // WHY asked once, at the FIRST late piece: five retries of 8 s each took ~40 s to notice a device that had simply been switched off; presence knows within moments
         if (this.#o.isOnline && [...asked.values()].some((a) => a.n === 1 && now - a.at > wait) && (await this.#o.isOnline(to).catch(() => true /* benign: presence unknown, so the retries decide */)) === false) { fail({ ok: false, reason: 'cut' }); break; }
-        if (!sized && got.size === 0 && unit !== FETCH_CHUNK_LEGACY && [...asked.values()].some((a) => now - a.at > wait)) { toLegacy(); continue; }
         for (const [u, a] of asked) { if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; a.ticket?.late(); if (!ask(u, a.size)) { a.n--; a.at = now - wait + 500; } } }
         while (!failed && asked.size < winNow() && next < units) {
           if (covered(next)) { next++; continue; }
           const size = sizeFrom(next); const len = lengthAt(next * unit, size);
-          const ticket = pace ? pace.take(len) : null;
+          const ticket = pace ? pace.take(len, false, 'copy') : null;
           if (pace && !ticket) break;
           // WHY not marked asked when there is no room: it is asked again at the next turn (an ask is bulk traffic: one message per piece)
           if (!ask(next, size)) { ticket?.done(); break; }

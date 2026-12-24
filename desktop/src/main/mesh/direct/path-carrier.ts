@@ -111,8 +111,8 @@ export class PathCarrier implements Carrier {
     return sent;
   }
 
-  fetchAfter(group: string, seq: number): ReturnType<Carrier['fetchAfter']> {
-    return this.o.relay ? this.o.relay.fetchAfter(group, seq) : Promise.resolve({ frames: [], more: false });
+  fetchAfter(group: string, seq: number, max?: number): ReturnType<Carrier['fetchAfter']> {
+    return this.o.relay ? this.o.relay.fetchAfter(group, seq, max) : Promise.resolve({ frames: [], more: false });
   }
   async received(group: string, seq: number): Promise<void> { await this.o.relay?.received(group, seq); }
   ring(group: string): void { this.o.relay?.ring(group); }

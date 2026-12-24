@@ -20,8 +20,8 @@ export interface LargeRow { path: string; size: number; state: LargeState; /** b
 /** `stopped`: a person said stop; it stays so until asked for, on computers too. `again`: a failed one is due another try (what it shows changes only when it gets somewhere). */
 interface Item { project: string; sha: string; size: number; paths: string[]; hasOld: boolean; tapped: boolean; stopped: boolean; state: LargeState; done: number; need?: number; free?: number; blocked: boolean; refused?: boolean; again?: boolean; /** devices that said they have no such file, since they last came on */ no?: Set<string>; misses?: number; notBefore?: number }
 interface Asked { at: number; len: number; ticket: PaceTicket | null }
-/** `asked` and `got` are keyed by the byte a piece starts at. `whole`: this device's app is older and only sends whole LARGE_PIECE_BYTES pieces. `ask` / `write`: how far asked and written. */
-interface Active { item: Item; peer: string; asked: Map<number, Asked>; got: Map<number, Buffer>; wake: () => void; gone: boolean; whole: boolean; ask: number; write: number }
+/** `asked` and `got` are keyed by the byte a piece starts at. `ask` / `write`: how far asked and written. */
+interface Active { item: Item; peer: string; asked: Map<number, Asked>; got: Map<number, Buffer>; wake: () => void; gone: boolean; ask: number; write: number }
 
 export interface LargeOptions {
   link: FilesLink & { directTo?(deviceHex: string): boolean };
@@ -222,18 +222,18 @@ export class LargeTransfers {
 
   /** Pull from one device from `have` on; returns how far the file got. Pieces are written strictly in order. */
   private async pull(it: Item, peer: string, part: string, have: number): Promise<number> {
-    const a: Active = { item: it, peer, asked: new Map(), got: new Map(), wake: () => undefined, gone: false, whole: false, ask: have, write: have };
+    const a: Active = { item: it, peer, asked: new Map(), got: new Map(), wake: () => undefined, gone: false, ask: have, write: have };
     this.active = a;
     const fh = await fs.promises.open(part, 'r+');
     const wait = this.o.pieceWaitMs ?? 30_000;
     // PROTOCOL.md "Files and live messages": how much is under way, and so how big a piece is, follows the link's speed
     const pace = this.o.link.pace?.('in', peer);
     let heard = Date.now();
-    const get = (at: number, len: number): CborValue => ({ project: it.project, sha: it.sha, index: Math.floor(at / LARGE_PIECE_BYTES), ...(pace && !a.whole ? { at, len } : {}) });
-    // never across the end of a whole piece: an older app, and `index`, know only those
+    const get = (at: number, len: number): CborValue => ({ project: it.project, sha: it.sha, index: Math.floor(at / LARGE_PIECE_BYTES), at, len });
+    // never across the end of a whole piece, which is what `index` names
     const size = (at: number): number => {
       const rest = LARGE_PIECE_BYTES - (at % LARGE_PIECE_BYTES);
-      const want = !pace || a.whole ? LARGE_PIECE_BYTES : pace.pieceBytes();
+      const want = pace ? pace.pieceBytes() : LARGE_PIECE_BYTES;
       return want >= PIECE_SIZES[PIECE_SIZES.length - 1] ? rest : Math.min(want, rest);
     };
     try {
@@ -241,7 +241,7 @@ export class LargeTransfers {
         const window = this.o.link.directTo?.(peer) ? 16 : 6;
         while (a.ask < it.size && a.asked.size < window) {
           const at = a.ask; const len = Math.min(size(at), it.size - at);
-          const ticket = pace ? pace.take(len) : null;
+          const ticket = pace ? pace.take(len, false, 'large') : null;
           if (pace && !ticket) break;
           if (!this.send(peer, it.project, KIND_LARGE_GET, get(at, len))) { ticket?.done(); break; }
           a.asked.set(at, { at: Date.now(), len, ticket }); a.ask += len;
@@ -265,24 +265,12 @@ export class LargeTransfers {
   onPiece(sender: string, b: LargePieceBody): void {
     const a = this.active;
     if (!a || a.peer !== sender || a.item.sha !== b.sha || a.item.project !== b.project) return;
-    const start = b.at ?? b.index * LARGE_PIECE_BYTES;
-    let q = a.asked.get(start);
-    const whole = Math.min(LARGE_PIECE_BYTES, a.item.size - b.index * LARGE_PIECE_BYTES);
-    // WHY: a whole piece with no `at` answering a smaller ask is an older app. What was asked for is forgotten and it is asked for whole pieces, keeping this one.
-    if (b.bytes && b.at === undefined && !a.whole && b.bytes.length === whole && q?.len !== whole) {
-      if (start < a.write) return;
-      a.whole = true;
-      for (const x of a.asked.values()) x.ticket?.done();
-      a.asked.clear(); a.got.clear(); a.ask = a.write;
-      if (start === a.write) { q = { at: Date.now(), len: whole, ticket: null }; a.asked.set(start, q); a.ask = start + whole; }
-    }
-    // (an older app says "no" for the whole piece, whatever part of it was asked for)
-    if (!q && !b.bytes && [...a.asked.keys()].some((k) => Math.floor(k / LARGE_PIECE_BYTES) === b.index)) q = { at: 0, len: 0, ticket: null };
+    const q = a.asked.get(b.at);
     if (!q) return;
     // a piece must be exactly as long as was asked for at its place in the file
     if (!b.bytes) { if (b.later) a.item.no?.delete(sender); else (a.item.no ??= new Set()).add(sender); a.gone = true; }
     else if (b.bytes.length !== q.len) a.gone = true;
-    else { a.item.no?.delete(sender); q.ticket?.arrived(); q.ticket = null; a.got.set(start, b.bytes); }
+    else { a.item.no?.delete(sender); q.ticket?.arrived(); q.ticket = null; a.got.set(b.at, b.bytes); }
     a.wake();
   }
 
@@ -298,11 +286,11 @@ export class LargeTransfers {
   }
   private async answer(sender: string, b: LargeGetBody): Promise<void> {
     const p = this.o.project(b.project);
-    const from = b.index * LARGE_PIECE_BYTES; const at = b.at ?? from; const len = b.len ?? LARGE_PIECE_BYTES;
+    const from = b.index * LARGE_PIECE_BYTES; const { at, len } = b;
     if (at < from || at + len > from + LARGE_PIECE_BYTES) return;
     const bytes = p ? await p.largePiece(b.sha, at, len) : null;
     // WHY "later" and not "no": a file being changed, or on a drive that is out, is still this device's to send; "no" would take its row off the others' lists
-    const body = { project: b.project, sha: b.sha, index: b.index, ...(b.at !== undefined ? { at } : {}), ...(bytes?.length ? { bytes } : p && await p.largeKept(b.sha) ? { later: true } : {}) };
+    const body = { project: b.project, sha: b.sha, index: b.index, at, ...(bytes?.length ? { bytes } : p && await p.largeKept(b.sha) ? { later: true } : {}) };
     for (let tries = 0; tries < 600 && !this.stopped; tries++) {
       if (this.send(sender, b.project, KIND_LARGE_PIECE, body)) return;
       const ms = this.o.link.roomInMs?.() ?? 0; if (ms <= 0) return;   // not for lack of room (offline): the asker asks again

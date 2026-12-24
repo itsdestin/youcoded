@@ -21,11 +21,15 @@ export interface PaceTicket {
   late(): void;
   /** Stop counting it: the transfer ended or was given up. */
   done(): void;
+  /** What it turned out to carry, when that was not known at `take`. */
+  resize(bytes: number): void;
 }
 /** A batch of chat lines: not under the floor (holds are few, relay-limits.ts), not over what one frame carries. */
 const BATCH_FLOOR = 60 * 1024;
 const BATCH_CEILING = 640 * 1024;
-interface Flight { bytes: number; at: number; delivered: number }
+interface Flight { bytes: number; at: number; delivered: number; who: string }
+/** A transfer refused room this recently is still waiting for it (every taker asks again within a quarter second). */
+const WAITING_MS = 1000;
 
 export class BulkPace {
   #window = FLOOR;
@@ -33,26 +37,42 @@ export class BulkPace {
   #base = Infinity;
   #idleSince = 0;
   readonly #out = new Set<Flight>();
+  /** When each transfer last got room, and when each still-waiting one was last refused: whoever asks often must not get every freed place. */
+  readonly #served = new Map<string, number>();
+  readonly #refused = new Map<string, number>();
+  #turn = 0;
   constructor(private readonly now: () => number = () => performance.now()) {}
+
+  private underFor(who: string): number { let n = 0; for (const f of this.#out) if (f.who === who) n += f.bytes; return n; }
+  /** Is another transfer waiting that was served longer ago and holds no more than this one? */
+  private othersFirst(who: string, t: number): boolean {
+    for (const [w, at] of this.#refused) {
+      if (t - at > WAITING_MS) this.#refused.delete(w);
+      else if (w !== who && (this.#served.get(w) ?? 0) < (this.#served.get(who) ?? 0) && this.underFor(w) <= this.underFor(who)) return true;
+    }
+    return false;
+  }
 
   private get under(): number { let n = 0; for (const f of this.#out) n += f.bytes; return n; }
 
   /** Would `take(bytes)` give a ticket? One piece is always allowed, so nothing ever stops altogether. */
   hasRoom(bytes: number): boolean { return this.#out.size === 0 || this.under + bytes <= this.#window; }
 
-  /** A ticket, or null (ask again shortly). `anyway`: the caller already found room with `hasRoom`. */
-  take(bytes: number, anyway = false): PaceTicket | null {
+  /** A ticket, or null (ask again shortly). `anyway`: the caller already found room with `hasRoom`. `who`: transfers under different names share the room in turns. */
+  take(bytes: number, anyway = false, who = ''): PaceTicket | null {
     const t = this.now();
     for (const f of this.#out) if (t - f.at > FORGET_MS) { this.#out.delete(f); this.#window = FLOOR; }
     if (this.#out.size === 0) { if (this.#idleSince && t - this.#idleSince > IDLE_MS) this.#base = Infinity; }
-    else if (!anyway && !this.hasRoom(bytes)) return null;
-    const f: Flight = { bytes, at: t, delivered: this.#delivered };
+    if (!anyway && (this.othersFirst(who, t) || !this.hasRoom(bytes))) { this.#refused.set(who, t); return null; }
+    this.#refused.delete(who); this.#served.set(who, ++this.#turn);
+    const f: Flight = { bytes, at: t, delivered: this.#delivered, who };
     this.#out.add(f);
     const release = (): boolean => { const was = this.#out.delete(f); if (was && this.#out.size === 0) this.#idleSince = this.now(); return was; };
     return {
       arrived: () => { if (release()) this.measure(f); },
       late: () => { this.#window = Math.max(FLOOR, this.#window / 2); },
       done: () => { release(); },
+      resize: (n: number) => { f.bytes = n; },
     };
   }
 
@@ -77,6 +97,6 @@ export class BulkPace {
     return best;
   }
 
-  /** The size of a batch of chat lines now. */
-  batchBytes(): number { return Math.min(BATCH_CEILING, Math.max(BATCH_FLOOR, Math.floor(this.#window / 2))); }
+  /** The size of a batch of chat lines now, or (with the relay's own ceiling) of a page of stored messages to ask it for. */
+  batchBytes(ceiling = BATCH_CEILING): number { return Math.min(ceiling, Math.max(BATCH_FLOOR, Math.floor(this.#window / 2))); }
 }
