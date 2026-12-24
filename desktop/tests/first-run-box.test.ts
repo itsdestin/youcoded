@@ -32,13 +32,13 @@ vi.mock('../src/main/claude-box', () => ({
 }));
 
 import * as prereq from '../src/main/prerequisite-installer';
-import { FirstRunManager } from '../src/main/first-run';
+import { FirstRunManager, flushFirstRunWrites } from '../src/main/first-run';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-box-test-home-${process.pid}`);
 const m = vi.mocked(prereq);
 
 beforeEach(() => {
-  rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  rmSync(SCRATCH_HOME, { recursive: true, force: true });
   vi.clearAllMocks();
   boxPresent = true;
   setUpBefore = true;
@@ -48,8 +48,11 @@ beforeEach(() => {
   m.detectClaude.mockResolvedValue({ installed: false });
   m.detectAuth.mockResolvedValue({ installed: false });
 });
-// WHY retries: a late background state save can raise ENOTEMPTY into a passing test.
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+// WHY the flush: state saves are queued in the background; one landing during the removal fails it (ENOTEMPTY).
+afterEach(async () => {
+  await flushFirstRunWrites();
+  rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
 
 describe('setup on a device whose Claude Code runs in the box', () => {
   it('a phone that never set Claude Code up starts nothing during setup, so nothing downloads unasked', async () => {

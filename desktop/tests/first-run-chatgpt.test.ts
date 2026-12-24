@@ -79,8 +79,12 @@ function authPrereq(m: FirstRunManager) {
   return m.getState().prerequisites.find((p) => p.name === 'auth')!;
 }
 
-beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+// WHY the flush: state saves are queued in the background; one landing during the removal fails it (ENOTEMPTY).
+afterEach(async () => {
+  await flushFirstRunWrites();
+  rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
 
 describe('FirstRunManager — a stale key error', () => {
   it('does not stay on screen once ChatGPT sign-in starts', async () => {
