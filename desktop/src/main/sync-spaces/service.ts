@@ -16,7 +16,7 @@ import { getGithubClient, GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { makeRepoVisibilityChecker } from './repo-visibility';
 import type { LeaseResult, SyncHubEvent } from '../sync-hub-socket';
 import { mapLimit } from '../map-limit';
-import { readProjectRegistry, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
+import { readProjectRegistry, projectRecordsReadable, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
@@ -762,13 +762,14 @@ export function setDeviceSyncProjects(d: DeviceSyncProjects | null): void { devi
 function tellDeviceSync(): void { void deviceSync?.reconcile().catch(deviceSyncFailed); }
 /** The project folders for device sync. `off` = the person pressed Stop syncing or Remove (a record says so; no record is never "off"). `on` only for a device that had GitHub sync turned on.
  *  `all` = every project folder. WHY not spaces(): it leaves out folders the Mesh holds, a set that changes while the records are read, and a project that started in between was taken for stopped. */
-export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[]; all: string[] }> {
-  if (!roots) return { on: [], off: [], all: [] };
+export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[]; all: string[]; unsure: boolean }> {
+  if (!roots) return { on: [], off: [], all: [], unsure: true };
+  const unsure = !(await projectRecordsReadable(roots.personalRoot));
   const registry = await readProjectRegistry(roots.personalRoot);
   const stopped = new Set(registry.filter((e) => e.state === 'stopped').map((e) => e.name));
   const projects = roots.listProjects();
   const all = projects.map((p) => p.path);
-  return { on: githubSyncConfigured() ? projects.filter((p) => !stopped.has(p.name)).map((p) => p.path) : [], off: projects.filter((p) => stopped.has(p.name)).map((p) => p.path), all };
+  return { on: githubSyncConfigured() ? projects.filter((p) => !stopped.has(p.name)).map((p) => p.path) : [], off: projects.filter((p) => stopped.has(p.name)).map((p) => p.path), all, unsure };
 }
 /** A project turned on after the switch: backed up to GitHub one way, and kept in step by the Mesh. WHY never the two-way setup below: it made a second syncing history beside the backup's own. */
 async function turnOnAfterSwitch(folder: string): Promise<void> {
