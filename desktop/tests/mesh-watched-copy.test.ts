@@ -7,7 +7,7 @@ import { placeInCopy } from '../src/main/mesh/files/chat-copy';
 
 let copy = '';
 beforeEach(() => { copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-copy-')), 'app'); fs.mkdirSync(path.join(copy, 'src'), { recursive: true }); fs.writeFileSync(path.join(copy, 'src', 'a.ts'), 'a'); });
-afterEach(() => { fs.rmSync(path.dirname(copy), { recursive: true, force: true }); });
+afterEach(() => { fs.rmSync(path.dirname(copy), { recursive: true, force: true, maxRetries: 5 }); });
 
 describe('placeInCopy', () => {
   const run = async (paths: string[]) => Object.fromEntries((await placeInCopy(copy, '/home/them/work/app', paths)).map((f) => [f.path, f.here.slice(copy.length + 1)]));
