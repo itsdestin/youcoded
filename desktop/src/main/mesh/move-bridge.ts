@@ -20,6 +20,8 @@ export type NewChatStart = { ok: true; chat: string } | { ok: false; reason: Mes
 export interface MoveHostApp {
   /** What this device can start a new chat with (told to a paired device). */
   newChatOffer?(): Promise<MeshNewChatOffer>;
+  /** Is this one of the folders this device offers for a new chat? Read from the saved list alone: the folder itself is not touched. */
+  offersProject?(project: string): boolean;
   /** Start a NEW chat with these choices and answer once it has its chat id. The caller has passed `canStart`. */
   startNewChat?(wish: MeshNewChatWish): Promise<NewChatStart>;
   /** Is a live session of this chat open on this device? */

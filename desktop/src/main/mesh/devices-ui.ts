@@ -446,12 +446,15 @@ export class MeshDevicesUi {
     const o = { windowId, name, cwd: checked.project ?? undefined, provider: providerOfKind(checked.kind) };
     // WHY asked a few times: the other device's claim and version can reach this one a moment after its answer
     let shown: string | undefined;
+    let asks = 0; // (counted here: an unreachable device uses up none of the helper's own tries, and this request must be answered)
     await openWatchRetrying(async () => {
       const w = await app.show(this.#svc.watchChat(device, r.version), o);
       if (w.ok) shown = w.sessionId;
       return w.ok ? { ok: true, sessionId: w.sessionId } : { ok: false, reason: w.reason };
-    }, () => new Promise<void>((res) => { setTimeout(res, 800); }), 8);
-    return shown ? { ok: true, sessionId: shown, chatId: r.chatId } : { ok: false, reason: 'not-shown' };
+    }, () => new Promise<void>((res) => { setTimeout(res, 800); }), 8, () => ++asks > 8);
+    if (shown) return { ok: true, sessionId: shown, chatId: r.chatId };
+    this.#svc.openLater(r.chatId, windowId ?? null);
+    return { ok: true, chatId: r.chatId };
   }
   /** The person closed a tab: no new tab is wanted for a moved chat whose old tab that was. */
   tabClosed(sessionId: string): void { this.#svc.tabClosed?.(sessionId); }
@@ -532,7 +535,7 @@ export class MeshDevicesUi {
     }
     if (!chatId) return fail('chat-not-found');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
-    if (await svc.nothingSaid(chatId)) return fail('nothing-said');
+    if (await svc.nothingSaid?.(chatId)) return fail('nothing-said');
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.

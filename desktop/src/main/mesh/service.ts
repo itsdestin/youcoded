@@ -61,7 +61,7 @@ import type { DirectCarrier } from './direct/peers';
 import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } from './link';
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
-import { listChats, readChatLines, type ChatRow, needsContinue } from './chat-read';
+import { listChats, readChatLines, type ChatRow, needsContinue, NEVER_USED_FLAG } from './chat-read';
 import { isHelperHeader } from './side-files/helper-header';
 import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
@@ -271,6 +271,7 @@ const NEWS_STEP_MS = 250;
 const READY_MS = 120_000;
 const SIDE_FILES_WAIT_MS = 10_000;
 const CLOSED_PREFIX = 'closed:';
+const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
   key: string; kind: 'added' | 'removed' | 'removed-here' | 'followed'; device: string; name: string; by: string; byName: string;
   /** `followed` only: the other devices now paired with this one, and the `added` keys this one notice stands for. */
@@ -731,7 +732,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear();
@@ -1683,9 +1684,36 @@ export class MeshService {
         offer: async () => (this.removedHere() ? null : (await moveHost()?.newChatOffer?.()) ?? null),
         start: async (wish) => { const app = moveHost(); return app && this.#feed && !this.removedHere() ? startNewHere(app, wish) : { ok: false, reason: 'not-available' }; },
         claim: (chat) => this.claimNewChat(chat),
+        abandon: async (chat) => {
+          const app = moveHost();
+          // (asked twice: the second ask forces a program that would not end)
+          try { await app?.endSession(chat); } catch { await app?.endSession(chat); }
+          this.#untouched.add(chat); this.watchUntouched(); // (a claim that got half way must not leave a row for it)
+        },
       },
     });
+    this.bg('look after chats started here that have no message yet', this.#newChats.startedChats().then((chats) => { for (const c of chats) this.#untouched.add(c); this.watchUntouched(); }));
   }
+  /** Chats started here for another device with nothing typed yet. One that ends like that is marked, so no device lists it (there is nothing to open). */
+  readonly #untouched = new Set<string>();
+  #untouchedTimer: { cancel(): void } | null = null;
+  private watchUntouched(): void {
+    if (this.#untouchedTimer || this.#untouched.size === 0 || this.#stopped) return;
+    this.#untouchedTimer = this.#clock.setTimeout(() => {
+      void this.lookAtUntouched().catch(() => this.o.log('untouched-look-failed')).finally(() => { this.#untouchedTimer = null; this.watchUntouched(); });
+    }, UNTOUCHED_LOOK_MS);
+  }
+  private async lookAtUntouched(): Promise<void> {
+    const ctl = this.#ctl; const app = meshHost(); if (!ctl || !app) return;
+    for (const chat of [...this.#untouched]) {
+      if (this.hasChatFile(chat)) { this.#untouched.delete(chat); continue; }
+      if (app.sessionIdForChat(chat)) continue;
+      try { await ctl.flag(chat, NEVER_USED_FLAG, true); await this.onControlChanged(chat); this.#untouched.delete(chat); }
+      catch { this.o.log('untouched-mark-failed'); /* benign: tried again at the next look; the others are still looked at */ }
+    }
+  }
+  /** A new chat is on its way to a tab in this window: keep trying until it is there (open-watch.ts). */
+  openLater(chat: string, windowId: number | null): void { this.bg('show a chat started on another device', this.#watchOpens?.open(chat, windowId) ?? Promise.resolve()); }
   /** A chat just started here has no file and so no claim yet: name its version and say it runs here, so the device that asked can watch it at once. */
   private async claimNewChat(chat: string): Promise<string | null> {
     const feed = this.#feed; const ctl = this.#ctl; const hc = this.#hostChange; if (!feed || !ctl || !hc) return null;
@@ -1694,7 +1722,9 @@ export class MeshService {
     if (host === null) await ctl.claim(chat, { head: { segment: 0, lines: 0, hash: initAdapterState(defaultChainSeeds({ chatId: chat, version: Buffer.alloc(0), segment: 0 })).chain }, ranHere: true });
     else if (host !== toHex(this.id.deviceId)) return null;
     await this.onControlChanged(chat);
-    return this.#hostEntries.get(chat) ? version : null;
+    if (!this.#hostEntries.get(chat)) return null;
+    this.#untouched.add(chat); this.watchUntouched();
+    return version;
   }
   /** True for a chat that has a claim and not one line anywhere (started from another device, never typed in). */
   async nothingSaid(chat: string): Promise<boolean> {

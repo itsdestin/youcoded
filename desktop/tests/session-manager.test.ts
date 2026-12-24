@@ -1006,6 +1006,7 @@ describe('shell sessions', () => {
       manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, conversationId: 'chosen-id' });
       const args = spawnMessage().args as string[];
       expect(args[args.indexOf('--session-id') + 1]).toBe('chosen-id');
+      mockWorker.send.mockClear();
       manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, resumeSessionId: 'abc', conversationId: 'chosen-id' });
       expect(spawnMessage().args).not.toContain('--session-id');
     });

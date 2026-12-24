@@ -55,7 +55,8 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   for (const f of facts) {
     // WHY a chat this device runs and has no row for is skipped ONLY while it is open right now (the Resume list leaves open chats out). Before (live run 12) it was skipped always, so a chat taken over here whose transcript
     // was never written (a takeover before any finished reply) and then closed had no row on the one device it runs on, and nothing else could reach it. Callers that cannot say what is open (no set given) keep the old skip.
-    if (have.has(f.sessionId) || f.empty) continue;
+    // WHY an empty chat only while its device is on and it has not ended: it is then the one way back to it from another device; afterwards there is nothing to open
+    if (have.has(f.sessionId) || (f.empty && (f.over || !f.deviceOnline))) continue;
     const openNow = !openIds || openIds.has(f.sessionId) || (!!f.placedAs && openIds.has(f.placedAs));
     // WHY only when the chat really has no file here (review T5): the service knows which file the chat feed follows; a chat that has a file but is left out of the list for another reason is not brought back as an unopenable row
     if (f.isThisDevice && (openNow || !f.noFileHere)) continue;

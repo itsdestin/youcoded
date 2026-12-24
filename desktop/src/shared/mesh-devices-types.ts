@@ -266,8 +266,9 @@ export interface MeshChatFact {
   talkOnly?: true;
   /** Set by the Resume list's merge: false when this device has no transcript file for the chat, so there is nothing to read in the list's preview. Absent in the raw facts. */
   transcriptHere?: boolean;
-  /** Nothing said in it yet (a chat just started from another device): the Resume list shows no row for it. */
+  /** Nothing said in it yet (a chat just started from another device). Listed only while its device is on and it has not ended (`over`). */
   empty?: true;
+  over?: true;
 }
 
 /** Opening a chat that runs on another device that is on: the chat is shown in this window (the app then selects it). */
@@ -332,11 +333,10 @@ export interface MeshNewChatWish {
 interface MeshNewChatStartRequest { device: string; request: string; wish: MeshNewChatWish }
 export type MeshNewChatFailure =
   | 'off' | 'not-in-set' | 'device-offline' | 'no-answer' | 'busy' | 'bad-request' | 'project-missing' | 'model-missing' | 'signed-out' | 'claude-missing'
-  | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'unknown-result' | 'not-available'
-  /** It started there, but this window could not show it yet. The same request opens it. */
-  | 'not-shown';
+  | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'unknown-result' | 'not-available';
 export type MeshNewChatOfferResult = { ok: true; offer: MeshNewChatOffer } | { ok: false; reason: MeshNewChatFailure };
-export type MeshNewChatStartResult = { ok: true; sessionId: string; chatId: string } | { ok: false; reason: MeshNewChatFailure; detail?: string };
+/** `sessionId` absent: it started, and its tab appears in this window by itself in a moment. */
+export type MeshNewChatStartResult = { ok: true; sessionId?: string; chatId: string } | { ok: false; reason: MeshNewChatFailure; detail?: string };
 
 /**
  * "Run it there" (watching deck 2, T-3..T-5). `to` is the device id (hex) the chat should run on; the chat is named by `chatId` or by the `version` the window watches.

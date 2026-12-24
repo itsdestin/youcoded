@@ -136,6 +136,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   };
   return {
     newChatOffer: offerNewChat,
+    offersProject: (project) => (d.projects?.() ?? []).some((f) => f.path === project),
     startNewChat,
     hasSession: (chat) => sessionOf(chat) !== null,
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
