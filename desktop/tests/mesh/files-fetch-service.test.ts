@@ -69,6 +69,28 @@ describe('copy a chat\'s project through two real services', () => {
     await live(() => fs.existsSync(path.join(folderA, 'back.txt')), 'an edit on B reaches A (two-way, no divergence)');
   });
 
+  it('removed, then moved by hand: Enable sync finds the folder by its mark and uses it, with no second copy', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const listed: string[] = [];
+    const { A, B } = await setup({ listedFolders: () => listed });
+    await A.svc.shareFolder(folderA);
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const ends = (n: number) => W.until(() => events.filter((e) => e.type === 'done' || e.type === 'failed').length === n, 'the copy ends', 120_000);
+    await settle(B.svc.fetchProject(CHAT), 'the start'); await ends(1);
+    const old = await B.svc.localProjectFolder(folderA);
+    await B.svc.stopFolder(old, false);
+    const moved = path.join(tmp('projects-'), 'kept'); fs.renameSync(old, moved); listed.push(moved);
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the question');
+    expect(facts).toMatchObject({ ok: true, facts: { destination: moved, existing: true } });
+    W.clock.jump(5_000);
+    await settle(B.svc.fetchProject(CHAT, 'combine'), 'the answer');
+    await live(() => events.filter((e) => e.type === 'done' || e.type === 'failed').length === 2, 'the two are combined');
+    expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    expect([fs.existsSync(old), B.svc.projectShared(moved), await B.svc.localProjectFolder(folderA), await B.svc.projectIsHereFor(folderA)]).toEqual([false, true, moved, true]);
+    fs.writeFileSync(path.join(moved, 'back.txt'), 'edit on B\n');
+    await live(() => fs.existsSync(path.join(folderA, 'back.txt')), 'an edit in the moved folder reaches A');
+  });
+
   it('a copy that fails for a project listed here but not running yet leaves it on the list (only what a request added is undone)', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x\n');
     const { A, B } = await setup(); await A.svc.shareFolder(folderA);
