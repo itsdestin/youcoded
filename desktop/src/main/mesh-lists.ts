@@ -2,14 +2,45 @@
 import { listPastSessions } from './session-browser';
 import { activeMeshUi } from './mesh/active';
 import { reportFailure } from './report-failure';
+import { meshKindOf } from '../shared/mesh-chat-kind';
 import type { PastSession } from '../shared/types';
+import type { MeshChatFact } from '../shared/mesh-devices-types';
+import type { MainChannelCtx } from './ipc/channel-def';
+import type { MeshDevicesUi } from './mesh/devices-ui';
+
+/** A phone or browser looking at this computer through Remote access. Not the Android app's own page on its phone (it holds the window's services), not a paired device. */
+export const isVisit = (ctx: Pick<MainChannelCtx, 'door' | 'desktop' | 'peer'>): boolean => ctx.door === 'remote' && !ctx.desktop && ctx.peer !== true;
+
+/** Would a plain Resume, which is all a visit has, start this chat here? The start gate's own questions (ipc-handlers.ts). */
+async function startsForVisit(ui: MeshDevicesUi, row: PastSession, f: MeshChatFact): Promise<boolean> {
+  if (f.needsContinue || f.updateNeeded) return false;
+  const kind = meshKindOf(row.provider);
+  if (!f.isThisDevice && (!f.transcriptHere || (await ui.chatElsewhere(kind, row.sessionId)) !== null)) return false;
+  if (!row.missingProject) return true;
+  const plan = await ui.startPlanFor(kind, row.sessionId, false);
+  return !plan || (!('refuse' in plan) && !(plan.talkOnly && kind === 'antigravity'));
+}
+
+/**
+ * A visit cannot watch a chat or "Continue here", so it gets only the rows it can resume, as ordinary rows. WHY decided here: phones on any version
+ * then agree. (The full list from anywhere comes after the first release, deck mesh-sync.remote Q-1.)
+ */
+async function forVisit(ui: MeshDevicesUi, rows: PastSession[]): Promise<PastSession[]> {
+  const kept = await Promise.all(rows.map(async (row) => {
+    if (!row.mesh) return row;
+    if (!(await startsForVisit(ui, row, row.mesh))) return null;
+    const { mesh: _mesh, ...plain } = row;
+    return plain as PastSession;
+  }));
+  return kept.filter((r): r is PastSession => r !== null);
+}
 
 /**
  * The Resume list with the chats of every paired device in it (Mesh, owner decks "Chats"). WHY it returns the very same promise when the Mesh is off: with the switch off the list
  * is byte for byte today's and nothing of the Mesh is loaded. With it on, the merge module is loaded on first use; a failure there is reported and the plain list still shows
  * (a person never loses their own chats because another device's could not be read).
  */
-export function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySet<string>): Promise<PastSession[]> {
+export function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySet<string>, visit = false): Promise<PastSession[]> {
   const ui = activeMeshUi();
   if (!ui) return rows;
   return rows.then(async (list) => {
@@ -18,7 +49,8 @@ export function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySe
       if (!facts) return list;
       const merged = (await import('./mesh/browse-rows')).mergeMeshRows(list, facts, openIds);
       // WHY here, async and cached (owner deck mesh-sync-talk-only-offer): the rows carry whether their project is on this device, so no screen ever asks per row
-      return (await import('./mesh/project-here')).markMissingProjects(merged, Date.now, (d) => ui.localFolder(d));
+      const all = await (await import('./mesh/project-here')).markMissingProjects(merged, Date.now, (d) => ui.localFolder(d));
+      return visit ? await forVisit(ui, all) : all;
     } catch (cause) {
       reportFailure({ what: 'add the chats of the other devices to the Resume list (it shows this device\'s own)', cause, where: 'mesh.resume-list' });
       return list;
@@ -30,8 +62,8 @@ export function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySe
  * Every past chat for the project screens, each with the store folder name it counts under ON THIS DEVICE. A chat only another device has names that
  * device's folder; it counts under the folder of the copy here.
  */
-export async function pastChatsByProject(): Promise<Array<{ slug: string; row: PastSession }>> {
-  const rows = await withMeshChats(listPastSessions());
+export async function pastChatsByProject(visit = false): Promise<Array<{ slug: string; row: PastSession }>> {
+  const rows = await withMeshChats(listPastSessions(), undefined, visit);
   const ui = activeMeshUi();
   if (!ui || !rows.some((r) => r.mesh)) return rows.map((row) => ({ slug: row.projectSlug, row }));
   const { defaultProjectFolder } = await import('./mesh/transcript-place');

@@ -41,7 +41,7 @@ export { meshMoveHold, movingWords };
 import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
-import { withMeshChats } from '../mesh-lists';
+import { isVisit, withMeshChats } from '../mesh-lists';
 import { log } from '../logger';
 import { SEND_REFUSALS } from '../../shared/send-refusal';
 import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
@@ -484,14 +484,14 @@ const sessionEntries: MainChannelDef[] = [
           const nativeEntries = await nativeHost.listAsync();
           const rows = await listPastSessions(undefined, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
           return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
-        }), activeIds);
+        }), activeIds, isVisit(ctx));
       }
       return withMeshChats(browseOnce([...activeIds].sort().join(','), async () => {
         perfMark('bg:browse:native-list:start');
         const nativeEntries = await nativeHost.listAsync();
         perfMark('bg:browse:native-list:done', { native: nativeEntries.length });
         return listPastSessions(activeIds, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
-      }), activeIds);
+      }), activeIds, isVisit(ctx));
     },
   }),
   // Paged history: a page depends on the session, not on who asks.

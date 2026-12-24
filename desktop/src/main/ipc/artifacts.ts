@@ -16,6 +16,7 @@ import {
 } from '../artifacts/artifact-store';
 import { listProjects, removeProject } from '../artifacts/central-index';
 import { listProjectsIndex } from '../artifacts/projects-index';
+import { isVisit } from '../mesh-lists';
 import { invalidateDiscoveryCache } from '../artifacts/project-file-discovery';
 import { ensureProject, ensureProjectCoalesced, applyGitTreatmentCoalesced } from '../artifacts/project-manager';
 import { sweepStaleTmp } from '../artifacts/cas-write';
@@ -179,7 +180,7 @@ export const artifactsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.ARTIFACTS_LIST_PROJECTS_INDEX, kind: 'handle',
     remoteOnError: readFailure,
-    handler: (opts) => listProjectsIndex(opts),
+    handler: (opts, ctx) => listProjectsIndex(opts, isVisit(ctx)),
   }),
 
   // `full` opts into a BIGGER read, not an unbounded one (FULL_READ_MAX_BYTES).

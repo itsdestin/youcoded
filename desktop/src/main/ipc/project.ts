@@ -4,6 +4,7 @@
 // A phone may use them for a folder the computer shows, never for a private file (`remoteGuard`).
 import { IPC } from '../../shared/backend-contract';
 import { listConversations, repoInfo, listContextFiles, readContext } from '../project-read-service';
+import { isVisit } from '../mesh-lists';
 import { writeContextFile } from '../project-context';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { isVisitor, refuseUnknownRoot } from './file-gates';
@@ -17,7 +18,7 @@ export const projectChannels: MainChannelDef[] = [
     name: IPC.PROJECT_LIST_CONVERSATIONS, kind: 'handle',
     remoteOnError: readFailure,
     remoteGuard: async (p, ctx) => (await refuseUnknownRoot(p?.projectPath, ctx)) ?? undefined,
-    handler: ({ projectPath }) => listConversations(projectPath),
+    handler: ({ projectPath }, ctx) => listConversations(projectPath, isVisit(ctx)),
   }),
   defineChannel({
     name: IPC.PROJECT_REPO_INFO, kind: 'handle',

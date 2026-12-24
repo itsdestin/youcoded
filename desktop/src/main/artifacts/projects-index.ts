@@ -77,7 +77,7 @@ async function countAllFiles(projectRoot: string): Promise<{ count: number; trun
   } catch { return { count: 0, truncated: false }; }
 }
 
-export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promise<{ ok: true; projects: any[] }> {
+export async function listProjectsIndex(opts?: { withCounts?: boolean }, visit = false): Promise<{ ok: true; projects: any[] }> {
   let saved: SavedFolder[] = readFolders();
   if (saved.length === 0 && !homeIsAppPrivate()) {
     // Same first-use seed as the folder picker.
@@ -98,7 +98,7 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
   let convBySlug: Map<string, number> | null = null;
   if (opts?.withCounts) {
     convBySlug = new Map();
-    for (const { slug } of await pastChatsByProject()) convBySlug.set(slug, (convBySlug.get(slug) ?? 0) + 1);
+    for (const { slug } of await pastChatsByProject(visit)) convBySlug.set(slug, (convBySlug.get(slug) ?? 0) + 1);
   }
 
   // The stored artifactCount is stale; count live.

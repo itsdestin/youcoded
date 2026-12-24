@@ -18,7 +18,7 @@ export async function projectChatSlugs(projectPath: string): Promise<Set<string>
   return slugs;
 }
 
-export async function listProjectConversations(projectPath: string): Promise<PastSession[]> {
+export async function listProjectConversations(projectPath: string, visit = false): Promise<PastSession[]> {
   const slugs = await projectChatSlugs(projectPath);
-  return (await pastChatsByProject()).filter((c) => slugs.has(c.slug)).map((c) => c.row);
+  return (await pastChatsByProject(visit)).filter((c) => slugs.has(c.slug)).map((c) => c.row);
 }
