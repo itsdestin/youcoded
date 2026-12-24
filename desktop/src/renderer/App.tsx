@@ -704,7 +704,7 @@ function AppInner() {
       if (lingeredRef.current.delete(info.id)) { const t = lingering.get(info.id); if (t) { clearTimeout(t); lingering.delete(info.id); } clearChatNotice(info.id, 'chat-moved-away'); void firstPages.refill(info.id, { fresh: true }); }
       // WHY here, before the tab is listed: the main process names which old tab this new tab replaces (a chat that moved away from this window); from now on both tabs are views of one message-box draft, so the swap carries nothing
       if (info.replacesTab) { shareDraft(info.replacesTab, info.id); if (swapsOnCreate(info.replacesTab, registry.has(info.replacesTab))) swapOnListedRef.current.push({ old: info.replacesTab, to: info.id }); }
-      claimDraftForChat(info.chatId ?? info.resumeSessionId, info.id); // words left in the box of a tab of this chat that closed
+      claimDraftForChat(info.draftChat ?? info.chatId ?? info.resumeSessionId, info.id); // words left in the box of a tab of this chat that closed
       const conversation = info.resumeSessionId ?? info.id;
       const asked = reopeningRef.current.get(conversation);
       const onItsPastChat = openSessionIdRef.current === pastTabId(conversation);
@@ -806,8 +806,8 @@ function AppInner() {
       // WHY (two-computer runs 11 and 12): a chat taken to another device ends its tab, then names the new one. The typed text follows, the new tab comes to the front only if the old one was on screen,
       // and a person on a different chat is put back on it (state/hand-over-follow.ts; driven with the real message box in tests/mesh-move-draft-flow.test.tsx). Watch-tab replacement by a local session is the same call.
       followHandOver(id, replacedBy);
-      // WHY: a tab that views a chat on another device can be closed from there while words are in its box; they are the chat's, not the tab's
-      if (!replacedBy) keepDraftForChat(registry.get().sessions.find((s) => s.id === id)?.chatId, id);
+      // WHY: words still in a closing tab's box are the chat's, not the tab's, whether it runs here or on another device and whoever closed it
+      if (!replacedBy) keepDraftForChat(movedChat || registry.get().sessions.find((s) => s.id === id)?.chatId, id);
       const remaining = registry.get().sessions.filter((s) => s.id !== id);
       registry.dispatch({ type: 'remove', id });
       // Auto-switch to another session when closing the active one

@@ -138,5 +138,23 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     await app.switchTo(y); await app.switchTo(x);
     expect(composer().value).toBe('DRAFT-S2');
   });
-});
 
+  // Words typed and not sent stay until sent, edited or removed: a tab closed from another device (or any close) keeps them for the chat's next tab.
+  const closeAndReopen = async (info: Record<string, unknown>) => {
+    const [x] = app.sessionIds;
+    await act(async () => { fireBridge('sessionDestroyed', x, 0, null, false, 'conv-own'); }); await app.wait(100);
+    await act(async () => { fireBridge('sessionCreated', { ...WATCH, id: 'again', ...info }); });
+    await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: 'again', payload: {} }); });
+    await app.wait(500);   // (the window selects every new tab)
+  };
+  it.each([['resumed by its own id', { resumeSessionId: 'conv-own' }], ['resumed under a second id (a chat that moved back)', { resumeSessionId: 'conv-second', draftChat: 'conv-own' }]] as const)('a chat that runs here, closed by another device, then %s: the unsent words are back', async (_name, info) => {
+    await app.switchTo(app.sessionIds[0]); await app.type('DRAFT-C1');
+    await closeAndReopen(info);
+    expect(composer().value).toBe('DRAFT-C1');
+  });
+  it('words removed before the close stay removed', async () => {
+    await app.switchTo(app.sessionIds[0]); await app.type('DRAFT-C2'); await app.type('');
+    await closeAndReopen({ resumeSessionId: 'conv-own' });
+    expect(composer().value).toBe('');
+  });
+});

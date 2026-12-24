@@ -135,6 +135,8 @@ export interface SessionInfo {
   replacesTab?: string;
   /** A watch tab: the Mesh's id for the chat it shows (`runtime:id`), when known. Lets a draft kept from a closed leftover tab of the same chat be claimed by this tab. */
   chatId?: string;
+  /** The chat's own id, when it runs under another one (a chat that moved back). */
+  draftChat?: string;
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).

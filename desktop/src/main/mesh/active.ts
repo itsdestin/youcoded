@@ -4,11 +4,14 @@
 // switch off nothing is ever set here, so every Devices call finds `null` and answers "off" without touching anything.
 import type { MeshDevicesUi } from './devices-ui';
 import type { MeshState } from '../../shared/mesh-devices-types';
+import { chatsOwnId } from '../session-opens';
 import { backupRunning, backupStatus } from '../sync-spaces/backup-lane';
 
 let current: MeshDevicesUi | null = null;
 export const setActiveMeshUi = (ui: MeshDevicesUi | null): void => { current = ui; };
 export const activeMeshUi = (): MeshDevicesUi | null => current;
+/** A conversation id as its chat knows itself: what everything kept per chat is kept under (session-opens.ts `chatsOwnId`). */
+export const ownConversation = (conversation: string): string => chatsOwnId(conversation, (kind, id) => current?.chatKeyFor?.(kind, id) ?? `${kind}:${id}`);
 
 // WHY (mesh move rebuild, step 2): right after app launch the Mesh is still loading its log. A resume waits for it a short while, then starts anyway (a damaged Mesh must never lock anyone out);
 // the start is looked at again when the loading ends, and ended if another device has the chat.

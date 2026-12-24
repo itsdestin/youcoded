@@ -2,6 +2,7 @@
 //
 // main.ts builds it once and gives the SAME result to the window door and the phone door. Plain Node
 // only: host-OS abilities arrive through `platform`. Pinned by tests/create-runtime.test.ts.
+import { ownConversation } from './mesh/active';
 import type { ToolServices } from './harness/tools/types';
 import { createNamingIdentity } from './naming-identity';
 import { returnToApp } from './headless/host-bridge';
@@ -504,7 +505,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const unseenWriter = createDebouncedJsonWriter({ file: unseenFile, getValue: () => replyAttention.snapshot(), delayMs: 250 });
   const replyScreens: ReplyScreens = { showing: () => false, buddySession: () => null, chime: () => {} };
   const replyAttention: ReplyAttention = new ReplyAttention({
-    conversationOf: (sessionId) => sessionState.sessionIdMap.get(sessionId) ?? sessionId,
+    conversationOf: (sessionId) => ownConversation(sessionState.sessionIdMap.get(sessionId) ?? sessionId),
     reevaluate: (sessionId) => records.reevaluate(sessionId),
     sessionIds: () => records.sessionIds(),
     screenShowing: (door, id) => replyScreens.showing(door, id),
