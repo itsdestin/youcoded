@@ -1,6 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { createTrustDeclined } from './trust-declined';
-import { chatsOwnId, createSessionOpens, fileOpenStore } from './session-opens';
+import { createSessionOpens, fileOpenStore } from './session-opens';
 import { TRUST_PROMPT_TITLE } from '../shared/ink-select-parser';
 import { setTravelledCopy } from './harness/image-support';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
@@ -48,7 +48,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
-import { activeMeshUi, meshSettled } from './mesh/active';
+import { activeMeshUi, meshSettled, ownConversation } from './mesh/active';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
 import { makeMoveHost, signInForTakeover, type NewChatOwn } from './mesh-move-host';
@@ -221,7 +221,12 @@ export function registerIpcHandlers(
   // WHY the chat id rides along (fifth value): if the replacement tab is never named, the old tab stays and offers to open the chat where it runs now; it needs the chat's id for that.
   const handingOver = new Map<string, string>();
   if (remoteServer) remoteServer.handOverOf = (id) => handingOver.get(id);
-  const endedArgs = (sessionId: string, exitCode: number): unknown[] => handingOver.has(sessionId) ? [sessionId, exitCode, null, true, handingOver.get(sessionId)] : [sessionId, exitCode];
+  // WHY the chat's name also on a plain end: words still in the tab's box are the chat's, and come back when it is opened again, whoever closed it
+  const endedArgs = (sessionId: string, exitCode: number): unknown[] => {
+    if (handingOver.has(sessionId)) return [sessionId, exitCode, null, true, handingOver.get(sessionId)];
+    const chat = opens.nameOf(sessionId);
+    return chat && chat !== sessionId ? [sessionId, exitCode, null, false, chat] : [sessionId, exitCode];
+  };
   runtime.fills.setExpireHandler((key, sessionId) => {
     const id = Number(key.slice(1));
     if (key[0] === 'w') sendToRenderer(webContents.fromId(id), IPC.SESSION_REFILL, [sessionId]);
@@ -358,7 +363,8 @@ export function registerIpcHandlers(
     // Synchronous, so the record exists before any of the session's events.
     runtime.records.begin(info.id);
     if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
-    process.nextTick(() => sendForSession(info.id, IPC.SESSION_CREATED, [info]));
+    // (a chat that moved back runs under a second id: the window is told its own, to hand it the words left in its box)
+    process.nextTick(() => { const chat = opens.nameOf(info.id); sendForSession(info.id, IPC.SESSION_CREATED, [chat && chat !== (info.resumeSessionId ?? info.id) ? { ...info, draftChat: chat } : info]); });
   });
   attachStartupDialogLog(sessionManager, hookRelay, log, (id) => sessionManager.markStarted(id)); // desktop.log + SessionInfo.awaitingStart
 
@@ -764,8 +770,7 @@ export function registerIpcHandlers(
   };
   // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one
   // device closes it everywhere; the close names the open it saw, so it can only ever end that one.
-  const opens = createSessionOpens((sessionId) => chatsOwnId(sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId,
-    (kind, id) => activeMeshUi()?.chatKeyFor?.(kind, id) ?? `${kind}:${id}`),
+  const opens = createSessionOpens((sessionId) => ownConversation(sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId),
     fileOpenStore(() => path.join(app.getPath('userData'), 'mesh-opens.json'), (cause) => log('WARN', 'Mesh', 'the record of which opening of each chat is the latest could not be read or saved', { error: failureKind(cause) })));
   const instanceOf = opens.instanceOf;
   // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
@@ -1688,7 +1693,7 @@ export function registerIpcHandlers(
     sessionFacts: async (id) => {
       const info = sessionManager.getSession(id);
       const conversation = sessionIdMap.get(id) ?? chosenConversationIds.get(id);
-      const modes = { ...(await chatModesOf(id)), ...(conversation ? await chatModesOf(conversation) : {}) };
+      const modes = { ...(await chatModesOf(id)), ...(conversation ? { ...(await chatModesOf(conversation)), ...(await chatModesOf(ownConversation(conversation))) } : {}) };
       const cwd = info?.cwd && path.basename(info.cwd) !== NO_FOLDER_DIR_NAME ? info.cwd : null;
       return { cwd, model: info?.model ?? null, effort: modes.effort ?? null, fast: modes.fast ?? null };
     },

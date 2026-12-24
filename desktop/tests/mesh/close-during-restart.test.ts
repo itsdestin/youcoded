@@ -197,6 +197,7 @@ it('a damaged record counts as not closed, is replaced, and a new session\'s tem
   expect(failed.length).toBe(1);
   const open = opens.instanceOf('desk-1'); opens.said('desk-1', 'here');
   conversation = 'chat-1'; expect(opens.instanceOf('desk-1')).toBe(open);
+  opens.ended('desk-1'); expect(opens.nameOf('desk-1')).toBe('chat-1');   // the window is told it with the end of the tab
   await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': { open, said: 1, by: { here: 1 } } }));
   fs.rmSync(dir, { recursive: true, force: true });
 });

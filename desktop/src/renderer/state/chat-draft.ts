@@ -63,17 +63,21 @@ export function shareDraft(from: string, to: string): void {
 }
 
 // A leftover tab closed with words in its box (its replacement never came): the draft stays under the chat's key and the chat's NEXT tab claims it, so "Open chat" or a late automatic open shows the words.
-const orphans = new Map<string, string>();   // chat id -> draft key
+const ORPHANS = 'youcoded-draft-orphans';
+const savedOrphans = (): Array<[string, string]> => { try { return JSON.parse(window.sessionStorage.getItem(ORPHANS) ?? '[]') as Array<[string, string]>; } catch { return []; /* benign: no storage: kept in memory only */ } };
+const orphans = new Map<string, string>(savedOrphans());   // chat id -> draft key
+// (saved beside the drafts themselves, so a reloaded window still hands them over)
+const saveOrphans = (): void => { try { window.sessionStorage.setItem(ORPHANS, JSON.stringify([...orphans])); } catch { /* benign: kept in memory */ } };
 /** `claude-code:<id>` and a resumed conversation's `<id>` name one chat's draft. */
 const chatName = (chat: string | undefined): string | undefined => chat?.slice(chat.indexOf(':') + 1);
 /** The tab `tab` of chat `chat` is being closed: remember which draft is the chat's, for the tab that shows the chat next. */
-export function keepDraftForChat(chat: string | undefined, tab: string): void { const name = chatName(chat); if (name) { orphans.set(name, draftKeyOf(tab)); bound(orphans); } }
+export function keepDraftForChat(chat: string | undefined, tab: string): void { const name = chatName(chat); if (name) { orphans.set(name, draftKeyOf(tab)); bound(orphans); saveOrphans(); } }
 /** A new tab shows chat `chat`: it takes over a kept draft, if there is one. */
 export function claimDraftForChat(chat: string | undefined, tab: string): void {
   const name = chatName(chat);
   const key = name ? orphans.get(name) : undefined;
   if (!name || !key) return;
-  orphans.delete(name);
+  orphans.delete(name); saveOrphans();
   shareDraft(key, tab);
 }
 
@@ -100,4 +104,4 @@ export function syncTabs(ids: readonly string[]): void {
 export function noteStarted(id: string): void { if (ended.delete(id)) tellEnded(); }
 
 /** Test seam: forget everything. */
-export function resetChatDraftForTests(): void { keyOf.clear(); shownBy.clear(); ended.clear(); ports.clear(); orphans.clear(); known = new Set(); }
+export function resetChatDraftForTests(): void { keyOf.clear(); shownBy.clear(); ended.clear(); ports.clear(); orphans.clear(); saveOrphans(); known = new Set(); }

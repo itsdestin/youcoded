@@ -69,7 +69,9 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
     },
     peek: (sessionId: string): string | undefined => live.get(sessionId),
     /** The session ended, however it did. The record stays: it is what a later close or message is judged against. */
-    ended(sessionId: string): void { live.delete(sessionId); under.delete(sessionId); },
+    ended(sessionId: string): void { live.delete(sessionId); },
+    /** The name this session's chat is recorded under. Still answered after it ended: the window is told it with the end of the tab. */
+    nameOf: (sessionId: string): string | undefined => under.get(sessionId),
     latest: async (conversation: string): Promise<string | undefined> => { await store.ready?.(); return store.get(conversation)?.open; },
     /** A person sent this session a message (`by`: the paired device it came from, or this one). Counted in the same step as the send. */
     said(sessionId: string, by: string): void {
