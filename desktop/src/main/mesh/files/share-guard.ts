@@ -95,6 +95,7 @@ export function cannotShareWhy(why: string): CannotShareWhy {
     case 'old-sync': return 'old-sync';
     case 'no-local-chat': return 'no-local-chat';
     case 'missing': return 'folder-missing';
+    case 'stopped-here': return 'stopped';
     default: return 'not-a-project-folder';
   }
 }

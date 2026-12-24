@@ -46,7 +46,7 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'no-room', 'cannot-share', 'error'] as const;
 export type HolderRefusal = (typeof HOLDER_REFUSALS)[number];
 /** WHY a machine reason under `cannot-share`: the other device's screen must say what is true (a system folder, a drive's top, the older sync...) and not a guess. The list is closed: an unknown word is refused. */
-export const CANNOT_SHARE_WHY = ['system-location', 'other-users-home', 'top-of-drive', 'home-or-general-folder', 'app-data', 'hidden-location', 'contains-other-projects', 'overlaps-shared-project', 'linked-folder', 'old-sync', 'no-local-chat', 'folder-missing', 'not-a-project-folder'] as const;
+export const CANNOT_SHARE_WHY = ['system-location', 'other-users-home', 'top-of-drive', 'home-or-general-folder', 'app-data', 'hidden-location', 'contains-other-projects', 'overlaps-shared-project', 'linked-folder', 'old-sync', 'no-local-chat', 'folder-missing', 'not-a-project-folder', 'stopped'] as const;
 export type CannotShareWhy = (typeof CANNOT_SHARE_WHY)[number];
 const whyOf = (v: unknown): CannotShareWhy => { const s = asText(v, 'why', 32); if (!(CANNOT_SHARE_WHY as readonly string[]).includes(s)) throw new RangeError('why'); return s as CannotShareWhy; };
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
