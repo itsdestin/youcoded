@@ -6,6 +6,7 @@ import React, {
   useSyncExternalStore,
   Dispatch,
 } from 'react';
+import { isWatchQuiet, onWatchQuiet } from './watch-state';
 import { ChatAction, ChatState, SessionChatState, ToolCallState, createSessionChatState } from './chat-types';
 import { chatReducer } from './chat-reducer';
 import { toolIdsBeforeLastClear } from './task-state';
@@ -28,6 +29,15 @@ export interface ChatStore {
   dispatch: Dispatch<ChatAction>;
   /** Apply actions in order, then notify once. */
   dispatchMany: (actions: readonly ChatAction[]) => void;
+}
+
+const quietViews = new WeakMap<SessionChatState, SessionChatState>();
+/** A chat as shown while the device running it cannot be heard: no reply, compacting or stall is claimed to be going on. */
+function quietView(s: SessionChatState): SessionChatState {
+  let view = quietViews.get(s);
+  if (!view) quietViews.set(s, (view = { ...s, isThinking: false, compactionPending: null, // (an ended turn's failure is a fact and stays)
+    attentionState: s.attentionState === 'error' || s.attentionState === 'session-died' ? s.attentionState : 'ok', currentTurnId: null, activeTurnToolIds: new Set<string>() }));
+  return view;
 }
 
 export function createChatStore(): ChatStore {
@@ -80,9 +90,15 @@ export function createChatStore(): ChatStore {
     notify(prev, next);
   };
 
+  // (the chat's own state is untouched: what is true then shows again when its device answers)
+  onWatchQuiet((id) => { for (const cb of sessionSubs.get(id) ?? []) cb(); for (const cb of allSubs) cb(); });
+
   return {
     getState: () => state,
-    getSession: (id: string) => state.get(id) ?? EMPTY_SESSION_STATE,
+    getSession: (id: string) => {
+      const s = state.get(id) ?? EMPTY_SESSION_STATE;
+      return isWatchQuiet(id) ? quietView(s) : s;
+    },
     subscribeSession: (id: string, cb: () => void) => {
       let set = sessionSubs.get(id);
       if (!set) {
@@ -176,7 +192,7 @@ export function useSessionSelector<T>(sessionId: string | null, select: (s: Sess
     [store, sessionId],
   );
   const getSnapshot = useCallback(() => {
-    const s = sessionId ? store?.getState().get(sessionId) : undefined;
+    const s = sessionId && store?.getState().has(sessionId) ? store.getSession(sessionId) : undefined;
     return s ? select(s) : fallback;
   }, [store, sessionId, select, fallback]);
   return useSyncExternalStore(subscribe, getSnapshot);
