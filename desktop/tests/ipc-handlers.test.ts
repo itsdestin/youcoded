@@ -1,6 +1,7 @@
 import {
   describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach,
 } from 'vitest';
+import { moveHost } from '../src/main/mesh/move-bridge';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1407,6 +1408,24 @@ describe('Welcome back tracking hooks', () => {
     const destroy = (ipc.handle as any).mock.calls.find((c: any) => c[0] === 'session:destroy')[1];
     await destroy({}, { sessionId: 'desktop-d1' });
     expect(store.untrack).toHaveBeenCalledWith('desktop-d1');
+  });
+
+  // A Claude Code chat's program is stopped and PROVEN stopped before the Mesh ends its session, which then has nothing left to destroy.
+  it('a chat that moved to another device is not offered again here', async () => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const session = { id: 'desktop-m1', provider: 'claude', cwd: '/tmp', status: 'active', resumeSessionId: 'conv-m' };
+    let live = true;
+    const manager: any = {
+      createSession: vi.fn(), getSession: vi.fn(() => (live ? session : undefined)), listSessions: vi.fn(() => (live ? [session] : [])),
+      stopSessionForHandoff: vi.fn(async () => { live = false; return { status: 'stopped' }; }),
+      destroySession: vi.fn(() => false), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    const store = makeFakeStore();
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager, mainWindow(), skillProvider(),
+      undefined as any, undefined, undefined, undefined, undefined, undefined, undefined, store as any);
+    await moveHost()!.endSession('claude-code:conv-m');
+    expect(manager.stopSessionForHandoff).toHaveBeenCalledWith('desktop-m1');
+    expect(store.untrack).toHaveBeenCalledWith('desktop-m1');
   });
 
   // A phone's close is the same explicit close: it untracks.

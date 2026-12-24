@@ -1682,7 +1682,10 @@ export function registerIpcHandlers(
       try {
         const info = sessionManager.getSession(sid);
         if (info?.provider === 'claude' && info.status !== 'destroyed' && (await sessionManager.stopSessionForHandoff(sid)).status !== 'stopped') throw new Error(WOULD_NOT_END);
-        return await destroySession(sid);
+        const ended = await destroySession(sid);
+        // WHY here too: a Claude Code program proven stopped is already gone, so destroySession finds nothing to close and would leave it listed for Welcome back
+        untrackWelcomeBack(sid);
+        return ended;
       } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); }
     },
     // WHY the fallbacks (rig L11: "handover-session-ended window -1"): a session with no owning window (and nothing watching it) sends its events to the leader window (sendForSession's own rule). The move must name the same window, or nobody tells it which tab replaced the ended one
