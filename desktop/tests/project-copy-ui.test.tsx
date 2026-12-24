@@ -124,7 +124,7 @@ describe('the offer\'s second button', () => {
     fireEvent.click(await screen.findByRole('button', { name: C.go }));
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
     expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT });
-    expect(continueHere).toHaveBeenCalledWith({ chatId: CHAT, talkOnly: true });
+    expect(continueHere).toHaveBeenCalledWith({ chatId: CHAT, talkOnly: true, press: expect.any(String) });
     expect(onClose).toHaveBeenCalled();
     expect(getCopy(CHAT)?.job).toBe('j1');
   });

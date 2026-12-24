@@ -12,8 +12,6 @@ export function updatePendingSendEntry(timeline: TimelineEntry[], action: Pendin
     if (entry.sendTransport === action.transport) return null;
     updated = { ...entry, sendTransport: action.transport };
   } else if (action.accepted && !entry.sendRefused) {
-    // taken after all, and a line with its words arrived while it was on its way: that line is it
-    if (entry.echoed) return timeline.filter((_, i) => i !== index);
     if (entry.sendAccepted) return null;
     const { sendNote: _was, ...rest } = entry;
     updated = { ...rest, sendAccepted: true };
