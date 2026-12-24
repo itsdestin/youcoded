@@ -2228,7 +2228,9 @@ function AppInner() {
       {/* Main area. A full-screen destination unmounts the chrome (`hidden`) rather than covering it: the chrome's backdrop-filter
           stacking contexts trap z-index. */}
       <div
-        className="flex-1 flex flex-col overflow-hidden relative"
+        // WHY clip, not hidden: a hidden box still scrolls when something inside is scrolled into view, and its snap back
+        // closed the comment menu.
+        className="flex-1 min-h-0 flex flex-col overflow-clip relative"
         data-chat-drop // a file dropped anywhere here goes to the message box (InputBar)
         // WHY not on a phone: each phone page has a solid base, so the chat stays drawn behind and a swipe-away reveals it.
         hidden={!phoneLayout && (activeView === 'marketplace' || activeView === 'library')}

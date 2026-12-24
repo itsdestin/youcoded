@@ -86,6 +86,12 @@ body[data-mode="buddy-chat"] {
   overflow: hidden;
 }
 
+/* This window's body has a clear canvas; the boxes inside a card still need the theme's. */
+html[data-mode="buddy-chat"] { --card-canvas: var(--canvas); }
+body[data-mode="buddy-chat"] .assistant-bubble { --canvas: var(--card-canvas); }
+/* A desktop window, though as narrow as a phone. */
+body[data-mode="buddy-chat"] .assistant-bubble .ask-note { font-size: 13px !important; }
+
 /* Compact bubbles. */
 body[data-mode="buddy-chat"] .user-bubble,
 body[data-mode="buddy-chat"] .assistant-bubble {

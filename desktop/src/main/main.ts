@@ -18,6 +18,7 @@ import fs from 'fs';
 import { SessionManager } from './session-manager';
 import { ClaudeControlBridge } from './claude-control-bridge';
 import { HookRelay, hookPipeName } from './hook-relay';
+import { askRisk } from './ask-risk';
 import { hookWindowTargets } from './hook-window-route';
 import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
@@ -527,6 +528,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
         hookRelay.respond(requestId, { decision: { behavior: 'allow' } });
         autoApproved = true;
       }
+      const risk = autoApproved ? undefined : askRisk(toolName, toolInput, event.payload?.cwd as string | undefined);
+      if (risk) event.payload.risk = risk;
     }
 
     // One publish numbers the ask, records it and delivers it to watching phones, whether or not remote access is on.

@@ -347,44 +347,30 @@ describe('splitIntoBubbles — a segment type this bundle does not know', () => 
   });
 });
 
-describe('splitIntoBubbles — BUG A (tool group mis-attribution after interleaved reasoning)', () => {
-  it('a tool group after interleaved reasoning starts a NEW bubble carrying that reasoning (BUG A pin)', () => {
-    // Native harness shape: reasoning streams live but tool events arrive after each step, so toolGroupB
-    // belongs to a new bubble with reasoning₂, not to text₁'s.
-    const segments = [
-      seg.text('t1', 'Let me look'),          // step 1 text
-      seg.toolGroup('A'),                      // step 1 tool (batched after stream)
-      seg.reasoning('r1', 'thinking about B'), // step 2 reasoning
-      seg.toolGroup('B'),                      // step 2 tool
-    ];
-    const turn = makeSegmentTurn(segments);
+describe('splitIntoBubbles — steps after a message', () => {
+  it('all go in one card under it, each thought before the step it led to', () => {
+    const bubbles = splitIntoBubbles(makeSegmentTurn([
+      seg.text('t1', 'Let me look'),
+      seg.toolGroup('A'),
+      seg.reasoning('r1', 'thinking about B'),
+      seg.toolGroup('B'),
+    ]));
 
-    const bubbles = splitIntoBubbles(turn);
-
-    expect(bubbles).toHaveLength(2);
-    expect(bubbles[0].toolGroupIds).toEqual(['A']);   // B must NOT land here
-    expect(bubbles[1].toolGroupIds).toEqual(['B']);
-    expect(bubbles[1].reasoning?.content).toBe('thinking about B'); // reasoning attached to ITS tool's bubble, not trailing
+    expect(bubbles).toHaveLength(1);
+    expect(bubbles[0].toolGroupIds).toEqual(['A', 'B']);
+    expect(bubbles[0].reasoning).toEqual([{ content: 'thinking about B', messageId: 'r1', at: 1 }]);
   });
 
-  it('a single interleave [text, reasoning, toolGroup] splits into 2 bubbles: text alone, then reasoning+tool together', () => {
-    // Pins the single-step-reasoning-model shape (no batched tool group in
-    // between — reasoning simply follows the text bubble before its tool).
-    const segments = [
+  it('go under the newest message once it has spoken again', () => {
+    const bubbles = splitIntoBubbles(makeSegmentTurn([
       seg.text('t1', 'Let me look'),
       seg.reasoning('r1', 'thinking'),
       seg.toolGroup('A'),
-    ];
-    const turn = makeSegmentTurn(segments);
+      seg.text('t2', 'Found it'),
+      seg.toolGroup('B'),
+    ]));
 
-    const bubbles = splitIntoBubbles(turn);
-
-    expect(bubbles).toHaveLength(2);
-    expect(bubbles[0].text?.content).toBe('Let me look');
-    expect(bubbles[0].toolGroupIds).toEqual([]);
-    expect(bubbles[0].reasoning).toBeUndefined();
-    expect(bubbles[1].toolGroupIds).toEqual(['A']);
-    expect(bubbles[1].reasoning?.content).toBe('thinking');
+    expect(bubbles.map((b) => [b.text?.content, b.toolGroupIds])).toEqual([['Let me look', ['A']], ['Found it', ['B']]]);
   });
 });
 

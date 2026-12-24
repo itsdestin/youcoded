@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // Bubble grouping: event streams run through the real reducer and AssistantTurnBubble, reduced to a
 // signature, one line per bubble:
-//   R (reasoning) · T (text) · T∅ (renders nothing) · {Tool Tool} (group) · D (deliverables) · S:Name
+//   T (text) · T∅ (renders nothing) · {R Tool Tool} (group, its steps in order; R is reasoning) · D (deliverables) · S:Name
 //   (trailing skill row) · F:<stop reason> (footer)
-// Rule: a bubble holds ONE reasoning section, ONE message, ONE tool group, in that order. A step with no
+// Rule: a bubble holds ONE message, then ONE group of steps, reasoning among them where it happened. A step with no
 // visible text (models stream newline-only chunks) merges; a new bubble starts only after the assistant has
 // spoken.
 import '@testing-library/jest-dom/vitest';
@@ -103,17 +103,16 @@ function signature(events: Ev[]): string[] {
     const bubbles = [...container.querySelectorAll('.assistant-bubble')];
     for (const b of bubbles) {
       // Walk the bubble's DIRECT children in order, so the signature reads in
-      // the order a user sees it (reasoning, tools, text, …).
+      // the order a user sees it (text, steps, …).
       const tokens: string[] = [];
       for (const child of b.children) {
-        if (child.matches('.mb-2') && /(Show|Hide) reasoning/.test(child.textContent ?? '')) { tokens.push('R'); continue; }
         // Message-only Find's display:contents marker wraps markdown without changing its visual place.
         if (child.matches('[data-md]') || child.matches('[data-message-find-body]') && child.querySelector('[data-md]')) {
           tokens.push((child.textContent ?? '').trim() ? 'T' : 'T∅'); continue;
         }
         // ToolGroupInline's root is `.my-0\.5`; the trailing skill row is `.mt-1.space-y-0.5`.
         if (child.matches('.my-0\\.5')) {
-          const names = [...child.querySelectorAll('[data-tool]')].map((el) => el.getAttribute('data-tool'));
+          const names = [...child.querySelectorAll('[data-tool], [data-md]')].map((el) => el.getAttribute('data-tool') ?? 'R');
           tokens.push(`{${names.join(' ')}}`);
           continue;
         }
@@ -160,8 +159,8 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['interrupt'],
     ]);
     expect(sig).toEqual([
-      'R T {Glob Read Read}',
-      'R T {Write Grep} F:Interrupted.',
+      'T {R Glob Read Read R}',
+      'T {Write Grep} F:Interrupted.',
     ]);
   });
 
@@ -174,7 +173,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['text', 'Second file next.', 'txt-0'], ['prep', 'b', 'Read'], ['tool', 'b', 'Read'], ['result', 'b'],
       ['done'],
     ]);
-    expect(sig).toEqual(['T {Read}', 'R T {Read}']);
+    expect(sig).toEqual(['T {Read R}', 'T {Read}']);
   });
 
   it('a turn that ends on a newline chunk does not leave an empty bubble', () => {
@@ -215,7 +214,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['reason', 'Let me think about this carefully…', 'reasoning-0'],
       ['interrupt'],
     ]);
-    expect(sig).toEqual(['R F:Interrupted.']);
+    expect(sig).toEqual(['{R} F:Interrupted.']);
   });
 
   it('stop before anything streamed: no turn, nothing rendered', () => {
@@ -223,7 +222,7 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
     expect(turns).toHaveLength(0);
   });
 
-  it('reasoning between tool steps starts a new bubble (each step is one bubble)', () => {
+  it('every step goes under the last message, reasoning included', () => {
     const sig = signature([
       ['user', 'go'],
       ['reason', 'step one', 'reasoning-0'], ['text', 'First.', 'txt-0'], ['prep', 'a', 'Bash'], ['tool', 'a', 'Bash'], ['result', 'a'],
@@ -231,31 +230,28 @@ describe('bubble grouping — native runtime (per-delta streams)', () => {
       ['reason', 'step three', 'reasoning-0'], ['text', 'All done.', 'txt-0'],
       ['done'],
     ]);
-    // Step two spoke nothing, so it stays with step three (its thought merges
-    // into the reasoning section, its tool into the group); the split comes
-    // only after "First." was said.
-    expect(sig).toEqual(['R T {Bash}', 'R T {Read}']);
+    expect(sig).toEqual(['T {R Bash R Read R}', 'T']);
   });
 
   it('silent steps (reasoning + tool, no text) share one bubble until the assistant speaks', () => {
-    // Silent reasoning+tool steps must not make separate "Show reasoning" bubbles.
+    // Silent reasoning+tool steps must not make separate bubbles.
     const silent: Ev[] = [
       ['user', 'sync everything'],
       ['reason', 'Sync all the repos first.', 'reasoning-0'], ['prep', 'a', 'Bash'], ['tool', 'a', 'Bash'], ['result', 'a'],
       ['reason', 'Now check the workspace itself.', 'reasoning-0'], ['prep', 'b', 'Bash'], ['tool', 'b', 'Bash'], ['result', 'b'],
       ['reason', 'Everything is in sync; nothing to report.', 'reasoning-0'],
     ];
-    // One reasoning section (all three thoughts merged), one group of both tools.
-    expect(signature(silent)).toEqual(['R {Bash Bash}']);
-    // Then it speaks: the text joins that same bubble, between the two …
+    // One group: each thought sits before the tool it led to.
+    expect(signature(silent)).toEqual(['{R Bash R Bash R}']);
+    // Then it speaks: the text joins that same bubble …
     const spoke: Ev[] = [...silent, ['text', 'All synced.', 'txt-0']];
-    expect(signature(spoke)).toEqual(['R T {Bash Bash}']);
-    // … and only the NEXT reasoning opens a new one.
+    expect(signature(spoke)).toEqual(['T {R Bash R Bash R}']);
+    // … and so does everything until it speaks again.
     expect(signature([...spoke, ['reason', 'One more check.', 'reasoning-0'], ['prep', 'c', 'Read'], ['tool', 'c', 'Read'], ['result', 'c'], ['done']]))
-      .toEqual(['R T {Bash Bash}', 'R {Read}']);
+      .toEqual(['T {R Bash R Bash R Read}']);
     // The merged reasoning section carries every thought, in order.
     const { turns } = replay(silent);
-    const merged = splitIntoBubbles(turns[0])[0].reasoning!.content;
+    const merged = splitIntoBubbles(turns[0])[0].reasoning.map((r) => r.content).join('\n');
     expect(merged.indexOf('Sync all')).toBeLessThan(merged.indexOf('Now check'));
     expect(merged.indexOf('Now check')).toBeLessThan(merged.indexOf('Everything is in sync'));
   });

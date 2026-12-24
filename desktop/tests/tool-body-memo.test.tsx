@@ -38,9 +38,11 @@ describe('tool cards do not re-split a big response per render', () => {
     for (let i = 0; i < 5; i++) rerender(ui());
     expect(splits()).toBe(afterFirst);
     if (name === 'Bash') {
-      // Toggling Show more / Show less re-renders the block too.
-      fireEvent.click(screen.getByText(/Show \d+ more lines/));
-      fireEvent.click(screen.getByText('Show less'));
+      // Opening and closing the output re-renders the block too.
+      fireEvent.click(screen.getByText('5,000 lines of output'));
+      expect(screen.getByTestId('command-output').textContent).toContain('output line 0');
+      fireEvent.click(screen.getByText('5,000 lines of output'));
+      expect(screen.queryByTestId('command-output')).toBeNull();
       expect(splits()).toBe(afterFirst);
     }
   });

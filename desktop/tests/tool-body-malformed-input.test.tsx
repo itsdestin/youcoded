@@ -155,11 +155,12 @@ describe('AskUserQuestion — malformed deep fields degrade gracefully', () => {
         />
       </ChatProvider>,
     );
-    expect(container.textContent).not.toContain('[object Object]');
     // The valid parts still render — malformed members degrade, they don't
     // invalidate the whole card.
     expect(screen.getByText('Pick one')).toBeTruthy();
-    expect(screen.getByText('A')).toBeTruthy();
+    fireEvent.click(screen.getByText('A'));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(container.textContent).not.toContain('[object Object]');
     expect(screen.getByText('Second question')).toBeTruthy();
     expect(screen.getByText('C')).toBeTruthy();
   });
@@ -178,6 +179,7 @@ describe('AskUserQuestion — malformed deep fields degrade gracefully', () => {
     );
     expect(container.textContent).not.toContain('[object Object]');
     expect(screen.getByText('Pick one')).toBeTruthy();
-    expect(screen.getByText('Submit')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+    expect(container.textContent).not.toContain('1 of'); // the bad question is gone, not a blank page
   });
 });

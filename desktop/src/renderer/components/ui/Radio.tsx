@@ -67,7 +67,9 @@ export function RadioGroup({
     e.preventDefault();
     const i = options.indexOf(value);
     if (i === -1) return;
-    onChange(options[(i + delta + options.length) % options.length]);
+    const next = (i + delta + options.length) % options.length;
+    onChange(options[next]);
+    (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
   };
 
   return (

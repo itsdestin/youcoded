@@ -16,8 +16,9 @@ function selectorFor(ref: CardRef): string {
 
 /** False when the card is not in the visible chat (e.g. folded). */
 export function focusChatCard(ref: CardRef): boolean {
-  const el = Array.from(document.querySelectorAll<HTMLElement>(selectorFor(ref)))
-    .find((x) => x.offsetParent !== null);
+  const visible = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector)).find((x) => x.offsetParent !== null);
+  // Requests take turns: one still waiting behind another is reached by answering the one on show.
+  const el = visible(selectorFor(ref)) ?? visible('[data-ask-slot] .ask-bubble');
   if (!el) return false;
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   // Restart a running pulse.

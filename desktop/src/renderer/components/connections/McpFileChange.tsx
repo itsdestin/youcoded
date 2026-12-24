@@ -1,7 +1,6 @@
 // On the permission card for a write to ~/.youcoded/mcp.json: what a Yes does to the person's connections.
 // "Creating a file · mcp.json" over one line of JSON did not say that it could remove all of them.
 import { useEffect, useState } from 'react';
-import { Callout } from '../ui';
 import { asString } from '../../utils/tool-input';
 import type { ToolCallState } from '../../../shared/types';
 
@@ -36,20 +35,20 @@ export function connectionChange(current: { id: string; label: string }[], conte
     current.length > removed.length ? 'The settings of the others may change.' : ''].filter(Boolean).join(' ');
 }
 
-export function McpFileChange({ tool }: { tool: Pick<ToolCallState, 'toolName' | 'input'> }) {
+/** What the write does to the person's connections, for the request card; '' for any other step. */
+export function useConnectionChange(tool: Pick<ToolCallState, 'toolName' | 'input'>): string {
+  const ours = isConnectionsFileWrite(tool);
   const [current, setCurrent] = useState<{ id: string; label: string }[] | null>(null);
   useEffect(() => {
+    if (!ours) return;
     let live = true;
     Promise.resolve(window.claude.mcp?.list())
       .then((r) => { if (live && r) setCurrent(r.connections); })
       .catch(() => { /* benign: the card then says only that this changes connections */ });
     return () => { live = false; };
-  }, []);
+  }, [ours]);
+  if (!ours) return '';
   // An edit changes part of the file, so what it ends up holding is not known here.
   const detail = tool.toolName === 'Write' && current ? ` ${connectionChange(current, asString(tool.input.content))}` : '';
-  return (
-    <div className="px-3 py-2">
-      <Callout tone="warning" compact>This changes your connections.{detail}</Callout>
-    </div>
-  );
+  return `This changes your connections.${detail}`;
 }

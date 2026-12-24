@@ -1,6 +1,7 @@
 // Copy for Full auto's safety-stop footer. Classifies with the SAME deny list and matcher the
 // engine used, so the card can never give a different reason. First match in list order wins.
 import { DESTRUCTIVE_DENY_LIST } from '../../../shared/permission-types';
+import { singleCommands } from '../../../shared/shell-words';
 import { ruleMatches } from '../../../shared/subject-glob';
 import { withinLimit } from '../../../shared/work-limit';
 import type { FloorStop } from '../../../shared/types';
@@ -24,17 +25,16 @@ const HEADERS: Record<DenyFamily, string> = {
   formatting: 'Stopped before formatting a drive',
 };
 
-// Each clause starts with "this" so the subline reads as one sentence.
 const CLAUSES: Record<DenyFamily, string> = {
-  deleting: 'this permanently removes files.',
-  pushing: 'this changes your published code.',
-  undoing: 'this permanently discards saved work.',
-  admin: 'this runs with full control of your computer.',
-  formatting: 'this erases everything on it.',
+  deleting: 'This permanently removes files.',
+  pushing: 'This changes your published code.',
+  undoing: 'This permanently discards saved work.',
+  admin: 'This runs with full control of your computer.',
+  formatting: 'This erases everything on it.',
 };
 
 // Owner-settled wording; do not reword without a new compare round.
-const SUBLINE_BASE = 'Full auto still stops here';
+const SUBLINE_BASE = 'Full auto still stops here.';
 
 /**
  * Floors (shared/types.ts FloorStop) stop commands the deny list has no family for. Each line
@@ -54,35 +54,43 @@ const FLOOR_NOTES: Record<FloorStop, string> = {
 };
 
 const FLOOR_COPY: Record<FloorStop, { header: string; subline: string }> = {
-  removal: { header: HEADERS.deleting, subline: `${SUBLINE_BASE} — ${CLAUSES.deleting}` },
-  'removal-if-empty': { header: HEADERS.deleting, subline: `${SUBLINE_BASE} — this could delete a protected folder if a variable in it is empty.` },
-  'removal-unknown': { header: HEADERS.deleting, subline: `${SUBLINE_BASE} — which folder this deletes can't be known in advance.` },
-  'secret-path': { header: 'Stopped before using a secret file', subline: `${SUBLINE_BASE} — this uses a file that holds passwords or keys.` },
-  'secret-maybe': { header: 'Stopped at a possible secret file', subline: `${SUBLINE_BASE} — this could read a file that holds passwords or keys.` },
-  admin: { header: HEADERS.admin, subline: `${SUBLINE_BASE} — ${CLAUSES.admin}` },
-  'protected-config': { header: 'Stopped before changing safety settings', subline: `${SUBLINE_BASE} — this changes a file that controls what the assistant is allowed to do.` },
+  removal: { header: HEADERS.deleting, subline: `${SUBLINE_BASE} ${CLAUSES.deleting}` },
+  'removal-if-empty': { header: HEADERS.deleting, subline: `${SUBLINE_BASE} This could delete a protected folder if a variable in it is empty.` },
+  'removal-unknown': { header: HEADERS.deleting, subline: `${SUBLINE_BASE} Which folder this deletes can't be known in advance.` },
+  'secret-path': { header: 'Stopped before using a secret file', subline: `${SUBLINE_BASE} This uses a file that holds passwords or keys.` },
+  'secret-maybe': { header: 'Stopped at a possible secret file', subline: `${SUBLINE_BASE} This could read a file that holds passwords or keys.` },
+  admin: { header: HEADERS.admin, subline: `${SUBLINE_BASE} ${CLAUSES.admin}` },
+  'protected-config': { header: 'Stopped before changing safety settings', subline: `${SUBLINE_BASE} This changes a file that controls what the assistant is allowed to do.` },
   // For when the check cannot tell (a script, unknown program, piped input): claim no change.
-  'runs-unread': { header: 'Stopped to check a command', subline: `${SUBLINE_BASE} — this runs something that can't be checked first, such as a download.` },
-  'protected-config-check': { header: 'Stopped to check a command', subline: `${SUBLINE_BASE} — this might change a file that controls what the assistant is allowed to do, and it can't be confirmed as read-only.` },
+  'runs-unread': { header: 'Stopped to check a command', subline: `${SUBLINE_BASE} This runs something that can't be checked first, such as a download.` },
+  'protected-config-check': { header: 'Stopped to check a command', subline: `${SUBLINE_BASE} This might change a file that controls what the assistant is allowed to do, and it can't be confirmed as read-only.` },
 };
+
+/** What the request does, without saying who stopped it: true for an assistant with rules of its own. */
+export const floorClause = (floor: FloorStop): string => FLOOR_COPY[floor].subline.slice(SUBLINE_BASE.length + 1);
 
 export function floorAskNote(floorStop: FloorStop): string {
   return FLOOR_NOTES[floorStop];
 }
 
-/** Same header as Full auto's, without "Full auto still stops here", which would be false. */
-export function adminStopCopy(): { header: string; subline: string } {
-  return { header: HEADERS.admin, subline: `This always asks — ${CLAUSES.admin}` };
-}
+/** Marked on the card, but not on the always-asks list: adding them there would make Full auto stop more often. */
+const ALSO_MARKED: Array<{ match: RegExp; clause: string }> = [
+  { match: /^(\S*\/)?(mkfs(\.\w+)?|wipefs|mkswap) /, clause: CLAUSES.formatting },
+  { match: /^(\S*\/)?dd (.* )?of=\/dev\/(?!null)/, clause: CLAUSES.formatting },
+  { match: /^git clean (?!(.* )?(-\w*n|--dry-run))/, clause: CLAUSES.deleting },
+  { match: /^git (checkout (.* )?(--|\.)( |$)|restore (?!(--staged|-S) ))/, clause: 'This permanently discards unsaved changes.' },
+];
 
-/** What an ordinary ask adds under a delete command: the full-auto stop's clause, as a sentence. Null when the
- *  deny list does not read the command as removing files. */
-export function removesFilesNote(command: string): string | null {
-  const removes = withinLimit(
-    () => DESTRUCTIVE_DENY_LIST.some((rule) => FAMILY_TESTS[0].match(rule.pattern ?? '') && ruleMatches(rule, command)),
-    () => false,
-  );
-  return removes ? `T${CLAUSES.deleting.slice(1)}` : null;
+/** What a dangerous command does, in one sentence, for any assistant's ask. Null when nothing dangerous is named. */
+export function dangerClause(command: string): string | null {
+  return withinLimit(() => {
+    // Removing files is said first: it is the part that cannot be taken back.
+    for (const { family, match } of FAMILY_TESTS) {
+      if (DESTRUCTIVE_DENY_LIST.some((rule) => match(rule.pattern ?? '') && ruleMatches(rule, command))) return CLAUSES[family];
+    }
+    const parts = singleCommands(command);
+    return ALSO_MARKED.find(({ match }) => parts.some((part) => match.test(part)))?.clause ?? null;
+  }, () => null);
 }
 
 // One limit for the whole list, so its rules share one reading of the command.
@@ -95,11 +103,11 @@ function stopCopy(command: string | undefined, floorStop?: FloorStop): { header:
       // ruleMatches is what the engine decides through, so this cannot drift from it.
       if (!ruleMatches(rule, command)) continue;
       const fam = FAMILY_TESTS.find((f) => f.match(rule.pattern ?? ''))?.family;
-      if (fam) return { header: HEADERS[fam], subline: `${SUBLINE_BASE} — ${CLAUSES[fam]}` };
+      if (fam) return { header: HEADERS[fam], subline: `${SUBLINE_BASE} ${CLAUSES[fam]}` };
     }
   }
   // The deny list names what the command DOES; a floor is the reason only when it does not.
   if (floorStop) return FLOOR_COPY[floorStop];
   // Unclassifiable: generic header, no invented consequence.
-  return { header: 'Stopped before a risky command', subline: `${SUBLINE_BASE}.` };
+  return { header: 'Stopped before a risky command', subline: SUBLINE_BASE };
 }

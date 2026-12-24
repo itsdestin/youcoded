@@ -54,6 +54,8 @@ export interface MediaAnswerRequest {
   maker?: string;
   /** For the limit card: one of the limits it offered. */
   newLimit?: number;
+  /** What to do instead, written with a decline. */
+  note?: string;
 }
 export type MediaAnswerResult = { ok: true } | { ok: false; error: string };
 

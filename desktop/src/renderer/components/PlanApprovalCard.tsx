@@ -1,11 +1,13 @@
-import { fingerSized } from '../device';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, TextInput } from './ui';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Menu, MenuItem, TextInput } from './ui';
+import MarkdownContent from './MarkdownContent';
+import { AskButton, AskFrame } from './ask-card/AskCard';
+import { useAskQueuePlace } from './ask-card/queue-context';
 import { usePermissionRespond, UnconfirmedNote } from './tool-card/use-permission-respond';
 import type { NativePermissionMode } from '../../shared/permission-types';
 import { usePlanMenu, nextTerminalUpdate } from '../hooks/usePlanMenu';
 import { getVisibleScreenText } from '../hooks/terminal-registry';
-import { feedbackOption, type PlanMenu } from '../parser/plan-menu-parser';
+import { type PlanMenu } from '../parser/plan-menu-parser';
 import { answerPlanMenu, sanitizeFeedback, PLAN_TIMING, type PlanAnswer, type PlanAnswerFailure } from '../state/plan-menu-driver';
 import { keepTypedTextOnEsc } from '../utils/is-typing-target';
 import { openTerminalView } from '../utils/open-terminal-view';
@@ -24,26 +26,56 @@ const FAILURE_COPY: Record<PlanAnswerFailure, string> = {
   'text-mismatch': "YouCoded couldn't confirm your feedback reached Claude Code, so it wasn't sent. Check terminal view — your text may be waiting in the feedback box there.",
 };
 
-// Colour follows Claude Code's wording: approve green, "No" red, else blue.
-const CHOICE_STYLES = {
-  accept: 'bg-green-600/60 hover:bg-green-600/80 text-green-100',
-  reject: 'bg-red-600/60 hover:bg-red-600/80 text-red-100',
-  neutral: 'bg-blue-600/60 hover:bg-blue-600/80 text-blue-100',
-};
-function styleFor(label: string): string {
-  if (/^yes\b/i.test(label)) return CHOICE_STYLES.accept;
-  if (/^no\b/i.test(label)) return CHOICE_STYLES.reject;
-  return CHOICE_STYLES.neutral;
+/** The plan scrolls inside its box. `why` and `under` are the only copy; nothing sits between the box and the buttons. */
+/** What a Yes to the plan lets through without asking, in the plan's own words. */
+function allowedWords(allows: unknown): string {
+  const said = (Array.isArray(allows) ? allows : []).map((a: unknown) => {
+    if (typeof a === 'string') return a;
+    const { prompt, tool } = (a ?? {}) as { prompt?: unknown; tool?: unknown };
+    return typeof prompt === 'string' && prompt ? prompt : typeof tool === 'string' ? `use ${tool}` : JSON.stringify(a);
+  });
+  return said.length ? `Yes also allows, without asking again: ${said.join(', ')}.` : '';
 }
 
-export function PlanApprovalCard({ sessionId, onAnswered }: {
+function PlanFrame({ plan, allows, why, under, children }: { plan: string; allows?: unknown; why?: ReactNode; under?: ReactNode; children?: ReactNode }) {
+  const place = useAskQueuePlace();
+  const allowed = allowedWords(allows);
+  return (
+    <div data-testid="plan-approval-card">
+      <AskFrame icon="list" title="Go ahead with this plan?" why={allowed ? <>{why}{why ? ' ' : ''}{allowed}</> : why} aside={place.count}>
+        {plan && (
+          <div className="ask-panel overflow-hidden">
+            <div className="ask-plan scroll-mask-y overflow-y-auto px-3 py-2 text-sm text-fg" tabIndex={0}><MarkdownContent content={plan} /></div>
+          </div>
+        )}
+        {children && <div className="ask-foot">{children}</div>}
+        {under && <div className="px-1.5 pt-2 text-xs leading-snug text-fg-2">{under}</div>}
+      </AskFrame>
+    </div>
+  );
+}
+
+function PlanFeedback({ value, onChange, onSend, disabled, label }: { value: string; onChange: (v: string) => void; onSend: () => void; disabled: boolean; label: string }) {
+  return (
+    <TextInput
+      size="sm" className="ask-note" value={value} maxLength={PLAN_TIMING.maxFeedback} disabled={disabled} placeholder={label} aria-label={label}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => { keepTypedTextOnEsc(e); if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); if (value.trim()) onSend(); } }}
+    />
+  );
+}
+
+export function PlanApprovalCard({ sessionId, plan, allows, onAnswered }: {
   sessionId: string;
+  plan: string;
+  allows?: unknown;
   onAnswered: () => void;
 }) {
   const read = usePlanMenu(sessionId);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
+  const [open, setOpen] = useState(false);
 
   const [menu, setMenu] = useState<PlanMenu | null>(read.status === 'ready' ? read.menu : null);
   const [gaveUp, setGaveUp] = useState(false);
@@ -82,87 +114,52 @@ export function PlanApprovalCard({ sessionId, onAnswered }: {
     setError(FAILURE_COPY[res.reason]);
   }, [sessionId]);
 
-  const pad = fingerSized() ? 'py-2' : 'py-1';
-  const wrap = 'px-3 py-2 border-t border-edge bg-inset/30 space-y-2';
-
   if (!menu) {
     return (
-      <div className={wrap} data-testid="plan-approval-card">
-        <p className="text-xs text-fg-dim leading-relaxed">
-          {gaveUp
-            ? "YouCoded can't read Claude Code's plan options right now, so there are no buttons here. Switch to terminal view to answer the plan there."
-            : "Reading Claude Code's options…"}
-        </p>
+      <PlanFrame plan={plan} allows={allows} why={gaveUp
+        ? "YouCoded can't read Claude Code's plan options right now, so there are no buttons here. Switch to terminal view to answer the plan there."
+        : "Reading Claude Code's options…"}>
         {gaveUp && <Button variant="secondary" size="sm" onClick={() => openTerminalView(sessionId)}>Open terminal view</Button>}
-      </div>
+      </PlanFrame>
     );
   }
 
-  const fb = feedbackOption(menu);
   const choices = menu.options.filter((o) => o.kind === 'choice');
   const draftInTerminal = !!menu.feedbackDraft;
   const text = sanitizeFeedback(feedback);
-  const canSend = !sending && !draftInTerminal && text.length > 0;
-  const sendFeedback = () => { if (canSend) void answer(menu, { kind: 'feedback', text }); };
+  const sendFeedback = () => { if (!sending && !draftInTerminal && text) void answer(menu, { kind: 'feedback', text }); };
+  // With words, No sends them as what to change; without, it is Esc, Claude Code's own cancel.
+  const no = () => { if (text) sendFeedback(); else void answer(menu, { kind: 'reject' }); };
 
   return (
-    <div className={wrap} data-testid="plan-approval-card">
-      {choices.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          {choices.map((o) => (
-            <button
-              key={`${o.number}:${o.label}`}
-              disabled={sending}
-              onClick={() => void answer(menu, { kind: 'choice', number: o.number, label: o.label })}
-              className={`px-3 ${pad} text-xs font-medium rounded-lg text-left transition-colors disabled:opacity-50 ${styleFor(o.label)}`}
-            >
-              {o.label}
-            </button>
-          ))}
+    <PlanFrame plan={plan} allows={allows} under={error ? <p role="alert">{error}</p> : sending ? 'Sending to Claude Code…'
+      : draftInTerminal ? "There's already text in Claude Code's feedback box in terminal view. Finish or clear it there to send feedback from here." : undefined}>
+      <PlanFeedback value={feedback} onChange={setFeedback} onSend={sendFeedback} disabled={sending || (draftInTerminal && !text)}
+        label={draftInTerminal ? 'Feedback is being typed in terminal view' : 'What to change?'} />
+      <div className="ask-foot-pair ask-foot-snug">
+        <AskButton tone="no" disabled={sending || (draftInTerminal && !!text)} onClick={no}>No</AskButton>
+        {/* Every row Claude Code is showing, in its own words. Off while there are words to send: a Yes would lose them. */}
+        <div className="ask-lead">
+          <Menu open={open} onOpenChange={setOpen} align="right" label="Ways to go ahead" className="ask-menu"
+            trigger={<AskButton tone="yes" menu aria-haspopup="menu" aria-expanded={open} disabled={sending || !!text || choices.length === 0} onClick={() => setOpen((o) => !o)}>Yes</AskButton>}>
+            {choices.map((o) => (
+              <MenuItem key={`${o.number}:${o.label}`} disabled={sending} onSelect={() => void answer(menu, { kind: 'choice', number: o.number, label: o.label })}>{o.label}</MenuItem>
+            ))}
+          </Menu>
         </div>
-      )}
-      {/* Claude Code's free-text row. */}
-      <div className="flex items-center gap-2">
-        <TextInput
-          size="sm"
-          className="flex-1 min-w-0"
-          value={feedback}
-          maxLength={PLAN_TIMING.maxFeedback}
-          disabled={sending || draftInTerminal}
-          placeholder={draftInTerminal ? 'Feedback is being typed in terminal view' : fb.label}
-          aria-label={draftInTerminal ? 'Feedback is being typed in terminal view' : fb.label}
-          onChange={(e) => setFeedback(e.target.value)}
-          onKeyDown={(e) => { keepTypedTextOnEsc(e); if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
-        />
-        <Button size="sm" disabled={!canSend} onClick={sendFeedback}>
-          Send
-        </Button>
       </div>
-      <div className="flex items-center gap-2">
-        {/* Esc, Claude Code's own cancel; it has no menu row. */}
-        <Button variant="ghost" size="sm" disabled={sending} onClick={() => void answer(menu, { kind: 'reject' })}>
-          Don&apos;t proceed
-        </Button>
-        {sending && <span className="text-3xs text-fg-muted">Sending to Claude Code…</span>}
-      </div>
-      {draftInTerminal && (
-        <p className="text-3xs text-fg-muted leading-relaxed">
-          There&apos;s already text in Claude Code&apos;s feedback box in terminal view. Finish or clear it there to send feedback from here.
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-3xs text-fg-muted leading-relaxed">{error}</p>
-      )}
-    </div>
+    </PlanFrame>
   );
 }
 
 const MODE_NAMES: Partial<Record<NativePermissionMode, string>> = { ask: 'Ask first', 'auto-edit': 'Auto edit', 'full-auto': 'Full auto' };
 
 /** The same card for a YouCoded-engine chat in plan mode: the answer goes to our own permission broker. */
-export function NativePlanCard({ requestId, returnMode, onResponded, onFailed }: {
+export function NativePlanCard({ requestId, plan, allows, returnMode, onResponded, onFailed }: {
   requestId: string;
-  /** The mode Approve goes back to. */
+  plan: string;
+  allows?: unknown;
+  /** The mode a Yes goes back to. */
   returnMode?: NativePermissionMode;
   onResponded?: () => void;
   onFailed?: () => void;
@@ -171,40 +168,17 @@ export function NativePlanCard({ requestId, returnMode, onResponded, onFailed }:
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   const answer = (decision: object) => void respond(() => window.claude.session.respondToPermission(requestId, { decision }));
   const text = feedback.trim();
-  const canSend = !responding && text.length > 0;
-  const sendFeedback = () => { if (canSend) answer({ behavior: 'deny', updatedInput: { feedback: text } }); };
   const back = returnMode && MODE_NAMES[returnMode];
+  // Without words a No keeps the chat in plan mode, to go on discussing.
+  const no = () => answer(text ? { behavior: 'deny', updatedInput: { feedback: text } } : { behavior: 'deny' });
 
   return (
-    <div className="px-3 py-2 border-t border-edge bg-inset/30 space-y-2" data-testid="plan-approval-card">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" size="sm" disabled={responding} onClick={() => answer({ behavior: 'allow' })}>
-          Approve
-        </Button>
-        <span className="text-3xs text-fg-muted">
-          {back ? `Switches to ${back} and carries it out.` : 'Carries it out.'}
-        </span>
+    <PlanFrame plan={plan} allows={allows} why={back ? `Yes switches to ${back} and carries it out.` : 'Yes carries it out.'} under={failure ? <UnconfirmedNote /> : undefined}>
+      <PlanFeedback value={feedback} onChange={setFeedback} onSend={no} disabled={responding} label="What to change?" />
+      <div className="ask-foot-pair ask-foot-snug">
+        <AskButton tone="no" disabled={responding} onClick={no}>No</AskButton>
+        <AskButton tone="yes" disabled={responding || !!text} onClick={() => answer({ behavior: 'allow' })}>Yes</AskButton>
       </div>
-      <div className="flex items-center gap-2">
-        <TextInput
-          size="sm"
-          className="flex-1 min-w-0"
-          value={feedback}
-          maxLength={PLAN_TIMING.maxFeedback}
-          disabled={responding}
-          placeholder="What to change?"
-          aria-label="What to change?"
-          onChange={(e) => setFeedback(e.target.value)}
-          onKeyDown={(e) => { keepTypedTextOnEsc(e); if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
-        />
-        <Button size="sm" disabled={!canSend} onClick={sendFeedback}>
-          Send
-        </Button>
-      </div>
-      <Button variant="ghost" size="sm" disabled={responding} onClick={() => answer({ behavior: 'deny' })}>
-        Keep discussing
-      </Button>
-      {failure && <UnconfirmedNote />}
-    </div>
+    </PlanFrame>
   );
 }

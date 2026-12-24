@@ -25,9 +25,11 @@ import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
 import { usePreparingPicture } from '../state/preparing-picture-store';
-import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
+import BrowserAskCard, { PhoneBrowserAskCard, useChatBrowserPrompt } from './browser/BrowserAskCard';
 import { MediaAskCard } from './media/MediaAskCard';
-import { PendingAskBubble } from './PendingAskBubble';
+import { AskBubble } from './ask-card/AskCard';
+import { AskSlot } from './ask-card/AskSlot';
+import { askKey, useAskQueue } from '../state/ask-queue';
 import { browserSupported } from '../state/browser-store';
 import AttentionBanner, { isPlanLimitMessage } from './AttentionBanner';
 import ModelLoadingBar from './ModelLoadingBar';
@@ -309,6 +311,22 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Helper (specialist) requests join the main assistant's at the bottom —
   // see helperAsksOf for why they were invisible before.
   const helperAsks = useMemo(() => helperAsksOf(state.toolCalls), [state.toolCalls]);
+  const toolAsks = useMemo(() => [...awaitingTools, ...helperAsks], [awaitingTools, helperAsks]);
+  // Everything that waits on the person takes turns: one card on show, the rest behind it.
+  const ownBrowser = browserSupported();
+  const ownBrowserPrompt = useChatBrowserPrompt(sessionId);
+  const browserPrompt = ownBrowser ? ownBrowserPrompt : state.browserAsk?.id ?? null;
+  const waitingAsks = useMemo(() => [
+    ...toolAsks.map((t) => ({
+      key: askKey(t), request: t.requestId ?? t.passwordAsk?.requestId, urgent: !!t.passwordAsk,
+      // A plan is answered through Claude Code's own menu, so it still works without its request.
+      lost: !t.requestId && !t.passwordAsk && !(t.toolName === 'ExitPlanMode' && t.expired),
+    })),
+    ...(browserPrompt ? [{ key: `browser:${browserPrompt}` }] : []),
+    ...(state.mediaAsk ? [{ key: `media:${state.mediaAsk.id}` }] : []),
+  ], [toolAsks, browserPrompt, state.mediaAsk]);
+  const { shown: shownAsk, place: askPlace } = useAskQueue(waitingAsks);
+  const shownTool = toolAsks.find((t) => askKey(t) === shownAsk);
 
 
 
@@ -997,19 +1015,14 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 );
               });
             })()}
-            {/* Awaiting-approval tools (incl. AskUserQuestion) pop out as standalone
-                bubbles at the bottom. The `in-view` class is required: theme-engine's
-                glass selector is `[data-wallpaper] .in-view .bg-inset` — without an
-                `.in-view` ancestor the bubble gets the translucent color-mix but NOT
-                the backdrop-filter blur, so it reads as a flat panel instead of frosted
-                glass. Normal timeline bubbles get `in-view` from their wrapper; these
-                pop-out bubbles aren't in that wrapper, so set it here. They're pinned
-                at the bottom and always visible, so a static `in-view` is correct. */}
-            {[...awaitingTools, ...helperAsks].map((tool) => (
-                <PendingAskBubble key={tool.requestId ?? tool.toolUseId}>
-                  <ToolCard tool={tool} sessionId={sessionId} />
-                </PendingAskBubble>
-              ))}
+            {/* The request on show, at the bottom of the chat. The others wait behind it (state/ask-queue.ts). */}
+            {shownTool && (
+              <AskSlot key={shownTool.requestId ?? askKey(shownTool)} place={askPlace}>
+                <AskBubble size={shownTool.toolName === 'ExitPlanMode' ? 'wide' : undefined}>
+                  <ToolCard tool={shownTool} sessionId={sessionId} />
+                </AskBubble>
+              </AskSlot>
+            )}
 
             {/* Only show thinking indicator when Claude is between tool completion
                 and next text — not when tools are still running or awaiting approval.
@@ -1108,12 +1121,16 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               underLimitCard={state.attentionState === 'error' && isPlanLimitMessage(state.errorMessage)} />
             {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
                 "needs you", download). Reads only this conversation's slice. */}
-            {browserSupported() ? <BrowserAskCard sessionId={sessionId} />
-              // A phone: the card the computer published.
-              : state.browserAsk && <PhoneBrowserAskCard sessionId={sessionId} prompt={state.browserAsk} />}
+            <AskSlot place={askPlace}>
+              {ownBrowser ? <BrowserAskCard sessionId={sessionId} held={shownAsk !== `browser:${browserPrompt}`} />
+                // A phone: the card the computer published.
+                : state.browserAsk && shownAsk === `browser:${browserPrompt}` && <PhoneBrowserAskCard sessionId={sessionId} prompt={state.browserAsk} />}
+            </AskSlot>
             {/* The media money card: the host's `media-ask` fact, so every window and a phone draw it and it clears
                 for all once one answers. key = the ask's id, so a new card starts with its own picks. */}
-            {state.mediaAsk && <MediaAskCard key={state.mediaAsk.id} sessionId={sessionId} ask={state.mediaAsk} />}
+            {state.mediaAsk && shownAsk === `media:${state.mediaAsk.id}` && (
+              <AskSlot place={askPlace}><MediaAskCard key={state.mediaAsk.id} sessionId={sessionId} ask={state.mediaAsk} /></AskSlot>
+            )}
           </>
         )}
            </div>
@@ -1182,7 +1199,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       </div>
 
       <ReadAloudHost sessionId={sessionId} visible={visible} />
-      <ChatAnnouncer sessionId={sessionId} visible={visible} asks={[...awaitingTools, ...helperAsks]} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
+      <ChatAnnouncer sessionId={sessionId} visible={visible} ask={shownTool ?? null} thinking={state.isThinking} turnId={state.currentTurnId} turns={state.assistantTurns} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full

@@ -5,7 +5,8 @@ import { summarizeBackgroundCommands, type BackgroundCommand } from '../state/ba
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { CheckIcon, CommandsIcon, FailIcon, StoppedIcon } from './Icons';
-import { useElapsed, STOP_REASON } from './tool-views/ToolBody';
+import { useElapsed } from '../hooks/useElapsed';
+import { STOP_REASON } from './tool-views/CommandView';
 import { jumpToCard } from './SpecialistsChip';
 import { useScreenOpen } from '../shoot-mode';
 
@@ -108,7 +109,7 @@ function BackgroundCommandsPopup({ commands, sessionId, onClose }: {
   );
 }
 
-/** How a finished command ended, in words — the same words its card uses (ToolBody ShellView). */
+/** How a finished command ended, in words — the same words its card uses (CommandView). */
 function endedLine(c: BackgroundCommand, ranFor: string): string {
   const after = ranFor ? ` after ${ranFor}` : '';
   if (c.signal) return `Ended by ${c.signal}${after}`;

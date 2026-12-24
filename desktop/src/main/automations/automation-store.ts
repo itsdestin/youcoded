@@ -1,5 +1,4 @@
-// automation-store.ts — automations and their run history on disk (finishing Pages, step 4; build plan
-// youcoded-dev/docs/active/specs/2026-11-07-pages-step4-automations-technical-design.md, decision 5).
+// automation-store.ts — automations and their run history on disk.
 //
 // Three things under ~/.youcoded/automations/:
 //   jobs.json              every automation's settings

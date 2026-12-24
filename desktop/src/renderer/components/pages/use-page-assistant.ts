@@ -1,5 +1,5 @@
 // usePageAssistant — which chat a page's assistant shows, and starting, reopening and switching it (pages-finish
-// step 3; build design youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md, section E).
+// step 3).
 //
 // Opening a page's chat shows, in order: its chat still running; else its last saved Claude Code or Antigravity
 // chat, reopened; else a new chat. A page chat is an ordinary session (it is in the session strip and Resume), created with the

@@ -1,6 +1,7 @@
 // The desktop backend with no windows, which the Android and iOS apps run; their WebView signs in to the socket
 // door in local mode as its owner. Keep in step with main.ts: a service a phone should also have belongs here.
 // Loaded only through headless-main.ts, after `electron` points at electron-headless.ts.
+import { askRisk } from '../ask-risk';
 import { setHookInlet } from '../claude-box';
 import fs from 'fs';
 import os from 'os';
@@ -223,6 +224,9 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       const commentAsk = judgeCommentAsk(event); // card #207 — see main.ts
       if (requestId && commentAsk !== 'ask' && (commentAsk === 'approve' || shouldAutoApproveDocComment(toolName, toolInput, mode, docCommentsServerIds.get(event.sessionId)) || shouldAutoApprove(toolName, toolInput, getPermissionOverrides()))) {
         hookRelay.respond(requestId, { decision: { behavior: 'allow' } });
+      } else {
+        const risk = askRisk(toolName, toolInput, event.payload?.cwd as string | undefined);
+        if (risk) event.payload.risk = risk;
       }
     }
     ipcWiring.publish(event.sessionId, IPC.HOOK_EVENT, event, { windows: () => {} });

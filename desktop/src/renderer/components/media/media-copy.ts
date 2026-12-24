@@ -16,28 +16,24 @@ function priceText(m: Pick<MediaAskMaker, 'priceUsd' | 'priceKnown' | 'approxima
   return m.approximate && !t.startsWith('under') ? `about ${t}` : t;
 }
 
-/** The label a maker row shows in the picker: "Nano Banana 2.1 · Google · about $0.03" (the paying account's own name after the service when there are several). */
+/** "Nano Banana 2.1, from Google" (the paying account's own name when there are several). */
+export function makerName(m: MediaAskMaker): string {
+  return `${m.label}, from ${m.service}${m.accountLabel ? ` (${m.accountLabel})` : ''}`;
+}
+/** The same in the picker, with the price that tells them apart. */
 export function makerOptionLabel(m: MediaAskMaker): string {
-  return [m.label, m.service, m.accountLabel, priceText(m)].filter(Boolean).join(' · ');
+  return `${makerName(m)} · ${priceText(m)}`;
+}
+
+/** The Cost row. An unknown price says so, never $0. */
+export function costText(m: MediaAskMaker): string {
+  const account = `your ${m.accountLabel ?? m.service} account`;
+  return m.priceKnown ? `${priceText(m).replace(/^./, (c) => c.toUpperCase())}, charged to ${account}` : `Price not known yet, charged to ${account}`;
 }
 
 /** A limit as a person says it: $5, $10 (cents only when there are some). */
 export function limitText(usd: number): string {
   return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
-}
-
-/** The note under the request: the cost and who is charged, plus what "Allow for this chat" covers. */
-export function approveNote(maker: MediaAskMaker | undefined, limitUsd: number | undefined, media: MediaAskFact['media'] = 'picture', canAllowChat = true): string {
-  const cost = !maker ? '' : !maker.priceKnown ? 'The price is not known yet.' : `It costs ${priceText(maker)}, charged to your ${maker.accountLabel ?? maker.service} account.`;
-  const cover = `“Allow for this chat” covers more ${media === 'video' ? 'videos' : media === 'sound' ? 'sounds' : 'pictures'}${limitUsd !== undefined ? ` up to this chat’s ${formatUsd(limitUsd)} limit` : ''}.`;
-  // Dropped when the button is not offered (a picture from outside the project).
-  return [cost, canAllowChat ? cover : ''].filter(Boolean).join(' ');
-}
-
-/** Header line of the approve card. */
-export function approveLabel(fact: Pick<MediaAskFact, 'edit' | 'media'>): string {
-  const what = fact.media === 'sound' ? 'a sound' : fact.media === 'video' ? 'a video' : 'a picture';
-  return `${fact.edit ? 'Changing' : 'Making'} ${what}`;
 }
 
 /** The card-by-kind words. */
@@ -52,8 +48,7 @@ export function noticeText(kind: 'chatgpt-only' | 'no-provider', media: MediaAsk
 }
 export const LIMIT_LABEL = 'Spending limit reached';
 export function limitSentence(limitUsd: number): string {
-  // The comma before "and audio" is deliberate.
-  return `This chat has reached its ${limitText(limitUsd)} spending limit for image, video, and audio generation.`;
+  return `This chat has reached its ${limitText(limitUsd)} limit for pictures, videos and sound.`;
 }
 /** Shown on the limit card when no higher limit is on offer (Continue is then switched off). */
 export const NO_HIGHER_LIMIT = 'No higher limit is on offer for this chat right now.';

@@ -218,6 +218,7 @@ export function loadFixture(
           isError: parsed.is_error === true,
           // Only a line that states its own time is stamped.
           ...(typeof parsed.elapsedMs === 'number' || typeof parsed.timestamp === 'number' ? { timestamp: fixtureTime(parsed, actions.length) } : {}),
+          ...(Array.isArray(parsed.structured_patch) ? { structuredPatch: parsed.structured_patch } : {}),
           // Claude Code's background receipts, as transcript-watcher.ts reads them off `toolUseResult`.
           ...(typeof parsed.background_task_id === 'string' ? { backgroundTaskId: parsed.background_task_id } : {}),
           ...(parsed.background_persistent === true ? { backgroundPersistent: true } : {}),
@@ -275,6 +276,7 @@ export function loadFixture(
           // A floor's card (no Always Allow, its own note).
           ...(parsed.floorStop ? { floorStop: parsed.floorStop } : {}),
           ...(parsed.checkNote ? { checkNote: parsed.checkNote } : {}),
+          ...(parsed.permission_suggestions ? { permissionSuggestions: parsed.permission_suggestions } : {}),
         };
         state = chatReducer(state, action);
         actions.push(action);
@@ -331,9 +333,12 @@ export function loadFixture(
         state = chatReducer(state, action);
         actions.push(action);
       } else if (parsed.type === 'password_ask') {
-        // A running Bash whose sudo waits for the password. The ask is attached to the final block below rather
-        // than dispatched: a fixture only pins the state (the lifecycle is reducer-tests' job).
+        // A running Bash whose sudo waits for the password. Also attached to the final block below, for the
+        // tool gallery.
         passwordAsks.set(parsed.tool_use_id, parsed.ask);
+        const action: ChatAction = { type: 'PASSWORD_REQUEST', sessionId, toolUseId: parsed.tool_use_id, ...parsed.ask };
+        state = chatReducer(state, action);
+        actions.push(action);
       } else if (parsed.type === 'permission_expired') {
         // The kept card (PERMISSION_EXPIRED 'hook-closed'): Claude Code's menu may still be live. Follows a
         // permission_request for the same id and swaps its block in place.

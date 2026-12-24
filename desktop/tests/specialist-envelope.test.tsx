@@ -7,7 +7,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor, renderHook, act } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
-import { SpecialistEnvelope } from '../src/renderer/components/SpecialistEnvelope';
+import { hireWords, type HireInput } from '../src/renderer/components/ask-card/hire-words';
+import { AskFrame } from '../src/renderer/components/ask-card/AskCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
@@ -15,6 +16,13 @@ import { useSpecialistDefinition, refreshSpecialistRoster } from '../src/rendere
 import type { ToolCallState, SpecialistsListResult, SpecialistDefinitionView } from '../src/shared/types';
 
 afterEach(cleanup);
+
+/** The hire card's words, framed as ToolAskCard frames them. */
+function HireCard(props: HireInput) {
+  const w = hireWords(props);
+  return <div data-testid="specialist-envelope"><AskFrame icon={w.icon} title={w.title} why={w.why}>{w.thing}</AskFrame></div>;
+}
+const toolCard = () => document.querySelector('[data-tool-use-id="tc-1"]')!;
 
 /** Stubs window.claude.specialists.list to resolve `result` every call, and
  *  returns the spy so a test can assert how many times it was invoked. */
@@ -65,10 +73,9 @@ describe('a project-defined helper resolves when the card passes its cwd', () =>
 
     renderTaskCard(taskCall({ input: { description: 'x', agent: 'docs-writer', prompt: 'y', work_dir: '.' } }), '/proj');
 
-    const envelope = await waitFor(() => screen.getByTestId('specialist-envelope'));
-    await waitFor(() => expect(envelope.textContent).toContain('Docs Writer'));
+    await waitFor(() => expect(toolCard().textContent).toContain('Docs Writer'));
     // The file is named inside the sentence saying what approving grants.
-    expect(envelope.textContent).toContain("comes from this project's .claude/agents/docs-writer.md");
+    expect(toolCard().textContent).toContain('.claude/agents/docs-writer.md in this project');
   });
 });
 
@@ -145,7 +152,7 @@ describe('Always-allow on a Task hire', () => {
       taskCall({ requestId: 'native-personal', input: { description: 'x', agent: 'docs-writer', prompt: 'y', work_dir: '.' } }),
       'cwd-personal',
     );
-    await waitFor(() => expect(screen.getByTestId('specialist-envelope').textContent).toContain('Docs Writer'));
+    await waitFor(() => expect(toolCard().textContent).toContain('Docs Writer'));
     await waitFor(() => expect(screen.getByRole('button', { name: /always allow/i })).toBeTruthy());
     expect(screen.getByText(/in every project/i)).toBeTruthy();
     // The other half of the promise: an edit re-asks. If this sentence is ever
@@ -160,7 +167,7 @@ describe('Always-allow on a Task hire', () => {
       taskCall({ requestId: 'native-project', input: { description: 'x', agent: 'repo-reviewer', prompt: 'y', work_dir: '.' } }),
       '/work/proj',
     );
-    await waitFor(() => expect(screen.getByTestId('specialist-envelope').textContent).toContain('Repo Reviewer'));
+    await waitFor(() => expect(toolCard().textContent).toContain('Repo Reviewer'));
     await waitFor(() => expect(screen.getByRole('button', { name: /always allow/i })).toBeTruthy());
     // Names the folder, and never claims the wider grant.
     expect(screen.getByText(/proj only/i)).toBeTruthy();
@@ -249,7 +256,7 @@ describe('Always-allow on a Task hire', () => {
     );
     // The definition DOES resolve — this is not the default-closed case — so
     // wait for the envelope before asserting the button's absence.
-    await waitFor(() => expect(screen.getByTestId('specialist-envelope').textContent).toContain('Docs Writer'));
+    await waitFor(() => expect(toolCard().textContent).toContain('Docs Writer'));
     expect(screen.queryByRole('button', { name: /always allow/i })).toBeNull();
     // …and no note promising a width either.
     expect(screen.queryByText(/in every project/i)).toBeNull();
@@ -285,40 +292,41 @@ describe('a non-hire tool card', () => {
       } as ToolCallState,
       'cwd-non-hire-should-never-be-read',
     );
-    // A non-hire card warms the shared empty-cwd entry and never reads the project folder. Asserting only "never
-    // called with the real cwd" would pass if list were never called.
-    await waitFor(() => expect(list).toHaveBeenCalled());
-    expect(list).toHaveBeenCalledWith({ cwd: undefined, ensurePersonalFolder: undefined });
+    // One waiting for a Yes too: that card can also show a hire. The hire tests above show a real read is seen here.
+    renderTaskCard({ toolUseId: 'tc-ask', toolName: 'Read', input: { file_path: '/proj/foo.ts' }, status: 'awaiting-approval', requestId: 'native-read' } as ToolCallState, 'cwd-non-hire-should-never-be-read');
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(list).not.toHaveBeenCalledWith(
       expect.objectContaining({ cwd: 'cwd-non-hire-should-never-be-read' }),
     );
   });
 });
 
-// ── One narrative sentence per origin; SpecialistEnvelope is rendered directly because the copy is pinned. ──
+// ── What Yes grants, per origin; the words are rendered directly because the copy is pinned. ──
 describe('the hire consent card, per origin', () => {
   const base = { description: '', warnings: [] as string[], offered: true };
   const hire = { description: 'x', agent: 'whoever', prompt: 'y', work_dir: '.' };
 
   function renderEnvelope(definition?: SpecialistDefinitionView) {
     mockSpecialistsList({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
-    return render(<SpecialistEnvelope input={hire} definition={definition} cwd="/work/proj" />);
+    return render(<HireCard input={hire} definition={definition} cwd="/work/proj" />);
   }
   const text = () => screen.getByTestId('specialist-envelope').textContent ?? '';
 
-  it('built-in + read-only: says it ships with the app, names the folder, and warns about nothing', () => {
+  it('built-in + read-only: names the folder, and warns about nothing', () => {
     renderEnvelope({
       ...base, id: 'explorer', displayName: 'Explorer', charter: 'read-only',
       allowedTools: ['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch'],
       source: 'builtin', grantScope: 'builtin',
     });
-    expect(text()).toContain('The Explorer is built into YouCoded and is being hired with read-only access to proj/.');
-    expect(text()).toContain('Cannot edit files or run commands. It reads and searches using Read, Glob, Grep, WebFetch, WebSearch.');
+    expect(text()).toContain('Hire the Explorer?');
+    expect(text()).toContain('CanRead files in proj, using Read, Glob, Grep, WebFetch, WebSearch');
+    expect(text()).toContain("Can'tEdit files or run commands.");
+    expect(text()).not.toContain('From');
     // A built-in's instructions ARE YouCoded's, so there is nothing to distrust.
     expect(screen.queryByText(/Its instructions come from a file/)).toBeNull();
     // Read-only footer: a helper that cannot write cannot delete either, so
     // promising a deletion check here would describe a check that never fires.
-    expect(text()).toContain('Secrets and anything outside proj/ still come to you.');
+    expect(text()).toContain('Secrets and anything outside proj still come to you.');
     expect(text()).not.toContain('Deleting things');
   });
 
@@ -327,9 +335,9 @@ describe('the hire consent card, per origin', () => {
       ...base, id: 'worker', displayName: 'Worker', charter: 'read-write',
       allowedTools: ['Read', 'Write', 'Edit', 'Bash'], source: 'builtin', grantScope: 'builtin',
     });
-    expect(text()).toContain('The Worker is built into YouCoded and is being hired to edit files and run commands in proj/.');
-    expect(text()).toContain('Can edit files and run commands without asking again, using Read, Write, Edit, Bash.');
-    expect(text()).toContain('Deleting things, secrets, and anything outside proj/ still come to you.');
+    expect(text()).toContain('Hire the Worker?');
+    expect(text()).toContain('CanEdit files and run commands in proj without asking again, using Read, Write, Edit, Bash');
+    expect(text()).toContain('Still asksDeleting things, secrets, and anything outside proj.');
   });
 
   it("project file: names .claude/agents and warns that the instructions came with the project", () => {
@@ -338,7 +346,8 @@ describe('the hire consent card, per origin', () => {
       allowedTools: ['Read', 'Write', 'Edit', 'Bash'], source: 'claude-code', grantScope: 'project',
       path: '/work/proj/.claude/agents/code-reviewer.md',
     });
-    expect(text()).toContain("code-reviewer comes from this project's .claude/agents/code-reviewer.md and is being hired to edit files and run commands in proj/.");
+    expect(text()).toContain('From.claude/agents/code-reviewer.md in this project');
+    expect(text()).toContain('Edit files and run commands in proj without asking again');
     expect(screen.getByText(/Only approve it if you trust where this project came from/)).toBeTruthy();
   });
 
@@ -348,9 +357,10 @@ describe('the hire consent card, per origin', () => {
       allowedTools: ['Read', 'Write', 'Edit'], source: 'personal', grantScope: 'user',
       path: '/home/d/.youcoded/specialists/docs-writer.md',
     });
-    expect(text()).toContain('docs-writer comes from your specialists folder (docs-writer.md) and is being hired to edit files in proj/.');
-    expect(text()).not.toContain('run commands in proj/');
-    expect(text()).toContain('Can edit files without asking again, using Read, Write, Edit. Cannot run commands.');
+    expect(text()).toContain('Fromdocs-writer.md in your specialists folder');
+    expect(text()).not.toContain('run commands in proj');
+    expect(text()).toContain('CanEdit files in proj without asking again, using Read, Write, Edit');
+    expect(text()).toContain("Can'tRun commands. Deleting things, secrets, and anything outside proj still come to you.");
     expect(screen.getByText(/Open the file if you're not sure what it does/)).toBeTruthy();
   });
 
@@ -360,14 +370,17 @@ describe('the hire consent card, per origin', () => {
       allowedTools: ['Read'], source: 'claude-code', grantScope: 'user',
       path: '/home/d/.claude/agents/foo.md',
     });
-    expect(text()).toContain('foo comes from your ~/.claude/agents/foo.md and is being hired with read-only access to proj/.');
-    expect(text()).not.toContain('.claude/agents/foo.md and is being hired to edit');
+    expect(text()).toContain('From~/.claude/agents/foo.md');
+    expect(text()).toContain('CanRead files in proj');
+    expect(text()).not.toContain('without asking again');
     expect(screen.getByText(/Open the file if you're not sure what it does/)).toBeTruthy();
   });
 
   it('unknown definition: promises nothing, and invents no trust verdict either', () => {
     renderEnvelope(undefined);
-    expect(text()).toContain('whoever could not be looked up, so its tools and limits are unknown. Approve only if you know this specialist.');
+    expect(text()).toContain('Its tools and limits are unknown. Approve only if you know this specialist.');
+    expect(text()).toContain('Not known: this specialist could not be looked up');
+    expect(text()).not.toMatch(/without asking again|Read files/);
     expect(screen.queryByText(/Its instructions come from a file/)).toBeNull();
   });
 });
@@ -375,15 +388,15 @@ describe('the hire consent card, per origin', () => {
 describe('a hire card in a chat whose assistant has tools switched off', () => {
   it('names only the tools the helper will really get, and promises no commands', () => {
     mockSpecialistsList({ definitions: [], skipped: [], folders: { personal: '', claudeUser: '' } });
-    render(<SpecialistEnvelope
+    render(<HireCard
       input={{ agent: 'worker', prompt: 'y', work_dir: '.' }}
       definition={{ id: 'worker', displayName: 'Worker', description: 'Does work.', charter: 'read-write',
         allowedTools: ['Read', 'Write', 'Edit', 'Bash', 'WebFetch'], source: 'builtin', grantScope: 'builtin', warnings: [], offered: true }}
       blockedTools={['Bash', 'BashOutput', 'KillShell', 'AskAgent', 'WebFetch', 'WebSearch']}
     />);
     const card = screen.getByTestId('specialist-envelope').textContent!;
-    expect(card).toContain('using Read, Write, Edit.');
-    expect(card).toContain('Cannot run commands.');
+    expect(card).toContain('using Read, Write, Edit');
+    expect(card).toContain("Can'tRun commands.");
     expect(card).not.toMatch(/Bash|WebFetch|and run commands/);
   });
 });

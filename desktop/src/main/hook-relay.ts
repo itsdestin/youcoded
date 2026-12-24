@@ -8,7 +8,7 @@ import { EventEmitter } from 'events';
 import { HookEvent } from '../shared/types';
 import { log } from './logger';
 import { relistenIfDeleted } from './socket-repair';
-import { rememberableUpdates } from '../shared/cc-permission-updates';
+import { chosenUpdates, offeredUpdates } from '../shared/cc-permission-updates';
 
 const DEFAULT_PIPE_NAME = process.platform === 'win32'
   ? '\\\\.\\pipe\\claude-desktop-hooks'
@@ -71,18 +71,19 @@ const APP_HOLD_MS = 7_200_000;
 type PermissionExpiryReason = 'app-timeout' | 'hook-closed';
 
 /** The card sends `updatedPermissions` beside `decision`; the relay script passes Claude Code `decision` alone. */
-function forRelay(answer: object): object {
-  const { decision, updatedPermissions, ...rest } = answer as { decision?: { behavior?: string }; updatedPermissions?: unknown };
-  if (!decision || updatedPermissions === undefined) return answer;
-  const updates = decision.behavior === 'allow' ? rememberableUpdates(updatedPermissions) : [];
-  return { ...rest, decision: updates.length ? { ...decision, updatedPermissions: updates } : decision };
+function forRelay(answer: object, offered: readonly object[]): object {
+  const { decision, updatedPermissions, ...rest } = answer as { decision?: { behavior?: string; updatedPermissions?: unknown }; updatedPermissions?: unknown };
+  if (!decision) return answer;
+  const { updatedPermissions: inside, ...plain } = decision;
+  const updates = decision.behavior === 'allow' ? chosenUpdates(updatedPermissions ?? inside, offered) : [];
+  return { ...rest, decision: updates.length ? { ...plain, updatedPermissions: updates } : plain };
 }
 
 export class HookRelay extends EventEmitter {
   private server: net.Server | null = null;
   private running = false;
   // requestId → held socket; sessionId lets hasPendingPermission() stop automated PTY writers.
-  private pendingSockets = new Map<string, { socket: Duplex; sessionId: string }>();
+  private pendingSockets = new Map<string, { socket: Duplex; sessionId: string; offered: object[] }>();
   private pipeName: string;
   private owners = new HookOwnerGate();
   private warnedForeign = new Set<string>();
@@ -193,7 +194,7 @@ export class HookRelay extends EventEmitter {
           if (parsed.hook_event_name === 'PermissionRequest') {
             // Held open: relay-blocking.js is waiting for a response.
             const requestId = randomUUID();
-            this.pendingSockets.set(requestId, { socket, sessionId: event.sessionId });
+            this.pendingSockets.set(requestId, { socket, sessionId: event.sessionId, offered: offeredUpdates(parsed.permission_suggestions) });
             event.payload._requestId = requestId;
             this.emit('hook-event', event);
             // Armed AFTER the emit: main.ts auto-approves some asks inside it.
@@ -337,7 +338,7 @@ export class HookRelay extends EventEmitter {
       this.pendingSockets.delete(requestId);
       return false;
     }
-    pending.socket.write(JSON.stringify(forRelay(decision)) + '\n');
+    pending.socket.write(JSON.stringify(forRelay(decision, pending.offered)) + '\n');
     pending.socket.end();
     this.pendingSockets.delete(requestId);
     // Announce the ask is closed, or reconnecting phones replay it as live.

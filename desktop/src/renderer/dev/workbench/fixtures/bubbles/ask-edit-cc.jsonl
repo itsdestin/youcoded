@@ -1,0 +1,3 @@
+{"type": "user_message", "text": "change the page title"}
+{"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": "/home/destin/recipe-site/src/header.tsx", "old_string": "<h1>Home</h1>", "new_string": "<h1>Welcome</h1>"}}
+{"type": "permission_request", "tool_use_id": "e1", "requestId": "req-e1", "permission_suggestions": [{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]}

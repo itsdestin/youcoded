@@ -186,8 +186,8 @@ automations.transcript#1 | automations:transcript {"id":"s0","runId":"s1","befor
 automations.transcript#2 | automations:transcript {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"runId":{"raw":true},"before":3} wait 30000 | = | = | reject unsupported
 browser.ackFrame |  | "<undefined>" | "<undefined>" | "<undefined>"
 browser.answer#0 | browser:answer {} wait 30000 | = | = | reject unsupported
-browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2"} wait 30000 | = | = | reject unsupported
-browser.answer#2 | browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3} wait 30000 | = | = | reject unsupported
+browser.answer#1 | browser:answer {"sessionId":"s0","promptId":"s1","answer":"s2","note":"s3"} wait 30000 | = | = | reject unsupported
+browser.answer#2 | browser:answer {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"promptId":{"raw":true},"answer":3,"note":true} wait 30000 | = | = | reject unsupported
 browser.cancelDownload | browser:cancel-download "<undefined>" wait 30000 | = | = | reject unsupported
 browser.capture#0 | browser:capture {} wait 30000 | = | = | reject unsupported
 browser.capture#1 | browser:capture {"sessionId":"s0","picture":"s1"} wait 30000 | = | = | reject unsupported

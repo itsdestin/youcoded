@@ -23,6 +23,7 @@ const SHOW_OUT = [
   'provider:   claude',
   'created:    2026-08-06T04:53:34.394Z',
 ].join('\n');
+const shownCommand = () => document.querySelector('.step-code')!.textContent;
 const ORDINARY_CMD = 'ls -la';
 
 // Built as the REAL type, never `as ToolCallState` — a wrong status string
@@ -103,8 +104,8 @@ describe('chatsearch wiring — ToolBody + ToolCard', () => {
     // Normal header: friendlyToolDisplay's non-chatsearch Bash branch.
     expect(screen.getByText('Ran a command')).toBeTruthy();
     openCard();
-    // Positive: the plain shell view's own content — the full command in a <pre>.
-    expect(screen.getByText(ORDINARY_CMD)).toBeTruthy();
+    // Positive: the plain shell view's own content — the full command.
+    expect(shownCommand()).toContain(ORDINARY_CMD);
     // Negative control: chatsearch-only content must be absent here.
     expect(screen.queryByRole('button', { name: COPY.preview })).toBeNull();
   });
@@ -119,7 +120,7 @@ describe('chatsearch wiring — ToolBody + ToolCard', () => {
     await waitFor(() => expect(screen.queryByText(COPY.searchedFor('sync'))).toBeNull());
     // Positive: the plain shell view is now the WHOLE body — same raw command,
     // just promoted out from behind the disclosure.
-    expect(screen.getByText(FIND_CMD)).toBeTruthy();
+    expect(shownCommand()).toContain(FIND_CMD);
     // Negative control, same test: the card's own actions must be gone.
     expect(screen.queryByRole('button', { name: COPY.preview })).toBeNull();
   });

@@ -30,7 +30,8 @@ describe('ShellView states', () => {
   it('running: strip with ticking elapsed, Stop, live output, log path; header suffix', () => {
     const { container, killShell } = expand(base(running));
     expect(container.textContent).toMatch(/Running in the background · 2m 1\ds/);
-    expect(container.textContent).toContain('Live output');
+    expect(container.textContent).toContain('1 line of output so far');
+    expect(screen.getByTestId('command-output').textContent).toContain('VITE ready');
     expect(container.textContent).toContain('Full log: /tmp/l.txt');
     expect(friendlyToolDisplay(base(running)).label).toContain('in the background');
     fireEvent.click(screen.getByText('Stop'));

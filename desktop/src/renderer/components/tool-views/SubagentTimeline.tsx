@@ -3,12 +3,12 @@ import { isNotifyUserToolName } from '../../../shared/notify-user';
 import type { SubagentSegment } from '../../../shared/types';
 import MarkdownContent from '../MarkdownContent';
 import ToolBody from './ToolBody';
-import { friendlyToolDisplay } from '../tool-card/tool-display';
+import { askLine, friendlyToolDisplay } from '../tool-card/tool-display';
 import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
 import { AgentStepDetails } from './LinkedAgentViews';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon, StoppedIcon } from '../Icons';
-import { notRunKind } from '../../../shared/tool-result-words';
+import { checkStopReason, notRunKind } from '../../../shared/tool-result-words';
 import BrailleSpinner from '../BrailleSpinner';
 import { useExpandAllToggle, getInitialExpanded } from '../../hooks/useExpandAllToggle';
 import { segmentToToolState, needsUserAnswer } from '../../utils/specialist-cards';
@@ -138,9 +138,7 @@ function SubagentNote({ content, from, specialistName }: { content: string; from
 }
 
 // ---------------------------------------------------------------------------
-// Tool group — one bordered card containing compact rows, click-to-expand
-// per row. Mimics the ToolCard shell (border + rounded-lg + hover header)
-// at a smaller scale suited to a nested timeline.
+// Tool group — one slim box per step, as in the main chat's opened list (StepList).
 // ---------------------------------------------------------------------------
 
 function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { tools: ToolSegment[]; sessionId?: string; specialistName?: string; suppressAsk?: boolean }) {
@@ -168,15 +166,14 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
     () => setExpanded(new Set()),
   );
   return (
-    <div className="rounded-lg border border-edge bg-inset overflow-hidden">
-      {tools.map((t, i) => (
+    <div className="space-y-1">
+      {tools.map((t) => (
         <SubagentToolRow
           key={t.id}
           segment={t}
           expanded={expanded.has(t.id)}
           id={t.id}
           toggle={toggle}
-          separatorAbove={i > 0}
           sessionId={sessionId}
           specialistName={specialistName}
           suppressAsk={suppressAsk}
@@ -190,13 +187,12 @@ function SubagentToolGroup({ tools, sessionId, specialistName, suppressAsk }: { 
 // only cheapens paint). `id` + `toggle` instead of a bound `onToggle` keep props stable: `toggle` never changes
 // identity and `id` is a primitive.
 const SubagentToolRow = memo(function SubagentToolRow({
-  segment, expanded, id, toggle, separatorAbove, sessionId, specialistName, suppressAsk,
+  segment, expanded, id, toggle, sessionId, specialistName, suppressAsk,
 }: {
   segment: ToolSegment;
   expanded: boolean;
   id: string;
   toggle: (id: string) => void;
-  separatorAbove: boolean;
   sessionId?: string;
   specialistName?: string;
   suppressAsk?: boolean;
@@ -209,34 +205,40 @@ const SubagentToolRow = memo(function SubagentToolRow({
   // needsUserAnswer, not a bare requestId check: a nested password ask is 'awaiting-approval' too, with no
   // requestId of its own on this row.
   const awaiting = needsUserAnswer(segment);
+  const blockedWhy = checkStopReason(segment.error);
+  const isStep = segment.toolName === 'AgentStep';
+  // Buttons never stand beside a shortened line: the whole request is open above them.
+  const asksHere = awaiting && !suppressAsk && !isStep;
+  const open = expanded || asksHere;
 
   return (
     <div
-      className={separatorAbove ? 'border-t border-edge/60' : ''}
+      className="step-box"
       style={{ contentVisibility: 'auto' }}
     >
       <button
         type="button"
         onClick={() => toggle(id)}
-        aria-expanded={expanded}
-        className="w-full flex items-center gap-1.5 px-3 py-1 text-left hover:bg-inset/50 transition-colors"
+        aria-expanded={open}
+        className="step-head hover:bg-inset/50 transition-colors"
       >
         <StatusIcon status={segment.status} error={segment.error} />
-        <span className="text-fg-faint text-xs select-none">|</span>
-        <span className="text-xs font-medium text-fg-2">
-          {awaiting ? `${(isAgyAsk(tool) && segment.askedBy?.title) || specialistName || 'The specialist'} wants to: ` : ''}{label}
+        <span className="text-xs text-fg-2">
+          {awaiting ? askLine((isAgyAsk(tool) && segment.askedBy?.title) || specialistName || 'The specialist', tool).wants : label}
         </span>
         {detail && (
           <span className="text-xs text-fg-muted truncate flex-1 min-w-0">{detail}</span>
         )}
-        <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={expanded} />
+        <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={open} />
       </button>
+      {blockedWhy && <div className="pb-2 pl-8 pr-2.5 text-xs leading-snug text-fg-2 break-words">Blocked. {blockedWhy}</div>}
       {/* An outside agent's ask: the whole command or change sits above its buttons. */}
-      {awaiting && segment.toolName === 'AgentStep' && <AgentStepDetails tool={tool} />}
+      {asksHere && <ToolBody tool={tool} sessionId={sessionId} />}
+      {awaiting && isStep && <AgentStepDetails tool={tool} />}
       {awaiting && !suppressAsk && (
         <SpecialistAskBlock segment={segment} sessionId={sessionId} specialistName={specialistName} />
       )}
-      {expanded && !(awaiting && segment.toolName === 'AgentStep') && <ToolBody tool={tool} sessionId={sessionId} />}
+      {expanded && !asksHere && !(awaiting && isStep) && <ToolBody tool={tool} sessionId={sessionId} />}
     </div>
   );
 });

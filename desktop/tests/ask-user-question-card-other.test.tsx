@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// AskUserQuestion's "Other" row and per-question box: with Other, the box is the required answer sent in
-// place of a label; with a listed option, it is an optional note sent as `notes[question]`.
+// The question form, one question a page. Words typed with nothing picked are the answer; beside a single pick they
+// are a note sent as `notes[question]`; beside several they join the list.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
@@ -25,83 +25,110 @@ const askTool = (multiSelect = false): ToolCallState => ({
 const renderCard = (tool: ToolCallState) =>
   render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
 
-const submit = () => screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement;
+const submit = () => screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
+const next = () => screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement;
+const back = () => screen.getByRole('button', { name: 'Back' });
+const option = (name: RegExp, role = 'radio') => screen.getByRole(role, { name });
+const on = (el: HTMLElement) => el.getAttribute('aria-checked') === 'true';
 const box = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const sentInput = () => respond.mock.calls[0][1].decision.updatedInput;
+const two = (requestId: string, question = 'Same?'): ToolCallState => ({
+  ...askTool(), requestId,
+  input: { questions: [
+    { question, header: 'One', multiSelect: false, options: [{ label: 'Blue' }, { label: 'Red' }] },
+    { question, header: 'Two', multiSelect: false, options: [{ label: 'Green' }, { label: 'Yellow' }] },
+  ] },
+});
 
-describe('AskUserQuestion card — Other + note', () => {
-  it('keeps duplicate-worded native choices and notes independent through keyboard and submit', async () => {
-    const tool = askTool();
-    tool.input = { questions: [
-      { question: 'Which color?', header: 'Walls', multiSelect: false, options: [{ label: 'Blue' }, { label: 'Red' }] },
-      { question: 'Which color?', header: 'Trim', multiSelect: false, options: [{ label: 'Green' }, { label: 'Yellow' }] },
-    ] };
-    renderCard(tool);
-    const boxes = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
-    const blue = screen.getByRole('button', { name: /^Blue/ });
-    fireEvent.click(blue);
-    fireEvent.change(boxes[0], { target: { value: 'lighter shade' } });
-    // Keyboard navigation crosses the repeated text into the second question.
-    for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: 'ArrowDown' });
+describe('AskUserQuestion card', () => {
+  it('keeps duplicate-worded native choices and notes independent through keyboard, Back and Send', async () => {
+    renderCard(two('native-q1'));
+    expect(next().disabled).toBe(true);
+    fireEvent.click(option(/^Blue/));
+    type('lighter shade');
+    fireEvent.click(next());
+    // The keyboard answers the page on show, never the one before.
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    (document.activeElement as HTMLElement).blur();
     fireEvent.keyDown(window, { key: 'Enter' });
-    expect(screen.getByRole('button', { name: /^Green/ }).className).toContain('border-accent');
-    expect(blue.className).toContain('border-accent');
-    const others = screen.getAllByRole('button', { name: /^Other/ });
-    const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { cb(0); return 0; });
-    try { fireEvent.click(others[1]); } finally { frame.mockRestore(); }
-    fireEvent.change(boxes[1], { target: { value: 'teal trim' } });
-    expect(boxes[0].value).toBe('lighter shade');
-    expect(boxes[1].value).toBe('teal trim');
-    expect(document.activeElement).toBe(boxes[1]);
+    expect(on(option(/^Green/))).toBe(true);
+    expect(box().value).toBe('');
+    fireEvent.click(option(/^Green/)); // taken back, so the typed words are the answer
+    expect(submit().disabled).toBe(true);
+    type('teal trim');
+    fireEvent.click(back());
+    expect(on(option(/^Blue/))).toBe(true);
+    expect(box().value).toBe('lighter shade');
+    fireEvent.click(next());
+    expect(box().value).toBe('teal trim');
     fireEvent.click(submit());
     await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(sentInput().orderedAnswers).toEqual([{ answer: 'Blue', note: 'lighter shade' }, { answer: 'teal trim' }]);
   });
 
+  it('turning the page puts the keyboard on its first choice, never on nothing', () => {
+    renderCard(two('native-q1'));
+    expect(document.activeElement).toBe(document.body); // appearing takes no focus
+    fireEvent.click(option(/^Blue/));
+    fireEvent.click(next());
+    expect(document.activeElement).toBe(option(/^Green/));
+    expect(on(option(/^Green/))).toBe(false);
+    fireEvent.click(back());
+    expect(document.activeElement).toBe(option(/^Blue/));
+  });
+
+  it('every page is reachable, and nothing can be sent from a page before the last', async () => {
+    const tool = askTool();
+    tool.input = { questions: ['a', 'b', 'c', 'd'].map((q) => ({ question: `Question ${q}?`, header: q, multiSelect: false, options: [{ label: `${q}1` }, { label: `${q}2` }] })) };
+    renderCard(tool);
+    for (const [i, q] of ['a', 'b', 'c', 'd'].entries()) {
+      expect(screen.getByText(`Question ${q}?`)).toBeTruthy();
+      expect(screen.getByText(`${i + 1} of 4`)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Send' }) !== null).toBe(i === 3);
+      fireEvent.click(option(new RegExp(`^${q}2`)));
+      fireEvent.click(i === 3 ? submit() : next());
+    }
+    await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(sentInput().answers).toEqual({ 'Question a?': 'a2', 'Question b?': 'b2', 'Question c?': 'c2', 'Question d?': 'd2' });
+  });
+
   it('resets answers when the same tool card receives a new pending request ID', () => {
     const tool = askTool();
     const mounted = renderCard(tool);
-    fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
+    fireEvent.click(option(/^Blue/));
     expect(submit().disabled).toBe(false);
     mounted.rerender(<ChatProvider><ToolCard tool={{ ...tool, requestId: 'native-q2' }} sessionId="s1" /></ChatProvider>);
     expect(submit().disabled).toBe(true);
-    expect(screen.getByRole('button', { name: /^Blue/ }).className).not.toContain('border-accent');
+    expect(on(option(/^Blue/))).toBe(false);
   });
 
   it('preserves legacy wording-keyed CC duplicate choices and submission without ordered answers', async () => {
-    const tool = askTool();
-    tool.requestId = 'cc-question-duplicate';
-    tool.input = { questions: [
-      { question: 'Same?', header: 'First', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] },
-      { question: 'Same?', header: 'Second', multiSelect: false, options: [{ label: 'Go' }, { label: 'Stop' }] },
-    ] };
+    const tool = two('cc-question-duplicate');
     renderCard(tool);
-    fireEvent.click(screen.getByRole('button', { name: /^Yes/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Go/ }));
-    // Baseline CC state is keyed by wording: the second pick replaces the
-    // first in BOTH displayed selections and the one legacy payload key.
-    expect(screen.getByRole('button', { name: /^Yes/ }).className).not.toContain('border-accent');
-    expect(screen.getByRole('button', { name: /^Go/ }).className).toContain('border-accent');
-    const boxes = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
-    fireEvent.change(boxes[0], { target: { value: 'shared note' } });
-    expect(boxes[1].value).toBe('shared note');
-    expect(submit().disabled).toBe(false);
+    fireEvent.click(option(/^Blue/));
+    type('shared note');
+    fireEvent.click(next());
+    // Claude Code keys by wording: the second pick replaces the first in the one legacy payload key.
+    expect(box().value).toBe('shared note');
+    fireEvent.click(option(/^Green/));
+    fireEvent.click(back());
+    expect(on(option(/^Blue/))).toBe(false);
+    fireEvent.click(next());
+    expect(on(option(/^Green/))).toBe(true);
     fireEvent.click(submit());
     await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
-    expect(sentInput()).toEqual({ questions: tool.input.questions, answers: { 'Same?': 'Go' },
+    expect(sentInput()).toEqual({ questions: tool.input.questions, answers: { 'Same?': 'Green' },
       notes: { 'Same?': 'shared note' }, annotations: { 'Same?': { notes: 'shared note' } } });
   });
 
   it('retains independent native selections after an unconfirmed response and resends the same order', async () => {
     respond.mockRejectedValueOnce(new Error('transport unavailable')).mockResolvedValueOnce(true);
-    const tool = askTool();
-    tool.input = { questions: [
-      { question: 'Same?', header: 'One', multiSelect: false, options: [{ label: 'Blue' }, { label: 'Red' }] },
-      { question: 'Same?', header: 'Two', multiSelect: false, options: [{ label: 'Green' }, { label: 'Yellow' }] },
-    ] };
-    renderCard(tool);
-    fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Green/ }));
+    renderCard(two('native-q1'));
+    fireEvent.click(option(/^Blue/));
+    fireEvent.click(next());
+    fireEvent.click(option(/^Green/));
     fireEvent.click(submit());
     await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/couldn.t confirm/));
     expect(submit().disabled).toBe(false);
@@ -115,8 +142,8 @@ describe('AskUserQuestion card — Other + note', () => {
     const tool = askTool();
     tool.requestId = 'cc-question-1';
     renderCard(tool);
-    fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-    fireEvent.change(box(), { target: { value: 'lighter shade' } });
+    fireEvent.click(option(/^Blue/));
+    type('lighter shade');
     fireEvent.click(submit());
     await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(sentInput()).toEqual({ questions: tool.input.questions,
@@ -124,19 +151,14 @@ describe('AskUserQuestion card — Other + note', () => {
       annotations: { 'Which color?': { notes: 'lighter shade' } } });
     expect(respond.mock.calls[0][0]).toBe('cc-question-1');
   });
-  it('offers an Other row after the listed options, and the box reads "Add a note…" until Other is picked', () => {
-    renderCard(askTool());
-    expect(screen.getByRole('button', { name: /^Other — Type your own answer$/ })).toBeTruthy();
-    expect(box().placeholder).toBe('Add a note…');
-    fireEvent.click(screen.getByRole('button', { name: /^Other/ }));
-    expect(box().placeholder).toBe('Explain…');
-  });
 
-  it('Other with nothing typed keeps Submit disabled; typing enables it and the text is sent as the answer', async () => {
+  it('the person\'s own words need no pick: an empty or blank box keeps Send off, and the words are the answer', async () => {
     renderCard(askTool());
-    fireEvent.click(screen.getByRole('button', { name: /^Other/ }));
+    expect(box().placeholder).toBe('Something else…');
     expect(submit().disabled).toBe(true);
-    fireEvent.change(box(), { target: { value: 'teal, please' } });
+    type('   ');
+    expect(submit().disabled).toBe(true);
+    type('teal, please');
     expect(submit().disabled).toBe(false);
     fireEvent.click(submit());
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
@@ -146,8 +168,8 @@ describe('AskUserQuestion card — Other + note', () => {
 
   it('a listed option plus text sends the label as the answer and the text as a note (both shapes)', async () => {
     renderCard(askTool());
-    fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-    fireEvent.change(box(), { target: { value: 'lighter shade' } });
+    fireEvent.click(option(/^Blue/));
+    type('lighter shade');
     fireEvent.click(submit());
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
     expect(sentInput().answers['Which color?']).toBe('Blue');
@@ -157,7 +179,7 @@ describe('AskUserQuestion card — Other + note', () => {
 
   it('a listed option with an empty box sends no notes at all (unchanged wire shape)', async () => {
     renderCard(askTool());
-    fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
+    fireEvent.click(option(/^Blue/));
     fireEvent.click(submit());
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
     expect(sentInput().answers['Which color?']).toBe('Blue');
@@ -165,21 +187,29 @@ describe('AskUserQuestion card — Other + note', () => {
     expect('annotations' in sentInput()).toBe(false);
   });
 
-  it('multi-select: Other joins the listed labels in the answer list', async () => {
+  it('multi-select: the typed words join the listed labels in the answer', async () => {
     renderCard(askTool(true));
-    fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Other/ }));
-    fireEvent.change(box(), { target: { value: 'green' } });
+    fireEvent.click(option(/^Blue/, 'checkbox'));
+    type('green');
     fireEvent.click(submit());
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
     expect(sentInput().answers['Which color?']).toBe('Blue, green');
   });
 
-  it('Ctrl+Enter inside the box submits', async () => {
-    renderCard(askTool());
-    fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-    fireEvent.change(box(), { target: { value: 'note' } });
+  it('Ctrl+Enter inside the box goes on, and on the last page sends', async () => {
+    renderCard(two('native-q1'));
+    fireEvent.click(option(/^Blue/));
+    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
+    expect(respond).not.toHaveBeenCalled();
+    type('note');
     fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
     await vi.waitFor(() => expect(respond).toHaveBeenCalled());
+    expect(sentInput().orderedAnswers).toEqual([{ answer: 'Blue' }, { answer: 'note' }]);
+  });
+
+  it('skipping sends a No', async () => {
+    renderCard(askTool());
+    fireEvent.click(screen.getByRole('button', { name: 'Skip the questions' }));
+    await vi.waitFor(() => expect(respond).toHaveBeenCalledWith('native-q1', { decision: { behavior: 'deny' } }));
   });
 });

@@ -11,8 +11,6 @@ const CANONICAL = 'text-3xs font-medium text-fg-muted tracking-wider uppercase';
 
 // Every current adopter, relative to src/renderer.
 const ALLOWED_ADOPTERS = new Set([
-  // Tool cards — exempt (owner's decision; not yet redesigned).
-  'components/tool-views/ToolBody.tsx',
   // dev/** is workbench-only, never shipped. The list may only shrink.
   'dev/workbench/WorkbenchToolbar.tsx',
 ]);

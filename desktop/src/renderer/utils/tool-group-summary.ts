@@ -3,6 +3,7 @@ import { ToolCallState } from '../../shared/types';
 import { didNotRun, toolOutcome } from './tool-outcome';
 import { isSessionMessage } from '../components/management-labels';
 import { appToolOf } from './app-tool-words';
+import { commandWork, pushedTo } from './command-work';
 
 // Plain-language headline for a collapsed tool group (2+ calls in one bubble), e.g.
 // "created 2 files and ran 3 commands".
@@ -38,6 +39,17 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'running a command' : `running ${n} commands`),
     refused: (n) => (n === 1 ? "didn't run a command" : `didn't run ${n} commands`),
   },
+  // What a command was for (command-work.ts).
+  'work:test': {
+    done: (n) => (n === 1 ? 'ran the tests' : n === 2 ? 'tested twice' : `tested ${n} times`),
+    active: () => 'running the tests',
+  },
+  'work:build': {
+    done: (n) => (n === 1 ? 'ran the build' : n === 2 ? 'ran the build twice' : `ran the build ${n} times`),
+    active: () => 'running the build',
+  },
+  'work:install': { done: () => 'installed packages', active: () => 'installing packages' },
+  'work:push': { done: () => 'pushed the code', active: () => 'pushing the code' },
   Read: {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
@@ -295,6 +307,47 @@ function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 
   return resp && !resp.startsWith('Steer delivered') ? 'specialist-resume' : 'specialist-note';
 }
 
+/** Every bucket a call belongs to: a command that tests and then pushes is both. */
+function callKindKeys(t: ToolCallState): string[] {
+  const work = commandWork(t).map((k) => (k === 'search' ? 'Grep' : k === 'find' ? 'Glob' : `work:${k}`));
+  return work.length ? work : [callKindKey(t)];
+}
+
+const CHANGES = new Set(['Edit', 'Write', 'write-over', 'write-replaced']);
+/** Steps on the way to a result: named only while there is room. */
+const ON_THE_WAY = ['Grep', 'Glob', 'Bash'];
+const LEAST = ['Read', 'todo', 'background-check', OWN_FILES];
+const MOST_NAMED = 3;
+
+/** Where a kind stands in the sentence: looked, changed, checked, published. */
+function standing(key: string): number {
+  if (key === 'Grep' || key === 'Glob' || key === 'Read') return 0;
+  if (CHANGES.has(key)) return 1;
+  return { 'work:install': 2, 'work:test': 4, 'work:build': 5, Bash: 6, 'work:push': 7 }[key] ?? 3;
+}
+
+/** The kinds the line names, in the order it says them. The rest are in the opened list. */
+function pickKinds(order: readonly string[], reasoned: boolean): { named: string[]; reasoned: boolean } {
+  const matters = order.filter((k) => !ON_THE_WAY.includes(k) && !LEAST.includes(k));
+  const first = (k: string) => (CHANGES.has(k) ? 0 : k === 'work:push' ? 1 : k === 'work:test' ? 2 : k.startsWith('work:') ? 4 : 3);
+  const picked = new Set([...matters].sort((a, b) => first(a) - first(b)).slice(0, MOST_NAMED));
+  for (const k of order) if (ON_THE_WAY.includes(k) && picked.size < MOST_NAMED) picked.add(k);
+  for (const k of order) if (LEAST.includes(k) && picked.size < 2) picked.add(k);
+  const named = order.filter((k) => picked.has(k));
+  if (named.some((k) => CHANGES.has(k) || k.startsWith('work:'))) named.sort((a, b) => standing(a) - standing(b));
+  return { named, reasoned: reasoned && named.length < 2 };
+}
+
+/** "pushed to master" when every push went to one named branch. */
+function pushDone(items: ToolCallState[]): string {
+  const to = new Set(items.map(pushedTo));
+  const [only] = to;
+  return to.size === 1 && only ? `pushed to ${only}` : 'pushed the code';
+}
+
+/** Files, not edits: five changes to one file are one file edited. */
+const filesIn = (items: ToolCallState[]) => new Set(items.map((t) => (typeof t.input?.file_path === 'string' && t.input.file_path) || t.toolUseId)).size;
+
 function phrasingFor(toolName: string, key = kindKey(toolName)): KindPhrasing {
   if (browserToolOf(toolName)) return KIND_TABLE.browser;
   const own = appToolOf(toolName);
@@ -340,25 +393,37 @@ export function toolActionLabel(toolName: string, active: boolean, failed = fals
   return capitalize(active ? phrasing.active(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
 }
 
-// Same rule (tool-outcome.ts) as the group icon and "— N failed", so they never disagree.
+/** Where dropping "ing" is not enough. */
+const PLAIN_VERB: Record<string, string> = {
+  running: 'run', putting: 'put', setting: 'set', stopping: 'stop', using: 'use', writing: 'write', creating: 'create',
+  replacing: 'replace', messaging: 'message', resuming: 'resume', changing: 'change', updating: 'update', making: 'make',
+};
+
+/** "run a command", for "Wren wants to …". */
+export function toolWantLabel(toolName: string): string {
+  return phrasingFor(toolName).active(1).replace(/^[a-z]+ing\b/, (verb) => PLAIN_VERB[verb] ?? verb.slice(0, -3));
+}
+
+// Same rule (tool-outcome.ts) as the group icon, so they never disagree.
 const isRunning = (t: ToolCallState): boolean => toolOutcome(t) === 'running';
 const isDone = (t: ToolCallState): boolean => toolOutcome(t) === 'completed';
 
 /**
-* The group headline; CollapsedToolGroup adds the failed / waiting suffixes.
-* Nothing running: the first 2 kinds with counts, then "(+N more)". Something running: every
-* running kind, then "(+N completed, M failed)".
+* The group headline; CollapsedToolGroup adds the stopped / waiting suffixes.
+* Nothing running: what came of it, up to 3 kinds. Something running: every
+* running kind, then "(+N completed)".
 */
-export function buildToolGroupHeadline(tools: ToolCallState[]): string {
+export function buildToolGroupHeadline(tools: ToolCallState[], reasoned = false): string {
   const order: string[] = [];
   const buckets = new Map<string, ToolCallState[]>();
   for (const t of tools) {
-    const key = callKindKey(t);
-    if (!buckets.has(key)) {
-      order.push(key);
-      buckets.set(key, []);
+    for (const key of callKindKeys(t)) {
+      if (!buckets.has(key)) {
+        order.push(key);
+        buckets.set(key, []);
+      }
+      buckets.get(key)!.push(t);
     }
-    buckets.get(key)!.push(t);
   }
 
   // Last: these reads precede the work they are for.
@@ -374,25 +439,20 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
     const lead = capitalize(joinWithAnd(activePhrase)) || 'Working';
 
     const doneCount = tools.filter(isDone).length;
-    const failedCount = tools.filter((t) => toolOutcome(t) === 'failed').length;
-    // "(+1 failed)", never "(+0 completed, 1 failed)".
-    if (failedCount > 0) return doneCount > 0 ? `${lead} (+${doneCount} completed, ${failedCount} failed)` : `${lead} (+${failedCount} failed)`;
     if (doneCount > 0) return `${lead} (+${doneCount} completed)`;
     return lead;
   }
 
-  const namedKinds = order.slice(0, 2);
-  const restKinds = order.slice(2);
-  const namedPhrase = namedKinds.map((k) => {
+  const line = pickKinds(order, reasoned);
+  const namedPhrase = line.named.map((k) => {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
-    const done = (ran: ToolCallState[]) => (k === 'Read' ? readDone(ran, tools) : phrasing.done(ran.length));
+    const done = (ran: ToolCallState[]) => (k === 'Read' ? readDone(ran, tools) : k === 'work:push' ? pushDone(ran) : phrasing.done(k === 'Edit' ? filesIn(ran) : ran.length));
     const none = phrasing.refused ?? phrasing.notDone;
     if (!none) return done(items);
     // Counts only what happened.
     const through = items.filter((t) => !didNotHappen(t, phrasing, k));
     return through.length ? done(through) : none(items.length);
   });
-  const lead = capitalize(joinWithAnd(namedPhrase)) || 'Did some work';
-  return restKinds.length > 0 ? `${lead} (+${restKinds.length} more)` : lead;
+  return capitalize(joinWithAnd(line.reasoned ? ['reasoned', ...namedPhrase] : namedPhrase)) || 'Did some work';
 }

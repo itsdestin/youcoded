@@ -2300,7 +2300,7 @@ export class HarnessSession extends EventEmitter {
       const verdict = judgeToolCall(recentCalls, sig, threshold);
       if (verdict.kind === 'steer') return { text: verdict.text, isError: true };
       if (verdict.kind === 'ask') {
-        const d = this.opts.askUser ? await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: 'doom_loop', toolInput: { repeated: call.toolName }, denyListed: false })) : undefined;
+        const d = this.opts.askUser ? await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: 'doom_loop', toolInput: { repeated: call.toolName, ...(typeof (args as { command?: unknown }).command === 'string' ? { step: (args as { command: string }).command } : {}) }, denyListed: false })) : undefined;
         if (d?.behavior === 'canceled') return 'interrupted';
         if (d?.behavior !== 'allow') return { text: `Stopped: you have kept repeating the same calls even after being told. Try a different approach, or answer the user.`, isError: true };
         recentCalls.length = 0;   // allow resets the window

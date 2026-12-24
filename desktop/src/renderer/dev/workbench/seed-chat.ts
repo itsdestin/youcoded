@@ -213,6 +213,7 @@ export function buildHydratePayload(): SerializedChatState {
   // no-provider
   // limit
   // approve-sound
+  // approve-video
   // no-provider-sound`: the `media-ask` fact
   // (shared/media-types.ts).
   const mediaAsk = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('mediaAsk');
@@ -226,6 +227,11 @@ export function buildHydratePayload(): SerializedChatState {
     { id: 'openai-voice', label: 'GPT-4o mini voice', service: 'OpenAI', priceUsd: 0.004, priceKnown: true, approximate: true },
     { id: 'openrouter-voice', label: 'Gemini voice', service: 'OpenRouter', priceUsd: 0.001, priceKnown: true, approximate: true },
   ];
+  const videoMakers = [
+    { id: 'veo-fast', label: 'Google Veo 3.1 Fast', service: 'OpenRouter', priceUsd: 0.8, priceKnown: true, approximate: true },
+    { id: 'veo-lite', label: 'Google Veo 3.1 Lite', service: 'OpenRouter', accountLabel: 'Work account', priceUsd: 0.4, priceKnown: true, approximate: true },
+    { id: 'omni', label: 'Gemini Omni 1.2 Flash', service: 'Google', priceUsd: 0.56, priceKnown: true, approximate: true },
+  ];
   const mediaAsks: Record<string, import('../../../shared/media-types').MediaAskFact> = {
     approve: { id: 'ma_wb1', kind: 'approve', media: 'picture', prompt: 'A quiet mountain valley at sunset, purple hills and a low orange sun', makers, makerId: 'nano-banana', shape: 'wide', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     edit: { id: 'ma_wb2', kind: 'approve', media: 'picture', prompt: 'Make the sky stormy and add rain', makers, makerId: 'nano-banana', edit: { name: 'cabin.png', mediaId: 'm_5e1f2a3b4c5d6e7f' }, limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
@@ -234,6 +240,7 @@ export function buildHydratePayload(): SerializedChatState {
     'no-provider': { id: 'ma_wb4', kind: 'no-provider', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
     'approve-sound': { id: 'ma_wb6', kind: 'approve', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', makers: soundMakers, makerId: 'gemini-voice', shape: 'voice Kore', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     'approve-sound-openrouter': { id: 'ma_wb8', kind: 'approve', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', makers: soundMakers, makerId: 'openrouter-voice', shape: 'voice Kore', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
+    'approve-video': { id: 'ma_wb9', kind: 'approve', media: 'video', prompt: 'A paper boat drifting down a rainy street', makers: videoMakers, makerId: 'veo-fast', shape: 'wide', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     'no-provider-sound': { id: 'ma_wb7', kind: 'no-provider', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', at: 0 },
     limit: { id: 'ma_wb5', kind: 'limit', media: 'picture', prompt: 'A quiet mountain valley at sunset', limit: { spentUsd: 5, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
   };

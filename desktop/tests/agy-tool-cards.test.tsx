@@ -29,7 +29,7 @@ describe('before a person approves', () => {
     expect(chat.cards().filter((c) => c.toolName.startsWith('mcp__'))).toHaveLength(1); // the ask found the tool's own card
     const text = draw(chat.asks[0]);
     expect(text).toContain('Demo: Send Link');
-    expect(text).toContain('"url": "https://example.com"');
+    expect(text).toContain('Addresshttps://example.com');
     expect(screen.getByRole('button', { name: 'Yes' })).toBeInTheDocument();
   });
 
@@ -59,8 +59,8 @@ describe('before a person approves', () => {
     const card = await new Chat().ask(1, { sessionId: 's', toolCall, options: [] });
     const text = draw(card);
     expect(text).toMatch(/launch.?rocket/i);
-    expect(text).toContain('"Target": "moon"');
-    expect(text).toContain('"Crew": 3');
+    expect(text).toContain('Targetmoon');
+    expect(text).toContain('Crew3');
   });
 
   it('a command with no command in it is not drawn as one', async () => {
@@ -416,12 +416,12 @@ describe('one edit call with several changes in a file', () => {
     const card = await ask({ Path: '/w/a.ts', Edits });
     expect(card).toMatchObject({ toolName: 'Edit', input: { file_path: '/w/a.ts', edits: [{ old_string: 'first old', new_string: 'first new' }, { old_string: 'second old', new_string: '' }] } });
     const text = draw(card);
-    for (const part of ['Editing a file', 'a.ts', 'first old', 'first new', 'second old']) expect(text).toContain(part);
+    for (const part of ['Change a.ts?', 'first old', 'first new', 'second old']) expect(text).toContain(part);
     expect(text).not.toMatch(/Target|Replacement|Also sent|No change content/);
   });
 
   it('lists what the card has no place for, also inside one change', async () => {
-    expect(draw(await ask({ Path: '/w/a.ts', Edits, Force: true }))).toContain('"Force": true');
+    expect(draw(await ask({ Path: '/w/a.ts', Edits, Force: true }))).toContain('Forcetrue');
     cleanup();
     const text = draw(await ask({ Path: '/w/a.ts', Edits: [{ ...Edits[0], AllowMultiple: true }] }));
     for (const part of ['first new', '"AllowMultiple": true']) expect(text).toContain(part);
@@ -461,12 +461,12 @@ describe('a sub-agent once it is over', () => {
   const UNHEARD: Bg = { ending: 'unheard', summary: 'Its steps and results are not shown here.' };
 
   it.each<[Bg, string, boolean]>([
-    [NOT_RUN, 'not run', true],
-    [PARTLY, 'partly run', false],
-    [NO_REPORT, 'no report', false],
-    [{ ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' }, 'end unknown', false],
+    [NOT_RUN, 'Not run', true],
+    [PARTLY, 'Partly run', false],
+    [NO_REPORT, 'No report', false],
+    [{ ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' }, 'End unknown', false],
     [UNHEARD, '', false],
-    [{ status: 'stopped' }, 'stopped', true],
+    [{ status: 'stopped' }, 'Stopped', true],
   ])('its card says what is known: %j', (bg, tag, stopped) => {
     const { container } = render(<ChatProvider><ToolCard tool={card(bg)} sessionId={S} /></ChatProvider>);
     const icon = container.querySelector('button')!.firstElementChild!;
@@ -556,7 +556,7 @@ describe('helpers, check-backs and background tasks', () => {
 
   it('a check-back lists its condition too', async () => {
     const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'schedule', kind: 'other', rawInput: { DurationSeconds: 30, Prompt: 'look', TimerCondition: 'abc' } }), options: [] });
-    expect(draw(card)).toContain('"TimerCondition": "abc"');
+    expect(draw(card)).toContain('Timer conditionabc');
   });
 
   // Not recorded: other shapes of these, and any call of `swarm` and `run_workflow`.
@@ -573,6 +573,9 @@ describe('helpers, check-backs and background tasks', () => {
     expect(card.input).toMatchObject(rawInput);
     const text = draw(card);
     expect(text).toContain(heading);
-    for (const key of Object.keys(rawInput)) expect(text).toContain(`"${key}"`);
+    for (const [key, value] of Object.entries(rawInput)) {
+      const label = key.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+      expect(text.toLowerCase()).toContain(`${label}${String(value).toLowerCase()}`);
+    }
   });
 });

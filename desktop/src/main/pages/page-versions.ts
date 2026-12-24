@@ -1,7 +1,6 @@
 // page-versions.ts — the page's earlier versions, for the Versions list in its chat (pages-finish step 3, the
 // Undo round: Destin picked a versions list over Undo under each reply, and "it should just work like any other
-// typical version history menu and let me resume from any of the checkpoints"). Build design:
-// youcoded-dev/docs/active/specs/2026-11-05-pages-step3-build.md, section D.
+// typical version history menu and let me resume from any of the checkpoints").
 //
 // A version is the page folder's own four files, saved before each request in the page's chat. WHY its own
 // store and not the synced folder's git history: that history is written by the sync engine every ~15 seconds,
