@@ -82,6 +82,8 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       ...(o.keepers?.includes(n) ? { keeper: true } : {}),
       ...(o.keeperPath ? { keeperPath: true, holdingGraceMs: 2_000 } : {}),
       ...extra,
+      // (a pretend device's disk is real and its clock is not, so a fetch looks minutes long: waited out in one ask)
+      sideFirstAnswerMs: 30_000,
       genTakeoverMs: 150, headsEveryMs: o.headsEveryMs ?? 5_000, removeWaitMs: 200,
     });
     await svc.start();

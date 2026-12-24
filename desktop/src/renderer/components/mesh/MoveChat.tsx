@@ -172,7 +172,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     // WHY asked again by itself: devices still comparing the chat, a busy device, or one the hand-over has not reached yet, are a wait
     moveChat: async () => {
       const r = await continueWhenArrived(() => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}), ...(without.current ? { talk: true } : {}) }), {
-        stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); }, notYet: (m) => !m.ok && (NOT_YET.includes(m.failure.reason) || m.failure.reason === 'chat-arriving'),
+        stopped: () => stopWaiting.current, cancel: () => { void bridge()?.cancelMove?.(req(target.id)); }, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); }, notYet: (m) => !m.ok && (NOT_YET.includes(m.failure.reason) || m.failure.reason === 'chat-arriving'),
       });
       return r === 'stopped' ? { ok: false as const, failure: { reason: 'cancelled' as const } } : r;
     },
@@ -211,7 +211,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     stopWaiting.current = false;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
     const ack = await continueWhenArrived<MeshContinueResult>(async () => { try { return await continueHereAsking({ version: watch.version, ...(binding ? { binding } : {}), ...(model ? { model } : {}) }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
-      stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); },
+      stopped: () => stopWaiting.current, cancel: () => { void bridge()?.cancelMove?.({ version: watch.version }); }, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); },
     });
     if (ack === 'stopped') return 'finished';
     if (!ack.ok && ack.failure.reason === 'cancelled') { if (alive.current) setStep(lastAsk.current); return 'finished'; }
@@ -338,7 +338,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
         {/* WHY OK and Cancel (the words the popup already has): OK leaves the move waiting, Cancel drops it; the person reaches this again from the same device menu */}
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
-        <Button variant="secondary" onClick={() => { cancelPending(sessionId); cancelFollow(sessionId); onClose(); }}>{M.cancel}</Button>
+        <Button variant="secondary" onClick={() => { stopWaiting.current = true; cancelPending(sessionId); cancelFollow(sessionId); onClose(); }}>{M.cancel}</Button>
       </>) : refuses && !pickModel ? (
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
       ) : (<>

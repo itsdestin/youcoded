@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { disk, resetDisk } from './support/slow-disk';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
@@ -12,25 +13,15 @@ import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge'
 import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
 import { serviceWorld, type SDev } from './service-world';
 
-/** How long (on the test's clock) a file beside a chat takes to be received and written here. Given up on, like the real fetch, when its caller stops waiting. */
-const disk = vi.hoisted(() => ({ ms: 0 }));
-vi.mock('../../src/main/mesh/side-files/transfer', async (orig) => {
-  const real = await orig<typeof import('../../src/main/mesh/side-files/transfer')>();
-  return { ...real, fetchBundle: async (a: Parameters<typeof real.fetchBundle>[0]) => {
-    if (disk.ms && a.want) {
-      const gave = await new Promise<boolean>((done) => { W.clock.setTimeout(() => done(false), disk.ms); a.signal?.addEventListener('abort', () => done(true), { once: true }); });
-      if (gave) return { ok: false as const, reason: 'cancelled' as const };
-    }
-    return real.fetchBundle(a);
-  } };
-});
+vi.mock('../../src/main/mesh/side-files/transfer', async (orig) => (await import('./support/slow-disk')).slowTransfer(await orig()));
 
 const NAMES = ['A', 'B', 'C'];
 /** A move stops waiting for a chat's files this long after the first press (service.ts): only then may it start without one. */
 const GAVE_UP_MS = 4 * 60_000;
 let W: ReturnType<typeof serviceWorld>;
+disk.timer = (fn, ms) => W.clock.setTimeout(fn, ms);
 beforeEach(() => { tagDevices(); });
-afterEach(async () => { bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); vi.restoreAllMocks(); });
+afterEach(async () => { resetDisk(); bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); vi.restoreAllMocks(); });
 
 const rng = (seed: number): ((n: number) => number) => { let a = seed >>> 0; return (n) => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n); }; };
 
@@ -106,9 +97,10 @@ describe('several chats moving at once between the same devices', () => {
   const seeds = Array.from({ length: Number(process.env.MOVE_SEEDS ?? 2) }, (_, i) => Number(process.env.MOVE_FROM ?? 1) + i);
   it.each(seeds)('seed %i: every chat ends where its own move put it, whole, and runs exactly once', async (seed) => {
     const r = rng(seed); const w = await world();
-    // (its own dice: which files are slow to arrive does not change what a seed does)
-    const slowDisk = rng(seed + 7_000_003);
+    // (its own dice: which files are slow to arrive, which fetches break off and who presses Cancel when do not change what else a seed does)
+    const slowDisk = rng(seed + 7_000_003); const cut = rng(seed + 9_000_011); const cancel = rng(seed + 11_000_027);
     const chats = Array.from({ length: 4 }, () => `claude-code:${randomUUID()}`);
+    const typed = new Set<string>();
     const host = new Map<string, string>(); const said = new Map<string, string[]>(); const trail: string[] = [];
     let n = 0;
     for (const c of chats) { host.set(c, 'A'); w.run.A.add(c); said.set(c, [`«${++n}»`]); await say(w, 'A', c, `«${n}»`); }
@@ -134,26 +126,49 @@ describe('several chats moving at once between the same devices', () => {
         const lacks = r(6) === 0; if (lacks) w.lacks[to].add(c); if (r(4) === 0) w.slow.set(c, 30_000);
         return { c, from, to, by, lacks };
       });
+      // some fetches break off halfway (made again by itself: never more than two in a row for one chat)
+      for (const p of plans) if (cut(5) === 0) disk.fail.set(p.c, 1 + cut(2));
+      // and Cancel is pressed at a random moment of some moves; `binding`: the program was still running where it was, so nothing was handed over yet
+      const cancels = new Map<string, { after: number; at?: number; binding?: boolean }>(plans.filter(() => cancel(4) === 0).map((p) => [p.c, { after: [200, 1_000, 4_000, 12_000, 40_000, 130_000, 260_000][cancel(7)] }]));
+      // typing where the chat runs, while its files are on their way, is taken
+      disk.during = async (c) => {
+        const p = plans.find((x) => x.c === c); if (!p || !w.run[p.from].has(c) || !w.pressed.has(c) || typed.has(`${round} ${c}`)) return;
+        typed.add(`${round} ${c}`);
+        expect(w.dev[p.from].svc.sendHeld(c), `${trail.join('\n')}\n${c.slice(-4)} takes a message on ${p.from} while its files come`).toBeNull();
+        const mark = `«${++n}»`; said.get(c)!.push(mark); await say(w, p.from, c, mark);
+      };
       // as the screen does: "still arriving" is asked again, and until the move goes through the chat runs where it was
       const press = async (p: (typeof plans)[number]) => {
         w.pressed.set(p.c, W.clock.now());
-        for (let i = 0; ; i++) {
-          const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c));
-          if (a.ok || a.reason !== 'chat-arriving' || i >= 60) return a;
-          expect(NAMES.filter((x) => w.run[x].has(p.c)), `${trail.join('\n')}\n${p.c.slice(-4)} ${p.from}->${p.to} "still arriving"`).toEqual([p.from]);
-          await W.elapse(10_000, 1_000);
-        }
+        const x = cancels.get(p.c); let over = false;
+        // (the screen says it again while the call is out: continue-wait.ts)
+        const tell = (): void => { if (!over) { void onDevice(p.by, async () => w.dev[p.by].svc.cancelMove(p.c)); W.clock.setTimeout(tell, 200); } };
+        if (x) W.clock.setTimeout(() => { if (over) return; x.at = W.clock.now(); x.binding = w.run[p.from].has(p.c); tell(); }, x.after);
+        try {
+          for (let i = 0; ; i++) {
+            const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c));
+            if (a.ok || a.reason !== 'chat-arriving' || i >= 60 || x?.at !== undefined) return a;
+            // (after giving up on the files it may be handed over and not started yet)
+            const on = NAMES.filter((d) => w.run[d].has(p.c)); const gaveUp = W.clock.now() - w.pressed.get(p.c)! >= GAVE_UP_MS;
+            expect(on, `${trail.join('\n')}\n${p.c.slice(-4)} ${p.from}->${p.to} "still arriving"`).toEqual(gaveUp && !on.includes(p.from) ? on.filter((d) => d === p.to) : [p.from]);
+            await W.elapse(10_000, 1_000);
+          }
+        } finally { over = true; }
       };
       const answers = await Promise.all(plans.map(press));
       plans.forEach((p, i) => trail.push(`round ${round}: ${p.c.slice(-4)} ${p.from}->${p.to} asked on ${p.by}${p.lacks ? ' (lacks model)' : ''} ${JSON.stringify(answers[i])}`));
       for (const p of plans) { w.lacks[p.to].delete(p.c); w.slow.delete(p.c); }
-      disk.ms = 0;
+      disk.ms = 0; disk.fail.clear(); disk.during = null; w.pressed.clear();
       await W.elapse(20_000, 1_000); await W.inSync(60_000);
       await W.until(() => plans.every((p, i) => !(answers[i] as { ok: boolean }).ok || w.run[p.to].has(p.c)), `every moved chat starts\n${trail.join('\n')}`, 900_000, 5_000);
       for (const [i, p] of plans.entries()) {
         const a = answers[i] as { ok: boolean; reason?: string };
-        expect(a.ok, `${trail.join('\n')}\n${p.c.slice(-4)}: ${JSON.stringify(a)}`).toBe(!p.lacks);
+        const x = cancels.get(p.c); const why = `${trail.join('\n')}\n${p.c.slice(-4)}: ${JSON.stringify(a)} ${JSON.stringify(x ?? {})}`;
+        if (x?.at === undefined) expect(a.ok, why).toBe(!p.lacks);
+        else if (x.binding) expect(a.ok, `${why} cancelled while it still ran where it was`).toBe(false);
         if (a.ok) host.set(p.c, p.to);
+        // handed over before the Cancel arrived: it has moved, and starts when it is opened
+        else if (x && !x.binding && (await hostsSeen(w, p.c))[0] === p.to) { await w.wait(p.to, () => w.dev[p.to].svc.startChatHere(p.c)); host.set(p.c, p.to); }
       }
       for (const c of chats) {
         const at = host.get(c)!; const why = `${trail.join('\n')}\n${c.slice(-4)} should be on ${at}`;
@@ -171,7 +186,7 @@ describe('several chats moving at once between the same devices', () => {
 
 describe('a slow disk on the device a chat moves to', () => {
   // (a write still waiting on the test's clock is let finish before the services stop)
-  afterEach(async () => { disk.ms = 0; await W.elapse(400_000, 5_000); });
+  afterEach(async () => { resetDisk(); await W.elapse(400_000, 5_000); });
   const moveWithFile = async (ms: number) => {
     const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
     await say(w, 'A', c, '«1»');
@@ -200,8 +215,8 @@ describe('a slow disk on the device a chat moves to', () => {
   it('a very long one: after a few minutes one press moves AND starts it, and the file arrives afterwards', async () => {
     const { w, c, move } = await moveWithFile(400_000);
     let answer = await move(); let presses = 1;
-    // every "still arriving" leaves the chat where it was
-    while (!answer.ok && presses < 40) { expect([answer.reason, NAMES.filter((x) => w.run[x].has(c))]).toEqual(['chat-arriving', ['A']]); await W.elapse(10_000, 1_000); answer = await move(); presses++; }
+    // "still arriving" leaves the chat where it was until the files are given up on; then it is handed over and waited for there
+    while (!answer.ok && presses < 40) { expect(answer.reason).toBe('chat-arriving'); expect(NAMES.filter((x) => w.run[x].has(c) && x !== 'A')).toEqual([]); await W.elapse(10_000, 1_000); answer = await move(); presses++; }
     expect(answer).toEqual({ ok: true });
     // no second press (this stand-in's start looks for the file, so it takes a moment more)
     await W.until(() => w.run.B.has(c), 'it runs on B', 120_000, 1_000);

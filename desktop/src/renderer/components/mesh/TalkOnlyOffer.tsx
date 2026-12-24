@@ -156,7 +156,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   }, [target]);
   const continueChat = useCallback(async () => {
     stopWaiting.current = false;
-    const r = await continueWhenArrived(continueOnce, { stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setWaiting(true); } });
+    const r = await continueWhenArrived(continueOnce, { stopped: () => stopWaiting.current, cancel: () => { void window.claude.mesh?.cancelMove?.(target!); }, waiting: () => { if (alive.current) setWaiting(true); } });
     if (alive.current) setWaiting(false);
     return r;
   }, [continueOnce]);

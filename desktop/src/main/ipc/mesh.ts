@@ -69,6 +69,7 @@ export const meshChannels: MainChannelDef[] = [
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
+  defineChannel({ name: IPC.MESH_CANCEL_MOVE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.cancelMove(moveReq(req)), OFF) }),
   // A new chat that runs on another device. Window-only like the rest; what arrives is checked again here and by the other device (mesh/watch/policy.ts).
   defineChannel({ name: IPC.MESH_NEW_CHAT_OFFER, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.newChatOffer(String(req?.device ?? '')), { ok: false as const, reason: 'off' as const }) }),
   defineChannel({ name: IPC.MESH_NEW_CHAT_START, kind: 'handle', remoteAllowed: false, handler: (req, ctx) => live(async (ui) => {

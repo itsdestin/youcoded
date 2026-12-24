@@ -408,14 +408,14 @@ export class SideFiles {
     } catch (e) { this.#failed('side-place-failed', e); }
   }
   /** How many files could not be put in place (the chat's program is running, no room, ...). */
-  async #place(note: Note, runsHere: boolean, blocked: () => boolean): Promise<number> {
+  async #place(note: Note, runsHere: boolean, blocked: () => boolean, blockedNew?: () => boolean): Promise<number> {
     // attached files are never put at a runtime place: they are looked up (`attachment`)
     const keys = [...(await mirrorList(this.#mirror(note.chat), splitChatId(note.chat)!.runtime)).keys()].filter((k) => !k.startsWith('att/'));
     if (!keys.length) return 0;
     const where = await this.#where(note.chat); if (!where) return keys.length;
     this.#placedAs(note, where.id);
     const outside = where.runtime === 'claude-code' ? (): Promise<boolean> => claudeRunsOutside(path.dirname(where.root), [where.id, splitChatId(note.chat)!.id]) : undefined;
-    const guard: Guard = { blocked, elsewhere: outside, before: this.#o.beforeWrite };
+    const guard: Guard = { blocked, blockedNew, elsewhere: outside, before: this.#o.beforeWrite };
     const left = await place(this.#chat(note.chat), where, keys, note.recs, runsHere, guard);
     await this.#lineage.flush();
     return left;
@@ -557,13 +557,13 @@ export class SideFiles {
     for (const source of [from, ...(note.owes ?? [])]) if (!asked.has(source) && !p.signal.aborted) { asked.add(source); await ask(source); }
     // the one named could not give everything: the device that runs the chat or the super-host may have it (they pay off no one else's debt)
     for (const source of [c.host, this.#o.superHost(), ...(c.before ?? [])]) if (!answered && source && !asked.has(source) && !p.signal.aborted) { asked.add(source); await ask(source); }
-    // WHY not after "go on without": the program is being started at that moment. The files stay owed and are put in place at the next open.
+    // A move's files may come after its program has started: new ones are added under it, changed ones wait for the next open.
     if (owed && !this.#stop.signal.aborted && !(p.moving && p.signal.aborted)) {
       await this.#withChat(chat, async () => {
         try {
           // WHY who ran it last: a move's own step comes from the device that just ran it; otherwise the control log says which device the chat is on
           // the move's own step is part of the start, so the "about to start" mark is not against it
-          const left = await this.#place(note, !p.moving && c.host === this.#o.self, () => this.#o.running(chat) || (!p.moving && (this.#starting.get(chat) ?? 0) > this.#now()));
+          const left = await this.#place(note, !p.moving && c.host === this.#o.self, () => this.#o.running(chat) || (!p.moving && (this.#starting.get(chat) ?? 0) > this.#now()), p.moving ? () => false : undefined);
           if (left && result.ok) result = { ok: false, reason: 'incomplete', missing: { files: left, bytes: 0 } };
           // not all in place: the same devices are asked again, which fetches nothing already here and places the rest
           if (left) note.owes = [...new Set([from, ...(note.owes ?? [])])].filter((d) => d !== this.#o.self);

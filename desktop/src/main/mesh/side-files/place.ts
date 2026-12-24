@@ -44,6 +44,8 @@ export interface ChatPlace {
 export interface Guard {
   /** the chat's program runs or is starting, or the time allowed is over. Synchronous: asked in the same tick as the rename. */
   blocked(): boolean;
+  /** Asked instead of `blocked` for a file that is not there yet: a running program holds no such file, so adding it loses nothing. */
+  blockedNew?(): boolean;
   /** a program this app did not start has the chat open */
   elsewhere?(): Promise<boolean>;
   /** test seam: before each write */
@@ -116,7 +118,7 @@ async function swap(to: string, temp: string, have: fs.Stats | null, guard?: Gua
   await guard.before?.(to);
   if (await guard.elsewhere?.()) return 'busy';
   // WHY synchronous from the last question to the rename: a program is started by this same thread, so nothing can start between them. Each is one small disk call.
-  if (guard.blocked()) return 'busy';
+  if (have ? guard.blocked() : (guard.blockedNew ?? guard.blocked)()) return 'busy';
   let now: fs.Stats | null = null;
   try { now = fs.lstatSync(to); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   if (now?.size !== have?.size || now?.mtimeMs !== have?.mtimeMs) return 'failed';
@@ -367,7 +369,7 @@ export async function place(c: ChatPlace, w: Where, keys: string[], recs: Recs, 
       // WHY a deletion is remembered with the version deleted: a later change made on another device is new work, and comes
       if (rec?.del && rec.v === await versionOfFile(key, source)) continue;
       if (here && equal(rec?.m, kept)) continue;
-      if (guard.blocked() || !(await realFolders(to.base, path.dirname(to.file)))) { left++; continue; }
+      if (((guard.blockedNew && !here) ? guard.blockedNew() : guard.blocked()) || !(await realFolders(to.base, path.dirname(to.file)))) { left++; continue; }
       const temp = await tempFor(c, to.file);
       try {
         // the helper notes are edited for this device, so they get a copy of their own
