@@ -463,13 +463,15 @@ describe('refusals are loud and by name', () => {
 
   it('a body that does not read, an empty name, odd characters and unknown fields are refused or cleaned', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B');
-    for (const body of [{ title: '' }, { title: 5 }, { title: 'x', extra: 1 }, { title: '​‮  ' }] as CborValue[]) {
+    for (const body of [{ title: '' }, { title: 5 }, { title: '​‮  ' }] as CborValue[]) {
       await expect(b.log.accept(encodeEntry(signEntry(a.id, { kind: 'renamed', chat: CHAT, at: 1, body })))).rejects.toMatchObject({ why: 'bad-body' });
     }
     await expect(b.log.accept(encodeEntry(signEntry(a.id, { kind: 'flag', chat: null, at: 1, body: { name: 'complete', on: true } })))).rejects.toMatchObject({ why: 'no-chat' });
     await expect(b.log.accept(encodeEntry(signEntry(a.id, { kind: 'flag', chat: CHAT, at: 1, body: { name: 'bad name!', on: true } })))).rejects.toMatchObject({ why: 'bad-body' });
     await a.log.rename(CHAT, 'He‮llo​   there'); await w.pump();
     expect((await b.log.row(CHAT)).title).toBe('Hello there');
+    await b.log.accept(encodeEntry(signEntry(a.id, { kind: 'renamed', chat: CHAT, at: Date.now(), body: { title: 'With more', extra: 1 } as CborValue, seen: (await b.log.entries(CHAT)).map((e) => e.entry.id) })));
+    expect((await b.log.row(CHAT)).title).toBe('With more');   // a field a newer build added is ignored
   });
 });
 

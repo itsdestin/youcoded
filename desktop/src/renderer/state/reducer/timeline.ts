@@ -12,6 +12,27 @@ import { reconcilePageSources } from '../page-source-anchors';
 import { addTurnUsage, mergeTotals } from '../session-totals';
 import { stopRunningBackground, stopRunningCommands } from '../cc-background';
 import { isCompactCommandEcho, markSeen, endTurn } from './shared';
+import { sameUserMessage } from './turns';
+import type { SessionChatState, TimelineEntry } from '../chat-types';
+
+/** Two devices' clocks may differ by this much when a page's line is matched to a bubble waiting here. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+/**
+ * The screen's entries without the waiting bubbles that a fill's page shows as arrived. WHY: a message whose line was recorded while this screen
+ * was not being told (the chat was started again under it) comes back only in the page, and its bubble would stay beside it, saying "Not sure".
+ */
+function withoutArrived(session: SessionChatState, page: TimelineEntry[]): TimelineEntry[] {
+  const before = session.shownBeforeReset;
+  if (!before) return session.timeline;
+  const fresh = page.flatMap((e) => (e.kind === 'user' && e.uuid && !before.has(e.uuid) ? [e] : []));
+  return session.timeline.filter((e) => {
+    if (e.kind !== 'user' || !e.pending || e.sendRefused) return true;
+    const i = fresh.findIndex((f) => f.uuid === e.boundUuid || (f.message.timestamp >= e.message.timestamp - CLOCK_SKEW_MS && sameUserMessage(e.message, f.message.content)));
+    if (i < 0) return true;
+    fresh.splice(i, 1);
+    return false;
+  });
+}
 
 // Reducer cases for rows that are not turns (prompts, cards, dividers) and older history pages.
 
@@ -160,7 +181,8 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
         : pageSess;
       next.set(action.sessionId, {
         ...session,
-        timeline: [...viewOnly.timeline.filter((e) => !(e.kind === 'system-marker' && hasMarker(session, e.marker.id))), ...session.timeline], // the filter: dividers have no uuid, so the replay would draw a live one twice
+        shownBeforeReset: undefined,
+        timeline: [...viewOnly.timeline.filter((e) => !(e.kind === 'system-marker' && hasMarker(session, e.marker.id))), ...withoutArrived(session, viewOnly.timeline)], // the filter: dividers have no uuid, so the replay would draw a live one twice
         // Page first, so live entries win.
         toolCalls: new Map([...viewOnly.toolCalls, ...session.toolCalls]),
         toolGroups: new Map([...viewOnly.toolGroups, ...session.toolGroups]),

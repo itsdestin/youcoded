@@ -5,6 +5,7 @@ import { applyCarriedMode, lastChatMode, newerRecord, type RecordedMode, type Re
 import { lastModeOf } from './chat-modes';
 import { lastTranscriptMode } from './transcript-permission-mode';
 import { findResumeBoundary } from './transcript-page-source';
+import { readableMode } from './mesh/carried-mode';
 import type { MeshDevicesUi } from './mesh/devices-ui';
 
 export interface ResumeSourceQuery {
@@ -33,7 +34,7 @@ export function resumeModeSources(q: ResumeSourceQuery, peek = false): ResumeMod
       // WHY caught here (re-review N2): an unreadable control log must not stop the other records from deciding
       try {
         const mode = ui && chat ? (await ui.settingsOf(chat)).permissionMode : undefined;
-        if (typeof mode === 'string') log = { mode, at: (await ui!.settingTimesOf(chat!)).permissionMode };
+        if (typeof mode === 'string') log = { mode: readableMode(q.native ? 'native' : 'claude', mode), at: (await ui!.settingTimesOf(chat!)).permissionMode };
       } catch (cause) { q.failed?.(cause); }
       // WHY this device's own record too (review F4): it works with the Mesh off and survives a session that was killed. Assistant chats have their own store.
       const own = q.native ? null : await lastModeOf((chat ?? `claude-code:${id}`).slice('claude-code:'.length));

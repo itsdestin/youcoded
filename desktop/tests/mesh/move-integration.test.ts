@@ -23,7 +23,7 @@ afterEach(() => { bindRemoteChats(null); bindMeshHost(null); setActiveMeshUi(nul
 describe('a message sent while a chat is being moved away', () => {
   it('an assistant chat refuses it with the same hold Claude Code chats have, naming the device, and nothing reaches the runtime', async () => {
     bindMeshHost({ chatIdForSession: (id: string) => (id === 'ns1' ? 'native:c1' : null) } as never);
-    setActiveMeshUi({ sendHeld: (c: string) => (c === 'native:c1' ? 'Desktop' : null) } as never);
+    setActiveMeshUi({ sendHeld: (c: string) => (c === 'native:c1' ? { why: 'moving', to: 'Desktop' } : null) } as never);
     const { nativeChannels } = await import('../../src/main/ipc/native');
     const send = vi.fn(() => ({ status: 'sent' }));
     const ctx = { door: 'desktop', runtime: { nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send }, records: { noteSend: () => undefined } } };
@@ -35,7 +35,7 @@ describe('a message sent while a chat is being moved away', () => {
   });
   it('a Claude Code chat\'s queue answers with the device name too, so both kinds say the same sentence', async () => {
     bindMeshHost({ chatIdForSession: () => 'claude-code:c2' } as never);
-    setActiveMeshUi({ sendHeld: () => 'Laptop' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'moving', to: 'Laptop' }) } as never);
     const { queueChannels } = await import('../../src/main/ipc/queue');
     const h = queueChannels[0].handler as (p: unknown, c: unknown) => Promise<any>;
     const out = await h({ sessionId: 's2', action: { kind: 'enqueue', queueId: '11111111-2222-4333-8444-555555555555', payload: { sendEpoch: '66666666-7777-4888-9999-aaaaaaaaaaaa', sendId: 'send-1', originalText: 'hi', displayContent: 'hi', attachments: [] } } }, { door: 'desktop' });
@@ -46,7 +46,7 @@ describe('a message sent while a chat is being moved away', () => {
 describe('the other queue actions while a chat is being moved away', () => {
   it('clear, send-now and remove are refused like a new message, so the old session does nothing more', async () => {
     bindMeshHost({ chatIdForSession: () => 'claude-code:c3' } as never);
-    setActiveMeshUi({ sendHeld: () => 'Laptop' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'moving', to: 'Laptop' }) } as never);
     const { queueChannels } = await import('../../src/main/ipc/queue');
     const h = queueChannels[0].handler as (p: unknown, c: unknown) => Promise<any>;
     for (const action of [{ kind: 'clear' }, { kind: 'send-now', itemId: 'i1' }, { kind: 'remove', itemId: 'i1' }]) {
@@ -180,33 +180,18 @@ describe('a window watching a chat that moves to another device', () => {
     x.host.watching.router.chatMoved('chat-1'); await settle();
     expect(x.rc.stateOf('host-session-1')).toBeNull();
   });
-  it('is shown the chat again when the device running it comes back with the chat as a NEW conversation (the old id is dead)', async () => {
+  it('keeps its tab when the device running it comes back with the chat under a new session id: filled again there, nothing reopened', async () => {
     const order: string[] = [];
-    const x = await world(async (version, windowId) => { order.push(`reopen ${version} in ${windowId}`); return { ok: true }; });
+    const x = await world(async (version) => { order.push(version); return { ok: true }; });
     // the device restarted and resumed the chat: it now names a different session id in its fill
     const baseOpen = x.host.chat.open.bind(x.host.chat);
     x.host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
     x.proxy.ask(); await settle(); await settle();
-        expect(order).toEqual(['reopen chat-1 in 7']);
-    expect(x.rc.owns('host-session-1')).toBe(false);
-  });
-  it('a device that restarts and resumes the SAME conversation brings the tab back: the window is shown the chat again through the real watch (which the app reuses while it is live)', async () => {
-    const holder: { x?: Awaited<ReturnType<typeof world>> } = {};
-    const x = await world(async () => {
-      const w = holder.x!;
-      // the app's own "show it again": a watch of the same conversation (the client hands back the SAME live watch if the old one is still open)
-      const showing = w.rc.show(w.watcher.watching.client.watch(w.host.hex, 'chat-1'), {}); await settle();
-      const out = await Promise.race([showing, new Promise<{ ok: false; reason: string }>((r) => setTimeout(() => r({ ok: false, reason: 'never-filled' }), 1500))]);
-      return out.ok ? { ok: true as const } : { ok: false as const, reason: out.reason };
-    }, { repointSlowTries: 0 });
-    holder.x = x;
-    // the device restarted: the same conversation now runs under a NEW session id there
-    const baseOpen = x.host.chat.open.bind(x.host.chat);
-    x.host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
-    x.proxy.ask(); for (let i = 0; i < 8; i++) await settle();
-    expect(x.rc.owns('host-session-2')).toBe(true);
-    expect(x.rc.owns('host-session-1')).toBe(false);
-    expect(x.rc.stateOf('host-session-2')?.state).toBe('live');
+    expect(order).toEqual([]);
+    expect(x.rc.owns('host-session-1')).toBe(true);
+    expect(x.sent.some((m) => m.channel === IPC.SESSION_REFILL && m.args[0] === 'host-session-1')).toBe(true);
+    expect(x.sent.some((m) => m.channel === IPC.SESSION_DESTROYED)).toBe(false);
+    expect((x.rc.open('host-session-1', 7) as any).hostSessionId).toBe('host-session-1');
   });
   it('the first fill after the device comes back is shown to the window (it is not swallowed as "the first fill"), with no reopen', async () => {
     const order: string[] = [];
@@ -262,14 +247,5 @@ describe('a window watching a chat that moves to another device', () => {
     expect(await typed).toMatchObject({ status: 'unknown' });
     const told = x.sent.filter((m) => m.channel === IPC.SESSION_WATCH_STATE).map((m) => m.args[0] as any).filter((e) => e.inDoubt);
     expect(told).toEqual([expect.objectContaining({ sessionId: 'host-session-2', inDoubt: ['s-pending'] })]);
-  });
-  it('a re-point that gives up is logged and the view says it is not connected, even when the trigger was a refill under a new id', async () => {
-    const x = await world(async () => ({ ok: false, reason: 'device-offline' }));
-    const base = x.host.chat.open.bind(x.host.chat);
-    x.host.chat.open = async (v: string) => { const o = await base(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
-    x.proxy.ask(); await settle(); await settle();
-    expect(x.rc.owns('host-session-1')).toBe(true);
-    expect(x.rc.stateOf('host-session-1')?.state).toBe('not-hosted');
-    expect(x.logs.some((l) => l.includes('gave up'))).toBe(true);
   });
 });

@@ -38,7 +38,7 @@
 // ignored and cost the sender its connection (and, before confirmation, one try).
 import { LABEL, concat, ctEqual, hkdfSha256, hmacSha256, random, requireLen, sha256, toBuf, toHex, u32, u64, utf8, type Bytes } from './bytes';
 import { aeadOpen, aeadSeal } from './aead';
-import { CborValue, asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys } from './cbor';
+import { CborValue, asArray, asBytes, asMap, asText, asUint, decode, encode } from './cbor';
 import { CPace, calculateGenerator } from './cpace';
 import { MeshCryptoError } from './errors';
 import { fingerprintFor, deviceIdFor, INSPECT_CUSTOM, requireAgreeKey, signWith, verifySig, type DeviceIdentity } from './identity';
@@ -136,7 +136,6 @@ function open(key: Bytes, sid: Bytes, dir: string, n: number, ct: Buffer): CborV
 }
 const readReveal = (v: CborValue): Buffer => {
   const m = asMap(v, 'reveal');
-  onlyKeys(m, ['n'], 'reveal');
   return asBytes(m.n, 'nonce', SAS_NONCE_BYTES);
 };
 // Proofs of possession are bound to THIS session through a hash of the PAKE output, so a signed blob cannot be reused elsewhere.
@@ -245,13 +244,11 @@ const countsValue = (c: HoldingCounts | null): CborValue => (c ? { chats: c.chat
 function readCounts(v: unknown): HoldingCounts | null {
   if (v === null || v === undefined) return null;
   const m = asMap(v, 'counts');
-  onlyKeys(m, ['chats', 'projects'], 'counts');
   return { chats: asUint(m.chats, 'chats', 1e9), projects: m.projects === null ? null : asUint(m.projects, 'projects', 1e9) };
 }
 const readSummaries = (v: unknown): DeviceSummary[] =>
   asArray(v, 'devices', MAX_SET_DEVICES * 2).map((x) => {
     const m = asMap(x, 'device');
-    onlyKeys(m, ['id', 'name', 'platform', 'fingerprint'], 'device');
     return { id: toHex(asBytes(m.id, 'id', 16)), name: sanitizeDeviceName(asText(m.name, 'name', 200)), platform: sanitizePlatform(asText(m.platform, 'platform', 200)), fingerprint: asText(m.fingerprint, 'fingerprint', 16) };
   });
 const summariesValue = (d: DeviceSummary[]): CborValue => d.map((x) => ({ id: Buffer.from(x.id, 'hex'), name: x.name, platform: x.platform, fingerprint: x.fingerprint }));
@@ -401,7 +398,6 @@ export class Existing {
       if (!this.budgetLeft()) return [msg('closed')];
       let Y: Buffer;
       try {
-        onlyKeys(m, ['t', 'Y'], 'pake1');
         Y = asBytes(m.Y, 'Y', 32);
       } catch (e) {
         if (e instanceof MeshCryptoError) this.fail('bad pake1'); // a malformed attempt at the code costs a try
@@ -435,7 +431,6 @@ export class Existing {
     if (!c) return []; // out of order or injected: ignored, not counted
 
     if (t === 'cN' && c.stage === 'await-confirm') {
-      onlyKeys(m, ['t', 'mac'], 'cN');
       const mac = asBytes(m.mac, 'mac', 32);
       if (!this.budgetLeft()) {
         this.#conns.delete(conn);
@@ -458,9 +453,7 @@ export class Existing {
     }
 
     if (t === 'hello' && c.stage === 'await-hello') {
-      onlyKeys(m, ['t', 'ct'], 'hello');
       const hi = asMap(open(c.k.kNE, c.sid, 'N2E', 0, asBytes(m.ct, 'ct')), 'hello body');
-      onlyKeys(hi, ['name', 'platform', 'signKey', 'agreeKey', 'pop', 'commit', 'merge'], 'hello body');
       const n = {
         name: sanitizeDeviceName(asText(hi.name, 'name', 200)),
         platform: sanitizePlatform(asText(hi.platform, 'platform', 200)),
@@ -476,7 +469,6 @@ export class Existing {
       if (hi.merge !== undefined && hi.merge !== null) {
         // the joining device's own set (its signed roster log) rides in the sealed hello; it is read and verified here, never taken on its word
         const mm = asMap(hi.merge, 'merge');
-        onlyKeys(mm, ['roster', 'counts'], 'merge');
         const entries = asArray(mm.roster, 'roster', MAX_ROSTER_ENTRIES).map((v) => parseEntryValue(v));
         let v: RosterVerifier | null = null;
         try { v = verifyRosterLog(entries); } catch { v = null; }
@@ -494,7 +486,6 @@ export class Existing {
     }
 
     if (t === 'reveal' && c.stage === 'await-reveal' && c.commitN && c.pending) {
-      onlyKeys(m, ['t', 'ct'], 'reveal');
       const nonceN = readReveal(open(c.k.kNE, c.sid, 'N2E', 1, asBytes(m.ct, 'ct')));
       // WHY: a nonce that does not hash to the earlier commitment means the number could have been chosen after the fact.
       if (!ctEqual(sasCommit('N', nonceN), c.commitN)) throw new MeshCryptoError('auth-failed', 'matching number commitment');
@@ -531,9 +522,7 @@ export class Existing {
     }
     if (t === 'agree' && c.stage === 'await-agree' && c.pending) {
       // The joining person said yes too. WHY only now does anything secret leave: both people have seen both device lists and both agreed.
-      onlyKeys(m, ['t', 'ct'], 'agree');
       const a = asMap(open(c.k.kNE, c.sid, 'N2E', 2, asBytes(m.ct, 'ct')), 'agree body');
-      onlyKeys(a, ['yes'], 'agree body');
       if (a.yes !== true) throw new MeshCryptoError('malformed', 'agree');
       this.#conns.delete(conn);
       if (this.#now() > c.pending.deadline) return [msg('closed')];
@@ -764,7 +753,6 @@ export class NewDevice {
       return this.failWith('refused:' + why);
     }
     if (t === 'pake2' && this.stage === 'await-pake2') {
-      onlyKeys(m, ['t', 'Y'], 'pake2');
       const isk = this.#cp.finish({ Y: asBytes(m.Y, 'Y', 32), AD: Buffer.alloc(0) });
       if (!isk) return this.failWith('low-order');
       this.#isk = isk;
@@ -776,7 +764,6 @@ export class NewDevice {
       return [cN];
     }
     if (t === 'cE' && this.stage === 'await-cE' && this.#k && this.#isk) {
-      onlyKeys(m, ['t', 'mac', 'commit'], 'cE');
       if (!ctEqual(asBytes(m.mac, 'mac', 32), confirmMac(this.#k.kcE, 'E'))) return this.failWith('E failed confirmation');
       this.#commitE = asBytes(m.commit, 'commit', 32);
       this.#tr.add('cE', bytes);
@@ -790,9 +777,7 @@ export class NewDevice {
       return [out];
     }
     if (t === 'reveal' && this.stage === 'await-reveal' && this.#k && this.#commitE) {
-      onlyKeys(m, ['t', 'ct'], 'reveal');
       const body = asMap(open(this.#k.kEN, this.#sid, 'E2N', 0, asBytes(m.ct, 'ct')), 'reveal');
-      onlyKeys(body, ['n', 'name'], 'reveal');
       const nonceE = asBytes(body.n, 'nonce', SAS_NONCE_BYTES);
       if (body.name !== undefined) this.#peerName = sanitizeDeviceName(asText(body.name, 'name', 200));
       // WHY: E's nonce must hash to the commitment E sent BEFORE it saw ours; otherwise the number is not trustworthy.
@@ -802,9 +787,7 @@ export class NewDevice {
       return [msg('reveal', { ct: seal(this.#k.kNE, this.#sid, 'N2E', 1, { n: this.#hooks?.revealNonce ?? this.#nonceN }) })];
     }
     if (t === 'offer' && this.stage === 'await-offer' && this.#k) {
-      onlyKeys(m, ['t', 'ct'], 'offer');
       const o = asMap(open(this.#k.kEN, this.#sid, 'E2N', 1, asBytes(m.ct, 'ct')), 'offer body');
-      onlyKeys(o, ['setId', 'devices', 'counts', 'total'], 'offer body');
       this.#offer = { setId: toHex(asBytes(o.setId, 'setId', 32)), devices: readSummaries(o.devices), counts: readCounts(o.counts), total: asUint(o.total, 'total', 1e6) };
       this.stage = 'await-agree'; // waits for THIS device's person: agree(true | false)
       return [];
@@ -812,7 +795,6 @@ export class NewDevice {
     if (t === 'declined' && (this.stage === 'await-welcome' || this.stage === 'await-offer' || this.stage === 'await-agree')) return this.failWith('declined');
     if (t === 'welcome' && this.stage === 'await-welcome' && this.#k && this.#isk) {
       const w = asMap(open(this.#k.kEN, this.#sid, 'E2N', 2, asBytes(m.ct, 'ct')), 'welcome');
-      onlyKeys(w, ['setId', 'roster', 'secrets', 'stmts', 'signKey', 'agreeKey', 'pop'], 'welcome');
       return this.finishWelcome(w);
     }
     return [];

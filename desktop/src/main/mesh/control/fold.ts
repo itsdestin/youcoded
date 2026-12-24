@@ -26,7 +26,7 @@ export interface ChatControl {
   titleSource: 'renamed' | 'summary' | null;
   /** When the winning `renamed` entry was made; 0 for a generated name. */
   titleAt: number;
-  summary: { title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null } | null;
+  summary: { title: string | null; projectId: string | null; projectDir?: string; projectRel?: string; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null } | null;
   /** Latest value of each flag ever set (`complete`, ...). A flag that was switched off reads false. */
   flags: Record<string, boolean>;
   /** The signed time of the entry behind each folded flag. */
@@ -86,9 +86,6 @@ export const inPast = (c: Closed, older: number, newer: number): boolean => (c.a
  * WHY byTime for names (two renames made without seeing each other used to resolve by entry id, which is random, so "my rename vanished" depended on luck): `at` is a tie-break for CONCURRENT edits only.
  * Correctness never rests on clocks: what an edit had seen is checked first, and the writer's hybrid clock (control-log.ts make: at is at least 1 more than every entry it saw) means a device with a wrong clock can win only races, never beat an edit made after seeing it.
  */
-// WHY no format gate for the by-time rename tie-break (review: an older build breaks the same tie by entry id, so two builds could show different titles for two concurrent renames): the rule arrived with chat-name sync, in the same
-// unreleased line as the whole control log, so no released build exists that lacks it; every build that can read a chat's names also applies it, and they all pick the same winner. Gating it on a `format` entry would also make
-// older dev builds say "update needed" for a chat they could otherwise read. If a build WITHOUT this rule is ever released, the gate to add is a `format` entry (decide.ts already folds `minAppVersion`) written with the first rename.
 function latest(c: Closed, candidates: number[], byTime = false): number | null {
   let best: number | null = null;
   for (const i of candidates) {
@@ -158,7 +155,7 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
     title,
     titleSource: renamed ? 'renamed' : summary?.title ? 'summary' : null,
     titleAt: renamedIdx === null ? 0 : foldAt(c.list[renamedIdx].entry.at),
-    summary: summary ? { title: summary.title, projectId: summary.projectId, projectName: summary.projectName, lastLineAt: summary.lastLineAt, lines: summary.lines, replyEndLines: summary.replyEndLines, model: summary.model } : null,
+    summary: summary ? { title: summary.title, projectId: summary.projectId, ...(summary.projectDir === undefined ? {} : { projectDir: summary.projectDir, projectRel: summary.projectRel ?? '' }), projectName: summary.projectName, lastLineAt: summary.lastLineAt, lines: summary.lines, replyEndLines: summary.replyEndLines, model: summary.model } : null,
     flags, flagsAt,
     segment: segment ? { segment: segment.segment, previousHead: segment.previousHead } : null,
     settings, settingsAt,

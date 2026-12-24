@@ -6,6 +6,7 @@ import type { MoveHostApp, NewChatStart, SignInRefusal } from './mesh/move-bridg
 import type { MeshNewChatOffer, MeshNewChatWish } from '../shared/mesh-devices-types';
 import { NO_FOLDER_CWD } from '../shared/no-folder';
 import { meshHost } from './mesh/watch/app-bridge';
+import { tellUpdateNeeded } from './ipc/watched';
 import { resolveChatModel, type HostModels } from './host-models';
 import type { ModelBinding } from '../shared/provider-types';
 import { kindOfChatId, providerOfKind, byKind, type MeshChatKind } from '../shared/mesh-chat-kind';
@@ -147,6 +148,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     offersProject: (project) => (d.projects?.() ?? []).some((f) => f.path === project),
     startNewChat,
     hasSession: (chat) => sessionOf(chat) !== null,
+    needsUpdate: (chat) => { const s = sessionOf(chat); if (s) tellUpdateNeeded(s, chat); },
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
     // WHY every live session and not only mesh chats: a reply being written on this device is lost if it sleeps, whoever is watching (mesh/awake.ts)
     anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),

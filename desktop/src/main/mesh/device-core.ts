@@ -22,6 +22,7 @@ import { type DeviceIdentity } from './crypto/identity';
 import { openSecret, sealSecretTo } from './crypto/keygen';
 import { newSetSecret } from './crypto/keys';
 import { encodeStatement, parseStatement, removedKey, secretMatches, signStatement, verifyStatement, type GenStatement } from './crypto/generation';
+import { FRAME_VERSION } from './crypto/frames';
 import { makeHelloEntry, seenForNextEntry, type SignedEntry } from './crypto/roster';
 import { MeshRosterRejected, type RosterStore } from './roster-store';
 import type { CborValue } from './crypto/cbor';
@@ -173,12 +174,15 @@ export class DeviceCore {
     const send = this.o.roster.entries.filter((e) => !known.some((h) => h.equals(e.id) || (v?.happenedBefore(e.id, h) ?? false))).slice(0, MAX_REPLY_ENTRIES);
     return { want, send };
   }
-  /** After joining: sign the first entry of our own (once). Null when there is nothing to do. */
-  async ensureHello(now: number): Promise<SignedEntry | null> {
+  /** After joining, and again after an update that raised the message version: sign an entry of our own saying which version this device speaks. Null when there is nothing to do. */
+  async ensureHello(now: number, frames: number = FRAME_VERSION): Promise<SignedEntry | null> {
     const r = this.o.roster;
-    if (r.size === 0 || r.confirmedIds().has(this.me) || !r.activeDevices().some((d) => toHex(d.deviceId) === this.me)) return null;
-    if (r.entries.some((e) => e.kind === 'hello' && e.device.equals(this.o.identity.deviceId))) return null;
-    const e = makeHelloEntry(this.o.identity, seenForNextEntry(r.entries, this.o.identity.deviceId), now);
+    if (r.size === 0 || !r.activeDevices().some((d) => toHex(d.deviceId) === this.me)) return null;
+    const stated = (r.verified as import('./crypto/roster').RosterVerifier | null)?.statedFrames().get(this.me);
+    const said = r.entries.some((e) => e.kind === 'hello' && e.device.equals(this.o.identity.deviceId));
+    // WHY 2: the version every build spoke before it was stated
+    if ((said || r.confirmedIds().has(this.me)) && (stated ?? 2) >= frames) return null;
+    const e = makeHelloEntry(this.o.identity, seenForNextEntry(r.entries, this.o.identity.deviceId), now, frames);
     await r.append(e);
     return e;
   }

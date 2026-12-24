@@ -52,7 +52,7 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
       sessionId: r.chatId.slice(sep + 1),
       title: r.title, ...(r.titleIsRename ? { titleIsRename: true as const } : {}), cwd: r.project, lastUsedMs: r.lastUsedMs, ...(r.lastMessageMs != null ? { lastMessageMs: r.lastMessageMs } : {}), model: r.model, runtime: r.runtime,
       device: r.hostDevice, deviceName: isThis ? (d.names.get(d.self) ?? UNKNOWN_NAME) : (r.hostDeviceName ?? d.names.get(r.hostDevice) ?? UNKNOWN_NAME),
-      isThisDevice: isThis, deviceOnline: hostOn, ...(r.needsContinue ? { needsContinue: r.needsContinue } : {}),
+      isThisDevice: isThis, deviceOnline: hostOn, ...(r.needsContinue ? { needsContinue: r.needsContinue } : {}), ...(r.updateNeeded ? { updateNeeded: true as const } : {}),
       contents, bytesHere, bytesTotal,
       ...(Object.keys(r.flags ?? {}).length > 0 ? { flags: r.flags } : {}),
       ...(r.empty ? { empty: true as const, ...(r.over ? { over: true as const } : {}) } : {}),

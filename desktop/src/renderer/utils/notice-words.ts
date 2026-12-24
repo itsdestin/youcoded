@@ -98,6 +98,7 @@ export const SEND_HELD_BACK = {
   'picture-unreadable': `A picture couldn't be read. ${MESSAGE_NOT_SENT}`,
   'pictures-too-large': `These pictures are too large to send together. ${MESSAGE_NOT_SENT}`,
   refused: CHAT_COULDNT_TAKE_MESSAGE,
+  'update-needed': 'Update YouCoded to keep using this chat.',
   'card-waiting': 'Antigravity is waiting for your answer on a card. Answer it first, then send your message.',
   'signed-out': `Antigravity says you are not signed in. ${MESSAGE_NOT_SENT}`,
 } as const;

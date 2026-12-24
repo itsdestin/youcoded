@@ -5,6 +5,7 @@
 //
 // Every send carries an id the screen makes up (`newSendId`). The computer's record notes the ids it received, so a screen that loses its connection
 // mid-send can ask afterwards whether the message arrived (state/send-reconcile.ts) instead of guessing. It is NEVER resent by itself.
+import { isUpdateNeededTab } from './update-needed-tabs';
 import { noteSendFailed } from './chat-notice-store';
 import type { ChatAction, SessionChatState } from './chat-types';
 import type { NativeSendResult, SessionProvider } from '../../shared/types';
@@ -23,7 +24,7 @@ import { raiseNotice } from './raise-notice';
 import { appendDraft, isGone, tabShowing } from './chat-draft';
 import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
-import { onLateDelivered } from './watch-state';
+import { isWatchedChat, onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
 import { noteSendRefused } from './send-refusal-log';
 import { rememberMySend } from './take-back';
@@ -124,7 +125,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // back by an older unconfirmed one; that one is settled by asking the queue once this send is on its way.
     // WHY (run 19, rig F7: Enter on the old tab after its session had ended, before the watch tab was named, lost the words): a tab the engine has ended has no session to take a message. The ordinary "no queue, use the terminal" fallback below would write to a session
     // that no longer exists, and the bubble would say sent. It is refused like any send in a chat that is moving: the words go back in the box (they follow the tab to its replacement) with the usual sentence.
-    if (isGone(o.sessionId)) throw new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false, true);
+    if (isGone(o.sessionId)) throw new QueueSendNotice(isUpdateNeededTab(o.sessionId) ? SEND_HELD_BACK['update-needed'] : CHAT_COULDNT_TAKE_MESSAGE, false, true);
     request=pendingQueueSend(o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends);
     // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
@@ -150,6 +151,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     rememberMySend(request.payload.sendId,request.payload.originalText,request.payload.attachments); // a Stop may hand these words back
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
+    if (result.status === 'queued' && result.duplicate) undraw(); // the running device had it already: the chat shows its one copy
     if (result.status === 'queued') {clearNotSent(o.sessionId);clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
     if (result.status === 'unavailable') throw new QueueSendNotice(MESSAGE_UNSURE, true);
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
@@ -161,7 +163,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     const heldFor = (result as { heldFor?: string }).heldFor;
     if (heldFor) throw new QueueSendNotice(movingSentence(heldFor), false, true);
     const why = (result as { notSent?: { reason?: string } }).notSent?.reason;
-    const watchedSentence = why === 'too-big' ? SEND_HELD_BACK['too-big'] : why === 'attachment-refused' || why === 'mention-refused' ? SEND_HELD_BACK['not-allowed'] : undefined;
+    const watchedSentence = why === 'too-big' ? SEND_HELD_BACK['too-big'] : why === 'update-needed' ? SEND_HELD_BACK['update-needed'] : why === 'attachment-refused' || why === 'mention-refused' ? SEND_HELD_BACK['not-allowed'] : undefined;
     throw result.status === 'rejected'
       ? new QueueSendNotice(watchedSentence ?? CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
@@ -257,7 +259,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
   // WHY (native chats, same gap as Claude Code chats: a tab the engine has ended while the chat moves has no session to take a message): refused as moving, nothing is written, the caller puts the words back. Same rule as sendViaHostQueue.
-  if (isGone(o.sessionId)) return { status: 'failed', result: { status: 'failed', reason: 'moving' }, sendId };
+  if (isGone(o.sessionId)) return { status: 'failed', result: { status: 'failed', reason: isUpdateNeededTab(o.sessionId) ? 'update-needed' : 'moving' }, sendId };
   if (o.provider === 'antigravity') return sendToAntigravity(o, sendId);
   if (o.instant && !o.replaceSendId) return sendToNativeNow(o, sendId);
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };
@@ -326,6 +328,7 @@ async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<Nativ
     return { status: 'unsure', sendId };
   }
   if (!result || result.status === 'failed') { dropRow(); return { status: 'failed', result, sendId }; }
+  if (result.status === 'queued' && result.duplicate) { dropRow(); return { status: 'sent', sendId }; }
   // WHY settle, not drop: dropping on the answer left NO bubble if the recorded line had not been drawn yet (batched, or a slow remote screen).
   // If the line already took the row this is a no-op; if not, the row becomes the pending bubble and the line confirms it when it arrives.
   o.dispatch({ type: 'QUEUED_MESSAGE_SETTLED', sessionId: o.sessionId, queueId, sendId, content: o.content, timestamp: Date.now(), attachments: o.paths });
@@ -486,7 +489,9 @@ export function sendAgain(args: {
   const notify = args.onToast ?? announce;
   if (window.claude.session.canSend?.() === false) { notify('Not connected — the original message is still here.'); return; }
   const { ptyText, paths } = splitSentContent(args.content, args.attachments);
-  const base: OutgoingSend = { sessionId: args.sessionId, provider: args.provider, ptyText, content: args.content, paths, dispatch: args.dispatch, replaceSendId: args.sendId };
+  const base: OutgoingSend = { sessionId: args.sessionId, provider: args.provider, ptyText, content: args.content, paths, dispatch: args.dispatch, replaceSendId: args.sendId,
+    // WHY the SAME id for a chat another device runs: that device may have the message although this one never heard so, and takes each id once
+    ...(isWatchedChat(args.sessionId) ? { sendId: args.sendId } : {}) };
   if (sendsThroughNativeChannel(args.provider)) {
     const key = JSON.stringify([args.sessionId, args.sendId]);
     if (pendingRetries.has(key)) return;

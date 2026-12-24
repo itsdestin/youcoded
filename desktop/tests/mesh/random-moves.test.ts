@@ -2,6 +2,7 @@
 //   MESH_SIM_FROM=1000 MESH_SIM_COUNT=500 nice -n 15 npx vitest run tests/mesh/random-moves.test.ts      (from desktop/)
 // MESH_SIM_FOCUS=say,move,offline,online narrows the steps to look hard at one area.
 // A failure prints its seed and the shortest list of steps that still fails. MESH_SIM_SEED=123 replays one and prints what every device shows after each step.
+import { dropTmp } from './helpers';
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
@@ -94,7 +95,7 @@ describe('random moves between devices', () => {
     for (const seed of seeds) {
       const seq = { ...sequence(seed, env.MESH_SIM_FOCUS?.split(',')), ...(env.MESH_SIM_KIND ? { kind: env.MESH_SIM_KIND as 'claude' | 'native' } : {}) };
       try {
-        await run(seq, env.MESH_SIM_SEED ? say : undefined); clean++;
+        await run(seq, env.MESH_SIM_SEED ? say : undefined); clean++; dropTmp();   // a failed seed's folders stay until the test ends
       } catch (first) {
         // wrong clocks must change nothing: the same steps with right clocks say whether they were the cause
         let e = first;

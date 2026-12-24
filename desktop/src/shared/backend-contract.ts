@@ -22,7 +22,7 @@ import type {
 import type { SessionInfo, TranscriptEvent } from './types';
 import type { MarketplaceChannelTypes, SkillsBridge, MarketplaceBridge, FirstRunBridge } from './marketplace-channel-types';
 import type { SyncChannelTypes } from './sync-channel-types';
-import type { SessionChannelTypes } from './session-channel-types';
+import type { SessionChannelTypes, SessionEnd } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
 import type { ModelsChannelTypes } from './models-channel-types';
@@ -908,7 +908,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
    *  A function answers from the running device (undefined = not a watched chat, so the handler runs); 'watch-call' = the screen asks that device itself (mesh:watch-call), so nothing is forwarded here. */
   watched?: 'watch-call' | ((payload: Payload, channel: string) => unknown);
   /** While this device's chat takes no message (it is being moved away, or needs "Continue here") the handler does not run; `answer` is what the caller is told instead (`to` is '' when no device is taking it). `when` narrows it to the payloads that would change the chat (default: all). */
-  holdWhileMoving?: { answer: (to: string, payload: Payload) => unknown; when?: (payload: Payload) => boolean; /** still goes through in a chat that waits for "Continue here" */ alsoWhenClosed?: (payload: Payload) => boolean };
+  holdWhileMoving?: { answer: (to: import('./mesh-devices-types').SendHold, payload: Payload) => unknown; when?: (payload: Payload) => boolean; /** still goes through in a chat that waits for "Continue here" */ alsoWhenClosed?: (payload: Payload) => boolean };
 }
 
 /** Every table channel's request and response, read by both the table entry and window.claude, so no side can disagree.
@@ -1005,7 +1005,7 @@ interface SessionBridge {
   onRefill(cb: (sessionId: string) => void): () => void;
   /** Mesh watching: the connection state of a chat this window shows but another device runs (connecting / live / host-offline / ...). Data only. */
   onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string }) => void): () => void;
-  destroy(sessionId: string, opts?: { userClose?: boolean }): Promise<boolean>;
+  destroy(sessionId: string, what: SessionEnd): Promise<boolean>;
   list(): Promise<any[]>;
   /** False on a remote client whose connection is down; always true on desktop. */
   canSend(): boolean;

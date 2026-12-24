@@ -118,6 +118,29 @@ export function addFolder(folderPath: string, nickname: string | undefined, file
   return entry;
 }
 
+/** A folder device sync shares must be on the list. Adds it unless it already shows there (under any spelling); returns how to take that entry off again, or null. */
+export async function listSharedFolder(folderPath: string, file?: string): Promise<(() => void) | null> {
+  const real = (p: string): Promise<string> => fs.promises.realpath(p).then(pathKey, () => pathKey(path.resolve(p)) /* benign: not there */);
+  const [wanted, ...listed] = await Promise.all([folderPath, ...listPickerFolders(file).map((f) => f.path)].map(real));
+  if (listed.includes(wanted)) return null;
+  addFolder(folderPath, undefined, file);
+  return () => { removeFolder(folderPath, file); };
+}
+
+/** "Remove" from the list. `stop` ends the folder's syncing; `shared` says whether device sync holds that real folder. */
+export async function removeListedFolder(folderPath: string, sync: { stop(folder: string): Promise<void>; shared(real: string): boolean }, file?: string): Promise<boolean> {
+  // WHY a shortcut is only dropped: the person removed the shortcut, not the folder it points to
+  const link = await fs.promises.lstat(folderPath).then((st) => st.isSymbolicLink(), () => false /* benign: not there */);
+  if (!link) await sync.stop(folderPath);
+  const removed = removeFolder(folderPath, file);
+  if (link) {
+    const real = await fs.promises.realpath(folderPath).catch(() => null /* benign: a broken shortcut */);
+    // nothing may sync unlisted, and the shortcut may have been its only entry
+    if (real && sync.shared(real)) await listSharedFolder(real, file);
+  }
+  return removed;
+}
+
 export function removeFolder(folderPath: string, file?: string): boolean {
   const folders = readFoldersForUpdate(file);
   // pathKey: Project View passes `c:\…` while the store holds `C:\…`.

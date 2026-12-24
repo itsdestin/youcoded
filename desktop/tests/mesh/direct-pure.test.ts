@@ -219,8 +219,9 @@ describe('direct messages: strict parsing of what a peer sends', () => {
     for (const a of [{ t: 'hold', i: 3, g: 'roster', s: 'ab', n: 9, l: true, f }, { t: 'ack', i: 3, r: 'kept' }, { t: 'pass', g: 'g', f }, { t: 'ping' }] as const) expect(parseAsk(encodeAsk(a))).toEqual(a);
   });
   it('anything malformed throws (wrong type, extra key, long group, unknown kind, junk bytes) and never anything else', () => {
-    const bad: CborValue[] = [{ t: 'hold' }, { t: 'ping', extra: 1 }, { t: 'pass', g: 'x'.repeat(101), f: Buffer.alloc(1) }, { t: 'ack', i: 1, r: 'maybe' }, { t: 'nope' }, 5, 'x', null, [1], { t: 'hold', i: -1, g: 'g', s: 's', n: 1, l: true, f: Buffer.alloc(1) }, { t: 'hold', i: 1, g: 'g', s: 's', n: 1, l: 'yes', f: Buffer.alloc(1) }];
+    const bad: CborValue[] = [{ t: 'hold' }, { t: 'pass', g: 'x'.repeat(101), f: Buffer.alloc(1) }, { t: 'ack', i: 1, r: 'maybe' }, { t: 'nope' }, 5, 'x', null, [1], { t: 'hold', i: -1, g: 'g', s: 's', n: 1, l: true, f: Buffer.alloc(1) }, { t: 'hold', i: 1, g: 'g', s: 's', n: 1, l: 'yes', f: Buffer.alloc(1) }];
     for (const b of bad) expect(() => parseAsk(encode(b))).toThrow();
+    expect(parseAsk(encode({ t: 'ping', extra: 1 }))).toEqual({ t: 'ping' });   // a newer build's field
     for (let n = 0; n < 200; n++) { const junk = Buffer.alloc(n % 40 + 1); for (let i = 0; i < junk.length; i++) junk[i] = (n * 31 + i * 17) & 255; try { parseAsk(junk); } catch (e) { expect(e).toBeInstanceOf(Error); } }
   });
 });

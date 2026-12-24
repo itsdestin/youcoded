@@ -21,7 +21,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -200,7 +200,8 @@ export class MeshDevicesUi {
     // WHY a removed device lands on the not-paired view: it is no longer one of the person's devices, and its list would otherwise show itself and the others as if nothing happened.
     const inSet = svc.inSet() && !svc.removedHere();
     const online = new Set(inSet ? await svc.devicesOnline() : []);
-    const { rows } = this.rows(online);
+    const unusable: Set<string> = new Set([...(svc.unusableDevices?.() ?? []), ...(svc.newerDevices?.() ?? [])]);
+    const rows = this.rows(online).rows.map((r): MeshDeviceRow => (unusable.has(r.id) && !r.isThis ? { ...r, updateNeeded: true } : r));
     return {
       on: true, inSet, relay: st.relay,
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
@@ -429,6 +430,7 @@ export class MeshDevicesUi {
   async newChatOffer(device: string): Promise<MeshNewChatOfferResult> {
     const engine = this.#svc.newChats;
     if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    if (this.#svc.unusableDevices?.().has(device)) return { ok: false, reason: 'update-needed' };
     if (!(await this.#svc.devicesOnline()).includes(device)) return { ok: false, reason: 'device-offline' };
     const r = await engine.offer(device);
     return r.ok ? { ok: true, offer: r.offer } : { ok: false, reason: r.reason };
@@ -437,6 +439,7 @@ export class MeshDevicesUi {
   async startChatOn(device: string, request: string, wish: unknown, windowId?: number): Promise<MeshNewChatStartResult> {
     const engine = this.#svc.newChats; const app = meshWatcher();
     if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    if (this.#svc.unusableDevices?.().has(device)) return { ok: false, reason: 'update-needed' };
     const checked = newChatWish(wish);
     if (!checked) return { ok: false, reason: 'bad-request' };
     if (!app) return { ok: false, reason: 'not-available' };
@@ -485,7 +488,8 @@ export class MeshDevicesUi {
   async chatElsewhere(kind: MeshChatKind, conversationId: string): Promise<string | null> {
     if (!this.#svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
-    return (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
+    // WHY a chat saying "update" is refused too: this build cannot tell who runs it, and a second start would give it two writers
+    return (await this.#svc.needsUpdate(chat)) || (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
   }
   /** The window's start came up (see MeshService.sessionAppeared). */
   sessionAppeared(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
@@ -545,6 +549,7 @@ export class MeshDevicesUi {
       chatId = svc.chatOfVersion(version) ?? undefined;
     }
     if (!chatId) return fail('chat-not-found');
+    if (svc.chatNeedsUpdate?.(chatId)) return fail('update-needed');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
     // a model picked here is kept for this chat, so the questions that follow are asked and answered about it
     const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
@@ -771,7 +776,7 @@ export class MeshDevicesUi {
     if (!chat) return { failure: { reason: 'chat-not-found' } };
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
-    if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
+    if (!target || (target.isThis && !allowSelf) || target.pending || svc.unusableDevices?.().has(target.id)) return { failure: { reason: 'not-an-active-device' } };
     if (!target.online && !target.isThis) return { failure: { reason: 'device-offline' } };
     return { chat, target };
   }
@@ -919,7 +924,7 @@ export class MeshDevicesUi {
     return { ok: true, removed, pending };
   }
   /** Is a chat being moved away from this device right now? The app's send paths ask: null = no, otherwise the device's name for "Moving this chat to <name>". */
-  sendHeld(chat: string): string | null { return this.#svc.sendHeld(chat); }
+  sendHeld(chat: string): SendHold | null { return this.#svc.sendHeld(chat); }
   /** The name of one of this person's devices (hex id), or null when it is not one. Used to say which device answered a permission request. */
   /** Destin, watching deck W-13: full parity. Watch another conversation of a chat's host (the new one after a /clear), as `openChat` does for a chat from the list. */
   /** A rename / flag made from another device lands in the control log, so every device's Resume list shows it (the same entries a rename made here would write). Throws by name when the log is not running. */

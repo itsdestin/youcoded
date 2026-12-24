@@ -130,8 +130,11 @@ const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>()
  * WHY the mark names the OPEN it closes (`instance`): a device ends a chat only if its running open is the one named, so a close can never end a newer open, however late it arrives.
  * A failed note is logged, never a failed close: the tab closes either way. A close whose open is not known travels nowhere (when in doubt, leave the chat open).
  */
-async function closeSession(sessionId: string, userClose: boolean): Promise<boolean> {
-  const ui = userClose ? activeMeshUi() : null; const w = remoteChats();
+async function closeSession(sessionId: string, userClose: boolean, only?: 'view' | 'running'): Promise<boolean> {
+  const ui = userClose ? activeMeshUi() : null;
+  // WHY (a built-in chat keeps one id on every device): ending the view of a chat must never end the chat running here, and the reverse. `only: 'running'` does not see a view at all; a view that is already gone leaves nothing to end.
+  if (only === 'view' && !remoteChats()?.owns(sessionId)) return true;
+  const w = only === 'running' ? null : remoteChats();
   // WHY read before the teardown: the chat id and open of a live session are only known while it lives.
   const watched = w?.owns(sessionId) ?? false;
   const watchedVersion = watched ? w!.versionOf(sessionId) : null;
@@ -145,7 +148,7 @@ async function closeSession(sessionId: string, userClose: boolean): Promise<bool
     if (!r.ok) reportFailure({ what: 'close the chat on the device running it (this tab is closed; the chat may still be open there)', cause: r.reason, where: 'mesh.chat-closed' });
   }
   // WHY every close and not only the person's: this is the only door that closes a moved chat's leftover tab (the hand-over itself ends sessions without it), and its pending open must stop with it
-  activeMeshUi()?.tabClosed?.(sessionId);
+  if (!(only === 'running' && remoteChats()?.owns(sessionId))) activeMeshUi()?.tabClosed?.(sessionId);
   if (watched) { w!.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
   // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
   log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);
@@ -316,7 +319,7 @@ const sessionEntries: MainChannelDef[] = [
     // A phone's failed start answers the request instead of leaving it to time out.
     remoteOnError: (error) => ({ ok: false, error: error instanceof Error ? error.message : 'Could not open this conversation.' }),
   }),
-  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId, userClose }) => closeSession(sessionId, userClose === true) }),
+  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId, userClose, only }) => closeSession(sessionId, userClose === true, only) }),
   defineChannel({
     name: IPC.SESSION_LIST, kind: 'handle',
     // Two providers can list the same model id, so each native session is stamped with its provider type.

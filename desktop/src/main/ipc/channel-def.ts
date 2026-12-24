@@ -89,11 +89,12 @@ export function defineChannel<N extends keyof ChannelTypes>(def: TypedChannelDef
     const sent = forward?.(payload, entry.name);
     // a fire-and-forget entry never hands its forwarded promise to a door, which would make the phone door wait for the other device
     if (sent !== undefined) return entry.kind === 'on' ? undefined : sent;
-    const to = hold && (hold.when?.(payload) ?? true) ? meshMoveHold(payload?.sessionId) : null;
-    if (to === null || (to === '' && hold!.alsoWhenClosed?.(payload))) return run(payload, ctx);
+    const held = hold && (hold.when?.(payload) ?? true) ? meshMoveHold(payload?.sessionId) : null;
+    const closed = held?.why === 'closed';
+    if (!held || (closed && hold!.alsoWhenClosed?.(payload))) return run(payload, ctx);
     // WHY only Enter in the terminal: each letter typed there is its own call
-    if (to === '' && (entry.name !== IPC.SESSION_INPUT || /[\r\n]/.test((payload as { text: string }).text))) askToContinue(payload?.sessionId);
-    return hold!.answer(to, payload);
+    if (closed && (entry.name !== IPC.SESSION_INPUT || /[\r\n]/.test((payload as { text: string }).text))) askToContinue(payload?.sessionId);
+    return hold!.answer(held, payload);
   };
   return { ...entry, handler };
 }

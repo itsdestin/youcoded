@@ -40,8 +40,8 @@ export type OpenReply =
     after: Push[];
     facts: OpenFacts;
     pty?: { epoch: string; offset: number; data: string; reset: boolean };
-    /** Mesh watching only: the HOST app's own session id for this chat. Every push and page event inside this answer names that id, so a watching window uses it as the chat's id
-     *  on this device (no rewriting of the events). Absent on an ordinary local `session:open`. */
+    /** Mesh watching only: the HOST app's own session id for this chat. Every push and page event inside this answer names that id. A watching window takes it as its tab's id;
+     *  if the chat is later started again under another id, mesh-remote-chats.ts rewrites that one to the tab's. Absent on a local `session:open`. */
     hostSessionId?: string;
     /** Mesh watching only: which OPEN of the chat this is on the running device (a fresh token per session start). A "closed" mark names it, so a close of an older open can never close a newer one. */
     hostInstance?: string;

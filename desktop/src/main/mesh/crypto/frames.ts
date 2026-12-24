@@ -358,7 +358,6 @@ export class FrameReceiver {
     return guard(() => {
       if (wire.length > MAX_FRAME_BYTES) throw new MeshCryptoError('too-large');
       const outer = asMap(decode(wire), 'frame');
-      onlyKeys(outer, ['h', 'c'], 'frame');
       const h = parseHeader(outer.h);
       const ct = asBytes(outer.c, 'ciphertext');
       if (ct.length < 16) throw new MeshCryptoError('malformed', 'ciphertext');
@@ -380,7 +379,6 @@ export class FrameReceiver {
         throw new MeshCryptoError('auth-failed');
       }
       const inner = asMap(decode(plain), 'inner');
-      onlyKeys(inner, ['b', 'z', 's', 'p'], 'inner');
       const packed = inner.z !== undefined;
       if (packed === (inner.b !== undefined)) throw new MeshCryptoError('malformed', 'body');
       const bodyBytes = asBytes(packed ? inner.z : inner.b, 'body');

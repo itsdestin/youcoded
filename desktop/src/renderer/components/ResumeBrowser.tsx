@@ -32,7 +32,7 @@ import { SessionDetails } from './tags/SessionDetails';
 import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
 import { SyncProblemMark } from './mesh/SyncProblems';
-import { failureWords, stuckWords } from './mesh/mesh-words';
+import { failureWords, stuckWords, watchWords } from './mesh/mesh-words';
 import { announce } from '../utils/announce';
 import { SessionCardTags, SessionCardMeta, CompleteToggle, SESSION_CARD_SURFACE_BASE } from './SessionCardDetails';
 import { TagGlyph } from './tags/glyphs';
@@ -1210,7 +1210,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const renderExpandedOptions = (s: PastSession, opts?: { flush?: boolean }) => (
     // Mesh (chats-3 D-1 a): a chat still arriving shows the copy line where Resume is; the Resume button comes back when it has arrived.
     <ResumeOptionsForm session={s} options={resumeOptions} onResume={() => handleConfirmResume(s)} flush={opts?.flush}
-      instead={s.mesh && !s.mesh.isThisDevice && s.mesh.contents === 'arriving' ? <DownloadLine fact={s.mesh} /> : undefined} />
+      instead={s.mesh?.updateNeeded ? <p className="text-xs text-fg-muted py-1.5">{watchWords.updateNeeded}</p> : s.mesh && !s.mesh.isThisDevice && s.mesh.contents === 'arriving' ? <DownloadLine fact={s.mesh} /> : undefined} />
   );
 
   // `clone`: the preview's header is this same card drawn a

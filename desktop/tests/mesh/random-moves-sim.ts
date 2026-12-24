@@ -68,8 +68,9 @@ const FAULTS = ['refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'ol
 /** Only in written-out cases, never drawn by chance. 'answers-first': the program is handed a waiting message and answers it after the new device said it is ready, before it is ended. */
 type Fault = typeof FAULTS[number] | 'answers-first' | 'slow-lines' | 'slow-news' | 'slow-start' | 'no-model';
 export type Step =
+  // 'die': the chat's program ends by itself and its app starts it again, in the same tab (other devices may be watching it).
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
-  | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart'; d: number; settle: boolean }
+  | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart' | 'die'; d: number; settle: boolean }
   | { k: 'move'; by: number; to: number; fault: Fault | null; settle: boolean }
   // two presses at the same moment: "Move to X" on the computer that runs the chat, and "Continue here" on `d` (X itself, or a third computer)
   | { k: 'both'; to: number; d: number; settle: boolean }
@@ -86,7 +87,7 @@ const SKEWS = [0, 0, 90_000, -90_000, 3 * 3_600_000, -3 * 3_600_000, 2 * 86_400_
 
 // mulberry32: the same numbers from the same seed on every machine
 const rng = (seed: number): (() => number) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
-const WEIGHTS: Array<[Step['k'], number]> = [['say', 18], ['unanswered', 4], ['stopped', 4], ['begin', 4], ['tool', 3], ['finish', 6], ['close', 5], ['open', 5], ['move', 18], ['continue', 9], ['probe', 9], ['offline', 8], ['online', 9], ['restart', 2], ['remove', 1], ['wait', 4], ['lag', 3], ['kill', 3], ['lose', 1], ['queue', 3]];
+const WEIGHTS: Array<[Step['k'], number]> = [['say', 18], ['unanswered', 4], ['stopped', 4], ['begin', 4], ['tool', 3], ['finish', 6], ['close', 5], ['open', 5], ['move', 18], ['continue', 9], ['probe', 9], ['offline', 8], ['online', 9], ['restart', 2], ['die', 3], ['remove', 1], ['wait', 4], ['lag', 3], ['kill', 3], ['lose', 1], ['queue', 3]];
 /** `focus`: only these kinds of step, and more of the moves failing: to look hard at one area. */
 export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
   const r = rng(seed); const n = (m: number): number => Math.floor(r() * m);
@@ -576,6 +577,15 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         return append(writer, [prompt(writer, p), ...answer(writer, `looking${num}`, 'tool_use', [tool])]);
       }
       case 'queue': if (writer) app[writer].waiting = true; return;
+      case 'die': {
+        if (!writer || held(writer) || extra.has(writer) || app[writer].wasStuck || app[writer].closing) return;
+        const file = app[writer].file!; Object.assign(app[writer], { open: false, replying: false });
+        await as(writer, () => dev[writer].svc.chatFeedPoke());
+        if (s.settle) await W.elapse(10_000, 1_000);
+        // (unless the chat was taken elsewhere while it was down: the app does not start it then)
+        if (!app[writer].open && app[writer].tab === 'run' && (await hostOf(writer)) === writer) return resume(writer, file);
+        return;
+      }
       case 'finish': {
         const x = app[d]?.replying ? d : live().find((y) => app[y].replying);
         if (!x) return;
@@ -630,7 +640,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const was = app[d].open;
         const gated = was ? held(d) : (await as(d, () => dev[d].svc.mustContinue(CHAT))) || !!(await as(d, () => dev[d].svc.runsElsewhere(CHAT)));
         // (a session that will not end, or a move of the chat still under way, says so itself)
-        if (gated && app[d].fault !== 'old-stuck' && !dev[d].svc.sendHeld(CHAT)?.length) {
+        if (gated && app[d].fault !== 'old-stuck' && [undefined, 'closed'].includes(dev[d].svc.sendHeld(CHAT)?.why)) {
           if (!(await as(d, () => new MeshDevicesUi(dev[d].svc).chatFacts()))?.some((f) => f.chatId === CHAT)) breaksNow('no-way', `${d} takes no message and has nothing to ask about`);
           // the window restarts the chat in its tab
           Object.assign(app[d], { open: false, replying: false }); lastPress = null;

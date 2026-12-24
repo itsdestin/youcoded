@@ -2,6 +2,7 @@
 // remote-shim.ts (phone and browser) each hand in how a request travels and add the members where they differ.
 // Runtime imports must stay tiny: this file is compiled into the sandboxed preload.
 import type { ChannelTypes } from './backend-contract';
+import type { SessionEnd } from './session-channel-types';
 import { COMPACT_CONTROL_TIMEOUT_MS } from './claude-control-types';
 import type { AuthStartResponse, AuthPollResponse } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from '../main/marketplace-auth-store';
@@ -91,8 +92,11 @@ export function bridgeMethods(wire: BridgeWire) {
       },
       peerTitles: (): Promise<Record<string, string>> => call('session:peer-titles'),
       stopWorkflow: (sessionId: string, name?: string) => call('session:workflow-stop', { sessionId, name }),
-      // `userClose` = the person's own close (tab X, dropdown, phone): only that one tells the person's other devices. Every other caller is a plain local teardown.
-      destroy: (sessionId: string, opts?: { userClose?: boolean }) => call('session:destroy', { sessionId, userClose: opts?.userClose === true }),
+      // Only `userClose` tells the person's other devices; the rest are plain local teardowns (SessionEnd).
+      destroy: (sessionId: string, what: SessionEnd) => {
+        const w = what as { userClose?: boolean; only?: 'view' | 'running' } | undefined; // tolerant at run time: the type is what makes a caller choose
+        return call('session:destroy', { sessionId, userClose: w?.userClose === true, only: w?.only });
+      },
       // One device at a time answers a menu; the lock lives in main (menu-answer-lock.ts), shared with the remote host.
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
       // A device watching a chat sends its pick for a waiting question to the device that runs it.

@@ -1,6 +1,7 @@
 // ProjectHero — the top card of Project View: the project name (opens the switcher; it wraps,
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
+import { SyncProblemMark } from '../mesh/SyncProblems';
 import { announce, announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
@@ -147,6 +148,9 @@ export function ProjectHero({
     ? sync.spaceId.slice('project:'.length)
     : null;
 
+  // What Stop syncing names: a synced project's folder name, or `mesh:<folder>` for one kept in step only between the person's devices.
+  const stopName = syncedFolderName ?? (sync?.spaceId?.startsWith('mesh:') ? sync.spaceId : null);
+
   // Inline rename, reset when the project changes so a draft cannot bleed into the next.
   const [renaming, setRenaming] = useState(false);
   const [nickname, setNickname] = useState(shownName);
@@ -195,8 +199,8 @@ export function ProjectHero({
   useEffect(() => { setConfirmingStop(false); }, [project.path]);
   const commitStop = async () => {
     setConfirmingStop(false);
-    if (!syncedFolderName) return;
-    await reportOutcome('stop syncing this project', (window.claude as any).syncSpaces.stopProject?.(syncedFolderName), false, true);
+    if (!stopName) return;
+    await reportOutcome('stop syncing this project', (window.claude as any).syncSpaces.stopProject?.(stopName), false, true);
     onRenamed(); // optimistic refresh; a Personal `synced` event also refreshes
   };
 
@@ -226,7 +230,7 @@ export function ProjectHero({
 
   // The pill's five states: `short` on the pill, the rest in the box behind it (SyncBox), so no
   // state's action is unreachable. The dot is the one sanctioned status colour (sync-spaces.md).
-  const onStop = syncedFolderName && !sync?.stopped ? syncMenu.choose(() => setConfirmingStop(true)) : null;
+  const onStop = stopName && !sync?.stopped ? syncMenu.choose(() => setConfirmingStop(true)) : null;
   const spaceId = sync?.spaceId ?? null;
   const syncNow = spaceId ? syncMenu.choose(() => onSyncNow(spaceId)) : null;
   const syncPill: { short: string; tone: string; box: SyncBoxState } | null = !sync ? null
@@ -385,6 +389,9 @@ export function ProjectHero({
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> context files</span>
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>
+
+        {/* The Resume rows' mark and box: a project with no chats has no row to carry it. */}
+        <SyncProblemMark projectPath={project.path} inProjects />
 
         </div>
 

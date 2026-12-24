@@ -4,6 +4,7 @@
 //   * WatchStrip: the thin StatusStrip above the message box (dot, one short line, button at the right) the way "isn't downloaded yet · Resume download" is drawn;
 //     "Continue here" opens the same confirmation the device chip uses (MoveDialog).
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
+import { useUpdateNeededTab } from '../../state/update-needed-tabs';
 import { meshKindOf, phoneCannotRun } from '../../../shared/mesh-chat-kind';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
@@ -41,7 +42,7 @@ function useDevices(again: unknown): MeshDeviceRow[] | null {
 }
 
 /** Paired with at least one OTHER device that has finished joining (Destin: "shows for every chat once this device is paired with at least one other"). */
-const pairedWithOthers = (rows: MeshDeviceRow[] | null): boolean => !!rows && rows.some((d) => !d.isThis && !d.pending);
+const pairedWithOthers = (rows: MeshDeviceRow[] | null): boolean => !!rows && rows.some((d) => !d.isThis && !d.pending && !d.updateNeeded);
 
 /**
  * The device chip: monitor icon + the name of the device the chat runs on; "Phone (offline)" when that device is off. Tapping it opens the menu of the person's devices
@@ -57,7 +58,7 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   const rows = useDevices(`${watch?.state ?? ''}|${open}`); // WHY `open`: opening the menu asks again, so a device that came on or went off since the chip was drawn is shown as it is now
   const [picked, setPicked] = useState<MeshDeviceRow | null>(null);
   // photo-only build: `shoot` opens the move popup by name, for the first device the chat is not on that is on (this one first, for a chat on another device)
-  useScreenOpen('chat/mesh-move-confirm', () => { const t = rows?.find((d) => !d.pending && (d.isThis || d.online) && d.id !== (watch ? watch.hostDevice : rows.find((x) => x.isThis)?.id)); if (t) setPicked(t); });
+  useScreenOpen('chat/mesh-move-confirm', () => { const t = rows?.find((d) => !d.pending && !d.updateNeeded && (d.isThis || d.online) && d.id !== (watch ? watch.hostDevice : rows.find((x) => x.isThis)?.id)); if (t) setPicked(t); });
   // WHY (two-computer try F): an old tab of a chat that moved away has no session here and no watch yet; "This computer" would be false, and picking a device from it would move nothing
   const gone = useSyncExternalStore(subscribeEnded, () => !!sessionId && isGone(sessionId));
   const hidden = !sessionId || !pairedWithOthers(rows) || (gone && !watch);
@@ -73,7 +74,7 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
   // the chip never says "(offline)": the bar above the message box already does
   const label = deviceLabel({ name, isThis: !watch, offline: false });
   // a device that cannot run this chat is not a choice (the one it runs on stays, chosen)
-  const paired = rows!.filter((d) => !d.pending && (d.id === host?.id || !phoneCannotRun(d.platform, meshKindOf(runtime))));
+  const paired = rows!.filter((d) => !d.pending && !d.updateNeeded && (d.id === host?.id || !phoneCannotRun(d.platform, meshKindOf(runtime))));
   return (
     <>
       <Menu open={open} onOpenChange={setOpen} side="up" label={M.menuLabel} className="min-w-56"
@@ -138,11 +139,30 @@ function useStartFailed(sessionId: string | null, version: string | undefined): 
   }, [sessionId, version]);
 }
 
+/** A watched chat the Mesh's own list marks as needing a newer YouCoded. */
+function useWatchedNeedsUpdate(chatId: string | undefined): boolean {
+  const [needs, setNeeds] = useState(false);
+  useEffect(() => {
+    const b = bridge();
+    if (!b?.chats || !chatId) { setNeeds(false); return undefined; }
+    let live = true;
+    const ask = (): void => { void b.chats().then((facts) => { if (live) setNeeds(facts.some((f) => f.chatId === chatId && f.updateNeeded)); }, () => undefined /* benign: asked again at the next change */); };
+    ask();
+    const off = b.onNoticesChanged?.(ask);
+    return () => { live = false; off?.(); };
+  }, [chatId]);
+  return needs;
+}
+
 /** The band above the message box for a watched chat. Draws nothing when everything is normal (live, or not a watched chat). */
 export function WatchStrip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
   const stuck = useChatStuck(sessionId);
   useStartFailed(sessionId, watch?.version);
+  const marked = useUpdateNeededTab(sessionId);
+  const watchedMarked = useWatchedNeedsUpdate(watch?.chatId);
+  // speaks before everything else: nothing this build offers to do with the chat would be right
+  if (marked || watchedMarked) return <div className="px-2 sm:px-3 pb-1.5" data-watch-strip=""><StatusStrip tone="warn" action={<Button variant="primary" size="sm" className="shrink-0" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-update'))}>{T.update}</Button>}>{T.updateNeeded}</StatusStrip></div>;
   // a chat that moved here and cannot run speaks first: it is this device's own chat now
   if (stuck && sessionId) return <StuckStrip sessionId={sessionId} stuck={stuck} />;
   // WHY split: a chat this device runs itself must cost nothing here, so the part that asks for the device list only exists for a watched chat.
@@ -166,7 +186,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const thisDevice = rows?.find((d) => d.isThis);
   const host = rows?.find((d) => d.id === watch.hostDevice)?.name ?? T.otherDevice;
   // the engine started the chat here itself: the watched copy is closed in its place (a plain close of the watch; nothing is told to the other devices), and the new chat appears as any started chat does
-  const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); } }, [sessionId]);
+  const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); } }, [sessionId]);
   // WHY every refusal goes to the app's own notice, signed-out with its Sign in again action (U6): the engine's sentence for it is about the OTHER device, and here it is this one
   const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => reportContinueFailure(failure, 'WatchChat.talkOnlyOffer'), []);
   const closeOffer = useCallback(() => setOffer(null), []);

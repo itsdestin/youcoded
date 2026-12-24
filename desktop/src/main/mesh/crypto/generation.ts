@@ -16,7 +16,8 @@
 // WHY the minter is in the identity: two honest devices may both make a secret for the same removed set (a takeover after a slow device);
 // they get different labels, every member receives both, and the lowest minter id is the one new frames are sealed under.
 import { LABEL, concat, ctEqual, sha256, toHex, utf8, type Bytes } from './bytes';
-import { asBytes, asArray, asMap, asUint, decode, encode, onlyKeys } from './cbor';
+import { asBytes, asArray, asMap, asUint, decode, encode, type CborValue } from './cbor';
+import { MAX_UNKNOWN_BYTES } from './roster';
 import { MeshCryptoError, guard } from './errors';
 import { deviceIdFor, signWith, verifySig, type DeviceIdentity } from './identity';
 
@@ -24,6 +25,8 @@ const GEN_LABEL_FIRST = 1;
 const MAX_GEN_DEVICES = 64;
 
 export interface GenStatement {
+  /** Fields this build does not know; under the signature. */
+  extra?: Record<string, CborValue>;
   set: Buffer;
   label: number;
   /** Sorted device ids (16 bytes). */
@@ -45,14 +48,14 @@ function genLabel(setId: Bytes, removed: readonly Bytes[], minter: Bytes, commit
   return 2 + (h.readUInt32BE(0) % 0x7ffffffd);
 }
 
-const bodyValue = (s: Omit<GenStatement, 'signature'>) => ({ v: 1, set: s.set, label: s.label, removed: s.removed, members: s.members, minter: s.minter, commit: s.commit });
+const bodyValue = (s: Omit<GenStatement, 'signature'>) => ({ ...s.extra, v: 1, set: s.set, label: s.label, removed: s.removed, members: s.members, minter: s.minter, commit: s.commit });
 const sigMessage = (s: Omit<GenStatement, 'signature'>): Buffer => concat(utf8(LABEL + 'gen-stmt\0'), encode(bodyValue(s)));
 
-export function signStatement(minter: DeviceIdentity, f: { set: Bytes; removed: readonly Bytes[]; members: readonly Bytes[]; secret: Bytes }): GenStatement {
+export function signStatement(minter: DeviceIdentity, f: { set: Bytes; removed: readonly Bytes[]; members: readonly Bytes[]; secret: Bytes; /** a later build's */ extra?: Record<string, CborValue> }): GenStatement {
   const removed = sortIds(f.removed);
   const members = sortIds(f.members);
   const commit = sha256(f.secret);
-  const base = { set: Buffer.from(f.set), label: genLabel(f.set, removed, minter.deviceId, commit), removed, members, minter: minter.deviceId, commit };
+  const base = { ...(f.extra ? { extra: f.extra } : {}), set: Buffer.from(f.set), label: genLabel(f.set, removed, minter.deviceId, commit), removed, members, minter: minter.deviceId, commit };
   return { ...base, signature: signWith(minter, sigMessage(base)) };
 }
 export const encodeStatement = (s: GenStatement): Buffer => encode({ ...bodyValue(s), signature: s.signature });
@@ -60,14 +63,17 @@ export const encodeStatement = (s: GenStatement): Buffer => encode({ ...bodyValu
 export function parseStatement(bytes: Uint8Array): GenStatement {
   return guard(() => {
     const m = asMap(decode(bytes), 'gen statement');
-    onlyKeys(m, ['v', 'set', 'label', 'removed', 'members', 'minter', 'commit', 'signature'], 'gen statement');
+    const known = ['v', 'set', 'label', 'removed', 'members', 'minter', 'commit', 'signature'];
+    // WHY a key statement is always read (PROTOCOL.md "Versions"): a key change signed by a member is obeyed whatever else it says
     if (asUint(m.v, 'v') !== 1) throw new MeshCryptoError('unsupported-version', 'gen statement');
+    const extra = Object.fromEntries(Object.entries(m).filter(([k]) => !known.includes(k))) as Record<string, CborValue>;
+    if (encode(extra).length > MAX_UNKNOWN_BYTES) throw new MeshCryptoError('malformed', 'gen statement: unknown fields');
     const ids = (v: unknown, what: string): Buffer[] => asArray(v, what, MAX_GEN_DEVICES).map((x) => asBytes(x, what, 16));
     const removed = ids(m.removed, 'removed');
     const members = ids(m.members, 'members');
     // Canonical form only: sorted and without repeats, so one statement has one spelling.
     for (const l of [removed, members]) for (let i = 1; i < l.length; i++) if (Buffer.compare(l[i - 1], l[i]) >= 0) throw new MeshCryptoError('malformed', 'ids not sorted');
-    return { set: asBytes(m.set, 'set', 32), label: asUint(m.label, 'label', 0x7fffffff), removed, members, minter: asBytes(m.minter, 'minter', 16), commit: asBytes(m.commit, 'commit', 32), signature: asBytes(m.signature, 'signature', 64) };
+    return { ...(Object.keys(extra).length ? { extra } : {}), set: asBytes(m.set, 'set', 32), label: asUint(m.label, 'label', 0x7fffffff), removed, members, minter: asBytes(m.minter, 'minter', 16), commit: asBytes(m.commit, 'commit', 32), signature: asBytes(m.signature, 'signature', 64) };
   });
 }
 

@@ -14,7 +14,7 @@ import { useState } from 'react';
 import BrailleSpinner from '../BrailleSpinner';
 import { CARD_LEVEL_1, CARD_LEVEL_2 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
-import { switchWords, agoText, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
+import { switchWords, agoText, failureWords, directWords, holdingsText, kindLabel, repairWords, W, watchWords } from './mesh-words';
 import { formatBytes } from '../../../shared/format-bytes';
 
 const Gear = () => (
@@ -49,6 +49,7 @@ const clockTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hou
 function rowStatus(d: MeshDeviceRow, now: number): string {
   // WHY first, even for this device: the holder fetching back what it let go says so on its own card
   if (d.isThis) return `${W.thisDevice} · ${kindLabel(d.platform)}`;
+  if (d.updateNeeded) return `${watchWords.updateNeeded} · ${kindLabel(d.platform)}`;
   // WHY the super-host's own wording first: the approved warn/quiet pictures replace "Last on ..." with "Not reachable since <time>".
   if (d.superHost && d.unreachableMs != null) return `${W.notReachableSince(clockTime(now - d.unreachableMs))} · ${kindLabel(d.platform)}`;
   const status = d.pending ? W.notFinished : d.online ? (d.path === 'direct' ? W.direct : d.path === 'relay' ? W.viaRelay : W.online) : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : W.offline;

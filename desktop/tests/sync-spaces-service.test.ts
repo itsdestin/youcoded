@@ -574,6 +574,43 @@ describe('sync-spaces service transition serialization', () => {
     return svc;
   }
 
+  it('a project the Mesh keeps in step is listed beside the GitHub ones, so the screens can say Synced and stop it', async () => {
+    const svc = await enabledSvc();
+    const { setMeshRoot } = await import('../src/main/mesh/files/mesh-roots');
+    await svc.syncSpacesCreateProject('held');
+    const root = (await svc.syncSpacesStatus()).spaces!.find((x: any) => x.id === 'project:held')!.root;
+    setMeshRoot(root, true);
+    try {
+      expect((await svc.syncSpacesStatus()).mesh).toMatchObject([{ id: 'project:held', root, state: 'active', mesh: true }]);
+      // a folder outside YouCoded Projects: it says it is synced, under an id that routes Stop to device sync
+      setMeshRoot('/fake/elsewhere/own', true);
+      try { expect((await svc.syncSpacesStatus()).mesh.map((m) => m.id)).toEqual(['project:held', 'mesh:/fake/elsewhere/own']); }
+      finally { setMeshRoot('/fake/elsewhere/own', false); }
+    } finally { setMeshRoot(root, false); }
+    expect((await svc.syncSpacesStatus()).mesh).toEqual([]);
+  });
+
+  it('Stop and Remove of a folder outside YouCoded Projects go to device sync; its own projects do not', async () => {
+    const svc = await enabledSvc();
+    await svc.syncSpacesCreateProject('held');
+    const inside = (await svc.syncSpacesStatus()).spaces!.find((x: any) => x.id === 'project:held')!.root;
+    const asked: Array<[string, boolean]> = []; let fail = false;
+    svc.setDeviceSyncProjects({ turnOn: async () => {}, reconcile: async () => {}, stop: async (f, everywhere) => { if (fail) throw new Error('no'); asked.push([f, everywhere]); return true; } });
+    try {
+      expect(await svc.syncSpacesStopProject('mesh:/fake/elsewhere/own')).toEqual({ ok: true });
+      await svc.syncSpacesFolderRemoved('/fake/elsewhere/own');
+      await svc.syncSpacesFolderRemoved(inside);
+      expect(asked).toEqual([['/fake/elsewhere/own', true], ['/fake/elsewhere/own', false]]);
+      const { setMeshStopped } = await import('../src/main/mesh/files/mesh-roots');
+      setMeshStopped('/fake/elsewhere/own', true);
+      try { expect((await svc.syncSpacesStatus()).mesh).toMatchObject([{ id: 'mesh:/fake/elsewhere/own', state: 'stopped' }]); }
+      finally { setMeshStopped('/fake/elsewhere/own', false); }
+      fail = true;
+      expect(await svc.syncSpacesStopProject('mesh:/fake/elsewhere/own')).toMatchObject({ ok: false });
+      await expect(svc.syncSpacesFolderRemoved('/fake/elsewhere/own')).rejects.toThrow();   // so it stays on the list
+    } finally { svc.setDeviceSyncProjects(null); }
+  });
+
   it('discovery materializes a registered active project missing locally', async () => {
     const svc = await enabledSvc();
     h.registry = [{ schemaVersion: 1, name: 'gamma', repoName: 'r-gamma', displayName: 'gamma', state: 'active', updatedAt: 1 }];

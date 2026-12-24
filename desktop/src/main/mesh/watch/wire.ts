@@ -4,7 +4,7 @@
 // WHY one group and plain JSON text for payloads: the link already seals, authenticates and signs every frame (header and body) with the
 // sender's device key, so a call here is "signed" without any extra signature code. Chat pushes and channel payloads already are JSON in the
 // app (session-open.ts `Push`), and CBOR cannot carry floats or undefined, so the payload travels as one bounded JSON string.
-import { asMap, asText, asUint, onlyKeys, type CborValue } from '../crypto/cbor';
+import { asMap, asText, asUint, type CborValue } from '../crypto/cbor';
 import { MeshCryptoError, guard } from '../crypto/errors';
 
 /** All watching frames ride the live lane in this group (design 6.3: group "live"). Never stored by the relay. */
@@ -82,34 +82,33 @@ export function parseBody(kind: string, body: unknown): Body {
   return guard(() => {
     const m = asMap(body, kind);
     switch (kind) {
-      case K_ask: onlyKeys(m, ['version', 'proto', 'appVersion'], kind); return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64) };
-      case K_stop: onlyKeys(m, ['version'], kind); return { version: idText(m.version, 'version') };
-      case K_ok: onlyKeys(m, ['version', 'hostEntry', 'proto', 'bootId', 'beat', 'beatMs', 'snapId', 'chunks'], kind);
+      case K_ask: return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64) };
+      case K_stop: return { version: idText(m.version, 'version') };
+      case K_ok: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), proto: asUint(m.proto, 'proto', 1000), bootId: idText(m.bootId, 'bootId'), beat: asUint(m.beat, 'beat'), beatMs: asUint(m.beatMs, 'beatMs', 3_600_000), snapId: idText(m.snapId, 'snapId'), chunks: asUint(m.chunks, 'chunks', MAX_SNAP_CHUNKS) };
       case K_no: {
-        onlyKeys(m, ['version', 'reason', 'hostProto', 'minProto'], kind);
-        const reason = asText(m.reason, 'reason', 32) as NoReason;
-        if (!NO_REASONS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
+        const said = asText(m.reason, 'reason', 32) as NoReason;
+        const reason = NO_REASONS.includes(said) ? said : 'too-old';   // a reason from a newer host: this build is the old one
         return { version: idText(m.version, 'version'), reason, ...(m.hostProto === undefined ? {} : { hostProto: asUint(m.hostProto, 'hostProto', 1000) }), ...(m.minProto === undefined ? {} : { minProto: asUint(m.minProto, 'minProto', 1000) }) };
       }
-      case K_snap: onlyKeys(m, ['version', 'snapId', 'index', 'of', 'json'], kind);
+      case K_snap: 
         return { version: idText(m.version, 'version'), snapId: idText(m.snapId, 'snapId'), index: asUint(m.index, 'index', MAX_SNAP_CHUNKS), of: asUint(m.of, 'of', MAX_SNAP_CHUNKS), json: jsonText(m.json, 'json', SNAP_CHUNK_CHARS) };
-      case K_live: onlyKeys(m, ['version', 'hostEntry', 'n', 'type', 'json'], kind);
+      case K_live: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json') };
-      case K_beat: onlyKeys(m, ['n', 'bootId'], kind); return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
-      case K_call: onlyKeys(m, ['callId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'channel', 'json'], kind);
+      case K_beat: return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
+      case K_call: 
         return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000) };
-      case K_result: onlyKeys(m, ['callId', 'ok', 'refusal', 'json'], kind);
+      case K_result: 
         if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
         return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json') }) };
-      case K_status: onlyKeys(m, ['version', 'hostEntry', 'json'], kind);
+      case K_status: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), json: jsonText(m.json, 'json', MAX_STATUS_JSON) };
-      case K_term: onlyKeys(m, ['version', 'on', 'ack', 'full'], kind);
+      case K_term: 
         if (typeof m.on !== 'boolean' || typeof m.full !== 'boolean') throw new MeshCryptoError('malformed', kind);
         return { version: idText(m.version, 'version'), on: m.on, ack: asUint(m.ack, 'ack'), full: m.full };
-      case K_screen: onlyKeys(m, ['version', 'hostEntry', 'seq', 'json'], kind);
+      case K_screen: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), seq: asUint(m.seq, 'seq'), json: jsonText(m.json, 'json') };
-      case K_put: onlyKeys(m, ['uploadId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'name', 'index', 'of', 'total', 'sha256', 'data'], kind);
+      case K_put: 
         {
           const sha256 = asText(m.sha256, 'sha256', 64);
           if (!/^[0-9a-f]{64}$/.test(sha256)) throw new MeshCryptoError('malformed', 'sha256');

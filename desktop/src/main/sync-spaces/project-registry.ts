@@ -132,6 +132,15 @@ export async function readProjectRegistry(personalRoot: string): Promise<Project
   return out;
 }
 
+/** Can every project record be read? A "stopped" record that cannot is a stop nobody would hear of. */
+export async function projectRecordsReadable(personalRoot: string): Promise<boolean> {
+  const dir = registryDir(personalRoot);
+  try {
+    for (const n of await fs.promises.readdir(dir)) if (n.endsWith('.json') && !parseEntry(await fs.promises.readFile(path.join(dir, n), 'utf8'))) return false;
+    return true;
+  } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; }
+}
+
 function writeAtomic(file: string, entry: ProjectRegistryEntry): void {
   atomicWriteSync(file, JSON.stringify(entry, null, 2) + '\n');
 }
