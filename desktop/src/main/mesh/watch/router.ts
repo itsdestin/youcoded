@@ -22,6 +22,7 @@ import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
 import { clampUploadName } from '../../../shared/upload-name';
 import { checkPeerCall, PeerRegistry, PUT_LIMITS, type PeerContext } from './policy';
+import { needsProgram } from './needs-program';
 import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_STATUS_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type PutBody, type StopBody } from './wire';
 
 interface WatchLinkOut {
@@ -255,6 +256,8 @@ export class SessionRouter {
   private async fill(version: string, devices: string[], wake?: boolean, send?: boolean): Promise<void> {
     // (read BEFORE the snapshot: a restart during the read is then seen as a change and filled again)
     const before = this.#o.port.openKeyOf?.(version) ?? '';
+    // WHY said first: the start can outlast every wait the watcher has; told, it follows the start instead (the answer below always comes: the start has its own limit)
+    if ((send || wake) && this.#o.port.openKeyOf?.(version) === null) for (const d of devices) this.send(d, K.no, { version, reason: 'starting' } satisfies NoBody);
     const opened = await this.#o.port.open(version, wake, devices.length === 1 && this.#old.has(devices[0]), send);
     const set = this.#watchers.get(version);
     const no = (reason: NoBody['reason']): void => { for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason } satisfies NoBody); } };
@@ -309,6 +312,7 @@ export class SessionRouter {
       if (this.#settled.size > SETTLED_MAX) this.#settled.delete(this.#settled.values().next().value as string);
     }
     this.#o.port.note?.(peer, c.version, c.channel);
+    if (needsProgram(c.channel, verdict.payload) && this.#o.port.openKeyOf?.(c.version) === null) this.send(from, K.no, { version: c.version, reason: 'starting' } satisfies NoBody);
     try {
       const result = await this.#o.port.call(peer, c.version, c.channel, verdict.payload, this.#old.has(from));
       this.send(from, K.result, { callId: c.callId, ok: true, json: JSON.stringify(result ?? null) });

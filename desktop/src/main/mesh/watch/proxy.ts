@@ -73,6 +73,8 @@ let callSeq = 0;
 const CLEAR_EXTRA_WAIT_MS = 20_000;
 /** Added to a send: the host may first have to start the chat, and waits up to 5 s for the program to come up (main/first-start.ts). */
 const START_EXTRA_WAIT_MS = 6_000;
+/** How long a start that the running computer says it began is waited for: its own limit (move-follow.ts START_LIMIT_MS) and the trip back, so it always answers first. */
+const STARTING_WAIT_MS = 70_000;
 const SENDS: readonly string[] = ['native:send', 'session:claude-control', 'session:queue-action'];
 const newCallId = (): string => `c${Date.now().toString(36)}-${(++callSeq).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -139,7 +141,7 @@ export class SessionProxy {
   #awaitingSnapTimer: Timer | null = null;
   #beatTimer: Timer | null = null;
   #offlineTicks = 0;
-  readonly #calls = new Map<string, { resolve: (r: SendResult) => void; timer: Timer }>();
+  readonly #calls = new Map<string, { resolve: (r: SendResult) => void; timer: Timer; /** what running out of time does; calls that may follow a start carry it */ expire?: () => void }>();
   readonly #timedOut = new Set<string>();
   /** The first answer to an open, for callers that just want to wait for it. */
   #firstOpen: Promise<OpenReply>;
@@ -178,6 +180,11 @@ export class SessionProxy {
   get said(): number { return this.#said; }
   /** The running device said what this view shows was closed by a person: the tab closes. */
   chatClosed = false;
+  /** When the running computer last said it is starting this chat's program. */
+  #startingAt: number | null = null;
+  #onStarting: (() => void) | null = null;
+  /** A start this view asked for is, or was moments ago, under way. */
+  get starting(): boolean { return this.#startingAt !== null && this.#c.clock.now() - this.#startingAt < STARTING_WAIT_MS; }
   #asking(): { wake?: true; send?: true } { return { ...(this.wake ? { wake: true as const } : {}), ...(this.#sending ? { send: true as const } : {}) }; }
 
   ask(): void {
@@ -212,6 +219,17 @@ export class SessionProxy {
   }
   onNo(b: NoBody): void {
     this.#awaitingSnapTimer?.cancel();
+    if (b.reason === 'starting') {
+      this.#startingAt = this.#c.clock.now();
+      // (a call already waiting on this start waits as long as the start does)
+      for (const c of this.#calls.values()) if (c.expire) { c.timer.cancel(); c.timer = this.#c.clock.setTimeout(c.expire, STARTING_WAIT_MS); }
+      if (this.#state !== 'live') {
+        this.set('connecting');
+        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, STARTING_WAIT_MS);
+        this.#onStarting?.();
+      }
+      return;
+    }
     if (b.reason === 'too-old') this.set('update-needed');
     else if (b.reason === 'not-hosted') this.set('not-hosted');
     else { if (b.reason === 'closed') this.chatClosed = true; this.set('gone'); }   // 'gone', 'too-big', 'not-allowed': the live copy is not available; the durable copy still is
@@ -389,9 +407,11 @@ export class SessionProxy {
   /** Ask again and wait for the answer. WHY a long wait: the other device starts the chat's program before it answers. */
   #reopen(waitMs: number): Promise<void> {
     return new Promise((resolve) => {
-      const done = (): void => { off(); timer.cancel(); resolve(); };
-      const off = this.subscribe({ onState: (s) => { if (s === 'live' || s === 'gone' || s === 'not-hosted' || s === 'closed' || s === 'update-needed') done(); } });
-      const timer = this.#c.clock.setTimeout(done, waitMs);
+      let starting = false;
+      const done = (): void => { this.#onStarting = null; off(); timer.cancel(); resolve(); };
+      const off = this.subscribe({ onState: (s) => { if (s === 'live' || s === 'gone' || s === 'not-hosted' || s === 'closed' || s === 'update-needed' || (starting && s === 'host-offline')) done(); } });
+      let timer = this.#c.clock.setTimeout(done, waitMs);
+      this.#onStarting = (): void => { starting = true; timer.cancel(); timer = this.#c.clock.setTimeout(done, STARTING_WAIT_MS); };
       this.ask();
     });
   }
@@ -411,15 +431,15 @@ export class SessionProxy {
     return new Promise<SendResult>((resolve) => {
       const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json });
       if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
-      const timer = this.#c.clock.setTimeout(() => {
+      const expire = (): void => {
         this.#calls.delete(callId);
         this.#timedOut.add(callId);
         // bounded: only the newest answers can still matter, so the oldest are let go
         if (this.#timedOut.size > 200) this.#timedOut.delete(this.#timedOut.values().next().value as string);
         // no answer: the box keeps the text. The host may still have taken it; a late result clears the box (onLateConfirm).
         resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId });
-      }, this.#waitFor(channel, payload));
-      this.#calls.set(callId, { resolve, timer });
+      };
+      this.#calls.set(callId, { resolve, expire, timer: this.#c.clock.setTimeout(expire, this.#waitFor(channel, payload)) });
     });
   }
   onResult(r: ResultBody): void {

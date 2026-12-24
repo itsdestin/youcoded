@@ -436,7 +436,8 @@ if (r.state === 'sent') {
         if (action.kind === 'clear') return (await this.afterClear(e, true, host as { status?: unknown; follow?: unknown })) as ConversationQueueReply;
         // WHY: "unavailable" from the host means its queue is not set up for this chat; the watcher must not answer that by typing raw keys, so it is a named refusal here
         if (host.status === 'unavailable') return { status: 'rejected', message: 'The device running this chat cannot take messages right now.', notSent: { reason: 'host-unavailable', keepText: true } };
-        return host as ConversationQueueReply;
+        // (a queue not ready yet because of the start this view caused: the screen follows the start instead of its short wait)
+        return (e.proxy.starting && (host as { retryable?: unknown }).retryable ? { ...host, starting: true } : host) as ConversationQueueReply;
       }
       return { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
     }

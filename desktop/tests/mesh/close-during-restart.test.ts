@@ -135,7 +135,7 @@ const CASES = (['claude-code', 'native', 'antigravity'] as const).flatMap((kind)
   .filter((when) => !(from === 'running side' && (when === 'before' || when === 'preparing'))).map((when) => ({ kind, from, when }))));
 
 // ONE RULE, every order of things. A runs the chat, B watches it (its view shows the first open). `runs`: a program is up on A afterwards. `tab`: B still has a tab of the chat.
-type Do = 'A sends' | 'B closes as A sends' | 'B sees A reply' | 'crash' | 'restart A' | 'resume on A' | 'close on A' | 'close on B' | 'B sleeps' | 'B wakes' | 'B sends' | 'B opens from the list' | 'B looks by itself';
+type Do = 'A sends' | 'B closes as A sends' | 'B sees A reply' | 'crash' | 'restart A' | 'resume on A' | 'close on A' | 'close on B' | 'B sleeps' | 'B wakes' | 'B sends' | 'B opens from the list' | 'B looks by itself' | 'B checks a queued line';
 const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
   ['a crash nobody closed keeps the tab and starts nothing', ['crash'], { runs: false, tab: true }],
   ['…and a view that slept through it starts nothing', ['B sleeps', 'crash', 'B wakes'], { runs: false, tab: true }],
@@ -160,6 +160,9 @@ const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
   ['closed on B while asleep: A ends it when B is back', ['B sleeps', 'close on B', 'B wakes'], { runs: false, tab: false }],
   ['closed, then opened by a person from the list', ['close on A', 'B opens from the list'], { runs: true, tab: true }],
   ['closed on B, then opened again on A', ['close on B', 'resume on A'], { runs: true, tab: false }],
+  // only a person's send starts a program: not asking about a line already sent, and not coming back into reach
+  ['asking after a queued line starts nothing', ['crash', 'B checks a queued line'], { runs: false, tab: true }],
+  ['…also after a restart, by a view that slept and woke', ['B sleeps', 'restart A', 'B wakes', 'B checks a queued line'], { runs: false, tab: true }],
   ['closed, then a view looking by itself', ['close on A', 'B looks by itself'], { runs: false, tab: false }],
   ['(review a) restarted and reopened on A while B slept, then closed: B waking starts nothing', ['B sleeps', 'restart A', 'resume on A', 'close on A', 'B wakes'], { runs: false, tab: false }],
   ['(review a) the same after a crash, and B sends on waking', ['B sleeps', 'crash', 'resume on A', 'close on A', 'B wakes', 'B sends'], { runs: false, tab: false }],
@@ -229,6 +232,7 @@ describe('open, close, crash, restart, sleep: one rule', () => {
         else if (step === 'B sends') { if (x.rc.owns(view.tab)) // (what a Claude Code chat's send asks FIRST is who the queue is: submit-outgoing.ts)
           void onDevice('B', () => (kind === 'claude-code' ? view.proxy.queueAction({ kind: 'identity' }) : view.proxy.nativeSend('again', [], randomUUID()))).catch(() => undefined); }
         else if (step === 'B opens from the list') view = await x.watch();
+        else if (step === 'B checks a queued line') { if (x.rc.owns(view.tab)) void onDevice('B', () => view.proxy.queueAction({ kind: 'lookup', queueId: 'q', sendId: randomUUID() })).catch(() => undefined); }
         else { const auto = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), false); await settle(); expect(auto.state).not.toBe('live'); auto.close(); }
         await settle();
       }
@@ -288,6 +292,27 @@ describe('a start that is refused', () => {
     await W.elapse(30_000, 1_000);
     const onA = W.logs.filter((l) => l.startsWith('A '));
     for (const line of [/watch-ask .*"act":"message"/, /start-refused .*signed-out/, /watch-refused/]) expect(onA.some((l) => line.test(l)), String(line)).toBe(true);
+  }, 180_000);
+});
+
+// A cold Claude Code start with a big chat takes longer than any wait made up in advance.
+describe('a start that takes 25 seconds', () => {
+  it('keeps the send waiting and lets it through once the program is up', async () => {
+    const x = await setup('claude-code');
+    const view = await x.watch();
+    await x.restartA();
+    const held = gate(); x.a.gates.preparing = held;
+    let answer: unknown;
+    void onDevice('B', () => view.proxy.queueAction({ kind: 'identity' })).then((r) => { answer = r; });
+    await W.until(() => held.reached, 'the start is under way', 30_000);
+    await W.elapse(25_000, 1_000);
+    expect(answer, 'still waiting, not refused').toBeUndefined();
+    expect(view.proxy.state).toBe('connecting');
+    expect(view.proxy.starting).toBe(true);
+    held.open();
+    await W.until(() => answer !== undefined, 'the send goes on', 30_000);
+    expect(answer).toMatchObject({ state: 'sent' });
+    expect(x.a.running()).toHaveLength(1);
   }, 180_000);
 });
 
