@@ -14,6 +14,7 @@ import { newChatWish } from '../../src/main/mesh/watch/policy';
 import { NO_FOLDER_CWD } from '../../src/shared/no-folder';
 import type { MeshNewChatWish } from '../../src/shared/mesh-devices-types';
 import { serviceWorld } from './service-world';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); });
@@ -92,6 +93,18 @@ describe('starting a new chat on another device', () => {
     await W.until(async () => { const row = (await B.svc.chats()).find((x) => x.chatId === CHAT); return !!row && !row.empty && row.lines > 0 && row.hostDevice === a && row.versions.length === 1 && row.versions[0].version === version; }, 'B lists it as A\'s, one copy', 30_000);
     app.publish('app-1', 'transcript:event', { type: 'assistant-text', seq: 1, text: 'hello' });
     await W.until(() => got.some((g) => g.type === 'transcript:event'), 'the reply streams to B', 10_000);
+  }, 120_000);
+
+  it('cannot be moved or continued elsewhere before anything is said: refused by name, and it keeps running where it is', async () => {
+    const { A, B, app, a } = await setup();
+    const b = B.svc.status().deviceId;
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toMatchObject({ ok: true });
+    await W.until(async () => (await B.svc.chats()).some((x) => x.chatId === CHAT && x.hostDevice === a), 'B knows the chat', 30_000);
+    expect(await settled(B.svc.moveChatTo(b, CHAT, true))).toEqual({ ok: false, reason: 'nothing-said' });
+    expect(await settled(B.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: false, reason: 'nothing-said' });
+    expect(await settled(new MeshDevicesUi(B.svc).continueHere({ chatId: CHAT }))).toEqual({ ok: false, failure: { reason: 'nothing-said' } });
+    expect(await settled(A.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: false, reason: 'nothing-said' });
+    expect(app.ended).toEqual([]);
   }, 120_000);
 
   it('asking again with the same request never starts a second chat, also after that device restarted', async () => {

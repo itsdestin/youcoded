@@ -399,11 +399,12 @@ export function registerIpcHandlers(
     // good (prompt cache). Waits only in the first moments after launch.
     await adminCapabilityReady();
     checkWindow();
-    let opts: typeof rawOpts & { startMode?: string; launchEffort?: string; launchFastSettings?: string; launchFast?: boolean } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, launchEffort: undefined, launchFastSettings: undefined, launchFast: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
+    let opts: typeof rawOpts & { conversationId?: string; startMode?: string; launchEffort?: string; launchFastSettings?: string; launchFast?: boolean } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, conversationId: undefined, launchEffort: undefined, launchFastSettings: undefined, launchFast: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
     // WHY a separate argument: a new chat a paired device asked for starts with the mode, effort and Fast it picked (mesh-move-host.ts); no screen or phone can name these.
     if (own && !opts.resumeSessionId) {
       const { effort } = launchable({ effort: own.effort });
-      opts = { ...opts, ...(own.mode && !isNativeMode(own.mode) ? { startMode: own.mode } : {}), ...(effort ? { launchEffort: effort } : {}),
+      // WHY an id of our own: Claude Code reports one only after its start-up questions ("Trust this folder?") are answered, and the asking device has to watch the chat to answer them
+      opts = { ...opts, ...(isClaudeCode(opts.provider) ? { conversationId: randomUUID() } : {}), ...(own.mode && !isNativeMode(own.mode) ? { startMode: own.mode } : {}), ...(effort ? { launchEffort: effort } : {}),
         ...(own.fast !== undefined ? { launchFast: own.fast, launchFastSettings: await prepareFastSettings(app.getPath('userData'), own.fast) } : {}) };
     }
     // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
@@ -520,6 +521,7 @@ export function registerIpcHandlers(
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
+    if (opts.conversationId) chosenConversationIds.set(info.id, opts.conversationId);
     if (info.provider === 'claude' && opts.resumeSessionId) firstStarts.expect(info.id, opts.resumeSessionId);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
     if (isClaudeCode(info.provider)) {
@@ -895,7 +897,7 @@ export function registerIpcHandlers(
     firstStarts.ended(sessionId, exitCode);
     chatOnlyModes.delete(sessionId);
     modeTrust.end(sessionId);
-    startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId);
+    startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId); chosenConversationIds.delete(sessionId);
     void claudeQueues?.forget(sessionId).catch(error => {
       // WHY (shutdown noise): quitting closes every queue first, so each session's own tidy-up then finds its queue already gone ("Unknown queue"): the job is done, not failed
       if (sessionManager.isShuttingDown() && /Unknown queue/.test(String(error))) log('INFO','ClaudeQueue','Queue already closed during shutdown (expected)',{sessionId});
@@ -993,6 +995,8 @@ export function registerIpcHandlers(
   const startAfter = new Map<string, () => Promise<void>>();
   /** Chats that started again and still need their own effort / Fast mode typed in (desktop id -> conversation id), done at the first SessionStart report. */
   const resumedWithOwnModes = new Set<string>();
+  /** New chats started under a conversation id the app chose (desktop id -> id), until Claude Code's own report says which one it runs (the mapping every other reader uses). */
+  const chosenConversationIds = new Map<string, string>();
   // Ids already told to the store, so only the first message writes.
   const welcomeBackTracked = new Set<string>();
   // skipPermissions: Welcome back reopens the chat with it still on.
@@ -1629,8 +1633,8 @@ export function registerIpcHandlers(
   bindMeshHost(makeMeshHostApp({
     isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
     providerOf: (id) => sessionManager.getSession(id)?.provider,
-    claudeIdOf: (id) => sessionIdMap.get(id),
-    claudePairs: () => sessionIdMap.entries(),
+    claudeIdOf: (id) => sessionIdMap.get(id) ?? chosenConversationIds.get(id),
+    claudePairs: () => new Map([...chosenConversationIds, ...sessionIdMap]).entries(),
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     runtime: () => runtime,
     destroySession,

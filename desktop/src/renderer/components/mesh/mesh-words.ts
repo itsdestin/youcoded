@@ -425,6 +425,8 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'already-here': return { message: 'This device already runs this chat.' };
     case 'reply-running': return { message: REPLY_RUNNING_LINE };
     case 'message-waiting': return { message: MESSAGE_WAITING_LINE };
+    // DRAFT wording, not yet approved
+    case 'nothing-said': return { message: 'This chat has no messages yet. Send one first.' };
     case 'model-missing': return { message: 'That device does not have this chat\'s model.' };
     case 'signed-out': return { message: `Claude isn’t signed in on ${deviceName ?? 'that device'}.` };
     // the Cloud providers card's own words

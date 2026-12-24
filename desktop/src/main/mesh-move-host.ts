@@ -104,7 +104,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       defaults: (await d.deviceModes?.()) ?? { effort: 'auto', fast: false },
     };
   };
-  /** Start a new chat and wait for its mesh id (Claude Code reports it a moment after it starts). A start with no id in time is ended again: nothing is left behind. */
+  /** Start a new chat and answer its mesh id (known at once: the app chooses a new chat's id, so no start-up question holds it up). A start with no id in time is ended again. */
   const startNewChat = async (wish: MeshNewChatWish): Promise<NewChatStart> => {
     if (!d.createNewSession) return { ok: false, reason: 'not-available' };
     const cannot = (detail: string): NewChatStart => ({ ok: false, reason: 'cannot-start', detail: detail.slice(0, 500) });

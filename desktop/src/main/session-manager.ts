@@ -57,6 +57,8 @@ export interface CreateSessionOpts {
   /** On a resume: the person set the Skip permissions switch for THIS resume, so it beats the chat's own last mode (carried-start.ts). Absent = `skipPermissions` is only a default. */
   skipPermissionsChosen?: boolean;
   /** This chat's own effort level and the settings file that starts it with its own Fast mode (chat-modes.ts launchModesOf, launch-fast-settings.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
+  /** A NEW Claude Code chat's conversation id, chosen by the app so it is known before Claude Code reports it; set only by the start path in ipc-handlers.ts. */
+  conversationId?: string;
   launchEffort?: string;
   launchFastSettings?: string;
   /** The same Fast value as a boolean, for a talk-only chat (it carries it in its own settings file: two `--settings` do not combine). */
@@ -368,6 +370,8 @@ export class SessionManager extends EventEmitter {
       args.push(...startMode.args);
       if (opts.resumeSessionId) {
         args.push('--resume', opts.resumeSessionId);
+      } else if (opts.conversationId) {
+        args.push('--session-id', opts.conversationId);
       }
       if (opts.model) {
         args.push('--model', opts.model);

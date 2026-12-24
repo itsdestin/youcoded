@@ -19,8 +19,8 @@ const KIND_MOVE_ANSWER = 'move.answer';
 export const isMoveKind = (kind: string): boolean => kind === KIND_MOVE_ASK || kind === KIND_MOVE_ANSWER;
 
 /** The named reasons a move is refused. Letters and dashes only: they travel as words and become `MeshFailure` reasons at the asker. */
-export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-arriving' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'stale' | 'error';
-const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error'];
+export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-arriving' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'nothing-said' | 'model-missing' | 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'stale' | 'error';
+const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'nothing-said', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error'];
 /** `give` = asker to owner; `ready` and `yours` = owner to target; `take` = asker to target when no device runs the chat, so there is nobody to give it. */
 type MoveRole = 'give' | 'ready' | 'yours' | 'take';
 const ROLES: readonly string[] = ['give', 'ready', 'yours', 'take'];
@@ -91,6 +91,8 @@ export type PortAnswer = { ok: true } | { ok: false; reason: MoveRefusal; detail
 
 /** What this device is asked to do, as the owner or as the target. */
 export interface MoveTargetPort {
+  /** A chat started from another device with nothing typed yet: there is no file to carry, and resuming it elsewhere would fail after this device had ended it. */
+  nothingSaid?(chat: string): Promise<boolean>;
   /** Which device the control log names as running the chat NOW ('pending': not settled), read fresh. Throws when it cannot be read. */
   hostNow(chat: string): Promise<string | null>;
   // ---- the owner
@@ -255,7 +257,7 @@ export class ChatMover {
         const why = await p.ready(chat, null, wish);
         return why ? no(id, why) : this.answerOf(id, await p.take(chat, wish));
       }
-      const stays = this.stays(chat); if (stays) return no(id, stays);
+      const stays = this.stays(chat) ?? (await p.nothingSaid?.(chat) ? 'nothing-said' : null); if (stays) return no(id, stays);
       // WHY the hold comes before anything is read: nothing may be written to the chat from here until it is given or kept
       this.#leaving.set(chat, this.#o.nameOf?.(to) ?? 'another device');
       return await this.giveHeld(id, chat, to, check, wish, asker);

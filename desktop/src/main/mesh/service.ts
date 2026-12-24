@@ -1704,6 +1704,11 @@ export class MeshService {
     await this.onControlChanged(chat);
     return this.#hostEntries.get(chat) ? version : null;
   }
+  /** True for a chat that has a claim and not one line anywhere (started from another device, never typed in). */
+  async nothingSaid(chat: string): Promise<boolean> {
+    await this.chatFeedPoke();
+    return (await this.chats()).find((r) => r.chatId === chat)?.empty === true;
+  }
   private deviceName(hex: string): string | null { return this.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   /** Chats whose session here is being ended because they run elsewhere now -> the name to say. */
   readonly #ending = new Map<string, string>();
@@ -1732,6 +1737,7 @@ export class MeshService {
     return {
       hostNow,
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
+      nothingSaid: (chat) => this.nothingSaid(chat),
       startUnderWay: (chat) => this.#starting.has(chat),
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,

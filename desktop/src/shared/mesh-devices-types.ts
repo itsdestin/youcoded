@@ -79,6 +79,7 @@ export interface MeshFailure {
     | 'target-busy'       // the device is already taking over another chat
     | 'reply-running'     // a reply is still being written in the chat, so it cannot move yet
     | 'message-waiting'   // a message is still waiting to be sent in the chat, so it cannot move yet
+    | 'nothing-said'      // the chat has no message yet, so there is nothing to carry to another device
     | 'model-missing'     // the other device does not have the chat's model
     | 'signed-out'        // the other device is not signed in for this chat
     | 'claude-missing'    // Claude Code is not installed on the device that would run it
