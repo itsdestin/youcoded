@@ -5,6 +5,7 @@
 //   window → main   office:comments-changed token
 // If it cannot answer, a change is kept in order and retried (written to the file if the editor closes);
 // a read falls back to the file. Desktop only.
+import { phoneWindows } from './office-phone-door';
 import { randomBytes } from 'node:crypto';
 import { webContents } from 'electron';
 import { log } from '../logger';
@@ -180,9 +181,6 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
     pending: (path: string) => kept.get(path)?.length ?? 0,
   };
 }
-
-/** Paired phones with a document open, by the negative id RemoteServer gives them. */
-export const phoneWindows = new Map<number, Target>();
 
 let router: ReturnType<typeof createOfficeComments> | null = null;
 

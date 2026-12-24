@@ -36,8 +36,7 @@ import { encodeBinaryFrame } from '../shared/binary-frame';
 import { getPagesService } from './pages/pages-service';
 import { clientOwnerKey, sendToClient } from './pages/page-owner';
 import { getWallRegistry } from './wall/wall-registry';
-import { createPhoneDoors, PHONE_DOOR_COUNT, PHONE_DOOR_OFFSET, type PhoneDoors } from './office/office-phone-door';
-import { phoneWindows } from './office/office-comments';
+import { createPhoneDoors, phoneWindows, PHONE_DOOR_COUNT, PHONE_DOOR_OFFSET, type PhoneDoors } from './office/office-phone-door';
 import { getOfficeSessions } from './office/office-session-registry';
 import { createWallHttpServer, wallPortFor, ANDROID_WALL_PROVEN, type WallHttpServer } from './wall/wall-http-server';
 import { buildAppCsp } from '../shared/app-csp';
@@ -636,7 +635,9 @@ export class RemoteServer {
       const events = new EventEmitter();
       const live = () => [...this.clients].find((c) => c.deviceId === deviceId && c.ws.readyState === WebSocket.OPEN);
       const sender = {
-        id: this.nextWatchId--, single: true, isDestroyed: () => this.officePhones.get(deviceId)?.sender !== sender,
+        id: this.nextWatchId--, single: true,
+        endIfAway: () => { if (live()) return false; this.endOffice(deviceId); return true; },
+        isDestroyed: () => this.officePhones.get(deviceId)?.sender !== sender,
         send: (type: string, payload: unknown) => { live()?.ws.send(JSON.stringify({ type, payload })); },
         once: (e: string, f: () => void) => events.once(e, f), on: (e: string, f: (...a: any[]) => void) => events.on(e, f),
       };

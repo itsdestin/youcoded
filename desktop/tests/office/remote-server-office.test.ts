@@ -1,7 +1,7 @@
 // How long a paired phone's Office window lasts (remote-server.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteServer } from '../../src/main/remote-server';
-import { phoneWindows } from '../../src/main/office/office-comments';
+import { phoneWindows } from '../../src/main/office/office-phone-door';
 
 const TEN_MINUTES = 10 * 60_000;
 
@@ -46,6 +46,15 @@ describe('a phone’s Office window', () => {
     server.removeClient(client);
     openOffice(client);
     vi.advanceTimersByTime(TEN_MINUTES);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives its files up to whoever asks once the phone is out of reach, never while it is connected', () => {
+    const client = connect('p1');
+    const sender = openOffice(client);
+    expect(sender.endIfAway()).toBe(false);
+    server.removeClient(client);
+    expect(sender.endIfAway()).toBe(true);
     expect(ended).toHaveBeenCalledTimes(1);
   });
 

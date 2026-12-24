@@ -21,6 +21,6 @@ http.createServer(async (req, res) => {
   if (!from) { res.statusCode = 502; res.end(); return; }
   const headers = Object.fromEntries([...from.headers].filter(([k]) => !/^(content-length|content-encoding|connection|transfer-encoding|keep-alive)$/.test(k)));
   let body = Buffer.from(await from.arrayBuffer());
-  if (url.pathname === '/index.html' || url.pathname === '/') body = Buffer.from(body.toString('utf8').replace('<head>', '<head><script src="yc-phone.js"></script>'));
+  if (url.pathname === '/index.html' || url.pathname === '/') body = Buffer.from(body.toString('utf8').replace('<head>', '<head><script>history.replaceState(null,"","?phone=1")</script><script src="yc-phone.js"></script>'));
   res.writeHead(from.status, headers).end(body);
 }).listen(Number(process.env.PHONE_OFFICE_PORT) || 4718, '127.0.0.1');

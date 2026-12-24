@@ -1,6 +1,11 @@
 import http from 'node:http';
 import net from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import vm from 'node:vm';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPhoneDoors, setPhoneDoorHandler, PHONE_DOOR_COUNT, type PhoneDoors } from '../../src/main/office/office-phone-door';
 import { PHONE_SCRIPT } from '../../src/main/office/office-phone-page';
 
@@ -37,6 +42,44 @@ describe('the phone door', () => {
     const page = await get(port, `/index.html?k=${key}`);
     expect(page.body).toBe(`<head><script src="/yc-key.js"></script><script src="yc-phone.js"></script></head>`);
     expect(page.headers['cache-control']).toBe('no-store');
+  });
+
+  it('starts the editor’s numbering past any recovered content, so typing cannot replace a recovered picture', async () => {
+    const { port } = await open('a');
+    const script = (await get(port, '/yc-key.js')).body;
+    const ticks: (() => void)[] = [];
+    const counter = { m_nIdCounterEdit: 0, Clear() { this.m_nIdCounterEdit = 0; } };
+    const win: Record<string, unknown> = { location: { search: '' }, setInterval: (f: () => void) => ticks.push(f), clearInterval: () => {}, URLSearchParams, Date, Math };
+    win.window = win; win.parent = win;
+    vm.runInNewContext(script, win);
+    ticks[0]();
+    win.AscCommon = { g_oIdCounter: counter };
+    ticks[0]();
+    expect(counter.m_nIdCounterEdit).toBeGreaterThan(1e10);
+    counter.Clear(); // the editor does this as it opens
+    expect(counter.m_nIdCounterEdit).toBeGreaterThan(1e10);
+  });
+
+  it('puts the key script in the inner editor page too, even with its program files zipped ahead of time', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'door-'));
+    const main = 'web-apps/apps/documenteditor/main';
+    mkdirSync(path.join(root, main), { recursive: true });
+    const raw = `<head></head>${'x'.repeat(4000)}`;
+    writeFileSync(path.join(root, main, 'index.html'), raw);
+    writeFileSync(path.join(root, main, 'app.js'), 'y'.repeat(4000));
+    vi.resetModules(); // the zipping happens once per run of the app
+    const fresh = await import('../../src/main/office/office-phone-door');
+    fresh.setPhoneDoorHandler(async (req) => new Response(req.url.endsWith('.js') ? 'late' : raw, { headers: { 'content-type': req.url.endsWith('.js') ? 'text/javascript' : 'text/html' } }), root);
+    const own = fresh.createPhoneDoors({ bind: PEER, firstPort: await freeRange(), live: () => true });
+    await own.ready();
+    const { port } = (await own.open({ token: 'a', file: '/x/Plan.docx', device: 'phone', peer: PEER }))!;
+    const zipped = (at: string) => new Promise<string>((done) => http.get({ host: PEER, port, path: at, headers: { 'accept-encoding': 'gzip' }, agent: false }, (res) => {
+      const parts: Buffer[] = []; res.on('data', (c) => parts.push(c)); res.on('end', () => done(gunzipSync(Buffer.concat(parts)).toString()));
+    }));
+    await new Promise((r) => setTimeout(r, 200)); // the zipping ahead of time runs beside the opening
+    expect(await zipped(`/${main}/index.html`)).toContain('<head><script src="/yc-key.js"></script>');
+    own.stop();
+    rmSync(root, { recursive: true, force: true });
   });
 
   it('gives a document’s pictures only for its key or cookie: a page or app on the phone can forge the rest', async () => {

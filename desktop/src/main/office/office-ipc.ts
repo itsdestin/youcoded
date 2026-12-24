@@ -10,6 +10,7 @@ import { log } from '../logger';
 import { saveEditorSettings } from './editor-settings';
 import { createOfficeCommands, OFFICE_COMMANDS, type EditorBinData } from './office-commands';
 import { grantPicked } from './office-pictures';
+import { phoneWindows } from './office-phone-door';
 import { watchOfficeFile } from './office-watch';
 import { discardRecoveryFor, keepRecoveryIn, moveRecovery, offerRecovery, pruneRecovery } from './office-recovery';
 import type { createSessions, OfficeSession } from './office-sessions';
@@ -51,6 +52,7 @@ const MSG = {
   needsConfirm: "Office can't open settings files like this one yet.",
   noPermission: "Office doesn't have permission to open this file.",
   openElsewhere: 'This file is already open in another window. Close it there, then try again.',
+  openOnPhone: 'This file is open on a phone or browser connected to this computer. Close it there, then try again.',
   couldNotOpen: "Office couldn't open this file.",
   couldNotCopy: "Office couldn't save a copy of this file.",
   refused: 'refused',
@@ -293,7 +295,13 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
       }
     }
     // The token is bound to the owning window.
-    if (session.senderId !== sender.id) return fail(MSG.openElsewhere);
+    if (session.senderId !== sender.id) {
+      const phone = phoneWindows.get(session.senderId);
+      if (!phone) return fail(MSG.openElsewhere);
+      if (!phone.endIfAway()) return fail(MSG.openOnPhone);
+      // Its typing is saved as it ends; a phone that comes back opens the file again if it is free.
+      return open(sender, filePath);
+    }
     // The window may have closed during the open; nothing else would end this session.
     if (sender.isDestroyed?.() || generations.get(sender.id) !== generation) {
       void reg.close(session.token).catch(() => {});

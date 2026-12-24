@@ -22,11 +22,21 @@ interface Held { token: string; key: string; device: string; peer: string; kind:
 interface Door { port: number; server: http.Server; held?: Held }
 interface ProgramFile { headers: Record<string, string>; body: Buffer }
 
+/** A paired phone as the Office modules see it, by the negative id RemoteServer gives it. */
+export interface PhoneWindow {
+  isDestroyed(): boolean;
+  send(channel: string, ...args: unknown[]): void;
+  /** Ends it if the phone is out of reach, so whoever asks next can have its files; false while it is connected. */
+  endIfAway(): boolean;
+}
+export const phoneWindows = new Map<number, PhoneWindow>();
+
 /** Ports after the app's own; a phone rarely has more than a few documents open. */
 export const PHONE_DOOR_OFFSET = 20;
 export const PHONE_DOOR_COUNT = 8;
 const MAX_BODY = 60 * 1024 * 1024;
-const PACKS = /\.(js|css|html|json|svg|wasm|ttf|otf|dic|aff)$/;
+/** Not pages: the door adds a script to each, so one zipped straight from disk would reach the phone without it. */
+const PACKS = /\.(js|css|json|svg|wasm|ttf|otf|dic|aff)$/;
 
 /** Decoded paths of the editor's own files. */
 const PROGRAM = /^(sdkjs|web-apps|fonts|dictionaries|asc\/dictionaries)\/|^[\w-]+\.js$/;
@@ -45,8 +55,13 @@ export function setPhoneDoorHandler(h: Handler, editorsDir: string): void {
   base = `/e${version.replace(/[^\w.-]/g, '')}`;
 }
 
-/** First in every editor page: puts the document's key on requests for its pictures. Holds no secret itself. */
-const KEY_SCRIPT = `(function(){ var w=window; try{ while(w.parent!==w&&w.parent.location.host===location.host) w=w.parent; }catch(e){}
+/**
+ * First in every editor page. Puts the document's key on requests for its pictures; holds no secret itself.
+ * And the editor numbers new content from 1 at every open, so after recovered typing a new piece would take a recovered
+ * one's number and replace it (a picture vanishes, then the editor stops): each open numbers from the clock instead.
+ */
+const KEY_SCRIPT = `(function(){ var n=0, t=setInterval(function(){ var c=window.AscCommon&&AscCommon.g_oIdCounter; if(c){ var clear=c.Clear; (c.Clear=function(){ clear.apply(this,arguments); this.m_nIdCounterEdit=Date.now()-17e11; }).call(c); } if(c||++n>3000) clearInterval(t); },20);
+  var w=window; try{ while(w.parent!==w&&w.parent.location.host===location.host) w=w.parent; }catch(e){}
   var k=new URLSearchParams(w.location.search).get('k'); if(!k) return;
   function add(u){ try{ var x=new URL(u,document.baseURI); if(x.origin===location.origin&&/^\\/(asc|upload)\\//.test(x.pathname)&&!x.searchParams.has('k')){ x.searchParams.set('k',k); return x.href; } }catch(e){} return u; }
   var o=XMLHttpRequest.prototype.open; XMLHttpRequest.prototype.open=function(){ arguments[1]=add(arguments[1]); return o.apply(this,arguments); };

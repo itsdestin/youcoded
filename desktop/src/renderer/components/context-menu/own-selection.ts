@@ -39,16 +39,16 @@ export function onSelectedChange(run: () => void): () => void {
   return () => document.removeEventListener(name, run);
 }
 
-/** Runs `use` with our range as the browser's selection. Nothing is drawn before this returns, so the phone never
- *  sees it. `adopt` keeps what `use` selected instead (Select all). */
-export function withBrowserSelection<T>(use: () => T, adopt = false): T {
-  if (!ownsSelection()) return use();
+/** Runs `read` with our range as the browser's selection. Nothing is drawn before this returns, so the phone never
+ *  sees it. `adopt` keeps what `read` selected instead (Select all). */
+export function withBrowserSelection<T>(read: () => T, adopt = false): T {
+  if (!ownsSelection()) return read();
   const root = document.documentElement;
   const sel = window.getSelection();
   delete root.dataset.ownSelection;
   try {
     if (own && sel) { sel.removeAllRanges(); sel.addRange(own.cloneRange()); }
-    const result = use();
+    const result = read();
     if (adopt && sel?.rangeCount) keep(sel.getRangeAt(0).cloneRange());
     return result;
   } finally {
