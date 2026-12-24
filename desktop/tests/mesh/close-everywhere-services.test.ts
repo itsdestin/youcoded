@@ -29,21 +29,23 @@ async function setup() {
   let version = '';
   await W.until(async () => { const r = (await B.svc.chats()).find((x) => x.chatId === CHAT); version = r?.versions[0].version ?? ''; return !!r && r.hostDeviceName === 'A'; }, 'B lists the chat', 5_000);
   // the app on A: a live session with a known open; closeChat records what the service asked and ends the session only for the named open
-  const asked: Array<{ chat: string; opens: readonly string[] }> = []; let live = true;
+  const asked: Array<{ chat: string; opens: readonly string[] }> = []; let live = true; const used = { since: false };
   bindMeshHost({
     sessionIdForChat: (c: string) => (c === CHAT && live ? APP_SESSION : null),
     chatIdForSession: (s: string) => (s === APP_SESSION ? CHAT : null),
     instanceOf: (s: string) => (s === APP_SESSION ? OPEN : null),
     open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }),
     call: async () => ({ status: 'accepted' }),
+    usedSince: async () => used.since,
+    latestOpen: async () => OPEN,
     closeChat: async (chat: string, opens: readonly string[]) => { asked.push({ chat, opens }); if (live && opens.includes(OPEN)) live = false; },
   } as never);
   // the window on B: a real RemoteChats showing the watched chat
   const sent: Array<{ channel: string }> = [];
   const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel) => { sent.push({ channel }); }, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: (v) => B.svc.chatOfVersion(v) });
   bindRemoteChats(rc);
-  bindMeshWatcher({ show: async (p, o) => { const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rc.close(id), closeChat: (c, i) => rc.closeChat(c, i) });
-  return { A, B, version, asked, rc, sent, isLive: () => live };
+  bindMeshWatcher({ show: async (p, o) => { const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rc.close(id) });
+  return { A, B, version, asked, rc, sent, isLive: () => live, used };
 }
 
 describe('closing a chat travels through the real services', () => {
@@ -105,5 +107,15 @@ describe('closing a chat travels through the real services', () => {
     await W.until(() => asked.some((a) => a.opens.includes('open-token-OTHER-0002')), 'the new mark is acted on', 10_000);
     expect(asked.filter((a) => a.opens.includes(OPEN)).length).toBe(first);
     void A;
+  }, 120_000);
+
+  // Only the computer that runs a chat decides a close; a move on any other computer is called off by that verdict, never by the close itself.
+  it.each([['ends the chat', false], ['was made without knowing of a newer message', true]] as const)('a close that %s: another computer\'s moves hear of it only then', async (_name, since) => {
+    const { A, B, asked, used } = await setup();
+    used.since = since;
+    await A.svc.userClosedChat(CHAT, OPEN, 0);
+    await W.until(() => asked.length > 0 || since, 'the mark is seen', 10_000);
+    await W.elapse(20_000, 1_000);
+    expect(B.svc.closedSince(CHAT, 0)).toBe(!since);
   }, 120_000);
 });

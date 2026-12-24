@@ -93,8 +93,6 @@ export interface MeshWatcherApp {
   closeWatchesOf?(chatId: string, focusSessionId?: string): void;
   /** The chat's name is now this: its open tabs show it. See mesh-records-bridge.ts `shown`. */
   renameTabsOf?(chatId: string, title: string, how: { renamed: boolean; adopted: boolean }): void;
-  /** The person closed this chat on another device: close this device's tab of it the normal way, but only if the tab shows one of the named opens. No such tab = nothing happens. */
-  closeChat?(chatId: string, instances: readonly string[]): void;
   /** A chat this device was running moved away: the window's old tab `endedSessionId` has ended and the chat now shows in the new watch tab `focusSessionId`. Sent as the old tab's end-of-tab event WITH the new tab named, so the window carries the typed text there. */
   endedInto?(windowId: number, endedSessionId: string, focusSessionId: string): void;
 }

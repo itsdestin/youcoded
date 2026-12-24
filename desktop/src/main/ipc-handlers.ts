@@ -1780,7 +1780,7 @@ export function registerIpcHandlers(
         const here = meshHost()?.sessionIdForChat(chat);
         // a tab running here keeps its own automatic name unless the chat had none under this id
         if (here && (how.renamed || how.adopted) && sessionManager.getSession(here)?.name !== title) { sendForSession(here, IPC.SESSION_RENAMED, [here, title]); broadcastRename(here, title); }
-      }, closeChat: (chat, instances) => remote.closeChat(chat, instances), endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
+      }, endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
       publish(ended, IPC.SESSION_HANDED_OVER, { oldId: ended, newId: focus }, { everyPhone: true, windows: () => undefined }); } });
   }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {

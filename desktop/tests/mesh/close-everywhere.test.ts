@@ -26,13 +26,12 @@ async function watching(instance: string | null) {
   const w = await watchWorld(['host', 'watcher']); const host = w.devs.host; const watcher = w.devs.watcher;
   host.chat.hosted.set('chat-1', 'claim-1');
   const baseOpen = host.chat.open.bind(host.chat);
-  let ended = false;
-  host.chat.open = async (v: string) => { if (ended) return { ok: false as const, gone: true, refused: 'closed' as const }; const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1', ...(instance ? { hostInstance: instance } : {}) } }; };
+  host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1', ...(instance ? { hostInstance: instance } : {}) } }; };
   const sent: Array<{ channel: string }> = [];
   const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel) => { sent.push({ channel }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
   bindRemoteChats(rc);
   const showing = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
-  return { rc, sent, /** from now on the running device answers that this chat was closed */ hostEnded: () => { ended = true; } };
+  return { rc, sent };
 }
 
 describe('only the person\'s own close travels (the default is: it does not)', () => {
@@ -110,18 +109,6 @@ describe('closed on a device that only watches the chat', () => {
     await closeAs('host-session-1', true);
     expect(ui.closed).toEqual([]);
   });
-  it('a mark naming the open this tab shows closes it the normal way; a mark for an OLDER open (or another chat) leaves it alone', async () => {
-    const { rc, sent, hostEnded } = await watching('open-B');
-    rc.closeChat('claude-code:host-session-1', ['open-A']);     // A closed an earlier open; this tab shows the newer one
-    rc.closeChat('claude-code:other', ['open-B']);
-    expect(rc.owns('host-session-1')).toBe(true);
-    // while the running device answers, it is asked: only it knows whether the chat has been used since that close was made
-    rc.closeChat('claude-code:host-session-1', ['open-A', 'open-B']); await settle();
-    expect(rc.owns('host-session-1')).toBe(true);
-    hostEnded(); rc.closeChat('claude-code:host-session-1', ['open-B']); await settle();
-    expect(rc.owns('host-session-1')).toBe(false);
-    expect(sent.some((s) => s.channel === IPC.SESSION_DESTROYED)).toBe(true);
-  });
 });
 
 describe('the device the chat runs on, told that an open was closed elsewhere', () => {
@@ -185,9 +172,9 @@ describe('the service acts on marks by open (source pin)', () => {
   // WHY the wording changed: a mark is now acted on once per run of the app (it used to be re-run and re-logged on every change); a restart acts on it once more. Marks are still matched by open, never by chat.
   it('reads every `closed:<open>` mark on each change and on start, hands each open to the app once per run, and reopening writes nothing', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/main/mesh/service.ts'), 'utf8');
-    expect(src).toMatch(/n\.startsWith\(CLOSED_PREFIX\)/);
-    expect(src).toMatch(/meshHost\(\)\?\.closeChat\?\.\(chat, opens\);\s*meshWatcher\(\)\?\.closeChat\?\.\(chat, opens\);/);
-    expect(src).toMatch(/#marksHandled\.has\(`\$\{chat\}\|\$\{n\}`\)/);
+    expect(src).toMatch(/flagged\(CLOSED_PREFIX\)\.filter\(fresh\)/);
+    expect(src).toMatch(/meshHost\(\)\?\.closeChat\?\.\(chat, opens\);/);
+    expect(src).toMatch(/#marksHandled\.has\(key\)/);
     expect(src).not.toMatch(/closedSeen|noteChatOpened/);
   });
 });

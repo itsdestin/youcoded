@@ -609,25 +609,6 @@ if (r.state === 'sent') {
   instanceOf(sessionId: string): string | null { return this.#by.get(sessionId)?.latest?.hostInstance ?? null; }
   /** How far this tab's view has seen its chat (proxy.ts `said`). */
   saidOf(sessionId: string): number | undefined { return this.#by.get(sessionId)?.proxy.said; }
-  /**
-   * The person closed this chat on another device: close this window's tab of it, exactly as a tab closed by hand does (SESSION_DESTROYED), but ONLY when the tab shows one of the named opens. WHY: a tab that
-   * shows a newer open (the chat was started again since) is not the thing that was closed. The Mesh names chats `runtime:id` and a watched tab carries the id of the session that runs the chat.
-   */
-  closeChat(chatId: string, instances: readonly string[]): void {
-    const id = chatId.slice(chatId.indexOf(':') + 1);
-    let tabs = 0;
-    for (const e of [...this.#by.values()]) {
-      // WHY through the version first: the tab's own id is the running device's session id, which for a Claude Code chat is not the chat's id. The id match stays for assistant chats, whose two are the same.
-      if (this.#d.chatOfVersion?.(e.version) !== chatId && e.sessionId !== id) continue;
-      tabs++;
-      const shown = e.latest?.hostInstance ?? null;
-      // WHY asked and not closed while the running device answers: only it knows whether somebody has used the chat since that close was made
-      if (shown && instances.includes(shown) && e.proxy.state === 'live') e.proxy.ask();
-      else if (shown && instances.includes(shown)) { this.#d.info?.(`close: closed the tab (the person closed this open on another device; open ${shown.slice(0, 8)})`); this.close(e.sessionId); }
-      else this.#d.info?.(`close: left the tab open (${shown ? 'it shows a different open than the one closed' : 'its open is not known'})`);
-    }
-    if (tabs === 0) this.#d.info?.('close: no tab for this chat here');
-  }
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside

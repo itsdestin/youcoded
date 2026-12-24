@@ -52,7 +52,7 @@ async function setup() {
   const shown: Array<{ windowId?: number; name?: string }> = []; const proxies: Array<{ state: string }> = [];
   const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: () => undefined, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: (v) => A.svc.chatOfVersion(v) });
   bindRemoteChats(rc);
-  bindMeshWatcher({ show: async (p, o) => { proxies.push(p); shown.push({ windowId: o?.windowId, name: o?.name }); const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rc.close(id), closeChat: (c, i) => rc.closeChat(c, i) });
+  bindMeshWatcher({ show: async (p, o) => { proxies.push(p); shown.push({ windowId: o?.windowId, name: o?.name }); const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rc.close(id) });
   setActiveMeshUi(new MeshDevicesUi(A.svc));
   return { A, B, ended, shown, proxies, rc, isLive: () => live, bRuns: () => { bLive = true; } };
 }
@@ -125,7 +125,7 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     const proxies: Array<{ state: string; subscribe(l: { onPush?(x: { type: string; payload: unknown }): void }): () => void }> = []; const got: Array<{ type: string; payload: unknown }> = [];
     const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: () => undefined, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: (v) => A.svc.chatOfVersion(v) });
     bindRemoteChats(rc);
-    bindMeshWatcher({ show: async (p, o) => { proxies.push(p as never); (p as never as typeof proxies[0]).subscribe({ onPush: (x) => got.push(x) }); const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rc.close(id), closeChat: (c, i) => rc.closeChat(c, i) });
+    bindMeshWatcher({ show: async (p, o) => { proxies.push(p as never); (p as never as typeof proxies[0]).subscribe({ onPush: (x) => got.push(x) }); const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rc.close(id) });
     setActiveMeshUi(new MeshDevicesUi(A.svc));
     // B pulls, then B's window resumes the conversation under its new id and the session starts streaming
     records.open('bsess'); pairs.set('bsess', SESSION);
@@ -151,7 +151,7 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     bindRemoteChats(rcB);
     const closeCalls: string[] = [];
     const bProxies: Array<{ state: string; subscribe(l: { onPush?(x: { type: string; payload: unknown }): void }): () => void }> = []; const bGot: Array<{ type: string; payload: unknown }> = [];
-    bindMeshWatcher({ show: async (p, o) => { bProxies.push(p as never); (p as never as typeof bProxies[0]).subscribe({ onPush: (x) => bGot.push(x) }); const r = await rcB.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rcB.close(id), closeChat: (c, i) => rcB.closeChat(c, i), closeWatchesOf: (c, focus) => { if (c === CHAT) closeCalls.push(focus ?? ''); rc.closeWatchesOf(c, focus); } /* A's window: the chat runs on A again */ });
+    bindMeshWatcher({ show: async (p, o) => { bProxies.push(p as never); (p as never as typeof bProxies[0]).subscribe({ onPush: (x) => bGot.push(x) }); const r = await rcB.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rcB.close(id), closeWatchesOf: (c, focus) => { if (c === CHAT) closeCalls.push(focus ?? ''); rc.closeWatchesOf(c, focus); } /* A's window: the chat runs on A again */ });
     expect(rc.owns('bsess')).toBe(true);   // A's old tab: a watch of B's session
     const uiB = new MeshDevicesUi(B.svc); setActiveMeshUi(uiB);
     const moved = await B.svc.moveChatTo(A.svc.status().deviceId, CHAT);

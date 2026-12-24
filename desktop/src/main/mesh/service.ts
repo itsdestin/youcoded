@@ -299,6 +299,8 @@ const PRESS_WAITS: ReadonlySet<string> = new Set(['chat-arriving', 'chat-checkin
 /** Failures that asking again can mend. The others (above all: the other device is missing a file itself) would only keep the move waiting. */
 const SIDE_PASSING: ReadonlySet<string> = new Set(['offline', 'no-answer', 'cut', 'verify-failed', 'busy', 'cancelled', 'error']);
 const CLOSED_PREFIX = 'closed:';
+/** The running computer's verdict that a close ended the chat. */
+const ENDED_PREFIX = 'ended:';
 /** `closed:<open>`, or from a view `closed:<open>:<messages it had seen>:<its device>`. */
 interface CloseMark { open: string; said?: number; by?: string }
 function closeMark(name: string): CloseMark {
@@ -1390,22 +1392,26 @@ export class MeshService {
     // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
     // that was closed, so a chat started again since (a resume, a move, "Continue here"), or a close that arrives late, can never end a newer session. It is checked on every change and on start, so a device that was off
     // applies it when it is back, with the same rule. A mark that matches nothing running does nothing.
-    const marks = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n);
-    // WHY once per mark (live review: every control change logged and acted again): a mark already handled in this run is skipped; a restart handles it once more, which is the rule above
-    const fresh = marks.filter((n) => !this.#marksHandled.has(`${chat}|${n}`));
-    if (fresh.length > 0) {
-      for (const n of fresh) this.#marksHandled.add(`${chat}|${n}`);
-      this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: fresh.length });
-      const opens: string[] = [];
-      for (const n of fresh) { const m = closeMark(n); if (await this.usedSince(chat, m)) this.o.log('close-mark-void', { chat: chat.slice(-8), open: m.open.slice(0, 8) }); else opens.push(m.open); }
-      if (opens.length === 0) return;
-      await meshHost()?.closeChat?.(chat, opens);
-      meshWatcher()?.closeChat?.(chat, opens);
-      this.closedByPerson(chat);
-      // the running computer is the judge, so it tells the views of the chat (one that slept through it asks on waking and is told then)
-      const latest = await meshHost()?.latestOpen?.(chat);
-      if (meshHost()?.sessionIdForChat(chat) == null && latest && opens.includes(latest)) this.#watching?.router.sayClosed((v) => this.chatOfVersion(v) === chat);
-    }
+    // THE CLOSE IS DECIDED BY ONE COMPUTER, the one that runs the chat: it alone counts the messages typed into it. Its verdict is a second flag, `ended:<open>`, and only that calls off a move elsewhere.
+    const runsIt = mv.host === toHex(this.id.deviceId);
+    const flagged = (prefix: string): string[] => Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(prefix)).map(([n]) => n);
+    // WHY once per mark (live review: every control change logged and acted again); `runsIt` is part of the key, so a mark seen before this computer became the one that runs the chat is judged once it is
+    const fresh = (n: string): boolean => { const key = `${chat}|${n}|${runsIt}`; const is = !this.#marksHandled.has(key); this.#marksHandled.add(key); return is; };
+    if (flagged(ENDED_PREFIX).filter(fresh).length > 0) this.closedByPerson(chat);
+    const marks = flagged(CLOSED_PREFIX).filter(fresh);
+    if (marks.length === 0) return;
+    this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: marks.length });
+    const opens: string[] = [];
+    for (const n of marks) { const m = closeMark(n); if (await this.usedSince(chat, m)) this.o.log('close-mark-void', { chat: chat.slice(-8), open: m.open.slice(0, 8) }); else opens.push(m.open); }
+    if (opens.length === 0) return;
+    // (ends only what runs on THIS computer: a session of that open, and its Welcome back offer)
+    await meshHost()?.closeChat?.(chat, opens);
+    if (!runsIt) return;
+    this.closedByPerson(chat);
+    for (const open of opens) if (dec.control.flags[`${ENDED_PREFIX}${open}`] !== true) this.bg('tell the other devices a closed chat was ended (told again at the next start)', this.flagChat(chat, `${ENDED_PREFIX}${open}`, true));
+    // (the views are told; one that slept through this asks on waking and is told then)
+    const latest = await meshHost()?.latestOpen?.(chat);
+    if (meshHost()?.sessionIdForChat(chat) == null && latest && opens.includes(latest)) this.#watching?.router.sayClosed((v) => this.chatOfVersion(v) === chat);
   }
   /** May a session of this chat that is open here still take messages? A chat has ONE device: once the copies are compared, every other one asks first.
    *  WHY unchanged while they are compared: that is no verdict yet, so the chat keeps working where it is open. A reply being written is never cut by this. */

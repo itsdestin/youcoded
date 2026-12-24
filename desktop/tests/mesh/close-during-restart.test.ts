@@ -109,7 +109,7 @@ async function setup(kind: Kind) {
   // the window on B, watching
   const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: () => {}, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: (v) => dev.B.svc.chatOfVersion(v) });
   bindRemoteChats(rc);
-  bindMeshWatcher({ show: async (p, o) => { const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (i) => rc.close(i), closeChat: (c, i) => rc.closeChat(c, i) });
+  bindMeshWatcher({ show: async (p, o) => { const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (i) => rc.close(i) });
   const watch = async (byPerson?: boolean) => {
     const proxy = dev.B.svc.watchChat(dev.A.svc.status().deviceId, version, byPerson);
     const showing = onDevice('B', () => rc.show(proxy, {})); await W.until(() => proxy.state === 'live', 'B watches live', 30_000); const shown = await showing;
@@ -152,7 +152,7 @@ const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
   ['a message typed on A just as B closes wins', ['B closes as A sends'], { runs: true, tab: false }],
   ['what B saw before closing does not hold it open', ['A sends', 'B sees A reply', 'close on B'], { runs: false, tab: false }],
   ['B\'s own message never holds it open', ['B sends', 'close on B'], { runs: false, tab: false }],
-  ['closed on A while B slept, then used again after a reopen: B\'s view of the closed open goes', ['B sleeps', 'close on A', 'resume on A', 'A sends', 'B wakes'], { runs: true, tab: false }],
+  ['closed on A while B slept, then used again after a reopen: B\'s view follows the chat the running computer now has open', ['B sleeps', 'close on A', 'resume on A', 'A sends', 'B wakes'], { runs: true, tab: true }],
   ['closed on A: the tab goes and nothing starts', ['close on A', 'B sends'], { runs: false, tab: false }],
   ['closed on A while B slept: the message typed on waking starts nothing', ['B sleeps', 'close on A', 'B wakes', 'B sends'], { runs: false, tab: false }],
   ['closed on B: A ends it', ['close on B'], { runs: false, tab: false }],
@@ -164,7 +164,7 @@ const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
   ['(review a) the same after a crash, and B sends on waking', ['B sleeps', 'crash', 'resume on A', 'close on A', 'B wakes', 'B sends'], { runs: false, tab: false }],
   ['a view that slept through a reopen follows the newer open', ['B sleeps', 'crash', 'resume on A', 'B wakes'], { runs: true, tab: true }],
   ['(review c) a late close of the dead program never ends the chat opened since', ['B sleeps', 'crash', 'close on B', 'resume on A', 'B wakes'], { runs: true, tab: false }],
-  ['a late close of an open already closed and reopened ends nothing', ['B sleeps', 'close on A', 'resume on A', 'B wakes'], { runs: true, tab: false }],
+  ['a close already reopened from ends nothing: the view follows', ['B sleeps', 'close on A', 'resume on A', 'B wakes'], { runs: true, tab: true }],
   ['restarted by a message, then closed on A', ['crash', 'B sends', 'close on A'], { runs: false, tab: false }],
   ['restarted by a message, then closed on B', ['crash', 'B sends', 'close on B'], { runs: false, tab: false }],
   ['the dead program closed from B, then a person opens it from B again', ['crash', 'close on B', 'B opens from the list'], { runs: true, tab: true }],
