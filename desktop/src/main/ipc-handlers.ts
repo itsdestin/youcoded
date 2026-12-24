@@ -43,7 +43,7 @@ import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
-import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats } from './mesh-remote-chats';
+import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshSettled } from './mesh/active';
 import { prepareTalkOnlySettings } from './talk-only-settings';
@@ -216,6 +216,7 @@ export function registerIpcHandlers(
   // message box at all. The window is told, on the end-of-tab event itself, that this end is a hand-over (fourth value), so it keeps the old tab on screen until the new one is named (make before break, renderer/App.tsx).
   // WHY the chat id rides along (fifth value): if the replacement tab is never named, the old tab stays and offers to open the chat where it runs now; it needs the chat's id for that.
   const handingOver = new Map<string, string>();
+  if (remoteServer) remoteServer.handOverOf = (id) => handingOver.get(id);
   const endedArgs = (sessionId: string, exitCode: number): unknown[] => handingOver.has(sessionId) ? [sessionId, exitCode, null, true, handingOver.get(sessionId)] : [sessionId, exitCode];
   runtime.fills.setExpireHandler((key, sessionId) => {
     const id = Number(key.slice(1));
@@ -1657,7 +1658,7 @@ export function registerIpcHandlers(
     },
     // WHY the fallbacks (rig L11: "handover-session-ended window -1"): a session with no owning window (and nothing watching it) sends its events to the leader window (sendForSession's own rule). The move must name the same window, or nobody tells it which tab replaced the ended one
     // and the old tab waits out its whole linger (2.7 s) before the words are carried.
-    ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,
+    ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? (remoteServer ? PHONE_VIEW : null),
     createSession: (opts) => createSession(null, opts),
     projects: () => listPickerFolders(),
     deviceModes,
@@ -1710,8 +1711,11 @@ export function registerIpcHandlers(
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
   if (runtime) {
     const remote = new RemoteChats({
-      fills: runtime.fills, toWindow: (id, channel, args) => sendToRenderer(webContents.fromId(id), channel, args),
-      isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? null,
+      fills: runtime.fills,
+      // phones are one more screen of a watched chat (a phone with its own backend has no other)
+      phoneView: remoteServer ? PHONE_VIEW : undefined,
+      toWindow: (id, channel, args) => { if (id !== PHONE_VIEW) sendToRenderer(webContents.fromId(id), channel, args); else remoteServer?.sendToPhoneViews(phoneMessages(channel, args), args, runtime.fills); },
+      isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? (remoteServer ? PHONE_VIEW : null),
       // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
       log: (line) => log('WARN', 'Mesh', line),
