@@ -286,16 +286,19 @@ export class ChatMover {
     const tries = o.tries ?? this.#o.tries ?? 3; const waitMs = o.waitMs ?? this.#o.waitMs ?? 6000;
     const until = this.now() + (o.limitMs ?? WORKING_LIMIT_MS);
     const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.wish.fresh ? { fresh: JSON.stringify(r.wish.fresh) } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}), ...(r.wish.press ? { press: r.wish.press } : {}) };
-    let sentOnce = false; let silent = 0;
+    let sentOnce = false; let silent = 0; let unheard = 0; const asked = this.now();
+    const said = (event: string): void => { this.#o.log?.(event, { chat: r.chat.slice(-8), role: r.role, ms: this.now() - asked, unanswered: unheard }); };
     while (silent < tries && this.now() < until) {
       const answer = this.listen(r.id, waitMs);
       if (!this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body, to: Buffer.from(to, 'hex') })) { this.#waiting.delete(r.id); if (!sentOnce) return 'offline'; silent++; await this.delay(WORKING_STEP_MS); continue; }
       sentOnce = true;
       const a = await answer;
-      if (!a) { silent++; continue; }
-      if (a.reason !== WORKING) return a;
+      // WHY logged on both sides (and every ask at the other end): a question that went unanswered says which side lost it only when the two logs can be compared
+      if (!a) { silent++; unheard++; said('move-ask-unanswered'); continue; }
+      if (a.reason !== WORKING) { if (unheard) said('move-ask-answered-late'); return a; }
       silent = 0; await this.delay(WORKING_STEP_MS);
     }
+    if (sentOnce) said('move-ask-gave-up');
     return null;
   }
   private listen(reqId: string, ms: number): Promise<AnswerBody | null> {
@@ -458,22 +461,26 @@ export class ChatMover {
     await this.serve(from, ask);
   }
   private reply(to: string, a: AnswerBody): void {
-    this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ANSWER, body: { id: a.id, ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), ...(a.num ? { num: a.num } : {}), ...(a.detail ? { detail: a.detail } : {}) }, to: Buffer.from(to, 'hex') });
+    const sent = this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ANSWER, body: { id: a.id, ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), ...(a.num ? { num: a.num } : {}), ...(a.detail ? { detail: a.detail } : {}) }, to: Buffer.from(to, 'hex') });
+    if (!sent) this.#o.log?.('move-answer-not-sent');
   }
   /** Public so a test drives it without frames. */
   async serve(from: string, a: AskBody): Promise<void> {
     const key = `${from}:${a.id}`;
     const said = this.#done.get(key);
-    if (said) { this.reply(from, said); return; }
+    const seen = (state: 'new' | 'working' | 'answered'): void => { this.#o.log?.('move-ask-heard', { chat: a.chat.slice(-8), role: a.role, state }); };
+    if (said) { seen('answered'); this.reply(from, said); return; }
     // WHY a chat with another request under way also answers "working" (and it is not remembered): two presses at once then end with one winner, and the other is told where it went
-    if (this.#working.has(key) || (a.role === 'give' && this.#busy.has(a.chat))) { this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
+    if (this.#working.has(key) || (a.role === 'give' && this.#busy.has(a.chat))) { seen('working'); this.reply(from, { id: a.id, ok: false, reason: WORKING }); return; }
     this.#working.add(key);
+    seen('new'); const heard = this.now();
     let answer: AnswerBody;
     try { answer = await this.doAsk(from, a); }
     catch (e) { this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); answer = no(a.id, 'error'); }
     finally { this.#working.delete(key); }
     // WHY every answer is remembered: one that lands between two asks is lost, and working it out again would do the thing twice
     bounded(this.#done, key, answer);
+    this.#o.log?.('move-ask-answer', { chat: a.chat.slice(-8), role: a.role, ms: this.now() - heard });
     this.reply(from, answer);
   }
 }

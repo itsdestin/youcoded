@@ -1436,6 +1436,8 @@ export class MeshService {
     // (from a view the running computer is the judge: it may have been used since what the view saw)
     if (said === undefined) this.#closedHere.add(`${chat}|${open}`);
     this.closedByPerson(chat, true);
+    // (said before the write too: a mark that is never written must show whether it was tried)
+    this.o.log('close-mark-writing', { chat: chat.slice(-8), open: open.slice(0, 8) });
     await this.flagChat(chat, said === undefined ? `${CLOSED_PREFIX}${open}` : `${CLOSED_PREFIX}${open}:${said}:${toHex(this.id.deviceId).slice(0, 16)}`, true);
     this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) });
   }
