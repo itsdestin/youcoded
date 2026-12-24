@@ -2499,12 +2499,9 @@ export class MeshService {
           link: { sendLive: () => false },
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
-        joinExisting: async (folder, projectId) => this.joinExisting(projectId, path.resolve(folder)),
-        markedFolder: async (project) => {
-          const found = new Map<string, string>();   // keyed by the real folder: one folder listed under two spellings is one
-          for (const f of this.o.listedFolders?.() ?? []) if (await readMeshMarkerId(f) === project) found.set(await realOrResolved(f), path.resolve(f));
-          return found.size === 1 ? [...found.values()][0] : null;
-        },
+        // WHY claimed first: refused while the project's old folder still works; a moved or deleted one gives up the record
+        joinExisting: async (folder, projectId) => { await this.claimId(ids, projectId, path.resolve(folder)); return this.joinExisting(projectId, path.resolve(folder)); },
+        markedFolder: (project) => this.markedFolder(project),
         noteProblem: (folder, reason) => { this.heldAt(path.resolve(folder))?.project.noteAttention(reason); this.#tellAttention(); },
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId, { chosen: true }); },
       },
@@ -2899,6 +2896,12 @@ export class MeshService {
     if ((await projectFolderIsHere(at)) && (await meshFolderIdentity(at, id)) === 'ok') return { duplicate: true };
     return { id };
   }
+  /** The one listed folder that carries this project's mark (null: none, or more than one). */
+  private async markedFolder(project: string): Promise<string | null> {
+    const found = new Map<string, string>();   // keyed by the real folder: one folder listed under two spellings is one
+    for (const f of this.o.listedFolders?.() ?? []) if (await readMeshMarkerId(f) === project) found.set(await realOrResolved(f), path.resolve(f));
+    return found.size === 1 ? [...found.values()][0] : null;
+  }
   /** Make the registry say `id` lives at `folder`: adopt when it is new, move when its old folder is gone. A shared old place is let go of (its hidden history stays). */
   private async claimId(ids: ProjectIds, id: string, folder: string): Promise<void> {
     const at = await ids.folderOf(id);
@@ -2958,7 +2961,8 @@ export class MeshService {
   private readStop(id: string): Promise<{ folder: string; removed: boolean } | null> {
     return fs.promises.readFile(this.stopRecord(id), 'utf8').then(
       (t) => { try { const j = JSON.parse(t) as { folder?: unknown; removed?: unknown }; return { folder: typeof j.folder === 'string' ? j.folder : '', removed: j.removed === true }; } catch { return { folder: '', removed: true }; /* benign: a note that cannot be read is taken as the stronger one (Remove): only a person shares the project again */ } },
-      (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
+      // WHY not thrown: one note that cannot be opened must not keep every other project from starting
+      (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : { folder: '', removed: true }));
   }
   private stopRecord(id: string): string { return path.join(this.dir, 'files', 'stopped', projectFileName(id)); }
   private async setHistoryAside(folder: string, id: string): Promise<void> {
@@ -2999,6 +3003,7 @@ export class MeshService {
     const stopped = [...off];
     for (const [id, at] of await this.#projectIds.all()) if (!INTERNAL_PROJECT_IDS.has(id) && (await this.settingsOf(stopKey(id))).stopped === true) stopped.push(at);
     for (const folder of stopped) await this.stopHere(folder);
+    await this.followMoved(this.#projectIds);
     await this.markDamaged(damaged);
     for (const folder of on) {
       if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
@@ -3016,6 +3021,15 @@ export class MeshService {
         const id = await readMeshMarkerId(folder); if (id) { this.#unsynced.set(id, folder); this.#tellAttention(); }
         reportFailure({ what: 'keep a synced project in step with the other devices (the next start tries again)', cause, where: 'mesh.service' });
       });
+    }
+  }
+  /** A synced folder the person moved by hand, still on the list, goes on syncing from where it is now. */
+  private async followMoved(ids: ProjectIds): Promise<void> {
+    for (const [id, at] of await ids.all()) {
+      // WHY the old parent must be here: a drive that is merely unplugged takes it along, and a second copy must not take the project over
+      if (INTERNAL_PROJECT_IDS.has(id) || (await projectFolderIsHere(at)) || !(await projectFolderIsHere(path.dirname(at))) || (await this.readStop(id))) continue;
+      const moved = await this.markedFolder(id);
+      if (moved) await this.shareFolder(moved).catch((cause) => reportFailure({ what: 'keep a moved project folder in step with the other devices', cause, where: 'mesh.service' }));
     }
   }
   /** A project this device has synced (its save counter is in the app's own state) that the list no longer names is taken up again from the mark in its folder. An ordinary restart of its history: both sides' changes merge. */

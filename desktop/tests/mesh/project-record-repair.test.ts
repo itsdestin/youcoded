@@ -25,14 +25,25 @@ describe('a damaged project record', () => {
     expect(await state(root)).toEqual(['stopped']);
   });
 
-  it('with neither, is set aside and named until the project has a record again', async () => {
+  it('with neither, is set aside and written fresh at once', async () => {
     const { root, file } = setup();
     fs.writeFileSync(file, 'garbage');
-    expect(await repair(root)).toEqual(['notes']);
-    expect(await projectRecordsReadable(root)).toBe(true);
-    expect(fs.readFileSync(`${file}.damaged`, 'utf8')).toBe('garbage');
-    expect(await repair(root)).toEqual(['notes']);
-    ensureProjectEntry(root, { name: 'notes', repoName: 'r' });
     expect(await repair(root)).toEqual([]);
+    expect(await repair(root)).toEqual([]);
+    expect(await state(root)).toEqual(['active']);
+    expect(fs.readFileSync(`${file}.damaged`, 'utf8')).toBe('garbage');
+  });
+
+  it('from a newer version is not damage: read, left as it is, and its unknown fields kept by a change', async () => {
+    const { root, file } = setup();
+    const newer = JSON.stringify({ schemaVersion: 2, name: 'notes', repoName: 'r', state: 'active', colour: 'red' });
+    fs.writeFileSync(file, newer);
+    expect([await repair(root), await projectRecordsReadable(root), fs.readFileSync(file, 'utf8')]).toEqual([[], true, newer]);
+    await setProjectStopped(root, 'notes', 'r');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ schemaVersion: 2, colour: 'red', state: 'stopped' });
+    const guarded = JSON.stringify({ schemaVersion: 2, name: 'notes', repoName: 'r', state: 'active', must: ['x'] });
+    fs.writeFileSync(file, guarded);
+    await setProjectStopped(root, 'notes', 'r');
+    expect(fs.readFileSync(file, 'utf8')).toBe(guarded);
   });
 });

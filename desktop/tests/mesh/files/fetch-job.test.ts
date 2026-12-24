@@ -228,6 +228,14 @@ describe('refusals, all named, and nothing written on any of them', () => {
     const f3 = new ProjectFetcher({ port: on.port, client: { ask: async () => refuse } as never, ids: on.ids, home: on.homeB, selfHex: B_HEX, journal: on.journal, emit: () => undefined, folderIsHere: async () => false });
     expect(await f3.facts(CHAT)).toEqual({ ok: false, failure: { reason: 'holder-cannot-share' } });
   });
+  it('a marked folder on the list is where the copy goes, except with nobody at the screen', async () => {
+    const kept = '/kept/by-hand';
+    const r = await jobRig({}, { markedFolder: async () => kept });
+    r.world.write('A', 'a.txt', 'x');
+    const at = async (beside: boolean) => { const x = await r.fetcher.facts(CHAT, undefined, beside); return x.ok ? x.facts.destination : x.failure.reason; };
+    expect(await at(false)).toBe(kept);
+    expect(await at(true)).not.toBe(kept);
+  });
   it('too-large comes back with the numbers when even a streamed copy would pass the ceiling', async () => {
     const r = await jobRig();
     const client = { ask: async () => ({ ok: true as const, info: { id: 'x', ok: true, project: 'p1', name: 'w', folder: '/h/w', home: '/h', tip: 'a'.repeat(40), files: 1, bytes: 5, historyBytes: FETCH_MAX_BYTES, stays: [], staysTotal: 0, staysCut: false } }) };

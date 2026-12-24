@@ -114,6 +114,16 @@ describe('a synced folder outside YouCoded Projects', () => {
     } finally { setDeviceSyncProjects(null); await stopSyncSpaces(); }
   }, 400_000);
 
+  it('a stop note that cannot be opened stops only its own project', async () => {
+    const t = await pair();
+    const other = marked(); fs.writeFileSync(path.join(other, '.youcoded/mesh-files/owner'), 'mesh-files\nproject: proj-other\n');
+    await t.A.svc.unshareFolder(t.folder.A);
+    fs.mkdirSync(path.join(t.A.dir, 'mesh', 'files', 'stopped', ID), { recursive: true });   // (a folder where the note should be: it cannot be opened)
+    t.inProjects.A = [t.folder.A, other];
+    await t.A.svc.reconcileSyncedProjects();
+    expect([t.A.svc.projectShared(t.folder.A), t.A.svc.projectShared(other)]).toEqual([false, true]);
+  }, 400_000);
+
   it('removing a shortcut to a synced folder only drops the shortcut', async () => {
     const file = path.join(tmp('lists-'), 'd.json'); const real = marked(); const link = path.join(tmp('link-'), 'notes');
     fs.symlinkSync(real, link); addFolder(link, 'mine', file);

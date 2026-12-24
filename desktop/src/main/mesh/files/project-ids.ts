@@ -87,7 +87,10 @@ export class ProjectIds {
       const m = await this.load(); if (m.get(id) === f) return;
       const next = new Map(m); for (const [i, p] of m) if (p === f) next.delete(i);   // a stale id minted for this very folder goes
       next.set(id, f);
-      await this.save(next); this.map = next;
+      // WHY the old place is remembered too: chats name it, or (copied from another device) reach it through an alias
+      const old = m.get(id); const aliases = new Map(this.aliases);
+      if (old) { for (const [k, v] of aliases) if (v === old) aliases.set(k, f); aliases.set(old, f); aliases.delete(f); }
+      await this.save(next, aliases); this.map = next; this.aliases = aliases;
     });
   }
   /** Remember that a chat which names `recorded` (a folder as it is on another device) means `local` on this device. WHY: the chat's own record cannot change (it is the same chat everywhere), and the copy
