@@ -1270,6 +1270,8 @@ export class MeshService {
     this.#ctl = ctl;
     await ctl.start();
     await records.start();
+    // WHY before anything else reads them: a close saved before this start was made before every press of this run, so it is about none of them
+    for (const c of await ctl.chats()) for (const [n, on] of Object.entries((await this.#hostChange.decision(c)).control.flags)) if (on && n.startsWith(CLOSED_PREFIX)) this.#pressesAtClose.set(`${c}|${n}`, []);
     // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be
     // bound to the right file first, or the feed would read the older file as this chat's file and start new generations (a second version after a crash). The feed starts only when this is done.
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
@@ -1673,9 +1675,11 @@ export class MeshService {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     const signIn = row ? await moveHost()?.signInRefusal?.(row.runtime) : null;
     if (signIn) throw new Error(`${signIn}: this device cannot run this chat`);
-    // the last moment a Cancel or a close counts: once the entry is written the chat is this device's
-    if (this.presses.refusal(o?.press)) throw new Error('press-dead: cancelled or closed before the chat was taken');
+    // the last moment a Cancel counts: once the entry is written the chat is this device's (a chat that already is goes on to say so)
+    const self = toHex(this.id.deviceId);
+    if (this.presses.refusal(o?.press)) { const d = await this.hostChange.decision(chat); if (d.versions[d.main]?.host !== self) throw new Error('press-dead: cancelled or closed before the chat was taken'); }
     const entry = await this.hostChange.takeOver(chat, o);
+    const taken = this.presses.get(o?.press); if (taken) taken.to = self;
     this.#carry.set(chat, null);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
     // WHY here and not only from the control-change callback: "Continue here" is done when the chat is resumable, so the caller gets the answer after the file is placed (a kill before it is finished again at the next start)
@@ -2015,7 +2019,7 @@ export class MeshService {
           if (!inPlace && wish.start) return { ok: false, reason: 'chat-checking' };
           // WHY only for a press this device said yes to and that still lives: a hand-over nobody is waiting on must not start a program (the chat starts when opened). Said `ok`: it HAS moved, and a close after that only ends it
           const press = this.presses.get(wish.press);
-          if (!wish.start || !press?.ready || press.dead) return { ok: true };
+          if (!wish.start || !press?.ready || press.closed) return { ok: true };
           return await startUnlessClosed(chat, from, wish);
         } finally { this.#takeOvers--; }
       },
@@ -2029,7 +2033,7 @@ export class MeshService {
         // (a press that follows a hand-over whose files are still coming: the screen shows "still arriving" and asks again)
         if (wish.start && !(await this.sideFilesBeforeStart(chat, HELD_WAIT_MS))) return { ok: false, reason: 'chat-arriving' };
         if (!wish.start) return { ok: true };
-        const off = this.presses.refusal(wish.press);
+        const off = this.presses.closedOff(wish.press);
         return off ? { ok: false, reason: off } : startUnlessClosed(chat, selfHex, wish);
       },
     };
@@ -2453,11 +2457,14 @@ export class MeshService {
       if (!check) {
         press = o.press ?? randomBytes(12).toString('hex');
         const p = this.presses.of(chat, press, true); p.to = deviceHex;
-        const dead = this.presses.refusal(press); if (dead) return { ok: false, reason: dead };
-        // WHY before the move: the move holds the chat, and a fetch can take minutes. A Cancel or a close ends the wait at once
-        const ended = new Promise<null>((done) => { p.ended.signal.addEventListener('abort', () => done(null), { once: true }); });
-        const coming = await Promise.race([this.#mover.prepare(deviceHex, chat, { ...o, ...(model ? { model } : {}), press }), ended]);
-        const off = this.presses.refusal(press) ?? coming; if (off) return { ok: false, reason: off };
+        // WHY not for a chat already handed over: it has moved, and a Cancel that came late does not stop it starting
+        if (!(this.presses.refusal(press) && await this.handedOver(chat, press))) {
+          const dead = this.presses.refusal(press); if (dead) return { ok: false, reason: dead };
+          // WHY before the move: the move holds the chat, and a fetch can take minutes. A Cancel or a close ends the wait at once
+          const ended = new Promise<null>((done) => { p.ended.signal.addEventListener('abort', () => done(null), { once: true }); });
+          const coming = await Promise.race([this.#mover.prepare(deviceHex, chat, { ...o, ...(model ? { model } : {}), press }), ended]);
+          const off = this.presses.refusal(press) ?? coming; if (off) return { ok: false, reason: off };
+        }
       }
       const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { press } : {}) });
       if (!check) this.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;

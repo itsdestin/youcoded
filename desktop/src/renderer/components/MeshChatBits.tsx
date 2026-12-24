@@ -90,7 +90,7 @@ function continueFailure(failure: MeshFailure, name: string): string {
 }
 
 /** `ask`: raised from a chat that is open here and takes nothing, so the title is the question itself whatever the reason. */
-export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; /** pressed, and the chat's messages are still arriving */ waiting?: boolean; failure?: string; ask?: boolean };
+export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; /** pressed, and the chat's messages are still arriving */ waiting?: boolean; /** the hand-over is written: nothing is left to cancel */ tooLate?: boolean; failure?: string; ask?: boolean };
 
 /**
  * The popup for a chat whose device is off. The shared one-job card, the same shape as Switch model and "Remove backup?": the words, buttons stacked full width, the main one on top.
@@ -99,9 +99,10 @@ export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: 
  */
 export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: MeshPrompt | null; onContinue: () => void; onClose: () => void }) {
   // Esc closes only this question, not the Resume list under it (the app's Esc stack: the newest layer first).
-  useEscClose(!!prompt, onClose);
+  useEscClose(!!prompt, prompt?.tooLate && prompt.busy ? () => {} : onClose);
   if (!prompt) return null;
   const { fact, busy, failure } = prompt;
+  const tooLate = !!busy && !!prompt.tooLate;
   // a chat this device cannot run can only be waited for, like one that is not here
   const away = prompt.kind === 'away' || phoneCannotRun(deviceNoun(), fact.runtime);
   const name = prompt.kind === 'away' ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
@@ -120,12 +121,12 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
     );
   }
   return (
-    <Dialog open onClose={onClose} layer={3} size="panel" title={why || (prompt.ask && !away) ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
+    <Dialog open onClose={onClose} busy={tooLate} layer={3} size="panel" title={why || (prompt.ask && !away) ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (
         <Button variant="primary" onClick={onClose}>OK</Button>
       ) : (<>
         <Button variant="primary" onClick={onContinue} disabled={busy}>{busy ? 'Continuing…' : 'Continue here'}</Button>
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button variant="secondary" onClick={onClose} disabled={tooLate}>Cancel</Button>
       </>)}>
         <OneJobText>
           {away

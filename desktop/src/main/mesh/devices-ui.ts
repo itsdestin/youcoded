@@ -616,8 +616,8 @@ export class MeshDevicesUi {
       // WHY checked: an answer can arrive before the hand-over it speaks of, and resuming without it would resume the older file
       if (!(await this.chatFacts())?.find((c) => c.chatId === chatId)?.isThisDevice) return fail('chat-arriving');
     } else try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, press }); } catch (e) {
-      const off = svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };
       const m = e instanceof Error ? e.message : '';
+      const off = m.startsWith('already-host') ? null : svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below
       if (!m.startsWith('already-host')) {
         if (m.startsWith('no-such-chat')) return fail('chat-not-found');
@@ -633,8 +633,8 @@ export class MeshDevicesUi {
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
     // the window starts the chat itself, so the wait for the files beside it is asked here
     if ((await svc.filesInPlace?.(chatId)) === false) return fail('chat-arriving');
-    // cancelled or closed while it was on its way: nothing is started for it
-    const off = svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };
+    // the chat is here by now, so a late Cancel changes nothing; closed while it was on its way, nothing is started for it
+    const off = svc.presses.closedOff(press); if (off) return { ok: false, failure: { reason: off } };
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     await keep();
