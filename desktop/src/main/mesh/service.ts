@@ -166,7 +166,7 @@ export interface MeshServiceOptions {
   /** Is the older sync syncing two ways right now? Absent: assumed yes (a folder with its history is never taken over). */
   oldSyncTwoWay?: () => boolean | Promise<boolean>;
   /** The project folders the older sync lists: `on` = shown as synced, `off` = the person stopped or removed them. Read after the switch to carry the same choice on here. */
-  syncedProjects?: () => Promise<{ on: string[]; off: string[]; all?: string[]; unsure?: boolean }>;
+  syncedProjects?: () => Promise<{ on: string[]; off: string[]; all?: string[]; unsure?: boolean; /** folders whose own record cannot be read */ damaged?: string[] }>;
   /** Test seam: timings of the folder watch that starts a round after a local save (defaults: 1 s quiet, 4 s ceiling). */
   projectWatch?: { debounceMs?: number; maxWaitMs?: number; budget?: number; pollMs?: number };
   userData: string;
@@ -277,7 +277,14 @@ const HELD_WAIT_MS = 8_000;
 const NEWS_STEP_MS = 250;
 /** How long a yes to "can you run it" counts for starting the chat by itself. */
 const READY_MS = 120_000;
-const SIDE_FILES_WAIT_MS = 10_000;
+/** How long a moved chat's start waits for the files beside it before going on without them: the screen's own "still arriving" limit (continue-wait.ts). */
+const SIDE_FILES_LIMIT_MS = 5 * 60_000;
+/** How long one answer waits for them before saying "not yet": inside the time the asking device listens (move-chat.ts). */
+const SIDE_FILES_ANSWER_MS = 30_000;
+const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
+const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
+/** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
+const SIDE_CATCH_UP_MS = 10_000;
 const CLOSED_PREFIX = 'closed:';
 const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
@@ -1918,6 +1925,8 @@ export class MeshService {
           if (this.now() >= until) return 'chat-arriving';
           await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
         }
+        // WHY here, before the yes: the old device still runs the chat, so "still arriving" leaves it there and giving up changes nothing
+        if (wish.start && !(await this.sideFilesAhead(chat))) return 'chat-arriving';
         this.#readyFor.set(chat, this.now());
         return null;
       },
@@ -1940,7 +1949,9 @@ export class MeshService {
           await this.onControlChanged(chat);
           // a move is a person's press: a copy left open here must not keep the chat waiting for it to close
           if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
-          await this.sideFilesBeforeStart(chat, from);
+          const inPlace = await this.sideFilesBeforeStart(chat, SIDE_FILES_ANSWER_MS, { entry, from });
+          // WHY the "can you run it" yes is counted from now: the asker asks again, and that start is still the one it expects
+          if (!inPlace && wish.start) { if (this.#readyFor.has(chat)) this.#readyFor.set(chat, this.now()); return { ok: false, reason: 'chat-checking' }; }
           const yes = this.#readyFor.get(chat); this.#readyFor.delete(chat);
           // WHY only after a recent yes: a hand-over that arrives long after it was asked for must not start a program nobody is expecting; the chat starts when opened
           if (!wish.start || yes === undefined || this.now() - yes > READY_MS) return { ok: true };
@@ -1953,6 +1964,8 @@ export class MeshService {
           if (!(e instanceof Error && e.message.startsWith('already-host'))) return { ok: false, reason: refusalOf(e) };
         }
         if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
+        // (a press that follows a hand-over whose files are still coming: the screen shows "still arriving" and asks again)
+        if (wish.start && !(await this.sideFilesBeforeStart(chat, HELD_WAIT_MS))) return { ok: false, reason: 'chat-arriving' };
         return wish.start ? start(chat, selfHex, wish) : { ok: true };
       },
     };
@@ -1977,13 +1990,51 @@ export class MeshService {
     const f = this.#startFailed.get(chat);
     return f ? { ...f, version: (await this.hostChange.decision(chat)).main ?? '' } : null;
   }
-  /** Helpers' work and attachments, fetched before the program starts. It goes on without them after a while: the start must answer within the time the other device listens. */
-  private async sideFilesBeforeStart(chat: string, from: string): Promise<void> {
-    const stop = new AbortController(); const t = this.#clock.setTimeout(() => stop.abort(), SIDE_FILES_WAIT_MS);
-    try {
-      const r = await this.fetchSideFiles(chat, from, { signal: stop.signal });
-      if (!r.ok) this.o.log('move-side-files-missing', { reason: r.reason, files: r.missing.files });
-    } catch (e) { this.o.log('move-side-files-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); /* benign: the chat runs without them */ } finally { t.cancel(); }
+  /** Fetches of the files beside a chat that a start is waiting for, by chat; `entry` is the hand-over that began it. */
+  readonly #sideComing = new Map<string, { entry: string; done: boolean; gone: Promise<void> }>();
+  /** Fetches made before a hand-over, by chat. */
+  readonly #sideAhead = new Map<string, { since: number; doneAt?: number; gone: Promise<void> }>();
+  /** The files beside a chat, taken from the device that still runs it. False: still coming. */
+  private async sideFilesAhead(chat: string): Promise<boolean> {
+    let ahead = this.#sideAhead.get(chat);
+    if (!ahead || (ahead.doneAt !== undefined && this.now() - ahead.doneAt > SIDE_AHEAD_KEPT_MS)) {
+      const from = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
+      if (!from || from === toHex(this.id.deviceId) || !this.#side) return true;
+      const next: { since: number; doneAt?: number; gone: Promise<void> } = { since: this.now(), gone: Promise.resolve() };
+      // (a fetch that fails holds nothing up: the start asks again after the hand-over)
+      next.gone = this.#side.prefetchSideFiles(chat, from).then(() => undefined, () => undefined /* benign: said by the fetch itself */).finally(() => { next.doneAt = this.now(); });
+      this.#sideAhead.set(chat, ahead = next);
+    }
+    // WHY a limit under the screen's own: after it the move goes ahead, and the start takes what is left
+    if (ahead.doneAt !== undefined || this.now() - ahead.since >= SIDE_AHEAD_LIMIT_MS) return true;
+    let t: { cancel(): void } | undefined;
+    await Promise.race([ahead.gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, SIDE_FILES_ANSWER_MS); })]);
+    t?.cancel();
+    return ahead.doneAt !== undefined;
+  }
+  /** Helpers' work and attachments, fetched before the program starts. False: still coming, so the start waits; after the limit it goes on without them. */
+  private async sideFilesBeforeStart(chat: string, waitMs: number, began?: { entry: string; from: string }): Promise<boolean> {
+    let coming = this.#sideComing.get(chat);
+    // WHY one fetch for every press of one hand-over: asking again must not start it over, nor wait a second limit
+    if (began && coming?.entry !== began.entry) {
+      const stop = new AbortController(); const t = this.#clock.setTimeout(() => stop.abort(), this.#sideAhead.delete(chat) ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS);
+      const next = { entry: began.entry, done: false, gone: Promise.resolve() };
+      next.gone = this.fetchSideFiles(chat, began.from, { signal: stop.signal })
+        .then((r) => {
+          if (r.ok) return;
+          this.o.log('move-side-files-missing', { reason: r.reason, files: r.missing.files });
+          // attached files are asked for again at once: they are looked up, never put into a running program's folders
+          void this.fetchAttached(chat);
+        })
+        .catch((e) => { this.o.log('move-side-files-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); /* benign: the chat runs without them */ })
+        .finally(() => { next.done = true; t.cancel(); });
+      this.#sideComing.set(chat, coming = next);
+    }
+    if (!coming || coming.done) return true;
+    let t: { cancel(): void } | undefined;
+    await Promise.race([coming.gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, waitMs); })]);
+    t?.cancel();
+    return coming.done;
   }
   /** Chats this device was ASKED to start without their project ("Talk here; files stay there"), with the name of the device the files are on (null: not known). Only for the length of one start. */
   readonly #talkAsked = new Map<string, string | null>();
@@ -2926,7 +2977,7 @@ export class MeshService {
   }
   private readStop(id: string): Promise<{ folder: string; removed: boolean } | null> {
     return fs.promises.readFile(this.stopRecord(id), 'utf8').then(
-      (t) => { try { const j = JSON.parse(t) as { folder?: unknown; removed?: unknown }; return { folder: typeof j.folder === 'string' ? j.folder : '', removed: j.removed === true }; } catch { return { folder: '', removed: false }; /* benign: a record that cannot be read still says stopped */ } },
+      (t) => { try { const j = JSON.parse(t) as { folder?: unknown; removed?: unknown }; return { folder: typeof j.folder === 'string' ? j.folder : '', removed: j.removed === true }; } catch { return { folder: '', removed: true }; /* benign: a note that cannot be read is taken as the stronger one (Remove): only a person shares the project again */ } },
       (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
   }
   private stopRecord(id: string): string { return path.join(this.dir, 'files', 'stopped', projectFileName(id)); }
@@ -2940,9 +2991,22 @@ export class MeshService {
     await fs.promises.mkdir(path.join(hidden, 'mesh-files'));
     await writeFileDurable(path.join(hidden, 'mesh-files', 'owner'), mark);
   }
+  /** A project whose own record cannot be read says so, until it can. */
+  readonly #damaged = new Map<string, string>();
+  private async markDamaged(folders: string[]): Promise<void> {
+    const now = new Map<string, string>();
+    for (const folder of folders) { const id = await readMeshMarkerId(folder); if (id) now.set(id, await realOrResolved(folder)); }
+    for (const [id, folder] of this.#damaged) if (!now.has(id)) { this.#damaged.delete(id); this.#unsynced.delete(id); this.heldAt(folder)?.project.clearAttention('record-damaged'); this.#tellAttention(); }
+    for (const [id, folder] of now) {
+      const held = this.heldAt(folder);
+      if (held) held.project.noteAttention('record-damaged');
+      else if (!this.#unsynced.has(id)) { this.#unsynced.set(id, folder); this.#tellAttention(); }
+      this.#damaged.set(id, folder);
+    }
+  }
   private async reconcileNow(): Promise<void> {
     if (!this.#files || !this.#projectIds || !this.o.syncedProjects || (await (this.o.oldSyncTwoWay?.() ?? true))) return;
-    const { on, off, all = [], unsure } = await this.o.syncedProjects();
+    const { on, off, all = [], unsure, damaged = [] } = await this.o.syncedProjects();
     // WHY not while a "stopped" record cannot be read: a stopped project must never come back by itself
     if (!unsure) await this.restoreUnlisted(this.#projectIds, [...on, ...all], off);
     // the record names its folder, so a stop goes on showing after a restart
@@ -2955,11 +3019,17 @@ export class MeshService {
     const stopped = [...off];
     for (const [id, at] of await this.#projectIds.all()) if (!INTERNAL_PROJECT_IDS.has(id) && (await this.settingsOf(stopKey(id))).stopped === true) stopped.push(at);
     for (const folder of stopped) await this.stopHere(folder);
+    await this.markDamaged(damaged);
     for (const folder of on) {
       if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
+      // WHY: while a "stopped" record cannot be read, nothing starts that was not already syncing (a project this device syncs is still on its own list; a stopped one is not)
+      if (unsure && !(await this.#projectIds.lookup(await realOrResolved(folder)))) continue;
       // WHY: a stopped project moved by hand to a listed place would be set aside and shared again at every look
       const marked = await readMeshMarkerId(folder);
-      if (marked && (await this.readStop(marked))?.removed) continue;
+      // WHY the folder is compared: a stop by name whose record file was lost is still known from this device's own note; a renamed folder is switched on again, as before
+      const stop = marked ? await this.readStop(marked) : null;
+      if (stop?.removed) continue;
+      if (stop && stop.folder === await realOrResolved(folder)) { setMeshStopped(stop.folder, true); continue; }
       if (marked && (await this.settingsOf(stopKey(marked))).stopped === true) { setMeshStopped(await realOrResolved(folder), true); continue; }
       // one project that cannot be shared must not keep the others out
       await this.shareFolder(folder).catch(async (cause) => {

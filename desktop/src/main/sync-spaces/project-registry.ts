@@ -132,6 +132,44 @@ export async function readProjectRegistry(personalRoot: string): Promise<Project
   return out;
 }
 
+// A second copy of each record beside it (`<name>.json.good`, which no reader of `.json` files sees), so a damaged record can be put back.
+const goodCopy = (file: string): string => `${file}.good`;
+/** WHY a stopped copy is never replaced by an active one: a stop only ever turns on. */
+async function keepGood(file: string, json: string): Promise<void> {
+  const had = await fs.promises.readFile(goodCopy(file), 'utf8').catch(() => null /* benign: no copy yet */);
+  if (had === json || (had !== null && parseEntry(had)?.state === 'stopped' && parseEntry(json)?.state !== 'stopped')) return;
+  await atomicWrite(goodCopy(file), json).catch(() => { /* benign: made at the next reading */ });
+}
+
+/**
+ * Keep the second copies, and put back any record that cannot be read: from its copy, and as stopped when `stoppedElsewhere` (the person's other devices) says so.
+ * A record that cannot be put back is set aside (`<name>.json.damaged`), so one bad file never holds anything back for good.
+ * Returns the names of the projects whose record was set aside and has not been written again.
+ */
+export async function repairProjectRecords(personalRoot: string, repoNameOf: (name: string) => string, stoppedElsewhere: (name: string) => Promise<boolean>): Promise<string[]> {
+  const dir = registryDir(personalRoot);
+  const names = await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no records, or projectRecordsReadable says so */);
+  for (const n of names.filter((x) => x.endsWith('.json'))) {
+    const file = path.join(dir, n);
+    const json = await fs.promises.readFile(file, 'utf8').catch(() => null /* benign: counted as damaged below */);
+    if (json !== null && parseEntry(json)) { if (!isConflictCopyName(n)) await keepGood(file, json); continue; }
+    const name = (isConflictCopyName(n) ? extractConflictBase(n) ?? n : n).replace(/\.json$/, '');
+    if (isSafeName(name) && !isConflictCopyName(n)) {
+      const good = await fs.promises.readFile(goodCopy(file), 'utf8').catch(() => null /* benign: none */);
+      let back = good !== null ? parseEntry(good) : null;
+      if (await stoppedElsewhere(name)) back = { ...(back ?? { schemaVersion: PROJECT_REGISTRY_SCHEMA, name, repoName: '', displayName: name, description: null, descriptionUpdatedAt: 0, updatedAt: Date.now() }), state: 'stopped' };
+      if (back) {
+        back.repoName ||= repoNameOf(name);
+        try { await atomicWrite(file, JSON.stringify(back, null, 2) + '\n'); continue; } catch { /* benign: still damaged, tried again at the next reading */ }
+      }
+    }
+    // only what was read and does not parse: a file that could not be read may be fine a moment later
+    if (json !== null) await fs.promises.rename(file, `${file}.damaged`).catch(() => { /* benign: still there, tried again at the next reading */ });
+  }
+  const after = await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no records */);
+  return after.filter((n) => n.endsWith('.json.damaged') && !after.includes(n.slice(0, -'.damaged'.length))).map((n) => n.slice(0, -'.json.damaged'.length));
+}
+
 /** Can every project record be read? A "stopped" record that cannot is a stop nobody would hear of. */
 export async function projectRecordsReadable(personalRoot: string): Promise<boolean> {
   const dir = registryDir(personalRoot);
@@ -176,6 +214,8 @@ async function mutateCanonical(
     return next === null ? null : JSON.stringify(next, null, 2) + '\n'; // null → skip write
   });
   if (!committed) throw new Error(`project-registry: could not write ${name} (lock timeout)`);
+  const now = await fs.promises.readFile(file, 'utf8').catch(() => null /* benign: nothing was written */);
+  if (now !== null && parseEntry(now)) await keepGood(file, now);
 }
 
 /** Rename, preserving state and description. Spread `cur`, or a field a newer build wrote is

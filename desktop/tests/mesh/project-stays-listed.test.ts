@@ -26,8 +26,11 @@ describe('what the screens report as stopped', () => {
       expect((await reading).off).toEqual([]);
       await setProjectStopped(path.join(home, 'YouCoded', 'Personal'), 'projL', 'youcoded-project-projl');
       expect(await syncedProjectFolders()).toMatchObject({ off: [folder], unsure: false });
-      fs.writeFileSync(path.join(home, 'YouCoded', 'Personal', 'ProjectSync', 'projL.json'), '{"half');
-      expect((await syncedProjectFolders()).unsure).toBe(true);
+      const record = path.join(home, 'YouCoded', 'Personal', 'ProjectSync', 'projL.json');
+      fs.writeFileSync(record, '{"half');
+      expect(await syncedProjectFolders()).toMatchObject({ off: [folder], unsure: false, damaged: [] });   // put back from the second copy
+      fs.writeFileSync(record, '{"half'); fs.rmSync(`${record}.good`);
+      expect(await syncedProjectFolders()).toMatchObject({ off: [], unsure: false, damaged: [folder] });   // no copy left: set aside, and the project is named
     } finally { setMeshRoot(folder, false); await stopSyncSpaces(); }
   });
 });
@@ -41,7 +44,7 @@ const marked = (text: string): string => {
   write(d, '.youcoded/mesh-files/owner', `mesh-files\nproject: ${ID}\n`); write(d, 'app.py', text);
   return d;
 };
-type Lists = { on: string[]; off: string[]; all: string[]; unsure?: boolean };
+type Lists = { on: string[]; off: string[]; all: string[]; unsure?: boolean; damaged?: string[] };
 async function pair() {
   W = serviceWorld(['A', 'B'], { files: true });
   const lists: Record<string, Lists> = { A: { on: [], off: [], all: [] }, B: { on: [], off: [], all: [] } };
@@ -62,6 +65,39 @@ async function pair() {
   return { A, B, ra, rb, list, lists, combine, restartB };
 }
 const listed = (list: string): Record<string, string> => JSON.parse(fs.readFileSync(list, 'utf8')).projects;
+
+describe('a project whose own record cannot be read', () => {
+  it('goes on syncing and says so until the record reads again', async () => {
+    const { B, rb, lists } = await pair();
+    const reasons = async () => (await B.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason));
+    lists.B = { on: [rb], off: [], all: [rb], unsure: true, damaged: [rb] };
+    await B.svc.reconcileSyncedProjects();
+    expect([B.svc.projectShared(rb), (await reasons()).includes('record-damaged')]).toEqual([true, true]);
+    lists.B = { on: [rb], off: [], all: [rb] };
+    await B.svc.reconcileSyncedProjects();
+    expect(await reasons()).not.toContain('record-damaged');
+  }, 400_000);
+});
+
+describe('one record that can never be read again', () => {
+  it('does not keep an unrelated new project from syncing', async () => {
+    const home = tmp('home-'); vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const projects = path.join(home, 'YouCoded', 'Projects'); const fresh = path.join(projects, 'fresh');
+    fs.mkdirSync(fresh, { recursive: true });
+    await startSyncSpaces(async () => [], () => undefined);
+    try {
+      // a record with no second copy, of a project whose folder is long gone: nothing names it on any screen
+      const records = path.join(home, 'YouCoded', 'Personal', 'ProjectSync');
+      fs.mkdirSync(records, { recursive: true }); fs.writeFileSync(path.join(records, 'gone.json'), '{"half');
+      W = serviceWorld(['A'], { files: true });
+      // (`on` needs GitHub sync set up: every folder here is one that was on)
+      const A = await W.boot('A', { oldSyncTwoWay: () => false, syncedProjects: async () => { const r = await syncedProjectFolders(); return { ...r, on: r.all.filter((f) => !r.off.includes(f)) }; } });
+      await A.svc.createSet();
+      await A.svc.reconcileSyncedProjects();
+      expect(A.svc.projectShared(fresh)).toBe(true);
+    } finally { setMeshRoot(fresh, false); await stopSyncSpaces(); }
+  }, 120_000);
+});
 
 describe('a device whose list lost a project', () => {
   it('takes it up again by itself; what both sides changed meanwhile is all kept', async () => {

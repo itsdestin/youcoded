@@ -13,6 +13,7 @@ import type { SafeStorageLike } from './keystore';
 import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
 import { MESH_RELAY_URL } from './relay-url';
+import { projectKey } from './control/settings';
 import { NativeHome } from '../native-home';
 import { chatsearchDir } from '../chatsearch-index/index-store';
 import { noteMeshStarting, setMeshStartFailed, setMeshStartTrouble } from './active';
@@ -295,7 +296,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     started = svc;
     await svc.start();
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
-    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere) => svc.stopFolder(f, everywhere), removed: (f) => svc.removedProjectAt(f) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); stopProjects = () => sp.setDeviceSyncProjects(null); }
+    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f, { chosen: true }), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere) => svc.stopFolder(f, everywhere), removed: (f) => svc.removedProjectAt(f), stoppedByName: async (n) => (await svc.settingsOf(projectKey(n))).stopped === true }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');

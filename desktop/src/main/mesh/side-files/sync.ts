@@ -194,6 +194,8 @@ export class SideFiles {
   /** THE MOVE'S STEP. Bring everything beside `chat` here from the device `from`, after the chat's own file is placed here and before its program starts. `signal` is "go on without": it
    *  resolves at once, and the files arrive later. It never rejects. */
   fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> { return this.#asked(chat, from, { ...o, moving: true }); }
+  /** Ahead of a move, while `from` still runs the chat: into our own copy only, so nothing is put in place and nothing is owed. */
+  prefetchSideFiles(chat: string, from: string, signal?: AbortSignal): Promise<SideResult> { return this.#asked(chat, from, { signal, moving: true, ahead: true }); }
   /** A chat was opened on this device. Never rejects. */
   async opened(chat: string): Promise<void> {
     try {
@@ -429,11 +431,11 @@ export class SideFiles {
     return true;
   }
   /** A fetch a person is waiting on. Never rejects. */
-  #asked(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; moving?: boolean }): Promise<SideResult> {
+  #asked(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; moving?: boolean; ahead?: boolean }): Promise<SideResult> {
     const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
     // WHY the background work gives way: a person is waiting on this one
     this.#background?.abort(); this.#waiting++;
-    const work = this.#inTurn(async () => { const [c] = await this.#o.chats([chat]); return c ? await this.#pull(c, from, { level: 'files', asked: true, moving: o.moving, signal, onProgress: o.onProgress }) : { ok: false as const, reason: 'no-such-chat' as const, missing: nothing }; })
+    const work = this.#inTurn(async () => { const [c] = await this.#o.chats([chat]); return c ? await this.#pull(c, from, { level: 'files', asked: !o.ahead, moving: o.moving, signal, onProgress: o.onProgress }) : { ok: false as const, reason: 'no-such-chat' as const, missing: nothing }; })
       .catch((e): SideResult => { this.#failed('side-fetch-failed', e); return { ok: false, reason: 'error', missing: nothing }; })
       .finally(() => { this.#waiting--; });
     const gone = new Promise<SideResult>((res) => { const no = (): void => res({ ok: false, reason: 'cancelled', missing: nothing }); if (signal.aborted) no(); else signal.addEventListener('abort', no, { once: true }); });
