@@ -110,7 +110,7 @@ export class ControlLog {
   claim(chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'claim', host: this.#o.identity.deviceId, ranHere: a.ranHere ? this.#o.identity.deviceId : null, head: a.head, ...(a.combine ? { combine: a.combine } : {}) });
   }
-  summary(chat: string, a: { title?: string | null; projectId?: string | null; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }): Promise<SignedEntry> {
+  summary(chat: string, a: { title?: string | null; projectId?: string | null; projectDir?: string; projectRel?: string; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'summary', ...a });
   }
   rename(chat: string, title: string): Promise<SignedEntry> { return this.make(chat, { kind: 'renamed', title }); }

@@ -131,6 +131,7 @@ import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
 import { PROJECT_REF, SuperHostProjects, readStatus, statusText, type SuperHostStatus, type WaitingProject } from './super-host-projects';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
+import { ProjectRefs, placeInside } from './files/project-refs';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
@@ -556,6 +557,7 @@ export class MeshService {
   readonly #sharedProjects = new Map<string, HeldProject>();
   /** Projects that should be syncing here and could not be started (id -> folder): they carry the "Sync problem" mark. */
   readonly #unsynced = new Map<string, string>();
+  readonly #projectRefs = new ProjectRefs();
   /** Folders (fold keys) a copy request is sharing that the list did not name before it: the only ones its undo may take back off the list. */
   readonly #addedByRequest = new Set<string>();
   /**
@@ -1278,8 +1280,44 @@ export class MeshService {
 
   // ---------------------------------------------------------------- watching a chat that runs on another device (design 5.5)
   /** A chat's control entries changed (or the roster did): note who hosts it, then do what this device owes for it (releases, relations, a rule-9 claim). */
+  private async noteProjectRefs(chat: string): Promise<void> {
+    for (const e of (await this.#ctl?.entries(chat)) ?? []) { const b = e.body; if (b?.kind === 'summary' && b.projectId && b.projectDir) this.#projectRefs.add(b.projectDir, b.projectId, b.projectRel ?? ''); }
+  }
+  /** What a summary says about the project a folder of this device is in (nothing when it is in none). */
+  private async projectOfDir(dir: string | null): Promise<{ projectId?: string; projectDir?: string; projectRel?: string }> {
+    const ids = this.#projectIds; if (!ids || !dir || !path.isAbsolute(dir)) return {};
+    const listed = await ids.all().catch(() => [] as Array<[string, string]>); // benign: an unreadable list is reported at start
+    const real = await realOrResolved(dir).catch(() => path.resolve(dir)); // benign: a folder that is gone is compared as recorded
+    let best: { id: string; rel: string; depth: number } | null = null;
+    for (const [id, folder] of listed) {
+      if (INTERNAL_PROJECT_IDS.has(id)) continue;
+      const rel = placeInside(folder, real) ?? placeInside(folder, dir);
+      if (rel !== null && (!best || folder.length > best.depth)) best = { id, rel, depth: folder.length };
+    }
+    return best ? { projectId: best.id, projectDir: dir, projectRel: best.rel } : {};
+  }
+  /** Name the project of every chat whose folder is in one here and that no summary names yet: a project shared after the chat, and chats recorded before chats named one. Its host's copy of the chat speaks for it. */
+  private async nameChatProjects(): Promise<void> {
+    const ctl = this.#ctl; const hc = this.#hostChange; if (!ctl || !hc) return;
+    const self = toHex(this.id.deviceId);
+    for (const row of await this.chats()) {
+      if (row.deleted || !row.project || row.hostDevice !== self) continue;
+      const named = await this.projectOfDir(row.project);
+      if (!named.projectDir || this.#projectRefs.has(named.projectDir, named.projectId!, named.projectRel!)) continue;
+      const last = (await hc.decision(row.chatId)).control.summary; if (!last) continue;   // its first summary names it
+      await ctl.summary(row.chatId, { title: last.title, ...named, projectName: last.projectName, lastLineAt: last.lastLineAt, lines: last.lines, replyEndLines: last.replyEndLines, model: last.model });
+      this.#projectRefs.add(named.projectDir, named.projectId!, named.projectRel!);
+    }
+  }
+  #naming: Promise<void> = Promise.resolve();
+  private nameChatProjectsSoon(): void {
+    const run = this.#naming.then(() => this.nameChatProjects());
+    this.#naming = run.catch(() => undefined); // benign: reported by bg below
+    this.bg('tell the other devices which project each chat is in (tried again when a project next starts)', run);
+  }
   private async onControlChanged(chat: string): Promise<void> {
     const hc = this.#hostChange; if (!hc || this.#stopped) return;
+    await this.noteProjectRefs(chat);   // before the windows are told: their rows ask whether the project is here
     this.o.onChatsChange?.();
     const dec = await hc.decision(chat);
     this.#side?.changed(chat);
@@ -1373,7 +1411,7 @@ export class MeshService {
     const title = this.#generatedTitles.get(chat) ?? sum.title ?? last?.title ?? await this.fallbackTitleOf(chat, sum.lines);
     const done = await this.finishedThrough(chat, ver, sum.lines);
     if (done < sum.lines) this.#summarizedOpen.add(chat); else this.#summarizedOpen.delete(chat);
-    await ctl.summary(chat, { title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: done, model: sum.model });
+    await ctl.summary(chat, { title, ...(await this.projectOfDir(sum.cwd)), projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: done, model: sum.model });
   }
   /** The first-message name of a chat, as this device's own list shows it, remembered per chat once found. Null when the file has no usable first message yet. */
   private async fallbackTitleOf(chat: string, lines: number): Promise<string | null> {
@@ -2256,7 +2294,7 @@ export class MeshService {
     // "copy this chat's project": its live group is followed, and the three parts are built here (they only do something when a frame or a call reaches them)
     link.follow(GROUP_FETCH);
     const home = this.o.homeFolder;
-    const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
+    const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json'), undefined, this.#projectRefs); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
       link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
@@ -2267,7 +2305,7 @@ export class MeshService {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
-          return this.heldAt(await realOrResolved(await ids.resolve(row.project))) ?? 'not-shared';
+          return this.heldContaining(await realOrResolved(await ids.resolve(row.project))) ?? 'not-shared';
         },
         // WHY the folder is not counted among the shared ones: it would always overlap itself. Nothing is written; the verdict is the one the request would get.
         heldRefusal: async (chat, held) => {
@@ -2449,6 +2487,12 @@ export class MeshService {
   private foldsNames(): boolean { return process.platform === 'win32' || process.platform === 'darwin'; }
   private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }
   /** The shared project at this REAL folder (compared the way this disk compares names), or null. */
+  /** The shared project a folder is, or is inside. */
+  private heldContaining(real: string): HeldProject | null {
+    let best: HeldProject | null = null;
+    for (const h of this.#listedProjects()) if (placeInside(h.folder, real) !== null && (!best || h.folder.length > best.folder.length)) best = h;
+    return best ?? this.heldAt(real);
+  }
   private heldAt(real: string): HeldProject | null { const k = this.foldKey(path.resolve(real)); for (const h of this.#sharedProjects.values()) if (this.foldKey(h.folder) === k) return h; return null; }
   /**
    * Carry the personal Pages folder between this person's devices as one more shared folder with a fixed id (the same on every device), through the project-files carrier: it merges files, keeps history, and makes a "(from device, date)" copy for
@@ -2515,6 +2559,7 @@ export class MeshService {
       // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
       this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
       if (this.#unsynced.delete(projectId)) this.#tellAttention();
+      if (!INTERNAL_PROJECT_IDS.has(projectId)) this.#clock.setTimeout(() => { if (!this.#stopped) this.nameChatProjectsSoon(); }, 2_000);   // after the list names it (keep)
       await p.hello(); this.armAbsent();
       // WHY one tidy a few seconds after a project starts (live run 7: an older project sat at 2.7 times its size for 25 minutes): the shrink otherwise waits for a round that has something to do
       this.#clock.setTimeout(() => { if (this.#stopped) return; void p.tidyNow().catch((cause) => reportFailure({ what: 'tidy a project\'s hidden history after it started', cause, where: 'mesh.files', scope: projectId })); }, 5_000);
@@ -2619,7 +2664,7 @@ export class MeshService {
     const out: Array<{ id: string; folder: string; chatIds: string[]; recorded: string[] }> = [];
     for (const [id, folder] of known) {
       const key = this.foldKey(path.resolve(await realOrResolved(folder).catch(() => path.resolve(folder) /* benign: an absent folder is compared as registered */)));
-      const mine = resolved.filter((x) => x.key === key).map((x) => x.r);
+      const mine = resolved.filter((x) => x.key === key || x.key.startsWith(key + path.sep)).map((x) => x.r);
       out.push({ id, folder, chatIds: mine.map((r) => r.chatId), recorded: [...new Set(mine.map((r) => r.project!))] });
     }
     return out;
@@ -3087,7 +3132,7 @@ export class MeshService {
     const local = await this.rep.localId(Buffer.from(ver, 'hex'));
     const sum = await store.summary(local);
     this.#summarizedReplies.set(c.chatId, sum.replyEnds);
-    await ctl.summary(c.chatId, { title: sum.title ?? title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: await this.finishedThrough(c.chatId, ver, sum.lines), model: sum.model });
+    await ctl.summary(c.chatId, { title: sum.title ?? title, ...(await this.projectOfDir(sum.cwd)), projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: await this.finishedThrough(c.chatId, ver, sum.lines), model: sum.model });
   }
   /** The network changed (wifi joined or left): look at the interfaces again. A later settings/engine hook calls this. */
   async refreshNetwork(): Promise<void> { await this.#direct?.refreshInterfaces(); }
@@ -3361,7 +3406,7 @@ export class MeshService {
     const control = (await hc.decision(chatId)).control;
     if (control.titleSource === 'renamed' || control.title === title) return;       // a person's rename stays; nothing to say twice
     const last = control.summary; if (!last) return;                                 // no summary yet: the first one carries it
-    await ctl.summary(chatId, { title, projectId: last.projectId, projectName: last.projectName, lastLineAt: last.lastLineAt, lines: last.lines, replyEndLines: last.replyEndLines, model: last.model });
+    await ctl.summary(chatId, { title, projectId: last.projectId, ...(last.projectDir ? { projectDir: last.projectDir, projectRel: last.projectRel } : {}), projectName: last.projectName, lastLineAt: last.lastLineAt, lines: last.lines, replyEndLines: last.replyEndLines, model: last.model });
   }
   readonly #generatedTitles = new Map<string, string>();
   /**

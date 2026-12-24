@@ -40,6 +40,7 @@ const MAX_NAME = 120;
 const MAX_FLAG_NAME = 96;
 const MAX_MODEL = 80;
 const MAX_PROJECT_ID = 256;
+const MAX_PROJECT_DIR = 4096;
 
 interface Head { segment: number; lines: number; hash: string }
 // `hand-over`: written by the device that ran the chat (decide.ts takes it from no other); it is how a chat moves. The rest are written by the device taking it.
@@ -50,7 +51,7 @@ type TakeoverReason = (typeof TAKEOVER_REASONS)[number];
 export interface CombineHead { rule: number; lines: number; hash: string }
 /** WHY `combine` is optional: claims written before combining existed, and claims of a copy that could not be read in full, carry none; they are compared by the raw chain as before. decide ignores a `combine` whose `rule` is not the current one. */
 export interface ClaimBody { kind: 'claim'; host: string; ranHere: string | null; head: Head; combine?: CombineHead }
-export interface SummaryBody { kind: 'summary'; title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null }
+export interface SummaryBody { kind: 'summary'; title: string | null; projectId: string | null; /** the chat's folder on the device that wrote this, and its place inside project `projectId` */ projectDir?: string; projectRel?: string; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null }
 export interface RenamedBody { kind: 'renamed'; title: string }
 export interface FlagBody { kind: 'flag'; name: string; on: boolean }
 export interface SegmentBody { kind: 'segment'; segment: number; previousHead: Head | null }
@@ -111,8 +112,8 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     return out;
   },
   [KIND_SUMMARY]: (b) => {
-    const m = asMap(b, 'summary'); onlyKeys(m, ['title', 'projectId', 'projectName', 'lastLineAt', 'lines', 'replyEndLines', 'model'], 'summary');
-    return { kind: 'summary', title: optText(m.title, 'title', MAX_TITLE), projectId: m.projectId === null ? null : asText(m.projectId, 'projectId', MAX_PROJECT_ID), projectName: optText(m.projectName, 'projectName', MAX_NAME), lastLineAt: asUint(m.lastLineAt, 'lastLineAt'), lines: asUint(m.lines, 'lines'), replyEndLines: asUint(m.replyEndLines, 'replyEndLines'), model: optText(m.model, 'model', MAX_MODEL) };
+    const m = asMap(b, 'summary'); onlyKeys(m, ['title', 'projectId', 'projectName', 'projectDir', 'projectRel', 'lastLineAt', 'lines', 'replyEndLines', 'model'], 'summary');
+    return { kind: 'summary', title: optText(m.title, 'title', MAX_TITLE), projectId: m.projectId === null ? null : asText(m.projectId, 'projectId', MAX_PROJECT_ID), projectName: optText(m.projectName, 'projectName', MAX_NAME), lastLineAt: asUint(m.lastLineAt, 'lastLineAt'), lines: asUint(m.lines, 'lines'), replyEndLines: asUint(m.replyEndLines, 'replyEndLines'), model: optText(m.model, 'model', MAX_MODEL), ...(m.projectDir === undefined ? {} : { projectDir: asText(m.projectDir, 'projectDir', MAX_PROJECT_DIR) }), ...(m.projectRel === undefined ? {} : { projectRel: asText(m.projectRel, 'projectRel', MAX_PROJECT_DIR) }) };
   },
   [KIND_RENAMED]: (b) => {
     const m = asMap(b, 'renamed'); onlyKeys(m, ['title'], 'renamed');
@@ -177,7 +178,7 @@ function readBody(kind: string, body: unknown): ParsedBody | null {
 // ---- building bodies (the shapes the readers above accept) ----
 export type NewEntry =
   | { kind: 'claim'; host: Buffer; ranHere?: Buffer | null; head: Head; combine?: CombineHead }
-  | { kind: 'summary'; title?: string | null; projectId?: string | null; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }
+  | { kind: 'summary'; title?: string | null; projectId?: string | null; projectDir?: string; projectRel?: string; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }
   | { kind: 'renamed'; title: string }
   | { kind: 'flag'; name: string; on: boolean }
   | { kind: 'segment'; segment: number; previousHead?: Head | null }
@@ -196,7 +197,7 @@ function bodyValue(n: NewEntry): CborValue {
   switch (n.kind) {
     // WHY `combine` and `basis` are added only when present: every entry written without them keeps the exact bytes (and id) it always had
     case 'claim': return { host: n.host, ranHere: n.ranHere ?? null, head: headValue(n.head), ...(n.combine ? { combine: { rule: n.combine.rule, lines: n.combine.lines, hash: Buffer.from(n.combine.hash, 'hex') } } : {}) };
-    case 'summary': return { title: n.title ? cleanText(n.title, MAX_TITLE) || null : null, projectId: n.projectId ?? null, projectName: n.projectName ? cleanText(n.projectName, MAX_NAME) || null : null, lastLineAt: n.lastLineAt, lines: n.lines, replyEndLines: n.replyEndLines ?? 0, model: n.model ? cleanText(n.model, MAX_MODEL) || null : null };
+    case 'summary': return { title: n.title ? cleanText(n.title, MAX_TITLE) || null : null, projectId: n.projectId ?? null, projectName: n.projectName ? cleanText(n.projectName, MAX_NAME) || null : null, lastLineAt: n.lastLineAt, lines: n.lines, replyEndLines: n.replyEndLines ?? 0, model: n.model ? cleanText(n.model, MAX_MODEL) || null : null, ...(n.projectDir ? { projectDir: n.projectDir } : {}), ...(n.projectDir ? { projectRel: n.projectRel ?? '' } : {}) };
     case 'renamed': return { title: cleanText(n.title, MAX_TITLE) };
     case 'flag': return { name: n.name, on: n.on };
     case 'segment': return { segment: n.segment, previousHead: n.previousHead ? headValue(n.previousHead) : null };
