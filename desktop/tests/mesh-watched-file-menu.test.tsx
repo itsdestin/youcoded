@@ -3,6 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 import { setChatCopyFolder } from '../src/renderer/utils/chat-shell';
+import { openFilepath } from '../src/renderer/hooks/useOpenFilepath';
+import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-state';
 
 vi.mock('../src/renderer/platform', async (orig) => { const m = await orig<typeof import('../src/renderer/platform')>(); return { ...m, getCapabilities: () => ({ ...m.getCapabilities(), openInOs: true }) }; });
@@ -62,5 +64,29 @@ describe('when this device has a copy of the watched chat’s project', () => {
       expect(c.openPath).not.toHaveBeenCalled();
     }
     expect(heard).toEqual(["That file isn't on this device.", "That file isn't on this device."]);
+  });
+});
+
+describe('a plain click on a file link in a watched chat', () => {
+  afterEach(() => setChatCopyFolder('watched-1', null));
+  const click = async (answer: unknown) => {
+    applyWatchState({ sessionId: 'watched-1', hostDevice: 'hostdev', version: 'v1', state: 'live', chatId: 'native:c1' });
+    const openPath = vi.fn(async () => ''); const dispatched: Array<{ type: string }> = [];
+    (window as any).claude = { shell: { openPath }, mesh: { watchedFiles: vi.fn(async () => answer) } };
+    await openFilepath({ state: { ...initialArtifactState }, dispatch: (a: any) => dispatched.push(a) } as never, 'watched-1', '/home/someone/project/notes.md');
+    return { openPath, dispatched: dispatched.map((a) => a.type) };
+  };
+  it('opens this device’s copy, like the menu’s Open file', async () => {
+    const got = await click({ ok: true, folder: '/home/me/project', files: [{ path: 'x', here: '/home/me/project/notes.md' }] });
+    expect(got.openPath).toHaveBeenCalledWith('/home/me/project/notes.md');
+    expect(got.dispatched).toEqual([]);
+  });
+  it('with no copy of the project here, opens the files panel as before; with the file missing from the copy, opens nothing', async () => {
+    const none = await click({ ok: false });
+    expect(none.openPath).not.toHaveBeenCalled();
+    expect(none.dispatched).toEqual(['DRAWER_OPENED']);
+    const missing = await click({ ok: true, folder: '/home/me/project', files: [] });
+    expect(missing.openPath).not.toHaveBeenCalled();
+    expect(missing.dispatched).toEqual([]);
   });
 });
