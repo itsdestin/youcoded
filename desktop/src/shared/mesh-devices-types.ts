@@ -383,7 +383,7 @@ export interface MeshProjectFile {
 }
 /** `root` is the synced project holding the folder asked about (it may be the folder itself); rows are paths inside it. */
 /** This device's synced copy of a watched chat's folder, and the asked paths that have a place in it. `ok:false`: the project is not synced here. */
-export type MeshWatchedFilesResult = { ok: true; folder: string; files: Array<{ path: string; here: string }> } | { ok: false };
+export type MeshWatchedFilesResult = { ok: true; folder: string; files: Array<{ path: string; here: string; missing?: true }> } | { ok: false };
 export type MeshProjectFilesResult = { ok: true; root: string; files: MeshProjectFile[] } | { ok: false; failure: { reason: 'off' | 'not-synced' | 'error' } };
 
 export interface MeshChannelTypes {

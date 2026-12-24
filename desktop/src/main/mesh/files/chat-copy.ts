@@ -7,6 +7,10 @@ const fwd = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '');
 const absolute = (p: string): boolean => p.startsWith('/') || /^[a-zA-Z]:\//.test(p);
 const under = (p: string, base: string): string | null => (p.startsWith(`${base}/`) ? p.slice(base.length + 1) : null);
 
+/** Marks the placed files this device does not hold (not synced yet, deleted, or never part of the copy), so a button says so instead of doing nothing. */
+export const markMissing = (files: Array<{ path: string; here: string }>): Promise<Array<{ path: string; here: string; missing?: true }>> =>
+  Promise.all(files.map((f) => fs.promises.stat(f.here).then(() => f, () => ({ ...f, missing: true as const }) /* benign: that is the answer */)));
+
 /** `folder`: the chat's folder here. `recorded`: the folder the chat's record names (the other device's spelling). Answers only the paths that have a place in `folder`. */
 export async function placeInCopy(folder: string, recorded: string, paths: readonly string[]): Promise<Array<{ path: string; here: string }>> {
   const local = fwd(folder); const theirs = fwd(recorded);

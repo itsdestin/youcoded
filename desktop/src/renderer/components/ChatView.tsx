@@ -38,7 +38,8 @@ import ChatEdgeFade from './ChatEdgeFade';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useSwitchFirstFrame } from '../hooks/use-switch-first-frame';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import { isWatchedChat } from '../state/watch-state';
+import { isWatchedChat, useIsWatchedChat } from '../state/watch-state';
+import { useCopyFolder } from './mesh/WatchedFiles';
 import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { assistantName } from '../utils/assistant-name';
@@ -237,6 +238,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const queuedStripRef = useRef<HTMLDivElement>(null);
   const modelStatusRef = useRef<HTMLDivElement>(null);
   // Coming back after the model went to sleep: load it and re-read this chat in the background.
+  // a watched chat's file menu offers this device's copy, so it is asked for while the chat is on screen
+  useCopyFolder(sessionId, useIsWatchedChat(sessionId) && visible);
   useReturnWarm({ rootRef: chatRootRef, sessionId, visible, modelId: state.modelInfo?.modelId, modelState: state.modelState,
     everResident: state.modelEverResident, isThinking: state.isThinking, load: (modelId, sid) => { void window.claude.models.load(modelId, sid); } });
   // Ctrl+F find-over-chat-history. Searches the message timeline (contentRef)

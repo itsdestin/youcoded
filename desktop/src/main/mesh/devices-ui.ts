@@ -17,7 +17,7 @@ import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import { placeInCopy } from './files/chat-copy';
+import { markMissing, placeInCopy } from './files/chat-copy';
 import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
@@ -627,7 +627,7 @@ export class MeshDevicesUi {
       const folder = await this.#svc.localProjectFolder(f.cwd);
       // WHY only a synced project: a folder of this device that merely has the same place is not this chat's files
       if (!(await this.#svc.missingAt(folder))) return { ok: false };
-      return { ok: true, folder, files: await placeInCopy(folder, f.cwd, paths) };
+      return { ok: true, folder, files: await markMissing(await placeInCopy(folder, f.cwd, paths)) };
     } catch (cause) { reportFailure({ what: "find this device's copy of a watched chat's files", cause, where: 'mesh.watchedFiles' }); return { ok: false }; }
   }
   async projectFiles(folder: string): Promise<MeshProjectFilesResult> {

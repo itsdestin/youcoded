@@ -17,6 +17,8 @@ export const ChatOriginContext = createContext<string | null>(null);
 // is this device's own, so it is opened without naming the chat.
 const copies = new Map<string, string>();
 export function setChatCopyFolder(sessionId: string, folder: string | null): void { if (folder) copies.set(sessionId, folder.replace(/\\/g, '/')); else copies.delete(sessionId); }
+/** The watched chat's folder in this device's copy, once something has asked for it. */
+export const chatCopyFolder = (sessionId: string): string | undefined => copies.get(sessionId);
 const originOf = (sessionId: string, filePath: string): string | undefined => {
   const copy = copies.get(sessionId); const p = filePath.replace(/\\/g, '/');
   return copy && p.startsWith(`${copy}/`) && !p.split('/').includes('..') ? undefined : sessionId;
