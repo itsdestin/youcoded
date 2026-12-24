@@ -31,7 +31,7 @@ export class OtherProjects {
 
   #load(): Promise<Kept> {
     // WHY a damaged file is just empty: every device that is on fills it again at the next listing
-    this.#kept ??= readFileIfExists(this.p.file).then((b) => (b ? (JSON.parse(b.toString('utf8')) as Kept) : {})).catch(() => ({}));
+    this.#kept ??= readFileIfExists(this.p.file).then((b) => (b ? (JSON.parse(b.toString('utf8')) as Kept) : {})).catch(() => ({}) /* benign: a damaged file is empty, see above */);
     return this.#kept;
   }
   #save(kept: Kept): Promise<unknown> {

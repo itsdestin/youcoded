@@ -662,7 +662,7 @@ export class Link {
         return { cursor, res };
       } catch (e) { ticket.done(); throw e; }
     });
-    this.#pageTurn = run.catch(() => undefined);
+    this.#pageTurn = run.catch(() => undefined /* benign: the caller gets this failure from `run`; the chain only keeps order */);
     return run;
   }
   private async syncOnce(group: string): Promise<void> {

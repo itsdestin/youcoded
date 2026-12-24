@@ -82,7 +82,7 @@ export class MemoryCarrier implements Carrier {
   setOnline(on: boolean): void {
     this.online = on;
     if (on) this.#conn.forEach((cb) => cb());
-    // like the Worker at sign-in (relay-room.ts ringUnread): a ring for each group this device has read before that holds something newer
+    // like the Worker at sign-in (wecoded-marketplace/worker/src/mesh/relay-room.ts ringUnread): a ring for each group this device has read before that holds something newer
     if (on) for (const [g, through] of this.receivedThrough) if ((this.hub.groups.get(g)?.at(-1)?.seq ?? 0) > through) this.#ring.forEach((cb) => cb(g));
     this.announcePresence();
   }
@@ -121,7 +121,7 @@ export class MemoryCarrier implements Carrier {
     const floor = this.hub.floor.get(group) ?? 0;
     if (seq < floor) return { frames: [], more: false, gap: { through: floor } };
     this.hub.watch?.('fetch', 'relay', this.dev, group, seq);
-    // like the Worker (relay-room.ts fetchAfter): a page of at most `max` bytes, the first frame always
+    // like the Worker (wecoded-marketplace/worker/src/mesh/relay-room.ts fetchAfter): a page of at most `max` bytes, the first frame always
     const frames: Array<{ seq: number; bytes: Buffer; writer: string }> = []; let sent = 0; let more = false;
     for (const f of (this.hub.groups.get(group) ?? []).filter((x) => x.seq > seq)) {
       if (sent + f.bytes.length > Math.min(max, FETCH_PAGE_BYTES) && sent > 0) { more = true; break; }
