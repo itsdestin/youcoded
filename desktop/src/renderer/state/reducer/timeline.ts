@@ -27,7 +27,7 @@ function withoutArrived(session: SessionChatState, page: TimelineEntry[]): Timel
   const fresh = page.flatMap((e) => (e.kind === 'user' && e.uuid && !before.has(e.uuid) ? [e] : []));
   return session.timeline.filter((e) => {
     if (e.kind !== 'user' || !e.pending || e.sendRefused) return true;
-    const i = fresh.findIndex((f) => e.byId ? f.sendId === e.sendId : f.uuid === e.boundUuid || (f.message.timestamp >= e.message.timestamp - CLOCK_SKEW_MS && sameUserMessage(e.message, f.message.content)));
+    const i = fresh.findIndex((f) => f.sendId ? f.sendId === e.sendId : f.uuid === e.boundUuid || (f.message.timestamp >= e.message.timestamp - CLOCK_SKEW_MS && sameUserMessage(e.message, f.message.content)));
     if (i < 0) return true;
     fresh.splice(i, 1);
     return false;

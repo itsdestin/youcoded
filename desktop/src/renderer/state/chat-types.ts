@@ -191,7 +191,7 @@ export type TimelineEntry =
   // `boundUuid`: the transcript line it became, so it confirms by identity.
   // `sendStale`: the screen stopped waiting for the echo; still pending, but no longer held
   // at the bottom. `sentAfterTurn`: the reply it was drawn after ('' = none).
-  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; /** Built-in and Antigravity sends: only a line naming `sendId` is this message; words never match. */ byId?: true; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
+  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; /** Drawn after a line with these words had already arrived, which may or may not be this message. */ echoed?: true; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
   // /cost and /usage render a snapshot card inline. Permanent (not dismissible).
@@ -299,6 +299,8 @@ export interface SessionChatState {
   seenUuids: Set<string>;
   /** Set by a fill's reset while a sent bubble waits: the lines this screen had already shown, so the fill's page can tell which of its lines is that message arriving. */
   shownBeforeReset?: Set<string>;
+  /** Sends whose answer is awaited before their bubble is drawn, with the user lines that arrived meanwhile and confirmed nothing: one of them may be the message itself. */
+  sendsInFlight?: Array<{ sendId: string; landed: string[] }>;
   /**
    * Messages the native host queued behind a running turn, shown in the strip, not the timeline.
    * One leaves when its transcript user message arrives (oldest content match) or the strip's
@@ -405,8 +407,6 @@ export type ChatAction =
       sendId?: string;
       /** The runner already answered that it took it. */
       accepted?: true;
-      /** As on the entry. */
-      byId?: true;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
       /** Draw the bubble without starting a turn: a past chat's first message, before the chat runs.
@@ -418,7 +418,6 @@ export type ChatAction =
       /** Preserve refused/uncertain text without accepting a turn or changing runtime status. */
       type: 'UNSENT_RETAINED';
       sessionId: string;
-      byId?: true;
       content: string;
       timestamp: number;
       attachments?: string[];
@@ -436,6 +435,8 @@ export type ChatAction =
       /** With note null: the runner took it, so it is never called "Not sure" again. */
       accepted?: true;
     }
+  /** A send left whose bubble is drawn only after the answer (the recorded line can arrive first). */
+  | { type: 'SEND_STARTED'; sessionId: string; sendId: string }
   | {
       // The screen stopped waiting for these bubbles' echo.
       type: 'SENDS_STALE';

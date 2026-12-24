@@ -654,7 +654,7 @@ describe('Send', () => {
     const w = wire(); w.native.send.mockResolvedValue({ status: 'sent' });
     const p = phone();
     await act(async () => { await nativeSend(p); });
-    p.dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 5, sendId: w.native.send.mock.calls[0][3] } as ChatAction);
+    p.dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 5 } as ChatAction);
     expect(bubbles(p)).toHaveLength(1);
     expect(bubbles(p)[0].pending).toBe(false);
   });

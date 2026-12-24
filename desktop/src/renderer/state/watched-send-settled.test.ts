@@ -33,20 +33,20 @@ beforeEach(() => { state = new Map(); dispatch({ type: 'SESSION_INIT', sessionId
 type Answer = 'taken' | 'refused' | 'timed out';
 type When = 'before' | 'after' | 'never';
 type Check = 'received' | 'not-received' | 'unknown';
-const rows: Array<[Answer, When, Check]> = [];
+const rows: Array<[Answer, When, Check, boolean]> = [];
 for (const answer of ['taken', 'refused', 'timed out'] as const) for (const when of ['before', 'after', 'never'] as const) {
-  for (const said of ['received', 'not-received', 'unknown'] as const) {
+  for (const said of ['received', 'not-received', 'unknown'] as const) for (const named of [true, false]) {
     if (answer === 'taken' && said === 'not-received') continue;   // it said it took it
     if (answer === 'refused' && said === 'received') continue;     // it did not take it
-    rows.push([answer, when, said]);
+    rows.push([answer, when, said, named]);
   }
 }
 
 describe('every order of the line, the answer and the check', () => {
-  it.each(rows)('answer %s, line %s, check says %s', async (answer, when, said) => {
+  it.each(rows)('answer %s, line %s, check says %s (the line names the send: %s)', async (answer, when, said, named) => {
     let id = '';
     // (a refused send has no line of its own: whatever arrives is someone else's, saying the same words)
-    const arrive = () => turn('u1', answer !== 'refused' ? id : undefined);
+    const arrive = () => turn('u1', named && answer !== 'refused' ? id : undefined);
     (window as any).claude = { session: {}, native: { send: async (_s: string, _t: string, _a: string[], sendId: string) => {
       id = sendId;
       if (when === 'before') arrive();
@@ -62,10 +62,12 @@ describe('every order of the line, the answer and the check', () => {
     later();
     if (when !== 'never') expect(thinking(), 'thinking, two minutes on').toBe(false);
 
-    const copies = answer === 'refused' && when !== 'never' ? 2 : 1;
+    // the one case nobody can know: an unnamed line with these words came while the answer was lost, and the computer cannot say
+    const guess = answer === 'timed out' && when === 'before' && !named && said !== 'received';
+    const copies = answer === 'refused' ? (when === 'never' ? 1 : 2) : guess ? 2 : 1;
     expect(mine()).toHaveLength(copies);
     const want = answer === 'refused' ? [said === 'unknown' ? 'unsure' : 'not-sent']
-      : when !== 'never' ? []
+      : when === 'after' ? [] : when === 'before' && !guess ? []
         : answer === 'taken' ? ['-'] : [said === 'received' ? '-' : said === 'not-received' ? 'not-sent' : 'unsure'];
     expect(notes()).toEqual(want);
   });
@@ -87,5 +89,21 @@ describe('a line that names its send', () => {
     later();
     expect(mine()).toHaveLength(1);
     expect(mine()[0].sendNote).toBeUndefined();
+  });
+});
+
+// A computer on an older release records lines that name no send; a queued Antigravity message must still leave the strip.
+describe('words decide only for a line that names no send', () => {
+  const row = () => { dispatch({ type: 'QUEUED_MESSAGE_ADDED', sessionId: 's', queueId: 'agy-mine', content: 'two', timestamp: 1 } as never); };
+  const queued = () => state.get('s')!.queuedMessages.length;
+  it.each([[undefined, 0], ['mine', 0], ['another', 1]] as const)('a line naming %s leaves %i row(s) queued', (sendId, left) => {
+    row(); line('u1', sendId);
+    expect(queued()).toBe(left);
+  });
+  it('a line naming another send confirms no bubble, even one with the same words', async () => {
+    (window as any).claude = { session: {}, native: { send: async () => ({ status: 'sent' }) } };
+    await sendToNative(base);
+    line('u1', 'another');
+    expect(mine().map((e) => !!e.pending).sort()).toEqual([false, true]);
   });
 });

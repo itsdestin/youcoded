@@ -27,6 +27,13 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       return next;
     }
 
+    case 'SEND_STARTED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      next.set(action.sessionId, { ...session, sendsInFlight: [...(session.sendsInFlight ?? []).slice(-4), { sendId: action.sendId, landed: [] }] });
+      return next;
+    }
+
     case 'SEND_TRANSPORT':
     case 'SEND_NOTE': {
       const session = next.get(action.sessionId);
@@ -128,7 +135,7 @@ export function sendCases(state: ChatState, action: ChatAction, next: ChatState)
       const idx = session.queuedMessages.findIndex((q) => q.queueId === action.queueId);
       if (idx === -1) return state; // the recorded line already took the row
       const without = { ...session, queuedMessages: [...session.queuedMessages.slice(0, idx), ...session.queuedMessages.slice(idx + 1)] };
-      next.set(action.sessionId, localUserMessage(without, { type: 'USER_PROMPT', byId: true, sessionId: action.sessionId, content: action.content, timestamp: action.timestamp, attachments: action.attachments, sendId: action.sendId }, nextMessageId()));
+      next.set(action.sessionId, localUserMessage(without, { type: 'USER_PROMPT', sessionId: action.sessionId, content: action.content, timestamp: action.timestamp, attachments: action.attachments, sendId: action.sendId }, nextMessageId()));
       return next;
     }
 

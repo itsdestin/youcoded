@@ -266,6 +266,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };
   let result: NativeSendResult | undefined;
   let unknown = false;
+  o.dispatch({ type: 'SEND_STARTED', sessionId: o.sessionId, sendId });
   try {
     assertNativeChannel(o.provider);
     result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
@@ -275,7 +276,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   }
   if (unknown) {
     replaceOld();
-    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId, byId: true });
+    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId });
     o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'unsure' });
     // The connection may be fine (a slow answer): ask now. If it dropped, the reconnect asks again.
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
@@ -288,7 +289,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   // A 'sent' answer gets the optimistic bubble (nothing is streaming, so its position is already right); a 'queued' one draws nothing here: the
   // computer holds the queue and says so (`session:live`, kind `queue`), and every screen's strip is drawn from that.
   if (result.status !== 'queued') {
-    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId, byId: true, accepted: true });
+    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId, accepted: true });
   }
   return { status: result.status === 'queued' ? 'queued' : 'sent', sendId };
 }
@@ -346,7 +347,7 @@ async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<Nativ
  */
 async function sendToNativeNow(o: OutgoingSend, sendId: string): Promise<NativeOutcome> {
   let outcome: NativeOutcome = { status: 'sent', sendId };
-  const bubble = (): ChatAction => ({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId, byId: true });
+  const bubble = (): ChatAction => ({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId });
   await runPending({
     key: `send:${sendId}`,
     sessionId: o.sessionId,
@@ -380,7 +381,7 @@ async function sendToNativeNow(o: OutgoingSend, sendId: string): Promise<NativeO
 export function retainFailedOutgoing(o: OutgoingSend, out: Extract<NativeOutcome, { status: 'failed' }>): void {
   // WHY a recoverable note: never overwrite a newer draft or silently discard the earlier text/files.
   o.dispatch({ type: 'UNSENT_RETAINED', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths,
-    sendId: out.sendId, note: out.result ? 'not-sent' : 'unsure', byId: true });
+    sendId: out.sendId, note: out.result ? 'not-sent' : 'unsure' });
   if (out.result) noteSendFailed(o.sessionId);
   if (!out.result && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
 }
