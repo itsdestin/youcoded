@@ -25,6 +25,8 @@ import { createHash } from 'crypto';
 import { PUT_LIMITS } from './policy';
 import { clampUploadName } from '../../../shared/upload-name';
 import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody, type StatusBody } from './wire';
+import { TERM_PROTO, type ScreenBody } from './wire';
+import { applyScreenPatch, type WatchScreen } from '../../../shared/watch-screen';
 
 /** While the host is offline the watcher quietly asks again every this many heartbeat intervals. */
 const OFFLINE_RETRY_TICKS = 5;
@@ -60,6 +62,11 @@ export interface ProxyListener {
   onStatus?(status: unknown): void;
 }
 
+/** Stop asking for the terminal this long after the screen last asked for it (the view was hidden or closed without a word). */
+const TERM_IDLE_MS = 3000;
+/** While the view is open, say so again this often (the host forgets a viewer it has not heard from). */
+const TERM_AGAIN_MS = 20_000;
+
 let callSeq = 0;
 /** Added to a /clear call's wait: longer than the host's own 20 s wait for the new conversation. */
 const CLEAR_EXTRA_WAIT_MS = 20_000;
@@ -91,7 +98,7 @@ export class WatchClient {
   /** Frames of the watching kinds from the link. false = not ours. Only the chat's own host may speak for it: a frame from anyone else is dropped. */
   onFrame(f: LinkFrame): boolean {
     const kind = f.header.kind;
-    if (kind !== K.ok && kind !== K.no && kind !== K.snap && kind !== K.live && kind !== K.beat && kind !== K.result && kind !== K.status) return false;
+    if (kind !== K.ok && kind !== K.no && kind !== K.snap && kind !== K.live && kind !== K.beat && kind !== K.result && kind !== K.status && kind !== K.screen) return false;
     const from = f.header.from.toString('hex');
     const body = parseBody(kind, f.body);
     if (kind === K.beat) { for (const p of this.#proxies.values()) if (p.hostDevice === from) p.onBeat(body as { n: number; bootId: string }); return true; }
@@ -102,6 +109,7 @@ export class WatchClient {
     else if (kind === K.no) p.onNo(body as NoBody);
     else if (kind === K.snap) p.onSnap(body as SnapBody);
     else if (kind === K.status) p.onStatus(body as StatusBody);
+    else if (kind === K.screen) p.onScreen(body as ScreenBody);
     else p.onLive(body as LiveBody);
     return true;
   }
@@ -123,6 +131,9 @@ export class SessionProxy {
   #n = 0;
   #snap: { id: string; of: number; parts: string[] } | null = null;
   #expectSnap: string | null = null;
+  #hostProto = 0;
+  /** The look-only terminal: the screen as last heard, its frame number, and whether the host is being asked for it. */
+  #term: { screen: WatchScreen | null; rev: number; seq: number; on: boolean; asked: number; said: number; timer: Timer | null } = { screen: null, rev: 0, seq: 0, on: false, asked: 0, said: 0, timer: null };
   #awaitingSnapTimer: Timer | null = null;
   #beatTimer: Timer | null = null;
   #offlineTicks = 0;
@@ -166,6 +177,7 @@ export class SessionProxy {
   close(): void {
     if (this.#state === 'closed') return;
     this.out(K.stop, { version: this.version });
+    this.#term.timer?.cancel(); this.#term.on = false;
     this.set('closed');
     this.#awaitingSnapTimer?.cancel(); this.#beatTimer?.cancel();
     // WHY 'no-answer' and not 'closed': every call still waiting here WAS handed to the link (a call that could not be sent resolves 'host-offline' at once), so the host may have taken it. Saying
@@ -179,6 +191,7 @@ export class SessionProxy {
   onOk(b: OkBody): void {
     this.#hostEntry = b.hostEntry; this.#bootId = b.bootId; this.#lastBeat = b.beat; this.#lastBeatAt = this.#c.clock.now(); this.#beatMs = b.beatMs;
     this.#expectSnap = b.snapId;
+    this.#hostProto = b.proto;
     this.#snap = { id: b.snapId, of: b.chunks, parts: [] };
     this.#startBeatWatch();
   }
@@ -203,6 +216,8 @@ export class SessionProxy {
     this.#n = reply.headSeq;
     this.#hostSessionId = reply.hostSessionId ?? this.#hostSessionId;
     this.set('live');
+    // a fresh fill (the host came back): it has forgotten who was looking
+    if (this.#term.on) this.#sayTerm(true);
     this.#resolveFirst(reply);
     for (const l of [...this.#listeners]) l.onOpen?.(reply);
   }
@@ -222,6 +237,49 @@ export class SessionProxy {
     let status: unknown;
     try { status = JSON.parse(b.json); } catch { this.#o.log?.('status-bad-json'); return; }
     for (const l of [...this.#listeners]) l.onStatus?.(status);
+  }
+  /**
+   * The terminal view is open and visible (asked about again and again while it is) or has just gone. Answers what is held: `rev` moves when the screen does.
+   * 'old' = the host's app cannot send it.
+   */
+  terminal(on: boolean): { rev: number; screen: WatchScreen | null } | 'old' | 'offline' {
+    const t = this.#term;
+    if (!on) { this.#stopTerm(); return { rev: t.rev, screen: t.screen }; }
+    if (this.#state !== 'live') return 'offline';
+    if (this.#hostProto < TERM_PROTO) return 'old';
+    t.asked = this.#c.clock.now();
+    if (!t.on) {
+      t.on = true; this.#sayTerm(true);
+      t.timer = this.#c.clock.setInterval(() => {
+        const now = this.#c.clock.now();
+        if (now - t.asked >= TERM_IDLE_MS) this.#stopTerm();
+        else if (now - t.said >= TERM_AGAIN_MS && this.#state === 'live') this.#sayTerm(false);
+      }, 1000);
+    }
+    return { rev: t.rev, screen: t.screen };
+  }
+  #sayTerm(full: boolean): void {
+    this.#term.said = this.#c.clock.now();
+    if (full) this.#term.seq = 0;
+    this.out(K.term, { version: this.version, on: true, ack: this.#term.seq, full });
+  }
+  #stopTerm(): void {
+    const t = this.#term;
+    if (!t.on) return;
+    t.on = false; t.timer?.cancel(); t.timer = null;
+    this.out(K.term, { version: this.version, on: false, ack: 0, full: false });
+  }
+  onScreen(b: ScreenBody): void {
+    const t = this.#term;
+    if (b.hostEntry !== this.#hostEntry || this.#state !== 'live' || !t.on) return;
+    let patch: unknown = null;
+    try { patch = JSON.parse(b.json); } catch { this.#o.log?.('screen-bad-json'); }
+    const reset = !!(patch as { reset?: unknown } | null)?.reset;
+    // a lost frame: only a whole screen can follow it
+    const screen = reset || b.seq === t.seq + 1 ? applyScreenPatch(t.screen, patch) : null;
+    if (!screen) { this.#sayTerm(true); return; }
+    t.screen = screen; t.rev += 1; t.seq = b.seq;
+    if (b.seq % 2 === 0) this.#sayTerm(false);
   }
   onBeat(b: { n: number; bootId: string }): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;

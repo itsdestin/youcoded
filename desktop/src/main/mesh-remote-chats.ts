@@ -12,6 +12,7 @@
 // that id, so nothing is rewritten. A host session id is a random id, so a clash with a local session is refused by name (`id-clash`) rather than silently mixed.
 //
 // SWITCHED OFF BY DEFAULT: nothing here runs until the mesh test-control route (or a later screen) calls `show()`. Electron-free: every outward delivery is injected.
+import type { MeshWatchTerminalResult } from '../shared/mesh-watch-types';
 import { IPC } from '../shared/backend-contract';
 import type { SessionInfo } from '../shared/types';
 import type { OpenReply, Push } from '../shared/session-open-types';
@@ -503,6 +504,15 @@ if (r.state === 'sent') {
     const r = await e.proxy.uploadFile(name, bytes);
     if (r.state === 'sent') return { ok: true, path: r.path };
     return { ok: false, reason: r.reason, message: uploadMessage(r.reason) };
+  }
+
+  /** The look-only terminal of a watched chat: asked again and again while the view is visible (the asking is what keeps it coming). */
+  terminal(sessionId: string, on: boolean, since: number | null): MeshWatchTerminalResult {
+    const e = this.#by.get(sessionId);
+    if (!e) return { ok: false, reason: 'none' };
+    const got = e.proxy.terminal(on);
+    if (got === 'old' || got === 'offline') return { ok: false, reason: got };
+    return { ok: true, rev: got.rev, ...(got.screen && got.rev !== since ? { screen: got.screen } : {}) };
   }
 
   /** Is a watched chat waiting on this permission request? */

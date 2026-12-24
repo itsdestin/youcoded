@@ -8,6 +8,7 @@ import { Terminal } from '@xterm/headless';
 import { applyClaudeCodeWidths } from '../shared/terminal-widths';
 import type { SessionRecords } from './session-record';
 import type { SessionLiveFacts } from './session-live';
+import { lineRuns, MAX_SCREEN_COLS, MAX_SCREEN_LINES, type LineLike, type WatchScreen } from '../shared/watch-screen';
 import { screenTextOf, visibleScreenTextOf, type ScreenBuffer } from '../shared/terminal-screen-text';
 import { StuckTracker, STUCK_TICK_MS, STUCK_TAIL_ROWS } from '../shared/stuck-tracker';
 import { PromptCardReader } from '../shared/prompt-card-reader';
@@ -151,6 +152,18 @@ export class SessionScreens {
   /** Destin, watching deck W-13: full parity. The visible screen as text, for the menu drivers a peer's answer runs HERE (mesh-prompt-answer.ts): the same text the card reader works from. */
   visibleScreen(sessionId: string): string | null { const s = this.per.get(sessionId); return s ? this.readScreen(s) : null; }
   private readonly updateWaiters = new Map<string, Set<() => void>>();
+  /** The terminal as drawn, history included, for the look-only view on another device. null = no terminal here. */
+  styledScreen(sessionId: string): (WatchScreen & { gen: number }) | null {
+    const s = this.per.get(sessionId);
+    const term = s?.term as unknown as { cols?: number; buffer: { active: { length: number; getLine(y: number): LineLike | undefined } } } | null | undefined;
+    if (!s || !term?.cols) return null;
+    const buffer = term.buffer.active; const cols = Math.min(term.cols, MAX_SCREEN_COLS);
+    const lines = [];
+    for (let y = Math.max(0, buffer.length - MAX_SCREEN_LINES); y < buffer.length; y++) lines.push(lineRuns(buffer.getLine(y), cols));
+    // blank rows under the last written one are not part of the picture
+    while (lines.length && lines[lines.length - 1].length === 0) lines.pop();
+    return { gen: s.screenGen, cols, lines };
+  }
   /** Resolves on the next change to this session's screen, or after `ms`, whichever comes first (what the window's own driver waits on between keystrokes). */
   nextUpdate(sessionId: string, ms: number): Promise<void> {
     return new Promise((resolve) => {

@@ -50,6 +50,7 @@ export function bridgeMethods(wire: BridgeWire) {
       moveChat: (req: Req<'mesh:move-chat'>) => call('mesh:move-chat', req, MOVE),
       uploadAttachment: (request: unknown) => call('mesh:upload-attachment', request as Req<'mesh:upload-attachment'>),
       watchCall: (sessionId: string, name: string, payload?: unknown) => call('mesh:watch-call', { sessionId, name, payload }),
+      watchTerminal: (req: { sessionId: string; on: boolean; since: number | null }) => call('mesh:watch-terminal', req),
       fetchProjectFacts: (req: Req<'mesh:fetch-project-facts'>) => call('mesh:fetch-project-facts', req),
       fetchProjectActive: () => call('mesh:fetch-project-active', {}),
       fetchProject: (req: Req<'mesh:fetch-project'>) => call('mesh:fetch-project', req),

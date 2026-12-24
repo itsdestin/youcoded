@@ -93,6 +93,7 @@ export function useAppScreens(s: AppScreenSetters): void {
   useScreenOpen('chat/resume/pick-model', s.showNativeResumeModel);
   useScreenOpen('chat/open-tasks', () => s.setOpenTasksPopupOpen(true));
   useScreenOpen('chat/terminal', () => s.toggleView('terminal'));
+  useScreenOpen('chat/terminal-watched', () => s.toggleView('terminal'));
   useScreenOpen('chat/files', () => { if (id) s.openSessionFiles(id); });
   // A toggle: press only when closed.
   useScreenOpen('chat/games', () => { if (!s.gamePanelOpen) s.toggleGamePanel(); });

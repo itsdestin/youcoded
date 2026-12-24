@@ -1624,6 +1624,7 @@ export function registerIpcHandlers(
     claudeIdOf: (id) => sessionIdMap.get(id),
     claudePairs: () => sessionIdMap.entries(),
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
+    terminalScreen: (id) => screens.styledScreen(id),
     runtime: () => runtime,
     destroySession,
     instanceOf,

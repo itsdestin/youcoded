@@ -408,6 +408,7 @@ export interface MeshChannelTypes {
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
+  'mesh:watch-terminal': { request: { sessionId: string; on: boolean; since: number | null }; response: import('./mesh-watch-types').MeshWatchTerminalResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
   'mesh:fetch-project-facts': { request: { chatId?: string; version?: string }; response: MeshFetchFactsResult };
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
@@ -473,6 +474,7 @@ export interface MeshBridge {
   /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
   uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */
+  watchTerminal?(req: { sessionId: string; on: boolean; since: number | null }): Promise<import('./mesh-watch-types').MeshWatchTerminalResult>;
   watchCall?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchCallResult>;
   /** Copy this chat's project to this device (see MeshFetchReason). Optional like the upload: a host without the Mesh has none. */
   fetchProjectFacts?(req: { chatId?: string; version?: string }): Promise<MeshFetchFactsResult>;

@@ -6,6 +6,7 @@
 // WHY remoteAllowed:false: adding or removing a device is decided at the device itself, never from a browser that merely visits this computer
 // (design 8: any device may add or remove; the confirm is the tap on THIS device's own screen). The Android app's own screen is the backend's owner, so it still gets the
 // real answers. A visiting browser's refused `mesh:state` is read by the shim as "off".
+import type { MeshWatchTerminalResult } from '../../shared/mesh-watch-types';
 import { IPC } from '../../shared/backend-contract';
 import { activeMeshUi, meshOffState, setMeshPushSink } from '../mesh/active';
 import type { MeshDevicesUi } from '../mesh/devices-ui';
@@ -108,6 +109,12 @@ export const meshChannels: MainChannelDef[] = [
     const watching = remoteChats();
     if (typeof sessionId !== 'string' || !watching?.owns(sessionId)) return { ok: false, reason: 'not-watching' };
     return watching.call(sessionId, String(name ?? ''), payload);
+  } }),
+  // the look-only terminal of a watched chat: asked by the view while it is visible
+  defineChannel({ name: IPC.MESH_WATCH_TERMINAL, kind: 'handle', remoteAllowed: false, handler: async (req): Promise<MeshWatchTerminalResult> => {
+    const watching = remoteChats();
+    if (typeof req?.sessionId !== 'string' || !watching?.owns(req.sessionId)) return { ok: false, reason: 'none' };
+    return watching.terminal(req.sessionId, req.on !== false, typeof req.since === 'number' ? req.since : null);
   } }),
   defineChannel({ name: IPC.MESH_UPLOAD_ATTACHMENT, kind: 'handle', remoteAllowed: false, handler: async (req): Promise<MeshUploadResult> => uploadForWatchedChat(req) }),
 ];

@@ -541,6 +541,7 @@ export const IPC = {
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   // Destin, watching deck W-13: full parity. A READ asked of the device running a watched chat (its plan menu, its model list).
   MESH_WATCH_CALL: 'mesh:watch-call',
+  MESH_WATCH_TERMINAL: 'mesh:watch-terminal',
   // "Copy this chat's project to this device" (engine only): the confirmation's facts, the start (a job id), a cancel, and the main -> window progress / done / failed event.
   MESH_FETCH_PROJECT_FACTS: 'mesh:fetch-project-facts',
   MESH_FETCH_PROJECT: 'mesh:fetch-project',
