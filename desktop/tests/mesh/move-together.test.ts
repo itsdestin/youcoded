@@ -12,6 +12,19 @@ import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge'
 import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
 import { serviceWorld, type SDev } from './service-world';
 
+/** How long (on the test's clock) a file beside a chat takes to be received and written here. Given up on, like the real fetch, when its caller stops waiting. */
+const disk = vi.hoisted(() => ({ ms: 0 }));
+vi.mock('../../src/main/mesh/side-files/transfer', async (orig) => {
+  const real = await orig<typeof import('../../src/main/mesh/side-files/transfer')>();
+  return { ...real, fetchBundle: async (a: Parameters<typeof real.fetchBundle>[0]) => {
+    if (disk.ms && a.want) {
+      const gave = await new Promise<boolean>((done) => { W.clock.setTimeout(() => done(false), disk.ms); a.signal?.addEventListener('abort', () => done(true), { once: true }); });
+      if (gave) return { ok: false as const, reason: 'cancelled' as const };
+    }
+    return real.fetchBundle(a);
+  } };
+});
+
 const NAMES = ['A', 'B', 'C'];
 let W: ReturnType<typeof serviceWorld>;
 beforeEach(() => { tagDevices(); });
@@ -134,6 +147,38 @@ describe('several chats moving at once between the same devices', () => {
       expect(w.missing, trail.join('\n')).toEqual([]);
     }
   }, 900_000);
+});
+
+describe('a slow disk on the device a chat moves to', () => {
+  // (a write still waiting on the test's clock is let finish before the services stop)
+  afterEach(async () => { disk.ms = 0; await W.elapse(400_000, 5_000); });
+  const moveWithFile = async (ms: number) => {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    const up = path.join(w.dev.A.dir, 'upload'); fs.mkdirSync(up, { recursive: true }); const at = path.join(up, 'shot.png'); const bytes = Buffer.from([1, 2, 3, 4]); fs.writeFileSync(at, bytes);
+    disk.ms = ms;   // before anything is attached, so B's own fetch in the background has not got it first
+    await onDevice('A', () => w.dev.A.svc.keepAttachments(c, [at]));
+    w.needs.set(c, new Map([[at, bytes]])); await say(w, 'A', c, '«2»', at); fs.rmSync(up, { recursive: true });
+    await W.inSync(60_000);
+        return { w, c, move: () => w.wait('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c)) };
+  };
+  it('the move waits, and the chat starts with the file attached to it', async () => {
+    const { w, c, move } = await moveWithFile(40_000);
+    expect(await move()).toEqual({ ok: true });
+    expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
+  }, 300_000);
+  it('slower than one press waits: "still arriving", and pressing again starts it with the file', async () => {
+    const { w, c, move } = await moveWithFile(150_000);
+    expect(await move()).toEqual({ ok: false, reason: 'chat-arriving' });
+    expect(NAMES.filter((x) => w.run[x].has(c))).toEqual([]);
+    // the screen asks again by itself: the chat is B's by now, and still not started without its file
+    expect(await move()).toEqual({ ok: false, reason: 'chat-arriving' });
+    expect(NAMES.filter((x) => w.run[x].has(c))).toEqual([]);
+    await W.elapse(90_000, 1_000);
+    expect(await move()).toEqual({ ok: true });
+    expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
+  }, 400_000);
 });
 
 describe('a chat started on another device, then moved', () => {
