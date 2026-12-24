@@ -107,7 +107,9 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   const lists = (n: N) => async () => {
     const at = inProjects(n);
     if (at && fs.existsSync(at)) ensureProjectEntry(personal(n), { name: path.basename(at), repoName: 'r' });
-    const broken = await repairProjectRecords(personal(n), () => 'r', async (name) => (await (s[n].dev?.svc as unknown as { settingsOf(k: string): Promise<{ stopped?: unknown }> } | undefined)?.settingsOf(projectKey(name)))?.stopped === true);
+    const broken = await repairProjectRecords(personal(n), () => 'r', async (name) =>
+      // (in the app a stop by name is also written to the Mesh, by a bridge these computers do not run)
+      (!!s[n].stopped && path.basename(s[n].stopped!) === name) || (await (s[n].dev?.svc as unknown as { settingsOf(k: string): Promise<{ stopped?: unknown }> } | undefined)?.settingsOf(projectKey(name)))?.stopped === true);
     const unsure = !(await projectRecordsReadable(personal(n)));
     const off = !!at && (await readProjectRegistry(personal(n))).some((e) => e.state === 'stopped' && e.name === path.basename(at));
     return { on: at && !off ? [at] : [], off: at && off ? [at] : [], all: at ? [at] : [], unsure, damaged: at && broken.includes(path.basename(at)) ? [at] : [] };

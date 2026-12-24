@@ -79,6 +79,26 @@ describe('a project whose own record cannot be read', () => {
   }, 400_000);
 });
 
+describe('one record that can never be read again', () => {
+  it('does not keep an unrelated new project from syncing', async () => {
+    const home = tmp('home-'); vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const projects = path.join(home, 'YouCoded', 'Projects'); const fresh = path.join(projects, 'fresh');
+    fs.mkdirSync(fresh, { recursive: true });
+    await startSyncSpaces(async () => [], () => undefined);
+    try {
+      // a record with no second copy, of a project whose folder is long gone: nothing names it on any screen
+      const records = path.join(home, 'YouCoded', 'Personal', 'ProjectSync');
+      fs.mkdirSync(records, { recursive: true }); fs.writeFileSync(path.join(records, 'gone.json'), '{"half');
+      W = serviceWorld(['A'], { files: true });
+      // (`on` needs GitHub sync set up: every folder here is one that was on)
+      const A = await W.boot('A', { oldSyncTwoWay: () => false, syncedProjects: async () => { const r = await syncedProjectFolders(); return { ...r, on: r.all.filter((f) => !r.off.includes(f)) }; } });
+      await A.svc.createSet();
+      await A.svc.reconcileSyncedProjects();
+      expect(A.svc.projectShared(fresh)).toBe(true);
+    } finally { setMeshRoot(fresh, false); await stopSyncSpaces(); }
+  }, 120_000);
+});
+
 describe('a device whose list lost a project', () => {
   it('takes it up again by itself; what both sides changed meanwhile is all kept', async () => {
     const { A, ra, rb, list, combine, restartB } = await pair();
