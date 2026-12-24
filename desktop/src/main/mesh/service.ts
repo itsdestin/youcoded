@@ -283,6 +283,8 @@ const SIDE_FILES_LIMIT_MS = 5 * 60_000;
 const SIDE_FILES_ANSWER_MS = 30_000;
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
 const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
+/** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
+const SIDE_CATCH_UP_MS = 10_000;
 const CLOSED_PREFIX = 'closed:';
 const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
@@ -2013,10 +2015,15 @@ export class MeshService {
     let coming = this.#sideComing.get(chat);
     // WHY one fetch for every press of one hand-over: asking again must not start it over, nor wait a second limit
     if (began && coming?.entry !== began.entry) {
-      const stop = new AbortController(); const t = this.#clock.setTimeout(() => stop.abort(), SIDE_FILES_LIMIT_MS);
+      const stop = new AbortController(); const t = this.#clock.setTimeout(() => stop.abort(), this.#sideAhead.delete(chat) ? SIDE_CATCH_UP_MS : SIDE_FILES_LIMIT_MS);
       const next = { entry: began.entry, done: false, gone: Promise.resolve() };
       next.gone = this.fetchSideFiles(chat, began.from, { signal: stop.signal })
-        .then((r) => { if (!r.ok) this.o.log('move-side-files-missing', { reason: r.reason, files: r.missing.files }); })
+        .then((r) => {
+          if (r.ok) return;
+          this.o.log('move-side-files-missing', { reason: r.reason, files: r.missing.files });
+          // attached files are asked for again at once: they are looked up, never put into a running program's folders
+          void this.fetchAttached(chat);
+        })
         .catch((e) => { this.o.log('move-side-files-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); /* benign: the chat runs without them */ })
         .finally(() => { next.done = true; t.cancel(); });
       this.#sideComing.set(chat, coming = next);

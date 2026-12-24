@@ -177,12 +177,18 @@ describe('a slow disk on the device a chat moves to', () => {
     expect(await move()).toEqual({ ok: true });
     expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
   }, 400_000);
-  it('a very long one: after a few minutes the move goes ahead anyway, and the start waits for the file', async () => {
+  it('a very long one: after a few minutes one press moves AND starts it, and the file arrives afterwards', async () => {
     const { w, c, move } = await moveWithFile(400_000);
     let answer = await move(); let presses = 1;
-    while (!answer.ok && presses < 40) { await W.elapse(10_000, 1_000); answer = await move(); presses++; }
+    // every "still arriving" leaves the chat where it was
+    while (!answer.ok && presses < 40) { expect([answer.reason, NAMES.filter((x) => w.run[x].has(c))]).toEqual(['chat-arriving', ['A']]); await W.elapse(10_000, 1_000); answer = await move(); presses++; }
     expect(answer).toEqual({ ok: true });
+    // no second press (this stand-in's start looks for the file, so it takes a moment more)
+    await W.until(() => w.run.B.has(c), 'it runs on B', 120_000, 1_000);
     expect(NAMES.filter((x) => w.run[x].has(c))).toEqual(['B']);
+    const [at, bytes] = [...w.needs.get(c)!][0];
+    disk.ms = 0;
+    await W.until(async () => { const got = (await w.dev.B.svc.attachmentCopy(at, { chats: [c] }))?.copy; return !!got && fs.readFileSync(got).equals(bytes); }, 'the file arrives', 900_000, 5_000);
   }, 600_000);
 });
 
