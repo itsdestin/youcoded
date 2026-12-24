@@ -297,6 +297,8 @@ export interface SessionChatState {
   /** Transcript line uuids already applied: the dedup key for user and assistant text, which a
    *  crash reload delivers twice (replay and live). Native deltas each get a fresh uuid. */
   seenUuids: Set<string>;
+  /** Set by a fill's reset while a sent bubble waits: the lines this screen had already shown, so the fill's page can tell which of its lines is that message arriving. */
+  shownBeforeReset?: Set<string>;
   /**
    * Messages the native host queued behind a running turn, shown in the strip, not the timeline.
    * One leaves when its transcript user message arrives (oldest content match) or the strip's

@@ -26,7 +26,8 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       // Also kept: unechoed sends (the echo confirms them, not a second copy) and the failure card,
       // which no page brings back.
       const pending = prev ? prev.timeline.filter((e) => (e.kind === 'user' && e.pending) || e.kind === 'control-failure') : [];
-      next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending } : {}) });
+      const shownBeforeReset = pending.some((e) => e.kind === 'user') ? (prev!.shownBeforeReset ?? prev!.seenUuids) : undefined;
+      next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending, shownBeforeReset } : {}) });
       return next;
     }
 

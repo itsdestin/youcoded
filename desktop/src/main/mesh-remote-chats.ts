@@ -90,7 +90,10 @@ const MAX_SINCE = 5000;
 
 interface Entry {
   proxy: SessionProxy;
+  /** This window's tab id: the session that ran the chat when the watch opened. */
   sessionId: string;
+  /** The session that runs it now on that device (`asTab`). */
+  hostSessionId: string;
   hostDevice: string;
   version: string;
   info: SessionInfo;
@@ -152,6 +155,17 @@ function uploadMessage(reason: string): string {
 /** The "window" that stands for every phone showing this device's chats. Window ids are positive, so 0 is free. */
 export const PHONE_VIEW = 0;
 
+/**
+ * The running device's session id rewritten to this window's tab id, wherever a fill or a push names it. WHY: the device running a chat may start it
+ * again under another session id at any time, and the tab (its box, its waiting sends, its place on screen) is a view of the CHAT, so it keeps its id.
+ */
+function asTab<T>(value: T, from: string, to: string): T {
+  if (from === to) return value;
+  if (Array.isArray(value)) return value.map((v) => asTab(v, from, to)) as T;
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, v === from && /sessionid$/i.test(k) ? to : asTab(v, from, to)])) as T;
+}
+
 /** What a phone is sent for one thing a window would be sent about a watched chat. */
 export function phoneMessages(channel: string, args: unknown[]): Array<{ type: string; payload: unknown }> {
   const [a, b, c] = args as [any, any, any];
@@ -210,7 +224,7 @@ export class RemoteChats {
       ...(o.replacesTab ? { replacesTab: o.replacesTab } : {}),
       ...(chatId ? { chatId } : {}),
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId, ...(this.#d.phoneView !== undefined ? [this.#d.phoneView] : [])]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, waiting: [], off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostSessionId: sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId, ...(this.#d.phoneView !== undefined ? [this.#d.phoneView] : [])]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, waiting: [], off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
@@ -313,7 +327,7 @@ export class RemoteChats {
   /** Fill the NEW conversation, then swap it in under the same window and chat id (the host's session id does not change on /clear), exactly as a refill does. The old conversation's proxy is closed. */
   private async followTo(e: Entry, version: string): Promise<void> {
     const next = (this.#d.watchChat as NonNullable<RemoteChatsDeps['watchChat']>)(e.hostDevice, version);
-    const reply = await new Promise<Extract<OpenReply, { ok: true }>>((resolve, reject) => {
+    let reply = await new Promise<Extract<OpenReply, { ok: true }>>((resolve, reject) => {
       const timer = setTimeout(() => { off(); next.close(); reject(new Error('no-fill')); }, this.#d.followFillMs ?? 15_000);
       const off = next.subscribe({
         onOpen: (r) => { if (r.ok) { clearTimeout(timer); off(); resolve(r); } },
@@ -321,7 +335,8 @@ export class RemoteChats {
       });
       if (next.state !== 'connecting' && next.state !== 'live') { clearTimeout(timer); off(); next.close(); reject(new Error(next.state)); }
     });
-    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { next.close(); throw new Error('other-session'); }
+    if (reply.hostSessionId && reply.hostSessionId !== e.hostSessionId) { next.close(); throw new Error('other-session'); }
+    reply = asTab(reply, e.hostSessionId, e.sessionId);
     const old = e.proxy; e.off(); old.close();
     // the numbers shown were the OLD conversation's (context %, branch, stats): drop them until the host sends this one's
     e.status = null;
@@ -359,15 +374,11 @@ export class RemoteChats {
     this.close(e.sessionId);
     return true;
   }
-  private async repoint(e: Entry, deadProxy = false): Promise<void> {
+  private async repoint(e: Entry): Promise<void> {
     const reopen = this.#d.reopen; const w = [...e.windows][0];
     if (!reopen || w === undefined || e.repointing) return;
     e.repointing = true;
     try {
-      // WHY the old watch is let go FIRST when the chat came back under a new session id (Mesh live check: a tab stayed dead after the device running the chat restarted and resumed the SAME conversation):
-      // the app reuses a live watch of the same conversation, so "show it again" was handed the old, already-filled watch, never heard a fill, and waited for ever. Every line of this watch names the old
-      // session id and is dropped anyway, so nothing is lost by ending it; the window keeps its tab (and says "not connected" if the chat cannot be found).
-      if (deadProxy) { e.off(); e.proxy.close(); }
       // WHY a slow second phase (Mesh live check: after the other device restarted, one open tab stayed dead for good while another came back by itself): the device is
       // often back BEFORE the person has resumed the chat on it, so the first few quick looks all say "not open there" and used to end the watching for good. The window now says "not connected" after the quick
       // looks (as before) but keeps looking every few seconds, so the tab comes back whenever the chat is resumed there, whether it resumes under the same conversation or a new one.
@@ -651,15 +662,16 @@ if (r.state === 'sent') {
   private onRefill(e: Entry, reply: Extract<OpenReply, { ok: true }>): void {
     // WHY no "first fill" swallow any more (Mesh test rig): the entry used to skip the FIRST refill it heard, on the idea that it was the fill show() had already taken. show() takes its fill BEFORE this listener
     // exists, so that first refill was really the host coming back; skipping it left the window without the lines it missed while the host was away. Every fill this listener hears is a refill.
-    // WHY (Mesh test rig, a watched chat did not come back after the device running it was restarted): the chat is running again there, but as a NEW conversation of that device with its own id, and every event it sends names
-    // that id. This entry is keyed by the old one, so the window dropped every line and sat on its old lines for good. Show the chat again where it runs now, exactly as when it moves to another device (repoint).
-    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { this.#d.log?.('watch re-point: the chat came back under another session id'); void this.repoint(e, true); return; }
+    // The device running the chat started it again (restart, dead program, a setting): same tab, filled again.
+    if (reply.hostSessionId && reply.hostSessionId !== e.hostSessionId) { this.#d.log?.('watch: the chat came back under another session id'); e.hostSessionId = reply.hostSessionId; }
+    reply = asTab(reply, e.hostSessionId, e.sessionId);
     e.latest = reply; e.since = [];
     this.trackFill(e, reply);
     // a refill (the host came back, or a gap was found): every window shows it again from the new fill, the way a window whose fill expired does
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
   }
-  private onPush(e: Entry, push: Push): void {
+  private onPush(e: Entry, raw: Push): void {
+    const push = asTab(raw, e.hostSessionId, e.sessionId);
     this.trackAsk(e, push);
     this.trackWaiting(e, push);
     e.since.push(push);
