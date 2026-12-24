@@ -1,5 +1,5 @@
-import { continueHereAsking } from './mesh/model-ask';
-import { claudeAliasForModelId, resumeModelArg } from '../../shared/model-ids';
+import { continueHereAsking, holdPick } from './mesh/model-ask';
+import { resumeModelArg } from '../../shared/model-ids';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
@@ -1084,9 +1084,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
-    // WHY: the form's model box can only show a built-in name, so a chat on any other model (or one picked a moment ago) keeps the model the engine names
-    const own = r.resume?.provider === 'claude' && !claudeAliasForModelId(s.lastUsedModel?.modelId ?? '') ? resumeModelArg(r.resume.model) : undefined;
-    const here = () => resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume, own);
+    // WHY the engine's model unless the box was changed: it names one picked a moment ago, and the box's default may be a model this computer lacks
+    const boxed = resumeOptions.pickedFor(s);
+    const own = r.resume?.provider === 'claude' && !boxed ? resumeModelArg(r.resume.model) : undefined;
+    const here = () => resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume, own, r.resume?.binding ?? (boxed && 'binding' in boxed ? boxed.binding : undefined));
     if (await here()) {
       confirmStarted({ chatId: p.fact.chatId }, r.sessionId, here);
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId)); else onClose();
@@ -1188,6 +1189,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   useScreenOpen('chat/resume/mesh-away', () => { const f = sessions.find((r) => r.mesh?.contents === 'away')?.mesh; if (f) setMeshPrompt({ kind: 'away', fact: f }); });
 
   const handleConfirmResume = async (s: PastSession) => {
+    // the model box's pick goes with whatever this press has to ask next
+    if (s.mesh) holdPick(s.mesh.chatId, resumeOptions.pickedFor(s));
     // a Mesh chat whose project is not on this device: the offer, never a start in the home folder
     // WHY only the 'normal' route (Y1, live run 17): a chat that RUNS ON AN ONLINE DEVICE opens to watch and type like any other (approved design "looks and works like any other"); the offer used to come first and hid that.
     // The offline / away routes reach the same offer through handleMeshContinue when Continue here answers project-missing.
@@ -1944,7 +1947,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         </OverlayPanel>
       </div>
       {/* Mesh: the one popup for a chat whose device is off (chats-3 O-1 / D-2). Drawn only when asked, so with the Mesh off nothing of it exists. */}
-      <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => { meshPress.current.stopped = true; setMeshPrompt(null); }} />
+      <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => { meshPress.current.stopped = true; if (meshPrompt) holdPick(meshPrompt.fact.chatId, null); setMeshPrompt(null); }} />
       {signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}
       <TalkOnlyOfferFlow target={offer?.target ?? null} onClose={() => setOffer(null)}
         onStarted={() => { const id = offer?.rowId; if (wb && id) setLaunched((prev) => new Set(prev).add(id)); else onClose(); }}

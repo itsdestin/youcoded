@@ -529,7 +529,11 @@ export class MeshDevicesUi {
     // WHY logged (two-computer run 19r): a tester's presses "did nothing" and nothing recorded whether the app ever got them. No chat words, no ids.
     if (req.startedSession !== undefined) return this.continueHereNow(req);
     log('INFO', 'Mesh', 'continue-here pressed');
+    const chat = req.chatId ?? (/^[0-9a-f]{2,128}$/.test(req.version ?? '') ? this.#svc.chatOfVersion(req.version!) : null);
+    const undo = chat && (req.binding || req.model) ? await this.#svc.choiceUndo?.(chat) : undefined;
     const r = await this.continueHereNow(req);
+    // WHY: a pick is saved only for a chat that goes on to run; a question still to be asked carries it again
+    if (!r.ok && r.failure.reason !== 'chat-arriving') await undo?.();
     log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }) });
     return r;
   }

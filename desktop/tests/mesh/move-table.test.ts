@@ -186,8 +186,10 @@ async function bringHere(c: Case, chat: string, folderA: string): Promise<Outcom
   };
   const project = async (): Promise<MeshContinueResult> => {
     asked.push('project');
-    if (c.project.endsWith('without')) { return call({ chatId: chat, talkOnly: true }); }
-    sync(folderA); return call({ chatId: chat });
+    // a pick is saved only once the chat runs; the next step carries it again (model-ask.ts holds it)
+    if (asked.includes('model')) expect(await dev.B.svc.pickedModel(chat), 'nothing saved while a question is still open').toBeNull();
+    if (c.project.endsWith('without')) { return call({ chatId: chat, ...pick, talkOnly: true }); }
+    sync(folderA); return call({ chatId: chat, ...pick });
   };
   let r = offered ? await project() : await call({ chatId: chat, ...pick });
   if (!r.ok && r.failure.reason === 'project-missing') r = await project();
