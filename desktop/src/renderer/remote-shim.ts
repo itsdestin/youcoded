@@ -422,6 +422,8 @@ const SIGN_IN_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
+/** Tells the computer a reload, which loses open editors, from a reconnect, which does not. */
+const PAGE_LOAD = Math.random().toString(36).slice(2);
 let pendingSendQueue: { data: string; at: number; id?: string }[] = [];
 
 function setConnectionState(state: RemoteConnectionState) {
@@ -1075,8 +1077,8 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
     const authMsg = localBridge && bridgeToken
       ? { type: 'auth', token: bridgeToken, refillPush: true, pieces: true, binary: true }
       : isToken
-        ? { type: 'auth', ...splitCredential(passwordOrToken), readyHandshake: true, refillPush: true, pieces: true, binary: true }
-        : { type: 'auth', password: passwordOrToken, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, binary: true, previousDeviceId: deviceRowFor(getWsUrl()) };
+        ? { type: 'auth', ...splitCredential(passwordOrToken), page: PAGE_LOAD, readyHandshake: true, refillPush: true, pieces: true, binary: true }
+        : { type: 'auth', password: passwordOrToken, page: PAGE_LOAD, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, binary: true, previousDeviceId: deviceRowFor(getWsUrl()) };
     // A browser page came from the computer it talks to, so it may send early requests; the Android app waits
     // until a computer has said it holds them.
     const mayPipeline = !localBridge && (!targetUrl || hostPipelines(getWsUrl()));
@@ -2145,11 +2147,13 @@ export function installShim(): void {
       ...shared.git,
       onChanged: subscribe('git:changed'),
     },
-    // Desktop only. Members still invoke, so the call is refused rather than "not a function".
+    // A paired phone edits files; the other members still invoke, so the call is refused rather than "not a function".
     office: {
       ...shared.office,
-      ...officeAtHost(shared.office, () => (targetUrl ? new URL(targetUrl).hostname : location.hostname)),
-      onChanged: subscribe('office:changed'),
+      ...officeAtHost({ ...shared.office, onChanged: subscribe('office:changed') }, () => (targetUrl ? new URL(targetUrl).hostname : location.hostname)),
+      onCommentsRequest: subscribe('office:comments-request'),
+      commentsAnswer: (id: string, result: unknown, token: string) => { fire('office:comments-answer', { id, result, token }); },
+      commentsChanged: (token: string) => { fire('office:comments-changed', { token }); },
     },
     // Literal 'project:*' strings are required by the IPC parity test.
     project: shared.project,

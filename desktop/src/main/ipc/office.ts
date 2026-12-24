@@ -1,4 +1,4 @@
-// Office's channels (office:*), desktop windows only. The office modules keep their logic and register on
+// Office's channels (office:*). A paired phone may open, edit and close a file; the rest are desktop windows only. The office modules keep their logic and register on
 // `officeIpc` below (main.ts hands it to them); each table entry forwards its payload as positional
 // arguments. A channel is declared only here, and no module registers with Electron itself.
 import { defineChannel, type MainChannelDef } from './channel-def';
@@ -49,7 +49,9 @@ export const officeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.OFFICE_STATUS, kind: 'handle', handler: async ({ projectRoot }, ctx) => {
     const status = await ask(IPC.OFFICE_STATUS, from(ctx), projectRoot) as any;
     const at = ctx.remote?.office?.();
-    return at && status?.available ? { ...status, phonePort: await at.doors.ready() } : status;
+    if (!at) return status;
+    // A phone has no Office page, so the computer's recent files are not its business.
+    return { available: status?.available === true, recent: [], project: null, ...(status?.available ? { phone: await at.doors.ready() } : {}) };
   } }),
   defineChannel({ name: IPC.OFFICE_CREATE, kind: 'handle', desktopOnly: true, handler: ({ kind, projectRoot }, ctx) => ask(IPC.OFFICE_CREATE, { sender: ctx.sender }, kind, projectRoot) as any }),
   defineChannel({ name: IPC.OFFICE_PICK, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => ask(IPC.OFFICE_PICK, { sender: ctx.sender }) as any }),
@@ -81,6 +83,6 @@ export const officeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.OFFICE_OTHER_UNSAVED, kind: 'on', desktopOnly: true, handler: ({ names }, ctx) => tell(IPC.OFFICE_OTHER_UNSAVED, { sender: ctx.sender }, names) }),
   defineChannel({ name: IPC.OFFICE_PROCEED, kind: 'on', desktopOnly: true, handler: (_p, ctx) => tell(IPC.OFFICE_PROCEED, { sender: ctx.sender }) }),
   defineChannel({ name: IPC.OFFICE_DISMISS, kind: 'on', desktopOnly: true, handler: (_p, ctx) => tell(IPC.OFFICE_DISMISS, { sender: ctx.sender }) }),
-  defineChannel({ name: IPC.OFFICE_COMMENTS_ANSWER, kind: 'on', desktopOnly: true, handler: ({ id, result, token }, ctx) => tell(IPC.OFFICE_COMMENTS_ANSWER, { sender: ctx.sender }, id, result, token) }),
-  defineChannel({ name: IPC.OFFICE_COMMENTS_CHANGED, kind: 'on', desktopOnly: true, handler: ({ token }, ctx) => tell(IPC.OFFICE_COMMENTS_CHANGED, { sender: ctx.sender }, token) }),
+  defineChannel({ name: IPC.OFFICE_COMMENTS_ANSWER, kind: 'on', handler: ({ id, result, token }, ctx) => tell(IPC.OFFICE_COMMENTS_ANSWER, from(ctx), id, result, token) }),
+  defineChannel({ name: IPC.OFFICE_COMMENTS_CHANGED, kind: 'on', handler: ({ token }, ctx) => tell(IPC.OFFICE_COMMENTS_CHANGED, from(ctx), token) }),
 ];

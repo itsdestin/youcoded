@@ -1,10 +1,10 @@
-import { isAppleTouch } from './android-page';
+import { isAppleTouch, phoneOs } from './android-page';
 
 // Which kind of press came last, and what a finger's hold is on.
 let fingerLast = false;
 if (typeof document !== 'undefined') {
-  // Per press, never a media query: one computer can have a mouse and a touch screen.
-  document.addEventListener('pointerdown', (e) => { fingerLast = e.pointerType === 'touch' || e.pointerType === 'pen'; }, { capture: true, passive: true });
+  // A pen on a computer drags to select like a mouse. Per press, never a media query: one computer can have a mouse and a touch screen.
+  document.addEventListener('pointerdown', (e) => { fingerLast = e.pointerType === 'touch' || (e.pointerType === 'pen' && phoneOs() !== null); }, { capture: true, passive: true });
 }
 
 export function lastPressWasTouch(): boolean {

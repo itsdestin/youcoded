@@ -20,11 +20,12 @@ import { isRemoteMode } from '../../platform';
 import { useDismissTop } from '../../hooks/use-esc-close';
 import { plainMessage } from '../../utils/ipc-error';
 import { reportFailure } from '../../utils/report-failure';
+import { lostConnection } from '../../remote-office';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 
 export type OfficeCommand = 'undo' | 'redo' | 'bold' | 'italic' | 'underline' | 'markers' | 'numbering' | 'align-left' | 'align-center' | 'align-right';
 export type OfficeCommandState = Partial<Record<OfficeCommand, { on: boolean; enabled: boolean }>>;
-/** Text formatting at the caret, as a phone's editor page reports it (office-phone-door.ts). */
+/** Text formatting at the caret, as a phone's editor page reports it (office-phone-page.ts). */
 export interface OfficeFormat {
   kind?: 'word' | 'cell' | 'slide';
   /** Sheets: shown names by index, and the open one. */
@@ -73,7 +74,6 @@ const CLOSE_SAVE_WAIT_MS = 5_000;
 const PHONE_SAVE_WAIT_MS = 120_000;
 /** Safe to send twice: each replaces what it wrote before. */
 const RESENDABLE = new Set(['write_editor_bin', 'save_file', 'open_file']);
-const lostConnection = (e: unknown) => (e as { outcomeUnknown?: unknown })?.outcomeUnknown === true || /connection|not connected|disconnected|timed out|timeout/i.test(String((e as Error)?.message ?? ''));
 async function sendOverPhone(send: () => Promise<unknown>, cmd: string, onLost: () => void): Promise<unknown> {
   const until = Date.now() + PHONE_SAVE_WAIT_MS;
   for (;;) {
@@ -138,11 +138,11 @@ function officeBridge(): OfficeBridge | undefined {
 // and top gap (it has no setting for them; hiding them leaves empty strips). Sizes are the editor's
 // at 100% UI scale. Explicit size because an iframe does not stretch between inset edges.
 const SLIM_OVERSCAN: React.CSSProperties = { top: '-1.125rem', left: 0, width: 'calc(100% + 0.875rem)', height: 'calc(100% + 2rem)' };
-/** Paper: also crops most of the strip the editor keeps beside the page, so text gets that width. */
 /** A phone's sheet: nothing cropped at the top, where the formula line is. */
 const SHEET_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, top: 0, height: 'calc(100% + 0.875rem)' };
 /** A phone's slide: the editor's own side margins cropped, so the slide nearly fills the width. */
 const SLIDE_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, left: '-0.75rem', width: 'calc(100% + 2.375rem)' };
+/** Paper: also crops most of the strip the editor keeps beside the page, so text gets that width. */
 const PAPER_OVERSCAN: React.CSSProperties = { ...SLIM_OVERSCAN, left: '-1.25rem', width: 'calc(100% + 3.375rem)' };
 
 export function stripExt(name: string): string {
@@ -193,7 +193,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
 ) {
   const ref = useRef<HTMLIFrameElement>(null);
   const paper = phone && file.kind === 'document';
-  // 'unavailable': this host refuses Office outright (remote, phone) — a fact, not a failure.
+  // 'unavailable': this host refuses Office outright (the phone's own files) — a fact, not a failure.
   const [phase, setPhase] = useState<'starting' | 'open' | 'failed' | 'unavailable'>('starting');
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
@@ -203,7 +203,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
   // Every open document has its own sealed office://<token> origin, handed out by office.open.
   // null until main has answered.
-  const [opened, setOpened] = useState<{ token: string; origin: string; key?: string } | null>(null);
+  const [opened, setOpened] = useState<{ token: string; origin: string; page?: string } | null>(null);
   const origin = opened?.origin ?? null;
   const openedRef = useRef(opened);
   openedRef.current = opened;
@@ -406,7 +406,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   // Phone: a half-typed cell is no change yet, so the editor finishes it before the flush judges.
   const phoneFlush = async (capMs?: number): Promise<FlushResult> => {
     if (!isRemoteMode()) return flush(capMs);
-    const say = () => { if (mountedRef.current) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
+    const say = () => { if (mountedRef.current && saveStateFor(file.path).note !== READ_ONLY) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
     say();
     const saying = setInterval(say, 1_000);
     if (originRef.current && phaseRef.current === 'open') {
@@ -513,7 +513,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         noteRecoverOffer(file.path, r.recoverOffer === true);
         if (r.readOnly) markNote(file.path, READ_ONLY, { stay: true });
         else if (saveStateFor(file.path).note === READ_ONLY) clearNote(file.path); // made writable since
-        setOpened({ token: r.token, origin: r.origin, key: r.key });
+        setOpened({ token: r.token, origin: r.origin, page: r.page });
       };
       // Give back this share. An Office tab keeps the file: bring it forward.
       const giveWay = (keep: string | null) => {
@@ -538,7 +538,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         revealInline(other.path);
       });
     }, (e: unknown) => {
-      // Remote and phone refuse Office outright: a known fact, so a plain notice with no Retry
+      // A phone's own files have no Office: a known fact, so a plain notice with no Retry
       // rather than "couldn't open", which would blame the file.
       if (!/^remote-unsupported:/.test(String((e as Error)?.message ?? ''))) { failWith(COULD_NOT_OPEN); return; }
       if (!gone) { setFailure(plainMessage(e)); setPhase('unavailable'); }
@@ -1021,7 +1021,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const editorIframe = (
     <iframe
       ref={ref}
-      src={origin === null ? undefined : `${origin}/index.html${opened?.key ? `?k=${opened.key}` : ''}`}
+      src={origin === null ? undefined : opened?.page ? `${opened.page}${phone ? '&phone=1' : ''}` : `${origin}/index.html`}
       title={file.name}
       // Scripts, workers and storage on ITS origin, never the app's.
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"

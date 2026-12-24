@@ -1,9 +1,8 @@
-// Whether this app can run Office — asked of main once per app run.
-// window.claude.office exists on every host, so only status().available says: true on a desktop
-// with the add-on installed; remote and phone refuse the call, which reads as false. Every Office
-// entry point waits for true. Asked once because the answer cannot change while the app runs and
-// entry points render on every keystroke; a single failed check hides Office until restart.
+// Whether this app can run Office, asked of main once per app run: the answer cannot change while a desktop app runs, and
+// entry points render on every keystroke. A phone asks again each time it is pointed at another computer.
+// window.claude.office exists on every host, so only status().available says. Every Office entry point waits for true.
 import { useSyncExternalStore } from 'react';
+import { isRemoteMode, onConnectionModeChange } from '../../platform';
 
 let available = false;
 let asked = false;
@@ -20,19 +19,27 @@ export function preloadPhoneEditor(file: string): void {
   document.body.appendChild(frame);
 }
 const listeners = new Set<() => void>();
+let round = 0;
+onConnectionModeChange(() => {
+  round += 1;
+  available = false; asked = false; editorOrigin = null; fetched.clear();
+  if (listeners.size > 0) ask();
+  listeners.forEach((l) => l());
+});
 
 function ask(): void {
   if (asked) return;
   asked = true;
   const office = window.claude?.office;
   if (!office) return;
+  const mine = ++round;
   // null project: availability does not depend on one.
   office.status(null).then((s) => {
-    if (s?.available !== true) return;
+    if (s?.available !== true || mine !== round) return;
     available = true;
     editorOrigin = s.editorOrigin ?? null;
     listeners.forEach((l) => l());
-  }, () => { /* refused (remote, phone) or failed: Office stays hidden */ });
+  }, () => { /* benign: refused (a phone's own files) or failed, so Office stays hidden */ });
 }
 
 function subscribe(l: () => void) {
@@ -44,6 +51,11 @@ function subscribe(l: () => void) {
 /** Re-renders when the answer arrives; false until then. */
 export function useOfficeAvailable(): boolean {
   return useSyncExternalStore(subscribe, () => available, () => available);
+}
+
+/** The Office page, versions and the rest that only this computer's own window can do; a paired phone edits files only. */
+export function useOfficeHere(): boolean {
+  return useOfficeAvailable() && !isRemoteMode();
 }
 
 /** The answer so far, for code outside a render's hooks (the file panels' header action).

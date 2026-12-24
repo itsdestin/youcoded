@@ -474,7 +474,8 @@ export function createOfficeCommands(deps: {
   function dispatch(s: OfficeSession, cmd: string, args: Record<string, unknown>): Promise<unknown> {
     switch (cmd) {
       case 'open_file':
-        return enqueueOther(s, () => openFile(s, args.bytes === true));
+        // resume: a phone's editor still holds the document and only needs this session made ready for its saves.
+        return enqueueOther(s, async () => { const data = await openFile(s, args.bytes === true); return args.resume === true ? 'ok' : data; });
       case 'write_editor_bin': {
         const data = editorBinBytes(args.data, binMax);
         if (data === null) throw userError(MSG.refused);

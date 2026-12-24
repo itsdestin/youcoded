@@ -1,17 +1,106 @@
 import type { OfficeBridge } from '../shared/office-types';
+import { plainMessage } from './utils/ipc-error';
 
-/** The editor's address on the computer this screen is paired with (office-phone-door.ts). The phone apps' own page is not
- *  served by that computer, so the page's address says nothing about it. */
-export function officeAtHost(office: Pick<OfficeBridge, 'open' | 'status'>, hostname: () => string): Pick<OfficeBridge, 'open' | 'status'> {
+type Office = Pick<OfficeBridge, 'open' | 'status' | 'invoke' | 'close' | 'onChanged'>;
+type Changed = Parameters<NonNullable<OfficeBridge['onChanged']>>[0];
+interface Doc { path: string; /** The computer's token for it now; the editor keeps the one it opened with. */ now: string; again: Promise<void> | null;
+  /** The token whose session holds bytes this editor handed over. */ gave?: string; resumed?: boolean; gone?: boolean }
+
+const RETRY_MS = 1_500;
+const OPEN_TRIES_MS = 120_000;
+/** A remote message may be 50 MB, and past that the connection drops. Base64 characters. */
+const MOST_OPENED = 35_000_000;
+const MOST_SAVED = 45_000_000;
+
+export const lostConnection = (e: unknown): boolean => (e as { outcomeUnknown?: unknown })?.outcomeUnknown === true || /connection|not connected|disconnected|timed out|timeout/i.test(String((e as Error)?.message ?? ''));
+
+/** Office on the computer this screen is paired with. The editor's address names that computer, never the page: the phone
+ *  apps' own page is not served by it. The computer ends a phone's documents once it has been away a while, or when it
+ *  restarts; an editor still open here is given a new session, so what was typed can still be saved. */
+export function officeAtHost(office: Office, hostname: () => string, pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Required<Office> {
   const at = (port: number) => `http://${hostname()}:${port}`;
+  const docs = new Map<string, Doc>();
+  let opening = 0;
+
+  /** `note` runs before a waiting close may look again. */
+  const openAtHost = async (path: string, note: (token: string) => void = () => {}) => {
+    const until = Date.now() + OPEN_TRIES_MS;
+    opening += 1;
+    try {
+      // The computer counts one editor per file for a phone, so asking twice is safe.
+      for (;;) {
+        try { const r = await office.open(path); if (r.ok) note(r.token); return r; } catch (e) {
+          if (!lostConnection(e) || Date.now() > until) throw e;
+          await pause(RETRY_MS);
+        }
+      }
+    } finally { opening -= 1; }
+  };
+  const closeAtHost = async (token: string) => {
+    for (;;) {
+      if (opening === 0) {
+        if ([...docs.values()].some((d) => d.now === token)) return; // opened again since
+        try { await office.close(token); return; } catch (e) { if (!lostConnection(e)) throw e; }
+      }
+      await pause(RETRY_MS);
+    }
+  };
+  const resume = async (d: Doc) => {
+    const r = await openAtHost(d.path);
+    if (!r.ok) throw new Error(r.message);
+    if (r.token === d.now) return; // still open there: the refusal meant something else
+    await office.invoke(r.token, 'open_file', { resume: true });
+    d.now = r.token;
+    d.resumed = true;
+    if (d.gone) void closeAtHost(r.token);
+  };
+
   return {
     open: async (path) => {
-      const r = await office.open(path);
-      return r.ok && r.phone ? { ...r, origin: at(r.phone.port), key: r.phone.key } : r;
+      const r = await openAtHost(path, (token) => { docs.set(token, { path, now: token, again: null }); });
+      if (!r.ok || !r.phone) return r;
+      const origin = at(r.phone.port);
+      return { ...r, origin, page: `${origin}${r.phone.base}/index.html?k=${r.phone.key}` };
     },
     status: async (projectRoot) => {
       const s = await office.status(projectRoot);
-      return s.phonePort ? { ...s, editorOrigin: at(s.phonePort) } : s;
+      return s.phone ? { ...s, editorOrigin: `${at(s.phone.port)}${s.phone.base}` } : s;
     },
+    invoke: async (token, cmd, args) => {
+      const d = docs.get(token);
+      if (!d) return office.invoke(token, cmd, args);
+      const data = (args as { data?: unknown } | null)?.data;
+      if (cmd === 'write_editor_bin' && typeof data === 'string' && data.length > MOST_SAVED) throw new Error('This document has grown too large to save from your phone.');
+      const ask = async () => {
+        // A new session holds the file as it is on disk: saving that would report typing saved that is not.
+        if (cmd === 'save_file' && d.resumed && d.gave !== d.now) throw new Error('Your computer had closed this file, so Office is saving it again. Your changes are still here.');
+        const used = d.now;
+        const answer = await office.invoke(used, cmd, args);
+        if (cmd === 'write_editor_bin') d.gave = used;
+        if (cmd === 'save_file' && d.resumed) {
+          d.resumed = false;
+          // Edits kept from the ended session are in the file now; offered later they would undo newer ones.
+          void office.invoke(used, 'recovery_discard', {}).catch(() => { /* benign: at worst they are offered again */ });
+        }
+        if (cmd === 'open_file' && typeof answer === 'string' && answer.length > MOST_OPENED) throw new Error('This file is too large to edit on your phone. Open it on your computer.');
+        return answer;
+      };
+      const used = d.now;
+      try { return await ask(); } catch (e) {
+        if (plainMessage(e) !== 'refused') throw e;
+        if (d.now === used) await (d.again ??= resume(d).finally(() => { d.again = null; }));
+        if (d.now === used) throw e;
+        return ask();
+      }
+    },
+    close: async (token) => {
+      const d = docs.get(token);
+      if (d) { d.gone = true; docs.delete(token); }
+      await closeAtHost(d?.now ?? token);
+    },
+    onChanged: (cb: Changed) => office.onChanged?.((p) => {
+      const known = [...docs].find(([, d]) => d.now === p.token)?.[0];
+      cb({ ...p, token: known ?? p.token });
+    }) ?? (() => {}),
   };
 }

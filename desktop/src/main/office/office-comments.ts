@@ -181,6 +181,9 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
   };
 }
 
+/** Paired phones with a document open, by the negative id RemoteServer gives them. */
+export const phoneWindows = new Map<number, Target>();
+
 let router: ReturnType<typeof createOfficeComments> | null = null;
 
 /** Quit, after the editors' saves: a comment still waiting would be lost with the app. Capped. */
@@ -194,7 +197,7 @@ export async function flushOfficeComments(capMs = 3_000): Promise<void> {
 export function registerOfficeComments(ipc: Ipc): void {
   router = createOfficeComments({
     sessions: () => getOfficeSessions(),
-    windowFor: (id) => webContents.fromId(id) ?? null,
+    windowFor: (id) => phoneWindows.get(id) ?? webContents.fromId(id) ?? null,
     ipc,
     onChanged: (realPath) => nudgeDocumentComments(realPath),
   });

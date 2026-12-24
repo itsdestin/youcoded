@@ -4,6 +4,8 @@ export const PHONE_SCRIPT = `(function(){
   function find(w){ try { var a=(w.Asc&&w.Asc.editor)||w.editor; if(a&&a.asc_registerCallback) return a; for(var i=0;i<w.frames.length;i++){var r=find(w.frames[i]); if(r) return r;} } catch(e){} return null; }
   window.addEventListener('message',function(e){ var t=e.data&&e.data.type; if(e.source!==window.parent||(t!=='yc:office-journal'&&t!=='yc:office-save')) return;
     var a=find(window); if(a&&a.asc_closeCellEditor) try{a.asc_closeCellEditor();}catch(x){} });
+  /* A laptop or tablet keeps the editor as the computer shows it. */
+  if(!/[?&]phone=1/.test(location.search)) return;
   /* Documents: YouCoded's own formatting bar. sdkjs reports what is under the caret through callbacks. */
   var fmt={}, sent='', wired=null;
   function hex(c){ function h(v){ return ('0'+v.toString(16)).slice(-2); } return c&&!(c.get_auto&&c.get_auto())&&c.get_r?'#'+h(c.get_r())+h(c.get_g())+h(c.get_b()):'#000000'; }

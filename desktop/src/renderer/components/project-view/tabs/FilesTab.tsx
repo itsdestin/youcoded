@@ -28,7 +28,7 @@ import {
 
 // Compact relative time for the meta strip.
 import { formatRelativeTime as relTime } from '../../../utils/format-time';
-import { getCapabilities } from '../../../platform';
+import { getCapabilities, isRemoteMode } from '../../../platform';
 import { downloadFile, fileExit } from '../../artifact-views/download-file';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { usePhoneLayout } from '../../../hooks/use-phone-layout';
@@ -1167,7 +1167,13 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     </>
   );
 
-  const phone = usePhoneLayout();
+  // A paired phone, never a narrow window of the computer's own app: its editor lacks what the phone's bar asks for.
+  const phoneNow = usePhoneLayout() && isRemoteMode();
+  const [leaving, setLeaving] = useState(false);
+  // Held while editing: turning the phone would swap the page, and the open editor with it.
+  const layout = useRef(phoneNow);
+  if (!editState.editing && !leaving) layout.current = phoneNow;
+  const phone = layout.current;
   const [saving, setSaving] = useState(false);
   const save = async (): Promise<boolean> => {
     setSaving(true);
@@ -1176,7 +1182,6 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   // Slides have no reading view here, so on a phone the file IS the editor: opening it edits, saving leaves it.
   const slides = phone && editState.isEditable && !!editState.autosaves && officeFileFor(absPath).kind === 'presentation';
   const slidesStarted = useRef<string | null>(null);
-  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     if (!slides || editState.editing || slidesStarted.current === artifact.id) return;
     slidesStarted.current = artifact.id;
@@ -1215,7 +1220,8 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     const { editing } = editState;
     // An Office file saves on the way out and stays if that fails; other files ask, as everywhere.
     const back = () => {
-      if (editing && editState.autosaves) { if (!saving) { setLeaving(true); void save().then((ok) => { if (ok) handleClose(); else setLeaving(false); }); } return; }
+      // Again while it still saves (the computer is out of reach): ask whether to leave without the last changes.
+      if (editing && editState.autosaves) { if (saving) handleClose(); else { setLeaving(true); void save().then((ok) => { if (ok) handleClose(); else setLeaving(false); }); } return; }
       handleClose();
     };
     return (

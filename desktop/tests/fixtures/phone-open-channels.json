@@ -197,6 +197,8 @@
   "native:submit-admin-password",
   "native:switch-model",
   "office:close",
+  "office:comments-answer",
+  "office:comments-changed",
   "office:invoke",
   "office:open",
   "office:status",

@@ -100,6 +100,8 @@ interface OfficeSender {
   once(event: 'destroyed', listener: () => void): unknown;
   on?(event: 'render-process-gone' | 'did-start-navigation', listener: (details?: { isMainFrame?: boolean; isSameDocument?: boolean }) => void): unknown;
   isDestroyed?(): boolean;
+  /** A paired phone: one editor per file, and an open or close may be repeated or lost on the way. */
+  single?: boolean;
   send?(channel: string, ...args: unknown[]): void;
 }
 
@@ -300,7 +302,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     watch(sender);
     const mine = opens.get(sender.id) ?? new Map<string, number>();
     opens.set(sender.id, mine);
-    mine.set(session.token, (mine.get(session.token) ?? 0) + 1);
+    mine.set(session.token, sender.single ? 1 : (mine.get(session.token) ?? 0) + 1);
     const { token: docToken, path: docPath } = session;
     session.stopWatching ??= watchOfficeFile(docPath, () => {
       void commandsFor(reg).changedOutside(docToken).then((changed) => {

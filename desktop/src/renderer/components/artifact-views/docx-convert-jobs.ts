@@ -1,3 +1,4 @@
+import { isRemoteMode } from '../../platform';
 import { carryDocxColors, paintDocxColors } from './docx-colors';
 import DocxConvertWorker from './docx-convert.worker?worker';
 import type { DocxConvertReply } from './docx-convert.worker';
@@ -20,10 +21,11 @@ const MAMMOTH_OPTIONS = { includeEmbeddedStyleMap: false } as const;
 
 /** Convert on the page: only when no worker can be started.
  *  Mammoth is imported here so the viewer does not load ~500 KB beside the worker's own copy. */
-async function convertOnPage(bytes: Uint8Array): Promise<string> {
+async function convertOnPage(bytes: Uint8Array, colors: boolean): Promise<string> {
   // @ts-ignore mammoth.browser lacks type declarations
   const { default: mammoth } = await import('mammoth/mammoth.browser');
   // mammoth wants an ArrayBuffer; pass the bytes' underlying buffer.
+  if (!colors) return (await mammoth.convertToHtml({ arrayBuffer: bytes.buffer }, MAMMOTH_OPTIONS)).value;
   const carried = await carryDocxColors(bytes.buffer as ArrayBuffer);
   const result = await mammoth.convertToHtml({ arrayBuffer: carried.bytes }, { ...MAMMOTH_OPTIONS, styleMap: carried.styleMap });
   return paintDocxColors(result.value);
@@ -32,6 +34,8 @@ async function convertOnPage(bytes: Uint8Array): Promise<string> {
 /** Word → HTML off the page. Falls back to the page ONLY when a Worker cannot be created;
  *  a crash, a conversion error or the time limit are errors. */
 export function convertDocx(bytes: Uint8Array, spawn: Spawn | null = defaultSpawn(), timeLimitMs = DOCX_CONVERT_TIME_LIMIT_MS): DocxConvertJob {
+  // A paired phone reads in this view before it edits; a computer's preview says it shows no colours.
+  const colors = isRemoteMode();
   let cancelled = false;
   let worker: ReturnType<Spawn> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +45,7 @@ export function convertDocx(bytes: Uint8Array, spawn: Spawn | null = defaultSpaw
     const fail = (e: unknown) => { finish(); reject(e); };
     // On expiry stop the worker (it may be spinning on a hostile file).
     timer = setTimeout(() => { timer = undefined; worker?.terminate(); reject(new DocxConvertTimeoutError()); }, timeLimitMs);
-    const fallback = () => { if (!cancelled) convertOnPage(bytes).then(ok, fail); };
+    const fallback = () => { if (!cancelled) convertOnPage(bytes, colors).then(ok, fail); };
     if (!spawn) { fallback(); return; }
     try {
       worker = spawn();
@@ -57,7 +61,7 @@ export function convertDocx(bytes: Uint8Array, spawn: Spawn | null = defaultSpaw
       worker.onerror = (event) => { event.preventDefault?.(); worker?.terminate(); fail(new Error('the document converter stopped unexpectedly')); };
       // Copy: a transfer would detach the caller's bytes.
       const copy = bytes.slice().buffer;
-      worker.postMessage({ bytes: copy }, [copy] as any);
+      worker.postMessage({ bytes: copy, colors }, [copy] as any);
     } catch {
       // The file never reached the worker, so converting on the page is safe.
       worker.terminate(); worker = undefined; fallback();

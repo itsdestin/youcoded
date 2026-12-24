@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
 import { convertDocx } from '../src/renderer/components/artifact-views/docx-convert-jobs';
+import { setConnectionMode } from '../src/renderer/platform';
 import { sanitizeDocHtml } from '../src/renderer/components/artifact-views/sanitize-doc-html';
 
 async function show(runs: string): Promise<string> {
@@ -13,7 +14,13 @@ async function show(runs: string): Promise<string> {
 }
 const run = (props: string, text = 'hi') => `<w:r><w:rPr>${props}</w:rPr><w:t>${text}</w:t></w:r>`;
 
-describe('colours in the Word reading view', () => {
+it('a computer’s own preview keeps to what its note says: no colours', async () => {
+  expect(await show(run('<w:color w:val="2F6FD6"/>'))).toBe('<p>hi</p>');
+});
+
+describe('colours in the Word reading view on a paired phone', () => {
+  beforeAll(() => setConnectionMode('remote'));
+  afterAll(() => setConnectionMode('local'));
   it('shows a highlight', async () => {
     expect(await show(run('<w:highlight w:val="yellow"/>'))).toBe('<p><span style="color:#000000;background-color:#ffff00">hi</span></p>');
   });

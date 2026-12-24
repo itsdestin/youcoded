@@ -14,7 +14,7 @@ describe('the office:* channels', () => {
       'office:journal-done', 'office:open', 'office:other-unsaved', 'office:pick', 'office:proceed', 'office:rename', 'office:restore',
       'office:save-copy', 'office:status', 'office:versions',
     ]);
-    expect(office.filter((d) => !d.desktopOnly).map((d) => d.name).sort()).toEqual(['office:close', 'office:invoke', 'office:open', 'office:status']);
+    expect(office.filter((d) => !d.desktopOnly).map((d) => d.name).sort()).toEqual(['office:close', 'office:comments-answer', 'office:comments-changed', 'office:invoke', 'office:open', 'office:status']);
     const handler = vi.fn(); officeIpc.removeHandler('office:rename'); officeIpc.handle('office:rename', handler);
     expect(await serveRemoteChannel(findChannel('office:rename')!, { path: '/x.docx', newName: 'y.docx' }, { door: 'remote', runtime: null, broadcast: vi.fn() } as any))
       .toEqual({ reply: true, payload: { ok: false, error: "This feature isn't available over remote access yet (office:rename).", unsupported: true } });
@@ -23,7 +23,7 @@ describe('the office:* channels', () => {
 
   describe('from a phone', () => {
     const phone = { id: -1 };
-    const doors = { ready: vi.fn(async () => 9920), open: vi.fn(async (): Promise<{ port: number; key: string } | null> => ({ port: 9920, key: 'k' })) };
+    const doors = { ready: vi.fn(async () => ({ port: 9920, base: '/e1' })), open: vi.fn(async (): Promise<{ port: number; base: string; key: string } | null> => ({ port: 9920, base: '/e1', key: 'k' })) };
     const remote = { door: 'remote', runtime: null, broadcast: vi.fn(), remote: { office: () => ({ sender: phone, doors, device: 'd', peer: '100.64.0.9' }) } } as any;
     const serve = (name: string, payload: unknown) => serveRemoteChannel(findChannel(name)!, payload as any, remote);
     const hear = (name: string, answer: unknown) => { const h = vi.fn(async () => answer); officeIpc.removeHandler(name); officeIpc.handle(name, h); return h; };
@@ -41,6 +41,11 @@ describe('the office:* channels', () => {
       doors.open.mockResolvedValueOnce(null);
       expect(await serve('office:open', { path: '/work/Plan.docx' })).toMatchObject({ payload: { ok: false } });
       expect(close).toHaveBeenCalledWith({ sender: phone }, 't');
+    });
+
+    it('learns whether Office is here, not which files were last opened on the computer', async () => {
+      hear('office:status', { available: true, recent: [{ path: '/work/Pay.xlsx' }], project: { name: 'work', files: [] } });
+      expect(await serve('office:status', { projectRoot: null })).toMatchObject({ payload: { available: true, recent: [], project: null, phone: { port: 9920, base: '/e1' } } });
     });
 
     it('never opens a password or key file', async () => {

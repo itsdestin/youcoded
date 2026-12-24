@@ -35,17 +35,27 @@ describe('the phone door', () => {
     expect((await get(port, '/index.html')).status).toBe(404);
     expect((await get(port, '/index.html?k=wrong')).status).toBe(404);
     const page = await get(port, `/index.html?k=${key}`);
-    expect(page.body).toBe('<head><script src="yc-phone.js"></script></head>');
-    expect(page.headers['referrer-policy']).toBe('origin');
+    expect(page.body).toBe(`<head><script src="/yc-key.js"></script><script src="yc-phone.js"></script></head>`);
+    expect(page.headers['cache-control']).toBe('no-store');
   });
 
-  it('answers what the page asks for with its cookie, or by its own Referer where phones refuse the cookie', async () => {
+  it('gives a document’s pictures only for its key or cookie: a page or app on the phone can forge the rest', async () => {
     const { port, key } = await open('a');
-    expect((await get(port, media)).status).toBe(404);
+    for (const headers of [{}, { referer: `http://${PEER}:${port}/` }, { host: 'evil.example', referer: 'http://evil.example/' }] as Record<string, string>[]) {
+      for (const at of [media, '/%61sc/docmedia/media/image1.png', '/asc%2Fdocmedia/media/image1.png', '/sdkjs/..%2Fasc/docmedia/media/image1.png', '/e1/asc/docmedia/media/image1.png', '/upload/drop'])
+        expect((await get(port, at, { headers })).status, at).toBe(404);
+    }
     expect((await get(port, media, { headers: { cookie: `yco${port}=${key}` } })).body).toBe(`a:${media}`);
-    expect((await get(port, media, { headers: { referer: `http://${PEER}:${port}/` } })).body).toBe(`a:${media}`);
-    expect((await get(port, media, { headers: { referer: 'http://elsewhere.example/' } })).status).toBe(404);
-    expect((await get(port, media, { headers: { referer: `http://${PEER}:${port}.example/` } })).status).toBe(404);
+    expect((await get(port, `${media}?k=${key}`)).body).toBe(`a:${media}`);
+  });
+
+  it('never keeps a document’s picture for anyone else, however its address was written', async () => {
+    const { port, key } = await open('a');
+    for (const at of [media, '/%61sc/docmedia/media/image1.png', '/asc%2Fdocmedia/media/image1.png']) expect((await get(port, `${at}?k=${key}`)).status).toBe(200);
+    await get(port, `/sdkjs/word/sdk-all.js?k=${key}`);
+    expect((await get(port, '/yc-preload.json?word')).body).not.toMatch(/image1|k=/);
+    live.delete('a');
+    expect((await get(port, '/%61sc/docmedia/media/image1.png')).status).toBe(404);
   });
 
   it.runIf(process.platform === 'linux')('answers no other device, even with the key', async () => {
@@ -83,11 +93,10 @@ describe('the phone door', () => {
   });
 
   it('hands out program files ahead of an open, never a document’s', async () => {
-    const { port, key } = await open('a');
-    const headers = { cookie: `yco${port}=${key}` };
-    await get(port, '/sdkjs/word/sdk-all.js', { headers }); await get(port, media, { headers });
+    const { port, base, key } = await open('a');
+    await get(port, `${base}/sdkjs/word/sdk-all.js`); await get(port, `${media}?k=${key}`);
     const list = JSON.parse((await get(port, '/yc-preload.json?word')).body);
-    expect(list).toContain('/sdkjs/word/sdk-all.js');
+    expect(list).toContain(`${base}/sdkjs/word/sdk-all.js`);
     expect(list).not.toContain(media);
     expect((await get(port, '/sdkjs/word/sdk-all.js')).status).toBe(200);
   });
