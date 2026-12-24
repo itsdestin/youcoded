@@ -2152,7 +2152,7 @@ export class MeshService {
     if (app?.sessionIdForChat(chat) != null || this.#starting.has(chat)) return (await this.startChatHere(chat)) ? 'run' : 'down';
     if (by.old) return 'too-old';
     if (by.act === 'open') return (await this.startChatHere(chat)) ? 'run' : 'down';
-    if (await this.isOpenClosed(chat, app?.latestOpen?.(chat))) return 'closed';
+    if (await this.isOpenClosed(chat, await app?.latestOpen?.(chat))) return 'closed';
     if (by.act === 'look') return 'down';
     app?.restarting?.(chat, true);
     try { return (await this.startChatHere(chat)) ? 'run' : 'down'; } finally { app?.restarting?.(chat, false); }

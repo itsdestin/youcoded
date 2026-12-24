@@ -32,7 +32,7 @@ export interface MeshHostApp {
    */
   closeChat?(chatId: string, instances: readonly string[]): Promise<void>;
   /** This computer's record of the chat's latest open (session-opens.ts), or null when it has none. */
-  latestOpen?(chatId: string): string | null;
+  latestOpen?(chatId: string): Promise<string | null>;
   /** While on, what starts for this chat is its latest open and not a new one. */
   restarting?(chatId: string, on: boolean): void;
   /** The chat moved to another device. */

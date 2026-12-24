@@ -1,6 +1,7 @@
 // Destin: closing a chat closes it on every device, ALWAYS. A watched chat's program dies and a message from the watcher starts it again; the close may land at any point of that.
 // Real services on two devices, the app's own session bookkeeping (session-opens, mesh-host-app, mesh-move-host) and a real watching window; only the program itself is a stand-in.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +12,7 @@ import { bindMeshHost, bindMeshWatcher, type MeshHostApp } from '../../src/main/
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { makeMeshHostApp } from '../../src/main/mesh-host-app';
 import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
-import { createSessionOpens } from '../../src/main/session-opens';
+import { createSessionOpens, fileOpenStore } from '../../src/main/session-opens';
 import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
 import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
 import { serviceWorld, type SDev } from './service-world';
@@ -88,7 +89,7 @@ async function setup(kind: Kind) {
   const id = randomUUID(); const chat = `${kind}:${id}`;
   const folder = path.join(dev.A.dir, 'p'); fs.mkdirSync(folder, { recursive: true });
   const a = appOnA(folder, kind);
-  bindMeshHost({ ...a.app, sessionIdForChat: (c: string) => (deviceNow() === 'A' ? a.app.sessionIdForChat(c) : null), chatIdForSession: (s: string) => (deviceNow() === 'A' ? a.app.chatIdForSession(s) : null), closeChat: async (c: string, i: readonly string[]) => { if (deviceNow() === 'A') await a.app.closeChat!(c, i); }, latestOpen: (c: string) => (deviceNow() === 'A' ? a.app.latestOpen!(c) : null), restarting: (c: string, on: boolean) => { if (deviceNow() === 'A') a.app.restarting!(c, on); }, forgetOpen: (c: string) => { if (deviceNow() === 'A') a.app.forgetOpen!(c); } } as never);
+  bindMeshHost({ ...a.app, sessionIdForChat: (c: string) => (deviceNow() === 'A' ? a.app.sessionIdForChat(c) : null), chatIdForSession: (s: string) => (deviceNow() === 'A' ? a.app.chatIdForSession(s) : null), closeChat: async (c: string, i: readonly string[]) => { if (deviceNow() === 'A') await a.app.closeChat!(c, i); }, latestOpen: async (c: string) => (deviceNow() === 'A' ? a.app.latestOpen!(c) : null), restarting: (c: string, on: boolean) => { if (deviceNow() === 'A') a.app.restarting!(c, on); }, forgetOpen: (c: string) => { if (deviceNow() === 'A') a.app.forgetOpen!(c); } } as never);
   bindMoveHost(a.move);
   await onDevice('A', () => dev.A.svc.createSet()); await W.pair('A', 'B');
   await W.until(() => ['A', 'B'].every((d) => dev[d].svc.status().rosterCount >= 3), 'both know both', 60_000);
@@ -144,6 +145,22 @@ const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
   ['the dead program closed from B, then a person opens it from B again', ['crash', 'close on B', 'B opens from the list'], { runs: true, tab: true }],
   ['a message typed while B is out of reach starts nothing later by itself', ['crash', 'B sleeps', 'B sends', 'B wakes'], { runs: false, tab: true }],
 ];
+
+// the record on disk: what was opened before a restart is still the latest after it
+it('the latest open of a chat is kept across a restart of the app', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opens-'));
+  const file = (): string => path.join(dir, 'mesh-opens.json');
+  const failed: unknown[] = [];
+  const one = createSessionOpens((s) => s, fileOpenStore(file, (e) => failed.push(e)));
+  const open = one.instanceOf('chat-1'); one.instanceOf('chat-2'); one.forget('chat-2');
+  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': open }));
+  const two = createSessionOpens((s) => s, fileOpenStore(file, (e) => failed.push(e)));
+  expect(await two.latest('chat-1')).toBe(open);
+  two.restarting('chat-1', true); expect(two.instanceOf('chat-1')).toBe(open);   // a restart by a message
+  two.ended('chat-1'); two.restarting('chat-1', false); expect(two.instanceOf('chat-1')).not.toBe(open);   // a person's opening
+  expect(failed).toEqual([]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
 
 describe('open, close, crash, restart, sleep: one rule', () => {
   describe.each(['claude-code', 'native', 'antigravity'] as const)('%s', (kind) => {

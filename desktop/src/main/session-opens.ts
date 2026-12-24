@@ -3,24 +3,32 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
-/** Conversation id -> its latest open. */
-export interface OpenStore { get(conversation: string): string | undefined; set(conversation: string, open: string): void; delete(conversation: string): void }
+/** Conversation id -> its latest open. `ready` resolves once what was saved before has been read. */
+export interface OpenStore { get(conversation: string): string | undefined; set(conversation: string, open: string): void; delete(conversation: string): void; ready?(): Promise<void> }
 
-/** Read once, written whole on every change. `failed` is told: an unwritten record costs a view its "this was closed" answer after a restart, never a chat. */
+/** Read once, written whole after a change, never blocking the app. `failed` is told: an unwritten record costs a view its "this was closed" answer after a restart, never a chat. */
 export function fileOpenStore(file: () => string, failed: (cause: unknown) => void): OpenStore {
-  let all: Map<string, string> | null = null;
-  const load = (): Map<string, string> => {
-    if (all) return all;
-    try { all = new Map(Object.entries(JSON.parse(fs.readFileSync(file(), 'utf8')) as Record<string, string>)); } catch (cause) { all = new Map(); if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') failed(cause); }
-    return all;
-  };
+  const all = new Map<string, string>();
+  /** Forgotten before the file was read: not to be brought back by it. */
+  const gone = new Set<string>();
+  const read = (async (): Promise<void> => {
+    try {
+      // (what was recorded while this was being read is newer than the file)
+      for (const [c, o] of Object.entries(JSON.parse(await fs.promises.readFile(file(), 'utf8')) as Record<string, string>)) if (!all.has(c) && !gone.has(c)) all.set(c, o);
+    } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') failed(cause); }
+  })();
+  /** One write at a time, each of everything known when it starts. */
+  let saving = read;
   const save = (): void => {
-    try { const to = file(); fs.writeFileSync(`${to}.tmp`, JSON.stringify(Object.fromEntries(load()))); fs.renameSync(`${to}.tmp`, to); } catch (cause) { failed(cause); }
+    saving = saving.then(async () => {
+      try { const to = file(); await fs.promises.writeFile(`${to}.tmp`, JSON.stringify(Object.fromEntries(all))); await fs.promises.rename(`${to}.tmp`, to); } catch (cause) { failed(cause); }
+    });
   };
   return {
-    get: (c) => load().get(c),
-    set(c, o) { if (load().get(c) === o) return; load().set(c, o); save(); },
-    delete(c) { if (load().delete(c)) save(); },
+    get: (c) => all.get(c),
+    set(c, o) { gone.delete(c); if (all.get(c) === o) return; all.set(c, o); save(); },
+    delete(c) { gone.add(c); if (all.delete(c)) save(); },
+    ready: () => read,
   };
 }
 
@@ -44,7 +52,7 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
     peek: (sessionId: string): string | undefined => live.get(sessionId),
     /** The session ended, however it did. The record stays: it is what a later close or message is judged against. */
     ended(sessionId: string): void { live.delete(sessionId); },
-    latest: (conversation: string): string | undefined => store.get(conversation),
+    latest: async (conversation: string): Promise<string | undefined> => { await store.ready?.(); return store.get(conversation); },
     restarting(conversation: string, on: boolean): void { if (on) restarting.add(conversation); else restarting.delete(conversation); },
     /** The chat moved to another device: that one keeps its record now. */
     forget(conversation: string): void { store.delete(conversation); },
