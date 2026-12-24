@@ -1409,6 +1409,9 @@ export class MeshService {
     const opens: string[] = [];
     for (const n of marks) { const m = closeMark(n); if (await this.usedSince(chat, m)) this.o.log('close-mark-void', { chat: chat.slice(-8), open: m.open.slice(0, 8) }); else opens.push(m.open); }
     if (opens.length === 0) return;
+    // WHY what took over from a closed open ends too: the close was pressed on the computer that gave the chat, and its word can arrive after this one has started it.
+    const heir = runsIt ? await meshHost()?.heirOf?.(chat, opens) : undefined;
+    if (heir) opens.push(heir);
     // (ends only what runs on THIS computer: a session of that open, and its Welcome back offer)
     await meshHost()?.closeChat?.(chat, opens);
     if (!runsIt) return;
@@ -1921,6 +1924,7 @@ export class MeshService {
     const port: MoveTargetPort = {
       hostNow,
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
+      openOf: (chat) => { const s = meshHost()?.sessionIdForChat(chat); return s ? meshHost()?.instanceOf?.(s) ?? undefined : undefined; },
       fresh: async (chat) => {
         // (a built-in chat's file has a first line from the start, so it is never "nothing said"; the other two can be started new under the same id)
         if (chat.startsWith('native:') || !(await this.nothingSaid(chat))) return null;
@@ -2012,6 +2016,7 @@ export class MeshService {
         for (const until = this.now() + HELD_WAIT_MS; (await hostNow(chat)) === 'pending' && this.now() < until;) await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
         const at = await hostNow(chat);
         if (at !== selfHex) return { ok: false, reason: at === 'pending' ? 'chat-checking' : 'stale' };
+        if (wish.was) meshHost()?.takingOver?.(chat, wish.was);
         this.#takeOvers++;
         try {
           await this.#endStaleSession(chat);

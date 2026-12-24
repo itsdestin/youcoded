@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
 /** A chat's latest open, how many messages a person has sent in it, and the number of the last one each sender sent. */
-export interface OpenRecord { open: string; said: number; by: Record<string, number> }
+export interface OpenRecord { open: string; said: number; by: Record<string, number>; /** This open took the chat over from another computer: the open that one ended. */ from?: string }
 /** Conversation id -> its record. `ready` resolves once what was saved before has been read. */
 export interface OpenStore { get(conversation: string): OpenRecord | undefined; set(conversation: string, record: OpenRecord): void; delete(conversation: string): void; ready?(): Promise<void> }
 
@@ -49,6 +49,9 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
   const live = new Map<string, string>();
   /** The name each running session is recorded under: a new Claude Code session has a temporary one until the program reports in. */
   const under = new Map<string, string>();
+  /** Conversations handed to this computer whose program has not started yet (memory only: after a restart, the next open is the person's own). */
+  const taking = new Map<string, { from: string; at: number }>();
+  const START_WITHIN_MS = 5 * 60_000;
   /** Conversations being restarted by a message: what starts is the latest open, not a new one. */
   const restarting = new Set<string>();
   return {
@@ -64,7 +67,10 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
       const moved = before !== undefined && before !== conversation && store.get(before)?.open === open ? store.get(before)! : null;
       if (moved) store.delete(before!);
       under.set(sessionId, conversation);
-      if (store.get(conversation)?.open !== open) store.set(conversation, moved ?? { open, said: 0, by: {} });
+      if (store.get(conversation)?.open !== open) {
+        const t = moved ? undefined : taking.get(conversation); taking.delete(conversation);
+        store.set(conversation, moved ?? { open, said: 0, by: {}, ...(t && Date.now() - t.at < START_WITHIN_MS ? { from: t.from } : {}) });
+      }
       return open;
     },
     peek: (sessionId: string): string | undefined => live.get(sessionId),
@@ -76,7 +82,7 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
     /** A person sent this session a message (`by`: the paired device it came from, or this one). Counted in the same step as the send. */
     said(sessionId: string, by: string): void {
       const conversation = conversationOf(sessionId); const r = store.get(conversation);
-      if (r && r.open === live.get(sessionId)) store.set(conversation, { open: r.open, said: r.said + 1, by: { ...r.by, [by.slice(0, 16)]: r.said + 1 } });
+      if (r && r.open === live.get(sessionId)) store.set(conversation, { ...r, said: r.said + 1, by: { ...r.by, [by.slice(0, 16)]: r.said + 1 } });
     },
     saidIn(sessionId: string): number { return store.get(conversationOf(sessionId))?.said ?? 0; },
     /** Did somebody other than `closer` send a message in this open after the `seen`-th? Then a close made without knowing of it does not end the chat. */
@@ -84,6 +90,14 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
       await store.ready?.();
       const r = store.get(conversation);
       return r?.open === open && Object.entries(r.by).some(([by, n]) => by !== closer && n > seen);
+    },
+    /** The next open of this chat here is the one a move from another computer starts. */
+    takingOver(conversation: string, from: string): void { taking.set(conversation, { from, at: Date.now() }); },
+    /** The open here that took over from one of the `closed` ones and has had nothing typed in it: the close was of the chat it carried on. */
+    heirOf: async (conversation: string, closed: readonly string[]): Promise<string | undefined> => {
+      await store.ready?.();
+      const r = store.get(conversation);
+      return r?.from && r.said === 0 && closed.includes(r.from) ? r.open : undefined;
     },
     restarting(conversation: string, on: boolean): void { if (on) restarting.add(conversation); else restarting.delete(conversation); },
     /** The chat moved to another device: that one keeps its record now. */
