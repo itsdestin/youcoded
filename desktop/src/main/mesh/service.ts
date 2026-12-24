@@ -37,6 +37,8 @@ import { holdsSame } from './side-files/place';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
+import { initAdapterState } from './store/adapter';
+import { defaultChainSeeds } from './store/chain';
 import { checkRemovalChain } from './removal-chain';
 import { newSetSecret } from './crypto/keys';
 import { encodeStatement, signStatement } from './crypto/generation';
@@ -65,6 +67,8 @@ import { SideFiles, type SideChat, type SideResult } from './side-files/sync';
 import { recordedPick } from './record-model';
 import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from './transcript-place';
 import { oldChatsBytes } from './old-chats-size';
+import { GROUP_NEW_CHAT, NewChats, isNewChatKind, type NewChatRecord } from './new-chat';
+import { startNewHere } from './move-follow';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, type MoveTargetPort, type MoveWish, type PortAnswer } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
@@ -726,7 +730,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear();
@@ -1640,6 +1644,7 @@ export class MeshService {
   /** "Run it there" (watching deck 2, T-4/T-5): the target side runs THIS device's own take-over; the asker side is `moveChatTo`. */
   private startMoverNow(link: Link): void {
     link.follow(GROUP_MOVE);
+    this.startNewChats(link);
     const selfHex = toHex(this.id.deviceId);
     this.#mover = new ChatMover({
       // WHY `now` is the service's clock, like the timers
@@ -1668,6 +1673,36 @@ export class MeshService {
       openWatch: (chat, windowId, endedSessionId) => this.#watchOpens!.open(chat, windowId, endedSessionId), openPending: (chat) => this.#watchOpens?.pending(chat) ?? false,
     });
     this.bg('finish the sessions of chats that moved to another device (a kill left a note)', this.#handOver.resume());
+  }
+  /** Starting a new chat on another device (new-chat.ts). */
+  #newChats: NewChats | null = null;
+  get newChats(): NewChats | null { return this.#newChats; }
+  private startNewChats(link: Link): void {
+    link.follow(GROUP_NEW_CHAT);
+    this.#newChats?.stop();
+    const file = path.join(this.dir, 'new-chats.json');
+    this.#newChats = new NewChats({
+      self: toHex(this.id.deviceId), link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), now: () => this.now(), log: this.o.log,
+      store: {
+        load: async () => { const raw = await readFileIfExists(file); if (!raw) return []; try { const v = JSON.parse(raw.toString('utf8')) as unknown; return Array.isArray(v) ? v as NewChatRecord[] : []; } catch { return []; /* benign: a damaged note starts empty */ } },
+        save: (records) => writeFileDurable(file, Buffer.from(JSON.stringify(records))),
+      },
+      port: {
+        offer: async () => (this.removedHere() ? null : (await moveHost()?.newChatOffer?.()) ?? null),
+        start: async (wish) => { const app = moveHost(); return app && this.#feed && !this.removedHere() ? startNewHere(app, wish) : { ok: false, reason: 'not-available' }; },
+        claim: (chat) => this.claimNewChat(chat),
+      },
+    });
+  }
+  /** A chat just started here has no file and so no claim yet: name its version and say it runs here, so the device that asked can watch it at once. */
+  private async claimNewChat(chat: string): Promise<string | null> {
+    const feed = this.#feed; const ctl = this.#ctl; const hc = this.#hostChange; if (!feed || !ctl || !hc) return null;
+    const version = await feed.adopt(chat, kindOfChatId(chat));
+    const host = (await hc.decision(chat)).control.host;
+    if (host === null) await ctl.claim(chat, { head: { segment: 0, lines: 0, hash: initAdapterState(defaultChainSeeds({ chatId: chat, version: Buffer.alloc(0), segment: 0 })).chain }, ranHere: true });
+    else if (host !== toHex(this.id.deviceId)) return null;
+    await this.onControlChanged(chat);
+    return this.#hostEntries.get(chat) ? version : null;
   }
   private deviceName(hex: string): string | null { return this.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   /** Chats whose session here is being ended because they run elsewhere now -> the name to say. */
@@ -3304,6 +3339,7 @@ export class MeshService {
     if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind
     // "run it there" frames (move-chat.ts): own group, own kinds; ignored when watching is not running like any unknown kind
+    if (f.group === GROUP_NEW_CHAT && isNewChatKind(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#newChats?.onFrame(f); return; }
     if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#mover?.onFrame(f); return; }
     if (f.group === GROUP_WATCH) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running

@@ -48,9 +48,10 @@ import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshSettled } from './mesh/active';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
-import { makeMoveHost, signInForTakeover } from './mesh-move-host';
+import { makeMoveHost, signInForTakeover, type NewChatOwn } from './mesh-move-host';
+import { listPickerFolders } from './folders-service';
 import { FirstStarts } from './first-start';
-import { adoptChatModes, launchModesOf, rememberChatMode } from './chat-modes';
+import { adoptChatModes, deviceModes, launchModesOf, launchable, rememberChatMode, setChatModes } from './chat-modes';
 import { SessionModeTrust } from './persisted-mode';
 import { prepareFastSettings } from './launch-fast-settings';
 import { lastChatMode, resolveResumeMode, sharesWithDevices, carriesMode } from './carried-start';
@@ -389,7 +390,7 @@ export function registerIpcHandlers(
       void rememberChatMode(conv, mode).catch(failed);
     } catch (cause) { failed(cause); }
   };
-  const startSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, rawOpts: Parameters<SessionManager['createSession']>[0], attemptCheck?: () => void) => {
+  const startSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, rawOpts: Parameters<SessionManager['createSession']>[0], attemptCheck?: () => void, own?: NewChatOwn) => {
     // The window can close while admission or startup awaits. "No folder" becomes the app's empty folder here, before
     // anything sees a cwd.
     const checkWindow = () => { attemptCheck?.(); if (event?.sender.isDestroyed?.()) throw new Error('The window closed before this conversation opened.'); };
@@ -399,6 +400,12 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts: typeof rawOpts & { startMode?: string; launchEffort?: string; launchFastSettings?: string; launchFast?: boolean } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, launchEffort: undefined, launchFastSettings: undefined, launchFast: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
+    // WHY a separate argument: a new chat a paired device asked for starts with the mode, effort and Fast it picked (mesh-move-host.ts); no screen or phone can name these.
+    if (own && !opts.resumeSessionId) {
+      const { effort } = launchable({ effort: own.effort });
+      opts = { ...opts, ...(own.mode && !isNativeMode(own.mode) ? { startMode: own.mode } : {}), ...(effort ? { launchEffort: effort } : {}),
+        ...(own.fast !== undefined ? { launchFast: own.fast, launchFastSettings: await prepareFastSettings(app.getPath('userData'), own.fast) } : {}) };
+    }
     // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
     // talk-only while the project folder is not on this device (never $HOME with tools), and the "files are back" note, once, when it is. Chats that are not talk-only, and a mesh that is off, are untouched.
     let afterStart: (() => Promise<void>) | undefined;
@@ -673,6 +680,7 @@ export function registerIpcHandlers(
           }
         } else {
           if (!opts.binding) throw new Error('A model is required to start this conversation.');
+          if (own?.mode && isNativeMode(own.mode)) await nativeHost.setStartMode(info.id, own.mode as NativePermissionMode);
           await nativeHost.create({ sessionId: info.id, cwd: info.cwd, binding: opts.binding, presetId: opts.preset });
         }
         checkWindow();
@@ -750,8 +758,8 @@ export function registerIpcHandlers(
   // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
   // SECOND process on the same conversation. The conversation is registered here, before the first await, on every path (window, phone and Mesh all come through this function), and cleared when the start ends either way.
   const startingConversations = new Map<string, number>();
-  const createSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, opts: Parameters<SessionManager['createSession']>[0]) => {
-    if (!opts.resumeSessionId) return startSession(event, opts);
+  const createSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, opts: Parameters<SessionManager['createSession']>[0], own?: NewChatOwn) => {
+    if (!opts.resumeSessionId) return startSession(event, opts, undefined, own);
     const conv = opts.resumeSessionId;
     startingConversations.set(conv, (startingConversations.get(conv) ?? 0) + 1);
     try { return await createResumed(event, opts); }
@@ -1650,6 +1658,15 @@ export function registerIpcHandlers(
     // and the old tab waits out its whole linger (2.7 s) before the words are carried.
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,
     createSession: (opts) => createSession(null, opts),
+    projects: () => listPickerFolders(),
+    deviceModes,
+    isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
+    createNewSession: async (opts, own) => {
+      const info = (await createSession(null, opts, own)) as { id: string };
+      // the new chat keeps its effort and Fast mode as its own; saved under the session id, they move to Claude Code's id once it reports one
+      if (own.effort !== undefined || own.fast !== undefined) await setChatModes(info.id, { ...(own.effort ? { effort: own.effort } : {}), ...(own.fast !== undefined ? { fast: own.fast } : {}) });
+      return info;
+    },
     antigravityRefusal: async () => {
       if (!runtime) return 'agy-missing';
       // WHY a fresh answer counts for a little while: asking starts agy, and one move asks this several times

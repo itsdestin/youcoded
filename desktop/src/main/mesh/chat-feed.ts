@@ -241,6 +241,13 @@ export class ChatFeed {
   /** The feed has seen a file for this chat and it is still there (memory only). */
   hasFile(chatId: string): boolean { const c = this.#chats.get(chatId); return !!c && !c.missing; }
   /** The version a chat is currently written into on this device (hex), or null. */
+  /** Name a chat that has no file yet (one just started here): the same version its file will be copied into, so another device can watch it before the first message. */
+  async adopt(chatId: string, runtime: RuntimeKind): Promise<string> {
+    const known = this.versionOf(chatId); if (known) return known;
+    const version = this.versionFor(chatId, 0, chatId);
+    if (!this.#o.rep.describe(version)) await this.#o.rep.createVersion({ version, chatId, runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce: this.nonceFor(chatId, 0) });
+    return version.toString('hex');
+  }
   versionOf(chatId: string): string | null { return this.#chats.get(chatId)?.version?.toString('hex') ?? null; }
 
   // ---------------------------------------------------------------- finding chat files

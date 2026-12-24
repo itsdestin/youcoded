@@ -65,6 +65,13 @@ export const meshChannels: MainChannelDef[] = [
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
+  // A new chat that runs on another device. Window-only like the rest; what arrives is checked again here and by the other device (mesh/watch/policy.ts).
+  defineChannel({ name: IPC.MESH_NEW_CHAT_OFFER, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.newChatOffer(String(req?.device ?? '')), { ok: false as const, reason: 'off' as const }) }),
+  defineChannel({ name: IPC.MESH_NEW_CHAT_START, kind: 'handle', remoteAllowed: false, handler: (req, ctx) => live(async (ui) => {
+    const r = await ui.startChatOn(String(req?.device ?? ''), String(req?.request ?? ''), req?.wish, ctx.sender?.id);
+    log('INFO', 'Mesh', `start a chat on another device: ${r.ok ? 'ok' : `refused (${r.reason})`}`);
+    return r;
+  }, { ok: false as const, reason: 'off' as const }) }),
   // Large files not on this device (main/mesh/files/large-fetch.ts). Window-only like the rest.
   defineChannel({ name: IPC.MESH_PROJECT_FILES, kind: 'handle', remoteAllowed: false, handler: ({ folder }) => live((ui) => ui.projectFiles(String(folder ?? '')), OFF) }),
   defineChannel({ name: IPC.MESH_PROJECT_FILE_GET, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('get', String(folder ?? ''), String(file ?? '')), { ok: false }) }),

@@ -7,6 +7,7 @@ import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
 import { isClaudeModelAlias } from '../../../shared/claude-models';
+import type { MeshNewChatWish } from '../../../shared/mesh-devices-types';
 
 // ---------------------------------------------------------------- 1. what a peer may call
 export type PeerVerdict = { ok: true; payload: unknown } | { ok: false; refusal: string };
@@ -306,4 +307,26 @@ export class PeerRegistry {
     if (id === undefined) { id = PEER_AUDIENCE_BASE - this.#ids.size; this.#ids.set(deviceHex, id); }
     return { door: 'remote', peer: true, deviceId: deviceHex, name: this.nameOf(deviceHex), audienceId: id };
   }
+}
+
+// ---------------------------------------------------------------- a new chat on this device, asked by a paired device (mesh/new-chat.ts)
+// Not a call on a watched chat (there is no chat yet), so it is not in PEER_CHANNELS; it is kept here so everything a paired device may ask is read in one place.
+// The asker names choices only, never a path of its own, a command, a flag or an id: `project` must equal a folder THIS device offered, and the model, sign-in and
+// folder are judged again by the same gate a moved chat passes. `session:create` stays in NEVER_FOR_PEERS.
+const NEW_CHAT_KEYS = ['kind', 'project', 'model', 'provider', 'preset', 'effort', 'fast', 'mode'];
+const NEW_CHAT_MODES: Record<MeshNewChatWish['kind'], readonly string[]> = {
+  'claude-code': ['normal', 'auto-accept', 'plan', 'auto', 'bypass'], native: ['ask', 'auto-edit', 'full-auto'], antigravity: [],
+};
+export function newChatWish(v: unknown): MeshNewChatWish | null {
+  if (!plain(v) || !onlyKeys(v, NEW_CHAT_KEYS)) return null;
+  const { kind, project, model, provider, preset, effort, fast, mode } = v as Record<string, unknown>;
+  if (kind !== 'claude-code' && kind !== 'native' && kind !== 'antigravity') return null;
+  const optional = (x: unknown, re: RegExp): x is string | null => x === null || (typeof x === 'string' && re.test(x));
+  if (!(project === null || (typeof project === 'string' && project.length >= 1 && project.length <= 4096 && !project.includes('\0')))) return null;
+  // (no leading dash: the value goes on a program's command line)
+  if (!optional(model, /^(?!-)[A-Za-z0-9._:/[\] ()-]{1,128}$/) || !optional(provider, /^[A-Za-z0-9._:/-]{1,80}$/) || !optional(preset, /^[A-Za-z0-9_-]{1,60}$/)) return null;
+  if (!(effort === null || ['low', 'medium', 'high', 'max', 'auto'].includes(effort as string))) return null;
+  if (!(fast === null || typeof fast === 'boolean') || !(mode === null || NEW_CHAT_MODES[kind].includes(mode as string))) return null;
+  if (kind === 'native' && (!model || !provider)) return null;
+  return { kind, project, model, provider, preset: kind === 'native' ? preset : null, effort: kind === 'claude-code' ? effort as MeshNewChatWish['effort'] : null, fast: kind === 'claude-code' ? fast : null, mode: mode as MeshNewChatWish['mode'] };
 }

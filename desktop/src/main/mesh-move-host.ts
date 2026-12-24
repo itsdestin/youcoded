@@ -2,7 +2,9 @@
 // Kept outside mesh/ for the same reason mesh-host-app.ts is: the Mesh must not import the session manager. Everything here is a thin translation to code the app already has.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { MoveHostApp, SignInRefusal } from './mesh/move-bridge';
+import type { MoveHostApp, NewChatStart, SignInRefusal } from './mesh/move-bridge';
+import type { MeshNewChatOffer, MeshNewChatWish } from '../shared/mesh-devices-types';
+import { NO_FOLDER_CWD } from '../shared/no-folder';
 import { meshHost } from './mesh/watch/app-bridge';
 import { resolveChatModel, type HostModels } from './host-models';
 import type { ModelBinding } from '../shared/provider-types';
@@ -28,6 +30,15 @@ export interface MoveHostDeps {
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
+  /** The person's saved project folders (the New Chat form's list). */
+  projects?(): Array<{ path: string; nickname: string }>;
+  /** This device's last effort level and Fast mode. */
+  deviceModes?(): Promise<{ effort: string; fast: boolean }>;
+  /** A new chat: `own` carries what no caller of `session:create` may name (start mode, effort, Fast). Answers the app's session id. */
+  createNewSession?(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native' | 'antigravity'; model?: string; binding?: ModelBinding; preset?: string }, own: NewChatOwn): Promise<{ id: string }>;
+  isLive?(sessionId: string): boolean;
+  /** How long a new chat may take to report its conversation id (a test shortens it). */
+  newChatWaitMs?: number;
   createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native' | 'antigravity'; resumeSessionId: string; model?: string; binding?: ModelBinding; meshStart: true; talkOnly?: { transcriptCwd: string | null }; contextNote?: string }): Promise<unknown>;
   /** The permission mode a live session is in right now (null: unknown). */
   modeOf?(sessionId: string): string | null;
@@ -45,6 +56,9 @@ export interface MoveHostDeps {
   /** Can Antigravity run here right now? Null = yes, or nothing says it cannot. */
   antigravityRefusal?(): Promise<Extract<SignInRefusal, `agy-${string}`> | null>;
 }
+
+export interface NewChatOwn { mode?: string; effort?: string; fast?: boolean }
+const NEW_CHAT_WAIT_MS = 45_000;
 
 /**
  * The sign-in state a takeover is judged on. WHY not the plain state (two-computer test: a device with no working sign-in took a chat over and stalled at Claude's theme chooser): the account check keeps a definite answer
@@ -68,7 +82,61 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     if (state === 'not-installed') return 'claude-missing';
     return state === 'signed-out' ? 'signed-out' : null;
   };
+  const folders = async (): Promise<Array<{ path: string; name: string }>> => {
+    const out: Array<{ path: string; name: string }> = [];
+    for (const f of d.projects?.() ?? []) {
+      try { if ((await fs.promises.stat(f.path)).isDirectory()) out.push({ path: f.path, name: f.nickname }); } catch { /* benign: a saved folder that is gone is not offered */ }
+    }
+    return out;
+  };
+  const offerNewChat = async (): Promise<MeshNewChatOffer> => {
+    const native = await d.modelsFor('native'); const agy = await d.modelsFor('antigravity');
+    const kinds: MeshNewChatOffer['kinds'] = [];
+    for (const kind of ['claude-code', 'native', 'antigravity'] as const) kinds.push({ kind, refusal: await signInRefusal(kind) });
+    return {
+      projects: await folders(), kinds,
+      claudeModels: (await d.modelsFor('claude-code')).claudeAliases,
+      nativeModels: {
+        providers: [...new Set(native.native.map((x) => x.providerId))].map((id) => ({ id, label: native.providerLabels[id] ?? id, type: native.providerTypes?.[id] ?? '', ready: true as const })),
+        catalog: native.native.map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label })),
+      },
+      agyModels: agy.native.map((x) => ({ id: x.modelId, label: x.label })),
+      defaults: (await d.deviceModes?.()) ?? { effort: 'auto', fast: false },
+    };
+  };
+  /** Start a new chat and wait for its mesh id (Claude Code reports it a moment after it starts). A start with no id in time is ended again: nothing is left behind. */
+  const startNewChat = async (wish: MeshNewChatWish): Promise<NewChatStart> => {
+    if (!d.createNewSession) return { ok: false, reason: 'not-available' };
+    const cannot = (detail: string): NewChatStart => ({ ok: false, reason: 'cannot-start', detail: detail.slice(0, 500) });
+    // WHY only a folder this device itself offers: a paired device never names a path of its own choosing
+    const project = wish.project === null ? null : (await folders()).find((f) => f.path === wish.project);
+    if (project === undefined) return { ok: false, reason: 'project-missing' };
+    const models = await d.modelsFor(wish.kind);
+    const picked = resolveChatModel(models, wish.kind, wish.model, wish.provider);
+    const agyModel = byKind(wish.kind, { 'claude-code': false, native: false, antigravity: true }) ? wish.model : null;
+    if (!picked.ok || (agyModel && !models.native.some((m) => m.modelId === agyModel))) return { ok: false, reason: 'model-missing' };
+    const model = picked.alias ?? agyModel ?? undefined;
+    let id: string;
+    try {
+      ({ id } = await d.createNewSession({
+        name: project?.name ?? 'No folder', cwd: project?.path ?? NO_FOLDER_CWD, skipPermissions: wish.mode === 'bypass', provider: providerOfKind(wish.kind),
+        ...(model ? { model } : {}), ...(picked.binding ? { binding: picked.binding } : {}), ...(wish.preset ? { preset: wish.preset } : {}),
+      }, { ...(wish.mode && wish.mode !== 'bypass' ? { mode: wish.mode } : {}), ...(wish.effort ? { effort: wish.effort } : {}), ...(wish.fast !== null ? { fast: wish.fast } : {}) }));
+    } catch (e) { return cannot(e instanceof Error ? e.message : String(e)); /* benign: the cause goes to the asking device */ }
+    const until = Date.now() + (d.newChatWaitMs ?? NEW_CHAT_WAIT_MS);
+    for (;;) {
+      const chat = meshHost()?.chatIdForSession(id);
+      if (chat) return { ok: true, chat };
+      if (d.isLive && !d.isLive(id)) return cannot('The program exited while starting.');
+      if (Date.now() >= until) break;
+      await new Promise<void>((r) => setTimeout(r, 200));
+    }
+    await d.destroySession(id).catch(() => { /* benign: it may already be ending */ });
+    return cannot('The program did not finish starting.');
+  };
   return {
+    newChatOffer: offerNewChat,
+    startNewChat,
     hasSession: (chat) => sessionOf(chat) !== null,
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
     // WHY every live session and not only mesh chats: a reply being written on this device is lost if it sleeps, whoever is watching (mesh/awake.ts)
