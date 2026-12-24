@@ -39,7 +39,7 @@ describe('MeshDevicesUi.continueHere', () => {
     ['the chat is here', async (): Promise<string> => 'entry', 'placed', 1],
   ] as const)('a model picked, and %s: saved %#', async (_n, takeOver, outcome, times) => {
     const chooseModel = vi.fn(async () => {});
-    const svc = { takeOver, chooseModel, chatOfVersion: () => null, inSet: () => true, hostStatus: () => ({ outcome }), placeForPress: async () => {}, placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } };
+    const svc = { presses: new Presses(), takeOver, chooseModel, chatOfVersion: () => null, inSet: () => true, hostStatus: () => ({ outcome }), placeForPress: async () => {}, placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } };
     await new MeshDevicesUi(svc as never).continueHere({ chatId: 'claude-code:abc', model: 'haiku' });
     expect(chooseModel).toHaveBeenCalledTimes(times);
   });
