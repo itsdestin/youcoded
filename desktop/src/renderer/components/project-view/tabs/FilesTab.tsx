@@ -1225,9 +1225,9 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
         onBack={back}
         onClose={() => guardUnsaved(() => dispatch({ type: 'PROJECT_VIEW_CLOSED' }))}
         tools={editing || leaving ? (
-          <Button variant="primary" size="sm" className="solid-accent text-xs gap-1.5" disabled={saving || leaving} onClick={() => { if (slides) back(); else void save(); }}>
+          <Button variant="primary" size="sm" className="solid-accent" disabled={saving || leaving} onClick={() => { if (slides) back(); else void save(); }}>
             <SaveIcon size={13} />
-            {saving || leaving ? 'Saving…' : 'Save'}
+            <span className="text-xs">{saving || leaving ? 'Saving…' : 'Save'}</span>
           </Button>
         ) : (
           <>
@@ -1242,16 +1242,16 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
           </>
         )}
         floating={!editing && !leaving && (
-          <div className={`absolute right-3.5 z-20 ${/\.(xlsx?|ods|csv)$/i.test(filename) ? 'bottom-12' : 'bottom-3.5'} flex items-center gap-2 pointer-events-none`}>
+          <div className={`absolute right-3.5 z-20 ${/\.(xlsx?|ods|csv)$/i.test(filename) ? 'bottom-12' : 'bottom-3.5'} flex items-center gap-2 pointer-events-none *:pointer-events-auto *:rounded-control *:shadow-lg`}>
             {commentsState?.available && (
-              <Button variant="raised" size="lg" className="gap-2 shadow-lg pointer-events-auto" aria-pressed={commentsState.active} onClick={() => viewRef.current?.toggleComments()}>
+              <Button variant="raised" size="lg" aria-pressed={commentsState.active} onClick={() => viewRef.current?.toggleComments()}>
                 <ChatIcon className="w-4 h-4" />
                 Comments
                 {commentsState.count > 0 && <span className="text-fg-muted">{commentsState.count}</span>}
               </Button>
             )}
             {editState.isEditable && (
-              <Button variant="primary" size="lg" className="solid-accent gap-2 shadow-lg pointer-events-auto" onClick={() => viewRef.current?.startEdit()}>
+              <Button variant="primary" size="lg" className="solid-accent" onClick={() => viewRef.current?.startEdit()}>
                 <PencilIcon size={15} />
                 Edit
               </Button>

@@ -4,7 +4,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { PHONE_SCRIPT } = require('../../desktop/dist/main/office/office-phone-door.js');
+const { PHONE_SCRIPT } = require("../../desktop/dist/main/office/office-phone-page.js");
 const { PHONE_TOUCH_SCRIPT } = require('../../desktop/dist/main/office/office-phone-touch.js');
 let state = '{}', n = 0;
 const waiting = new Map();

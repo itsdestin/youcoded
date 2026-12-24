@@ -1,6 +1,7 @@
 // The phone's formatting controls: one bar above the keyboard, and the Aa panel in the keyboard's place.
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, SegmentedTabs, Select } from '../ui';
+import { ChevronDown } from '../ui/ChevronDown';
 import { CommandGlyph } from './office-icons';
 import type { OfficeCommand, OfficeCommandState, OfficeFormat } from './EditorFrame';
 
@@ -32,7 +33,7 @@ const HIGHLIGHT = 'M9 11l-5 5v3h5l3-3M9 11l7-7 5 5-7 7z';
 const JUSTIFY = 'M4 6h16M4 10h16M4 14h16M4 18h16';
 const OUTDENT = 'M10 6h10M10 12h10M10 18h10M7 9l-3 3 3 3';
 const INDENT = 'M10 6h10M10 12h10M10 18h10M4 9l3 3-3 3';
-const TOGGLE = 'w-8 h-8 shrink-0 text-fg aria-pressed:!bg-accent aria-pressed:!text-on-accent';
+const TOGGLE = 'w-8 h-8 shrink-0';
 const TROUGH = 'flex-1 min-w-0 flex items-center justify-around h-9 rounded-control-group bg-inset border border-edge-dim';
 
 function Swatch({ name, color, on, onPick }: { name: string; color: string | null; on?: boolean; onPick: () => void }) {
@@ -98,11 +99,11 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
   };
 
   const cmd = (c: OfficeCommand, label: string) => (
-    <Button key={c} variant="toggle" size="icon" className={TOGGLE} aria-label={label} aria-pressed={!!state[c]?.on}
+    <Button key={c} variant="toggle-accent" size="icon" className={TOGGLE} aria-label={label} aria-pressed={!!state[c]?.on}
       disabled={state[c] ? !state[c]!.enabled : false} onClick={() => command(c)}><CommandGlyph cmd={c} /></Button>
   );
   const act = (label: string, on: boolean | undefined, run: () => void, face: React.ReactNode) => (
-    <Button key={label} variant="toggle" size="icon" className={TOGGLE} aria-label={label} aria-pressed={on} onClick={run}>{face}</Button>
+    <Button key={label} variant="toggle-accent" size="icon" className={TOGGLE} aria-label={label} aria-pressed={on} onClick={run}>{face}</Button>
   );
   const pick = (kind: 'highlight' | 'color', color: string | null) => {
     send(kind === 'highlight' && cell ? 'fill' : kind, color);
@@ -119,7 +120,7 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
   );
   const size = format?.size;
   const step = (by: number) => { if (size) send('size', Math.max(1, Math.min(300, Math.round(size) + by))); };
-  const inkBar = (color: string) => <span className="block w-[18px] h-1 rounded-full" style={{ background: color }} />;
+  const inkBar = (color: string) => <span className="block w-4.5 h-1 rounded-full" style={{ background: color }} />;
 
   return (
     // Buttons must not take focus from the document: that would drop the keyboard and the selection.
@@ -128,21 +129,21 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
       {!keyboardUp && !panel && cell && (format.sheets?.length ?? 0) > 1 && (
         <div role="tablist" aria-label="Sheets" className="scroll-mask-x flex items-center gap-1 px-2.5 pb-1.5 overflow-x-auto scrollbar-none">
           {format.sheets!.map((s) => (
-            <Button key={s.i} role="tab" variant="raised" aria-selected={s.i === format.sheet} onClick={() => send('sheet', s.i)}
-              className={`shrink-0 max-w-40 h-8 ${s.i === format.sheet ? '!bg-accent !text-on-accent' : ''}`}><span className="truncate">{s.name}</span></Button>
+            <Button key={s.i} role="tab" variant={s.i === format.sheet ? 'primary' : 'raised'} aria-selected={s.i === format.sheet} onClick={() => send('sheet', s.i)}
+              className="shrink-0 max-w-40 h-8"><span className="truncate">{s.name}</span></Button>
           ))}
         </div>
       )}
       {!keyboardUp && !panel && slide && (
         <div className="flex items-center justify-center gap-2 px-2.5 pb-1.5 text-sm text-fg">
-          <Button variant="raised" size="icon" className="w-8 h-8" aria-label="Previous slide" disabled={!format.slide} onClick={() => send('slide', (format.slide ?? 0) - 1)}><Glyph d="M15 19l-7-7 7-7" /></Button>
+          <Button variant="raised" size="icon" className="w-8 h-8" aria-label="Previous slide" disabled={!format.slide} onClick={() => send('slide', (format.slide ?? 0) - 1)}><ChevronDown className="w-4 h-4 rotate-90" /></Button>
           <span className="min-w-24 text-center">Slide {(format.slide ?? 0) + 1} of {format.slides ?? 1}</span>
           <Button variant="raised" size="icon" className="w-8 h-8" aria-label="Next slide" disabled={(format.slide ?? 0) + 1 >= (format.slides ?? 1)} onClick={() => send('slide', (format.slide ?? 0) + 1)}><Glyph d="M9 5l7 7-7 7" /></Button>
           <Button variant="raised" size="icon" className="w-8 h-8 ml-2" aria-label="New slide" onClick={() => send('slide-add')}><Glyph d="M12 5v14M5 12h14" /></Button>
         </div>
       )}
       <div className="px-2.5 pb-2.5">
-        <div role="toolbar" aria-label="Formatting" className="h-[46px] px-2.5 rounded-full border border-edge-card flex items-center gap-0.5 select-none overflow-hidden"
+        <div role="toolbar" aria-label="Formatting" className="h-11.5 px-2.5 rounded-full border border-edge-card flex items-center gap-0.5 select-none overflow-hidden"
           style={{ background: 'color-mix(in srgb, var(--panel) 82%, transparent)' }}>
           {!format ? (
             <div className="flex-1 min-w-0 flex items-center justify-around">
@@ -150,7 +151,7 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
             </div>
           ) : picking ? (
             <div className="flex-1 min-w-0 flex items-center justify-between pr-1">
-              <Button variant="ghost" size="icon" className="text-fg" aria-label="Back to formatting" onClick={() => setPicking(null)}><Glyph d="M15 19l-7-7 7-7" /></Button>
+              <Button variant="toggle-accent" size="icon" aria-label="Back to formatting" onClick={() => setPicking(null)}><ChevronDown className="w-4 h-4 rotate-90" /></Button>
               {picking === 'highlight' && !cell && !format.selected
                 ? <span className="flex-1 text-xs text-fg px-1">Select some text to highlight it.</span>
                 : swatches(picking)}
@@ -158,16 +159,16 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
           ) : (
             <div className="flex-1 min-w-0 flex items-center justify-between">
               <div className="flex items-center h-8 rounded-control-group bg-inset border border-edge-dim text-fg">
-                <Button variant="ghost" size="icon" className="w-7 text-fg" aria-label="Smaller text" disabled={!size} onClick={() => step(-1)}>−</Button>
+                <Button variant="toggle-accent" size="icon" aria-label="Smaller text" disabled={!size} onClick={() => step(-1)}>−</Button>
                 <span className="min-w-5 text-center text-sm" aria-label="Text size">{size ? Math.round(size * 10) / 10 : '–'}</span>
-                <Button variant="ghost" size="icon" className="w-7 text-fg" aria-label="Larger text" disabled={!size} onClick={() => step(1)}>+</Button>
+                <Button variant="toggle-accent" size="icon" aria-label="Larger text" disabled={!size} onClick={() => step(1)}>+</Button>
               </div>
               {cmd('bold', 'Bold')}{cmd('italic', 'Italic')}{cmd('underline', 'Underline')}
               {cell ? act('Fill color', undefined, () => setPicking('highlight'), <span className="grid justify-items-center gap-0.5"><Glyph d={BUCKET} />{inkBar(format.fill ?? 'transparent')}</span>)
                 : act('Highlight', undefined, () => setPicking('highlight'), <span className="grid justify-items-center gap-0.5"><Glyph d={HIGHLIGHT} />{inkBar(lastHighlight)}</span>)}
               {act('Text color', undefined, () => setPicking('color'), <span className="grid justify-items-center gap-0.5"><b className="leading-4 text-sm">A</b>{inkBar(format.color ?? '#000000')}</span>)}
               {cell ? act('Add up', undefined, () => send('sum'), <Glyph d={SUM} />) : cmd('markers', 'Bulleted list')}
-              <Button variant="toggle" size="icon" className={`${TOGGLE} w-10 text-sm font-semibold`} aria-label="More formatting" aria-pressed={panel} aria-expanded={panel} onClick={togglePanel}>Aa</Button>
+              <Button variant="toggle-accent" size="icon" className={`${TOGGLE} w-10`} aria-label="More formatting" aria-pressed={panel} aria-expanded={panel} onClick={togglePanel}><b className="text-sm font-semibold">Aa</b></Button>
             </div>
           )}
         </div>
@@ -227,7 +228,7 @@ export function PhoneFormatBar({ state, format, groups, command, send, focusEdit
             {cell ? (
               <div className="flex items-center gap-2">
                 {([['+ Row', 'row-add'], ['+ Column', 'col-add'], ['− Row', 'row-delete'], ['− Column', 'col-delete']] as const).map(([label, op]) => (
-                  <Button key={op} variant="secondary" className="flex-1 min-w-0 h-9 px-1" aria-label={label.replace('+', 'Insert').replace('−', 'Delete')} onClick={() => send(op)}>{label}</Button>
+                  <Button key={op} variant="secondary" className="flex-1 min-w-0 h-9" aria-label={label.replace('+', 'Insert').replace('−', 'Delete')} onClick={() => send(op)}><span className="-mx-2">{label}</span></Button>
                 ))}
               </div>
             ) : (

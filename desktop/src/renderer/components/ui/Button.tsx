@@ -5,7 +5,7 @@ import { Tooltip } from './Tooltip';
  * The one button: never hand-roll `bg-accent text-on-accent` (design rule 1). The recipes are owner-approved.
  */
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-outline' | 'charge' | 'on-accent' | 'on-accent-outline' | 'on-accent-solid' | 'raised' | 'toggle' | 'ghost-remove';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-outline' | 'charge' | 'on-accent' | 'on-accent-outline' | 'on-accent-solid' | 'raised' | 'toggle' | 'toggle-accent' | 'ghost-remove';
 export type ButtonSize = 'sm' | 'md' | 'footer' | 'lg' | 'xl' | 'icon' | 'icon-sm' | 'icon-xs' | 'icon-lg';
 
 /**
@@ -54,6 +54,8 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   'ghost-remove': 'text-fg-dim hover:text-destructive-fg hover:bg-inset active:bg-edge',
   // ghost with an aria-pressed "on" state.
   toggle: 'text-fg-dim hover:text-fg hover:bg-inset active:bg-edge aria-pressed:bg-inset aria-pressed:text-fg',
+  // A formatting button: on is the accent, as the sheet tabs beside it.
+  'toggle-accent': 'text-fg hover:bg-inset active:bg-edge aria-pressed:bg-accent aria-pressed:text-on-accent',
 };
 
 /**
