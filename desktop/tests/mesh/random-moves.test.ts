@@ -35,6 +35,8 @@ const KEPT: Array<[string, Sequence]> = [
   ['a program that is slow to start there is waited for', seq(2, [step('say'), move(-1, 1, 'slow-start'), step('say')])],
   ['a computer without the model is not given the chat', seq(2, [step('say'), move(-1, 1, 'no-model'), step('say')])],
   ['a computer without the project is not given the chat', seq(2, [step('say'), move(-1, 1, 'refuse'), step('say')])],
+  // the number is the write at which the old device's app dies: just after it has written the hand-over, before it can answer
+  ['a move pressed after "Continue here" holds even when the old device dies before answering', seq(3, [step('continue'), step('probe', 2, false), { k: 'kill', d: -1, after: 12, settle: false }, { k: 'move', by: 1, to: 0, fault: null, settle: false }, step('probe')])],
   ['a chat is not moved away from under a waiting message', seq(2, [step('queue'), move(-1, 1), step('say')])],
   // several presses of "Continue here", by the same and by different devices cut off from each other, then with one of them off or removed (review of move rebuild step 5)
   ['a "Continue here" made offline holds when the device reconnects', seq(2, [step('say'), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('offline', 1), step('continue', 1), step('say', 1), step('online', 1)])],
