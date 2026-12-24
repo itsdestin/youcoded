@@ -27,3 +27,5 @@ It has no project name record, so "Stop syncing" writes the sticky setting `stop
 A folder that starts syncing on a device (however it came to) is put on that device's project list at the same moment.
 
 A build that reads an unreadable permission mode never writes its own strictest mode over it.
+
+A project record that cannot be read is put back from its second copy or from another device's stop, else set aside (`.damaged`). A stop by name is still known from the device's own stop note for that folder.
