@@ -386,6 +386,10 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   let same = 0;
   for (let i = 0; i < 40 && same < 3; i++) { await settleSome(2); same = new Set(synced.map((n) => snapshot(s[n].folder!))).size <= 1 ? same + 1 : 0; }
 
+  // a large file whose transfer was cut off (its sender stopped or left) shows as not here yet and is asked for again after 30 s of real time, which the test's clock does not move
+  const coming = async (): Promise<boolean> => (await Promise.all(synced.map(async (n) => s[n].dev.svc.sharedProject(s[n].folder!)?.largeWanted()))).some((w) => !!w?.length);
+  const t0 = Date.now();
+  while (Date.now() - t0 < 150_000 && await coming()) { await settleSome(1); await new Promise((next) => setTimeout(next, 1_000)); }
   for (const n of NAMES) await reconcile(n);
   promises('everyone is back');
   for (const n of NAMES) {
