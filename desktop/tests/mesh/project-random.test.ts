@@ -31,7 +31,7 @@ type Restore = (this: MeshService & { o: { userData: string } }, ...a: unknown[]
 const proto = MeshService.prototype as unknown as { restoreUnlisted: Restore };
 const restoreReal = proto.restoreUnlisted;   // (taken once: each run patches it again)
 
-interface Kept { home: string; folder: string | null; was: string | null; copying: boolean; stopped: string | null; away: boolean; online: boolean; removed: boolean }
+interface Kept { home: string; folder: string | null; was: string | null; copying: boolean; stopped: string | null; stoppedNames: string[]; away: boolean; online: boolean; removed: boolean }
 interface State extends Kept { dev: SDev }
 /** What the harness knows, written by a process that is going to be killed. */
 interface Journal { base: string; dirs: Record<N, string>; steps: Step[]; at: number; saved?: { s: Record<N, Kept>; written: string[]; removed: string[]; chats: Array<{ chat: string; on: N }>; strays: string[]; tok: number; broken: string[] } }
@@ -75,7 +75,8 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   });
   const world = W;
   const s = {} as Record<N, State>;
-  const lists = (n: N) => async () => { const x = s[n]; const at = x?.folder; return { on: at && !x.stopped ? [at] : [], off: x?.stopped ? [x.stopped] : [], all: at ? [at] : [] }; };
+  // WHY names that are never removed: the app keeps "stopped" in a record that only grows, and takes off the list whatever folder carries that name (syncedProjectFolders)
+  const lists = (n: N) => async () => { const at = s[n]?.folder; const off = !!at && s[n].stoppedNames.includes(path.basename(at)); return { on: at && !off ? [at] : [], off: off ? [at] : [], all: at ? [at] : [] }; };
   const boot = async (n: N, home: string): Promise<SDev> => {
     let svc: MeshService | null = null;
     // each computer is told only its own folder exists: the three share one disk
@@ -86,7 +87,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     return d;
   };
   for (const n of NAMES) {
-    const k: Kept = resumed?.s[n] ?? { home: path.join(base, n, ...HOMES[n]), folder: null, was: null, copying: false, stopped: null, away: false, online: true, removed: false };
+    const k: Kept = resumed?.s[n] ?? { home: path.join(base, n, ...HOMES[n]), folder: null, was: null, copying: false, stopped: null, stoppedNames: [], away: false, online: true, removed: false };
     fs.mkdirSync(k.home, { recursive: true });
     s[n] = k as State;
     // (what a killed step left half done on the disk itself)
@@ -197,8 +198,9 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         await restart(n); break;
       case 'away': if (x.folder && !x.away) { x.away = true; save(); fs.renameSync(x.folder, `${x.folder}.away`); if (st.n % 2) await restart(n); } break;
       case 'back': if (x.away) { fs.renameSync(`${x.folder}.away`, x.folder!); x.away = false; await answer(x.dev.svc.reconcileSyncedProjects()); } break;
-      case 'stop': if (x.folder && !x.stopped && !x.away) { x.stopped = x.folder; save(); await answer(x.dev.svc.reconcileSyncedProjects()); } break;
-      case 'again': if (x.stopped) { x.stopped = null; save(); await answer(x.dev.svc.reconcileSyncedProjects()); } break;
+      case 'stop': if (x.folder && !x.stopped && !x.away) { x.stopped = x.folder; x.stoppedNames.push(path.basename(x.folder)); save(); await answer(x.dev.svc.reconcileSyncedProjects()); } break;
+      // switched on again: the one way it sticks in the app is under another folder name, after which the person says it is the same project
+      case 'again': if (x.stopped && x.folder && !x.away) { const to = `${x.folder} again`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; x.stopped = null; save(); fs.renameSync(x.was, to); await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
       // the person renames the project folder; the app's own project list follows, as Projects does
       case 'move-folder': if (x.folder && !x.away && !x.stopped) { const to = `${x.folder} v2`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; save(); fs.renameSync(x.was, to); if (st.n % 2) await restart(n); else await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
       case 'chat': if (has(n)) await startChat(n); break;
