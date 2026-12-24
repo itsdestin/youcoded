@@ -308,8 +308,8 @@ export class ChatMover {
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : { id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why };
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
-    // WHY refused: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer
-    if (fin && fin.lines === 0) return no(id, 'error');
+    // WHY refused without `fresh`: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer (only one that can be started new under its id moves)
+    if (fin && fin.lines === 0 && !w.fresh) return no(id, 'error');
     const first = await this.askReady(to, chat, fin, check, w);
     if (first) return refused(first);
     if (check) { const num = this.newId(); bounded(this.#numbers, num, { chat, at: this.now() }); return { id, ok: true, num }; }
