@@ -50,7 +50,7 @@ const ROWS: Table = {
   'mesh:remove': { full: { devices: ['d'] }, other: { devices: ['d2'] } },
   'mesh:stale-answer': { full: { device: 'd', remove: true }, other: { device: 'd2', remove: false } },
   'mesh:notices-ack': { full: { keys: ['k'] }, other: { keys: ['k2'] } },
-  'mesh:open-chat': { full: { chatId: 'c' }, other: { chatId: 'c2' } },
+  'mesh:open-chat': { full: { chatId: 'c', look: true }, other: { chatId: 'c2', look: false } },
   'mesh:continue-here': {
     full: { chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick, model: 'sonnet' },
     other: { chatId: 'c2', version: 'v2', talkOnly: false, restricted: false, startedSession: 's2', binding: pick2, model: 'haiku' },

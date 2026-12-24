@@ -156,6 +156,7 @@ describe('the offer\'s second button', () => {
     const continueHere = vi.fn(async () => ({ ok: false, failure: { reason: 'signed-out' } }));
     install({ fetchProjectFacts: async () => ({ ok: true, facts }), fetchProject: async () => ({ ok: true, job: 'j8' }), cancelFetchProject: vi.fn(), continueHere });
     const onFailed = vi.fn();
+    Object.assign((window as unknown as { claude: object }).claude, { session: { list: async () => [{ id: 'watch-1' }] } });
     const heard = vi.fn(); const listen = (e: Event) => heard((e as CustomEvent<{ sessionId: string }>).detail.sessionId); window.addEventListener('youcoded:mesh-sign-in-stop', listen);
     render(<TalkOnlyOfferFlow target={{ version: 'abcd' }} sessionId="watch-1" onClose={() => {}} onStarted={() => {}} onFailed={onFailed} />);
     const b = await screen.findByRole('button', { name: C.second });
