@@ -403,20 +403,19 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if ((s.dirty || s.failed) && !s.saving && !s.requested) requestSave();
     });
   };
-  // Phone: a half-typed cell is no change yet, so the editor finishes it before the flush judges.
+  // Phone: a half-typed cell is no change yet, so the editor finishes it before anything judges whether there is one.
+  const finishTyping = (): Promise<void> => new Promise((resolve) => {
+    const done = () => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
+    const cap = setTimeout(done, 1_500);
+    journalWaiters.current.push(done);
+    post({ type: 'yc:office-journal' });
+  });
   const phoneFlush = async (capMs?: number): Promise<FlushResult> => {
     if (!isRemoteMode()) return flush(capMs);
     const say = () => { if (mountedRef.current && saveStateFor(file.path).note !== READ_ONLY) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
     say();
     const saying = setInterval(say, 1_000);
-    if (originRef.current && phaseRef.current === 'open') {
-      await new Promise<void>((resolve) => {
-        const done = () => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
-        const cap = setTimeout(done, 1_500);
-        journalWaiters.current.push(done);
-        post({ type: 'yc:office-journal' });
-      });
-    }
+    if (originRef.current && phaseRef.current === 'open') await finishTyping();
     try { return await flush(PHONE_SAVE_WAIT_MS); } finally { clearInterval(saying); }
   };
   const flushRef = useRef(phoneFlush);
@@ -603,7 +602,11 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     const token = opened?.token;
     if (!token) return;
     return onDocumentReplaced(token, (outside, renewed) => {
-      if (outside) { followOutsideChange(token, renewed); return; }
+      if (outside) {
+        if (!isRemoteMode() || phaseRef.current !== 'open') { followOutsideChange(token, renewed); return; }
+        void finishTyping().then(() => { if (mountedRef.current && openedRef.current?.token === token) followOutsideChange(token, renewed); });
+        return;
+      }
       const s = save.current;
       if (keptRef.current) return;
       const unsaved = !!(s.dirty || s.requested || s.saving || s.timer);

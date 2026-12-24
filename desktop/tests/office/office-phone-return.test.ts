@@ -104,6 +104,27 @@ describe('a phone whose session ended while its editor was open', () => {
     expect((await phoneReturns(first.token)).saved).toBe('ok');
   });
 
+  it('saves into the file again once the editor has opened it afresh, even on the same session', async () => {
+    const from = await phoneEndsWithTyping();
+    await writeFile(file, 'newer work');
+    const { s } = await phoneReturns(from);
+    await run(s.token, 'open_file', {});
+    await run(s.token, 'write_editor_bin', { data: b64('typed after') });
+    expect(await run(s.token, 'save_file', {})).toBe('ok');
+    expect(await text('Plan.docx')).toMatch(/^typed after/);
+    expect(await text('Plan (copy from phone).docx')).toMatch(/^phone words/);
+  });
+
+  it('offers nothing old after two sessions ended before a save', async () => {
+    const from = await phoneEndsWithTyping();
+    const between = await sessions.open(file, -3);
+    await run(between.token, 'open_file', { resume: from });
+    await sessions.close(between.token);
+    expect((await phoneReturns(between.token)).saved).toBe('ok');
+    expect(await text('Plan.docx')).toMatch(/inserted/);
+    expect(await readdir(journals)).toEqual([]);
+  });
+
   it('refuses rather than guesses when nothing is known of the old session, or it was for another file', async () => {
     const before = await stat(file);
     await expect(phoneReturns('0'.repeat(32))).rejects.toThrow(/no longer has what it needs/);

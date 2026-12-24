@@ -4,7 +4,9 @@ import { plainMessage } from './utils/ipc-error';
 type Office = Pick<OfficeBridge, 'open' | 'status' | 'invoke' | 'close' | 'onChanged'>;
 type Changed = Parameters<NonNullable<OfficeBridge['onChanged']>>[0];
 interface Doc { path: string; /** The computer's token for it now; the editor keeps the one it opened with. */ now: string; again: Promise<void> | null;
-  /** The token whose session holds bytes this editor handed over. */ gave?: string; resumed?: boolean; told?: boolean; gone?: boolean }
+  /** The token whose session holds bytes this editor handed over. */ gave?: string; resumed?: boolean;
+  /** The copy the person has been told about. */ told?: string;
+  /** A new session asked to go on from `now`, its answer not in yet. */ next?: string; gone?: boolean }
 
 const RETRY_MS = 1_500;
 const OPEN_TRIES_MS = 120_000;
@@ -51,11 +53,13 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
     const r = await openAtHost(d.path);
     if (!r.ok) throw new Error(r.message);
     if (r.token === d.now) return; // still open there: the refusal meant something else
+    d.next = r.token;
     try { await office.invoke(r.token, 'open_file', { resume: d.now }); } catch (e) {
       if (!lostConnection(e)) void closeAtHost(r.token); // else the file stays locked by a session nothing uses
       throw e;
     }
     d.now = r.token;
+    d.next = undefined;
     d.resumed = true;
     if (d.gone) void closeAtHost(r.token);
   };
@@ -84,8 +88,8 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
         if (cmd === 'write_editor_bin') d.gave = used;
         if (cmd === 'save_file' && d.resumed) {
           const copiedAs = /^copy:(.+)$/.exec(String(answer))?.[1];
-          const first = !d.told; d.told = true;
-          if (copiedAs && first) for (const cb of listeners) cb({ path: d.path, token, copiedAs });
+          const news = copiedAs !== undefined && copiedAs !== d.told; d.told = copiedAs;
+          if (news) for (const cb of listeners) cb({ path: d.path, token, copiedAs });
           // Said after every save until it happens: an editor with newer typing does not open afresh.
           void pause(RETRY_MS).then(() => { if (docs.get(token) === d) for (const cb of listeners) cb({ path: d.path, token, outside: true, renewed: !copiedAs }); });
           return 'ok';
@@ -105,6 +109,7 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
       const d = docs.get(token);
       if (d) { d.gone = true; docs.delete(token); }
       await closeAtHost(d?.now ?? token);
+      if (d?.next) await closeAtHost(d.next);
     },
     onChanged: (cb: Changed) => {
       listeners.add(cb);

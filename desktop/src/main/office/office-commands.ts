@@ -7,7 +7,7 @@ import { renameReplacing } from '../artifacts/cas-write';
 import { noteOwnWrite } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { log } from '../logger';
-import { acceptHeldRecovery, beforeBinReplaced, beginRecovery, closeRecovery, discardHeldRecovery, discardRecovery, discardRecoveryOwnedBy, loadRecovery, markRecoverySaved, recordChanges, recoveryCandidates, recoveryRev } from './office-recovery';
+import { acceptHeldRecovery, beforeBinReplaced, beginRecovery, closeRecovery, discardHeldRecovery, discardRecovery, discardRecoveryOwnedBy, loadRecovery, markRecoverySaved, passOnRecovery, recordChanges, recoveryCandidates, recoveryRev } from './office-recovery';
 import { forgetPhoneRecord, isPhoneSession, phoneRecordSettled, recordForPhone, takePhoneRecord } from './office-phone-record';
 import type { createSessions, OfficeSession } from './office-sessions';
 import { convert as realConvert, exportFormatFor, exportParams, FORMAT, formatFor, pdfFontData as realPdfFontData, printParams, X2T_TIMEOUT_MS, X2tError } from './x2t';
@@ -340,8 +340,9 @@ export function createOfficeCommands(deps: {
     await convert(deps.root, source, editorBin(s), FORMAT.bin, jobsBase(s), abortOf(s).signal);
     const raw = await fsp.readFile(editorBin(s));
     const b64: string | Uint8Array = asBytes ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : raw.toString('base64');
-    // The editor now holds the file on disk: saves resume.
+    // The editor now holds the file on disk: saves resume, into the file itself.
     replaced.delete(s);
+    s.continues = undefined;
     if (deps.onOpened) {
       // A failed "opened" version must not stop the open. Awaited on purpose: it must be written before any save can
       // replace the file.
@@ -362,15 +363,16 @@ export function createOfficeCommands(deps: {
     s.knownStamp = stamp;
     s.continues = { token, changed: now.size !== stamp.size || now.mtimeMs !== stamp.mtimeMs };
     replaced.delete(s);
+    // This session may end unsaved too, so what the old one kept follows the editor, not the token.
+    await passOnRecovery(s.path, token, s.token);
     await recordForPhone(s);
     return 'ok';
   }
 
   /** What the ended session kept is in a file now. */
   async function continued(s: OfficeSession): Promise<void> {
-    const from = s.continues!.token;
-    await discardRecoveryOwnedBy(s.path, from);
-    forgetPhoneRecord(from);
+    await discardRecoveryOwnedBy(s.path, s.token);
+    forgetPhoneRecord(s.continues!.token);
   }
 
   async function saveBeside(s: OfficeSession): Promise<string> {
@@ -415,10 +417,11 @@ export function createOfficeCommands(deps: {
     // bridge.js then opens the file.
     if (!r) throw userError(MSG.refused, true);
     replaced.delete(s);
+    s.continues = undefined;
     // Keep the current file as a version, so recovered edits never cost outside changes.
     if (deps.onOpened) await deps.onOpened(s).catch((e) => log('WARN', 'Office', 'onOpened failed', { error: String(e) }));
     if (isPhoneSession(s)) {
-      const st = await fsp.stat(s.path).catch(() => null);
+      const st = await fsp.stat(s.path).catch(() => null); // benign: no stamp, so a later return is refused, not guessed
       s.knownStamp = st ? { size: st.size, mtimeMs: st.mtimeMs } : undefined;
       await recordForPhone(s);
     }

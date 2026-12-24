@@ -147,6 +147,10 @@ export function markRecoverySaved(s: OfficeSession, rev: number): void {
 }
 
 interface OnDisk { info: { owner?: string; path: string; docType: string; savedRev: number; file: { size: number; mtimeMs: number } | null; overChange?: boolean }; list: string[]; rev: number }
+async function writeOwner(dir: string, info: OnDisk['info'], owner: string): Promise<void> {
+  await fsp.writeFile(path.join(dir, 'info.json.part'), JSON.stringify({ ...info, owner }));
+  await fsp.rename(path.join(dir, 'info.json.part'), path.join(dir, 'info.json'));
+}
 async function readJournal(dir: string): Promise<OnDisk | null> {
   try {
     const info = JSON.parse(await fsp.readFile(path.join(dir, 'info.json'), 'utf8'));
@@ -202,8 +206,7 @@ export async function loadRecovery(s: OfficeSession, id: unknown, maxBytes: numb
     if (e.code !== 'ENOENT') throw e;
   });
   await fsp.copyFile(base, path.join(s.temp, 'Editor.bin'));
-  await fsp.writeFile(path.join(dir, 'info.json.part'), JSON.stringify({ ...j.info, owner: s.token }));
-  await fsp.rename(path.join(dir, 'info.json.part'), path.join(dir, 'info.json'));
+  await writeOwner(dir, j.info, s.token);
   const now = await fileStamp(s.path);
   const was = j.info.file;
   journals.set(s.path, {
@@ -338,6 +341,15 @@ export async function discardRecoveryOwnedBy(file: string, token: string): Promi
   for (const dir of [path.join(root, keyOf(file)), heldDir(file)]) {
     const j = await readJournal(dir);
     if (j?.info.owner === token) await fsp.rm(dir, { recursive: true, force: true }).catch(() => { /* benign: offered again */ });
+  }
+}
+
+export async function passOnRecovery(file: string, from: string, to: string): Promise<void> {
+  if (!root) return;
+  await settled(file);
+  for (const dir of [path.join(root, keyOf(file)), heldDir(file)]) {
+    const j = await readJournal(dir);
+    if (j?.info.owner === from) await writeOwner(dir, j.info, to);
   }
 }
 
