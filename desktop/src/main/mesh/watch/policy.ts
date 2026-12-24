@@ -200,6 +200,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   'mesh:close-chat': emptyCall,
   // read-only: the chat's tags, pin, complete and note as the RUNNING device holds them (a watcher has no record of its own to read)
   'session:get-meta': emptyCall,
+  // read-only: the files the chat made, as the running device lists them (main/ipc/artifacts.ts takes the folder from ITS session, never from the asker)
+  'artifacts:list-session': emptyCall,
   'native:switch-model': (p) => {
     if (!plain(p) || !onlyKeys(p, ['binding', 'summarize']) || !plain(p.binding)) return { ok: false, refusal: 'bad-request' };
     if (p.summarize !== undefined && typeof p.summarize !== 'boolean') return { ok: false, refusal: 'bad-request' };
