@@ -165,6 +165,9 @@ const verdictOf = (v: unknown): PeerVerdict => (v ? { ok: true, payload: v } : {
 const emptyCall = (p: unknown): PeerVerdict => (plain(p) && Object.keys(p).length === 0 ? { ok: true, payload: {} } : { ok: false, refusal: 'bad-request' });
 const idCall = (key: string) => (p: unknown): PeerVerdict => (plain(p) && onlyKeys(p, [key]) && typeof p[key] === 'string' && ITEM_ID.test(p[key] as string) ? { ok: true, payload: { [key]: p[key] } } : { ok: false, refusal: 'bad-request' });
 
+/** The answers a website question's card offers without a browser ("I'm done" and "Download" are pressed at the device that has it). */
+const BROWSER_ANSWERS_FOR_PEERS: readonly unknown[] = ['allow_chat', 'allow_always', 'once', 'no', 'cant'];
+
 /** One entry per channel a peer may call. The check REBUILDS the payload from a closed schema, so an extra field a modified watcher adds never
  *  reaches the host's own handler (S-3 spirit). Adding a channel to the app's table never makes it peer-callable; only a line here does. */
 const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>> = {
@@ -239,6 +242,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     if (!plain(p) || !onlyKeys(p, ['ids', 'epoch']) || !Array.isArray(p.ids) || p.ids.length > 50 || !p.ids.every((i) => typeof i === 'string' && SEND_ID.test(i)) || (p.epoch !== undefined && (typeof p.epoch !== 'string' || p.epoch.length > 128))) return { ok: false, refusal: 'bad-request' };
     return { ok: true, payload: { ids: p.ids, ...(p.epoch === undefined ? {} : { epoch: p.epoch }) } };
   },
+  // the answer to a website question the assistant's browser (on the running device) is waiting on
+  'browser:answer': (p) => (plain(p) && onlyKeys(p, ['promptId', 'answer']) && typeof p.promptId === 'string' && ITEM_ID.test(p.promptId) && BROWSER_ANSWERS_FOR_PEERS.includes(p.answer) ? { ok: true, payload: { promptId: p.promptId, answer: p.answer } } : { ok: false, refusal: 'bad-request' }),
   'permission:respond': (p) => {
     // the app's OWN permission answer shapes only (what ToolCard sends), including "Always allow" (owner decision, design 2.1: permission requests can be approved from any device, no extra tap).
     // Anything that is not one of those shapes is refused; the host's own handler still re-derives any rule from the selector, never from text a peer wrote.
