@@ -601,6 +601,10 @@ describe('sync-spaces service transition serialization', () => {
       await svc.syncSpacesFolderRemoved('/fake/elsewhere/own');
       await svc.syncSpacesFolderRemoved(inside);
       expect(asked).toEqual([['/fake/elsewhere/own', true], ['/fake/elsewhere/own', false]]);
+      const { setMeshStopped } = await import('../src/main/mesh/files/mesh-roots');
+      setMeshStopped('/fake/elsewhere/own', true);
+      try { expect((await svc.syncSpacesStatus()).mesh).toMatchObject([{ id: 'mesh:/fake/elsewhere/own', state: 'stopped' }]); }
+      finally { setMeshStopped('/fake/elsewhere/own', false); }
       fail = true;
       expect(await svc.syncSpacesStopProject('mesh:/fake/elsewhere/own')).toMatchObject({ ok: false });
       await expect(svc.syncSpacesFolderRemoved('/fake/elsewhere/own')).rejects.toThrow();   // so it stays on the list

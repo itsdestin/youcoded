@@ -14,6 +14,11 @@ const roots = new Map<string, string>(); // compared form → the folder as give
 /** The service tells this about every folder it shares (the real folder) and every one it stops sharing. */
 export function setMeshRoot(real: string, on: boolean): void { if (on) roots.set(key(real), real); else roots.delete(key(real)); }
 
+const stopped = new Map<string, string>();
+/** Folders whose sharing was stopped here, so the screens can go on saying so. */
+export function setMeshStopped(real: string, on: boolean): void { if (on) stopped.set(key(real), real); else stopped.delete(key(real)); }
+export const meshStoppedPaths = (): string[] => [...stopped.values()];
+
 const sep = path.sep;
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 /** Is exactly this folder one the mesh shares right now? */

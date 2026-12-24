@@ -25,7 +25,7 @@ export function pickCarried(settings: Readonly<Record<string, SettingValue>>, ha
 }
 
 /** The strictest ordinary mode of a kind of chat: it asks before anything. What an unreadable recorded choice becomes. */
-const askEverything = (kind: StartKind): string => (kind === 'claude' ? 'normal' : 'ask');
+export const askEverything = (kind: StartKind): string => (kind === 'claude' ? 'normal' : 'ask');
 export const readableMode = (kind: StartKind, mode: string): string => (mode === UNREADABLE ? askEverything(kind) : mode);
 export interface StartChoice { kind: StartKind; carried: Carried | null }
 /**
