@@ -3,7 +3,7 @@
 // computer, or running its own backend). Real pieces: the watched-chat list, the phone server's frames, the phone's
 // own window shim and the App drawing them. Stood in: the other device's answer, and the events ipc-handlers.ts fires.
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
-import { act, cleanup } from '@testing-library/react';
+import { act, cleanup, fireEvent } from '@testing-library/react';
 import { EventEmitter } from 'events';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -35,6 +35,10 @@ let server: any; let chats: RemoteChats; let fills: AudienceFills;
 /** The phone's end of the connection (the real shim's socket). */
 let phone: PhoneSocket;
 let shim: any;
+/** Set once the chat runs on this computer: what it then answers for it. */
+let here: string[] | null = null;
+const destroys: unknown[][] = [];
+let refill: ((id: string) => void) | null = null;
 /** The computer's end of the same connection. */
 let hostSide: any;
 const offs: Array<[string, unknown]> = [];
@@ -71,6 +75,14 @@ function otherDevice(hostSessionId: string, said: string[]) {
   let sink: any = null; let filled = false; // like the real watch: the fill is handed out once, not to a later subscriber
   return {
     version: 'v-there', hostDevice: 'DESKTOP', state: 'live', close: () => {},
+    queueAction: async (a: any) => ({ state: 'sent', callId: 'c', result: a.kind === 'identity' ? { status: 'identity', identity: { queueId: 'q', sendEpoch: 'e' } } : { status: 'queued', identity: { queueId: 'q', sendEpoch: 'e' }, itemId: 'i', sendId: a.payload?.sendId } }),
+    nativeSend: async () => ({ state: 'sent', callId: 'c', result: { status: 'sent' } }),
+    /** The chat starts again on its device under another session id (its program died and was started again), with `lines` on record. */
+    restart(id: string, lines: Array<[type: string, text: string]>) {
+      const page = { events: lines.map(([type, text], i) => ({ type, sessionId: id, uuid: `r${i}`, timestamp: Date.now() + i, data: { text } })), cursor: null, hasMore: false };
+      sink?.onOpen({ ...reply, epoch: 'again', page, hostSessionId: id });
+      sink?.onPush({ type: 'transcript:event', payload: { type: 'assistant-text', sessionId: id, uuid: 'after', timestamp: Date.now() + 99, data: { text: 'AFTER THE RESTART words' } } });
+    },
     subscribe(s: any) { sink = s; if (!filled) { filled = true; queueMicrotask(() => s.onOpen?.(reply)); } return () => { sink = null; }; },
     say(text: string) { sink?.onPush({ type: 'transcript:event', payload: { type: 'user-message', sessionId: hostSessionId, uuid: text, timestamp: 500, data: { text } } }); },
   };
@@ -89,11 +101,12 @@ function computer(screen: Screen) {
   server.addClient(ws, own ? 'local' : 'a-phone', '127.0.0.1', own ? { owner: true } : {});
   hostSide = { client: [...server.clients].find((c: any) => c.ws === ws) };
   chats = new RemoteChats({
-    fills, phoneView: PHONE_VIEW, isLocalSession: () => false,
+    fills, phoneView: PHONE_VIEW, isLocalSession: () => !!here, chatOfVersion: () => CHAT,
     // as ipc-handlers.ts wires it; a phone with its own backend has no window at all
     defaultWindowId: () => (own ? PHONE_VIEW : WINDOW),
     toWindow: (id, channel, args) => {
       if (id === PHONE_VIEW) server.sendToPhoneViews(phoneMessages(channel, args), args, fills);
+      else if (screen === 'computer' && channel === 'session:refill') refill?.(args[0] as string);
       else if (screen === 'computer') fireBridge(WINDOW_EVENTS[channel] ?? channel, ...args);
     },
   });
@@ -111,11 +124,15 @@ async function mount(screen: Screen): Promise<void> {
     beforeMount: (claude) => {
       const session = claude.session;
       claude.session = new Proxy({}, { get: (_t, k: string) => {
+        if (k === 'onRefill' && screen === 'computer') return (cb: (id: string) => void) => { refill = cb; return () => { refill = null; }; };
         if (k === 'onWatchState' || k === 'onRefill') return shim.session[k];
+        if (k === 'queue') return { action: (id: string, a: any) => (chats.owns(id) ? chats.queueAction(id, a) : session.queue.action(id, a)) };
         if (k === 'open') return (req: { sessionId: string }) => {
+          if (here && !chats.owns(req.sessionId)) return Promise.resolve({ ok: true, epoch: 'mine', headSeq: 0, resume: 'page', before: [], after: [], facts: { working: false, attention: 'ok' }, page: { events: here.map((text, i) => ({ type: 'user-message', sessionId: req.sessionId, uuid: `h${i}`, timestamp: 900 + i, data: { text } })), cursor: null, hasMore: false } });
           if (!chats.owns(req.sessionId)) return session.open(req);
           return screen === 'computer' ? Promise.resolve(findChannel('session:open')!.handler(req, { door: 'desktop', windowId: WINDOW, runtime: { fills } } as never)) : shim.session.open(req);
         };
+        if (k === 'destroy') return (...a: unknown[]) => { destroys.push(a); return session.destroy(...a); };
         return session[k];
       } });
     },
@@ -154,7 +171,7 @@ async function movesAway(screen: Screen, old: string, next: string, provider: 'c
   return there;
 }
 
-beforeEach(() => { lastVisible.clear(); vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); });
+beforeEach(() => { here = null; destroys.length = 0; lastVisible.clear(); vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); });
 afterEach(() => {
   try { expect(app?.crashes() ?? []).toEqual([]); }
   finally { for (const [channel, cb] of offs.splice(0)) shim.off(channel, cb); cleanup(); vi.useRealTimers(); bindRemoteChats(null); bindSessionOps(null); server?.stop?.(true); hostSide = null; delete (window as any).__PLATFORM__; setConnectionMode('local'); }
@@ -185,6 +202,33 @@ describe('the chat on screen starts running on another device', () => {
       }
     }
   }
+  it('computer, built-in chat pulled here under the same id: the view becomes this computer\'s copy and stays', async () => {
+    await mount('computer');
+    const id = app.sessionIds[1];
+    await app.switchTo(id);
+    await say(id, 'BASE words');
+    await movesAway('computer', id, id, 'native', ['BASE words']);
+    await act(async () => { here = ['BASE words', 'PULLED words']; chats.closeWatchesOf(CHAT, id); });
+    await app.wait(1500);
+    expect(lastVisible.get(id)).toBe(true);
+    expect(shown()).toContain('PULLED words');
+    expect(box()).not.toBeNull();
+  });
+  for (const view of [true, false]) {
+    it(`"Continue here" that resumes a chat replacing ${view ? 'a view of another device ends only the view' : 'a chat of this computer ends only that running chat'}`, async () => {
+      await mount('computer');
+      const old = app.sessionIds[0];
+      await app.switchTo(old);
+      await say(old, 'BASE words');
+      let tab = old;
+      if (view) { tab = 'host-session-9'; await movesAway('computer', old, tab, 'claude', ['BASE words']); }
+      let answered: boolean | undefined;
+      await act(async () => { window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: 'conv-1', projectSlug: 's', projectPath: '/p', provider: 'claude', replaceSessionId: tab, onResult: (ok: boolean) => { answered = ok; } } })); });
+      await app.wait(3000);
+      expect(answered).toBe(true);
+      expect(destroys).toEqual([[tab, { only: view ? 'view' : 'running' }]]);
+    });
+  }
   it('a phone that reconnects is told about the view again, so it stays', async () => {
     computer('paired phone');
     await chats.show(otherDevice('host-session-9', ['BASE words']) as never, { name: 'the chat', cwd: '/p' });
@@ -198,4 +242,27 @@ describe('the chat on screen starts running on another device', () => {
     const another = await findChannel('session:list')!.handler(undefined, { door: 'remote', peer: true } as never) as unknown[];
     expect(another).toEqual([]);
   });
+  for (const screen of ['computer', 'paired phone', 'own backend'] as const) {
+    it(`${screen}: the watched chat is started again under another session id while a sent message waits: same tab, the reply shows, nothing is offered again`, async () => {
+      await mount(screen);
+      const old = app.sessionIds[0];
+      await app.switchTo(old);
+      if (screen !== 'computer') becomePhone();
+      await say(old, 'BASE words');
+      const there = await movesAway(screen, old, 'host-session-9', 'claude', ['BASE words']);
+      await act(async () => {
+        fireEvent.change(box()!, { target: { value: 'TYPED words' } });
+        fireEvent.keyDown(box()!, { key: 'Enter' });
+      });
+      await app.wait(1000);
+      await act(async () => { there.restart('host-session-10', [['user-message', 'BASE words'], ['user-message', 'TYPED words'], ['assistant-text', 'THE ANSWER words']]); });
+      await app.wait(120_000);
+      expect(lastVisible.get('host-session-9'), 'the same tab is still the chat on screen').toBe(true);
+      expect(shown()).toContain('THE ANSWER words');
+      expect(shown()).toContain('AFTER THE RESTART words');
+      expect(shown()).not.toContain('Not sure this was sent');
+      expect(shown().split('TYPED words').length - 1, 'the message is shown once').toBe(1);
+      expect(box()!.value).toBe('');
+    });
+  }
 });

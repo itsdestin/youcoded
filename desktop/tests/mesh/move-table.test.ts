@@ -1,0 +1,296 @@
+// A chat moved between two computers, over every combination of the things that can be wrong at once: the model, the project, the kind of chat, whether anything was said.
+// REAL services and the real app side (makeMoveHost) over a recording stand-in for the session manager; the questions are answered as the move popups ask them
+// (components/mesh/MoveChat.tsx, TalkOnlyOffer.tsx). At the end the chat runs with exactly what was picked, and no question was asked twice.
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cc, nl } from './support/store/fixtures';
+import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
+import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge';
+import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { claudeAliasForModelId } from '../../src/shared/model-ids';
+import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
+import type { MeshContinueRequest, MeshContinueResult, MeshMoveFacts } from '../../src/shared/mesh-devices-types';
+import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
+import { serviceWorld, type SDev } from './service-world';
+
+type Kind = 'claude-code' | 'native' | 'antigravity';
+type Model = 'here' | 'missing';
+type Project = 'here' | 'missing, without' | 'missing, sync first' | 'unsynced, without' | 'unsynced, sync first';
+type Action = 'move to' | 'continue here' | 'resume';
+interface Case { action: Action; kind: Kind; model: Model; project: Project; said: boolean }
+
+const CASES: Case[] = [];
+for (const action of ['move to', 'continue here', 'resume'] as const) for (const kind of ['claude-code', 'native', 'antigravity'] as const) for (const model of ['here', 'missing'] as const) {
+  for (const project of ['here', 'missing, without', 'missing, sync first', 'unsynced, without', 'unsynced, sync first'] as const) for (const said of [true, false]) {
+    // Antigravity starts on its own saved model, and cannot run without the project's files
+    if (kind === 'antigravity' && (model === 'missing' || project === 'missing, without')) continue;
+    // a built-in chat's record has a first line from the start; an empty chat on a computer that is off is not listed
+    if (action === 'resume' && !said) continue;
+    CASES.push({ action, kind, model, project, said });
+  }
+}
+
+/** What the OTHER computer's list offers: what the chat runs on, or only something else. */
+const MODELS = { 'claude-code': { has: 'claude-sonnet-9', lacks: 'glm-9', pick: 'haiku' }, native: { has: 'm-1', lacks: 'm-0', pick: 'm-2' }, antigravity: { has: null, lacks: null, pick: null } } as const;
+
+interface Start { chat: string; opts: Record<string, unknown>; own?: Record<string, unknown> }
+interface App { live: Map<string, string>; starts: Start[]; host: MoveHostApp }
+const apps: Record<string, App> = {};
+const dev: Record<string, SDev> = {};
+let W: ReturnType<typeof serviceWorld>;
+/** Recorded folder (A's) -> B's own place for it, and whether the two are kept in step. */
+const places = new Map<string, { b: string; synced: boolean }>();
+const facts: Record<string, { cwd: string; model: string | null }> = {};
+const offered: Record<string, Array<{ path: string; nickname: string }>> = {};
+
+function appOn(d: string): App {
+  const live = new Map<string, string>(); const starts: Start[] = [];
+  const talk = path.join(dev[d].dir, 'talk-only');
+  const chatOf = (s: string): string | null => [...live].find(([, id]) => id === s)?.[0] ?? null;
+  const deps: Partial<MoveHostDeps> = {
+    claudeSignIn: async () => 'signed-in', antigravityRefusal: async () => null,
+    modelsFor: async (rt) => ({
+      provider: rt === 'claude-code' ? 'claude' : rt, claudeAliases: rt === 'claude-code' ? ['sonnet', 'haiku'] : [], providerLabels: {}, binding: null,
+      native: rt === 'native' ? [{ providerId: 'p', modelId: 'm-1', label: 'One' }, { providerId: 'q', modelId: 'm-2', label: 'Two' }] : [],
+    }),
+    projects: () => offered[d] ?? [], deviceModes: async () => ({ effort: 'medium', fast: false }),
+    createNewSession: async (opts) => {
+      const id = randomUUID(); const kind = opts.provider === 'claude' ? 'claude-code' : opts.provider;
+      const chat = `${kind}:${id}`; facts[chat] = { cwd: opts.cwd, model: null }; starts.push({ chat, opts: opts as never }); live.set(chat, id); return { id };
+    },
+    isLive: () => true,
+    createSession: async (opts, own) => {
+      const id = opts.resumeSessionId ?? (own as { conversationId: string }).conversationId;
+      const chat = [...Object.keys(facts)].find((c) => c.endsWith(id))!;
+      starts.push({ chat, opts: opts as never, ...(own ? { own: own as never } : {}) }); live.set(chat, id); return { id };
+    },
+    sessionFacts: async (s) => { const f = facts[chatOf(s)!]; return { cwd: f.cwd, model: f.model, effort: 'high', fast: false }; },
+    modeOf: () => 'normal', holdWaiting: async () => undefined, keepModes: async () => undefined, ownerOf: () => null,
+    providerOf: (s) => (chatOf(s)?.startsWith('native:') ? 'p' : null),
+    destroySession: async (s) => { const c = chatOf(s); if (c) live.delete(c); return true; },
+    busy: () => ({ reply: false, waiting: false }),
+    talkOnlyDir: async () => { fs.mkdirSync(talk, { recursive: true }); return talk; },
+  };
+  return { live, starts, host: makeMoveHost(deps as MoveHostDeps) };
+}
+
+/** A fresh pair of computers for each case (the store kit removes its folders after every test). */
+async function world(): Promise<void> {
+  tagDevices(); places.clear();
+  W = serviceWorld(['A', 'B']);
+  for (const d of ['A', 'B']) dev[d] = await onDevice(d, () => W.boot(d, { chatInUse: () => false }));
+  for (const d of ['A', 'B']) apps[d] = appOn(d);
+  const here = (): App | undefined => apps[deviceNow()];
+  bindMeshHost({
+    sessionIdForChat: (c: string) => here()?.live.get(c) ?? null, chatIdForSession: (s: string) => [...(here()?.live ?? [])].find(([, id]) => id === s)?.[0] ?? null, instanceOf: () => null,
+    open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined,
+  } as never);
+  bindMoveHost(new Proxy({}, { get: (_t, k: keyof MoveHostApp) => (...a: unknown[]) => (apps[deviceNow()].host[k] as (...x: unknown[]) => unknown)(...a) }) as MoveHostApp);
+  await onDevice('A', () => dev.A.svc.createSet()); await W.pair('A', 'B');
+  await W.until(() => ['A', 'B'].every((d) => dev[d].svc.status().rosterCount >= 3), 'both know both', 60_000);
+  const ids = ['A', 'B'].map((d) => dev[d].svc.status().deviceId);
+  for (const d of ['A', 'B']) {
+    vi.spyOn(dev[d].svc, 'devicesOnline').mockImplementation(async () => (dev[d].carrier.online && dev[d === 'A' ? 'B' : 'A'].carrier.online ? ids : [dev[d].svc.status().deviceId]));
+    vi.spyOn(dev[d].svc, 'projectShared').mockImplementation((f) => [...places].some(([a, p]) => (f === a || f === p.b) && p.synced));
+    vi.spyOn(dev[d].svc, 'projectNeedsSync').mockImplementation(async (row) => !!row.project && !places.get(row.project)?.synced);
+  }
+  vi.spyOn(dev.B.svc, 'localProjectFolder').mockImplementation(async <T extends string | null>(r: T) => (r && places.has(r) ? places.get(r)!.b : r) as T | string);
+}
+afterEach(async () => { vi.restoreAllMocks(); bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); });
+
+/** Run `p` on device `d` while the world's clock moves. */
+async function on<T>(d: string, p: () => Promise<T>): Promise<T> {
+  let done = false; const q = onDevice(d, p).finally(() => { done = true; });
+  for (let i = 0; i < 600 && !done; i++) await W.elapse(1_000, 250);
+  expect(done, 'the call answered').toBe(true);
+  return q;
+}
+
+/** A chat running on A, in its own project folder. */
+async function chatOnA(c: Case): Promise<{ chat: string; id: string; folderA: string; folderB: string }> {
+  const id = randomUUID(); const chat = `${c.kind}:${id}`; const model = c.model === 'here' ? MODELS[c.kind].has : MODELS[c.kind].lacks;
+  const folderA = path.join(dev.A.dir, 'p', id); const folderB = path.join(dev.B.dir, 'p', id); fs.mkdirSync(folderA, { recursive: true });
+  if (c.project === 'here' || c.project.startsWith('unsynced')) fs.mkdirSync(folderB, { recursive: true });
+  places.set(folderA, { b: folderB, synced: c.project === 'here' });
+  facts[chat] = { cwd: folderA, model };
+  const root = c.kind === 'claude-code' ? dev.A.claudeDir : c.kind === 'native' ? dev.A.nativeDir : (dev.A as unknown as { agyDir: string }).agyDir;
+  const dir = path.join(root, (c.kind === 'claude-code' ? ccProjectSlug : nativeStoreSlug)(folderA)); const file = path.join(dir, `${id}.jsonl`);
+  const at = { sessionId: id, cwd: folderA };
+  const header = nl({ v: 1, sessionId: id, cwd: folderA, createdAt: 1, harnessId: 'assistant', ...(c.kind === 'native' ? { binding: { providerId: 'p', modelId: model } } : {}) });
+  const turn = c.kind === 'claude-code'
+    ? [cc.user('words', at), nl({ type: 'assistant', uuid: randomUUID(), ...at, message: { id: `m-${id}`, model, stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] } }), cc.turnDuration()]
+    : [nl({ type: 'user-message', sessionId: id, uuid: randomUUID(), timestamp: 1, data: { text: 'words' } }), nl({ type: 'turn-complete', sessionId: id, uuid: randomUUID(), timestamp: 2, data: { model: model ?? 'agy' } })];
+  // a built-in chat's record has its first line from the start; the other two have nothing until the first message
+  const lines = [...(c.kind === 'native' || (c.kind === 'antigravity' && c.said) ? [header] : []), ...(c.said ? turn : [])];
+  if (lines.length) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, Buffer.concat(lines)); }
+  apps.A.live.set(chat, id);
+  await on('A', async () => { await (dev.A.svc as unknown as { claimNewChat(chat: string): Promise<unknown> }).claimNewChat(chat); await dev.A.svc.chatFeedPoke(); });
+  const a = dev.A.svc.status().deviceId;
+  await W.until(async () => (await dev.B.svc.chats()).some((r) => r.chatId === chat && r.hostDevice === a && (!c.said || r.versions.some((v) => v.lines === lines.length))), 'B lists the chat as A\'s', 60_000);
+  return { chat, id, folderA, folderB };
+}
+
+type Outcome = { asked: string[]; failed?: string };
+const pickFor = (kind: Kind): { binding?: { providerId: string; modelId: string }; model?: string } => (kind === 'native' ? { binding: { providerId: 'q', modelId: 'm-2' } } : { model: MODELS[kind].pick! });
+const sync = (folderA: string): void => { const p = places.get(folderA)!; fs.mkdirSync(p.b, { recursive: true }); p.synced = true; };
+const needsProject = (f: MeshMoveFacts | null): boolean => !!f && (f.targetRefuses === 'project-missing' || (!f.targetRefuses && f.projectNotShared));
+
+/** "Move to <B>", pressed on A. */
+async function moveAway(c: Case, chat: string, folderA: string): Promise<Outcome> {
+  const ui = new MeshDevicesUi(dev.A.svc); const to = dev.B.svc.status().deviceId; const asked: string[] = [];
+  const look = async (more: object = {}): Promise<MeshMoveFacts> => { const r = await on('A', () => ui.moveFacts({ chatId: chat, to, ...more })); if (!r.ok) throw new Error(r.failure.reason); return r.facts; };
+  let f = await look(); let pick: ReturnType<typeof pickFor> = {}; let without = false; let chosen = false;
+  if (f.targetRefuses === 'model-missing') {
+    asked.push('model'); pick = pickFor(c.kind); chosen = true;
+    f = await look(pick.binding ? { binding: pick.binding } : { model: pick.model });
+  }
+  const refusal = chosen && f.targetRefuses === 'model-missing' ? null : f.targetRefuses;
+  if (refusal === 'project-missing' || ((!refusal) && f.projectNotShared)) {
+    asked.push('project');
+    if (c.project.endsWith('without')) without = true; else sync(folderA);
+  } else if (refusal) return { asked, failed: refusal };
+  const r = await on('A', () => ui.moveChat({ chatId: chat, to, ...pick, ...(without ? { talk: true } : {}) }));
+  return r.ok ? { asked } : { asked, failed: r.failure.reason };
+}
+
+/** "Move to <this computer>" / "Continue here", pressed on B; `resume` = from the Resume list with A off. */
+async function bringHere(c: Case, chat: string, folderA: string): Promise<Outcome> {
+  const ui = new MeshDevicesUi(dev.B.svc); const me = dev.B.svc.status().deviceId; const asked: string[] = [];
+  let pick: ReturnType<typeof pickFor> = {};
+  let offered = false; let refused: string | null = null;
+  if (c.action === 'continue here') {
+    const r = await on('B', () => ui.moveFacts({ chatId: chat, to: me }));
+    const f = r.ok ? r.facts : null;
+    if (f?.targetRefuses === 'model-missing') { asked.push('model'); pick = pickFor(c.kind); }
+    else if (f && needsProject(f)) offered = true;
+    else if (f?.targetRefuses) refused = f.targetRefuses;
+  }
+  if (refused) return { asked, failed: refused };
+  // (continueHereAsking: a `model-missing` answer for a chat that is not a Claude Code one opens the chooser and asks again)
+  const call = async (req: MeshContinueRequest): Promise<MeshContinueResult> => {
+    let r = await on('B', () => ui.continueHere(req));
+    if (!r.ok && r.failure.reason === 'model-missing' && !req.chatId?.startsWith('claude-code:')) {
+      asked.push('model'); pick = pickFor(c.kind); r = await on('B', () => ui.continueHere({ ...req, ...pick }));
+    }
+    return r;
+  };
+  const project = async (): Promise<MeshContinueResult> => {
+    asked.push('project');
+    if (c.project.endsWith('without')) { return call({ chatId: chat, talkOnly: true }); }
+    sync(folderA); return call({ chatId: chat });
+  };
+  let r = offered ? await project() : await call({ chatId: chat, ...pick });
+  if (!r.ok && r.failure.reason === 'project-missing') r = await project();
+  if (!r.ok) return { asked, failed: r.failure.reason };
+  // the window resumes the chat itself (components/mesh/MoveChat.tsx resumeHere, then ipc-handlers' start gate)
+  if (!r.started) {
+    const t = r.resume; if (!t) return { asked, failed: 'no resume target' };
+    const here = fs.existsSync(t.projectPath);
+    const plan = await on('B', () => ui.startPlanFor(c.kind, r.ok ? r.sessionId : '', here));
+    if (plan && 'refuse' in plan) return { asked, failed: 'the start was refused' };
+    const talk = !!plan && plan.talkOnly;
+    const model = t.provider === 'claude' && t.model ? claudeAliasForModelId(t.model) ?? undefined : undefined;
+    apps.B.starts.push({ chat, opts: { cwd: talk ? path.join(dev.B.dir, 'talk-only') : t.projectPath, resumeSessionId: r.sessionId, ...(model ? { model } : {}), ...(t.binding ? { binding: t.binding } : {}), ...(talk ? { talkOnly: {} } : {}) } });
+    apps.B.live.set(chat, r.sessionId);
+  }
+  return { asked };
+}
+
+describe('a chat moved between two computers, with more than one thing to sort out', () => {
+  it.each(CASES)('$action · $kind · model $model · project $project · said $said', async (c) => {
+    await world();
+    const { chat, id, folderA, folderB } = await chatOnA(c);
+    if (c.action === 'resume') { apps.A.live.delete(chat); dev.A.carrier.setOnline(false); await W.elapse(60_000, 1_000); }
+    const out = c.action === 'move to' ? await moveAway(c, chat, folderA) : await bringHere(c, chat, folderA);
+    const noChooser = c.action === 'resume' && c.kind === 'claude-code' && c.model === 'missing';
+    if (noChooser && c.project === 'missing, without') {
+      expect(out.failed).toBe('model-missing');
+      expect((await dev.B.svc.chats()).find((r) => r.chatId === chat)?.hostDevice, 'refused before anything moved').toBe(dev.A.svc.status().deviceId);
+      return;
+    }
+    expect(out.failed, `asked: ${out.asked.join(', ')}`).toBeUndefined();
+    expect(new Set(out.asked).size, `asked twice: ${out.asked.join(', ')}`).toBe(out.asked.length);
+    expect(out.asked.includes('model'), 'asked for a model exactly when it is missing').toBe(c.model === 'missing' && !noChooser);
+    expect(out.asked.includes('project'), 'asked about the project exactly when it is not in step').toBe(c.project !== 'here');
+    expect(apps.B.starts, 'started once on B').toHaveLength(1);
+    const { opts, own } = apps.B.starts[0];
+    const talk = c.project === 'missing, without';
+    expect(opts.cwd).toBe(talk ? path.join(dev.B.dir, 'talk-only') : folderB);
+    expect(!!opts.talkOnly, 'runs without the files exactly when that was picked and they are not there').toBe(talk);
+    if (c.kind === 'claude-code') expect(opts.model).toBe(c.model === 'here' ? 'sonnet' : noChooser ? undefined : 'haiku');
+    if (c.kind === 'native') expect(opts.binding).toEqual(c.model === 'here' ? { providerId: 'p', modelId: 'm-1' } : { providerId: 'q', modelId: 'm-2' });
+    if (c.said || c.kind === 'native') expect(opts.resumeSessionId).toBe(id);
+    else expect(own?.conversationId).toBe(id);
+    expect(apps.A.live.has(chat), 'no program left on A').toBe(false);
+  }, 120_000);
+});
+
+/** The chat on A, then carried on at both computers while they could not reach each other: A's words are the other version on B. */
+async function twoVersions(c: Case): Promise<{ chat: string; version: string; folderA: string; folderB: string }> {
+  const { chat, id, folderA, folderB } = await chatOnA({ ...c, project: 'here' });
+  dev.A.carrier.setOnline(false); apps.A.live.delete(chat); await W.elapse(60_000, 1_000);
+  await on('B', () => dev.B.svc.takeOver(chat, { reason: 'host-offline', knowing: true }));
+  const fileOn = (d: string): string => {
+    const root = c.kind === 'claude-code' ? dev[d].claudeDir : c.kind === 'native' ? dev[d].nativeDir : dev[d].agyDir;
+    return path.join(root, (fs.readdirSync(root, { recursive: true, encoding: 'utf8' }) as string[]).find((f) => f.endsWith(`${id}.jsonl`))!);
+  };
+  await W.until(() => { try { return !!fileOn('B'); } catch { return false; } }, 'B has the file', 30_000);
+  for (const d of ['A', 'B']) {
+    const more = c.kind === 'claude-code' ? [cc.user(`more on ${d}`, { sessionId: id }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: id, message: { id: `x-${d}`, model: c.model === 'here' ? MODELS['claude-code'].has : MODELS['claude-code'].lacks, stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] } }), cc.turnDuration()]
+      : [nl({ type: 'user-message', sessionId: id, uuid: randomUUID(), timestamp: 3, data: { text: `more on ${d}` } }), nl({ type: 'turn-complete', sessionId: id, uuid: randomUUID(), timestamp: 4, data: {} })];
+    fs.appendFileSync(fileOn(d), Buffer.concat(more));
+    await on(d, () => dev[d].svc.chatFeedPoke());
+  }
+  dev.A.carrier.setOnline(true);
+  let version = '';
+  await W.until(async () => {
+    const row = (await dev.B.svc.chats()).find((r) => r.chatId === chat);
+    const other = row?.versions.find((v) => v.version !== row.mainVersion && v.lines > 0 && v.behindBy === 0);
+    version = other?.version ?? ''; return !!other;
+  }, 'B holds the other version', 90_000);
+  places.set(folderA, { b: folderB, synced: c.project === 'here' });
+  return { chat, version, folderA, folderB };
+}
+
+describe('resuming the other version of a chat', () => {
+  const cases: Case[] = [];
+  for (const kind of ['claude-code', 'native'] as const) for (const model of ['here', 'missing'] as const) for (const project of ['here', 'missing, sync first', 'unsynced, without'] as const) cases.push({ action: 'resume', kind, model, project, said: true });
+  it.each(cases)('$kind · model $model · project $project', async (c) => {
+    await world();
+    const { chat, version, folderA, folderB } = await twoVersions(c);
+    if (c.project === 'missing, sync first') fs.rmSync(folderB, { recursive: true });
+    const ui = new MeshDevicesUi(dev.B.svc);
+    let r = await on('B', () => ui.resumeSecondVersion(chat, version));
+    if (c.project === 'missing, sync first') {
+      expect(r).toEqual({ ok: false, failure: { reason: 'project-missing' } });
+      sync(folderA); r = await on('B', () => ui.resumeSecondVersion(chat, version));
+    }
+    if (!r.ok) throw new Error(r.failure.reason);
+    expect(r.resume!.projectPath).toBe(folderB);
+    // a model this computer lacks is left to the window's own resume, which starts on nothing the person did not choose
+    if (c.kind === 'native') expect(r.resume!.binding).toEqual(c.model === 'here' ? { providerId: 'p', modelId: 'm-1' } : undefined);
+    else expect(claudeAliasForModelId(r.resume!.model ?? '')).toBe(c.model === 'here' ? 'sonnet' : null);
+  }, 120_000);
+});
+
+describe('a new chat on another computer, chosen from what it offered a moment ago', () => {
+  const cases: Array<{ model: Model; project: 'here' | 'missing' }> = [];
+  for (const model of ['here', 'missing'] as const) for (const project of ['here', 'missing'] as const) cases.push({ model, project });
+  it.each(cases)('model $model · project $project', async (c) => {
+    await world();
+    const folder = path.join(dev.A.dir, 'notes'); fs.mkdirSync(folder); offered.A = [{ path: folder, nickname: 'Notes' }];
+    if (c.project === 'missing') fs.rmSync(folder, { recursive: true });
+    const wish = { kind: 'claude-code' as const, project: folder, model: c.model === 'here' ? 'sonnet' : 'fable', provider: null, preset: null, effort: null, fast: null, mode: null };
+    const r = await on('B', () => dev.B.svc.newChats!.start(dev.A.svc.status().deviceId, 'request0000000001', wish));
+    if (c.model === 'here' && c.project === 'here') {
+      expect(r).toMatchObject({ ok: true });
+      expect(apps.A.starts.map((x) => [x.opts.cwd, x.opts.model])).toEqual([[folder, 'sonnet']]);
+    } else {
+      expect(r).toMatchObject({ ok: false, reason: c.project === 'missing' ? 'project-missing' : 'model-missing' });
+      expect(apps.A.starts).toEqual([]);
+    }
+  }, 120_000);
+});

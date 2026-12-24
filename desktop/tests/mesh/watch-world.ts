@@ -41,13 +41,18 @@ export class FakeChatHost implements HostSessionPort {
   calls: Array<{ peer: PeerContext; version: string; channel: string; payload: unknown }> = [];
   notes: string[] = [];
   openCalls = 0;
+  /** version -> the session that runs the chat now (`null`: none runs it). Unset = the test does not care. */
+  running = new Map<string, { sessionId: string; instance: string } | null>();
+  openKeyOf(v: string): string | null { const s = this.running.get(v); return s ? `${s.sessionId}|${s.instance}` : null; }
   history: string[] = [];
   onCall: (c: FakeChatHost['calls'][number]) => Promise<unknown> | unknown = () => ({ accepted: true });
   publishTo: ((version: string, seq: number, push: { type: string; payload: unknown }) => void) | null = null;
   hostEntryOf(v: string): string | null { return this.hosted.get(v) ?? null; }
   async open(v: string) {
     this.openCalls++;
-    return { ok: true as const, reply: { ok: true, epoch: 'e1', headSeq: this.seq.get(v) ?? 0, resume: 'page', before: [], page: null, after: [], facts: { working: false }, history: [...this.history] } };
+    const s = this.running.get(v);
+    if (s === null) return { ok: false as const, gone: true };
+    return { ok: true as const, reply: { ...(s ? { hostSessionId: s.sessionId, hostInstance: s.instance } : {}), ok: true, epoch: 'e1', headSeq: this.seq.get(v) ?? 0, resume: 'page', before: [], page: null, after: [], facts: { working: false }, history: [...this.history] } };
   }
   async call(peer: PeerContext, version: string, channel: string, payload: unknown) { const c = { peer, version, channel, payload }; this.calls.push(c); return this.onCall(c); }
   note(peer: PeerContext, _v: string, what: string): void { this.notes.push(`${peer.name}:${what}`); }

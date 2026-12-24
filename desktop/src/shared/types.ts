@@ -65,7 +65,7 @@ export interface PasswordAsk {
 
 export type NativeSendResult =
   | { status: 'sent' }
-  | { status: 'queued'; queueId: string }
+  | { status: 'queued'; queueId: string; /** watching only: the running device had already taken this message */ duplicate?: true }
   // initializing refuses admission and keeps the draft; not-live means the conversation ended. 'starting' comes from
   // older hosts.
   | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'not-reachable' | 'too-big' | 'not-allowed' | 'send-id-reused' | 'update-needed' }

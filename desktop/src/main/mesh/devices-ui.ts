@@ -533,8 +533,10 @@ export class MeshDevicesUi {
     log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }) });
     return r;
   }
-  private async moveEmptyHere(chatId: string): Promise<MeshContinueResult> {
-    const r = await this.#svc.moveChatTo(this.#svc.status().deviceId, chatId, false, undefined, { start: true });
+  private async moveEmptyHere(req: MeshContinueRequest, chatId: string, model: string | undefined, provider: string | undefined): Promise<MeshContinueResult> {
+    if (req.talkOnly === true) await this.#svc.noteProjectAnswered(chatId);
+    const talk = req.talkOnly === true || await this.#svc.projectAnswered(chatId);
+    const r = await this.#svc.moveChatTo(this.#svc.status().deviceId, chatId, false, model, { start: true, ...(provider ? { provider } : {}), ...(talk ? { talk: true } : {}) });
     return r.ok ? { ok: true, sessionId: chatId.slice(chatId.indexOf(':') + 1), started: true } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
   private async continueHereNow(req: MeshContinueRequest): Promise<MeshContinueResult> {
@@ -549,8 +551,20 @@ export class MeshDevicesUi {
     if (!chatId) return fail('chat-not-found');
     if (svc.chatNeedsUpdate?.(chatId)) return fail('update-needed');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
+    // a model picked here is kept for this chat, so the questions that follow are asked and answered about it
+    const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
+    const builtIn = byKind(kindOfChatId(chatId), { 'claude-code': false, native: true, antigravity: false });
+    const alias = !builtIn && plainModel(req.model) ? req.model : undefined;
+    if (pick && builtIn) await svc.chooseModel(chatId, pick);
+    else if (alias) await svc.chooseModel(chatId, { modelId: alias });
     // WHY a chat with nothing said is moved by the engine and started by it: there is no file for the window's own resume to open
-    if (await svc.nothingSaid?.(chatId)) return this.moveEmptyHere(chatId);
+    if (await svc.nothingSaid?.(chatId)) {
+      // WHY asked first: the folder such a chat works in is known only to the device that has it open, and arrives with its answer
+      await svc.moveChatTo(svc.status().deviceId, chatId, true);
+      const listed = (await svc.chats()).find((r) => r.chatId === chatId);
+      if (req.talkOnly !== true && listed && await svc.projectNeedsSync(listed) && !(await svc.projectAnswered(chatId))) return fail('project-missing');
+      return this.moveEmptyHere(req, chatId, pick?.modelId ?? alias, pick?.providerId);
+    }
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
@@ -559,9 +573,6 @@ export class MeshDevicesUi {
     // WHY `restricted` counts as missing (R5, live: after a declined folder question the chat was never reopened, because with the project here this call only answers where to resume it): the person's chat is put back as it was, without files
     const projectMissing = req.restricted === true || (!!before?.cwd && !(await svc.projectIsHereFor(before.cwd)));
     // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
-    const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
-    const builtIn = byKind(kindOfChatId(chatId), { 'claude-code': false, native: true, antigravity: false });
-    if (pick && builtIn) await svc.chooseModel(chatId, pick);
     // WHY before anything moves: a built-in chat whose model this device lacks is asked about while the chat still runs where it was, so Cancel leaves it there; asked before the project, so nothing is copied for a chat that then cannot start
     if (builtIn && before && !before.isThisDevice && (await svc.bindingHere(chatId, pick)).state === 'missing') return fail('model-missing');
     if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) {
@@ -580,7 +591,7 @@ export class MeshDevicesUi {
     if (before && !before.isThisDevice) this.#cameFrom.set(chatId, before.device);
     const filesOn = this.#filesOn.get(chatId) ?? null;
     // WHY the device the chat runs on gives it away when it is on (only it knows the last line, and whether a reply is being written there). "Continue here" alone takes a chat: the device is off, or nobody runs it.
-    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, pick?.modelId, { ...(pick ? { provider: pick.providerId } : {}), start: false, talk: projectMissing }) : null;
+    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, pick?.modelId ?? alias, { ...(pick ? { provider: pick.providerId } : {}), start: false, talk: projectMissing }) : null;
     // WHY 'offline' takes it here after all: nothing could even be sent to that device, so it is silent AND not connected, whatever the list still showed
     if (before && asked && !(!asked.ok && asked.reason === 'offline')) {
       const r = asked;
@@ -627,7 +638,7 @@ export class MeshDevicesUi {
     // WHY the local folder: a project that was copied here is resumed at this device's own place for it
     const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
     const own = builtIn ? await svc.bindingHere(chatId, pick) : null;
-    const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: f.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } : undefined;
+    const resume = f && cwd ? { projectSlug: defaultProjectFolder(f.runtime, cwd)!, projectPath: cwd, provider: providerOfKind(f.runtime), model: (await svc.pickedModel?.(chatId)) ?? f.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
@@ -764,14 +775,17 @@ export class MeshDevicesUi {
   async moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult> {
     const t = await this.moveTarget(req, true);
     if ('failure' in t) return { ok: false, failure: t.failure };
-    const row = (await this.#svc.chats()).find((r) => r.chatId === t.chat);
+    let row = (await this.#svc.chats()).find((r) => r.chatId === t.chat);
     // WHY no question to the device when it is this one: bringing a chat here asks nobody; the engine checks it itself
     // WHY bringing a chat HERE asks only the device it runs on ("is a reply running?"): the engine's own take-over checks the rest
     let asked: { ok: boolean; reason?: string };
     const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
     const answered = await this.#svc.projectAnswered(t.chat);
+    const model = pick?.modelId ?? (plainModel(req.model) ? req.model : undefined);
     const wish = { ...(pick ? { provider: pick.providerId } : {}), ...(answered ? { talk: true } : {}) };
-    const r = pick || answered ? await this.#svc.moveChatTo(t.target.id, t.chat, true, pick?.modelId, wish) : await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    const r = model || answered ? await this.#svc.moveChatTo(t.target.id, t.chat, true, model, wish) : await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    // WHY read again: a chat with nothing said has its folder only once that question has been answered
+    if (row && !row.project) row = (await this.#svc.chats()).find((x) => x.chatId === t.chat);
     // WHY only what the running device says when the chat would come HERE: this device's own project and model cases have their own screens
     asked = t.target.isThis && !r.ok && !['reply-running', 'message-waiting', 'chat-checking', 'busy', 'error'].includes(r.reason) ? { ok: true } : r;
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
@@ -783,8 +797,11 @@ export class MeshDevicesUi {
       const why = await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: a failed check claims nothing; the takeover's own checks still run */);
       if (why === 'signed-out' || why === 'claude-missing' || why?.startsWith('agy-')) refuses = why;
       else if (row?.runtime === 'native' && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
+      else if (row?.runtime === 'claude-code' && why === 'model-missing') refuses = why;
     }
     if (!refuses && projectMissingHere && t.target.isThis && row?.runtime === 'native' && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
+    // (with the project missing too, the model is still asked first: the project window cannot ask it)
+    if (!refuses && projectMissingHere && t.target.isThis && row?.runtime === 'claude-code' && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: claims nothing */)) === 'model-missing') refuses = 'model-missing';
     const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;
     return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row && !answered && await this.#svc.projectNeedsSync(row), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
@@ -793,10 +810,8 @@ export class MeshDevicesUi {
     log('INFO', 'Mesh', 'move pressed');
     const t = await this.moveTarget(req);
     if ('failure' in t) { log('INFO', 'Mesh', 'move answered', { ok: false, reason: t.failure.reason }); return { ok: false, failure: t.failure }; }
-    // WHY only a plain short alias reaches the engine: it is a model name typed into a request frame, never a path or a command
-    const plain = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9._:/[\]-]{1,80}$/.test(s);
-    const pick = plain(req.binding?.providerId) && plain(req.binding?.modelId) ? req.binding : undefined;
-    const model = pick ? pick.modelId : plain(req.model) ? req.model : undefined;
+    const pick = plainModel(req.binding?.providerId) && plainModel(req.binding?.modelId) ? req.binding : undefined;
+    const model = pick ? pick.modelId : plainModel(req.model) ? req.model : undefined;
     if (req.talk) await this.#svc.noteProjectAnswered(t.chat);
     const talk = req.talk || await this.#svc.projectAnswered(t.chat);
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}) });
@@ -968,6 +983,8 @@ export class MeshDevicesUi {
 }
 
 /** A target's named refusal (or the asker's own `offline` / `no-answer`) as the engine's failure reasons. */
+/** WHY only a plain short alias reaches the engine: it is a model name typed into a request frame, never a path or a command. */
+const plainModel = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9._:/[\]-]{1,80}$/.test(s);
 function moveFailure(reason: string, detail?: string): MeshFailure {
   switch (reason) {
     case 'offline': return { reason: 'device-offline' };

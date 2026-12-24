@@ -30,6 +30,7 @@ import {
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
+import { sessionOpsWhenReady } from './session';
 import { MESH_CHAT_KINDS } from '../../shared/mesh-chat-kind';
 import { isVisitor, refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
 import { originalFileName } from '../../shared/upload-name';
@@ -56,11 +57,24 @@ const phoneFolderGate = async (p: { projectRoot?: unknown } | undefined, ctx: Ma
 const readFailure = (e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) });
 const badRequest = { ok: false, error: 'bad-request' };
 
+/** The Mesh chat a tab of a chat another device runs shows ("kind:id"). Null: that is not known. */
+const watchedChatOf = (sessionId: string): string | null => activeMeshUi()?.chatOfVersion(remoteChats()?.versionOf(sessionId) ?? '') ?? null;
+
 /** A Claude Code session's conversation id when it differs from its desktop id. */
 const conversationIdFor = (ctx: MainChannelCtx, id: string): string | undefined => {
+  // a watched tab is named by the OTHER device's session id: its files are filed under the chat's own id, which outlives that session
+  if (remoteChats()?.owns(id)) { const chat = watchedChatOf(id); const own = chat?.slice(chat.indexOf(':') + 1); return own && own !== id ? own : undefined; }
   const mapped = ctx.runtime?.sessionState.sessionIdMap.get(id);
   return mapped && mapped !== id ? mapped : undefined;
 };
+
+/** A chat another device runs is listed from ONE folder of this device: its synced copy of that chat's project. WHY: the other device's own folder path may also exist here, holding different files. */
+async function mayList(sessionId: string, projectRoot: string): Promise<boolean> {
+  if (!remoteChats()?.owns(sessionId)) return true;
+  const chat = watchedChatOf(sessionId);
+  const copy = chat ? await activeMeshUi()?.watchedFiles(chat, []) : undefined;
+  return !!copy?.ok && canonicalize(copy.folder, null) === canonicalize(projectRoot, null);
+}
 
 /** Include/exclude entries are stored as canonical ABSOLUTE paths; FilesTab passes either kind. */
 const toCanonicalAbs = (projectRoot: string, p: string): string => {
@@ -84,8 +98,7 @@ async function withAttachedCopy<T extends object>(ctx: MainChannelCtx, root: unk
 /** The ids the chat in a window may be kept under in the Mesh. Undefined: the asker named none. */
 function chatsOf(ctx: MainChannelCtx, sessionId: unknown): string[] | undefined {
   const ui = activeMeshUi(); if (!ui || typeof sessionId !== 'string' || !sessionId) return undefined;
-  const watched = remoteChats();
-  if (watched?.owns(sessionId)) { const chat = ui.chatOfVersion(watched.versionOf(sessionId) ?? ''); return chat ? [chat] : []; }
+  if (remoteChats()?.owns(sessionId)) { const chat = watchedChatOf(sessionId); return chat ? [chat] : []; }
   const id = sessionId.replace(/^preview:/, '');      // a saved chat being read
   return MESH_CHAT_KINDS.map((kind) => ui.chatKeyFor(kind, conversationIdFor(ctx, id) ?? id));
 }
@@ -98,15 +111,22 @@ export const artifactsChannels: MainChannelDef[] = [
   // ── Reads ────────────────────────────────────────────────────────────────────
 
   defineChannel({
-    name: IPC.ARTIFACTS_LIST_SESSION, kind: 'handle',
+    name: IPC.ARTIFACTS_LIST_SESSION, kind: 'handle', peerAllowed: true, scope: 'session', watched: 'watch-call',
     remoteOnError: readFailure,
     // records: true — a session's own folder counts.
     remoteGuard: async (p, ctx) => {
       if (typeof p?.sessionId !== 'string') return badRequest;
+      // (a paired device watching the chat names no folder: the handler takes it from the session)
+      if (ctx.peer) return undefined;
       return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true })) ?? undefined;
     },
-    // WHY an empty list for a chat another device runs (a second line behind the window's own check): its id and folder are that device's, so this device's sidecar must not be read for them.
-    handler: ({ sessionId, projectRoot }, ctx) => remoteChats()?.owns(sessionId) ? { ok: true, artifacts: [] } : listSessionFiles(sessionId, projectRoot, conversationIdFor(ctx, sessionId)),
+    handler: async ({ sessionId, projectRoot }, ctx) => {
+      if (ctx.peer) {
+        const own = (await sessionOpsWhenReady(ctx)).sessionManager.getSession(sessionId)?.cwd;
+        return own ? listSessionFiles(sessionId, own, conversationIdFor(ctx, sessionId)) : { ok: true, artifacts: [] };
+      }
+      return (await mayList(sessionId, projectRoot)) ? listSessionFiles(sessionId, projectRoot, conversationIdFor(ctx, sessionId)) : { ok: true, artifacts: [] };
+    },
   }),
 
   // Tracked sidecar records only (no disk discovery). Tombstones ARE returned; callers filter.

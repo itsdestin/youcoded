@@ -42,7 +42,7 @@ import { raiseNotice, raiseCommandNotHere } from './state/raise-notice';
 import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand } from './state/claude-control';
 import { reportFailure } from './utils/report-failure';
-import { getWatchState, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
+import { getWatchState, isWatchedChat, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
 import { chooseAfterDestroyedHere } from './state/swap-tab';
 import { noteStarted, noteEnded, syncTabs, shareDraft, claimDraftForChat } from './state/chat-draft';
 import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
@@ -398,7 +398,7 @@ function AppInner() {
         for (const info of held) dispatch({ type: 'SESSION_INIT', sessionId: info.id });
       },
       (tabId, info, detach) => pendingAdmitRef.current(tabId, info, detach),
-      (info) => { void window.claude.session.destroy(info.id); });
+      (info) => { void window.claude.session.destroy(info.id, { only: 'running' }); });
   }
   useEffect(() => () => pendingRef.current?.dispose(), []);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -1798,6 +1798,11 @@ function AppInner() {
     return () => window.removeEventListener('youcoded:carry-draft', onCarry);
   }, [finishHandOver]);
 
+  // A view that became the chat running here, under the same tab id: what the tab shows came from the view, so it is filled again from this computer
+  useEffect(() => window.claude.session.onWatchState?.((e: { sessionId: string; state: string }) => {
+    if (e.state === 'closed' && registry.has(e.sessionId)) void firstPages.refill(e.sessionId, { fresh: true });
+  }), [firstPages, registry]);
+
   // Mesh "Continue here" from a watched chat's strip (WatchChat.tsx). WHY its own event and not youcoded:resume-session: the strip must be told whether the local chat
   // started, and must close the watched copy only after it did. A failed resume leaves the watched copy as the person's only view of the chat; session:destroy on a
   // watched id just closes the watch (ipc/session.ts), and WITHOUT userClose it tells no other device anything (this is "Continue here", not the person closing the chat). The resume itself is the same handleResumeSession call the Resume list makes.
@@ -1812,6 +1817,8 @@ function AppInner() {
       const chat = `${meshKindOf(d.provider)}:${d.claudeSessionId}`;
       let kept = false;
       let carriedWords: { text: string; paths: string[] } | null = null;
+      // WHY read before the start: what "Continue here" replaces is usually a view of another device, and main drops the view as soon as the chat runs here, when a built-in chat's id means the new session
+      const replaces = d.replaceSessionId && isWatchedChat(d.replaceSessionId) ? 'view' as const : 'running' as const;
       if (d.replaceSessionId) {
         const draft = inputBarRef.current?.readDraftPayload(d.replaceSessionId) ?? { text: '', attachments: [] };
         kept = keepDraftForReplace(switchStashRef.current, chat, draft, d.replaceSessionId, openSessionIdRef.current);
@@ -1835,7 +1842,7 @@ function AppInner() {
           // once more by itself: what may pass does; the first program has ended, so there are never two
           if (exited) { started = await start(); exited = !started || await exitedAtOnce(); }
         }
-        if (started && d.replaceSessionId && !same && !exited) void window.claude.session.destroy(d.replaceSessionId); else unkeep();
+        if (started && d.replaceSessionId && !same && !exited) void window.claude.session.destroy(d.replaceSessionId, { only: replaces }); else unkeep();
         if (exited) { setSessionId(d.replaceSessionId!); carriedWords = null; }
         if (same) carriedWords = null;
         // WHY noted: if the program exits at once, the new tab goes and the carried words would go with it (mesh/confirm-started.ts puts them back)
@@ -1864,7 +1871,7 @@ function AppInner() {
           const cur = openSessionIdRef.current;
           switchStashRef.current.set(chat, { ...draft, oldId, restoreTo: cur !== oldId ? cur : null });
         },
-        destroy: (id) => window.claude.session.destroy(id),
+        destroy: (id) => window.claude.session.destroy(id, { only: 'running' }),
         // the new chat is "started" once Claude Code ran its first hook (its folder-trust question is behind it); gone or destroyed first = it was declined
         started: async () => {
           for (;;) {
@@ -1876,7 +1883,7 @@ function AppInner() {
             await new Promise((r) => setTimeout(r, 1000));
           }
         },
-        discardNew: async () => { if (newTabId) await window.claude.session.destroy(newTabId); },
+        discardNew: async () => { if (newTabId) await window.claude.session.destroy(newTabId, { only: 'running' }); },
         resume: () => handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider),
         // WHY restricted + started (R5, live: a declined folder question ended the chat for good): with the project here, a plain call only says where to resume; `restricted` makes the engine start the chat again WITHOUT the project, and only a real start counts as put back
         reopenRestricted: (chat) => reopenRestrictedChat(chat, window.claude.mesh as never, (c) => void import('./components/mesh/project-copy-actions').then((m) => m.showChatHere(c))),
@@ -2230,7 +2237,7 @@ function AppInner() {
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
     // WHY (review 5): a tab whose session the engine already ended (a chat that moved away and whose replacement was never named) is only a leftover view. Closing it must NOT say "the person closed this chat" to their other devices (userClose would close the chat on the device now running it),
     // and the engine has no session to send an end-of-tab event for, so it is removed here. No close prompt: nothing is running in it.
-    if (closeLeftoverTab(id, { destroy: (x) => window.claude.session.destroy(x), removeLocally: removeSessionLocally, chat: movedChatOfRef.current.get(id) })) return;
+    if (closeLeftoverTab(id, { destroy: (x) => window.claude.session.destroy(x, { only: 'running' }), removeLocally: removeSessionLocally, chat: movedChatOfRef.current.get(id) })) return;
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
       lastClosedRef.current = { id, name };

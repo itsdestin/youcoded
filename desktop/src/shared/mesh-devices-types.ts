@@ -293,7 +293,9 @@ export type MeshContinueRequest = { chatId?: string; version?: string;
   /** Asked AFTER the window resumed the chat, with the session id the answer named: did it come up? If it exited at once the chat is given back and the answer is `cannot-start`. Nothing else happens. */
   startedSession?: string;
   /** A built-in chat whose own model this device lacks: the one the person picked here. */
-  binding?: { providerId: string; modelId: string } };
+  binding?: { providerId: string; modelId: string };
+  /** The same for a Claude Code chat: the picked model's short name. */
+  model?: string };
 /** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
 export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native' | 'antigravity'; model: string | null; /** Built-in chats: the chat's own model on this device. Absent = this device lacks it, the window asks. */ binding?: { providerId: string; modelId: string } }
 export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget; /** The engine already started the chat here (talk-only): the window must NOT resume it again. */ started?: true } | { ok: false; failure: MeshFailure };

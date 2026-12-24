@@ -127,7 +127,7 @@ describe('moving a chat that runs here to another device', () => {
   });
   it('Enable sync copies the project on the OTHER device and moves the chat only once it is there', async () => {
     const { fetchProjectFacts, fetchProject } = await projectWindow({ targetRefuses: 'project-missing' })();
-    expect(fetchProjectFacts).toHaveBeenCalledWith({ chatId: 'claude-code:abc', to: 'phone' });
+    await waitFor(() => expect(fetchProjectFacts).toHaveBeenCalledWith({ chatId: 'claude-code:abc', to: 'phone' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Enable sync/ })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /Enable sync/ }));
     expect(await screen.findByText(/is not stored on Phone\./)).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe('moving a chat that runs here to another device', () => {
     await pick();
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
-    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
     expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone' });
     expect(openChat).toHaveBeenCalledWith('claude-code:abc');
     expect(openChat.mock.invocationCallOrder[0]).toBeLessThan(destroy.mock.invocationCallOrder[0]);
@@ -155,7 +155,7 @@ describe('moving a chat that runs here to another device', () => {
     expect(await screen.findByText(/too big/)).toBeInTheDocument();
     expect(destroy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Try again/ }));
-    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
     expect(moveChat).toHaveBeenCalledTimes(2);
   });
   it.each(['chat-checking', 'target-busy', 'chat-arriving'] as const)('%s is a wait: the move is asked again by itself, with no Try again', async (reason) => {
@@ -166,7 +166,7 @@ describe('moving a chat that runs here to another device', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
-    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
     expect(moveChat).toHaveBeenCalledTimes(2);
   });
   it('devices still comparing before the move is pressed do not turn the popup into an OK-only refusal', async () => {
@@ -217,7 +217,7 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     expect(moveChat).toHaveBeenCalledTimes(1); expect(destroy).not.toHaveBeenCalled();   // still refused: stays waiting, no failure box
     expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
-    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
     expect(moveChat).toHaveBeenCalledTimes(2); expect(openChat).toHaveBeenCalledWith('claude-code:abc');
   });
   it('OK closes the popup but the move stays waiting; reopening shows the wait; Cancel from there drops it and nothing ever moves', async () => {
@@ -248,7 +248,7 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     expect(await screen.findByText(WAITS)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
-    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
   });
   it('a different refusal while waiting ends the wait and is shown as the standard error (the chat stays where it was)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

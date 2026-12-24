@@ -186,7 +186,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const thisDevice = rows?.find((d) => d.isThis);
   const host = rows?.find((d) => d.id === watch.hostDevice)?.name ?? T.otherDevice;
   // the engine started the chat here itself: the watched copy is closed in its place (a plain close of the watch; nothing is told to the other devices), and the new chat appears as any started chat does
-  const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); } }, [sessionId]);
+  const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); } }, [sessionId]);
   // WHY every refusal goes to the app's own notice, signed-out with its Sign in again action (U6): the engine's sentence for it is about the OTHER device, and here it is this one
   const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => reportContinueFailure(failure, 'WatchChat.talkOnlyOffer'), []);
   const closeOffer = useCallback(() => setOffer(null), []);

@@ -23,7 +23,7 @@ import { raiseNotice } from './raise-notice';
 import { appendDraft, isGone, tabShowing } from './chat-draft';
 import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
-import { onLateDelivered } from './watch-state';
+import { isWatchedChat, onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
 import { noteSendRefused } from './send-refusal-log';
 import { rememberMySend } from './take-back';
@@ -150,6 +150,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     rememberMySend(request.payload.sendId,request.payload.originalText,request.payload.attachments); // a Stop may hand these words back
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
+    if (result.status === 'queued' && result.duplicate) undraw(); // the running device had it already: the chat shows its one copy
     if (result.status === 'queued') {clearNotSent(o.sessionId);clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
     if (result.status === 'unavailable') throw new QueueSendNotice(MESSAGE_UNSURE, true);
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
@@ -326,6 +327,7 @@ async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<Nativ
     return { status: 'unsure', sendId };
   }
   if (!result || result.status === 'failed') { dropRow(); return { status: 'failed', result, sendId }; }
+  if (result.status === 'queued' && result.duplicate) { dropRow(); return { status: 'sent', sendId }; }
   // WHY settle, not drop: dropping on the answer left NO bubble if the recorded line had not been drawn yet (batched, or a slow remote screen).
   // If the line already took the row this is a no-op; if not, the row becomes the pending bubble and the line confirms it when it arrives.
   o.dispatch({ type: 'QUEUED_MESSAGE_SETTLED', sessionId: o.sessionId, queueId, sendId, content: o.content, timestamp: Date.now(), attachments: o.paths });
@@ -486,7 +488,9 @@ export function sendAgain(args: {
   const notify = args.onToast ?? announce;
   if (window.claude.session.canSend?.() === false) { notify('Not connected — the original message is still here.'); return; }
   const { ptyText, paths } = splitSentContent(args.content, args.attachments);
-  const base: OutgoingSend = { sessionId: args.sessionId, provider: args.provider, ptyText, content: args.content, paths, dispatch: args.dispatch, replaceSendId: args.sendId };
+  const base: OutgoingSend = { sessionId: args.sessionId, provider: args.provider, ptyText, content: args.content, paths, dispatch: args.dispatch, replaceSendId: args.sendId,
+    // WHY the SAME id for a chat another device runs: that device may have the message although this one never heard so, and takes each id once
+    ...(isWatchedChat(args.sessionId) ? { sendId: args.sendId } : {}) };
   if (sendsThroughNativeChannel(args.provider)) {
     const key = JSON.stringify([args.sessionId, args.sendId]);
     if (pendingRetries.has(key)) return;

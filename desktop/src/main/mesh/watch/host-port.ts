@@ -82,6 +82,10 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       if (!chat) return null;
       return sessionOf(version) ? d.hostEntryOfChat(chat) : null;
     },
+    openKeyOf(version) {
+      const s = sessionOf(version);
+      return s ? `${s.sessionId}|${s.app.instanceOf?.(s.sessionId) ?? ''}` : null;
+    },
     terminal(version) {
       const s = sessionOf(version);
       return s?.app.terminalScreen?.(s.sessionId) ?? null;
@@ -150,6 +154,7 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
         // the pick names a card; the running device finds the card by its own session and id (an answer from another device can never reach another chat's card)
         'prompt:answer': () => ({ sessionId: id, request: p.request }),
         'session:get-meta': () => ({ sessionId: id }),
+        'artifacts:list-session': () => ({ sessionId: id }),
         'session:set-flag': () => ({ sessionId: id, flag: p.flag, value: p.value }),
         'session:set-tag': () => ({ sessionId: id, tagId: p.tagId, value: p.value }),
         'session:set-note': () => ({ sessionId: id, note: p.note }),

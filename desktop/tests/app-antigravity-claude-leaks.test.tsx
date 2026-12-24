@@ -166,7 +166,7 @@ describe('the Antigravity side state of a chat', () => {
     act(() => push({ sessionId: AGY_ID, update: { kind: 'mode', currentModeId: 'accept-edits' } }));
     act(() => push({ sessionId: AGY_ID, update: { kind: 'usage', used: 1, size: 2 } }));
     expect(getAgySide(AGY_ID).modeId).toBe('accept-edits');
-    await act(async () => { await window.claude.session.destroy(AGY_ID); });
+    await act(async () => { await window.claude.session.destroy(AGY_ID, { userClose: true }); });
     expect(getAgySide(AGY_ID).modeId).toBeUndefined();
     expect(getAgySide(AGY_ID).usage).toBeUndefined();
   });
@@ -257,7 +257,7 @@ describe('a failed Antigravity start or resume keeps the computer\'s own words',
     await startFromMenu();
     await waitFor(() => expect(document.body.textContent).toMatch(/Antigravity couldn't open this chat\./));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' })); // the notice is app-wide; only the in-place error could come back
-    await act(async () => { await window.claude.session.destroy(AGY_ID); });
+    await act(async () => { await window.claude.session.destroy(AGY_ID, { userClose: true }); });
     await waitFor(() => expect(document.querySelector('[data-chat-session-id]')).toBeNull()); // no chat left: the empty screen is showing
     expect(screen.queryByText(/Antigravity couldn't open this chat\./)).toBeNull();
   });
