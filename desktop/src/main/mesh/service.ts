@@ -277,7 +277,10 @@ const HELD_WAIT_MS = 8_000;
 const NEWS_STEP_MS = 250;
 /** How long a yes to "can you run it" counts for starting the chat by itself. */
 const READY_MS = 120_000;
-const SIDE_FILES_WAIT_MS = 10_000;
+/** How long a moved chat's start waits for the files beside it before going on without them: the screen's own "still arriving" limit (continue-wait.ts). */
+const SIDE_FILES_LIMIT_MS = 5 * 60_000;
+/** How long one answer waits for them before saying "not yet": inside the time the asking device listens (move-chat.ts). */
+const SIDE_FILES_ANSWER_MS = 30_000;
 const CLOSED_PREFIX = 'closed:';
 const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
@@ -1938,7 +1941,9 @@ export class MeshService {
           await this.onControlChanged(chat);
           // a move is a person's press: a copy left open here must not keep the chat waiting for it to close
           if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
-          await this.sideFilesBeforeStart(chat, from);
+          const inPlace = await this.sideFilesBeforeStart(chat, SIDE_FILES_ANSWER_MS, { entry, from });
+          // WHY the "can you run it" yes is counted from now: the asker asks again, and that start is still the one it expects
+          if (!inPlace && wish.start) { if (this.#readyFor.has(chat)) this.#readyFor.set(chat, this.now()); return { ok: false, reason: 'chat-checking' }; }
           const yes = this.#readyFor.get(chat); this.#readyFor.delete(chat);
           // WHY only after a recent yes: a hand-over that arrives long after it was asked for must not start a program nobody is expecting; the chat starts when opened
           if (!wish.start || yes === undefined || this.now() - yes > READY_MS) return { ok: true };
@@ -1951,6 +1956,8 @@ export class MeshService {
           if (!(e instanceof Error && e.message.startsWith('already-host'))) return { ok: false, reason: refusalOf(e) };
         }
         if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
+        // (a press that follows a hand-over whose files are still coming: the screen shows "still arriving" and asks again)
+        if (wish.start && !(await this.sideFilesBeforeStart(chat, HELD_WAIT_MS))) return { ok: false, reason: 'chat-arriving' };
         return wish.start ? start(chat, selfHex, wish) : { ok: true };
       },
     };
@@ -1975,13 +1982,26 @@ export class MeshService {
     const f = this.#startFailed.get(chat);
     return f ? { ...f, version: (await this.hostChange.decision(chat)).main ?? '' } : null;
   }
-  /** Helpers' work and attachments, fetched before the program starts. It goes on without them after a while: the start must answer within the time the other device listens. */
-  private async sideFilesBeforeStart(chat: string, from: string): Promise<void> {
-    const stop = new AbortController(); const t = this.#clock.setTimeout(() => stop.abort(), SIDE_FILES_WAIT_MS);
-    try {
-      const r = await this.fetchSideFiles(chat, from, { signal: stop.signal });
-      if (!r.ok) this.o.log('move-side-files-missing', { reason: r.reason, files: r.missing.files });
-    } catch (e) { this.o.log('move-side-files-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); /* benign: the chat runs without them */ } finally { t.cancel(); }
+  /** Fetches of the files beside a chat that a start is waiting for, by chat; `entry` is the hand-over that began it. */
+  readonly #sideComing = new Map<string, { entry: string; done: boolean; gone: Promise<void> }>();
+  /** Helpers' work and attachments, fetched before the program starts. False: still coming, so the start waits; after the limit it goes on without them. */
+  private async sideFilesBeforeStart(chat: string, waitMs: number, began?: { entry: string; from: string }): Promise<boolean> {
+    let coming = this.#sideComing.get(chat);
+    // WHY one fetch for every press of one hand-over: asking again must not start it over, nor wait a second limit
+    if (began && coming?.entry !== began.entry) {
+      const stop = new AbortController(); const t = this.#clock.setTimeout(() => stop.abort(), SIDE_FILES_LIMIT_MS);
+      const next = { entry: began.entry, done: false, gone: Promise.resolve() };
+      next.gone = this.fetchSideFiles(chat, began.from, { signal: stop.signal })
+        .then((r) => { if (!r.ok) this.o.log('move-side-files-missing', { reason: r.reason, files: r.missing.files }); })
+        .catch((e) => { this.o.log('move-side-files-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); /* benign: the chat runs without them */ })
+        .finally(() => { next.done = true; t.cancel(); });
+      this.#sideComing.set(chat, coming = next);
+    }
+    if (!coming || coming.done) return true;
+    let t: { cancel(): void } | undefined;
+    await Promise.race([coming.gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, waitMs); })]);
+    t?.cancel();
+    return coming.done;
   }
   /** Chats this device was ASKED to start without their project ("Talk here; files stay there"), with the name of the device the files are on (null: not known). Only for the length of one start. */
   readonly #talkAsked = new Map<string, string | null>();
