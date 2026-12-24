@@ -2716,6 +2716,7 @@ function AppInner() {
         // Project View closes first, as it always has, so whatever the resume
         // shows (the chat, a take-over prompt) is not under it.
         onResumeConversation={(...args) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); return handleResumeSession(...args); }}
+        onResumeElsewhere={(chat, watch) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); void openWhereItRuns(chat, watch ? (c) => window.claude.mesh?.openChat?.(c) ?? Promise.resolve(undefined) : undefined, () => setResumeRequested(true)); }}
         defaultModel={sessionDefaults.model}
         defaultSkipPermissions={sessionDefaults.skipPermissions}
         settingsOpen={settingsOpen}

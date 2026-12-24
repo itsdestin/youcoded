@@ -66,6 +66,7 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
   // Large files not on this device (main/mesh/files/large-fetch.ts). Window-only like the rest.
+  defineChannel({ name: IPC.MESH_WATCHED_FILES, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.watchedFiles(String(req?.chatId ?? ''), Array.isArray(req?.paths) ? req.paths.filter((p): p is string => typeof p === 'string').slice(0, 2000) : []), { ok: false as const }) }),
   defineChannel({ name: IPC.MESH_PROJECT_FILES, kind: 'handle', remoteAllowed: false, handler: ({ folder }) => live((ui) => ui.projectFiles(String(folder ?? '')), OFF) }),
   defineChannel({ name: IPC.MESH_PROJECT_FILE_GET, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('get', String(folder ?? ''), String(file ?? '')), { ok: false }) }),
   defineChannel({ name: IPC.MESH_PROJECT_FILE_STOP, kind: 'handle', remoteAllowed: false, handler: ({ folder, path: file }) => live((ui) => ui.projectFile('stop', String(folder ?? ''), String(file ?? '')), { ok: false }) }),

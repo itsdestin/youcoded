@@ -2136,6 +2136,7 @@ describe('NativeSessionHost', () => {
       host.send(id, 'second');
       host.holdsDelivery = () => true;
       await waitForTurnComplete(host, 1);
+      // settle: a wrong send of the waiting message would happen by now
       await new Promise((r) => setTimeout(r, 50));
       expect(host.queuedMessagesFor(id).map((q) => q.content)).toEqual(['second']);
     });
@@ -2154,6 +2155,7 @@ describe('NativeSessionHost', () => {
       await holdSecond();
       host.send(id, 'third');
       await waitForTurnComplete(host, 1);
+      // settle: the held message must still be waiting after the later one has gone
       await new Promise((r) => setTimeout(r, 50));
       expect(words()).toEqual([['second', true]]);
       expect(host.sendQueuedNow(id, host.queuedMessagesFor(id)[0].queueId)).toBe(true);

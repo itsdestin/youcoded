@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { listPastSessions } from './session-browser';
+import { pastChatsByProject } from './mesh-lists';
 import { ccProjectSlug, nativeStoreSlug } from './slug-encoding';
 import type { PastSession } from '../shared/types';
 
@@ -20,5 +20,5 @@ export async function projectChatSlugs(projectPath: string): Promise<Set<string>
 
 export async function listProjectConversations(projectPath: string): Promise<PastSession[]> {
   const slugs = await projectChatSlugs(projectPath);
-  return (await listPastSessions()).filter((s) => slugs.has(s.projectSlug));
+  return (await pastChatsByProject()).filter((c) => slugs.has(c.slug)).map((c) => c.row);
 }

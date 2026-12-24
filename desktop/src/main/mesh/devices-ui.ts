@@ -17,7 +17,8 @@ import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import { placeInCopy } from './files/chat-copy';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -618,6 +619,16 @@ export class MeshDevicesUi {
       if (withProblem.length > 0) { try { for (const c of await svc.projectChats()) chats.set(c.id, c.chatIds); } catch (cause) { reportFailure({ what: 'read which chats belong to the projects with sync problems', cause, where: 'mesh.syncProblems' }); } }
       return { ok: true, canResetup: true, projects: withProblem.map((r) => ({ project: r.id, name: path.basename(r.folder) || r.folder, folder: r.folder, items: r.attention, chatIds: chats.get(r.id) ?? [] })) };
     } catch (cause) { reportFailure({ what: 'read which projects have sync problems', cause, where: 'mesh.syncProblems' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
+  async watchedFiles(chatId: string, paths: string[]): Promise<MeshWatchedFilesResult> {
+    try {
+      const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+      if (!f?.cwd || !(await this.#svc.projectIsHereFor(f.cwd))) return { ok: false };
+      const folder = await this.#svc.localProjectFolder(f.cwd);
+      // WHY only a synced project: a folder of this device that merely has the same place is not this chat's files
+      if (!(await this.#svc.missingAt(folder))) return { ok: false };
+      return { ok: true, folder, files: await placeInCopy(folder, f.cwd, paths) };
+    } catch (cause) { reportFailure({ what: "find this device's copy of a watched chat's files", cause, where: 'mesh.watchedFiles' }); return { ok: false }; }
   }
   async projectFiles(folder: string): Promise<MeshProjectFilesResult> {
     try {
