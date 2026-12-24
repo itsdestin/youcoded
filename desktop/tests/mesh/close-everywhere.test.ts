@@ -89,7 +89,7 @@ describe('only the person\'s own close travels (the default is: it does not)', (
       'components/mesh/StuckStrip.tsx:local',       // "Send back": only this device's tab, replaced by the watch of the device it went to
       'components/mesh/WatchChat.tsx:local',        // "Continue on this device" (project missing): the engine started the chat HERE, so only this device's watching copy closes. WHY local: it must NOT close the chat on the person's other devices (the host still has it; the person did not close it)
       'hooks/usePhoneSessionActions.ts:travels',    // the session dropdown / tab X / close prompt / a phone
-    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local'] : x === 'components/mesh/MoveChat.tsx:local' ? [x, x] : [x])).sort());
+    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local'] : x === 'components/mesh/MoveChat.tsx:local' ? [x, x, x] : [x])).sort());
   });
 });
 

@@ -1729,7 +1729,11 @@ export class MeshService {
         if (wish.talk) { const why = await this.talkOnlyPreflight(chat); if (why) return why; }
         else {
           // WHY a missing project folder refuses by name: the chat would be run by a device that cannot work where it was working
-          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project))) return 'project-missing';
+          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project))) {
+            // the model is asked about FIRST, so nothing is copied for a chat that then cannot start
+            const also = await moveHost()?.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: wish.model ?? row.model, provider: wish.prov, talkOnly: true });
+            return also === 'model-missing' ? also : 'project-missing';
+          }
           // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit"): sign-in and model are only known to the app
           const refusal = await moveHost()?.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: wish.model ?? row.model, provider: wish.prov });
           if (refusal) return refusal;
@@ -2116,6 +2120,12 @@ export class MeshService {
     return this.#files!.large.stopOne(id, rel);
   }
   projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
+  /** Is this chat's project a folder here that COULD be kept in step and is not? False while project files are off, and for a folder that is never shared (the home folder): there would be nothing to offer. */
+  async projectNeedsSync(row: ChatRow): Promise<boolean> {
+    if (!this.#files || !row.project) return false;
+    const local = path.resolve(await this.localProjectFolder(row.project) ?? row.project);
+    return !this.#sharedFolders.has(local) && (await this.shareVerdict(local, row)).ok;
+  }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);

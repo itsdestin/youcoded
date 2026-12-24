@@ -14,6 +14,7 @@ import { SendAwayOffer } from './SendAwayOffer';
 import { followCopyThere } from './copy-there';
 import { setSwitching } from '../../state/project-copy';
 import { deviceNoun } from '../../platform';
+import { continueHereAsking } from './model-ask';
 import { ResumeModelDialog } from '../ResumeModelDialog';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { StatusStrip } from '../ui/StatusStrip';
@@ -166,8 +167,15 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // WHY the running device's own answer counts too: for a chat that runs elsewhere it is the authority (the window's mirror of the chat may lag a moment)
   if (step.kind === 'ask' && step.facts?.replyRunning) situation.replyRunning = true;
 
+  const stopWaiting = useRef(false);
   const deps = useCallback((model?: string): FollowMoveDeps => ({
-    moveChat: () => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}), ...(without.current ? { talk: true } : {}) }),
+    // WHY asked again by itself: devices still comparing the chat, or a busy device, are a wait in both directions
+    moveChat: async () => {
+      const r = await continueWhenArrived(() => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}), ...(without.current ? { talk: true } : {}) }), {
+        stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); }, notYet: (m) => !m.ok && NOT_YET.includes(m.failure.reason),
+      });
+      return r === 'stopped' ? { ok: false as const, failure: { reason: 'cancelled' as const } } : r;
+    },
     openChat: (chatId) => bridge()!.openChat(chatId),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
     carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
@@ -175,6 +183,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     oldSessionId: sessionId,
     shown: () => alive.current,
     onMoveFailed: (failure) => {
+      if (failure.reason === 'cancelled') return;
       if (alive.current) setStep({ kind: 'failed', failure, again: 'move' });
       else if (failure.reason === 'cannot-start') reportFailure({ what: `start this chat on ${target.name}`, cause: failure.detail, where: 'MoveChat.followMove', show: 'toast' });
       else { const w = failureWords(failure); reportFailure({ what: 'move the chat (it stays where it was)', cause: 'message' in w ? w.message : undefined, where: 'MoveChat.followMove', show: 'toast' }); }
@@ -193,7 +202,6 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const without = useRef(false);
 
   // WHY these two end in 'retry' for a reply or message still going: the running device said "not yet", which is not a failure but a wait (pending-move.ts)
-  const stopWaiting = useRef(false);
   const continueHere = useCallback(async (binding?: ModelBinding): Promise<'retry' | 'finished'> => {
     const b = bridge();
     if (!b) return 'finished';
@@ -202,10 +210,11 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     setStep({ kind: 'busy' });
     stopWaiting.current = false;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    const ack = await continueWhenArrived<MeshContinueResult>(async () => { try { return await b.continueHere({ version: watch.version, ...(binding ? { binding } : {}) }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
+    const ack = await continueWhenArrived<MeshContinueResult>(async () => { try { return await continueHereAsking({ version: watch.version, ...(binding ? { binding } : {}) }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
       stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); },
     });
     if (ack === 'stopped') return 'finished';
+    if (!ack.ok && ack.failure.reason === 'cancelled') { if (alive.current) setStep(lastAsk.current); return 'finished'; }
     if (!ack.ok) {
       if (isWait(ack.failure)) { if (alive.current) setStep(lastAsk.current); return 'retry'; }
       // WHY the offer instead of the dead end (owner deck mesh-sync-talk-only-offer): a chat whose project is not on this device can still continue here; the popup is replaced by the offer, and Cancel leaves everything as it was
@@ -228,6 +237,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const moveAway = useCallback(async (model?: string): Promise<'retry' | 'finished'> => {
     if (!bridge()) return 'finished';
     setStep({ kind: 'busy' });
+    stopWaiting.current = false;
     let wait = false;
     const d = deps(model);
     await followMove({ ...d, cancelled: newFollow(sessionId), onMoveFailed: (f) => { if (isWait(f)) wait = true; else d.onMoveFailed(f); } });
@@ -258,7 +268,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   };
 
   const title = toHere ? M.here : M.to(target.name);
-  const asked = step.kind === 'ask' && step.facts?.targetRefuses ? step.facts.targetRefuses : null;
+  const asked = step.kind === 'ask' && step.facts?.targetRefuses && !NOT_YET.includes(step.facts.targetRefuses) ? step.facts.targetRefuses : null;
   // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
   const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');
   // WHY the sign-in case is taken out of `refuses`: it has its own words and its own buttons below, so the plain refusal branches never see it
@@ -291,7 +301,12 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // the same chooser with the OTHER device's models, before anything moves there
   const theirs = !toHere && refuses === 'model-missing' && step.kind === 'ask' ? step.facts?.targetModels : undefined;
   if (theirs && !chosen) {
-    return <ResumeModelDialog binding={binding} onBinding={setBinding} hostLists={theirs} onCancel={onClose} onResume={async () => { setChosen(true); }} />;
+    return <ResumeModelDialog binding={binding} onBinding={setBinding} hostLists={theirs} onCancel={onClose} onResume={async (pick) => {
+      // asked again with the pick: what else the other device lacks (the project) is learned before anything is copied or moved
+      const r = await bridge()!.moveFacts({ ...req(target.id), binding: pick }).catch(() => null /* benign: the move itself says what it finds */);
+      if (r?.ok) setStep({ kind: 'ask', facts: r.facts });
+      setChosen(true);
+    }} />;
   }
   // the project window, the same one in both directions: the project is missing on the device the chat goes to, or is not synced with it
   const needsProject = step.kind === 'ask' && !!step.facts && !without.current && (asked === 'project-missing' || ((!asked || (asked === 'model-missing' && chosen)) && step.facts.projectNotShared));
@@ -379,6 +394,7 @@ export function SignInHere({ onClose, missing = false }: { onClose: () => void; 
 }
 
 /** The running device is not idle yet: a wait, not a failure. */
+const NOT_YET: readonly string[] = ['chat-checking', 'target-busy'];
 const isWait = (f: MeshFailure): boolean => f.reason === 'reply-running' || f.reason === 'message-waiting';
 
 /** A named refusal as one plain sentence (no invented cause: the words come from `failureWords`). */

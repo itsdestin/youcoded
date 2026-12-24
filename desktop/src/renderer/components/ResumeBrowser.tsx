@@ -1,3 +1,4 @@
+import { continueHereAsking } from './mesh/model-ask';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
@@ -1066,10 +1067,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (why === 'signed-out' || why === 'claude-missing') { setMeshPrompt(null); setSignInStop(why); return; }
       if (why?.startsWith('agy-')) { setMeshPrompt(null); reportContinueFailure({ reason: why }, 'ResumeBrowser.meshContinue'); return; }
     } catch { /* benign: a failed check claims nothing; the takeover's own checks still run */ }
-    const r = await continueWhenArrived<MeshContinueResult | undefined>(async () => (window as any).claude.mesh?.continueHere({ chatId: p.fact.chatId }), {
+    const r = await continueWhenArrived<MeshContinueResult | undefined>(async () => continueHereAsking({ chatId: p.fact.chatId }), {
       stopped: () => mine.stopped, waiting: () => setMeshPrompt({ ...p, busy: true, waiting: true, failure: undefined }),
     });
     if (r === 'stopped') return;
+    if (r && !r.ok && r.failure.reason === 'cancelled') { setMeshPrompt(null); return; }
     // WHY the offer instead of the dead end: the chat can still continue here without its project
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setMeshPrompt(null); setOffer({ target: { chatId: p.fact.chatId }, rowId: s.sessionId }); return; }
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }

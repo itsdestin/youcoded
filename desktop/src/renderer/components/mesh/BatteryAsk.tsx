@@ -2,7 +2,8 @@
 // Shown only when the phone can be exempt (`available`), is not exempt yet, and has not been asked before (`shown`, kept by the engine so it is asked ONCE per phone). Either answer marks it shown.
 // WHY the status is read again when the app comes back to the front: the system's own question is answered outside the app and the engine sends no push for it.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Dialog, OneJobCard, OneJobText } from '../ui';
+import { Button, Dialog, OneJobCard, OneJobText, SettingRow } from '../ui';
+import { Toggle } from '../settings-toggle';
 import { useScreenOpen } from '../../shoot-mode';
 import { batteryWords as B } from './mesh-words';
 
@@ -58,4 +59,20 @@ export function BatteryAsk({ trigger }: { trigger: boolean }) {
     return () => document.removeEventListener('visibilitychange', onShow);
   }, [asked]);
   return <BatteryAskCard open={open} stillLimited={stillLimited} onAllow={allow} onLater={later} onClose={() => { setOpen(false); setStillLimited(false); }} />;
+}
+
+/** The same choice as a row under the device lists, for after the popup was answered. Phones only: elsewhere the engine says it is not `available`. Android keeps the off switch in its own settings. */
+export function PhoneBackgroundRow() {
+  const [st, setSt] = useState<{ available: boolean; on: boolean } | null>(null);
+  const [refused, setRefused] = useState(false);
+  const read = useCallback(() => { void bridge()?.batteryExemptionStatus?.().then(setSt, (cause) => console.warn("[mesh] couldn't read the battery setting:", cause instanceof Error ? cause.message : cause)); }, []);
+  useEffect(() => {
+    read();
+    const back = (): void => { if (!document.hidden) read(); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [read]);
+  if (!st?.available) return null;
+  const ask = (): void => { void bridge()?.batteryExemptionRequest?.().then((r) => setRefused(!r.ok), () => setRefused(true)); };
+  return <SettingRow variant="item" title={B.title} description={refused && !st.on ? B.stillLimited : B.body} control={<Toggle enabled={st.on} disabled={st.on} label={B.title} onToggle={ask} />} />;
 }

@@ -507,15 +507,18 @@ export class MeshDevicesUi {
     // WHY projectIsHereFor and not a plain stat: a project copied here lives at this device's own place for it (the chat still records the other device's path), and a copy still being made is not here
     // WHY `restricted` counts as missing (R5, live: after a declined folder question the chat was never reopened, because with the project here this call only answers where to resume it): the person's chat is put back as it was, without files
     const projectMissing = req.restricted === true || (!!before?.cwd && !(await svc.projectIsHereFor(before.cwd)));
-    if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
-    // WHY a folder that is here but not synced asks the same way: the chat's files would stay apart from the device it comes from
-    if (!projectMissing && req.talkOnly !== true && before?.cwd && !before.isThisDevice && before.talkOnly !== true && !svc.projectShared(await svc.localProjectFolder(before.cwd))) return fail('project-missing');
     // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
     const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
     const builtIn = byKind(kindOfChatId(chatId), { 'claude-code': false, native: true, antigravity: false });
     if (pick && builtIn) await svc.chooseModel(chatId, pick);
-    // WHY before anything moves: a built-in chat whose model this device lacks is asked about while the chat still runs where it was, so Cancel leaves it there
-    if (builtIn && !projectMissing && before && !before.isThisDevice && (await svc.bindingHere(chatId, pick)).state === 'missing') return fail('model-missing');
+    // WHY before anything moves: a built-in chat whose model this device lacks is asked about while the chat still runs where it was, so Cancel leaves it there; asked before the project, so nothing is copied for a chat that then cannot start
+    if (builtIn && before && !before.isThisDevice && (await svc.bindingHere(chatId, pick)).state === 'missing') return fail('model-missing');
+    if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
+    // WHY a folder that is here but not synced asks the same way: the chat's files would stay apart from the device it comes from
+    if (!projectMissing && req.talkOnly !== true && before && !before.isThisDevice && before.talkOnly !== true) {
+      const listed = (await svc.chats()).find((r) => r.chatId === chatId);
+      if (listed && await svc.projectNeedsSync(listed)) return fail('project-missing');
+    }
     if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
     // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
     // (a repeat press, or the screen asking again while the chat arrives, finds it already here and keeps what the first one saw)
@@ -700,7 +703,8 @@ export class MeshDevicesUi {
     // WHY no question to the device when it is this one: bringing a chat here asks nobody; the engine checks it itself
     // WHY bringing a chat HERE asks only the device it runs on ("is a reply running?"): the engine's own take-over checks the rest
     let asked: { ok: boolean; reason?: string };
-    const r = await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
+    const r = pick ? await this.#svc.moveChatTo(t.target.id, t.chat, true, pick.modelId, { provider: pick.providerId }) : await this.#svc.moveChatTo(t.target.id, t.chat, true);
     // WHY only what the running device says when the chat would come HERE: this device's own project and model cases have their own screens
     asked = t.target.isThis && !r.ok && !['reply-running', 'message-waiting', 'chat-checking', 'busy', 'error'].includes(r.reason) ? { ok: true } : r;
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
@@ -713,8 +717,9 @@ export class MeshDevicesUi {
       if (why === 'signed-out' || why === 'claude-missing' || why?.startsWith('agy-')) refuses = why;
       else if (row?.runtime === 'native' && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     }
+    if (!refuses && projectMissingHere && t.target.isThis && row?.runtime === 'native' && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;
-    return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(await this.#svc.localProjectFolder(row.project)), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
+    return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row && await this.#svc.projectNeedsSync(row), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
