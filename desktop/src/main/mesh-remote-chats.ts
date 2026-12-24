@@ -584,7 +584,7 @@ if (r.state === 'sent') {
     if (focusSessionId === sessionId) { for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed', ...(e.unconfirmed.size > 0 ? { inDoubt: [...e.unconfirmed.values()].map((u) => u.sendId) } : {}) }]); return; }
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, focusSessionId ? [sessionId, 0, focusSessionId] : [sessionId, 0]);
     // WHY said here too: a window's record of who runs a chat (watch-state.ts) outlives the tab. A built-in chat started here later has this same id and was still named after the other device. After the destroy, so no tab is refilled.
-    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed' }]);
+    if (!focusSessionId) for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed' }]);
   }
   /**
    * This device now runs the chat itself: each watch tab of it is replaced by the local session `focusSessionId` (one chat, one tab). The window gets the close WITH that session named, so it keeps the same chat selected and
