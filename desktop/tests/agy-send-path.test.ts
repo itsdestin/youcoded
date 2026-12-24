@@ -64,7 +64,7 @@ describe('a lost connection after the recorded line already arrived', () => {
     let reject!: (e: unknown) => void;
     send.mockReturnValue(new Promise((_, r) => { reject = r; }));
     const pending = sendToNative(base({ midTurn: true }));
-    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2 } as any); // the line takes the row first
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2, sendId: send.mock.calls[0][3] } as any); // the line takes the row first
     reject(Object.assign(new Error('timed out'), { outcomeUnknown: true }));
     expect((await pending).status).toBe('unsure');
     expect(bubbles().map((b: any) => [b.message.content, b.pending, b.uuid])).toEqual([['hello', false, 'u1']]);
@@ -82,7 +82,7 @@ describe('a message sent mid-turn waits in the existing queue strip', () => {
     resolve({ status: 'sent' });
     await pending;
     // The recorded user line (agy emits it when it takes the message) removes the row by content and draws the bubble.
-    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2 } as any);
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2, sendId: send.mock.calls[0][3] } as any);
     expect(session().queuedMessages).toHaveLength(0);
     expect(bubbles().map((b: any) => b.message.content)).toEqual(['hello']);
   });
@@ -92,7 +92,7 @@ describe('a message sent mid-turn waits in the existing queue strip', () => {
     await sendToNative(base({ midTurn: true }));
     expect(session().queuedMessages).toHaveLength(0);
     expect(bubbles().map((b: any) => [b.message.content, b.pending])).toEqual([['hello', true]]);
-    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2 } as any);
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2, sendId: send.mock.calls[0][3] } as any);
     expect(bubbles().map((b: any) => [b.message.content, b.pending, b.uuid])).toEqual([['hello', false, 'u1']]);
   });
 

@@ -167,7 +167,8 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       let queuedMessages = session.queuedMessages;
       // Rows with an epoch are host identities that only QUEUE_SYNCED retires: a fresh "hi"
       // must not hide a paused "hi".
-      const queuedIdx = queuedMessages.findIndex((q) => !q.sendEpoch && q.content === action.text);
+      // (an Antigravity row is named by its send: the line says which)
+      const queuedIdx = queuedMessages.findIndex((q) => !q.sendEpoch && (q.queueId.startsWith('agy-') ? q.queueId === `agy-${action.sendId}` : q.content === action.text));
       if (queuedIdx !== -1) {
         queuedMessages = [
           ...queuedMessages.slice(0, queuedIdx),
@@ -197,7 +198,8 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
           // A refused native draft was never accepted, so older identical history can't
           // confirm it; other send notes may still be corrected by a real echo.
           !entry.sendRefused &&
-          !(action.sendId && entry.sendId) &&
+          // built-in and Antigravity: the line names its send, so words decide nothing
+          !entry.byId &&
           sameUserMessage(entry.message, action.text)
         ) {
           confirmedIdx = i;
@@ -306,7 +308,6 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       const suppressBubble = isCompactCommandEcho(action.text)
         || (action.slashCommand === true && /^\/clear(\s|$)/.test(action.text.trim()));
 
-      const sendsInFlight = action.sendId ? undefined : session.sendsInFlight?.map((f) => ({ ...f, landed: [...f.landed.slice(-9), action.text] }));
       // No pending match (a drained queue message, a remote client, terminal typing).
       const message = recordedUserMessage(nextMessageId(), action);
 
@@ -318,7 +319,6 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
           ...(action.injected ? { injected: action.injected } : {}),
           ...(action.injectedMeta ? { injectedMeta: action.injectedMeta } : {}),
         }),
-        ...(sendsInFlight ? { sendsInFlight } : {}),
         seenUuids,
         queuedMessages,
         // A slash command starts no turn: many get no reply.
