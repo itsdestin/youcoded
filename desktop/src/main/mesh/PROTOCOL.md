@@ -8,10 +8,10 @@ One rule for everything devices exchange or keep in a shared log: device-list en
    - **`add` and `remove` are always obeyed.** A device added with an unknown `must` is a member like any other (keys, signatures, its entries, the Remove button) but *not usable*: no chat is moved to it or started on it from here. A removal and its key change can never be held back.
    - Any other device-list entry has no effect.
    - Entries of a removed device never mark a chat.
-   - A reply already running when its chat is marked is ended, as for a moved chat.
+   - A marked chat's program is ended (reply and background work); its tab stays on screen with the update sentence.
    - A chat entry has no effect, and **only that chat** says "Update YouCoded to keep using this chat." and is not started, moved or written to here. A chat whose entries are all understood works normally, whichever device wrote them.
    - A key statement is always read.
-4. **A new value** of a known choice (takeover reason, relation basis) is the same as not understood. A new setting field or choice (except a **permission mode**, in the setting or in a hand-over: falling back could loosen it, so it is not understood), a new kind of entry or message, and a new state on one line of a list are ignored (that line only). A request with an unknown operation is answered "update needed", never taken for another one.
+4. **A new value** of a known choice (takeover reason, relation basis) is the same as not understood. A new setting field or choice (except a **permission mode**, in the setting or in a hand-over: it is kept as unreadable, so the chat starts asking for everything and no earlier, looser mode applies; this holds for a removed device's entries too), a new kind of entry or message, and a new state on one line of a list are ignored (that line only). A request with an unknown operation is answered "update needed", never taken for another one.
 5. **Limits**: at most 8 `must` names of 64 characters, and 16 KB of unknown data per entry: unknown fields at any depth, the value of a setting this build does not read, and the whole body of an unknown kind. Over that the entry is refused.
 
 6. **A newer build shows itself only by what it signs.** `hello` states `frames`, the live-message version the device speaks, and is written again when an update raises it; that, or a `super-host` statement this build cannot read, puts "Update YouCoded" on that device's row. A message that cannot be read is dropped and says nothing about anyone. So a build that raises the message version must keep sending the device list in the old one, or older devices never hear its `hello`.
@@ -19,3 +19,7 @@ One rule for everything devices exchange or keep in a shared log: device-list en
 ## What this cannot do
 
 Every member holds the same chat key. A `must` can keep an older device from acting, but **not from receiving** chats or reading them: a new limit on what a device may *see* needs its own key change, delivered in the same step (as removal does).
+
+## Stopping a folder outside YouCoded Projects
+
+It has no project name record, so "Stop syncing" writes the sticky setting `stopped` under `rec:project:id:<project id>`; every device that has that id stops it and sets its history aside. "Remove" stops the removing device only and writes nothing.

@@ -5,6 +5,7 @@
 //
 // Every send carries an id the screen makes up (`newSendId`). The computer's record notes the ids it received, so a screen that loses its connection
 // mid-send can ask afterwards whether the message arrived (state/send-reconcile.ts) instead of guessing. It is NEVER resent by itself.
+import { isUpdateNeededTab } from './update-needed-tabs';
 import { noteSendFailed } from './chat-notice-store';
 import type { ChatAction, SessionChatState } from './chat-types';
 import type { NativeSendResult, SessionProvider } from '../../shared/types';
@@ -124,7 +125,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // back by an older unconfirmed one; that one is settled by asking the queue once this send is on its way.
     // WHY (run 19, rig F7: Enter on the old tab after its session had ended, before the watch tab was named, lost the words): a tab the engine has ended has no session to take a message. The ordinary "no queue, use the terminal" fallback below would write to a session
     // that no longer exists, and the bubble would say sent. It is refused like any send in a chat that is moving: the words go back in the box (they follow the tab to its replacement) with the usual sentence.
-    if (isGone(o.sessionId)) throw new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false, true);
+    if (isGone(o.sessionId)) throw new QueueSendNotice(isUpdateNeededTab(o.sessionId) ? SEND_HELD_BACK['update-needed'] : CHAT_COULDNT_TAKE_MESSAGE, false, true);
     request=pendingQueueSend(o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends);
     // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
@@ -258,7 +259,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
   // WHY (native chats, same gap as Claude Code chats: a tab the engine has ended while the chat moves has no session to take a message): refused as moving, nothing is written, the caller puts the words back. Same rule as sendViaHostQueue.
-  if (isGone(o.sessionId)) return { status: 'failed', result: { status: 'failed', reason: 'moving' }, sendId };
+  if (isGone(o.sessionId)) return { status: 'failed', result: { status: 'failed', reason: isUpdateNeededTab(o.sessionId) ? 'update-needed' : 'moving' }, sendId };
   if (o.provider === 'antigravity') return sendToAntigravity(o, sendId);
   if (o.instant && !o.replaceSendId) return sendToNativeNow(o, sendId);
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };

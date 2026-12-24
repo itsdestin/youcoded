@@ -16,7 +16,7 @@ import { applyRemoteTag, readTagsForImport } from './conversations/tag-registry'
 import { applyRemoteProject, readProjectsForImport } from './sync-spaces/project-registry';
 import { repoNameForSpace } from './sync-spaces/space-manager';
 import { clampAt } from './mesh/control/clock';
-import { cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
+import { STOP_BY_ID, cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
 import { PAGES_DIR } from './pages/pages-store';
 import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
 import type { ConversationStore } from './conversations/conversation-store';
@@ -106,6 +106,8 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       if (await applyRemoteTag(root, id, { label: asText(s.label), color: asText(s.color), archived: asBool(s.archived), deleted: asBool(s.deleted) }, now())) d.refreshed?.('tags');
     } else if (scope === 'project') {
       const root = d.personalRoot(); const name = recordIdOf(key); if (!root || !name) return;
+      // a stop by shared id has no project file: device sync reads it from the log at its next look
+      if (name.startsWith(STOP_BY_ID)) { d.refreshed?.('projects'); return; }
       const s = await mesh.settingsOf(key);
       if (await applyRemoteProject(root, name, repoNameForSpace({ id: `project:${name}`, kind: 'project', root: '' }), { displayName: asText(s.displayName), description: asText(s.description), stopped: asBool(s.stopped), removed: asBool(s.removed) }, now())) d.refreshed?.('projects');
     } else if (scope === 'chat') { await applyChat(key); }

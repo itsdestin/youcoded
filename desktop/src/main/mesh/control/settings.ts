@@ -23,8 +23,8 @@ export interface SettingSpec {
   multiline?: boolean;
   /** Text that must be exactly one of these (an effort level, a permission mode). WHY strict: a member of the set must not be able to put anything else where a mode is read. */
   oneOf?: readonly string[];
-  /** A choice this build does not know marks the chat (needs an update) instead of being ignored: ignoring it would fall back to an earlier, looser value. */
-  mustKnow?: boolean;
+  /** A choice this build does not know is kept as UNREADABLE instead of being ignored: ignoring it would let an earlier, looser value apply. */
+  keepUnreadable?: boolean;
   /** 'newest': the edit made later wins (concurrent edits: the later signed time, then the lower id). 'sticky': once any device says true, it is true for good (a stop, a removal, a delete never un-happens by a stale edit). */
   merge: 'newest' | 'sticky';
 }
@@ -32,6 +32,8 @@ export interface SettingSpec {
 /** Claude Code's effort levels (the same list the picker offers). */
 const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'max', 'auto'];
 /** Both vocabularies of permission mode: Claude Code chats (the badge's names) and assistant chats. */
+/** Stands for a permission mode this build cannot read; whoever starts the chat asks for everything (carried-mode.ts askEverything). Never written by this build. */
+export const UNREADABLE = 'unreadable';
 export const PERMISSION_MODES: readonly string[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass', 'ask', 'auto-edit', 'full-auto'];
 
 /** WHY these numbers: the note limit is the app's own (session:set-note refuses more than 8000); the project description limit is PROJECT_DESCRIPTION_MAX (shared/artifacts/types.ts, 200, copied here so the Mesh imports nothing of the app). */
@@ -56,7 +58,7 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   effort: { scope: 'chat', type: 'text', max: 10, oneOf: EFFORT_LEVELS, merge: 'newest' },
   fast: { scope: 'chat', type: 'bool', merge: 'newest' },
   // a chat's permission mode as the device running it last knew it (used to start a chat when the hand-over named none)
-  permissionMode: { scope: 'chat', type: 'text', max: 16, oneOf: PERMISSION_MODES, mustKnow: true, merge: 'newest' },
+  permissionMode: { scope: 'chat', type: 'text', max: 16, oneOf: PERMISSION_MODES, keepUnreadable: true, merge: 'newest' },
 };
 
 /** The reserved key of a personal record (where a chat id would go). WHY `rec:` and not a chat-looking id: a chat id is `<runtime>:<id>`; this prefix never is one, so no chat can ever be mistaken for a record or the reverse. */
@@ -64,6 +66,9 @@ const RECORD_PREFIX = 'rec:';
 export const isRecordKey = (key: string): boolean => key.startsWith(RECORD_PREFIX);
 export const tagKey = (id: string): string => `${RECORD_PREFIX}tag-def:${id}`;
 export const projectKey = (name: string): string => `${RECORD_PREFIX}project:${name}`;
+/** The record that stops one project by its shared id (a folder outside YouCoded Projects, which has no name record). */
+export const STOP_BY_ID = 'id:';
+export const stopKey = (projectId: string): string => projectKey(`${STOP_BY_ID}${projectId}`);
 /** The one record that belongs to the whole set of devices (not to a chat, tag or project). */
 export const SET_PREFS_KEY = `${RECORD_PREFIX}set:prefs`;
 /** What a key holds: 'chat' for a chat id, the record kind for a record key, null for a malformed record key. */

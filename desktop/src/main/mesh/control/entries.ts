@@ -15,7 +15,7 @@ import { MeshCryptoError, guard } from '../crypto/errors';
 import { verifyEntry, signEntry, encodeEntry, parseEntry, type SignedEntry, understood, unknownFits } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { ControlEntry } from '../store';
-import { SETTING_FIELDS, PERMISSION_MODES, readSettingValue, type SettingValue } from './settings';
+import { SETTING_FIELDS, PERMISSION_MODES, UNREADABLE, readSettingValue, type SettingValue } from './settings';
 
 const KIND_CLAIM = 'claim';
 const KIND_SUMMARY = 'summary';
@@ -103,6 +103,8 @@ const MAX_RUNTIME_ID = 128;
 /** A value a newer build added to a known kind: the entry is kept and relayed, never acted on, and its chat says to update (needsUpdate). */
 class NewerValue extends MeshCryptoError { constructor(what: string) { super('unsupported-version', what); } }
 const strangeChoice = (field: string, value: unknown): boolean => { const c = SETTING_FIELDS[field]?.oneOf; return !!c && typeof value === 'string' && !c.includes(value); };
+// WHY: an unknown mode would otherwise start the chat the taking device's own way, which may be looser
+const handedMode = (m: string): string => (m === 'none' || PERMISSION_MODES.includes(m) ? m : UNREADABLE);
 const HEAD_FIELDS = ['segment', 'lines', 'hash'];
 /** The known fields of the maps inside a body: what else they hold counts as unknown too. */
 const NESTED_FIELDS: Record<string, readonly string[]> = { head: HEAD_FIELDS, previousHead: HEAD_FIELDS, combine: ['rule', 'lines', 'hash'] };
@@ -157,9 +159,7 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     // WHY: an empty parent list means "there was no host entry left to take over", which only a host-removed takeover can honestly say (rule 4).
     if (parent.length === 0 && reason !== 'host-removed') throw new MeshCryptoError('malformed', 'takeover: no parent');
     if (typeof m.knowing !== 'boolean') throw new MeshCryptoError('malformed', 'takeover knowing');
-    // WHY: an unknown mode would start the chat the taking device's own way, which may be looser
-    if (typeof m.mode === 'string' && m.mode !== 'none' && !PERMISSION_MODES.includes(m.mode)) throw new NewerValue('takeover mode');
-    return { kind: 'takeover', parent, to: hex(asBytes(m.to, 'to', 16)), segment: asUint(m.segment, 'segment', 1 << 20), atLines: asUint(m.atLines, 'atLines'), atHash: id32(m.atHash, 'atHash'), knowing: m.knowing, reason, ...(m.mode === undefined ? {} : { mode: asText(m.mode, 'mode', 32) }) };
+    return { kind: 'takeover', parent, to: hex(asBytes(m.to, 'to', 16)), segment: asUint(m.segment, 'segment', 1 << 20), atLines: asUint(m.atLines, 'atLines'), atHash: id32(m.atHash, 'atHash'), knowing: m.knowing, reason, ...(m.mode === undefined ? {} : { mode: handedMode(asText(m.mode, 'mode', 32)) }) };
   },
   [KIND_RELATION]: (b) => {
     const m = asMap(b, 'relation'); 
@@ -186,11 +186,8 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     if (!/^[A-Za-z0-9_]{1,48}$/.test(field)) throw new MeshCryptoError('malformed', 'setting field');
     // an unknown field: keep, relay, ignore (value is not read at all, so a later build's value shape can never make this build refuse it)
     if (!SETTING_FIELDS[field]) return { kind: 'setting', field, value: null, known: false };
-    // a newer build's choice for a known setting: ignored like a setting it does not know, unless ignoring could loosen something (mustKnow)
-    if (strangeChoice(field, m.value)) {
-      if (SETTING_FIELDS[field].mustKnow) throw new NewerValue('setting choice');
-      return { kind: 'setting', field, value: null, known: false };
-    }
+    // a newer build's choice for a known setting: ignored like a setting it does not know, unless ignoring could loosen something (keepUnreadable)
+    if (strangeChoice(field, m.value)) return SETTING_FIELDS[field].keepUnreadable ? { kind: 'setting', field, value: UNREADABLE, known: true } : { kind: 'setting', field, value: null, known: false };
     return { kind: 'setting', field, value: readSettingValue(field, m.value), known: true };
   },
 };
@@ -257,7 +254,8 @@ function checkShape(e: SignedEntry): ParsedBody | null {
   if (!e.chat) throw new ControlRefused('no-chat');
   let body: ParsedBody | null;
   if (!unknownFits(e, knownFields(e), NESTED_FIELDS)) throw new ControlRefused('bad-body', 'too many unknown fields');
-  if (!understood(e)) return null;
+  // WHY: a permission choice this build cannot read still stands in the way of an earlier, looser one, even where its chat ends up unmarked (a removed device's)
+  if (!understood(e)) return e.kind === KIND_SETTING && (e.body as { field?: unknown } | null)?.field === 'permissionMode' ? { kind: 'setting', field: 'permissionMode', value: UNREADABLE, known: true } : null;
   try { body = readBody(e.kind, e.body); } catch (err) { if (err instanceof NewerValue) return null; throw new ControlRefused('bad-body', err instanceof Error ? err.message : 'body'); }
   // WHY: a `claim` says "this device hosts this chat". If any member could name another device as host, one device could make another the host of every chat.
   if (body?.kind === 'claim' && body.host !== hex(e.device)) throw new ControlRefused('host-not-author');

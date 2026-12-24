@@ -2,6 +2,7 @@
 // and then it is "updated" (told to read them, restarted): nothing may be lost, and both devices must end up equal.
 // WHY the next version is pretended with `UNDERSTANDS` / `TAKEOVER_REASONS` (what a build understands): both devices run in one process.
 // The "review" cases are the seven faults an independent reviewer ran against the first version of this.
+import { chooseStartMode, pickCarried } from '../../src/main/mesh/carried-mode';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -120,24 +121,40 @@ describe('a newer build\'s chat entries', () => {
 });
 
 describe('a newer build\'s choice that must not fall back', () => {
-  it('an unknown permission mode marks the chat (an earlier, looser one must not apply); an unknown effort level does not', async () => {
+  const settings = (svc: MeshService, n: number) => svc.settingsOf(chatOf(n));
+  /** What a reopened chat starts in, from everything B holds (the hand-over's value first). */
+  const startsIn = async (svc: MeshService, n: number) => chooseStartMode({ kind: 'claude', carried: pickCarried(await settings(svc, n), null) }).mode;
+
+  it('an unknown permission mode: nothing is marked, and the chat asks for everything instead of an earlier, looser choice', async () => {
     const t = await twoDevices(); const B = t.booted.B.dev;
-    await t.fromA(2, { kind: 'setting', body: { field: 'effort', value: 'from-the-future' } });
-    expect((await t.row(B.svc, 2))?.updateNeeded).toBeUndefined();
+    await t.fromA(1, { kind: 'setting', body: { field: 'permissionMode', value: 'bypass' } });
+    expect(await startsIn(B.svc, 1)).toBe('bypass');
     await t.fromA(1, { kind: 'setting', body: { field: 'permissionMode', value: 'ask-always' } });
-    expect((await t.row(B.svc, 1))?.updateNeeded).toBe(true);
-    await t.takeover(2, { reason: 'hand-over', mode: 'ask-always' });
-    expect((await t.row(B.svc, 2))?.updateNeeded).toBe(true);
+    await W.until(async () => (await startsIn(B.svc, 1)) === 'normal', 'asks for everything', 60_000);
+    expect((await t.row(B.svc, 1))?.updateNeeded).toBeUndefined();
+    expect(B.svc.sendHeld(chatOf(1))).toBeNull();
   });
 
-  it('a reply being written when its chat gets marked is ended, as for a moved chat', async () => {
+  it('the same from a hand-over that names an unknown mode', async () => {
     const t = await twoDevices(); const B = t.booted.B.dev;
-    const ended: string[] = [];
-    (B.svc as unknown as { o: { sessions: unknown } }).o.sessions = { hasSession: () => true, replyRunning: () => true, messageWaiting: () => false, needsUpdate: () => {}, watchedWaiting: () => null, dropUnsent: async () => {}, takeInWaiting: async () => {}, endSession: async (c: string) => { ended.push(c); return { windowId: null }; } };
-    await t.takeover(1, { reason: 'chip', must: ['later-limit'] });
-    await W.until(() => ended.length > 0, 'the running reply is ended', 60_000);
-    expect(new Set(ended)).toEqual(new Set([chatOf(1)]));
+    await t.fromA(2, { kind: 'setting', body: { field: 'permissionMode', value: 'bypass' } });
+    await t.takeover(2, { reason: 'hand-over', mode: 'ask-always' });
+    expect((await t.row(B.svc, 2))?.updateNeeded).toBeUndefined();
+    const read = (await t.booted.B.log.entries(chatOf(2))).find((e) => e.body?.kind === 'takeover')!.body as { mode?: string };
+    expect(chooseStartMode({ kind: 'claude', carried: pickCarried({ permissionMode: 'bypass' }, read.mode!) }).mode).toBe('normal');
+    expect(chooseStartMode({ kind: 'native', carried: pickCarried({}, read.mode!) }).mode).toBe('ask');
   });
+
+  for (const [name, replying] of [['a reply being written', true], ['an idle chat\'s program', false]] as const) {
+    it(`${name} is ended when the chat gets marked`, async () => {
+      const t = await twoDevices(); const B = t.booted.B.dev;
+      const ended: string[] = []; const told: string[] = [];
+      (B.svc as unknown as { o: { sessions: unknown } }).o.sessions = { hasSession: (c: string) => c === chatOf(1) && !ended.length, replyRunning: () => replying, messageWaiting: () => false, needsUpdate: () => { told.push('told'); }, watchedWaiting: () => null, dropUnsent: async () => {}, takeInWaiting: async () => {}, endSession: async (c: string) => { ended.push(c + (told.length ? ' after the screen was told' : '')); return { windowId: null }; } };
+      await t.takeover(1, { reason: 'chip', must: ['later-limit'] });
+      await W.until(() => ended.length > 0, 'the program is ended', 60_000);
+      expect(ended).toEqual([`${chatOf(1)} after the screen was told`]);
+    });
+  }
 });
 
 describe('a device a newer build added (review)', () => {
@@ -169,6 +186,16 @@ describe('a device a newer build added (review)', () => {
     await put(makeRemoveEntry(idA, C.deviceId, B.svc.roster.heads(), Date.now()));
     await W.until(async () => !(await t.row(B.svc, 1))?.updateNeeded, 'the mark goes', 60_000);
     expect(B.svc.sendHeld(chatOf(1))).toBeNull();
+  });
+
+  it('once it is removed, its unreadable permission choice still keeps an earlier, looser one from applying', async () => {
+    const { t, B, C, idA, put } = await withNewDevice();
+    await t.fromA(1, { kind: 'setting', body: { field: 'permissionMode', value: 'bypass' } });
+    await t.fromA(1, { kind: 'setting', body: { field: 'permissionMode', value: 'ask-always' }, must: ['later-limit'] }, C);
+    expect((await t.row(B.svc, 1))?.updateNeeded).toBe(true);
+    await put(makeRemoveEntry(idA, C.deviceId, B.svc.roster.heads(), Date.now()));
+    await W.until(async () => !(await t.row(B.svc, 1))?.updateNeeded, 'the mark goes', 60_000);
+    expect(chooseStartMode({ kind: 'claude', carried: pickCarried(await B.svc.settingsOf(chatOf(1)), null) }).mode).toBe('normal');
   });
 
   it('2 and 7: its removal of another device is obeyed, and once it is removed its row is gone', async () => {

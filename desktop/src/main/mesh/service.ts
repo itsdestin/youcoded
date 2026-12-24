@@ -84,7 +84,7 @@ import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './fi
 import { containedIn } from './entry-copy';
 import { pickCarried } from './carried-mode';
 import { carryWaiting } from './waiting-words';
-import { cleanedSetting } from './control/settings';
+import { cleanedSetting, stopKey } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -1347,8 +1347,8 @@ export class MeshService {
       this.#shut.add(chat);
       const app = this.o.sessions ?? moveHost();
       app?.needsUpdate?.(chat);
-      // WHY: a reply already being written would go on writing into the chat; it ends the way a moved chat's does (waiting messages are kept first)
-      if (app?.replyRunning(chat)) await app.endSession(chat);
+      // WHY: its program (a reply, or background work) must not go on writing to a chat another device may run. Waiting messages are kept first; the window keeps the tab
+      if (app?.hasSession(chat)) { await app.endSession(chat); this.sessionClosed(chat); }
       return;
     }
     // WHY only a person's move or "Continue here" ENDS a session that is open: a claim is the app's own note (two devices that imported the same old chat each wrote one).
@@ -2829,6 +2829,32 @@ export class MeshService {
     return run;
   }
   #reconciling: Promise<void> = Promise.resolve();
+  /** Stop keeping a folder outside YouCoded Projects in step. `everywhere` (the Stop syncing button) records it under the project's shared id, so every device that has the project stops; Remove stops this device only.
+   *  WHY not the name, as for YouCoded's own projects: an outside folder can share its name with one of those, and a stop by name is for good. */
+  async stopFolder(folder: string, everywhere: boolean): Promise<boolean> {
+    if (!this.#projectIds) return false;
+    const real = await realOrResolved(folder);
+    const id = (await this.#projectIds.lookup(real)) ?? this.heldAt(real)?.id;
+    if (id === undefined || INTERNAL_PROJECT_IDS.has(id)) return false;
+    if (everywhere) await this.setSetting(stopKey(id), 'stopped', true);
+    const run = this.#reconciling.then(() => this.stopHere(real));
+    this.#reconciling = run.catch(() => undefined); // benign: the caller gets the failure from `run`
+    await run;
+    return true;
+  }
+  private async stopHere(folder: string): Promise<void> {
+    const ids = this.#projectIds!;
+    const real = await realOrResolved(folder);
+    for (const [id, at] of this.#unsynced) if (path.resolve(at) === path.resolve(real)) { this.#unsynced.delete(id); this.#tellAttention(); }
+    const id = (await ids.lookup(real)) ?? (await readMeshMarkerId(real));
+    const first = id !== null && !(await fs.promises.stat(this.stopRecord(id)).then(() => true, () => false /* benign: not stopped before */));
+    if (first) { await fs.promises.mkdir(path.dirname(this.stopRecord(id)), { recursive: true }); await writeFileDurable(this.stopRecord(id), Buffer.alloc(0)); }
+    // WHY forgotten as well as let go: a registered id is shared again at the next start
+    if (this.heldAt(real) || (await ids.lookup(real))) { await this.unshareFolder(real); await ids.forget(real); }
+    // WHY the history is set aside (never deleted) when a project is stopped: sync switched on again would otherwise save everything removed meanwhile as removals and send them.
+    // With a new history the copies share nothing, so they are only combined after the person says "same project", and combining removes nothing.
+    if (first) await this.setHistoryAside(real, id);
+  }
   /** One empty file per project the person stopped syncing, named by project id. WHY by id: the "stopped" record names a folder, and the folder can be renamed. */
   private stopRecord(id: string): string { return path.join(this.dir, 'files', 'stopped', projectFileName(id)); }
   private async setHistoryAside(folder: string, id: string): Promise<void> {
@@ -2847,18 +2873,9 @@ export class MeshService {
     // WHY not while a "stopped" record cannot be read: a stopped project must never come back by itself
     if (!unsure) await this.restoreUnlisted(this.#projectIds, [...on, ...all], off);
     // WHY `off` holds only folders whose record says the person pressed Stop syncing (or Remove): nothing else may take a project off the list
-    for (const folder of off) {
-      const real = await realOrResolved(folder);
-      for (const [id, at] of this.#unsynced) if (path.resolve(at) === path.resolve(real)) { this.#unsynced.delete(id); this.#tellAttention(); }
-      const id = (await this.#projectIds.lookup(real)) ?? (await readMeshMarkerId(real));
-      const first = id !== null && !(await fs.promises.stat(this.stopRecord(id)).then(() => true, () => false /* benign: not stopped before */));
-      if (first) { await fs.promises.mkdir(path.dirname(this.stopRecord(id)), { recursive: true }); await writeFileDurable(this.stopRecord(id), Buffer.alloc(0)); }
-      // WHY forgotten as well as let go: a registered id is shared again at the next start
-      if (this.heldAt(real) || (await this.#projectIds.lookup(real))) { await this.unshareFolder(real); await this.#projectIds.forget(real); }
-      // WHY the history is set aside (never deleted) when a project is stopped: sync switched on again would otherwise save everything removed meanwhile as removals and send them.
-      // With a new history the copies share nothing, so they are only combined after the person says "same project", and combining removes nothing.
-      if (first) await this.setHistoryAside(real, id);
-    }
+    const stopped = [...off];
+    for (const [id, at] of await this.#projectIds.all()) if (!INTERNAL_PROJECT_IDS.has(id) && (await this.settingsOf(stopKey(id))).stopped === true) stopped.push(at);
+    for (const folder of stopped) await this.stopHere(folder);
     for (const folder of on) {
       if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
       // one project that cannot be shared must not keep the others out

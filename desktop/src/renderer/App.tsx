@@ -45,6 +45,7 @@ import { reportFailure } from './utils/report-failure';
 import { getWatchState, isWatchedChat, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
 import { chooseAfterDestroyedHere } from './state/swap-tab';
 import { noteStarted, noteEnded, syncTabs, shareDraft, claimDraftForChat } from './state/chat-draft';
+import { isUpdateNeededTab, clearUpdateNeeded } from './state/update-needed-tabs';
 import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
 import { noteCarried } from './components/mesh/start-failed';
@@ -694,6 +695,7 @@ function AppInner() {
 
   useEffect(() => {
     const createdHandler = window.claude.on.sessionCreated((info) => {
+      clearUpdateNeeded(info.id);
       noteStarted(info.id); // a resumed chat can reuse an id that an earlier end marked as gone (state/chat-draft.ts; tabs ADDED by any path are cleared by syncTabs below)
       if (info.replacesTab) namedOnCreateRef.current.add(info.id);
       // WHY: a chat taken back keeps its session id when it is the assistant's own kind, so the lingering tab IS the new session's tab: it must stop saying the chat moved
@@ -763,6 +765,8 @@ function AppInner() {
         noteEnded(id);
         lingeredRef.current.add(id);
         if (movedChat) movedChatOfRef.current.set(id, movedChat);
+        // WHY not the "moved" words: a chat stopped for an update stays here, with what was said and the update bar (update-needed-tabs.ts)
+        if (isUpdateNeededTab(id)) { dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode: 0, onPurpose: true }); return; }
         if (!lingering.has(id)) lingering.set(id, setTimeout(() => {
           lingering.delete(id);
           if (!registry.has(id)) return;

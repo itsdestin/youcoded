@@ -5,7 +5,7 @@
 //   * with no hand-over (the old device was off) the latest mode recorded for the chat is used;
 //   * the chat then starts in that mode exactly as a new chat started in it on this device would (no caps: Destin, 2026-12-19).
 // `null` as an answer always means "start the way this device starts a chat" (the safe direction).
-import type { SettingValue } from './control/settings';
+import { UNREADABLE, type SettingValue } from './control/settings';
 
 type StartKind = 'claude' | 'native';
 export interface Carried { mode: string; sealed: boolean }
@@ -24,6 +24,9 @@ export function pickCarried(settings: Readonly<Record<string, SettingValue>>, ha
   return typeof settings.permissionMode === 'string' ? { mode: settings.permissionMode, sealed: false } : null;
 }
 
+/** The strictest ordinary mode of a kind of chat: it asks before anything. What an unreadable recorded choice becomes. */
+const askEverything = (kind: StartKind): string => (kind === 'claude' ? 'normal' : 'ask');
+export const readableMode = (kind: StartKind, mode: string): string => (mode === UNREADABLE ? askEverything(kind) : mode);
 export interface StartChoice { kind: StartKind; carried: Carried | null }
 /**
  * The mode to start in, or null for "this device's own way". `why` is for the log and the report.
@@ -32,7 +35,7 @@ export interface StartChoice { kind: StartKind; carried: Carried | null }
  * protection against a STALE value (pickCarried: the hand-over's own mode, `none`), and a value that is not a mode of this kind of chat at all.
  */
 export function chooseStartMode(c: StartChoice): { mode: string | null; why: 'none' | 'carried' | 'unknown-mode' } {
-  const m = c.carried?.mode;
+  const m = c.carried && readableMode(c.kind, c.carried.mode);
   if (!m) return { mode: null, why: 'none' };
   return (c.kind === 'claude' ? CLAUDE_ORDER : NATIVE_ORDER).includes(m) ? { mode: m, why: 'carried' } : { mode: null, why: 'unknown-mode' };
 }
