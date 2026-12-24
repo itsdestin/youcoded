@@ -1769,8 +1769,8 @@ export class MeshService {
       hostNow,
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
       fresh: async (chat) => {
-        // (only Claude Code can be started new under an id that already exists)
-        if (!chat.startsWith('claude-code:') || !(await this.nothingSaid(chat))) return null;
+        // (a built-in chat's file has a first line from the start, so it is never "nothing said"; the other two can be started new under the same id)
+        if (chat.startsWith('native:') || !(await this.nothingSaid(chat))) return null;
         const facts = (await moveHost()?.freshFacts?.(chat)) ?? this.#fresh.get(chat) ?? null;
         if (facts) this.#fresh.set(chat, facts);
         return facts;

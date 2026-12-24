@@ -57,7 +57,7 @@ export interface CreateSessionOpts {
   /** On a resume: the person set the Skip permissions switch for THIS resume, so it beats the chat's own last mode (carried-start.ts). Absent = `skipPermissions` is only a default. */
   skipPermissionsChosen?: boolean;
   /** This chat's own effort level and the settings file that starts it with its own Fast mode (chat-modes.ts launchModesOf, launch-fast-settings.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
-  /** A NEW Claude Code chat's conversation id, chosen by the app so it is known before Claude Code reports it; set only by the start path in ipc-handlers.ts. */
+  /** A NEW Claude Code or Antigravity chat's conversation id, chosen by the app (before Claude Code reports it; to keep an unused chat's id when it moves); set only by the start path in ipc-handlers.ts. */
   conversationId?: string;
   launchEffort?: string;
   launchFastSettings?: string;
@@ -324,7 +324,7 @@ export class SessionManager extends EventEmitter {
     // search and Resume keep one identity.
     if (provider === 'antigravity') {
       const agyInfo: SessionInfo = {
-        id: opts.resumeSessionId || randomUUID(),
+        id: opts.resumeSessionId || opts.conversationId || randomUUID(),
         name: opts.name,
         cwd: resolvedCwd,
         permissionMode: 'normal',
