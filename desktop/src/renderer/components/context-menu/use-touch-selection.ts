@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildContextMenu, type MenuEntry } from './build-menu';
 import { caretAt, edgeSpot, surfaceOf, wordRange } from './touch-selection';
 import { visibleArea, type KeepClear } from './place-menu';
-import { ownsSelection, withSelectableWords } from '../../touch-press';
-import { paint } from '../comments/use-ref-source-highlight';
+import { clearSelected, onSelectedChange, paintOwnSelection, selectBetween, selectedRange, withBrowserSelection } from './own-selection';
 
 type OpenMenu = { x: number; y: number; entries: MenuEntry[]; clear?: KeepClear };
 
@@ -42,20 +41,20 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
   }, [setMenu]);
 
   const open = useCallback(() => {
-    const sel = window.getSelection();
-    if (!active.current || dragging.current || !sel?.rangeCount || sel.isCollapsed) return;
-    const now = sel.getRangeAt(0);
+    const now = selectedRange();
+    if (!active.current || dragging.current || !now) return;
     const target = elementOf(now.startContainer);
     const start = edgeSpot(now, 'start');
     const end = edgeSpot(now, 'end');
     const area = visibleArea();
     if (!target || !start || !end || end.bottom < area.top || start.top > area.top + area.height) return;
-    const entries = withSelectableWords(() => buildContextMenu(target))?.map((entry): MenuEntry => {
+    const entries = withBrowserSelection(() => buildContextMenu(target))?.map((entry): MenuEntry => {
       if (entry.type !== 'item') return entry;
       return { ...entry, run: () => {
-        void withSelectableWords(entry.run);
-        if (entry.id === 'select-all') { setTimeout(open, 0); return; }
-        window.getSelection()?.removeAllRanges();
+        const all = entry.id === 'select-all';
+        void withBrowserSelection(entry.run, all);
+        if (all) { setTimeout(open, 0); return; }
+        clearSelected();
         clear();
       } };
     });
@@ -76,10 +75,10 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
     if (!surfaceOf(target)) return false;
     const caret = caretAt(x, y);
     const word = caret && wordRange(caret.node, caret.offset);
-    const sel = window.getSelection();
-    if (!word || !sel || !buildContextMenu(target)) return false;
-    sel.removeAllRanges();
-    sel.addRange(word.cloneRange());
+    if (!word || !buildContextMenu(target)) return false;
+    const first = { node: word.startContainer, offset: word.startOffset };
+    const last = { node: word.endContainer, offset: word.endOffset };
+    selectBetween(first, last);
     active.current = true;
     lastX.current = x;
     setRange(word);
@@ -94,9 +93,8 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
       if (!to || surfaceOf(to.node) !== surfaceOf(word.startContainer)) return;
       const back = word.comparePoint(to.node, to.offset) < 0;
       const inside = word.comparePoint(to.node, to.offset) === 0;
-      if (inside) sel.setBaseAndExtent(word.startContainer, word.startOffset, word.endContainer, word.endOffset);
-      else if (back) sel.setBaseAndExtent(word.endContainer, word.endOffset, to.node, to.offset);
-      else sel.setBaseAndExtent(word.startContainer, word.startOffset, to.node, to.offset);
+      if (inside) selectBetween(first, last);
+      else selectBetween(back ? last : first, to);
     };
     const onLift = () => {
       slide.current = null;
@@ -117,7 +115,7 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
       timer = setTimeout(() => { timer = null; open(); }, SCROLL_SETTLE_MS);
     };
     const onScroll = (e: Event) => {
-      const at = window.getSelection()?.anchorNode;
+      const at = selectedRange()?.startContainer;
       if (!at || !(e.target instanceof Node) || !e.target.contains(at)) return;
       setMenu(null);
       settle();
@@ -125,35 +123,24 @@ export function useTouchSelection(setMenu: (menu: OpenMenu | null) => void) {
     const onResize = () => { setMenu(null); settle(); };
     const onDown = (e: MouseEvent) => {
       if ((e.target as Element | null)?.closest?.('[role="menu"]')) return;
-      window.getSelection()?.removeAllRanges();
+      clearSelected();
       clear();
     };
-    const onSelection = () => { if (window.getSelection()?.isCollapsed !== false) clear(); };
+    const offSelected = onSelectedChange(() => { if (!selectedRange()) clear(); });
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onResize);
     // Capture: an open menu stops the tap that closes it.
     window.addEventListener('mousedown', onDown, true);
-    document.addEventListener('selectionchange', onSelection);
     return () => {
       if (timer) clearTimeout(timer);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('mousedown', onDown, true);
-      document.removeEventListener('selectionchange', onSelection);
+      offSelected();
     };
   }, [range, open, clear, setMenu]);
 
-  // Words the phone may not select, it does not paint as selected either.
-  useEffect(() => {
-    if (!range || !ownsSelection()) return;
-    const draw = () => {
-      const sel = window.getSelection();
-      paint('touch-selection', sel?.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null);
-    };
-    draw();
-    document.addEventListener('selectionchange', draw);
-    return () => { document.removeEventListener('selectionchange', draw); paint('touch-selection', null); };
-  }, [range]);
+  useEffect(() => (range ? paintOwnSelection() : undefined), [range]);
 
   const dragStart = useCallback(() => { dragging.current = true; setMenu(null); }, [setMenu]);
   const dragEnd = useCallback(() => { dragging.current = false; open(); }, [open]);

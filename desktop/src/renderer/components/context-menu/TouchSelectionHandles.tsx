@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { caretAt, edgeSpot, surfaceOf, type Edge, type EdgeSpot } from './touch-selection';
+import { onSelectedChange, selectBetween, selectedRange } from './own-selection';
+import { caretAt, edgeSpot, scrollerOf, surfaceOf, type Edge, type EdgeSpot } from './touch-selection';
 
 const HIT = 44;
 const DOT = 20;
@@ -8,13 +9,6 @@ const DOT = 20;
 const SCROLL_ZONE = 48;
 
 type Spots = Record<Edge, EdgeSpot | null>;
-
-function scrollerOf(el: Element | null): Element | null {
-  for (let e = el; e; e = e.parentElement) {
-    if (e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e;
-  }
-  return null;
-}
 
 function measure(range: Range): Spots {
   const box = scrollerOf(surfaceOf(range.startContainer))?.getBoundingClientRect();
@@ -38,8 +32,8 @@ export function TouchSelectionHandles({ range, onDragStart, onDragEnd }: {
 
   useEffect(() => {
     const update = () => {
-      const sel = window.getSelection();
-      if (sel?.rangeCount && !sel.isCollapsed) setSpots(measure(sel.getRangeAt(0)));
+      const now = selectedRange();
+      if (now) setSpots(measure(now));
     };
     update();
     // A page scrolls ahead of its script, so markers would trail the words: they wait for it to stop.
@@ -50,12 +44,12 @@ export function TouchSelectionHandles({ range, onDragStart, onDragEnd }: {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { timer = null; update(); setScrolling(false); }, 150);
     };
-    document.addEventListener('selectionchange', update);
+    const offSelected = onSelectedChange(update);
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     window.addEventListener('resize', update);
     return () => {
       if (timer) clearTimeout(timer);
-      document.removeEventListener('selectionchange', update);
+      offSelected();
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', update);
     };
@@ -73,7 +67,7 @@ export function TouchSelectionHandles({ range, onDragStart, onDragEnd }: {
         const surface = fixed && surfaceOf(fixed.node);
         if (!caret || !fixed || !surface || surfaceOf(caret.node) !== surface) return;
         if (caret.node === fixed.node && caret.offset === fixed.offset) return;
-        window.getSelection()?.setBaseAndExtent(fixed.node, fixed.offset, caret.node, caret.offset);
+        selectBetween(fixed, caret);
       };
       const autoScroll = () => {
         const scroller = fixed && scrollerOf(surfaceOf(fixed.node));
@@ -85,11 +79,10 @@ export function TouchSelectionHandles({ range, onDragStart, onDragEnd }: {
         frame = requestAnimationFrame(autoScroll);
       };
       const down = (e: TouchEvent) => {
-        const sel = window.getSelection();
-        if (e.touches.length !== 1 || !sel?.rangeCount) return;
+        const now = selectedRange();
+        if (e.touches.length !== 1 || !now) return;
         e.preventDefault();
         e.stopPropagation();
-        const now = sel.getRangeAt(0);
         const spot = edgeSpot(now, edge);
         fixed = edge === 'start' ? { node: now.endContainer, offset: now.endOffset } : { node: now.startContainer, offset: now.startOffset };
         at = { x: e.touches[0].clientX, y: e.touches[0].clientY };

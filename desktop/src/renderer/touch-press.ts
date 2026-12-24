@@ -16,19 +16,8 @@ const TEXT_FIELD = 'input, textarea, [contenteditable]:not([contenteditable="fal
 const THING = 'a[href], img, [data-file-path], [data-cell]';
 
 /** Apple's markers and menu appear for any selectable words, and no page can turn them off. So there the words are
- *  not selectable to the phone (globals.css), and the app selects and paints them. Needs CSS highlights (iOS 17.2). */
-export function ownsSelection(): boolean {
-  return isAppleTouch() && typeof CSS !== 'undefined' && 'highlights' in CSS;
-}
-
-/** Runs `read` with the words selectable for that moment: a browser reports unselectable words as an empty selection.
- *  The phone never sees it, because nothing is drawn before this returns. */
-export function withSelectableWords<T>(read: () => T): T {
-  if (!ownsSelection()) return read();
-  const root = document.documentElement;
-  delete root.dataset.ownSelection;
-  try { return read(); } finally { root.dataset.ownSelection = ''; }
-}
+ *  not selectable to the phone (globals.css), and the app keeps and draws the selection itself (own-selection.ts). */
+export const ownsSelection = isAppleTouch;
 
 /** What a finger's hold is on: a typing box (the phone's own cursor and paste), words to select, or a whole thing. */
 export function holdKind(target: Element): 'field' | 'words' | 'thing' {

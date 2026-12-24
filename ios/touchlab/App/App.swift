@@ -42,7 +42,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         window = UIWindow(frame: UIScreen.main.bounds)
         window?.rootViewController = root
         window?.makeKeyAndVisible()
-        web.load(URLRequest(url: URL(string: "youcoded-app://app/?mode=workbench&child=1&scenario=default")!))
+        web.load(URLRequest(url: URL(string: "youcoded-app://app/?mode=workbench&child=1&scenario=default&who=app")!))
         return true
     }
 }

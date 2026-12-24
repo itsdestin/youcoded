@@ -16,6 +16,19 @@
   document.addEventListener('selectionchange', () => note('selection ' + JSON.stringify(String(getSelection()).slice(0, 40))));
   const box = (r) => [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n));
   const WORDS = ['Appearance', 'latency', 'findings', 'settings', 'asked'];
+  // The words that are blue on screen, whatever the app believes it selected.
+  function covered() {
+    const marks = [...document.querySelectorAll('[data-touch-selection] > div')].map((e) => e.getBoundingClientRect());
+    if (!marks.length) return '';
+    const out = [];
+    const walk = document.createTreeWalker(document.querySelector('.chat-scroll'), NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) for (const m of walk.currentNode.data.matchAll(/\S+/g)) {
+      const r = document.createRange(); r.setStart(walk.currentNode, m.index); r.setEnd(walk.currentNode, m.index + m[0].length);
+      const b = r.getBoundingClientRect(), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+      if (b.height && marks.some((k) => x >= k.left && x <= k.right && y >= k.top && y <= k.bottom)) out.push(m[0]);
+    }
+    return out.join(' ').slice(0, 300);
+  }
   function words() {
     const out = {};
     for (const root of document.querySelectorAll('.chat-scroll')) {
@@ -32,11 +45,10 @@
   }
   setInterval(() => {
     const menu = document.querySelector('[role=menu]');
-    const range = CSS.highlights?.get('touch-selection');
-    const state = { last, copied, own: 'ownSelection' in document.documentElement.dataset, sel: getSelection().rangeCount ? getSelection().getRangeAt(0).toString().slice(0, 300) : "", painted: range ? [...range].map(String).join('|').slice(0, 300) : null, words: words(),
+    const state = { last, copied, own: 'ownSelection' in document.documentElement.dataset, sel: covered(), words: words(),
       inner: [innerWidth, innerHeight], scroll: document.querySelector('.chat-scroll')?.scrollTop ?? null,
       menu: menu && box(menu.getBoundingClientRect()), items: [...document.querySelectorAll('[role=menuitem]')].map((e) => [e.textContent, box(e.getBoundingClientRect())]),
       handles: Object.fromEntries([...document.querySelectorAll('[data-selection-handle]')].map((e) => [e.dataset.selectionHandle, [getComputedStyle(e).visibility, ...box(e.firstElementChild.getBoundingClientRect())]])), chat: document.querySelector('.chat-scroll') !== null, body: document.body?.innerText.slice(0, 120), events };
-    fetch('/__state?d=' + encodeURIComponent(JSON.stringify(state))).catch(() => {});
+    fetch('/__state?who=' + new URLSearchParams(location.search).get('who') + '&d=' + encodeURIComponent(JSON.stringify(state))).catch(() => {});
   }, 300);
 })();

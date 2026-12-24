@@ -446,10 +446,6 @@ html[data-own-selection] :is(input, textarea, [contenteditable]:not([contentedit
   -webkit-user-select: text;
   user-select: text;
 }
-::highlight(touch-selection) {
-  background-color: rgb(110 175 240 / 0.6);
-}
-
 /* iOS Safari auto-zooms inputs under 16px. */
 @media screen and (max-width: 768px) {
   textarea, input[type="text"], input {

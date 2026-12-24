@@ -56,7 +56,7 @@ jobs:
           # Started and warmed up first: the first start of Safari is slower than a test will wait.
           ID="$(xcrun simctl list devices available | grep -F "$NAME (" | tail -1 | grep -oE '[0-9A-F-]{36}')"
           xcrun simctl boot "$ID" || true; xcrun simctl bootstatus "$ID" -b | tail -1
-          xcrun simctl openurl "$ID" "http://127.0.0.1:5400/?mode=workbench&child=1&scenario=default" || true
+          xcrun simctl openurl "$ID" "http://127.0.0.1:5400/?mode=workbench&child=1&scenario=default&who=warm" || true
           set -o pipefail
           TEST_RUNNER_SHOTS="$RUNNER_TEMP/shots" xcodebuild test-without-building -project TouchLab.xcodeproj -scheme TouchLab \
             -destination "platform=iOS Simulator,id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" -parallel-testing-enabled NO 2>&1 | tee "$RUNNER_TEMP/shots/xcodebuild.log" | grep -E "LAB|error:|Test Case|\*\* " 
