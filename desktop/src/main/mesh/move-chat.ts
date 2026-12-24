@@ -32,6 +32,8 @@ const NUMBER_MS = 120_000;
 const START_ANSWER_MS = 75_000;
 /** The longest a device keeps asking about a request the other says it is still working on. */
 const WORKING_LIMIT_MS = 180_000;
+/** How long a chat already handed over is waited for on its target (within the asker's WORKING_LIMIT_MS, after the start it may still make). */
+const SETTLE_LIMIT_MS = 90_000;
 const END_AGAIN_MS = 3_000;
 const WORKING_STEP_MS = 1_000;
 const NONE = '-';
@@ -287,6 +289,8 @@ export class ChatMover {
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : { id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why };
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
+    // WHY refused: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer
+    if (fin && fin.lines === 0) return no(id, 'error');
     const first = await this.askReady(to, chat, fin, check, w);
     if (first) return refused(first);
     if (check) { const num = this.newId(); bounded(this.#numbers, num, { chat, at: this.now() }); return { id, ok: true, num }; }
@@ -312,9 +316,14 @@ export class ChatMover {
         if (entry) {
           this.#leaving.delete(chat);
           p.gone(chat, to, ended.windowId, ended.sessionId, asker === this.#o.self);
-          const a = await this.call(to, { id: this.newId(), chat, role: 'yours', check: false, entry, wish: w }, { limitMs: START_ANSWER_MS });
-          // WHY silence is still "moved": the hand-over is written, and the target takes the chat in when it reads it
-          return a && a !== 'offline' && !a.ok ? no(id, a.reason as MoveRefusal, a.detail) : { id, ok: true };
+          const yours = (): Promise<AnswerBody | null | 'offline'> => this.call(to, { id: this.newId(), chat, role: 'yours', check: false, entry, wish: w }, { limitMs: START_ANSWER_MS });
+          const until = this.now() + SETTLE_LIMIT_MS;
+          let a = await yours();
+          // WHY asked again and never passed on: the chat HAS moved; "still checking" only says the target has not read or settled the entry yet
+          const unsettled = (): boolean => !!a && a !== 'offline' && !a.ok && a.reason === 'chat-checking';
+          while (unsettled() && this.now() < until && !this.#stopped) { await this.delay(WORKING_STEP_MS); a = await yours(); }
+          // WHY silence (and a target still comparing) is "moved": the hand-over is written, and the target takes the chat in when it reads it
+          return a && a !== 'offline' && !a.ok && !unsettled() ? no(id, a.reason as MoveRefusal, a.detail) : { id, ok: true };
         }
         kept = 'chat-checking';
       }
