@@ -13,8 +13,8 @@ export function localUserMessage(before: SessionChatState, action: LocalUserActi
     // Exact paths preserve file chips with spaces; content remains the transcript's matching key.
     ...(action.attachments?.length ? { attachments: action.attachments } : {}),
   };
-  // WHY no bubble: the words are in the chat already; a second one would wait for a line that has come
-  if (flight?.landed.some((text) => sameUserMessage(message, text))) return session;
+  // WHY only for a send the runner took: lines carry no send id, so a same-worded line may be anyone's. A refused or unanswered send always keeps its own bubble
+  if (action.type === 'USER_PROMPT' && action.accepted && flight?.landed.some((text) => sameUserMessage(message, text))) return session;
   if (action.type === 'UNSENT_RETAINED') {
     // A refused draft is not a new turn: keep the error/park/prefill state and its controls.
     return { ...session, timeline: [...session.timeline,
