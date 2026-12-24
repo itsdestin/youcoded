@@ -119,7 +119,14 @@ async function setup(kind: Kind) {
   let seq = 0;
   /** A numbered event of the running chat reaches whoever watches it (its reply streaming). */
   const hear = async (): Promise<void> => { await onDevice('A', async () => { notifyPublish(a.running()[0], ++seq, { type: 'transcript:event', payload: { type: 'assistant-text', seq } }); }); };
-  return { dev, a, chat, id, first, rc, on, watch, hear, version: () => version };
+  /** The app on A is quit and started again: its sessions are gone, its mesh service is a new one over the same folder. */
+  const restartA = async (): Promise<void> => {
+    a.restart();
+    await on('A', () => W.stop('A'));
+    dev.A = await onDevice('A', () => W.boot('A', { chatInUse: () => false, projectIsHere: async () => true }));
+    await W.elapse(30_000, 1_000);
+  };
+  return { dev, a, chat, id, first, rc, on, watch, hear, restartA, version: () => version };
 }
 
 const CASES = (['claude-code', 'native', 'antigravity'] as const).flatMap((kind) => (['watcher', 'running side'] as const).flatMap((from) => (['before', 'preparing', 'starting', 'after'] as const)
@@ -134,6 +141,9 @@ const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
   ['…nor after the app on A was restarted', ['B sleeps', 'restart A', 'B wakes'], { runs: false, tab: true }],
   ['…and the next message starts it', ['crash', 'B sends'], { runs: true, tab: true }],
   ['…also after the app on A was restarted', ['restart A', 'B sends'], { runs: true, tab: true }],
+  ['…also by a view that slept through the crash and asked again', ['B sleeps', 'crash', 'B wakes', 'B sends'], { runs: true, tab: true }],
+  ['…also by a view that slept after the crash', ['crash', 'B sleeps', 'B wakes', 'B sends'], { runs: true, tab: true }],
+  ['…also by a view that slept through a restart of the app', ['B sleeps', 'restart A', 'B wakes', 'B sends'], { runs: true, tab: true }],
   // a chat somebody is using never disappears by itself: a close made without knowing of their message ends nothing
   ['closed on B while out of reach, used on A meanwhile: A keeps it, B\'s tab stays closed', ['B sleeps', 'close on B', 'A sends', 'B wakes'], { runs: true, tab: false }],
   ['…used on A before B\'s close was pressed, unseen by B', ['B sleeps', 'A sends', 'close on B', 'B wakes'], { runs: true, tab: false }],
@@ -177,6 +187,20 @@ it('the latest open of a chat is kept across a restart of the app', async () => 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+it('a damaged record counts as not closed, is replaced, and a new session\'s temporary name leaves nothing behind', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opens-'));
+  const file = (): string => path.join(dir, 'mesh-opens.json');
+  fs.writeFileSync(file(), '{ half a');
+  const failed: unknown[] = []; let conversation = 'desk-1';
+  const opens = createSessionOpens(() => conversation, fileOpenStore(file, (e) => failed.push(e)));
+  expect(await opens.latest('chat-1')).toBeUndefined();   // unknown: nothing is closed, and nothing starts by itself on it
+  expect(failed.length).toBe(1);
+  const open = opens.instanceOf('desk-1'); opens.said('desk-1', 'here');
+  conversation = 'chat-1'; expect(opens.instanceOf('desk-1')).toBe(open);
+  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': { open, said: 1, by: { here: 1 } } }));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 describe('open, close, crash, restart, sleep: one rule', () => {
   describe.each(['claude-code', 'native', 'antigravity'] as const)('%s', (kind) => {
     it.each(TABLE)('%s', async (_name, steps, want) => {
@@ -187,7 +211,7 @@ describe('open, close, crash, restart, sleep: one rule', () => {
       for (const step of steps) {
         const up = x.a.running()[0];
         if (step === 'crash') x.a.die(up);
-        else if (step === 'restart A') x.a.restart();
+        else if (step === 'restart A') await x.restartA();
         else if (step === 'resume on A') x.a.start(x.id, true);
         else if (step === 'close on A') { const open = x.a.app.instanceOf!(up)!; await x.a.destroy(up); await x.on('A', () => x.dev.A.svc.userClosedChat(x.chat, open)); }
         else if (step === 'A sends') { if (x.a.running().length) x.a.say(); }

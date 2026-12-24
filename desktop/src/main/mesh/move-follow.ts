@@ -10,6 +10,7 @@
 //  A device that was OFF when the move happened learns it from the control log when it comes back and does the same.
 //  The session is ended for EVERY move, including one this device's own window made: `initiated` only decides who OPENS the watch view (the window does it itself then). A window that closes, or fails to open the other
 //  device's copy, still leaves no session behind (a chat must never run on two devices). A start that is still in flight when the move is learned is waited for and ended (H2).
+import { needsProgram } from './watch/needs-program';
 import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -242,13 +243,6 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
   return limited(p, limit, d.setTimeout, () => d.why?.(chat, `The program had not started after ${Math.round(limit / 1000)} seconds.`));
 }
 
-/** Is this call something the person just did that needs the chat's program: a message, or a press on Continue / Retry? Everything else a view asks is looking. */
-function needsProgram(channel: string, payload: unknown): boolean {
-  if (channel === 'native:send' || channel === 'native:continue-turn' || channel === 'native:retry') return true;
-  if (channel === 'session:claude-control') { const k = (payload as { kind?: unknown } | null)?.kind; return k === 'send-text' || k === 'command'; }
-  return channel === 'session:queue-action' && (payload as { action?: { kind?: unknown } } | null)?.action?.kind === 'enqueue';
-}
-
 /** Who is asking, and why (watch/wire.ts AskBody). `old`: a build from before that rule, which never starts a program. */
 export interface Asker { act: 'look' | 'open' | 'message'; seen?: string; old?: boolean }
 /** `run`: the program is up (or nothing here needs deciding). `down`: not running and this asker may not start it. `closed`: what it shows was closed by a person. */
@@ -267,11 +261,11 @@ export function withOnDemandStart<P extends {
   return {
     ...base,
     hostEntryOf: (v: string) => { const c = d.chatOf(v); return base.hostEntryOf(v) ?? (c ? d.hosted(c) : null); },
-    open: async (v: string, seen?: string, wake?: boolean, old?: boolean) => {
+    open: async (v: string, seen?: string, wake?: boolean, old?: boolean, send?: boolean) => {
       const c = d.chatOf(v);
       // WHY not after a failed start: looking at a chat must not start it behind the back of the box that says it would not start (Try again there does)
-      if (c && d.hosted(c) && !d.failed?.(c)) {
-        const a = await d.ensure(c, { act: wake ? 'open' : 'look', seen, old });
+      if (c && d.hosted(c) && (send || !d.failed?.(c))) {
+        const a = await d.ensure(c, { act: wake ? 'open' : send ? 'message' : 'look', seen, old });
         if (a !== 'run') return { ok: false as const, gone: true, ...(a === 'down' ? {} : { refused: a }) };
       }
       return base.open(v);

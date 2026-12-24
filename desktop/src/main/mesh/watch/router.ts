@@ -37,7 +37,7 @@ export interface HostSessionPort {
   /** How many messages a person has sent in the open that is running. */
   saidOf?(version: string): number | undefined;
   /** The snapshot a watcher is filled from (the OpenReply of session-open.ts, as plain data). */
-  open(version: string, seen?: string, wake?: boolean, old?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
+  open(version: string, seen?: string, wake?: boolean, old?: boolean, send?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
   /** The chat's terminal screen as drawn, or null when it has none here. `gen` only moves when the screen may have changed. Absent = no terminal is shown to others. */
   terminal?(version: string): (WatchScreen & { gen: number }) | null;
   /** Do a channel call as `peer`. Only called after the router's own checks and the closed-schema check. */
@@ -246,14 +246,14 @@ export class SessionRouter {
     if (!set) this.#watchers.set(a.version, (set = new Set()));
     set.add(from);
     if (a.proto < 3) this.#old.add(from); else this.#old.delete(from);
-    await this.fill(a.version, [from], a.seen, a.wake);
+    await this.fill(a.version, [from], a.seen, a.wake, a.send);
   }
 
   /** Read the chat once and fill each of `devices` from it. */
-  private async fill(version: string, devices: string[], seen?: string, wake?: boolean): Promise<void> {
+  private async fill(version: string, devices: string[], seen?: string, wake?: boolean, send?: boolean): Promise<void> {
     // (read BEFORE the snapshot: a restart during the read is then seen as a change and filled again)
     const before = this.#o.port.openKeyOf?.(version) ?? '';
-    const opened = await this.#o.port.open(version, seen, wake, devices.length === 1 && this.#old.has(devices[0]));
+    const opened = await this.#o.port.open(version, seen, wake, devices.length === 1 && this.#old.has(devices[0]), send);
     const set = this.#watchers.get(version);
     const no = (reason: NoBody['reason']): void => { for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason } satisfies NoBody); } };
     const hostEntry = this.#o.port.hostEntryOf(version);

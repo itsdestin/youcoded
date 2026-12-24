@@ -10,6 +10,7 @@ export interface OpenStore { get(conversation: string): OpenRecord | undefined; 
 
 /** Read once, written whole after a change, never blocking the app. `failed` is told: an unwritten record costs a view its "this was closed" answer after a restart, never a chat. */
 export function fileOpenStore(file: () => string, failed: (cause: unknown) => void): OpenStore {
+  const KEPT = 2_000;
   const all = new Map<string, OpenRecord>();
   /** Forgotten before the file was read: not to be brought back by it. */
   const gone = new Set<string>();
@@ -28,15 +29,25 @@ export function fileOpenStore(file: () => string, failed: (cause: unknown) => vo
   };
   return {
     get: (c) => all.get(c),
-    set(c, r) { gone.delete(c); all.set(c, r); save(); },
+    // (most recently written last; the oldest are let go: a chat with no record counts as not closed, and nothing starts by itself on that)
+    set(c, r) { gone.delete(c); all.delete(c); all.set(c, r); if (all.size > KEPT) all.delete(all.keys().next().value as string); save(); },
     delete(c) { gone.add(c); if (all.delete(c)) save(); },
     ready: () => read,
   };
 }
 
+/**
+ * A conversation id as the chat knows itself: a chat that moved back runs under a second id there, and everything kept per chat is kept under its own. Applied where a session
+ * is turned into a conversation (ipc-handlers.ts), so no reader has to translate.
+ */
+export function chatsOwnId(conversation: string, keyFor: ((kind: 'claude-code', id: string) => string) | undefined): string {
+  return keyFor ? keyFor('claude-code', conversation).slice('claude-code:'.length) : conversation;
+}
 export function createSessionOpens(conversationOf: (sessionId: string) => string, store: OpenStore) {
   /** Running sessions and the open each one is. */
   const live = new Map<string, string>();
+  /** The name each running session is recorded under: a new Claude Code session has a temporary one until the program reports in. */
+  const under = new Map<string, string>();
   /** Conversations being restarted by a message: what starts is the latest open, not a new one. */
   const restarting = new Set<string>();
   return {
@@ -48,12 +59,16 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
         open = (restarting.has(conversation) ? store.get(conversation)?.open : undefined) ?? randomUUID();
         live.set(sessionId, open);
       }
-      if (store.get(conversation)?.open !== open) store.set(conversation, { open, said: 0, by: {} });
+      const before = under.get(sessionId);
+      const moved = before !== undefined && before !== conversation && store.get(before)?.open === open ? store.get(before)! : null;
+      if (moved) store.delete(before!);
+      under.set(sessionId, conversation);
+      if (store.get(conversation)?.open !== open) store.set(conversation, moved ?? { open, said: 0, by: {} });
       return open;
     },
     peek: (sessionId: string): string | undefined => live.get(sessionId),
     /** The session ended, however it did. The record stays: it is what a later close or message is judged against. */
-    ended(sessionId: string): void { live.delete(sessionId); },
+    ended(sessionId: string): void { live.delete(sessionId); under.delete(sessionId); },
     latest: async (conversation: string): Promise<string | undefined> => { await store.ready?.(); return store.get(conversation)?.open; },
     /** A person sent this session a message (`by`: the paired device it came from, or this one). Counted in the same step as the send. */
     said(sessionId: string, by: string): void {

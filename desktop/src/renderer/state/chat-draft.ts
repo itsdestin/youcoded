@@ -64,6 +64,8 @@ export function shareDraft(from: string, to: string): void {
 
 // A leftover tab closed with words in its box (its replacement never came): the draft stays under the chat's key and the chat's NEXT tab claims it, so "Open chat" or a late automatic open shows the words.
 const orphans = new Map<string, string>();   // chat id -> draft key
+/** `claude-code:<id>` and a resumed conversation's `<id>` name one chat's draft. */
+export function chatDraftName(chat: string | undefined): string | undefined { return chat?.slice(chat.indexOf(':') + 1); }
 /** The tab `tab` of chat `chat` is being closed: remember which draft is the chat's, for the tab that shows the chat next. */
 export function keepDraftForChat(chat: string | undefined, tab: string): void { if (chat) { orphans.set(chat, draftKeyOf(tab)); bound(orphans); } }
 /** A new tab shows chat `chat`: it takes over a kept draft, if there is one. */

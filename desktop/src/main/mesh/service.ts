@@ -1410,7 +1410,7 @@ export class MeshService {
     if (elsewhere || (moved && needsContinue(mv))) this.#shut.add(chat); else this.#shut.delete(chat);
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
-  async userClosedChat(chat: string, open: string, /** closed from a view: how far it had seen (mesh/watch/proxy.ts `said`) */ said?: number): Promise<void> { if (said === undefined) this.#closedHere.add(`${chat}|${open}`); this.closedByPerson(chat); await this.flagChat(chat, said === undefined ? `${CLOSED_PREFIX}${open}` : `${CLOSED_PREFIX}${open}:${said}:${toHex(this.id.deviceId).slice(0, 16)}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
+  async userClosedChat(chat: string, open: string, /** closed from a view: how far it had seen (mesh/watch/proxy.ts `said`) */ said?: number): Promise<void> { const i = chat.indexOf(':'); chat = this.chatKeyFor(chat.slice(0, i) as MeshChatKind, chat.slice(i + 1)); if (said === undefined) this.#closedHere.add(`${chat}|${open}`); this.closedByPerson(chat); await this.flagChat(chat, said === undefined ? `${CLOSED_PREFIX}${open}` : `${CLOSED_PREFIX}${open}:${said}:${toHex(this.id.deviceId).slice(0, 16)}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
   /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
    *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
   async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
@@ -2166,7 +2166,6 @@ export class MeshService {
    */
   private async startForView(chat: string, by: Asker): Promise<StartAnswer> {
     const app = meshHost();
-    if (by.act !== 'open' && await this.isOpenClosed(chat, by.seen)) return 'closed';
     // (running, or a start somebody else asked for is under way: joined, and nothing is decided here)
     if (app?.sessionIdForChat(chat) != null || this.#starting.has(chat)) return (await this.startChatHere(chat)) ? 'run' : 'down';
     if (by.old) return 'too-old';

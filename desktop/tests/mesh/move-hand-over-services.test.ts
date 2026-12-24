@@ -9,6 +9,7 @@ import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { bindMeshHost, bindMeshWatcher, meshHost } from '../../src/main/mesh/watch/app-bridge';
 import { createPublish } from '../../src/main/publish';
+import { chatsOwnId, createSessionOpens, type OpenRecord } from '../../src/main/session-opens';
 import { SessionRecords } from '../../src/main/session-record';
 import { openSession } from '../../src/main/session-open';
 import { notifyPublish } from '../../src/main/mesh/watch/app-bridge';
@@ -162,6 +163,15 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     expect(A.svc.chatKeyFor('claude-code', placed as string)).toBe(CHAT); expect(A.svc.chatKeyFor('claude-code', SESSION)).toBe(CHAT); expect(A.svc.chatKeyFor('claude-code', 'unrelated')).toBe('claude-code:unrelated');
     // A's window resumes the placed conversation: its desktop id pairs with the PLACED id, not the chat's
     records.open('asess2'); pairs.set('asess2', placed as string);
+    // what is recorded per chat is recorded under the chat's OWN id, though the program runs the second one (session-opens.ts, as ipc-handlers.ts builds it)
+    const disk = new Map<string, OpenRecord>();
+    const opens = createSessionOpens((s) => chatsOwnId(pairs.get(s)!, (kind, id) => A.svc.chatKeyFor(kind, id)), { get: (c) => disk.get(c), set: (c, r) => { disk.set(c, r); }, delete: (c) => { disk.delete(c); } });
+    const open = opens.instanceOf('asess2');
+    expect(await opens.latest(SESSION)).toBe(open);
+    expect([...disk.keys()]).toEqual([SESSION]);
+    // …and a close told under the second id marks the chat itself
+    await A.svc.userClosedChat(`claude-code:${placed}`, 'some-open');
+    expect(await A.svc.isOpenClosed(CHAT, 'some-open')).toBe(true);
     let opened: { ok: boolean; sessionId?: string; reason?: string } = { ok: false };
     for (let i = 0; i < 6 && !opened.ok; i++) { opened = await uiB.openChat(CHAT, 7); if (!opened.ok) await W.elapse(1_500, 500); }
     expect(opened).toMatchObject({ ok: true, sessionId: 'asess2' });

@@ -1,6 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { createTrustDeclined } from './trust-declined';
-import { createSessionOpens, fileOpenStore } from './session-opens';
+import { chatsOwnId, createSessionOpens, fileOpenStore } from './session-opens';
 import { TRUST_PROMPT_TITLE } from '../shared/ink-select-parser';
 import { setTravelledCopy } from './harness/image-support';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
@@ -764,7 +764,8 @@ export function registerIpcHandlers(
   };
   // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one
   // device closes it everywhere; the close names the open it saw, so it can only ever end that one.
-  const opens = createSessionOpens((sessionId) => sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId,
+  const opens = createSessionOpens((sessionId) => chatsOwnId(sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId,
+    activeMeshUi() ? (kind, id) => activeMeshUi()!.chatKeyFor(kind, id) : undefined),
     fileOpenStore(() => path.join(app.getPath('userData'), 'mesh-opens.json'), (cause) => log('WARN', 'Mesh', 'the record of which opening of each chat is the latest could not be read or saved', { error: failureKind(cause) })));
   const instanceOf = opens.instanceOf;
   // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
