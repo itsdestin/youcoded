@@ -56,7 +56,7 @@ const ROWS: Table = {
     other: { chatId: 'c2', version: 'v2', talkOnly: false, restricted: false, startedSession: 's2', binding: pick2, model: 'haiku' },
   },
   'mesh:unsent': { full: { version: 'v', drop: 'x' }, other: { version: 'v2', drop: 'y' } },
-  'mesh:resume-second-version': second,
+  'mesh:resume-second-version': { full: { chatId: 'c', version: 'v', model: 'sonnet', binding: pick }, other: { chatId: 'c2', version: 'v2', model: 'haiku', binding: pick2 } },
   'mesh:delete-second-version': second,
   'mesh:move-facts': move,
   'mesh:move-chat': move,

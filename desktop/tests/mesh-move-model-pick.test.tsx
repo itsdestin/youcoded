@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { MoveDialog } from '../src/renderer/components/mesh/MoveChat';
+import { SecondVersion } from '../src/renderer/components/mesh/SecondVersion';
 import ContinueAsk from '../src/renderer/components/mesh/ContinueAsk';
 import { MeshPromptDialog } from '../src/renderer/components/MeshChatBits';
 import { continueHereAsking } from '../src/renderer/components/mesh/model-ask';
@@ -90,5 +91,23 @@ describe('moving a Claude Code chat whose model the other computer cannot run', 
     await settle();
     const above = (title: string): number => Number(screen.getByText(title).closest<HTMLElement>('.fixed.inset-0')!.style.zIndex);
     expect(above('Choose a model to resume with')).toBeGreaterThan(above('Phone is offline'));
+  });
+
+  it('the other version of a chat: asked for a model when this computer lacks it, and resumed on the pick', async () => {
+    const resume = vi.fn(async (_c: string, _v: string, pick?: { model?: string }) => (pick
+      ? { ok: true, sessionId: 'n1', resume: { projectSlug: 'p', projectPath: '/p', provider: 'claude', model: pick.model } }
+      : { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } }));
+    mesh.resumeSecondVersion = resume;
+    const started = vi.fn(); const on = (e: Event) => started((e as CustomEvent).detail.model);
+    window.addEventListener('youcoded:resume-here', on);
+    try {
+      render(<><ContinueAsk /><SecondVersion versions={[{ version: 'ab12' }]} chatId="claude-code:c" provider="claude" id="c" title="t" name="t" /></>);
+      fireEvent.click(screen.getByRole('button', { name: /of t$/ })); await settle();
+      await press(/resume conversation/i);
+      await pickHaiku();
+      await press(/^resume$/i);
+      expect(resume).toHaveBeenLastCalledWith('claude-code:c', 'ab12', { model: 'haiku' });
+      expect(started).toHaveBeenCalledWith('haiku');
+    } finally { window.removeEventListener('youcoded:resume-here', on); }
   });
 });
