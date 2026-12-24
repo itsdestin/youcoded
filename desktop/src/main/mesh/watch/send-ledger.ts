@@ -44,8 +44,9 @@ export class SendLedger {
     const file = this.file;
     if (!file) return Promise.resolve();
     this.#saving = this.#saving.then(async () => {
-      await fs.promises.writeFile(`${file}.tmp`, JSON.stringify([...this.#rows.values()]), { mode: 0o600 });
-      await fs.promises.rename(`${file}.tmp`, file);
+      const tmp = `${file}.${process.pid}.tmp`;
+      await fs.promises.writeFile(tmp, JSON.stringify([...this.#rows.values()]), { mode: 0o600 });
+      await fs.promises.rename(tmp, file);
     }).catch(() => undefined); // benign: the message was taken, so the answer must say so; the list in memory still stops a repeat until a restart
     return this.#saving;
   }

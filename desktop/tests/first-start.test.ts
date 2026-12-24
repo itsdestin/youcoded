@@ -8,6 +8,7 @@ import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../src/main/mesh/move-bridge';
 import { claudeModels } from '../src/main/host-models';
 import { MeshDevicesUi } from '../src/main/mesh/devices-ui';
+import { Presses } from '../src/main/mesh/presses';
 
 afterEach(() => { bindMeshHost(null); bindMoveHost(null); vi.useRealTimers(); });
 
@@ -62,7 +63,7 @@ describe('Continue here, once the window has started the chat', () => {
   const rig = (up: boolean) => {
     const moveChatTo = vi.fn(async () => ({ ok: true as const }));
     bindMoveHost({ cameUp: async () => up, startFailure: () => 'The program exited with code 1.' } as never);
-    const ui = new MeshDevicesUi({ chats: async () => [], noteStartFailed: async () => {}, clearStartFailed: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
+    const ui = new MeshDevicesUi({ presses: new Presses(), chats: async () => [], noteStartFailed: async () => {}, clearStartFailed: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
     // the other device is off, so this one takes the chat over itself
     (ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => [{ chatId: 'claude-code:abc', device: 'aa', deviceName: 'Desktop', isThisDevice: false, deviceOnline: false, cwd: null }];
     return { ui, moveChatTo };

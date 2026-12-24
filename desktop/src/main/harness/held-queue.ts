@@ -12,7 +12,7 @@ export class HeldQueueStore {
   #chain: Promise<unknown> = Promise.resolve();
   constructor(private readonly dir: string) {}
   private file(sessionId: string): string { return path.join(this.dir, `${encodeURIComponent(sessionId)}.json`); }
-  private after<T>(fn: () => Promise<T>): Promise<T> { const next = this.#chain.then(fn, fn); this.#chain = next.catch(() => undefined); return next; }
+  private after<T>(fn: () => Promise<T>): Promise<T> { const next = this.#chain.then(fn, fn); this.#chain = next.catch(() => undefined /* benign: the caller gets this failure from `next`; the chain only keeps order */); return next; }
 
   save(sessionId: string, items: HeldMessage[]): Promise<void> {
     const rows = items.map(({ id, text, attachments, modelAttachments, at }) => ({ id, text, attachments, ...(modelAttachments ? { modelAttachments } : {}), ...(at ? { at } : {}) }));
@@ -20,7 +20,7 @@ export class HeldQueueStore {
       try {
         if (!rows.length) { await fs.rm(this.file(sessionId), { force: true }); return; }
         await fs.mkdir(this.dir, { recursive: true });
-        const tmp = `${this.file(sessionId)}.tmp`;
+        const tmp = `${this.file(sessionId)}.${process.pid}.tmp`;
         await fs.writeFile(tmp, JSON.stringify(rows), 'utf8');
         await fs.rename(tmp, this.file(sessionId));
       } catch (error) { log('ERROR', 'HeldQueue', 'could not save a waiting message', { sessionId, error: String(error) }); }
