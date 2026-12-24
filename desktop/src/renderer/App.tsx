@@ -2818,6 +2818,7 @@ function AppInner() {
       {quitPrompt && (
         <QuitSessionsPrompt
           count={quitPrompt.sessions}
+          unsynced={quitPrompt.unsynced}
           reason={quitPrompt.reason}
           onCancel={() => answerClose({ close: false })}
           onConfirm={(reopen) => answerClose({ close: true, reopen })}

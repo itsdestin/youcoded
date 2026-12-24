@@ -71,9 +71,20 @@ let running: MeshHandle | null = null;
 /** Stop the Mesh at quit, never waiting longer than `ms` (a wedged save must not keep the app from closing). A quit therefore does not land in the middle of a save or a repack by default. */
 export async function stopMeshForQuit(ms: number): Promise<void> {
   const h = running; if (!h) return;
+  // (a quit with no close window still gives what was just written a moment to leave)
+  await sentBeforeQuit(false);
   await Promise.race([h.stop(), new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); })]);
 }
 
+/** Wait briefly for chat lines on their way; with `ask`, true when the close window should say some did not sync. Never throws, never blocks a quit. */
+export async function sentBeforeQuit(ask: boolean): Promise<boolean> {
+  const svc = runningSvc; if (!svc) return false;
+  try {
+    const q = await import('./quit-sync');
+    if (ask) return await q.warnAtQuit(svc.quitPort());
+    await q.waitForSent(svc.quitPort()); return false;
+  } catch (cause) { log('WARN', 'Mesh', 'quit-check-failed', { why: String(cause).slice(0, 80) }); return false; }
+}
 /** The running service and the folders the one-time import reads (set while the Mesh runs). WHY here: the switch-over (switchover/boot.ts) starts the Mesh through this file and then imports into it. */
 let runningSvc: import('./service').MeshService | null = null;
 export const runningMeshForImport = async (): Promise<{ svc: import('./service').MeshService; chatRoots: Array<{ runtime: MeshChatKind; dir: string }>; oldSyncConversationsDir?: string } | null> => {

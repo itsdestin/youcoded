@@ -353,7 +353,7 @@ export class MeshDevicesUi {
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     for (const f of facts) {
       const failed = f.isThisDevice ? await svc.startFailedOf(f.chatId) : null;
-      if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
+      if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.missing ? { missing: failed.missing } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
     }
     // the list's own versions are already only copies with something no other listed copy has (chat-read.ts)
     for (const f of facts) {

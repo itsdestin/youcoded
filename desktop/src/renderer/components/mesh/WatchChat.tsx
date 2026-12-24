@@ -128,7 +128,7 @@ function useStartFailed(sessionId: string | null, version: string | undefined): 
       const s = f?.startFailed;
       if (!f || !s) { dropEngineStuck(sessionId); return; }
       const known = { chatId: f.chatId, from: s.from, engine: true as const };
-      setChatStuck(sessionId, s.signedOut ? { kind: 'signed-out', ...known } : { kind: 'failed', detail: s.detail, ...known });
+      setChatStuck(sessionId, s.signedOut ? { kind: 'signed-out', ...known } : s.missing ? { kind: 'missing', missing: s.missing, ...known } : { kind: 'failed', detail: s.detail, ...known });
     }, () => undefined /* benign: asked again at the next change */); };
     ask();
     const off = b.onNoticesChanged?.(ask);

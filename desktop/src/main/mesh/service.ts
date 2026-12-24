@@ -70,6 +70,7 @@ import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost, type StartRefusal } from './move-bridge';
+import type { MissingToStart } from '../../shared/mesh-devices-types';
 import { activeMeshUi } from './active';
 import { stillPaired, WatchOpens } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
@@ -750,6 +751,12 @@ export class MeshService {
     this.o.log('switched-set', { setId: toHex(this.#k.setId as Buffer).slice(0, 8) });
   }
 
+  /** What quitting looks at before it goes (quit-sync.ts). */
+  quitPort(): import('./quit-sync').QuitSyncPort {
+    const carrier = (): Carrier | null => this.#pathCarrier ?? this.#base;
+    return { dir: this.dir, oneDevice: () => !this.inSet() || this.isSetOfOne(), poke: () => this.chatFeedPoke(), waiting: () => this.#link?.unsentLines() ?? 0, connected: () => carrier()?.connected === true,
+      nobodyToReach: async () => (!this.o.relayUrl || !(await this.cloudCaching())) && this.keepers().length === 0 && !carrier()?.peersOn?.().length };
+  }
   /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
   outboxFrames(): number { return this.#link?.outboxSize() ?? 0; }
   /** Messages and holds this device sent in the relay's current window (file pieces share it). */
@@ -1795,14 +1802,15 @@ export class MeshService {
     meshWatcher()?.closeWatchesOf?.(chat, sessionId); this.shownHere(chat, sessionId);
   }
   /** Chats this device was to start and could not, until a start works. WHY memory only: after a restart the chat simply starts when opened. */
-  readonly #startFailed = new Map<string, { detail: string; signedOut: boolean; from: string | null }>();
+  readonly #startFailed = new Map<string, { detail: string; signedOut: boolean; missing?: MissingToStart; from: string | null }>();
   async noteStartFailed(chat: string, detail: string, from: string | null): Promise<void> {
-    const signedOut = (await moveHost()?.signInRefusal?.(kindOfChatId(chat))) === 'signed-out';
-    this.#startFailed.set(chat, { detail, signedOut, from: from === toHex(this.id.deviceId) ? null : from ?? this.#startFailed.get(chat)?.from ?? null });
+    const why = await moveHost()?.signInRefusal?.(kindOfChatId(chat));
+    const missing = why === 'claude-missing' || why === 'agy-missing' || why === 'agy-signed-out' ? why : undefined;
+    this.#startFailed.set(chat, { detail, signedOut: why === 'signed-out', ...(missing ? { missing } : {}), from: from === toHex(this.id.deviceId) ? null : from ?? this.#startFailed.get(chat)?.from ?? null });
     this.o.onChatsChange?.();
   }
   clearStartFailed(chat: string): void { if (this.#startFailed.delete(chat)) this.o.onChatsChange?.(); }
-  async startFailedOf(chat: string): Promise<{ version: string; detail: string; signedOut: boolean; from: string | null } | null> {
+  async startFailedOf(chat: string): Promise<{ version: string; detail: string; signedOut: boolean; missing?: MissingToStart; from: string | null } | null> {
     if (moveHost()?.hasSession(chat)) { this.#startFailed.delete(chat); return null; }
     const f = this.#startFailed.get(chat);
     return f ? { ...f, version: (await this.hostChange.decision(chat)).main ?? '' } : null;

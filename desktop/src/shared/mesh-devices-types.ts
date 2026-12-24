@@ -227,7 +227,7 @@ export interface MeshChatFact {
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
   secondVersions?: MeshSecondVersion[];
   /** This device was to run the chat and its program did not start. `version` names the copy a watch tab of it shows; `from` can take it back. */
-  startFailed?: { version: string; detail: string; signedOut?: true; from?: { id: string; name: string } };
+  startFailed?: { version: string; detail: string; signedOut?: true; missing?: MissingToStart; from?: { id: string; name: string } };
   /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */
@@ -528,3 +528,6 @@ export interface MeshBridge {
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }
+
+/** What a start was missing that a button here can supply. */
+export type MissingToStart = 'claude-missing' | 'agy-missing' | 'agy-signed-out';
