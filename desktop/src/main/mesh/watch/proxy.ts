@@ -84,14 +84,13 @@ export class WatchClient {
   constructor(o: ClientOptions) { this.#o = o; this.clock = o.clock ?? realClock; }
   get options(): ClientOptions { return this.#o; }
   /** Start (or reuse) watching `version`, hosted by `hostDevice` (hex). `byPerson`: somebody opened it just now, so the host may start a program for it even though it was closed. */
-  watch(hostDevice: string, version: string, byPerson = false, seen?: string): SessionProxy {
+  watch(hostDevice: string, version: string, byPerson = false): SessionProxy {
     const have = this.#proxies.get(version);
     if (have && have.hostDevice === hostDevice && have.state !== 'closed') { if (byPerson) { have.wake = true; have.ask(); } return have; }
     have?.close();
     const p = new SessionProxy(this, hostDevice, version);
     this.#proxies.set(version, p);
     p.wake = byPerson;
-    p.remember(seen);
     p.ask();
     return p;
   }
@@ -170,9 +169,6 @@ export class SessionProxy {
   /** Ask the host for a (fresh) snapshot. Used at the start, after a gap, and after the host comes back. */
   /** Which open of the chat this view last showed. */
   #seen: string | undefined;
-  #saw(): { seen?: string } { return this.#seen ? { seen: this.#seen } : {}; }
-  /** What the view this one replaces showed (a re-point). */
-  remember(seen: string | undefined): void { this.#seen = seen ?? this.#seen; }
   /** A person's opening, not yet answered. Spent by the first answer: a later ask of this view speaks only of what it saw. */
   wake = false;
   /** This ask is made because a person is sending a message. */
@@ -182,7 +178,7 @@ export class SessionProxy {
   get said(): number { return this.#said; }
   /** The running device said what this view shows was closed by a person: the tab closes. */
   chatClosed = false;
-  #asking(): { seen?: string; wake?: true; send?: true } { return { ...this.#saw(), ...(this.wake ? { wake: true as const } : {}), ...(this.#sending ? { send: true as const } : {}) }; }
+  #asking(): { wake?: true; send?: true } { return { ...(this.wake ? { wake: true as const } : {}), ...(this.#sending ? { send: true as const } : {}) }; }
 
   ask(): void {
     if (this.#state === 'closed') return;
@@ -413,7 +409,7 @@ export class SessionProxy {
     if (json.length > 290_000) return Promise.resolve({ state: 'not-sent', reason: 'too-big', keepText: true });
     const callId = newCallId();
     return new Promise<SendResult>((resolve) => {
-      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json, ...this.#saw() });
+      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json });
       if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
       const timer = this.#c.clock.setTimeout(() => {
         this.#calls.delete(callId);

@@ -3275,11 +3275,11 @@ export class MeshService {
   onFetchEvent(cb: (e: FetchEvent & { chat: string | null }) => void): () => void { this.#fetchListeners.add(cb); return () => { this.#fetchListeners.delete(cb); }; }
   /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
   /** `byPerson` false: the app looks again by itself (a re-point, the open after a move), which never starts a closed chat. */
-  watchChat(hostDeviceHex: string, version: string, byPerson = true, seen?: string): SessionProxy {
+  watchChat(hostDeviceHex: string, version: string, byPerson = true): SessionProxy {
     if (!this.#watching) throw new Error('watching is not running (needs the replicator and a set)');
     // opening a chat that runs elsewhere is when an old chat's (or, on a phone, any chat's) files are fetched
     const chat = this.chatOfVersion(version); if (chat && this.#side) this.bg('fetch the work beside an opened chat (tried again when its device is on)', this.#side.opened(chat));
-    return this.#watching.client.watch(hostDeviceHex, version, byPerson, seen);
+    return this.#watching.client.watch(hostDeviceHex, version, byPerson);
   }
   /** Which chat a stored version (hex) belongs to, or null when this device knows no such version. Needed by "Continue here": the window names the VERSION it is watching, the takeover names the CHAT. */
   /** The session id of this device's own file for a chat taken over onto it under a fresh name (see ChatFeedOptions.binding), or null when the chat's file has the chat's own id. WHY: the Resume list must show one row per chat (mergeMeshRows). */

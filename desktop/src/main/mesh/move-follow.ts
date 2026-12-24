@@ -244,7 +244,7 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
 }
 
 /** Who is asking, and why (watch/wire.ts AskBody). `old`: a build from before that rule, which never starts a program. */
-export interface Asker { act: 'look' | 'open' | 'message'; seen?: string; old?: boolean }
+export interface Asker { act: 'look' | 'open' | 'message'; old?: boolean }
 /** `run`: the program is up (or nothing here needs deciding). `down`: not running and this asker may not start it. `closed`: what it shows was closed by a person. */
 export type StartAnswer = 'run' | 'down' | 'closed' | 'too-old';
 
@@ -255,25 +255,25 @@ export type StartAnswer = 'run' | 'down' | 'closed' | 'too-old';
  */
 export function withOnDemandStart<P extends {
   hostEntryOf(version: string): string | null;
-  open(version: string, seen?: string, wake?: boolean, old?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
-  call(peer: never, version: string, channel: string, payload: unknown, seen?: string, old?: boolean): Promise<unknown>;
+  open(version: string, wake?: boolean, old?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
+  call(peer: never, version: string, channel: string, payload: unknown, old?: boolean): Promise<unknown>;
 }>(base: P, d: { chatOf(version: string): string | null; hosted(chat: string): string | null; ensure(chat: string, by: Asker): Promise<StartAnswer>; /** did the last start of it here fail? */ failed?(chat: string): boolean }): P {
   return {
     ...base,
     hostEntryOf: (v: string) => { const c = d.chatOf(v); return base.hostEntryOf(v) ?? (c ? d.hosted(c) : null); },
-    open: async (v: string, seen?: string, wake?: boolean, old?: boolean, send?: boolean) => {
+    open: async (v: string, wake?: boolean, old?: boolean, send?: boolean) => {
       const c = d.chatOf(v);
       // WHY not after a failed start: looking at a chat must not start it behind the back of the box that says it would not start (Try again there does)
       if (c && d.hosted(c) && (send || !d.failed?.(c))) {
-        const a = await d.ensure(c, { act: wake ? 'open' : send ? 'message' : 'look', seen, old });
+        const a = await d.ensure(c, { act: wake ? 'open' : send ? 'message' : 'look', old });
         if (a !== 'run') return { ok: false as const, gone: true, ...(a === 'down' ? {} : { refused: a }) };
       }
       return base.open(v);
     },
-    call: async (peer: never, v: string, channel: string, payload: unknown, seen?: string, old?: boolean) => {
+    call: async (peer: never, v: string, channel: string, payload: unknown, old?: boolean) => {
       const c = d.chatOf(v);
       if (c && d.hosted(c) && needsProgram(channel, payload)) {
-        const a = await d.ensure(c, { act: 'message', seen, old });
+        const a = await d.ensure(c, { act: 'message', old });
         if (a === 'closed' || a === 'too-old') throw Object.assign(new Error(a), { refusal: a });
       }
       return base.call(peer, v, channel, payload);
