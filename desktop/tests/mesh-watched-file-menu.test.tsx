@@ -54,6 +54,19 @@ describe('when this device has a copy of the watched chat’s project', () => {
     expect(c.openPath).toHaveBeenCalledWith('/home/me/project/notes.md', undefined);
     expect(c.showItemInFolder).toHaveBeenCalledWith('/home/me/project/notes.md', undefined);
   });
+  it('a left click shows the copy here in the side panel, as in a local chat', async () => {
+    applyWatchState({ sessionId: 'watched-1', hostDevice: 'hostdev', version: 'v1', state: 'live', chatId: 'native:c1' });
+    const c = wire([{ path: '/home/someone/project/notes.md', here: '/home/me/project/notes.md' }]);
+    const record = { id: 'notes.md', path: 'notes.md', kind: 'internal', absolutePath: null, versions: [], comments: [], tags: [] };
+    const appendVersion = vi.fn(async () => ({})); const listSession = vi.fn(async () => ({ ok: true, artifacts: [record] }));
+    (window as any).claude.artifacts = { appendVersion, listSession };
+    const sent: Array<{ type: string; artifactId?: string }> = [];
+    await openFilepath({ state: { ...initialArtifactState }, dispatch: (a: never) => sent.push(a) } as never, 'watched-1', '/home/someone/project/notes.md');
+    expect(appendVersion).toHaveBeenCalledWith('/home/me/project', 'watched-1', expect.anything());
+    expect(sent.map((a) => a.type)).toContain('DRAWER_OPENED');
+    expect(sent.find((a) => a.type === 'ACTIVE_ARTIFACT_SET')?.artifactId).toBe('notes.md');
+    expect(c.openPath).not.toHaveBeenCalled();
+  });
   it('a file the copy does not hold opens nothing and says so', async () => {
     watched();
     const heard: string[] = [];
@@ -76,11 +89,6 @@ describe('a plain click on a file link in a watched chat', () => {
     await openFilepath({ state: { ...initialArtifactState }, dispatch: (a: any) => dispatched.push(a) } as never, 'watched-1', '/home/someone/project/notes.md');
     return { openPath, dispatched: dispatched.map((a) => a.type) };
   };
-  it('opens this device’s copy, like the menu’s Open file', async () => {
-    const got = await click({ ok: true, folder: '/home/me/project', files: [{ path: 'x', here: '/home/me/project/notes.md' }] });
-    expect(got.openPath).toHaveBeenCalledWith('/home/me/project/notes.md');
-    expect(got.dispatched).toEqual([]);
-  });
   it('with no copy of the project here, opens the files panel as before; with the file missing from the copy, opens nothing', async () => {
     const none = await click({ ok: false });
     expect(none.openPath).not.toHaveBeenCalled();

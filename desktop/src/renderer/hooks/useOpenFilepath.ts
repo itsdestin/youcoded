@@ -11,7 +11,7 @@ import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { findBestMatch, buildArtifactifyArgs } from '../components/filepath-match';
 import { describeReadError } from '../components/artifact-views/read-error-copy';
 import { isWatchedChat } from '../state/watch-state';
-import { watchedCopyPath } from '../utils/chat-shell';
+import { chatCopyFolder, watchedCopyPath } from '../utils/chat-shell';
 import { getCapabilities } from '../platform';
 import { hasProjectFiles, inFolder, lookUpProjectFile } from '../components/mesh/project-files';
 import { originalFileName } from '../../shared/upload-name';
@@ -145,10 +145,13 @@ export async function openFilepath(
   const { state } = ctx;
   const drawerOpensImmediately = options?.drawerOpensImmediately ?? true;
   // A chat another device runs: the path is THAT device's, so nothing here may look it up, record it or read it on this one (a same-named local file would be shown in its place).
-  // A click opens this device's synced copy of it when there is one, else the files panel, which says plainly that this lives on the other device (SessionDrawer.tsx); an auto-open nobody clicked does nothing.
+  // A click shows this device's synced copy of it in the files panel, as a local chat's click does; without one the panel says plainly that this lives on the other device (SessionDrawer.tsx).
+  // An auto-open nobody clicked does nothing.
   const name = originalFileName(path.replace(/[\\/]+$/, '')) || path;
   const watched = isWatchedChat(sessionId);
   const cwdNow = ctx.state.sessionCwd?.[sessionId];
+  // a watched chat with a copy here: the file in the copy, and the copy's folder as this chat's folder
+  let copyHere: { file: string; folder: string } | undefined;
   // The exception to the rule above: a file attached to a message, whose copy this computer holds. Asked first for a message's own chip (the panel's list would open the file
   // as it is now), and for a watched or saved chat, which has nothing else to open.
   if (drawerOpensImmediately && (watched || !cwdNow || options?.at !== undefined)) {
@@ -175,14 +178,15 @@ export async function openFilepath(
     // the popup either shows the file now, or has nothing more to say
     if (did === 'opened') { if (attachedFile() === popup) showAttachedFile(null); return; }
     if (saved) { failed(`Couldn’t open ${name}.`); return; }
-    // a watched chat whose project is synced here: the tap opens this device's copy, as the menu's "Open file" does
     if (watched) {
       const here = await watchedCopyPath(sessionId, path);
       if (!wanted() || here === 'missing') return;
-      if (here) { await openCopy(here, failed, name); return; }
+      const folder = chatCopyFolder(sessionId);
+      if (here && folder) copyHere = { file: here, folder };
     }
   }
-  if (watched) { if (drawerOpensImmediately) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); return; }
+  if (watched && !copyHere) { if (drawerOpensImmediately) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); return; }
+  if (copyHere) path = copyHere.file;
 
   let token: number;
   if (drawerOpensImmediately) {
@@ -231,7 +235,7 @@ export async function openFilepath(
 
     // 1. In the session's live list? findBestMatch prefers an exact path. Always pass cwd to it:
     //    full paths are compared, so a same-named file elsewhere never opens instead.
-    const cwd = state.sessionCwd?.[sessionId];
+    const cwd = copyHere?.folder ?? state.sessionCwd?.[sessionId];
     const sessMatch = findBestMatch(state.sessionArtifacts[sessionId] ?? [], path, cwd);
     if (sessMatch) {
       if (!drawerOpensImmediately) dispatch({ type: 'DRAWER_OPENED', sessionId });
@@ -292,6 +296,9 @@ export async function openFilepath(
           : again.kind === 'failed' && again.detail ? `Couldn’t open ${name}: ${again.detail}` : `Couldn’t open ${name}.`);
       }
     };
+
+    // WHY recorded straight away: the copy's own list is read again when its panel first appears, which would drop a file only looked up
+    if (copyHere) { await artifactify(); return; }
 
     // A large file of this project that is not on this device yet: its screen offers the download.
     const away = hasProjectFiles() ? await lookUpProjectFile(folder, path) : undefined;

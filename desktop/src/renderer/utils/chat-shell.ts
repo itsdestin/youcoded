@@ -30,6 +30,7 @@ export async function watchedCopyPath(sessionId: string, filePath: string): Prom
   const ask = (window as { claude?: { mesh?: { watchedFiles?: (r: { chatId: string; paths: string[] }) => Promise<any> } } }).claude?.mesh?.watchedFiles;
   const r = chatId && ask ? await ask({ chatId, paths: [filePath] }).catch(() => null /* benign: treated as no copy */) : null;
   if (!r?.ok) return null;
+  if (r.folder) setChatCopyFolder(sessionId, r.folder);
   const file = r.files[0];
   if (file && !file.missing) return file.here;
   announce("That file isn't on this device.", { durationMs: 5000 });
