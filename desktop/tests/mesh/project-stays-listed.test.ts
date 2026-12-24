@@ -25,7 +25,9 @@ describe('what the screens report as stopped', () => {
       setMeshRoot(folder, true);   // the start-up shares it in exactly this gap
       expect((await reading).off).toEqual([]);
       await setProjectStopped(path.join(home, 'YouCoded', 'Personal'), 'projL', 'youcoded-project-projl');
-      expect((await syncedProjectFolders()).off).toEqual([folder]);
+      expect(await syncedProjectFolders()).toMatchObject({ off: [folder], unsure: false });
+      fs.writeFileSync(path.join(home, 'YouCoded', 'Personal', 'ProjectSync', 'projL.json'), '{"half');
+      expect((await syncedProjectFolders()).unsure).toBe(true);
     } finally { setMeshRoot(folder, false); await stopSyncSpaces(); }
   });
 });
@@ -39,7 +41,7 @@ const marked = (text: string): string => {
   write(d, '.youcoded/mesh-files/owner', `mesh-files\nproject: ${ID}\n`); write(d, 'app.py', text);
   return d;
 };
-type Lists = { on: string[]; off: string[]; all: string[] };
+type Lists = { on: string[]; off: string[]; all: string[]; unsure?: boolean };
 async function pair() {
   W = serviceWorld(['A', 'B'], { files: true });
   const lists: Record<string, Lists> = { A: { on: [], off: [], all: [] }, B: { on: [], off: [], all: [] } };
@@ -93,6 +95,50 @@ describe('a device whose list lost a project', () => {
     expect(fs.readFileSync(list, 'utf8')).toBe('{"version":1,"proje');
     const rows = await B.svc.projectAttention();
     expect(rows.map((r) => [r.folder, r.attention.map((a) => a.reason)])).toEqual([[fs.realpathSync(rb), ['not-started']]]);
+  }, 400_000);
+
+  it('stopped, then the folder renamed, then a restart: it stays off', async () => {
+    const { B, rb, list, lists, restartB } = await pair();
+    lists.B.off = [rb]; await B.svc.reconcileSyncedProjects();
+    await W.stop('B'); fs.renameSync(rb, `${rb}-renamed`); lists.B = { on: [], off: [], all: [`${rb}-renamed`] };
+    const again = await restartB();
+    expect(listed(list)).toEqual({}); expect(again.svc.projectShared(`${rb}-renamed`)).toBe(false);
+  }, 400_000);
+
+  it('switched on again after a stop, nothing either side removed meanwhile is removed from the other', async () => {
+    const { A, B, ra, rb, lists, combine } = await pair();
+    write(ra, 'second.txt', 'from A too\n'); await combine(A, B, () => fs.existsSync(path.join(rb, 'second.txt')));
+    lists.A.off = [ra]; lists.B.off = [rb];
+    await A.svc.reconcileSyncedProjects(); await B.svc.reconcileSyncedProjects();
+    fs.rmSync(path.join(ra, 'first.txt')); fs.rmSync(path.join(rb, 'second.txt')); write(rb, 'only-b.txt', 'b\n');
+    lists.A.off = []; lists.B.off = [];
+    await B.svc.shareFolder(rb); await A.svc.shareFolder(ra);
+    const all = ['app.py', 'first.txt', 'only-b.txt', 'second.txt'];
+    const names = (r: string): string[] => fs.readdirSync(r).filter((f) => !f.startsWith('.')).sort();
+    const asked = async () => (await Promise.all([A, B].map(async (d) => (await d.svc.projectAttention()).some((r) => r.attention.some((x) => x.reason === 'diverged')))));
+    let who: boolean[] = [];
+    await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); who = await asked(); return who.some(Boolean); }, 'a device asks whether these are the same project', 120_000, 500);
+    // nothing has been removed or added by switching on
+    expect([names(ra), names(rb)]).toEqual([['app.py', 'second.txt'], ['app.py', 'first.txt', 'only-b.txt']]);
+    await (who[0] ? A : B).svc.resetupProject(ID);
+    await combine(A, B, () => JSON.stringify(names(ra)) === JSON.stringify(all) && JSON.stringify(names(rb)) === JSON.stringify(all));
+  }, 400_000);
+
+  it('a stop record that cannot be read: nothing comes back by itself at that start', async () => {
+    const { rb, list, lists, restartB } = await pair();
+    await W.stop('B'); fs.writeFileSync(list, '{"version":1,"projects":{},"aliases":{}}');
+    lists.B = { on: [], off: [], all: [rb], unsure: true };
+    await restartB();
+    expect(listed(list)).toEqual({});
+  }, 400_000);
+
+  it('a hand copy of the folder puts no "Sync problem" on the healthy original', async () => {
+    const { B, rb, lists } = await pair();
+    const copy = `${rb}-copy`; fs.cpSync(rb, copy, { recursive: true });
+    lists.B = { on: [copy], off: [], all: [rb, copy] };
+    await B.svc.reconcileSyncedProjects();
+    expect((await B.svc.projectAttention()).flatMap((r) => r.attention.map((a) => a.reason))).not.toContain('not-started');
+    expect(B.svc.projectShared(copy)).toBe(false);
   }, 400_000);
 
   it('a folder that is away for a moment stays listed', async () => {

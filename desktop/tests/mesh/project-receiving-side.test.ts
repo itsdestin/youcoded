@@ -37,8 +37,8 @@ async function copied() {
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const online = (svc: MeshService, others: string[]): void => { (svc as unknown as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => others; };
   online(A.svc, [B.svc.status().deviceId]); online(B.svc, [A.svc.status().deviceId]);
-  const start = async (on: SDev): Promise<string> => {
-    const session = crypto.randomUUID(); const chat = `claude-code:${session}`; const cwd = kept[on.name];
+  const start = async (on: SDev, inside = ''): Promise<string> => {
+    const session = crypto.randomUUID(); const chat = `claude-code:${session}`; const cwd = path.join(kept[on.name], inside); fs.mkdirSync(cwd, { recursive: true }); if (inside) fs.writeFileSync(path.join(cwd, 'page.html'), 'x\n');
     const file = path.join(on.claudeDir, ccProjectSlug(cwd), `${session}.jsonl`); fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, Buffer.concat([cc.user('q', { sessionId: session, cwd }), cc.block('c1', 'end_turn', 'text', { sessionId: session }), cc.turnDuration()]));
     await on.svc.chatFeedPoke();
@@ -70,5 +70,27 @@ describe('a project kept at different paths on two computers', () => {
     const { A, B, start, takeOver } = await copied();
     const chat = await start(B);
     expect(await takeOver(A, chat)).toMatchObject({ ok: true });
+  });
+  it('a chat in a folder inside the project continues there too, at the same place inside this computer\'s copy', async () => {
+    const { A, B, start, takeOver } = await copied();
+    const chat = await start(B, 'web');
+    await W.until(async () => fs.existsSync(path.join(await A.svc.localProjectFolder((await A.svc.chats()).find((x) => x.chatId === chat)!.project!), '.')), 'the folder is there on A', 60_000);
+    expect(await takeOver(A, chat)).toMatchObject({ ok: true });
+  });
+  it('a chat from before the project was shared is named once it is, also for a computer that shares its OWN folder (no copy, so no recorded translation)', async () => {
+    W = serviceWorld(['A', 'B'], { files: true });
+    const ID = 'proj-named';
+    const marked = (): string => { const d = path.join(tmp('named-'), 'garden'); fs.mkdirSync(path.join(d, '.youcoded', 'mesh-files'), { recursive: true }); fs.writeFileSync(path.join(d, '.youcoded', 'mesh-files', 'owner'), `mesh-files\nproject: ${ID}\n`); return d; };
+    const A = await W.boot('A', {}); const B = await W.boot('B', {});
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const onA = marked(); const onB = marked();
+    const session = crypto.randomUUID(); const file = path.join(A.claudeDir, ccProjectSlug(onA), `${session}.jsonl`); fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.concat([cc.user('q', { sessionId: session, cwd: onA }), cc.block('c1', 'end_turn', 'text', { sessionId: session }), cc.turnDuration()]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).find((x) => x.chatId === `claude-code:${session}`)?.lines === 3, 'B holds the chat', 60_000);
+    await A.svc.shareFolder(onA);
+    await (B.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, onB); await B.svc.shareFolder(onB);
+    await W.until(async () => (await B.svc.localProjectFolder(onA)) === fs.realpathSync(onB), 'B learns which project the chat is in', 60_000);
   });
 });

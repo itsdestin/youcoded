@@ -17,6 +17,11 @@ export const PROJECTS: readonly ScreenEntry[] = [
   pr('projects/context', 'view'),
   pr('projects/context/editor', 'dialog'),
   pr('projects/context/how', 'dialog'),
+  // the "Sync problem" mark at a project here, and the box it opens (the same pieces as on a Resume row)
+  { ...pr('projects#sync-problem', 'view'), params: { problems: 'here' }, mark: 'projects', waitMs: 800 },
+  { ...pr('projects#sync-problem-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', problems: 'here' }, mark: 'projects', waitMs: 800 },
+  { ...pr('projects/sync-problems', 'dialog'), params: { problems: 'here' }, waitMs: 800 },
+  { ...pr('projects/sync-problems#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', problems: 'here' }, mark: 'projects/sync-problems', waitMs: 800 },
   pr('projects/switcher', 'dialog'),
   // The pointer moves the highlight off the project you are in.
   { ...pr('projects/switcher#many', 'dialog'), params: { projects: 'many' } },

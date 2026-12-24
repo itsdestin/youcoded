@@ -1,6 +1,7 @@
 // ProjectHero — the top card of Project View: the project name (opens the switcher; it wraps,
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
+import { SyncProblemMark } from '../mesh/SyncProblems';
 import { announce, announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
@@ -385,6 +386,9 @@ export function ProjectHero({
           <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> context files</span>
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>
+
+        {/* The Resume rows' mark and box: a project with no chats has no row to carry it. */}
+        <SyncProblemMark projectPath={project.path} inProjects />
 
         </div>
 

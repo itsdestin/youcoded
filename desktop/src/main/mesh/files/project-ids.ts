@@ -6,6 +6,7 @@
 // One small file in the mesh's own state folder: { version, projects: { "<id>": "<absolute folder>" } }. Written durably (fsync + rename), one write at a time.
 import { randomBytes } from 'crypto';
 import path from 'path';
+import { placeInside, type ProjectRefs } from './project-refs';
 import { readFileIfExists, writeFileDurable } from '../fs-durable';
 
 const VERSION = 1;
@@ -18,7 +19,7 @@ export class ProjectIds {
   /** Ids made up for a folder that is only being LOOKED at (the confirmation of a copy): kept in memory, never written, so a look changes nothing on disk and registers nothing at the next start. */
   private pending = new Map<string, string>();
   private chain: Promise<unknown> = Promise.resolve();
-  constructor(private readonly file: string, private readonly mint: () => string = () => randomBytes(16).toString('hex')) {}
+  constructor(private readonly file: string, private readonly mint: () => string = () => randomBytes(16).toString('hex'), private readonly refs?: ProjectRefs) {}
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.chain.then(fn, fn);
@@ -99,8 +100,23 @@ export class ProjectIds {
       await this.save(m, next); this.aliases = next;
     });
   }
-  /** The folder a chat's recorded folder means on THIS device (itself when it has no alias). */
-  resolve(recorded: string): Promise<string> { return this.serial(async () => { await this.load(); return this.aliases.get(recorded) ?? recorded; }); }
+  /** The folder a chat's recorded folder means on THIS device: itself when it is in a project here; else the same place in this device's folder for the project the chat names (project-refs.ts);
+   *  else, for a chat recorded before chats named one, the place a copy was made (the alias); else itself. */
+  resolve(recorded: string): Promise<string> {
+    return this.serial(async () => {
+      const m = await this.load();
+      for (const folder of m.values()) if (placeInside(folder, recorded) !== null) return recorded;
+      const named = new Set<string>();
+      for (const ref of this.refs?.of(recorded) ?? []) { const here = m.get(ref.id); if (here) named.add(ref.rel ? path.join(here, ...ref.rel.split('/')) : here); }
+      if (named.size === 1) return [...named][0];   // two projects recorded at one path on two computers: not decided here
+      const exact = this.aliases.get(recorded); if (exact) return exact;
+      // a folder inside one that was copied
+      for (const [theirs, mine] of this.aliases) {
+        if (recorded.startsWith(theirs) && /^[\\/]/.test(recorded.slice(theirs.length))) return path.join(mine, ...recorded.slice(theirs.length).split(/[\\/]/).filter(Boolean));
+      }
+      return recorded;
+    });
+  }
   /** The folder this device keeps `id` in, or null. */
   async folderOf(id: string): Promise<string | null> { return this.serial(async () => (await this.load()).get(id) ?? null); }
   /** Every id and its folder. */
