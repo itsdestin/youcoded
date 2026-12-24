@@ -131,7 +131,6 @@ function becomePhone(): void { listenThroughShim(); (window as any).__PLATFORM__
 
 const shown = () => document.body.textContent ?? '';
 const box = () => document.querySelector<HTMLTextAreaElement>('textarea.input-bar-textarea');
-const tabIds = () => [...document.querySelectorAll('[data-session-id]')].map((n) => n.getAttribute('data-session-id'));
 const say = async (id: string, text: string) => {
   await act(async () => { await app.emit('transcriptEvent', { type: 'user-message', sessionId: id, uuid: text, timestamp: Date.now(), data: { text } }); });
   await app.wait(400);

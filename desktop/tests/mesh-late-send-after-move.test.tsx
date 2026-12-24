@@ -49,7 +49,7 @@ function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
     destroyed: useCallback((id: string, focus?: string, handingOver?: boolean) => {
       if (focus && !gate.current.claim(id, focus)) return;   // the other announcement already swapped these two
       // the window's own make-before-break (App.tsx): the first half of a hand-over leaves the old tab on screen
-      if (lingersAtHandOver({ handingOver, replacedBy: focus ?? null, remote: false, known: idsRef.current.includes(id) })) { follow.destroyed({ id, focusId: null, selected: selRef.current, existingIds: idsRef.current }); return; }
+      if (lingersAtHandOver({ handingOver, replacedBy: focus ?? null, known: idsRef.current.includes(id) })) { follow.destroyed({ id, focusId: null, selected: selRef.current, existingIds: idsRef.current }); return; }
       const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current });
       if (out.select) setSel(out.select); else if (out.wait) waitRef.current = out.wait;
       setIds((p) => p.filter((x) => x !== id));
