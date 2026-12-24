@@ -1,6 +1,7 @@
 // watched.ts — the helpers for "this chat runs on ANOTHER device" (Destin, watching deck W-13: full parity).
 // A control pressed in a window on a chat that only WATCHES goes to the device running it as a named call, and the running device's own answer comes back as the answer. A window never does it to a local session
 // of the same id (there is none), and a refusal or silence becomes the channel's own failure shape, so the screen says so instead of doing nothing.
+import { UPDATE_NEEDED } from '../../shared/mesh-devices-types';
 import { remoteChats } from '../mesh-remote-chats';
 import { meshHost } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
@@ -50,11 +51,17 @@ export function meshMoveHold(sessionId: string): string | null {
 let askContinue: ((sessionId: string, chatId: string) => void) | null = null;
 /** The app says how a window is asked "Continue this chat here?" (ipc-handlers.ts). */
 export const onClosedChatInput = (ask: (sessionId: string, chatId: string) => void): void => { askContinue = ask; };
+let sayUpdate: ((sessionId: string, chatId: string) => void) | null = null;
+/** The app says how a window is told a chat needs a newer YouCoded (ipc-handlers.ts). */
+export const onUpdateNeeded = (say: (sessionId: string, chatId: string) => void): void => { sayUpdate = say; };
+export const tellUpdateNeeded = (sessionId: string, chatId: string): void => sayUpdate?.(sessionId, chatId);
 /** Something was typed into a chat that is closed here: it is refused, and this is the way out. */
 export function askToContinue(sessionId: unknown): void {
   const chat = typeof sessionId === 'string' ? meshHost()?.chatIdForSession(sessionId) : null;
-  if (chat) askContinue?.(sessionId as string, chat);
+  if (!chat) return;
+  if (activeMeshUi()?.sendHeld(chat) === UPDATE_NEEDED) sayUpdate?.(sessionId as string, chat);
+  else askContinue?.(sessionId as string, chat);
 }
 
 /** The one sentence every refused entry says (text, where there is some, stays where the person typed it). WHY no device named for '': the chat is not on its way anywhere. */
-export const movingWords = (to: string): string => (to ? `Moving this chat to ${to}. Try again in a moment.` : CHAT_COULDNT_TAKE_MESSAGE);
+export const movingWords = (to: string): string => (to === UPDATE_NEEDED ? 'Update YouCoded to keep using this chat.' : to ? `Moving this chat to ${to}. Try again in a moment.` : CHAT_COULDNT_TAKE_MESSAGE);

@@ -149,6 +149,8 @@ export interface MoveTargetPort {
 export interface MoverOptions {
   self: string;
   link: { sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean };
+  /** The chat holds something a newer YouCoded wrote: it is not handed over or started by this one. */
+  needsUpdate?(chat: string): boolean;
   isMember(deviceHex: string): boolean;
   port: MoveTargetPort;
   setTimeout(fn: () => void, ms: number): { cancel(): void };
@@ -401,6 +403,7 @@ export class ChatMover {
     if (f.header.kind !== KIND_MOVE_ASK) return;
     const ask = parseAsk(f.body);
     if (!ROLES.includes(ask.role) || (ask.copy !== undefined && !COPY_STEPS.includes(ask.copy))) { this.reply(from, no(ask.id, 'update-needed')); return; }
+    if (this.#o.needsUpdate?.(ask.chat)) { this.reply(from, no(ask.id, 'update-needed')); return; }
     await this.serve(from, ask);
   }
   private reply(to: string, a: AnswerBody): void {

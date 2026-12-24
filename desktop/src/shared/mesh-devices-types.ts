@@ -30,6 +30,8 @@ export interface MeshDeviceRow {
   addedBy: string | null;
   /** Added by this person but not finished joining (never signed anything yet). */
   pending: boolean;
+  /** A newer YouCoded added this device in a way this one cannot act on: listed, not hidden, until this device is updated. */
+  updateNeeded?: true;
   /** A super-host: a device left on at home that holds everything. */
   alwaysOn: boolean;
   /** Super-host phase 1 (screens only; the engine fills these in phase 2, until then they are absent and the screens show nothing new).
@@ -225,7 +227,11 @@ export interface MeshUnsentRow { id: string; /** what the row shows */ content: 
 interface MeshResumeVersionRequest { chatId: string; version: string }
 export interface MeshUnsentRequest { version: string; /** forget this one */ drop?: string }
 
+/** What a chat that needs a newer YouCoded answers instead of a device's name when a message is held back (MeshService.sendHeld). */
+export const UPDATE_NEEDED = 'update-needed';
 export interface MeshChatFact {
+  /** The chat holds something a newer YouCoded wrote; this device shows it but does not act on it until updated. Absent otherwise. */
+  updateNeeded?: true;
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
   secondVersions?: MeshSecondVersion[];
   /** This device was to run the chat and its program did not start. `version` names the copy a watch tab of it shows; `from` can take it back. */

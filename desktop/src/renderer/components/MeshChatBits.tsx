@@ -53,6 +53,7 @@ export function DownloadLine({ fact }: { fact: MeshChatFact }) {
 /** Which way Resume goes for a row. `normal` = today's path (no Mesh facts, or the chat runs here). */
 export type MeshResumeRoute = 'normal' | 'watch' | 'offline' | 'away';
 export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
+  if (f?.updateNeeded) return 'offline';   // the popup says to update; nothing is opened or continued
   if (!f || (f.isThisDevice && !f.needsContinue)) return 'normal';
   if (f.contents === 'away') return 'away';
   // WHY before 'watch': such a chat cannot simply be resumed or watched; the popup with "Continue here" is the way in
@@ -106,6 +107,18 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
   const name = prompt.kind === 'away' ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
   // Words awaiting the owner's approval: "<name> is offline" would be false for these two.
   const why = away ? undefined : fact.needsContinue;
+  if (fact.updateNeeded) {
+    return (
+      <Dialog open onClose={onClose} layer={3} size="panel" title={watchWords.update} noScreen="the same card as the offline popup, with one sentence">
+        <OneJobCard actions={(<>
+          <Button variant="primary" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('youcoded:open-update')); }}>{watchWords.update}</Button>
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        </>)}>
+          <OneJobText><p>{watchWords.updateNeeded}</p></OneJobText>
+        </OneJobCard>
+      </Dialog>
+    );
+  }
   return (
     <Dialog open onClose={onClose} layer={3} size="panel" title={why || (prompt.ask && !away) ? 'Continue this chat here?' : `${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
       <OneJobCard actions={away ? (

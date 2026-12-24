@@ -79,6 +79,7 @@ export interface ChatRow {
   /** The notice rows (design 2.7) that apply to THIS device; names, never wording. */
   /** The chat's device was removed, or presses are not yet settled: only "Continue here" may start it (otherwise two devices could run it). */
   needsContinue?: 'removed' | 'unsettled';
+  updateNeeded?: true;
   /** The stored copy the control log names as the chat's running one (the host's copy); absent when the host holds none here. Facts and the row's figures describe this copy. */
   mainVersion?: string;
 }

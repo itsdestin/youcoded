@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatBits';
 import { resumeHere } from './MoveChat';
+import { markUpdateNeeded } from '../../state/update-needed-tabs';
 import { ResumeModelDialog } from '../ResumeModelDialog';
 import { continueHereAsking, setModelChooser } from './model-ask';
 import type { ModelBinding } from '../../../shared/provider-types';
@@ -23,6 +24,7 @@ export default function ContinueAsk() {
   // the press being waited on; Cancel stops it
   const press = useRef({ stopped: false });
   useEffect(() => window.claude.on.sessionLive?.((e) => {
+    if (e.kind === 'mesh-update-needed') { markUpdateNeeded(e.sessionId); return; }
     if (e.kind !== 'mesh-needs-continue') return;
     void window.claude.mesh?.chats().then((facts) => {
       const fact = facts.find((f) => f.chatId === e.chatId);

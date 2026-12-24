@@ -205,7 +205,7 @@ export class MeshDevicesUi {
       on: true, inSet, relay: st.relay,
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
-      devices: inSet ? rows : [],
+      devices: inSet ? [...rows, ...this.#svc.newerDevices().map((d): MeshDeviceRow => ({ id: d.id, name: d.name, platform: d.platform, isThis: false, online: false, lastSeenMs: null, addedBy: null, pending: false, updateNeeded: true, alwaysOn: false, superHost: false }))] : [],
       // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
       ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
@@ -543,6 +543,7 @@ export class MeshDevicesUi {
       chatId = svc.chatOfVersion(version) ?? undefined;
     }
     if (!chatId) return fail('chat-not-found');
+    if (svc.chatNeedsUpdate?.(chatId)) return fail('update-needed');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
     // WHY a chat with nothing said is moved by the engine and started by it: there is no file for the window's own resume to open
     if (await svc.nothingSaid?.(chatId)) return this.moveEmptyHere(chatId);
@@ -748,7 +749,7 @@ export class MeshDevicesUi {
     if (!chat) return { failure: { reason: 'chat-not-found' } };
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
-    if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
+    if (!target || (target.isThis && !allowSelf) || target.pending || target.updateNeeded) return { failure: { reason: 'not-an-active-device' } };
     if (!target.online && !target.isThis) return { failure: { reason: 'device-offline' } };
     return { chat, target };
   }

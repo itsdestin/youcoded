@@ -14,7 +14,7 @@ import { useState } from 'react';
 import BrailleSpinner from '../BrailleSpinner';
 import { CARD_LEVEL_1, CARD_LEVEL_2 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
-import { switchWords, agoText, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
+import { switchWords, agoText, failureWords, directWords, holdingsText, kindLabel, repairWords, W, watchWords } from './mesh-words';
 import { formatBytes } from '../../../shared/format-bytes';
 
 const Gear = () => (
@@ -49,6 +49,7 @@ const clockTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hou
 function rowStatus(d: MeshDeviceRow, now: number): string {
   // WHY first, even for this device: the holder fetching back what it let go says so on its own card
   if (d.isThis) return `${W.thisDevice} · ${kindLabel(d.platform)}`;
+  if (d.updateNeeded) return `${watchWords.updateNeeded} · ${kindLabel(d.platform)}`;
   // WHY the super-host's own wording first: the approved warn/quiet pictures replace "Last on ..." with "Not reachable since <time>".
   if (d.superHost && d.unreachableMs != null) return `${W.notReachableSince(clockTime(now - d.unreachableMs))} · ${kindLabel(d.platform)}`;
   const status = d.pending ? W.notFinished : d.online ? (d.path === 'direct' ? W.direct : d.path === 'relay' ? W.viaRelay : W.online) : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : W.offline;
@@ -75,7 +76,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
     const tag = d.superHost ? <Pill>{W.superHostTag}</Pill> : null;
     const control = d.isThis
       ? (cog || tag ? <span className="flex items-center gap-2">{tag}{cog && <CogMenu cog={cog} />}</span> : undefined)
-      : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
+      : d.updateNeeded ? undefined : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
     const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now)} control={control} />;
     if (!d.superHost) return item;
     // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.

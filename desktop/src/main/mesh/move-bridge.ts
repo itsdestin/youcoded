@@ -19,6 +19,8 @@ interface MoveStart {
 export type NewChatStart = { ok: true; chat: string } | { ok: false; reason: MeshNewChatFailure; detail?: string };
 
 export interface MoveHostApp {
+  /** Tell the window holding this chat that it needs a newer YouCoded. */
+  needsUpdate?(chat: string): void;
   /** What this device can start a new chat with (told to a paired device). */
   newChatOffer?(): Promise<MeshNewChatOffer>;
   /** Where and how a chat running here runs, for one with no message yet (nothing stored says it). */

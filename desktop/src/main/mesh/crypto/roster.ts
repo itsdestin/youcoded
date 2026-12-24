@@ -58,6 +58,9 @@ export interface SignedEntry {
   seen: Buffer[];
   at: number;
   signature: Buffer;
+  /** The envelope's version when above 1 (a newer build wrote it), and the envelope fields this build does not know. Both are under the id and the signature. */
+  v?: number;
+  extra?: Record<string, CborValue>;
 }
 export interface EntryFields {
   kind: string;
@@ -66,9 +69,28 @@ export interface EntryFields {
   seen?: Bytes[];
   at: number;
   chat?: string | null;
+  v?: number;
+  extra?: Record<string, CborValue>;
 }
 
-const entryRest = (e: { chat: string | null; kind: string; body: CborValue; seen: Bytes[]; at: number; device: Bytes }): CborValue => ({
+// ---- what this build reads
+// WHY in one place, and arrays a test can add to: people's devices run different versions for weeks. An entry carrying something this build does not read is
+// still verified, KEPT and passed on; it is only not acted on, and takes effect by itself once an updated build reads it.
+// A newer build that adds to the ENVELOPE raises `v` and keeps the id rule: SHA-256 over every field except `id` and `signature`.
+export const READS = {
+  entryVersion: 1,
+  addKeys: ['name', 'platform', 'signKey', 'agreeKey'],
+  superHostKeys: ['to'],
+};
+const ENVELOPE = ['id', 'kind', 'device', 'chat', 'body', 'seen', 'at', 'signature'];
+export const newerEnvelope = (e: SignedEntry): boolean => (e.v ?? 1) > READS.entryVersion;
+const hasOther = (body: CborValue, known: readonly string[]): boolean => !!body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).some((k) => !known.includes(k));
+/** A device-list entry this build must not act on. WHY strict for a member's fields: an ignored new LIMIT on a member would over-grant. */
+export const isNewerRosterEntry = (e: SignedEntry): boolean => newerEnvelope(e) || (e.kind === 'add' && hasOther(e.body, READS.addKeys)) || (e.kind === 'super-host' && hasOther(e.body, READS.superHostKeys));
+
+const entryRest = (e: { chat: string | null; kind: string; body: CborValue; seen: Bytes[]; at: number; device: Bytes; v?: number; extra?: Record<string, CborValue> }): CborValue => ({
+  ...e.extra,
+  ...(e.v === undefined ? {} : { v: e.v }),
   chat: e.chat,
   kind: e.kind,
   body: e.body,
@@ -82,7 +104,7 @@ const entrySigMessage = (id: Bytes): Buffer => concat(utf8(LABEL + 'entry-sig\0'
 export function signEntry(signer: DeviceIdentity, f: EntryFields): SignedEntry {
   if ((f.seen?.length ?? 0) > MAX_SEEN) throw new MeshCryptoError('invalid-argument', 'too many seen ids');
   const seen = (f.seen ?? []).map((s) => Buffer.from(s));
-  const base = { chat: f.chat ?? null, kind: f.kind, body: f.body, seen, at: f.at, device: signer.deviceId };
+  const base = { chat: f.chat ?? null, kind: f.kind, body: f.body, seen, at: f.at, device: signer.deviceId, ...(f.v === undefined ? {} : { v: f.v }), ...(f.extra ? { extra: f.extra } : {}) };
   const id = entryId(entryRest(base));
   return { ...base, id, signature: signWith(signer, entrySigMessage(id)) };
 }
@@ -98,15 +120,21 @@ export function verifyEntry(e: SignedEntry, signKey: Bytes): boolean {
   }
 }
 
-export const entryToValue = (e: SignedEntry): CborValue => ({ id: e.id, kind: e.kind, device: e.device, chat: e.chat, body: e.body, seen: e.seen, at: e.at, signature: e.signature });
+export const entryToValue = (e: SignedEntry): CborValue => ({ ...e.extra, ...(e.v === undefined ? {} : { v: e.v }), id: e.id, kind: e.kind, device: e.device, chat: e.chat, body: e.body, seen: e.seen, at: e.at, signature: e.signature });
 export const encodeEntry = (e: SignedEntry): Buffer => encode(entryToValue(e));
 
 /** Strict parse of an entry from a decoded value (the signature is NOT checked here; call verifyEntry). */
 export function parseEntryValue(v: unknown): SignedEntry {
   return guard(() => {
     const m = asMap(v, 'entry');
-    onlyKeys(m, ['id', 'kind', 'device', 'chat', 'body', 'seen', 'at', 'signature'], 'entry');
+    // WHY version 1 stays closed and `v: 1` is not written: one entry has one spelling. Only a higher version may carry more.
+    const ver = m.v === undefined ? undefined : asUint(m.v, 'v');
+    if (ver === undefined) onlyKeys(m, ENVELOPE, 'entry');
+    else if (ver < 2) bad('v');
+    const extra = ver === undefined ? {} : Object.fromEntries(Object.entries(m).filter(([k]) => k !== 'v' && !ENVELOPE.includes(k)));
     return {
+      ...(ver === undefined ? {} : { v: ver }),
+      ...(Object.keys(extra).length ? { extra: extra as Record<string, CborValue> } : {}),
       id: asBytes(m.id, 'id', 32),
       kind: asText(m.kind, 'kind', 64),
       device: asBytes(m.device, 'device', 16),
@@ -182,7 +210,6 @@ export const makeSuperHostEntry = (signer: DeviceIdentity, to: Bytes | null, see
   signEntry(signer, { kind: 'super-host', body: { to: to === null ? null : Buffer.from(to) }, seen, at });
 function readSuperHost(body: unknown): Buffer | null {
   const m = asMap(body, 'super-host body');
-  onlyKeys(m, ['to'], 'super-host body');
   return m.to === null ? null : asBytes(m.to, 'super-host to', 16);
 }
 /** The time the role comparison looks at: the control log's own `foldAt` (one set of limits, control/clock.ts). WHY a ceiling: `at` is any whole number a member picks, and a far-future value must not be able to win every later race.
@@ -193,7 +220,6 @@ export const makeRenameEntry = (signer: DeviceIdentity, name: string, seen: Byte
 
 function readAdd(body: unknown): RosterDeviceInfo {
   const m: CborMap = asMap(body, 'add body');
-  onlyKeys(m, ['name', 'platform', 'signKey', 'agreeKey'], 'add body');
   // WHY sanitise HERE: this is the one place every add (genesis, pairing welcome, keeper log) is read,
   // so a verified roster never carries a raw name; the signature still covers the raw bytes sent.
   return {
@@ -319,6 +345,16 @@ export class RosterVerifier implements VerifiedRoster {
     for (const e of this.#order) if (e.kind === 'super-host' && plausibleAt(e.at, nowMs)) m = Math.max(m, e.at);
     return m;
   }
+  /** Entries held that this build does not act on, and the devices they would add (named where they can be, so none is hidden). */
+  newer(): { any: boolean; adds: RosterDeviceInfo[] } {
+    const held = this.#order.filter(isNewerRosterEntry);
+    const adds = new Map<string, RosterDeviceInfo>();
+    for (const e of held) {
+      if (e.kind !== 'add') continue;
+      try { const d = readAdd(e.body); const id = toHex(deviceIdFor(d.signKey)); if (!this.c.devices.has(id)) adds.set(id, d); } catch { /* benign: a body this build cannot read names nobody */ }
+    }
+    return { any: held.length > 0, adds: [...adds.values()] };
+  }
   /** Devices removed by an effective removal. */
   get removed(): Set<string> {
     return this.c.removed;
@@ -398,19 +434,23 @@ export class RosterVerifier implements VerifiedRoster {
     if (i > 0 && !this.introducedAmong(signerHex, e.seen)) throw new MeshCryptoError('bad-roster', 'signer not introduced among its ancestors');
     // Shapes only (the rules that need the whole set run in compute()).
     let newKey: Buffer | undefined;
-    if (e.kind === 'add') {
-      const info = readAdd(e.body);
-      newKey = info.signKey;
-      // WHY here: refused on arrival, from this entry and what is held, so the log never grows past the lifetime key limit.
-      if (i > 0 && !ctEqual(deviceIdFor(newKey), e.device)) {
-        if (!this.#keyOf.has(toHex(deviceIdFor(newKey))) && this.#keyOf.size >= MAX_KNOWN_KEYS) throw new MeshCryptoError('bad-roster', 'too many device keys');
+    try {
+      if (e.kind === 'add') {
+        const info = readAdd(e.body);
+        newKey = info.signKey;
+        // WHY here: refused on arrival, from this entry and what is held, so the log never grows past the lifetime key limit.
+        if (i > 0 && !ctEqual(deviceIdFor(newKey), e.device)) {
+          if (!this.#keyOf.has(toHex(deviceIdFor(newKey))) && this.#keyOf.size >= MAX_KNOWN_KEYS) throw new MeshCryptoError('bad-roster', 'too many device keys');
+        }
+      } else if (e.kind === 'rename') {
+        sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200));
+      } else if (e.kind === 'super-host') {
+        readSuperHost(e.body); // shape only here (a refused shape is never held); who wins is decided in compute()
+      } else if (e.kind === 'remove') {
+        asBytes(asMap(e.body, 'remove body').target, 'target', 16);
       }
-    } else if (e.kind === 'rename') {
-      sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200));
-    } else if (e.kind === 'super-host') {
-      readSuperHost(e.body); // shape only here (a refused shape is never held); who wins is decided in compute()
-    } else if (e.kind === 'remove') {
-      asBytes(asMap(e.body, 'remove body').target, 'target', 16);
+    } catch (cause) {
+      if (!newerEnvelope(e)) throw cause;   // benign: a newer build's entry need not read here; it is held and passed on
     }
     return () => {
       if (i === 0) this.#setId = genesisSetId;
@@ -479,6 +519,7 @@ export class RosterVerifier implements VerifiedRoster {
       const signer = toHex(e.device);
       if (p > 0 && !(admits.get(signer) ?? []).some((a) => inClosure(p, a))) return;
       if ((removals.get(signer) ?? []).some((q) => inClosure(p, q))) return; // written knowing it was removed
+      if (p > 0 && isNewerRosterEntry(e)) return; // not acted on (READS)
       if (e.kind === 'add') {
         const id = toHex(deviceIdFor(readAdd(e.body).signKey));
         admits.set(id, [...(admits.get(id) ?? []), p]);
@@ -527,6 +568,7 @@ export class RosterVerifier implements VerifiedRoster {
         }
         if (!isVoid && e.kind === 'remove') { isVoid = true; why = 'unknown-target'; }
       }
+      if (!isVoid && p > 0 && isNewerRosterEntry(e)) { isVoid = true; why = 'newer'; }
       if (!isVoid) {
         if (e.kind === 'add') {
           const info = readAdd(e.body);
