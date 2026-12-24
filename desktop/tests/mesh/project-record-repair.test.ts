@@ -25,10 +25,14 @@ describe('a damaged project record', () => {
     expect(await state(root)).toEqual(['stopped']);
   });
 
-  it('with neither, stays damaged and is named', async () => {
+  it('with neither, is set aside and named until the project has a record again', async () => {
     const { root, file } = setup();
     fs.writeFileSync(file, 'garbage');
     expect(await repair(root)).toEqual(['notes']);
-    expect(await projectRecordsReadable(root)).toBe(false);
+    expect(await projectRecordsReadable(root)).toBe(true);
+    expect(fs.readFileSync(`${file}.damaged`, 'utf8')).toBe('garbage');
+    expect(await repair(root)).toEqual(['notes']);
+    ensureProjectEntry(root, { name: 'notes', repoName: 'r' });
+    expect(await repair(root)).toEqual([]);
   });
 });

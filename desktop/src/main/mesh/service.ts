@@ -2890,7 +2890,7 @@ export class MeshService {
   }
   private readStop(id: string): Promise<{ folder: string; removed: boolean } | null> {
     return fs.promises.readFile(this.stopRecord(id), 'utf8').then(
-      (t) => { try { const j = JSON.parse(t) as { folder?: unknown; removed?: unknown }; return { folder: typeof j.folder === 'string' ? j.folder : '', removed: j.removed === true }; } catch { return { folder: '', removed: false }; /* benign: a record that cannot be read still says stopped */ } },
+      (t) => { try { const j = JSON.parse(t) as { folder?: unknown; removed?: unknown }; return { folder: typeof j.folder === 'string' ? j.folder : '', removed: j.removed === true }; } catch { return { folder: '', removed: true }; /* benign: a note that cannot be read is taken as the stronger one (Remove): only a person shares the project again */ } },
       (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
   }
   private stopRecord(id: string): string { return path.join(this.dir, 'files', 'stopped', projectFileName(id)); }
@@ -2939,7 +2939,10 @@ export class MeshService {
       if (unsure && !(await this.#projectIds.lookup(await realOrResolved(folder)))) continue;
       // WHY: a stopped project moved by hand to a listed place would be set aside and shared again at every look
       const marked = await readMeshMarkerId(folder);
-      if (marked && (await this.readStop(marked))?.removed) continue;
+      // WHY the folder is compared: a stop by name whose record file was lost is still known from this device's own note; a renamed folder is switched on again, as before
+      const stop = marked ? await this.readStop(marked) : null;
+      if (stop?.removed) continue;
+      if (stop && stop.folder === await realOrResolved(folder)) { setMeshStopped(stop.folder, true); continue; }
       if (marked && (await this.settingsOf(stopKey(marked))).stopped === true) { setMeshStopped(await realOrResolved(folder), true); continue; }
       // one project that cannot be shared must not keep the others out
       await this.shareFolder(folder).catch(async (cause) => {

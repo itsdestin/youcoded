@@ -143,19 +143,18 @@ async function keepGood(file: string, json: string): Promise<void> {
 
 /**
  * Keep the second copies, and put back any record that cannot be read: from its copy, and as stopped when `stoppedElsewhere` (the person's other devices) says so.
- * Returns the names of the projects whose record still cannot be read.
+ * A record that cannot be put back is set aside (`<name>.json.damaged`), so one bad file never holds anything back for good.
+ * Returns the names of the projects whose record was set aside and has not been written again.
  */
 export async function repairProjectRecords(personalRoot: string, repoNameOf: (name: string) => string, stoppedElsewhere: (name: string) => Promise<boolean>): Promise<string[]> {
   const dir = registryDir(personalRoot);
   const names = await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no records, or projectRecordsReadable says so */);
-  const damaged: string[] = [];
   for (const n of names.filter((x) => x.endsWith('.json'))) {
     const file = path.join(dir, n);
     const json = await fs.promises.readFile(file, 'utf8').catch(() => null /* benign: counted as damaged below */);
     if (json !== null && parseEntry(json)) { if (!isConflictCopyName(n)) await keepGood(file, json); continue; }
     const name = (isConflictCopyName(n) ? extractConflictBase(n) ?? n : n).replace(/\.json$/, '');
-    if (!isSafeName(name)) continue;
-    if (!isConflictCopyName(n)) {
+    if (isSafeName(name) && !isConflictCopyName(n)) {
       const good = await fs.promises.readFile(goodCopy(file), 'utf8').catch(() => null /* benign: none */);
       let back = good !== null ? parseEntry(good) : null;
       if (await stoppedElsewhere(name)) back = { ...(back ?? { schemaVersion: PROJECT_REGISTRY_SCHEMA, name, repoName: '', displayName: name, description: null, descriptionUpdatedAt: 0, updatedAt: Date.now() }), state: 'stopped' };
@@ -164,9 +163,11 @@ export async function repairProjectRecords(personalRoot: string, repoNameOf: (na
         try { await atomicWrite(file, JSON.stringify(back, null, 2) + '\n'); continue; } catch { /* benign: still damaged, tried again at the next reading */ }
       }
     }
-    damaged.push(name);
+    // only what was read and does not parse: a file that could not be read may be fine a moment later
+    if (json !== null) await fs.promises.rename(file, `${file}.damaged`).catch(() => { /* benign: still there, tried again at the next reading */ });
   }
-  return damaged;
+  const after = await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no records */);
+  return after.filter((n) => n.endsWith('.json.damaged') && !after.includes(n.slice(0, -'.damaged'.length))).map((n) => n.slice(0, -'.json.damaged'.length));
 }
 
 /** Can every project record be read? A "stopped" record that cannot is a stop nobody would hear of. */
