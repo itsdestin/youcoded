@@ -231,7 +231,7 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
     const cannot = await app.canStart({ chat, ...f, ...how });
     if (cannot) return no(`This device cannot start it: ${cannot}.`);
     const ok = await app.startSession({ chat, ...f, ...how, sessionId: d.sessionIdOf(chat) });
-    d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no', ...(plan.talkOnly ? { talkOnly: 'yes' } : {}) });   // WHY: the other device's watch can start a chat here on demand; the log must say so
+    d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no', ...(ok ? {} : { why: (app.startFailure?.(chat) ?? 'not said').slice(0, 160) }), ...(plan.talkOnly ? { talkOnly: 'yes' } : {}) });   // WHY: the other device's watch can start a chat here on demand; the log must say so
     if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return no('The chat moved to another device while it was starting.'); }
     // WHY the control entry comes only after the session is up, and a failed write ends the session again: the log must never say "talk-only" (or "files are back") about a chat that is not running that way
     if (ok && plan.after) { try { await plan.after(); } catch (e) { d.log?.('talk-only-entry-failed'); await app.endSession(chat); throw e; } }

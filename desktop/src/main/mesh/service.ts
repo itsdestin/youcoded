@@ -2242,7 +2242,7 @@ export class MeshService {
     // WHY: a chat being given away must not get a program again (a watcher's open would start one)
     const to = this.#mover?.sendHeld(chat) ?? null;
     this.#noStart.delete(chat);
-    if (to !== null) { this.#noStart.set(chat, `This chat is being moved to ${to}.`); return Promise.resolve(false); }
+    if (to !== null) { this.#noStart.set(chat, `This chat is being moved to ${to}.`); this.o.log('start-refused', { chat: chat.slice(-8), why: 'being moved' }); return Promise.resolve(false); }
     const key = `${o?.talkOnly ? 1 : 0}${o?.restricted ? 1 : 0}`;
     const flying = this.#starting.get(chat);
     if (flying && flying.key === key) return flying.run;
@@ -2361,7 +2361,7 @@ export class MeshService {
   private ensureSessionHere(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
-      why: (c, reason) => { this.#noStart.set(c, reason); },
+      why: (c, reason) => { this.#noStart.set(c, reason); this.o.log('start-refused', { chat: c.slice(-8), why: reason.slice(0, 160) }); },
       factsOf: async (c) => {
         const row = (await this.chats()).find((r) => r.chatId === c); if (!row) return null;
         const fresh = row.empty ? this.#fresh.get(c) : undefined;

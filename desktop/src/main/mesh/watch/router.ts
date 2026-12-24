@@ -238,6 +238,8 @@ export class SessionRouter {
   private async onAsk(from: string, a: AskBody): Promise<void> {
     const no = (reason: NoBody['reason'], extra: Partial<NoBody> = {}): void => { this.send(from, K.no, { version: a.version, reason, ...extra }); };
     const hostEntry = this.#o.port.hostEntryOf(a.version);
+    // WHY logged (live run: a typed message went unanswered and this device's log showed nothing at all): an ask a person caused, and every refusal, leave a line
+    if (a.wake || a.send) this.log('watch-ask', { version: a.version.slice(0, 8), act: a.send ? 'message' : 'open', hosted: hostEntry ? 'yes' : 'no' });
     if (!hostEntry) return no('not-hosted');
     // version fallback (5.5): a watcher too old for this host's live protocol is told so and shows the durable copy only
     if (a.proto < MIN_WATCHER_PROTO) return no('too-old', { hostProto: WATCH_PROTO, minProto: MIN_WATCHER_PROTO });
@@ -259,6 +261,7 @@ export class SessionRouter {
     const hostEntry = this.#o.port.hostEntryOf(version);
     if (!hostEntry) return no('not-hosted');
     if (!opened.ok) {
+      this.log('watch-refused', { version: version.slice(0, 8), why: opened.refused ?? 'gone' });
       // (a view of something closed is not waited for: its tab closes)
       if (opened.refused) return no(opened.refused);
       let w = this.#waiting.get(version);

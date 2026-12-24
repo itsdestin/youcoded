@@ -35,6 +35,7 @@ function appOnA(dir: string, kind: Kind) {
   const makeOpens = () => createSessionOpens((s) => sessions.get(s)?.conversation ?? s, { get: (c) => disk.get(c), set: (c, o) => { disk.set(c, o); }, delete: (c) => { disk.delete(c); } });
   let opens = makeOpens();
   const gates: { preparing?: Gate; starting?: Gate } = {};
+  const refuse = { signedOut: false };
   const pass = async (g?: Gate): Promise<void> => { if (g) { g.reached = true; await g.wait; } };
   let n = 0;
   const provider = kind === 'claude-code' ? 'claude' : kind;
@@ -51,7 +52,7 @@ function appOnA(dir: string, kind: Kind) {
   const app: MeshHostApp = { ...hostApp, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async (peer, channel) => { if (channel === 'native:send') hostApp.noteSaid!(current(), peer.deviceId); return { status: 'accepted' }; } };
   const current = (): string => [...sessions.keys()][0];
   const move = makeMoveHost({
-    claudeSignIn: async () => 'signed-in', antigravityRefusal: async () => null,
+    claudeSignIn: async () => (refuse.signedOut ? 'signed-out' : 'signed-in'), antigravityRefusal: async () => null,
     modelsFor: async () => ({ provider: kind === 'claude-code' ? 'claude' : kind, claudeAliases: ['sonnet'], providerLabels: {}, binding: null, native: [{ providerId: 'p', modelId: 'm-1', label: 'One' }] }),
     deviceModes: async () => ({ effort: 'medium', fast: false }), sessionFacts: async () => ({ cwd: dir, model: null, effort: null, fast: false }),
     busy: () => ({ reply: false, waiting: false }), modeOf: () => 'normal', holdWaiting: async () => undefined, keepModes: async () => undefined, ownerOf: () => null,
@@ -67,7 +68,7 @@ function appOnA(dir: string, kind: Kind) {
     },
   } as unknown as MoveHostDeps);
   return {
-    sessions, gates, app, move, start, destroy,
+    sessions, gates, refuse, app, move, start, destroy,
     /** The person on A types a message there. */
     say(): void { hostApp.noteSaid!(current(), 'here'); },
     /** The app is quit and started again: no session is left, the record on disk is. */
@@ -225,7 +226,7 @@ describe('open, close, crash, restart, sleep: one rule', () => {
         }
         else if (step === 'B sleeps') carrier.setOnline(false);
         else if (step === 'B wakes') carrier.setOnline(true);
-        else if (step === 'B sends') { if (x.rc.owns(view.tab)) void onDevice('B', () => view.proxy.nativeSend('again', [], randomUUID())).catch(() => undefined); }
+        else if (step === 'B sends') { if (x.rc.owns(view.tab)) void onDevice('B', () => (kind === 'claude-code' ? view.proxy.sendText('again', randomUUID()) : view.proxy.nativeSend('again', [], randomUUID()))).catch(() => undefined); }
         else if (step === 'B opens from the list') view = await x.watch();
         else { const auto = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), false); await settle(); expect(auto.state).not.toBe('live'); auto.close(); }
         await settle();
@@ -274,3 +275,18 @@ describe('a chat closed around a restart of its program is closed everywhere', (
     expect(again.proxy.state).toBe('live');
   }, 180_000);
 });
+
+// A message that goes unanswered must be explainable from the running computer's log alone.
+describe('a start that is refused', () => {
+  it('says why in the running computer\'s log, from the ask to the refusal', async () => {
+    const x = await setup('claude-code');
+    const view = await x.watch();
+    await x.restartA();
+    x.a.refuse.signedOut = true;
+    await onDevice('B', () => view.proxy.sendText('again', randomUUID())).catch(() => undefined);
+    await W.elapse(30_000, 1_000);
+    const onA = W.logs.filter((l) => l.startsWith('A '));
+    for (const line of [/watch-ask .*"act":"message"/, /start-refused .*signed-out/, /watch-refused/]) expect(onA.some((l) => line.test(l)), String(line)).toBe(true);
+  }, 180_000);
+});
+

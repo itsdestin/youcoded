@@ -168,6 +168,13 @@ describe('the strip above the message box', () => {
     watch('host-offline'); // and a later drop is plain "is offline", not a stale "not sent"
     expect(await screen.findByText('Phone is offline.')).toBeInTheDocument();
   });
+  it.each(['gone', 'not-hosted'])('…and once it answers again without running the chat (%s)', async (answer) => {
+    watch('host-offline'); noteNotSent(SID, 'host-offline');
+    strip();
+    await screen.findByText('Not sent. Phone went offline.');
+    watch('connecting'); watch(answer);
+    await waitFor(() => expect(screen.queryByText('Not sent. Phone went offline.')).toBeNull());
+  });
   it('the other states are one short plain line each', async () => {
     watch('update-needed');
     const a = strip();

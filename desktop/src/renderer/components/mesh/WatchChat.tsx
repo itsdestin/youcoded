@@ -6,7 +6,7 @@
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
 import { useUpdateNeededTab } from '../../state/update-needed-tabs';
 import { meshKindOf, phoneCannotRun } from '../../../shared/mesh-chat-kind';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, useRef } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
 import { useWatchState, type WatchState } from '../../state/watch-state';
 import { dropEngineStuck, setChatStuck, useChatStuck } from '../../state/chat-stuck';
@@ -178,6 +178,15 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const [atConfirm, setAtConfirm] = useState(false);
   // A chat that came back live (or a different chat) leaves nothing to say; the note about an unsent message goes with it.
   useEffect(() => { if (watch?.state === 'live' && sessionId) clearNotSent(sessionId); }, [watch?.state, sessionId]);
+  // WHY also on any answer after being away: the computer may be back without running the chat (it restarted), and "went offline" is then no longer true
+  const wentAway = useRef<string | null>(null);
+  useEffect(() => {
+    if (watch?.state === 'host-offline') wentAway.current = sessionId;
+    else if (wentAway.current === sessionId && (watch?.state === 'gone' || watch?.state === 'not-hosted')) {
+      wentAway.current = null;
+      if (notSent === 'host-offline' || notSent === 'connecting') clearNotSent(sessionId);
+    }
+  }, [watch?.state, sessionId, notSent]);
   const connectingShown = useDelayed(watch?.state === 'connecting', CONNECTING_SHOWS_AFTER_MS);
   // WHY bounded: nothing promises the other device will ever be found to run it; after this the strip goes, and typing asks again
   const gaveUp = useDelayed(watch?.state === 'not-hosted', NOT_HOSTED_SHOWS_FOR_MS);
