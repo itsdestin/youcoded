@@ -30,6 +30,7 @@ describe('a send repeated by a watching device', () => {
     const p = port(new SendLedger(), call);
     const [channel, payload] = sends['an assistant or Antigravity chat'];
     const a = p.call(null as never, 'v', channel, payload); const b = p.call(null as never, 'v', channel, payload);
+    await vi.waitFor(() => expect(call).toHaveBeenCalled());
     done({ status: 'sent' });
     await a; expect(await b).toMatchObject({ status: 'queued', duplicate: true });
     expect(call).toHaveBeenCalledTimes(1);
