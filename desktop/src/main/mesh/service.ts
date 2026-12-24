@@ -3321,7 +3321,7 @@ export class MeshService {
         const f = path.join(root!.dir, dir, `${id}.jsonl`);
         if (await fs.promises.stat(f).then((st) => st.isFile(), () => false /* benign: not in this folder */)) out.add(f);
       }
-      const bound = this.#chatFile.fileFor(chat); if (bound && fs.existsSync(bound)) out.add(bound);
+      const bound = this.#chatFile.fileFor(chat); if (bound && await fs.promises.stat(bound).then(() => true, () => false /* benign: gone */)) out.add(bound);
       return [...out];
     };
     return new Eraser({

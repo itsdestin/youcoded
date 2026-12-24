@@ -127,7 +127,7 @@ describe('moving a chat that runs here to another device', () => {
   });
   it('Enable sync copies the project on the OTHER device and moves the chat only once it is there', async () => {
     const { fetchProjectFacts, fetchProject } = await projectWindow({ targetRefuses: 'project-missing' })();
-    expect(fetchProjectFacts).toHaveBeenCalledWith({ chatId: 'claude-code:abc', to: 'phone' });
+    await waitFor(() => expect(fetchProjectFacts).toHaveBeenCalledWith({ chatId: 'claude-code:abc', to: 'phone' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Enable sync/ })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /Enable sync/ }));
     expect(await screen.findByText(/is not stored on Phone\./)).toBeInTheDocument();

@@ -113,7 +113,7 @@ function findNextNewlineEnd(p: string, from: number, size: number): number {
  * there is one again (an offset into the old file would skip lines). False: a refresh holds the lock, try again.
  */
 export async function dropTurns(dir: string, ids: ReadonlySet<string>, texts: ReadonlySet<string>, reread: boolean): Promise<boolean> {
-  if ((!texts.size && !reread) || !fs.existsSync(dir)) return true;
+  if ((!texts.size && !reread) || !(await fs.promises.stat(dir).catch(() => null /* benign: nothing indexed yet */))) return true;
   const release = await acquireBuildLock(dir);
   if (!release) return false;
   try {
@@ -121,7 +121,7 @@ export async function dropTurns(dir: string, ids: ReadonlySet<string>, texts: Re
       const state = readState(dir, provider);
       const file = turnsPath(dir, provider);
       let raw: string;
-      try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
+      try { raw = await fs.promises.readFile(file, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
       const lines = raw.split('\n').filter(Boolean);
       const stale = new Set<string>();
       const kept = lines.filter((line) => {
@@ -135,7 +135,7 @@ export async function dropTurns(dir: string, ids: ReadonlySet<string>, texts: Re
       if (kept.length !== lines.length) await atomicWrite(file, kept.length ? `${kept.join('\n')}\n` : '');
       // a size no file reaches reads as "shrunk", which is what makes the next refresh start over
       for (const id of stale) if (state.conversations[id]) state.conversations[id].size = Number.MAX_SAFE_INTEGER;
-      state.turnsBytes = fs.statSync(file).size;
+      state.turnsBytes = (await fs.promises.stat(file)).size;
       await atomicWrite(statePath(dir, provider), JSON.stringify(state, null, 2));
     }
     return true;
