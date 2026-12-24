@@ -95,6 +95,8 @@ interface UserMessageData extends SubagentStamp {
   slashCommand?: boolean;
   /** Claude Code queue: files the person attached, read back off the message's "Attached:" lines (shared/claude-queue-wire.ts). */
   attachedFiles?: string[];
+  /** user-message of a built-in or Antigravity chat: the typing screen's id for this send. */
+  sendId?: string;
   /** Native: absolute composer attachment paths, persisted so resume can
    *  re-read the pixels (events carry no binary). #290 follow-up fix 2. */
   attachments?: string[];

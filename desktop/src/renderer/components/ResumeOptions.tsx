@@ -13,6 +13,8 @@ import { claudeAliasForModelId } from '../../shared/model-ids';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { getCapabilities } from '../platform';
 import { noteSkipChoice } from '../state/skip-choice';
+import { holdPick } from './mesh/model-ask';
+import { meshKindOf } from '../../shared/mesh-chat-kind';
 
 /** App's resume entry point. `false` = did not launch; the caller stays open. */
 export type ResumeHandler = (
@@ -36,6 +38,8 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
   // pre-fill.
   const [binding, setBinding] = useState<{ sessionId: string; binding: ModelBinding } | null>(null);
   const [newWindow, setNewWindow] = useState(false);
+  // the chat whose Claude model the person changed in the box (an untouched box shows a default, not a pick)
+  const [modelChosen, setModelChosen] = useState<string | null>(null);
   // Keeps the button busy until App answers.
   const [resumingId, setResumingId] = useState<string | null>(null);
 
@@ -53,6 +57,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
     setSkipChosen(false);
     setNewWindow(false);
     setBinding(null);
+    setModelChosen(null);
   };
 
   const bindingFor = (s: PastSession): ModelBinding | null =>
@@ -70,8 +75,14 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
   const select = (s: PastSession, c: ModelChoice) => {
     if (c.runtime === 'native') setBinding({ sessionId: s.sessionId, binding: { providerId: c.providerId, modelId: c.modelId } });
-    else if (c.runtime === 'claude') setModel(c.alias);
+    else if (c.runtime === 'claude') { setModel(c.alias); setModelChosen(s.sessionId); }
     // The picker never offers Antigravity (includeAntigravity off).
+  };
+
+  /** The model the person's box holds for `s`, if it is theirs to carry into the resume's questions. */
+  const pickedFor = (s: PastSession): { binding: ModelBinding } | { model: string } | null => {
+    if (s.provider === 'native') { const b = bindingFor(s); return b ? { binding: b } : null; }
+    return isClaudeCode(s.provider) && modelChosen === s.sessionId ? { model } : null;
   };
 
   // Turning Skip permissions on warns the first time.
@@ -80,19 +91,19 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
   /** Resolves to whether it launched. Native sessions ignore the Claude model and Skip
    *  permissions; provider and binding route App down the native path. */
-  const resume = async (s: PastSession, onResume: ResumeHandler, keep?: string): Promise<boolean> => {
+  const resume = async (s: PastSession, onResume: ResumeHandler, keep?: string, keepBinding?: ModelBinding): Promise<boolean> => {
     setResumingId(s.sessionId);
     noteSkipChoice(s.sessionId, skipChosen);
     try {
       // Show the saved title while the backend keeps its placeholder for auto-naming.
-      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, keep ?? model, shown(s) ?? dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name);
+      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, keep ?? model, shown(s) ?? dangerous, newWindow, s.provider, bindingFor(s) ?? keepBinding, s.name);
       return result !== false; // undefined (non-awaiting wiring) counts as launched
     } finally {
       setResumingId(null);
     }
   };
 
-  return { choiceFor, select, shown, setOwn, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
+  return { pickedFor, choiceFor, select, shown, setOwn, setDangerous, newWindow, setNewWindow, bindingFor, resumingId, resume, resetFor, dialog };
 }
 
 export type ResumeOptionsApi = ReturnType<typeof useResumeOptions>;
@@ -128,6 +139,8 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
   // Never resume native with no model binding.
   const nativeNeedsPick = s.provider === 'native' && !options.bindingFor(s);
   const busy = options.resumingId === s.sessionId;
+  // WHY here: every screen with a model box resumes through this button, so whatever the resume has to ask next carries the box's pick
+  const press = () => { holdPick(s.mesh?.chatId ?? `${meshKindOf(s.provider)}:${s.sessionId}`, options.pickedFor(s)); onResume(); };
   return (
     <div className={flush ? '' : 'border-t border-edge-dim'}>
       <div className="p-3 flex flex-col gap-2">
@@ -178,7 +191,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
         <Button
           variant={dangerous ? 'danger' : 'primary'}
           size="lg"
-          onClick={onResume}
+          onClick={press}
           disabled={nativeNeedsPick || busy}
           className="w-full py-1.5"
         >

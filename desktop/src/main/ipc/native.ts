@@ -127,10 +127,10 @@ async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessio
     // Wrapped, not awaited: the caller waits for agy's answer, the chain does not.
     if (!prepared.ok) return prepared;
     if (files.length) activeMeshUi()?.keepAttachments('antigravity', sessionId, files);   // for the person's other devices (side-files)
-    return { answer: runtime.agy.send(sessionId, text, prepared.blocks, files) };
+    return { answer: runtime.agy.send(sessionId, text, prepared.blocks, files, sendId) };
   };
   // A plain message with nothing ahead goes out at once.
-  const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, []) };
+  const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, [], [], sendId) };
   if (!('answer' in handed)) return { status: 'failed' as const, reason: handed.reason, file: handed.file };
   const result = await handed.answer;
   if (result.status === 'uncertain') throw new Error(result.reason);
@@ -148,6 +148,7 @@ export const nativeChannels: MainChannelDef[] = [
   // Answers {status:'sent'|'queued'|'failed'} for truthful bubbles; send() never throws.
   defineChannel({
     name: IPC.NATIVE_SEND, kind: 'handle', peerAllowed: true, scope: 'session',
+    personSaid: () => true,
     // A watched chat: the message (its attachments already uploaded to the device running it) goes there. Never to a local runtime, which has no such session.
     watched: ({ sessionId, text, attachments, sendId }) => ifWatched(sessionId, (w, id) => w.nativeSend(id, String(text ?? ''), textPaths(attachments), typeof sendId === 'string' && sendId ? sendId : `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`)),
     // A moving chat takes no NEW message, from a window, a phone or a paired device: the words stay in the box and the sentence names the device.
@@ -173,7 +174,7 @@ export const nativeChannels: MainChannelDef[] = [
         // Pictures are prepared (shrunk to a cached copy when over the model's limits) BEFORE the synchronous send.
         const modelFiles = await modelPathsFor(runtime, sessionId, files);
         if (!runtime.nativeHost.inputAdmissionCurrent(sessionId, admission)) return { status: 'failed' as const, reason: 'changed' as const };
-        const result = runtime.nativeHost.send(sessionId, text, files, modelFiles);
+        const result = runtime.nativeHost.send(sessionId, text, files, modelFiles, sendId);
         // The host took it (sent now, or queued behind the running turn): note the id so a phone that lost the answer can learn so (R5-4b).
         // A 'failed' answer is NOT noted: the host did not accept it, which is exactly what "not received" means.
         if (sendId !== undefined && result && result.status !== 'failed') {

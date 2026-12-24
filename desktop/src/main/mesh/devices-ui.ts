@@ -21,7 +21,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshOtherProject, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -421,7 +421,9 @@ export class MeshDevicesUi {
     if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
     const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: providerOfKind(f.runtime), ...(replacesTab ? { replacesTab } : {}), ...(stillWanted ? { stillWanted } : {}) };
-    const r = await app.show(look || stillWanted ? svc.watchChat(f.device, version, false) : svc.watchChat(f.device, version), o);
+    const proxy = look || stillWanted ? svc.watchChat(f.device, version, false) : svc.watchChat(f.device, version);
+    const r = await app.show(proxy, o);
+    if (!r.ok && proxy.chatClosed) return { ok: false, reason: 'closed' };
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
@@ -529,7 +531,11 @@ export class MeshDevicesUi {
     // WHY logged (two-computer run 19r): a tester's presses "did nothing" and nothing recorded whether the app ever got them. No chat words, no ids.
     if (req.startedSession !== undefined) return this.continueHereNow(req);
     log('INFO', 'Mesh', 'continue-here pressed');
+    const chat = req.chatId ?? (/^[0-9a-f]{2,128}$/.test(req.version ?? '') ? this.#svc.chatOfVersion(req.version!) : null);
+    const undo = chat && (req.binding || req.model) ? await this.#svc.choiceUndo?.(chat) : undefined;
     const r = await this.continueHereNow(req);
+    // WHY: a pick is saved only for a chat that goes on to run; a question still to be asked carries it again
+    if (!r.ok && r.failure.reason !== 'chat-arriving') await undo?.();
     log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }) });
     return r;
   }
@@ -661,12 +667,12 @@ export class MeshDevicesUi {
     const pick = typeof b?.providerId === 'string' && typeof b.modelId === 'string' ? { providerId: b.providerId, modelId: b.modelId } : undefined;
     const named = typeof req?.model === 'string' ? req.model : undefined;
     const alias = plainModel(named) ? named : undefined;
-    if (pick) await svc.chooseModel(chatId, pick);
-    else if (alias) await svc.chooseModel(chatId, { modelId: alias });
+    // WHY not saved here: the pick is the new chat's, not the one it came from, and only once there is a new chat (resumeVersion)
+    const chosen = pick ?? (alias ? { modelId: alias } : undefined);
     // WHY before the chat is made: a model this computer lacks is asked for first, as on every other way of continuing a chat
     if (!alias && await svc.claudeModelMissing?.(chatId)) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
     if ((await svc.bindingHere?.(chatId, pick, pick ? undefined : version))?.state === 'missing') return { ok: false, failure: { reason: 'model-missing' } };
-    const r = await svc.resumeVersion(chatId, version);
+    const r = await svc.resumeVersion(chatId, version, chosen);
     if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'chat-arriving' : r.why } };
     const own = r.runtime === 'native' ? await svc.bindingHere(chatId, pick, pick ? undefined : version) : null;
     return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } };
@@ -694,6 +700,7 @@ export class MeshDevicesUi {
     }
     return r;
   }
+  async otherProjects(): Promise<MeshOtherProject[]> { return this.#svc.inSet() ? this.#svc.otherProjects() : []; }
   /** The copies that are running or waiting, each as its latest event (a window opened later shows them). */
   async fetchProjectActive(): Promise<{ jobs: MeshFetchEvent[] }> { return { jobs: this.#svc.fetchActive() }; }
   /**
@@ -989,7 +996,7 @@ export class MeshDevicesUi {
   /** The chat a watched version belongs to (or null): the window knows only the version. */
   chatOfVersion(version: string): string | null { return this.#svc.chatOfVersion(version); }
   /** The person closed this chat: every device closes it (service.userClosedChat). */
-  userClosedChat(chatId: string, open: string): Promise<void> { return this.#svc.userClosedChat(chatId, open); }
+  userClosedChat(chatId: string, open: string, said?: number): Promise<void> { return this.#svc.userClosedChat(chatId, open, said); }
   watchChat(hostDevice: string, version: string, byPerson?: boolean): SessionProxy { return this.#svc.watchChat(hostDevice, version, byPerson); }
   deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {

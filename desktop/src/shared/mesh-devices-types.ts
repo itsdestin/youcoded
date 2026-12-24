@@ -421,6 +421,8 @@ export interface MeshFetchFacts {
   /** the sizes are an estimate (the project is not shared on the other device yet): too little room then only means "may not fit", and the copy is not refused on it */
   approx: boolean;
 }
+/** A project another device keeps in step that is not on this one. `chatId` goes to the chat-copy calls; `bytes` is null until a device has said. */
+export interface MeshOtherProject { chatId: string; name: string; devices: Array<{ name: string; online: boolean }>; bytes: number | null; available: boolean }
 export type MeshFetchFactsResult = { ok: true; facts: MeshFetchFacts } | { ok: false; failure: MeshFetchFailure };
 export type MeshFetchStartResult = { ok: true; job: string; /** only for `status` */ event?: MeshFetchEvent } | { ok: false; failure: MeshFetchFailure };
 /** WHY `chat` on every event and `waiting` with the other device's name (project-copy screens): a window that was closed and reopened, or an app that restarted and carried the copy on by itself, can only show the strip for the right chat if the event names it. */
@@ -479,6 +481,7 @@ export interface MeshChannelTypes {
   'mesh:watch-terminal': { request: { sessionId: string; on: boolean; since: number | null }; response: import('./mesh-watch-types').MeshWatchTerminalResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
   'mesh:fetch-project-facts': { request: { chatId?: string; version?: string; to?: string }; response: MeshFetchFactsResult };
+  'mesh:other-projects': { request: Record<string, never>; response: MeshOtherProject[] };
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
   'mesh:fetch-project': { request: { chatId: string; existing?: 'combine' | 'apart'; to?: string; status?: boolean; stop?: boolean }; response: MeshFetchStartResult };
   'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
@@ -554,6 +557,8 @@ export interface MeshBridge {
   /** Copy this chat's project to this device (see MeshFetchReason). Optional like the upload: a host without the Mesh has none. */
   /** `to`: asked of THAT device (the one a chat is about to move to), about copying the project onto it. */
   fetchProjectFacts?(req: { chatId?: string; version?: string; to?: string }): Promise<MeshFetchFactsResult>;
+  /** Projects on the person's other devices that are not on this one. */
+  otherProjects?(): Promise<MeshOtherProject[]>;
   /** The copies that are running or waiting, each as its latest event (so a window opened later shows them). */
   fetchProjectActive?(): Promise<{ jobs: MeshFetchEvent[] }>;
   /** `to`: the copy runs on that device; `status` asks how far it has got, `stop` stops it. */

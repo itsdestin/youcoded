@@ -56,6 +56,7 @@ export function bridgeMethods(wire: BridgeWire) {
       watchCall: (sessionId: string, name: string, payload?: unknown) => call('mesh:watch-call', { sessionId, name, payload }),
       watchTerminal: (req: { sessionId: string; on: boolean; since: number | null }) => call('mesh:watch-terminal', req),
       fetchProjectFacts: (req: Req<'mesh:fetch-project-facts'>) => call('mesh:fetch-project-facts', req),
+      otherProjects: () => call('mesh:other-projects', {}),
       fetchProjectActive: () => call('mesh:fetch-project-active', {}),
       fetchProject: (req: Req<'mesh:fetch-project'>) => call('mesh:fetch-project', req),
       cancelFetchProject: (req: Req<'mesh:fetch-project-cancel'>) => call('mesh:fetch-project-cancel', req),

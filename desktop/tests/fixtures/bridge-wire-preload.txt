@@ -517,6 +517,9 @@ mesh.batteryExemptionStatus | invoke mesh:battery-exemption-status {} | = | = | 
 mesh.cancelFetchProject#0 | invoke mesh:fetch-project-cancel  | = | = | =
 mesh.cancelFetchProject#1 | invoke mesh:fetch-project-cancel "s0" | = | = | =
 mesh.cancelFetchProject#2 | invoke mesh:fetch-project-cancel {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.cancelMove#0 | invoke mesh:cancel-move  | = | = | =
+mesh.cancelMove#1 | invoke mesh:cancel-move "s0" | = | = | =
+mesh.cancelMove#2 | invoke mesh:cancel-move {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.chats | invoke mesh:chats  | = | = | =
 mesh.continueHere#0 | invoke mesh:continue-here  | = | = | =
 mesh.continueHere#1 | invoke mesh:continue-here "s0" | = | = | =
@@ -564,6 +567,7 @@ mesh.onSyncProblemsChanged |  | fn | fn | fn
 mesh.openChat#0 | invoke mesh:open-chat {"chatId":"<undefined>"} | = | = | =
 mesh.openChat#1 | invoke mesh:open-chat {"chatId":"s0"} | = | = | =
 mesh.openChat#2 | invoke mesh:open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.otherProjects | invoke mesh:other-projects {} | = | = | =
 mesh.projectFiles#0 | invoke mesh:project-files  | = | = | =
 mesh.projectFiles#1 | invoke mesh:project-files "s0" | = | = | =
 mesh.projectFiles#2 | invoke mesh:project-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =

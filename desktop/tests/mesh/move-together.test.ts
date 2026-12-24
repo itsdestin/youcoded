@@ -220,7 +220,7 @@ describe('a slow disk on the device a chat moves to', () => {
     const { w, c, move } = await moveWithFile(0);
     disk.silent = c;
     const version = (await w.dev.B.svc.chats()).find((r) => r.chatId === c)!.mainVersion;
-    onDevice('B', () => w.dev.B.svc.watchChat(w.id('A'), version));
+    onDevice('B', () => w.dev.B.svc.watchChat(w.id('A'), version!));
     await W.elapse(5_000, 1_000);
     expect(disk.silent, 'the opened chat asked').toBeNull();
     expect(await move()).toEqual({ ok: true });

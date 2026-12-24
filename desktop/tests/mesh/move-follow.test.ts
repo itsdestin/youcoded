@@ -125,7 +125,7 @@ describe('after a move, a first message from another device just works', () => {
     // the chat is the target's by the control log (its claim) but nothing runs yet
     let running = false; let starts = 0;
     const base = { hostEntryOf: () => (running ? 'claim-1' : null), open: (v: string) => host.open(v), call: (p: never, v: string, c: string, pl: unknown) => host.call(p, v, c, pl), note: host.note.bind(host) } as unknown as HostSessionPort;
-    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', ensure: async () => { if (!running) { starts++; running = true; } return true; } });
+    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', ensure: async () => { if (!running) { starts++; running = true; } return 'run' as const; } });
     w.devs.target.watching = startWatching({ link: w.devs.target.link, port, isMember: () => true, nameOf: () => 'asker', clock: w.clock, bootId: 'boot-target-2', appVersion: '1.0.0', beatMs: 1000 });
     const p = w.devs.asker.watching.client.watch(w.devs.target.hex, V);
     await settle();
@@ -140,7 +140,7 @@ describe('after a move, a first message from another device just works', () => {
     const w = await watchWorld(['target', 'asker']);
     const host = w.devs.target.chat;
     const base = { hostEntryOf: () => null, open: (v: string) => host.open(v), call: (p: never, v: string, c: string, pl: unknown) => host.call(p, v, c, pl) } as unknown as HostSessionPort;
-    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', ensure: async () => false });
+    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', ensure: async () => 'down' as const });
     w.devs.target.watching = startWatching({ link: w.devs.target.link, port, isMember: () => true, nameOf: () => 'asker', clock: w.clock, bootId: 'boot-target-3', appVersion: '1.0.0', beatMs: 1000 });
     const p = w.devs.asker.watching.client.watch(w.devs.target.hex, 'chat-1');
     await settle();
@@ -151,6 +151,21 @@ describe('after a move, a first message from another device just works', () => {
 
 describe('H2: a start that is under way when the move is learned never leaves a session behind', () => {
   const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
+  // a build from before "only a person starts a chat" (watch protocol 2) never starts one, and is told why instead of being left with "not sent"
+  it('an older build is told to update when its ask would have needed a start', async () => {
+    const w = await watchWorld(['target', 'asker']);
+    const host = w.devs.target.chat;
+    const base = { hostEntryOf: () => null, open: (v: string) => host.open(v), call: (p: never, v: string, c: string, pl: unknown) => host.call(p, v, c, pl) } as unknown as HostSessionPort;
+    const asked: boolean[] = [];
+    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', ensure: async (_c, by) => { asked.push(!!by.old); return by.old ? 'too-old' as const : 'down' as const; } });
+    w.devs.target.watching = startWatching({ link: w.devs.target.link, port, isMember: () => true, nameOf: () => 'asker', clock: w.clock, bootId: 'boot-target-4', appVersion: '1.0.0', beatMs: 1000 });
+    w.devs.asker.watching.client.options.proto = 2;
+    const p = w.devs.asker.watching.client.watch(w.devs.target.hex, 'chat-1');
+    await settle();
+    expect(asked).toEqual([true]);
+    expect(p.state).toBe('update-needed');
+  });
+
   it('the hand-over waits for the start, then ends what it brought up', async () => {
     const { a, st } = app({ session: false }); const g = gate(); let mine = true;
     a.startSession = async () => { await g.p; st.session = true; return true; };

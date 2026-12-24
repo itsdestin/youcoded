@@ -38,6 +38,7 @@ const bridge: MeshBridge = {
   state: async () => current,
   addOpen: async () => { calls.push(['addOpen']); return (answers.addOpen as MeshAck) ?? ok; },
   addClose: async () => { calls.push(['addClose']); return ok; },
+  cancelMove: async () => ok,
   addDecide: async (a, q) => { calls.push(q ? ['addDecide', a, q] : ['addDecide', a]); return (answers.addDecide as MeshAck) ?? ok; },
   join: async (c) => { calls.push(['join', c]); return (answers.join as MeshAck) ?? ok; },
   joinDecide: async (a, n) => { calls.push(n === undefined ? ['joinDecide', a] : ['joinDecide', a, n]); return ok; },

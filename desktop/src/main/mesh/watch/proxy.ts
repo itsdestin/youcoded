@@ -24,6 +24,7 @@ import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
 import { PUT_LIMITS } from './policy';
 import { clampUploadName } from '../../../shared/upload-name';
+import { needsProgram } from './needs-program';
 import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody, type StatusBody } from './wire';
 import { TERM_PROTO, type ScreenBody } from './wire';
 import { applyScreenPatch, type WatchScreen } from '../../../shared/watch-screen';
@@ -168,12 +169,17 @@ export class SessionProxy {
   /** Ask the host for a (fresh) snapshot. Used at the start, after a gap, and after the host comes back. */
   /** Which open of the chat this view last showed. */
   #seen: string | undefined;
-  #saw(): { seen?: string } { return this.#seen ? { seen: this.#seen } : {}; }
   /** A person's opening, not yet answered. Spent by the first answer: a later ask of this view speaks only of what it saw. */
   wake = false;
-  #asking(): { seen?: string; wake?: true } { return { ...this.#saw(), ...(this.wake ? { wake: true as const } : {}) }; }
-  /** Tests only: a view that says nothing about what it saw. */
-  forgetSeen(): void { this.#seen = undefined; this.wake = false; }
+  /** This ask is made because a person is sending a message. */
+  #sending = false;
+  /** How many messages a person had sent in the open this view shows, as far as it has seen. A close from this view carries it. */
+  #said = 0;
+  get said(): number { return this.#said; }
+  /** The running device said what this view shows was closed by a person: the tab closes. */
+  chatClosed = false;
+  #asking(): { wake?: true; send?: true } { return { ...(this.wake ? { wake: true as const } : {}), ...(this.#sending ? { send: true as const } : {}) }; }
+
   ask(): void {
     if (this.#state === 'closed') return;
     if (this.#state !== 'update-needed') this.set('connecting');
@@ -208,7 +214,7 @@ export class SessionProxy {
     this.#awaitingSnapTimer?.cancel();
     if (b.reason === 'too-old') this.set('update-needed');
     else if (b.reason === 'not-hosted') this.set('not-hosted');
-    else this.set('gone');   // 'gone', 'too-big', 'not-allowed': the live copy is not available; the durable copy still is
+    else { if (b.reason === 'closed') this.chatClosed = true; this.set('gone'); }   // 'gone', 'too-big', 'not-allowed': the live copy is not available; the durable copy still is
   }
   onSnap(b: SnapBody): void {
     const s = this.#snap;
@@ -224,7 +230,10 @@ export class SessionProxy {
     if (!reply.ok) { this.set('gone'); return; }
     this.#n = reply.headSeq;
     this.#hostSessionId = reply.hostSessionId ?? this.#hostSessionId;
-    this.#seen = (reply as { hostInstance?: string }).hostInstance ?? this.#seen;
+    const shows = reply as { hostInstance?: string; hostSaid?: number };
+    if (shows.hostInstance !== undefined && shows.hostInstance !== this.#seen) this.#said = 0;
+    this.#seen = shows.hostInstance ?? this.#seen;
+    this.#said = Math.max(this.#said, shows.hostSaid ?? 0);
     this.wake = false;
     this.set('live');
     // a fresh fill (the host came back): it has forgotten who was looking
@@ -240,6 +249,7 @@ export class SessionProxy {
     let payload: unknown;
     try { payload = JSON.parse(b.json); } catch { this.#o.log?.('live-bad-json'); this.ask(); return; }
     this.#n = b.n;
+    this.#said = Math.max(this.#said, b.said ?? 0);
     for (const l of [...this.#listeners]) l.onPush?.({ type: b.type, payload });
   }
   onStatus(b: StatusBody): void {
@@ -387,7 +397,10 @@ export class SessionProxy {
   }
   async #call(channel: string, payload: unknown): Promise<SendResult> {
     // the device said it could not serve the chat (its program did not start then): typing asks again, which starts it, and then the message goes
-    if (this.#state === 'gone' || this.#state === 'not-hosted') await this.#reopen(this.#waitFor(channel, payload));
+    if (this.#state === 'gone' || this.#state === 'not-hosted') {
+      this.#sending = needsProgram(channel, payload);
+      try { await this.#reopen(this.#waitFor(channel, payload)); } finally { this.#sending = false; }
+    }
     if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) {
       return Promise.resolve({ state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state, keepText: true });
     }
@@ -396,7 +409,7 @@ export class SessionProxy {
     if (json.length > 290_000) return Promise.resolve({ state: 'not-sent', reason: 'too-big', keepText: true });
     const callId = newCallId();
     return new Promise<SendResult>((resolve) => {
-      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json, ...this.#saw() });
+      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json });
       if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
       const timer = this.#c.clock.setTimeout(() => {
         this.#calls.delete(callId);

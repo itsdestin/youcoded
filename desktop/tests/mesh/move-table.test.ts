@@ -13,7 +13,7 @@ import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { SessionRecords } from '../../src/main/session-record';
 import { claudeAliasForModelId, resumeModelArg } from '../../src/shared/model-ids';
 import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
-import type { MeshContinueRequest, MeshContinueResult, MeshMoveFacts } from '../../src/shared/mesh-devices-types';
+import type { MeshContinueRequest, MeshContinueResult, MeshMoveResult, MeshMoveFacts } from '../../src/shared/mesh-devices-types';
 import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
 import { serviceWorld, type SDev } from './service-world';
 import { disk, resetDisk } from './support/slow-disk';
@@ -190,8 +190,10 @@ async function bringHere(c: Case, chat: string, folderA: string): Promise<Outcom
   };
   const project = async (): Promise<MeshContinueResult> => {
     asked.push('project');
-    if (c.project.endsWith('without')) { return call({ chatId: chat, talkOnly: true }); }
-    sync(folderA); return call({ chatId: chat });
+    // a pick is saved only once the chat runs; the next step carries it again (model-ask.ts holds it)
+    if (asked.includes('model')) expect(await dev.B.svc.pickedModel(chat), 'nothing saved while a question is still open').toBeNull();
+    if (c.project.endsWith('without')) { return call({ chatId: chat, ...pick, talkOnly: true }); }
+    sync(folderA); return call({ chatId: chat, ...pick });
   };
   let r = offered ? await project() : await call({ chatId: chat, ...pick });
   if (!r.ok && r.failure.reason === 'project-missing') r = await project();
@@ -288,6 +290,9 @@ describe('resuming the other version of a chat', () => {
     if (!r.ok) throw new Error(r.failure.reason);
     expect(asked, 'asked once for each thing that was missing, the model first').toEqual([...(c.model === 'missing' ? ['model'] : []), ...(c.project === 'missing, sync first' ? ['project'] : [])]);
     expect(r.resume!.projectPath).toBe(folderB);
+    // the pick belongs to the chat that was made, also when a first press with it failed: the chat it came from keeps its own model
+    expect(await dev.B.svc.pickedModel(chat)).toBeNull();
+    expect(await dev.B.svc.pickedModel(`${c.kind}:${r.sessionId}`)).toBe(pick.binding?.modelId ?? pick.model ?? (c.model === 'own' ? 'my-model' : MODELS[c.kind].has));
     // what the window starts it on (SecondVersion.tsx resumeAndOpen): the chat's model, or the one picked
     if (c.kind === 'native') expect(r.resume!.binding).toEqual(c.model === 'here' ? { providerId: 'p', modelId: 'm-1' } : { providerId: 'q', modelId: 'm-2' });
     else expect(resumeModelArg(r.resume!.model)).toBe({ here: 'sonnet', missing: 'haiku', own: 'my-model' }[c.model]);
@@ -364,10 +369,10 @@ describe('a file still coming while the chat is asked to move', () => {
     await W.inSync(60_000);
     const d = action === 'move to' ? 'A' : 'B'; const ui = new MeshDevicesUi(dev[d].svc); const to = dev.B.svc.status().deviceId;
     let pressId = 'press-1';
-    const once = () => on(d, () => (action === 'move to' ? ui.moveChat({ chatId: chat, to, press: pressId }) : ui.continueHere({ chatId: chat, press: pressId })));
+    const once = () => on<MeshContinueResult | MeshMoveResult>(d, () => (action === 'move to' ? ui.moveChat({ chatId: chat, to, press: pressId }) : ui.continueHere({ chatId: chat, press: pressId })));
     /** The person presses the button again: a press of its own. */
     const again = () => { pressId = `${pressId}-next`; };
-    const cancel = (which: string = pressId) => onDevice(d, () => ui.cancelMove({ chatId: chat, press: which }));
+    const cancel = (which: string = pressId) => onDevice(d, async () => ui.cancelMove({ chatId: chat, press: which }));
     /** As the screen presses: "still arriving" is asked again (continue-wait.ts). */
     const press = async (stopped: () => boolean = () => false) => {
       let r = await once();

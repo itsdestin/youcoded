@@ -12,7 +12,7 @@ import { useScreenOpen } from '../../shoot-mode';
 import type { ChatsearchProvider } from '../../../shared/chatsearch-refs';
 import type { MeshAck, MeshFailure, MeshSecondVersion } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
-import { resumeVersionAsking } from './model-ask';
+import { resumeVersionAsking, type ModelPick } from './model-ask';
 import { resumeModelArg } from '../../../shared/model-ids';
 import { versionWords as V } from './mesh-words';
 
@@ -20,9 +20,11 @@ const day = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 's
 const dayOf = (v: MeshSecondVersion) => (v.updatedMs === undefined ? undefined : day(v.updatedMs));
 const labelOf = (v: MeshSecondVersion) => [v.deviceName, dayOf(v)].filter(Boolean).join(' · ') || V.title;
 
-interface Props { versions: MeshSecondVersion[]; chatId: string; provider: ChatsearchProvider; id: string; title: string; name: string }
+interface Props { versions: MeshSecondVersion[]; chatId: string; provider: ChatsearchProvider; id: string; title: string; name: string;
+  /** What the row's model box holds: used when a version's model is missing here, instead of asking. */
+  boxPick?: () => ModelPick | null }
 
-export function SecondVersion({ versions, chatId, provider, id, title, name }: Props) {
+export function SecondVersion({ versions, chatId, provider, id, title, name, boxPick }: Props) {
   const [open, setOpen] = useState(false);
   const [reading, setReading] = useState<MeshSecondVersion | null>(null);
   const [deleting, setDeleting] = useState<MeshSecondVersion | null>(null);
@@ -53,7 +55,7 @@ export function SecondVersion({ versions, chatId, provider, id, title, name }: P
   };
   // the new chat opens like any resumed chat
   const resumeAndOpen = async (chat: string, version: string): Promise<MeshAck> => {
-    const r = await resumeVersionAsking(chat, version);
+    const r = await resumeVersionAsking(chat, version, boxPick?.());
     if (!r.ok) return r;
     if (r.resume) window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: r.sessionId, projectSlug: r.resume.projectSlug, projectPath: r.resume.projectPath, provider: r.resume.provider, model: r.resume.provider === 'claude' ? resumeModelArg(r.resume.model) : undefined, binding: r.resume.binding } }));
     return { ok: true };

@@ -165,7 +165,9 @@ export const buddyChannels: MainChannelDef[] = [
       win.focus();
       // A handoff goes through main's read/draft flow (focusing the old writer would skip the freshness check).
       if (typeof request?.resume === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(request.resume)) {
-        win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_RESUME', sessionId: request.resume });
+        const b = request.binding;
+        const pick = typeof b?.providerId === 'string' && typeof b.modelId === 'string' ? { binding: { providerId: b.providerId, modelId: b.modelId } } : typeof request.model === 'string' ? { model: request.model } : {};
+        win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_RESUME', sessionId: request.resume, ...pick });
         return;
       }
       const sid = manager().getViewedSession();

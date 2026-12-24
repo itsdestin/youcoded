@@ -11,7 +11,7 @@ import { MeshCryptoError, guard } from '../crypto/errors';
 export const GROUP_WATCH = 'live';
 
 /** The version of the watching protocol this build speaks. Bumped when a change would make an older watcher draw or send wrongly. */
-export const WATCH_PROTO = 2;
+export const WATCH_PROTO = 3;
 /** The first version whose host sends the look-only terminal. */
 export const TERM_PROTO = 2;
 /** The oldest watcher this build's host will serve live. An older one is told so and shows the durable copy only (design 5.5 "Version mismatch"). */
@@ -50,18 +50,18 @@ const idText = (v: unknown, what: string): string => {
 };
 const jsonText = (v: unknown, what: string, max = MAX_EVENT_JSON): string => asText(v, what, max);
 
-type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big';
-const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big'];
+type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big' | 'closed';
+const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big', 'closed'];
 
-/** Who may start a program: `wake` = a person opened this view just now; `seen` = which open of the chat the view shows, which never starts it once that open was closed. Neither: it only looks. */
-export interface AskBody { version: string; proto: number; appVersion: string; seen?: string; wake?: boolean }
+/** `wake` = a person opened this view just now, the only kind of ask that may start a program. `send` = a person is sending it a message, which restarts a stopped program. */
+export interface AskBody { version: string; proto: number; appVersion: string; wake?: boolean; send?: boolean }
 export interface StopBody { version: string }
 export interface OkBody { version: string; hostEntry: string; proto: number; bootId: string; beat: number; beatMs: number; snapId: string; chunks: number }
 export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number }
 export interface SnapBody { version: string; snapId: string; index: number; of: number; json: string }
-export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string }
+export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string; said?: number }
 interface BeatBody { n: number; bootId: string }
-export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string; seen?: string }
+export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string }
 /** The chat's own numbers as the RUNNING device reads them: one bounded JSON text (what the status bar draws). `hostEntry` says whose they are, so a superseded host's numbers are ignored. */
 export interface StatusBody { version: string; hostEntry: string; json: string }
 export interface ResultBody { callId: string; ok: boolean; refusal?: string; json?: string }
@@ -83,7 +83,7 @@ export function parseBody(kind: string, body: unknown): Body {
   return guard(() => {
     const m = asMap(body, kind);
     switch (kind) {
-      case K_ask: return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64), ...(m.seen === undefined ? {} : { seen: asText(m.seen, 'seen', 128) }), ...(m.wake === true ? { wake: true } : {}) };
+      case K_ask: return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64), ...(m.wake === true ? { wake: true } : {}), ...(m.send === true ? { send: true } : {}) };
       case K_stop: return { version: idText(m.version, 'version') };
       case K_ok: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), proto: asUint(m.proto, 'proto', 1000), bootId: idText(m.bootId, 'bootId'), beat: asUint(m.beat, 'beat'), beatMs: asUint(m.beatMs, 'beatMs', 3_600_000), snapId: idText(m.snapId, 'snapId'), chunks: asUint(m.chunks, 'chunks', MAX_SNAP_CHUNKS) };
@@ -95,10 +95,10 @@ export function parseBody(kind: string, body: unknown): Body {
       case K_snap: 
         return { version: idText(m.version, 'version'), snapId: idText(m.snapId, 'snapId'), index: asUint(m.index, 'index', MAX_SNAP_CHUNKS), of: asUint(m.of, 'of', MAX_SNAP_CHUNKS), json: jsonText(m.json, 'json', SNAP_CHUNK_CHARS) };
       case K_live: 
-        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json') };
+        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json'), ...(m.said === undefined ? {} : { said: asUint(m.said, 'said') }) };
       case K_beat: return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
       case K_call: 
-        return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000), ...(m.seen === undefined ? {} : { seen: asText(m.seen, 'seen', 128) }) };
+        return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000) };
       case K_result: 
         if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
         return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json') }) };

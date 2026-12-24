@@ -95,9 +95,9 @@ describe('native:send for an Antigravity chat', () => {
     const agy = vi.fn(async () => ({ status: 'delivered', steered: false }));
     const p = file('a.png'); const text = `${p} what is this?`;
     expect(await send(runtime(agy), { text, attachments: [p], sendId: 's1' })).toEqual({ status: 'sent' });
-    expect(agy).toHaveBeenLastCalledWith('a', text, [{ type: 'image', mimeType: 'image/png', data: PNG.toString('base64') }], [p]);   // and the paths, for the line the chat records
+    expect(agy).toHaveBeenLastCalledWith('a', text, [{ type: 'image', mimeType: 'image/png', data: PNG.toString('base64') }], [p], 's1');   // and the paths, for the line the chat records
     await send(runtime(agy), { text: 'hi' });
-    expect(agy).toHaveBeenLastCalledWith('a', 'hi', []);
+    expect(agy).toHaveBeenLastCalledWith('a', 'hi', [], [], undefined);
   });
 
   it('a bad picture sends nothing at all and says which one', async () => {

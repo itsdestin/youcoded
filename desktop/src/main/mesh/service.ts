@@ -70,7 +70,7 @@ import { oldChatsBytes } from './old-chats-size';
 import { GROUP_NEW_CHAT, NewChats, isNewChatKind, type NewChatRecord } from './new-chat';
 import { startNewHere } from './move-follow';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, type MoveTargetPort, type MoveWish, type PortAnswer, type FreshChat } from './move-chat';
-import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
+import { HandOver, ensureRunning, withOnDemandStart, type Asker, type StartAnswer } from './move-follow';
 import type { CopyStep } from './move-chat';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
@@ -84,7 +84,7 @@ import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './fi
 import { containedIn } from './entry-copy';
 import { askEverything, pickCarried } from './carried-mode';
 import { carryWaiting } from './waiting-words';
-import { cleanedSetting, stopKey, UNREADABLE } from './control/settings';
+import { cleanedSetting, projectKey, stopKey, UNREADABLE } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -128,13 +128,14 @@ import { githubProjectId, olderGitHubHistory, repositoryName } from './files/git
 import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
+import { OtherProjects } from './other-projects';
 import { PROJECT_REF, SuperHostProjects, readStatus, statusText, type SuperHostStatus, type WaitingProject } from './super-host-projects';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { ProjectRefs, placeInside } from './files/project-refs';
 import { isNewerEntry } from './control/entries';
 import { loadKept, saveKept } from './kept-file';
-import type { SendHold } from '../../shared/mesh-devices-types';
+import type { MeshOtherProject, SendHold } from '../../shared/mesh-devices-types';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
 import { repoNameForSpace } from '../sync-spaces/space-manager';
@@ -296,6 +297,12 @@ const SIDE_AHEAD_TRIES = 3;
 /** Failures that asking again can mend. The others (above all: the other device is missing a file itself) would only keep the move waiting. */
 const SIDE_PASSING: ReadonlySet<string> = new Set(['offline', 'no-answer', 'cut', 'verify-failed', 'busy', 'cancelled', 'error']);
 const CLOSED_PREFIX = 'closed:';
+/** `closed:<open>`, or from a view `closed:<open>:<messages it had seen>:<its device>`. */
+interface CloseMark { open: string; said?: number; by?: string }
+function closeMark(name: string): CloseMark {
+  const [open, said, by] = name.slice(CLOSED_PREFIX.length).split(':');
+  return said === undefined ? { open } : { open, said: Number(said), by };
+}
 const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
   key: string; kind: 'added' | 'removed' | 'removed-here' | 'followed'; device: string; name: string; by: string; byName: string;
@@ -557,6 +564,7 @@ export class MeshService {
   #fetcher: ProjectFetcher | null = null;
   /** A super-host's own copying of the other devices' projects (super-host-projects.ts). */
   #superProjects: SuperHostProjects | null = null;
+  #otherProjects: OtherProjects | null = null;
   superHostWaitingProjects(): WaitingProject[] { return this.#superProjects?.waiting() ?? []; }
   /** How the super-host says things stand (its own words to the group, so every device reads the same). */
   async superHostStatus(): Promise<SuperHostStatus | null> {
@@ -1380,17 +1388,21 @@ export class MeshService {
     // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
     // that was closed, so a chat started again since (a resume, a move, "Continue here"), or a close that arrives late, can never end a newer session. It is checked on every change and on start, so a device that was off
     // applies it when it is back, with the same rule. A mark that matches nothing running does nothing.
-    const opens = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n.slice(CLOSED_PREFIX.length));
+    const marks = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n);
     // WHY once per mark (live review: every control change logged and acted again): a mark already handled in this run is skipped; a restart handles it once more, which is the rule above
-    const fresh = opens.filter((o) => !this.#marksHandled.has(`${chat}|${o}`));
+    const fresh = marks.filter((n) => !this.#marksHandled.has(`${chat}|${n}`));
     if (fresh.length > 0) {
-      for (const o of fresh) this.#marksHandled.add(`${chat}|${o}`);
-      this.closedByPerson(chat);
+      for (const n of fresh) this.#marksHandled.add(`${chat}|${n}`);
       this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: fresh.length });
-      await meshHost()?.closeChat?.(chat, fresh);
-      meshWatcher()?.closeChat?.(chat, fresh);
-      // (while something is starting the token is kept: what starts takes it up and is ended, startForView / endIfClosed)
-      if (!this.#starting.has(chat)) for (const o of fresh) meshHost()?.forgetOpen?.(o);
+      const opens: string[] = [];
+      for (const n of fresh) { const m = closeMark(n); if (await this.usedSince(chat, m)) this.o.log('close-mark-void', { chat: chat.slice(-8), open: m.open.slice(0, 8) }); else opens.push(m.open); }
+      if (opens.length === 0) return;
+      await meshHost()?.closeChat?.(chat, opens);
+      meshWatcher()?.closeChat?.(chat, opens);
+      this.closedByPerson(chat);
+      // the running computer is the judge, so it tells the views of the chat (one that slept through it asks on waking and is told then)
+      const latest = await meshHost()?.latestOpen?.(chat);
+      if (meshHost()?.sessionIdForChat(chat) == null && latest && opens.includes(latest)) this.#watching?.router.sayClosed((v) => this.chatOfVersion(v) === chat);
     }
   }
   /** May a session of this chat that is open here still take messages? A chat has ONE device: once the copies are compared, every other one asks first.
@@ -1406,7 +1418,14 @@ export class MeshService {
     if (elsewhere || (moved && needsContinue(mv))) this.#shut.add(chat); else this.#shut.delete(chat);
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
-  async userClosedChat(chat: string, open: string): Promise<void> { this.#closedHere.add(`${chat}|${open}`); this.closedByPerson(chat); await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
+  async userClosedChat(chat: string, open: string, /** closed from a view: how far it had seen (mesh/watch/proxy.ts `said`) */ said?: number): Promise<void> {
+    const i = chat.indexOf(':'); chat = this.chatKeyFor(chat.slice(0, i) as MeshChatKind, chat.slice(i + 1));
+    // (from a view the running computer is the judge: it may have been used since what the view saw)
+    if (said === undefined) this.#closedHere.add(`${chat}|${open}`);
+    this.closedByPerson(chat);
+    await this.flagChat(chat, said === undefined ? `${CLOSED_PREFIX}${open}` : `${CLOSED_PREFIX}${open}:${said}:${toHex(this.id.deviceId).slice(0, 16)}`, true);
+    this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) });
+  }
   /** When this device last learned that a person closed the chat, here or elsewhere. */
   readonly #closedAt = new Map<string, number>();
   /** A close is a Cancel as well, at every point of a move: the wait here ends, and whoever gives or starts the chat asks `closedSince` first. */
@@ -1775,7 +1794,7 @@ export class MeshService {
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       // WHY: without it a delete pressed within FILE_QUIET_MS of the hand-over left the words on disk, taking the app's own last writes for an outside program's
       ended: (chat) => this.sessionClosed(chat),
-      moved: async (chat) => { this.#movedAway.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
+      moved: async (chat) => { meshHost()?.forgetOpen?.(chat); this.#movedAway.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
       openWatch: (chat, windowId, endedSessionId) => this.#watchOpens!.open(chat, windowId, endedSessionId), openPending: (chat) => this.#watchOpens?.pending(chat) ?? false,
@@ -2170,35 +2189,50 @@ export class MeshService {
     return !!model && !(await app.claudeModelHere(model, await this.localProjectFolder(row.project)));
   }
 
+  /** Puts back what was saved for this chat's model, for a resume that ends without the chat running. */
+  async choiceUndo(chat: string): Promise<() => Promise<void>> {
+    const model = await this.#modelChoices.get(chat); const provider = await this.#providers.get(chat);
+    return async () => {
+      if (model) await this.#modelChoices.set(chat, model); else await this.#modelChoices.clear(chat);
+      if (provider) await this.#providers.set(chat, provider); else { await this.#providers.clear(chat); this.#providerNoted.delete(chat); }
+    };
+  }
+
   /** The person picked a model for this chat here (this device lacks the chat's own): every later start on this device uses it. */
   async chooseModel(chat: string, pick: { providerId?: string; modelId: string }): Promise<void> {
     await this.#modelChoices.set(chat, pick.modelId);
     if (pick.providerId) { await this.#providers.set(chat, pick.providerId); this.#providerNoted.add(chat); }
   }
 
-  /** Closed by the person? From the moment they press, not only once the control log has it. */
-  private isClosed(chat: string, open: string | null | undefined): boolean { return !!open && (this.#closedHere.has(`${chat}|${open}`) || this.#marksHandled.has(`${chat}|${open}`)); }
+  /**
+   * Did a person close this open? True from the moment they press here, and from the control log on disk (so it holds right after a restart, before the marks are read again).
+   * With meshHost().latestOpen this is all there is to know about a chat: see session-opens.ts.
+   */
+  async isOpenClosed(chat: string, open: string | null | undefined): Promise<boolean> {
+    if (!open) return false;
+    if (this.#closedHere.has(`${chat}|${open}`)) return true;
+    for (const [name, on] of Object.entries((await this.#hostChange?.decision(chat))?.control.flags ?? {})) {
+      if (on && name.startsWith(CLOSED_PREFIX) && closeMark(name).open === open && !(await this.usedSince(chat, closeMark(name)))) return true;
+    }
+    return false;
+  }
+  /** Was this close made without knowing of a message somebody else has since sent here? Then it ends nothing: a chat in use never disappears by itself. */
+  private async usedSince(chat: string, m: CloseMark): Promise<boolean> { return m.said !== undefined && !!(await meshHost()?.usedSince?.(chat, m.open, m.said, m.by ?? '')); }
   readonly #closedHere = new Set<string>();
   /**
-   * A watching device opened or used the chat. THE ONE GATE (Destin: nothing but the person restarts a chat a person closed): a program is started only for a person's own opening (`wake`), or for a view of an open
-   * nobody has closed (`seen`: its program died, or this device restarted). A window that looks again by itself, and a late request from a closed view, start nothing.
+   * A watching device opened or used the chat. THE ONE RULE: a program is started only by something the person did (they opened it from a list, `open`; they sent it something, `message`), never by a view looking,
+   * waking or reconnecting. A view of an open that was closed is told so. A message restarts a program that died by itself as the SAME open, unless that open was closed.
    */
-  private async startForView(chat: string, by: { seen?: string; wake?: boolean }): Promise<boolean> {
-    const running = meshHost()?.sessionIdForChat(chat) != null;
-    const closed = this.isClosed(chat, by.seen);
-    // (a start already under way, a move's for one, is joined: somebody else asked for it)
-    if (!running && !this.#starting.has(chat) && !by.wake && (!by.seen || closed)) return false;
-    const ok = await this.startChatHere(chat);
-    // the close arrived while it was starting
-    if (ok && !running && !by.wake && this.isClosed(chat, by.seen)) { await this.endClosed(chat); return false; }
-    return ok;
-  }
-  private async endClosed(chat: string): Promise<void> {
-    const app = meshHost(); const s = app?.sessionIdForChat(chat); const open = s ? app?.instanceOf?.(s) : null;
-    if (!open) return;
-    this.o.log('close-ended-a-start', { chat: chat.slice(-8), open: open.slice(0, 8) });
-    await app!.closeChat?.(chat, [open]);
-    app!.forgetOpen?.(open);
+  private async startForView(chat: string, by: Asker): Promise<StartAnswer> {
+    const app = meshHost();
+    // (running, or a start somebody else asked for is under way: joined, and nothing is decided here)
+    if (app?.sessionIdForChat(chat) != null || this.#starting.has(chat)) return (await this.startChatHere(chat)) ? 'run' : 'down';
+    if (by.old) return 'too-old';
+    if (by.act === 'open') return (await this.startChatHere(chat)) ? 'run' : 'down';
+    if (await this.isOpenClosed(chat, await app?.latestOpen?.(chat))) return 'closed';
+    if (by.act === 'look') return 'down';
+    app?.restarting?.(chat, true);
+    try { return (await this.startChatHere(chat)) ? 'run' : 'down'; } finally { app?.restarting?.(chat, false); }
   }
   startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }): Promise<boolean> {
     // WHY one start per chat at a time, and options never mixed (R5 review): the asked/restricted marks below belong to ONE start. A second call with the SAME options simply shares the running start's answer; one with DIFFERENT options
@@ -2214,11 +2248,12 @@ export class MeshService {
       if (o?.talkOnly) this.#talkAsked.set(chat, o.filesOn ?? null);
       // WHY (R5): restricted = start WITHOUT the project even though it is here (a declined folder question puts the chat back as it was). Memory only, for this one start: a later open, or a restart, decides from the project folder and the log again
       if (o?.restricted) this.#forceRestricted.add(chat);
-      // WHY looked at after the start: a session that came up as an open already closed (its program had died, then the close came) had nothing to end when the close arrived
+      // WHY looked at after the start: a restart takes up an open that may have been closed while there was no session to end
       const run: Promise<boolean> = this.startChatHereChecked(chat).then(async (ok) => {
-        const s = ok ? meshHost()?.sessionIdForChat(chat) : null;
-        if (!s || !this.isClosed(chat, meshHost()?.instanceOf?.(s))) return ok;
-        await this.endClosed(chat);
+        const app = meshHost(); const up = ok ? app?.sessionIdForChat(chat) : null; const open = up ? app?.instanceOf?.(up) : null;
+        if (!open || !(await this.isOpenClosed(chat, open))) return ok;
+        this.o.log('close-ended-a-start', { chat: chat.slice(-8), open: open.slice(0, 8) });
+        await app!.closeChat?.(chat, [open]);
         return false;
       }).finally(() => { if (this.#starting.get(chat)?.run === run) this.#starting.delete(chat); this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
       this.#starting.set(chat, { key, run });
@@ -2526,7 +2561,6 @@ export class MeshService {
     this.#fetchHolder = new FetchHolder({
       link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'), survey: { largeBytes: LARGE_FILE_BYTES },
       port: {
-        isSuperHost: (h) => this.superHostId() === h,
         projectOfChat: async (chat) => {
           if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
           const row = (await this.chats()).find((r) => r.chatId === chat);
@@ -2594,7 +2628,7 @@ export class MeshService {
       },
       log: this.o.log,
       port: {
-        chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
+        chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
           const online = new Set(await this.devicesOnline());
           let host: string | null = null;
@@ -2611,22 +2645,41 @@ export class MeshService {
           link: { sendLive: () => false },
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
-        joinExisting: async (folder, projectId) => this.joinExisting(projectId, path.resolve(folder)),
-        markedFolder: async (project) => {
-          const found = new Map<string, string>();   // keyed by the real folder: one folder listed under two spellings is one
-          for (const f of this.o.listedFolders?.() ?? []) if (await readMeshMarkerId(f) === project) found.set(await realOrResolved(f), path.resolve(f));
-          return found.size === 1 ? [...found.values()][0] : null;
-        },
+        // WHY claimed first: refused while the project's old folder still works; a moved or deleted one gives up the record
+        joinExisting: async (folder, projectId) => { await this.claimId(ids, projectId, path.resolve(folder)); return this.joinExisting(projectId, path.resolve(folder)); },
+        markedFolder: (project) => this.markedFolder(project),
         noteProblem: (folder, reason) => { this.heldAt(path.resolve(folder))?.project.noteAttention(reason); this.#tellAttention(); },
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId, { chosen: true }); },
       },
     });
     const client = this.#fetchClient;
+    const onThisDevice = async (id: string): Promise<boolean> => {
+      if (this.#listedProjects().some((h) => h.id === id)) return true;
+      const at = await ids.folderOf(id); return at !== null && (await projectFolderIsHere(at));
+    };
+    if (home) this.#otherProjects = new OtherProjects({
+      file: path.join(this.dir, 'files', 'other-projects.json'),
+      members: () => this.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })).filter((d) => d.id !== selfHex),
+      online: () => this.devicesOnline(),
+      list: (h) => client.list(h),
+      size: async (h, ref) => { const r = await client.ask(h, ref); return r.ok ? (r.info.bytes ?? 0) + (r.info.largeBytes ?? 0) : null; },
+      hidden: async (p) => {
+        // WHY a project only removed from THIS device stays listed: turning it on here is the person's act that brings it back
+        const stop = await this.readStop(p.id);
+        if ((stop && !stop.removed) || (await onThisDevice(p.id)) || (await this.settingsOf(stopKey(p.id))).stopped === true) return true;
+        // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
+        const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
+        if (parent !== 'Projects' || root !== 'YouCoded') return false;
+        const s = await this.settingsOf(projectKey(name));
+        return s.stopped === true || s.removed === true;
+      },
+    });
     if (home) this.#superProjects = new SuperHostProjects({
       holdsRole: () => this.holdsRole(),
       online: async () => (await this.devicesOnline()).filter((h) => h !== selfHex && this.isMember(h)),
       list: (h) => client.list(h),
-      have: async (id) => (await this.readStop(id)) !== null || this.#listedProjects().some((h) => h.id === id) || (await ids.folderOf(id)) !== undefined && (await projectFolderIsHere((await ids.folderOf(id))!)),
+      // WHY removed counts here too: nobody is at this screen to choose it again
+      have: async (id) => (await this.readStop(id)) !== null || (await onThisDevice(id)),
       start: async (ref) => this.#fetcher?.start(ref, this.o.copyBesideExisting ? 'beside' : undefined) ?? { ok: false, failure: { reason: 'off' } },
       timer: (fn, ms) => this.#clock.setTimeout(fn, ms) as { cancel(): void },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? '',
@@ -3011,6 +3064,12 @@ export class MeshService {
     if ((await projectFolderIsHere(at)) && (await meshFolderIdentity(at, id)) === 'ok') return { duplicate: true };
     return { id };
   }
+  /** The one listed folder that carries this project's mark (null: none, or more than one). */
+  private async markedFolder(project: string): Promise<string | null> {
+    const found = new Map<string, string>();   // keyed by the real folder: one folder listed under two spellings is one
+    for (const f of this.o.listedFolders?.() ?? []) if (await readMeshMarkerId(f) === project) found.set(await realOrResolved(f), path.resolve(f));
+    return found.size === 1 ? [...found.values()][0] : null;
+  }
   /** Make the registry say `id` lives at `folder`: adopt when it is new, move when its old folder is gone. A shared old place is let go of (its hidden history stays). */
   private async claimId(ids: ProjectIds, id: string, folder: string): Promise<void> {
     const at = await ids.folderOf(id);
@@ -3070,7 +3129,8 @@ export class MeshService {
   private readStop(id: string): Promise<{ folder: string; removed: boolean } | null> {
     return fs.promises.readFile(this.stopRecord(id), 'utf8').then(
       (t) => { try { const j = JSON.parse(t) as { folder?: unknown; removed?: unknown }; return { folder: typeof j.folder === 'string' ? j.folder : '', removed: j.removed === true }; } catch { return { folder: '', removed: true }; /* benign: a note that cannot be read is taken as the stronger one (Remove): only a person shares the project again */ } },
-      (e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
+      // WHY not thrown: one note that cannot be opened must not keep every other project from starting
+      (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : { folder: '', removed: true }));
   }
   private stopRecord(id: string): string { return path.join(this.dir, 'files', 'stopped', projectFileName(id)); }
   private async setHistoryAside(folder: string, id: string): Promise<void> {
@@ -3111,6 +3171,7 @@ export class MeshService {
     const stopped = [...off];
     for (const [id, at] of await this.#projectIds.all()) if (!INTERNAL_PROJECT_IDS.has(id) && (await this.settingsOf(stopKey(id))).stopped === true) stopped.push(at);
     for (const folder of stopped) await this.stopHere(folder);
+    await this.followMoved(this.#projectIds);
     await this.markDamaged(damaged);
     for (const folder of on) {
       if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
@@ -3128,6 +3189,15 @@ export class MeshService {
         const id = await readMeshMarkerId(folder); if (id) { this.#unsynced.set(id, folder); this.#tellAttention(); }
         reportFailure({ what: 'keep a synced project in step with the other devices (the next start tries again)', cause, where: 'mesh.service' });
       });
+    }
+  }
+  /** A synced folder the person moved by hand, still on the list, goes on syncing from where it is now. */
+  private async followMoved(ids: ProjectIds): Promise<void> {
+    for (const [id, at] of await ids.all()) {
+      // WHY the old parent must be here: a drive that is merely unplugged takes it along, and a second copy must not take the project over
+      if (INTERNAL_PROJECT_IDS.has(id) || (await projectFolderIsHere(at)) || !(await projectFolderIsHere(path.dirname(at))) || (await this.readStop(id))) continue;
+      const moved = await this.markedFolder(id);
+      if (moved) await this.shareFolder(moved).catch((cause) => reportFailure({ what: 'keep a moved project folder in step with the other devices', cause, where: 'mesh.service' }));
     }
   }
   /** A project this device has synced (its save counter is in the app's own state) that the list no longer names is taken up again from the mark in its folder. An ordinary restart of its history: both sides' changes merge. */
@@ -3254,6 +3324,9 @@ export class MeshService {
     const id = await readMeshMarkerId(local);
     return !(id && (await this.readStop(id))?.removed);
   }
+
+  /** The projects the person's other devices keep in step that are not on this one. Turned on by the chat-copy calls, with `chatId`. */
+  async otherProjects(): Promise<MeshOtherProject[]> { return (await this.#otherProjects?.list()) ?? []; }
 
   // ---- "copy this chat's project to this device" (engine only; the screens come later)
   /** What a copy of this chat's project would do, or why it cannot be done. Changes nothing. */
@@ -3572,7 +3645,7 @@ export class MeshService {
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   /** "Resume conversation" on another version of a chat: it becomes a chat of its own on this device (version-resume.ts), and leaves the original's list. */
-  async resumeVersion(chat: string, version: string): Promise<{ ok: true; chat: string; cwd: string; runtime: MeshChatKind; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
+  async resumeVersion(chat: string, version: string, pick?: { providerId?: string; modelId: string }): Promise<{ ok: true; chat: string; cwd: string; runtime: MeshChatKind; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
     const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     const v = row?.versions.find((x) => x.version === version);
     const root = this.o.chatRoots?.find((r) => r.runtime === row?.runtime);
@@ -3597,9 +3670,10 @@ export class MeshService {
     // the resumed chat keeps the original's settings, tags, model and provider
     for (const [field, value] of Object.entries(await this.settingsOf(chat))) await this.setSetting(newChat, field, value);
     for (const [name, on] of Object.entries(row.flags)) if (on && (name === 'priority' || name === 'complete' || name.startsWith('tag:'))) await this.flagChat(newChat, name, true);
-    const model = (await this.#modelChoices.get(chat)) ?? row.model; const provider = await this.#providers.get(chat);
+    const model = pick?.modelId ?? (await this.#modelChoices.get(chat)) ?? row.model; const provider = pick?.providerId ?? await this.#providers.get(chat);
     if (model) await this.#modelChoices.set(newChat, model);
     if (provider) await this.#providers.set(newChat, provider);
+    if (pick?.providerId) this.#providerNoted.add(newChat);
     await this.renameChat(newChat, title);
     await this.flagChat(chat, doneFlag(version, v.lines), true);
     return { ok: true, chat: newChat, cwd, runtime: row.runtime, model };

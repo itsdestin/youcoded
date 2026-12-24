@@ -549,6 +549,7 @@ export const IPC = {
   MESH_FETCH_PROJECT_FACTS: 'mesh:fetch-project-facts',
   MESH_FETCH_PROJECT: 'mesh:fetch-project',
   MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
+  MESH_OTHER_PROJECTS: 'mesh:other-projects',
   MESH_FETCH_PROJECT_ACTIVE: 'mesh:fetch-project-active',
   MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
   // Sync problems (owner deck project-copy-3 Q-1): read the projects whose sync needs a person, re-create sync for one, and the main -> window "ask again" push (no payload).
@@ -909,6 +910,8 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
    *  A function answers from the running device (undefined = not a watched chat, so the handler runs); 'watch-call' = the screen asks that device itself (mesh:watch-call), so nothing is forwarded here. */
   watched?: 'watch-call' | ((payload: Payload, channel: string) => unknown);
   /** While this device's chat takes no message (it is being moved away, or needs "Continue here") the handler does not run; `answer` is what the caller is told instead (`to` is '' when no device is taking it). `when` narrows it to the payloads that would change the chat (default: all). */
+  /** Is this call a message a person sent the chat (not a key press answering a question, not a stop)? */
+  personSaid?: (payload: Payload) => boolean;
   holdWhileMoving?: { answer: (to: import('./mesh-devices-types').SendHold, payload: Payload) => unknown; when?: (payload: Payload) => boolean; /** still goes through in a chat that waits for "Continue here" */ alsoWhenClosed?: (payload: Payload) => boolean };
 }
 

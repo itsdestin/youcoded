@@ -52,12 +52,12 @@ export class SendLedger {
 }
 
 /** The host port with that rule in front of every way a watching device sends a message or asks whether one arrived. */
-export function withSendLedger<P extends { call(peer: never, version: string, channel: string, payload: unknown, seen?: string): Promise<unknown> }>(base: P, chatOf: (version: string) => string | null, sends: SendLedger): P {
+export function withSendLedger<P extends { call(peer: never, version: string, channel: string, payload: unknown, old?: boolean): Promise<unknown> }>(base: P, chatOf: (version: string) => string | null, sends: SendLedger): P {
   return {
     ...base,
-    async call(peer: never, version: string, channel: string, payload: unknown, seen?: string): Promise<unknown> {
+    async call(peer: never, version: string, channel: string, payload: unknown, old?: boolean): Promise<unknown> {
       const chat = chatOf(version);
-      const perform = (): Promise<unknown> => base.call(peer, version, channel, payload, seen);
+      const perform = (): Promise<unknown> => base.call(peer, version, channel, payload, old);
       if (!chat) return perform();
       await sends.ready();
       const p = payload as Record<string, any>;

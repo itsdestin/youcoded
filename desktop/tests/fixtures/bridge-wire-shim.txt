@@ -475,6 +475,9 @@ mesh.batteryExemptionStatus | mesh:battery-exemption-status {} wait 30000 | {"av
 mesh.cancelFetchProject#0 | mesh:fetch-project-cancel "<undefined>" wait 30000 | = | = | reject unsupported
 mesh.cancelFetchProject#1 | mesh:fetch-project-cancel "s0" wait 30000 | = | = | reject unsupported
 mesh.cancelFetchProject#2 | mesh:fetch-project-cancel {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.cancelMove#0 | mesh:cancel-move "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.cancelMove#1 | mesh:cancel-move "s0" wait 30000 | = | = | reject unsupported
+mesh.cancelMove#2 | mesh:cancel-move {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 mesh.chats | mesh:chats "<undefined>" wait 30000 | [] | [] | []
 mesh.continueHere#0 | mesh:continue-here "<undefined>" wait 120000 | = | = | reject unsupported
 mesh.continueHere#1 | mesh:continue-here "s0" wait 120000 | = | = | reject unsupported
@@ -522,6 +525,7 @@ mesh.onSyncProblemsChanged |  | fn | fn | fn
 mesh.openChat#0 | mesh:open-chat {} wait 30000 | = | = | reject unsupported
 mesh.openChat#1 | mesh:open-chat {"chatId":"s0"} wait 30000 | = | = | reject unsupported
 mesh.openChat#2 | mesh:open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.otherProjects | mesh:other-projects {} wait 30000 | = | = | reject unsupported
 mesh.projectFiles#0 | mesh:project-files "<undefined>" wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}
 mesh.projectFiles#1 | mesh:project-files "s0" wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}
 mesh.projectFiles#2 | mesh:project-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}

@@ -7,6 +7,7 @@ import type { CreateSessionDeps } from '../dev-tools';
 import type { PageSocketEvent } from '../../shared/pages-types';
 import type { PushResult } from '../pages/page-live-socket';
 import { askToContinue, meshMoveHold } from './watched';
+import { meshHost } from '../mesh/watch/app-bridge';
 import { IPC } from '../../shared/backend-contract';
 
 /** Filled by the DESKTOP door only, so only a `desktopOnly` entry may use it. */
@@ -81,7 +82,8 @@ export function defineChannel<N extends keyof ChannelTypes>(def: TypedChannelDef
   const entry = def as MainChannelDef;
   const forward = typeof entry.watched === 'function' ? entry.watched : undefined;
   const hold = entry.holdWhileMoving;
-  if (!forward && !hold) return entry;
+  const said = entry.personSaid;
+  if (!forward && !hold && !said) return entry;
   const run = entry.handler;
   // WHY the handler itself is wrapped: the computer's windows call it directly and phones and paired devices through serveRemoteChannel, so this is the one place all three pass.
   // WHY not async: keystrokes come through here, and a message's hold check must run in the same step as the send it guards.
@@ -91,7 +93,11 @@ export function defineChannel<N extends keyof ChannelTypes>(def: TypedChannelDef
     if (sent !== undefined) return entry.kind === 'on' ? undefined : sent;
     const held = hold && (hold.when?.(payload) ?? true) ? meshMoveHold(payload?.sessionId) : null;
     const closed = held?.why === 'closed';
-    if (!held || (closed && hold!.alsoWhenClosed?.(payload))) return run(payload, ctx);
+    if (!held || (closed && hold!.alsoWhenClosed?.(payload))) {
+      // (session-opens.ts: a message somebody typed keeps the chat from being ended by a close that did not know of it)
+      if (said?.(payload)) meshHost()?.noteSaid?.((payload as { sessionId: string }).sessionId, ctx.peer ? ctx.deviceId ?? 'peer' : 'here');
+      return run(payload, ctx);
+    }
     // WHY only Enter in the terminal: each letter typed there is its own call
     if (closed && (entry.name !== IPC.SESSION_INPUT || /[\r\n]/.test((payload as { text: string }).text))) askToContinue(payload?.sessionId);
     return hold!.answer(held, payload);
