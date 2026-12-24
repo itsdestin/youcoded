@@ -36,7 +36,7 @@ function row(fr: FirstRunManager, name: string) {
 }
 
 beforeEach(() => {
-  rmSync(SCRATCH_HOME, { recursive: true, force: true });
+  rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   vi.clearAllMocks();
   m.checkDiskSpace.mockReturnValue({ sufficient: true, availableMB: 10_000 });
   m.detectNode.mockResolvedValue({ installed: false });
@@ -48,7 +48,7 @@ beforeEach(() => {
   m.installGit.mockImplementation(async () => { gitInstalled = true; return { success: true }; });
   m.installNode.mockResolvedValue({ success: true });
 });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 describe('setup installs Git for everyone and Node.js on demand', () => {
   it('a machine with no Claude sign-in gets Git only, and Node.js is skipped', async () => {

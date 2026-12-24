@@ -38,7 +38,7 @@ const SCRATCH_HOME = join(tmpdir(), `first-run-box-test-home-${process.pid}`);
 const m = vi.mocked(prereq);
 
 beforeEach(() => {
-  rmSync(SCRATCH_HOME, { recursive: true, force: true });
+  rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   vi.clearAllMocks();
   boxPresent = true;
   setUpBefore = true;
@@ -48,7 +48,8 @@ beforeEach(() => {
   m.detectClaude.mockResolvedValue({ installed: false });
   m.detectAuth.mockResolvedValue({ installed: false });
 });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+// WHY retries: a late background state save can raise ENOTEMPTY into a passing test.
+afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 describe('setup on a device whose Claude Code runs in the box', () => {
   it('a phone that never set Claude Code up starts nothing during setup, so nothing downloads unasked', async () => {

@@ -79,8 +79,8 @@ function authPrereq(m: FirstRunManager) {
   return m.getState().prerequisites.find((p) => p.name === 'auth')!;
 }
 
-beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
 describe('FirstRunManager — a stale key error', () => {
   it('does not stay on screen once ChatGPT sign-in starts', async () => {
