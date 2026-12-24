@@ -2,7 +2,7 @@
 // exactly when that list lacks the chat's model. A chat of the app's own assistant ("native") is movable: the target starts it on the chat's own last model when it has it.
 import { afterEach, describe, expect, it } from 'vitest';
 import os from 'node:os';
-import { claudeModels, nativeModels, noModels, resolveChatModel, type HostModels } from '../../src/main/host-models';
+import { claudeModels, claudeOwnNames, nativeModels, noModels, resolveChatModel, type HostModels } from '../../src/main/host-models';
 import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 
@@ -117,4 +117,24 @@ it('a target with no Claude Code says it is not installed, not that it is signed
   const { app } = host({ claudeSignIn: async () => 'not-installed' });
   expect(await app.signInRefusal!('claude-code')).toBe('claude-missing');
   expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code' as const, model: null, provider: null })).toBe('claude-missing');
+});
+
+describe('a Claude Code model name outside the built-in ones', () => {
+  const takes = (model: string, layers: Array<Record<string, unknown>> = [], env: Record<string, string> = {}): boolean =>
+    resolveChatModel({ ...claudeModels(), claudeOwn: claudeOwnNames(layers, env) }, 'claude-code', model).ok;
+  it('is refused where nothing says Claude Code could run it', () => {
+    expect(takes('glm-9')).toBe(false);
+    expect(takes('glm-9', [{ env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' } }])).toBe(false);
+  });
+  it('is passed on as it is where this computer\'s setup takes it', () => {
+    expect(resolveChatModel({ ...claudeModels(), claudeOwn: claudeOwnNames([{ model: 'glm-9' }], {}) }, 'claude-code', 'glm-9')).toEqual({ ok: true, alias: 'glm-9' });
+    expect(takes('glm-9', [{ env: { ANTHROPIC_CUSTOM_MODEL_OPTION: 'glm-9' } }])).toBe(true);
+    expect(takes('glm-9', [{ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:4000' } }])).toBe(true);
+    expect(takes('glm-9', [], { CLAUDE_CODE_USE_BEDROCK: '1' })).toBe(true);
+    expect(takes('claude-next-9')).toBe(true);
+  });
+  it('is refused when an allow-list leaves it out, and when it could be read as a command-line option', () => {
+    expect(takes('glm-9', [{ availableModels: ['sonnet'] }, { env: { ANTHROPIC_BASE_URL: 'http://gateway' } }])).toBe(false);
+    expect(takes('--dangerously-skip-permissions', [], { ANTHROPIC_BASE_URL: 'http://gateway' })).toBe(false);
+  });
 });

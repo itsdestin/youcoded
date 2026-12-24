@@ -298,6 +298,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
       if (new URLSearchParams(location.search).get('project') === 'missing') return req.talkOnly ? { ok: true, sessionId: 'wb-continued', started: true } : { ok: false, failure: { reason: 'project-missing' } };
       if (watchParam === 'failed') return { ok: false, failure: { reason: 'chat-unreachable' } };
       // from the Resume popup (names the chat): that chat's own id; from the chat view's strip (names a version): the practice chat, resumed here under a practice folder
+      // `?move=model-resume`: the computer says, at the press, that it cannot run the Claude Code chat's model
+      if (new URLSearchParams(location.search).get('move') === 'model-resume' && !req.model) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
       if (req.chatId) return meshChatsContinue(meshChatsVariant() ?? '', req.chatId);
       return { ok: true, sessionId: 'wb-continued', resume: { projectSlug: 'wb-project', projectPath: '/home/workbench/project', provider: 'claude', model: null } };
     },

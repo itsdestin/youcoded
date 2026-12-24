@@ -38,6 +38,8 @@ export interface MoveHostApp {
   /** This device's own models, told to a device whose chat this one refused for lack of its model. */
   offer?(): Promise<MeshModelOffer>;
   /** This device's binding for exactly this assistant model on this provider, or null when it does not have it. */
+  /** Would Claude Code here, in this folder, take this model name? */
+  claudeModelHere?(model: string, cwd: string | null): Promise<boolean>;
   nativeBinding?(model: string, provider: string): Promise<{ providerId: string; modelId: string } | null>;
   /** Only the sign-in part of canStart: can the chat's program run on this device at all (assistant chats carry their own sign-in: null)? The one question every takeover asks. */
   signInRefusal?(runtime: MeshChatKind): Promise<SignInRefusal | null>;

@@ -3,8 +3,9 @@
 import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
 import type { ModelBinding } from '../../../shared/provider-types';
 
-type Answer = (pick: ModelBinding | null) => void;
-let show: ((answer: Answer | null) => void) | null = null;
+export type ModelPick = { binding: ModelBinding } | { model: string };
+type Answer = (pick: ModelPick | null) => void;
+let show: ((answer: Answer | null, claude?: boolean) => void) | null = null;
 export function setModelChooser(fn: typeof show): void { show = fn; }
 
 type Request = Parameters<NonNullable<NonNullable<Window['claude']['mesh']>['continueHere']>>[0];
@@ -13,8 +14,11 @@ type Request = Parameters<NonNullable<NonNullable<Window['claude']['mesh']>['con
 export async function continueHereAsking(req: Request): Promise<MeshContinueResult> {
   const call = window.claude.mesh!.continueHere;
   const r = await call(req);
-  if (!r || r.ok || r.failure.reason !== 'model-missing' || req.chatId?.startsWith('claude-code:') || !show) return r;
+  if (!r || r.ok || r.failure.reason !== 'model-missing' || !show) return r;
+  const claude = r.failure.detail === 'claude-code';
+  // (a Claude Code chat refused for its model in any other way has nothing to choose from here)
+  if (!claude && req.chatId?.startsWith('claude-code:')) return r;
   const open = show;
-  const pick = await new Promise<ModelBinding | null>((resolve) => open((p) => { open(null); resolve(p); }));
-  return pick ? call({ ...req, binding: pick }) : { ok: false, failure: { reason: 'cancelled' } };
+  const pick = await new Promise<ModelPick | null>((resolve) => open((p) => { open(null); resolve(p); }, claude));
+  return pick ? call({ ...req, ...pick }) : { ok: false, failure: { reason: 'cancelled' } };
 }
