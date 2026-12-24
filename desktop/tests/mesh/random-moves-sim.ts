@@ -168,6 +168,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const breaks = (kind: string, detail: string): void => { broke ??= new Broken(kind, detail); };
   /** Faults: the device whose app dies before its n-th write; the devices that are dead until restarted. */
   const armed: Record<string, number> = {}; const dead = new Set<string>();
+  /** The devices that have started writing a hand-over during this move. */
+  const handed = new Set<string>();
   /** The session that was ended during the current step: what its file held when it exited. */
   let exited: { d: string; marks: string[] } | null = null;
   /** The last "Continue here" that worked, and the devices that have seen it. */
@@ -257,6 +259,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const from = who.getStore(); const target = names.find((x) => dev[x] && idOf(x) === to);
     if (from && exited?.d === from) { const had = new Set(marksOf(await textOf(from, fin.v, fin.lines))); const miss = exited.marks.filter((m) => !had.has(m)); if (miss.length) breaks('final-line-not-handed', `${from} hands the chat over without ${miss.join('')}, which its program had written`); }
     if (target && !(await as(target, () => (dev[target].svc as unknown as { hostChange: HostChange }).hostChange.holds(chat, fin)))) breaks('handed-before-it-arrived', `${from} hands the chat to ${target}, which does not have it yet`);
+    if (from) handed.add(from);
     return realHandOver.call(this, chat, to, fin, mode);
   };
   bindMoveHost({
@@ -510,6 +513,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const waited = !!holder && !!app[holder].waiting;
       const muted = s.fault === 'mute-target' ? to : s.fault === 'mute-old' ? holder : undefined;
       if (muted) dev[muted].carrier.passFilter = () => 'drop';
+      handed.clear();
       const r = await drive(by, `move to ${to}`, () => dev[by].svc.moveChatTo(idOf(to), CHAT));
       for (const x of live()) if (app[x].fault !== 'old-stuck') app[x].fault = null;
       // (a network lost in the middle of a move can leave the asker without an answer to give: "no answer" then claims nothing either way)
@@ -529,7 +533,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (the device that gave it may not be the first found running it: an offline one can still hold an old session)
       const gave = !!claim && !!owner && online(owner) && claim.aware.has(owner);
       // (a move to a device whose own old program will not end hands the chat over and then answers "error": the person's later press all the same)
-      if ((ok || (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
+      // (the old device wrote the hand-over and then died, or its answer was lost: the asker hears "no answer", and it was still the person's later press)
+      const lost = !!holder && handed.has(holder) && (dead.has(holder) || (r as { reason?: string }).reason === 'no-answer');
+      if ((ok || lost || (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
       if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
       told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck' };
