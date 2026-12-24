@@ -11,10 +11,16 @@ import { cc } from './support/store/fixtures';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { MemoryCarrier } from '../../src/main/mesh/carrier-memory';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { Link } from '../../src/main/mesh/link';
+import { GROUP_MOVE } from '../../src/main/mesh/move-chat';
 import { serviceWorld, Virtual } from './service-world';
 
 const SESSION = '5c2f8a41-7b19-4d0e-9a63-1e4d7c9b2f10';
 const CHAT = `claude-code:${SESSION}`;
+/** How long the receiving device sleeps between two looks while it waits for news (service.ts). */
+const NEWS_STEP_MS = 250;
+/** Such looks-again taken since the counter was last cleared. */
+let newsWaits = 0;
 type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
 
 const who = new AsyncLocalStorage<string>();
@@ -26,7 +32,7 @@ beforeEach(() => {
     vi.spyOn(MemoryCarrier.prototype, k).mockImplementation(function (this: MemoryCarrier, cb: (...a: unknown[]) => void) { const dev = this.dev; real.call(this, (...a: unknown[]) => who.run(dev, () => cb(...a))); } as never);
   }
   const timer = Virtual.prototype.setTimeout;
-  vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
+  vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { if (ms === NEWS_STEP_MS) newsWaits++; return timer.call(this, AsyncResource.bind(fn), ms); });
 });
 afterEach(async () => { bindMoveHost(null); await W?.stopAll(); vi.restoreAllMocks(); });
 
@@ -167,18 +173,28 @@ describe('a hand-over to a device that is then gone does not block the chat', ()
 });
 
 describe('an ordinary move is not slowed by the news checks', () => {
-  it('a push and a third device\u2019s move are answered within a few seconds, with no waiting for news', async () => {
+  // Counted, not timed: the test's clock runs on while real disk work is slow, so a time limit here failed on a loaded computer
+  it('a push and a third device\u2019s move take one question per step, and never stop to wait for news', async () => {
     const { start } = await world(['A', 'B', 'C']);
-    const took: number[] = [];
+    const asked = new Map<string, string>(); newsWaits = 0;
+    const send = Link.prototype.sendLive;
+    vi.spyOn(Link.prototype, 'sendLive').mockImplementation(function (this: Link, a: Parameters<typeof send>[0]) {
+      const body = a.body as { id?: string; role?: string };
+      if (a.group === GROUP_MOVE && body.role) asked.set(body.id!, body.role);   // (a question sent again keeps its id)
+      return send.call(this, a);
+    });
+    const steps: string[][] = [];
     for (const [from, to] of [['A', 'B'], ['C', 'A'], ['A', 'C']]) {
+      asked.clear();
       const m = start(from, to);
-      took.push(await W.until(() => m.done, 'answered', 60_000, 100));
+      await W.until(() => m.done, 'answered', 600_000, 250);
       expect(m.result).toMatchObject({ ok: true });
+      steps.push([...asked.values()]);
       await W.elapse(15_000, 500);
     }
-    process.stderr.write(`ORDINARY-MOVE virtual ms ${took.join(' ')}\n`);
-    // the move asks for the chat's files before it starts: measured 5 to 8 s of this clock, which also pays for real disk work
-    for (const ms of took) expect(ms).toBeLessThan(12_000);
+    // a second "can you" or "it is yours" would be a not-yet answer, or a file or news wait passed back to the asker
+    expect(steps).toEqual([['ready', 'yours'], ['give', 'ready', 'give', 'ready', 'yours'], ['ready', 'yours']]);
+    expect(newsWaits).toBe(0);
   }, 300_000);
 });
 
