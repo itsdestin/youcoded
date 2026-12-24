@@ -66,7 +66,7 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
-export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, caching }: { /** Cloud caching is on: only then is the server holding anything. */ caching?: boolean; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
+export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, caching }: { /** Cloud caching is on: only then is the server holding anything, so only then does the box say so. */ caching?: boolean; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
   if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
@@ -80,11 +80,11 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
     if (!d.superHost) return item;
     // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.
     // The row is drawn as the card's header (`header`) so the card keeps the shape every other row has.
-    const box = !!caching && !d.isThis && d.unreachableMs != null && d.unreachableMs >= SUPER_HOST_BOX_MS;
+    const box = !d.isThis && d.unreachableMs != null && d.unreachableMs >= SUPER_HOST_BOX_MS;
     return (
       <div key={d.id} className={`${CARD_LEVEL_1} px-3 py-0.5`}>
         {item}
-        {box && <Callout compact tone="warning" className="mb-2 text-left">{W.holdingBox}</Callout>}
+        {box && <Callout compact tone="warning" className="mb-2 text-left">{caching ? W.holdingBox : W.holdingCheck}</Callout>}
       </div>
     );
   };

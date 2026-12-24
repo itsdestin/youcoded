@@ -94,6 +94,12 @@ describe('switching the model of a chat another device runs', () => {
     expect(bad).toEqual({ ok: false, reason: 'model-not-available' });
     expect(x.calls.filter((c) => c.channel === 'native:switch-model')).toHaveLength(1);
   });
+  it('the running device\'s whole list arrives: 600 models over 4 providers, none cut', async () => {
+    const x = await world({ provider: 'native' });
+    x.models.native = Array.from({ length: 600 }, (_, i) => ({ providerId: `provider-${i % 4}`, modelId: `vendor-${i % 4}/a-rather-long-model-name-${i}-instruct`, label: `Vendor ${i % 4}: A Rather Long Model Name ${i} (Instruct)` }));
+    const list = await x.rc.call(HOST_SESSION, 'models:available', {});
+    expect((list as { result: { native: unknown[] } }).result.native).toEqual(x.models.native);
+  });
   it('a chat that moved off the running device is refused for a model change too', async () => {
     const x = await world();
     x.host.chat.hosted.delete(V1); x.live.chat = 'claude-code:other';

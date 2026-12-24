@@ -31,6 +31,10 @@ export interface MoveHostDeps {
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
   /** The person's saved project folders (the New Chat form's list). */
+  /** A running session's folder, model, effort and Fast mode, for a chat with no message yet. */
+  sessionFacts?(sessionId: string): Promise<{ cwd: string | null; model: string | null; effort: string | null; fast: boolean | null }>;
+  /** Keep a new chat's own effort and Fast mode under its id. */
+  keepModes?(chatId: string, modes: { effort?: string; fast?: boolean }): Promise<void>;
   projects?(): Array<{ path: string; nickname: string }>;
   /** This device's last effort level and Fast mode. */
   deviceModes?(): Promise<{ effort: string; fast: boolean }>;
@@ -39,7 +43,7 @@ export interface MoveHostDeps {
   isLive?(sessionId: string): boolean;
   /** How long a new chat may take to report its conversation id (a test shortens it). */
   newChatWaitMs?: number;
-  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native' | 'antigravity'; resumeSessionId: string; model?: string; binding?: ModelBinding; meshStart: true; talkOnly?: { transcriptCwd: string | null }; contextNote?: string }): Promise<unknown>;
+  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native' | 'antigravity'; resumeSessionId?: string; model?: string; binding?: ModelBinding; meshStart: true; talkOnly?: { transcriptCwd: string | null }; contextNote?: string }, own?: NewChatOwn): Promise<unknown>;
   /** The permission mode a live session is in right now (null: unknown). */
   modeOf?(sessionId: string): string | null;
   /** The provider id a live assistant session runs on (null: none or not an assistant chat). */
@@ -57,7 +61,7 @@ export interface MoveHostDeps {
   antigravityRefusal?(): Promise<Extract<SignInRefusal, `agy-${string}`> | null>;
 }
 
-export interface NewChatOwn { mode?: string; effort?: string; fast?: boolean }
+export interface NewChatOwn { mode?: string; effort?: string; fast?: boolean; conversationId?: string }
 const NEW_CHAT_WAIT_MS = 45_000;
 
 /**
@@ -104,7 +108,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       defaults: (await d.deviceModes?.()) ?? { effort: 'auto', fast: false },
     };
   };
-  /** Start a new chat and wait for its mesh id (Claude Code reports it a moment after it starts). A start with no id in time is ended again: nothing is left behind. */
+  /** Start a new chat and answer its mesh id (known at once: the app chooses a new chat's id, so no start-up question holds it up). A start with no id in time is ended again. */
   const startNewChat = async (wish: MeshNewChatWish): Promise<NewChatStart> => {
     if (!d.createNewSession) return { ok: false, reason: 'not-available' };
     const cannot = (detail: string): NewChatStart => ({ ok: false, reason: 'cannot-start', detail: detail.slice(0, 500) });
@@ -136,6 +140,11 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   };
   return {
     newChatOffer: offerNewChat,
+    freshFacts: async (chat) => {
+      const s = sessionOf(chat); if (!s || !d.sessionFacts) return null;
+      return { ...(await d.sessionFacts(s)), mode: d.modeOf?.(s) ?? null };
+    },
+    offersProject: (project) => (d.projects?.() ?? []).some((f) => f.path === project),
     startNewChat,
     hasSession: (chat) => sessionOf(chat) !== null,
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
@@ -198,8 +207,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // WHY the folder is checked again HERE (talk-only engine): a start with no project folder is either talk-only (asked for by name) or refused. It never falls back to the home folder, and a native chat never
       // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).
       if (!a.talkOnly) {
-        if (!a.cwd) return failed('This chat has no project folder on this device.');
-        try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return failed(`Not a folder: ${a.cwd}`); } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the folder is gone; the cause goes to the caller */ }
+        if (!a.cwd && !a.fresh) return failed('This chat has no project folder on this device.');
+        if (a.cwd) try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return failed(`Not a folder: ${a.cwd}`); } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the folder is gone; the cause goes to the caller */ }
       }
       if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return failed('Antigravity cannot run without files.');
       const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider);
@@ -208,8 +217,17 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       try {
         // WHY the scratch folder is made inside the try: a failure to make it is a failed start, like any other, never a start in the wrong folder
         if (a.talkOnly && !d.talkOnlyDir) return failed('No folder to continue in without project files.'); // no scratch folder to run in: a talk-only start is refused, never run somewhere else
-        const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd!;
-        await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: false, provider, resumeSessionId: a.sessionId, meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
+        const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd ?? NO_FOLDER_CWD;
+        // WHY a new start under the same id for a chat with no message yet: there is no file to resume
+        const fresh = a.fresh && !a.talkOnly && byKind(a.runtime, { 'claude-code': true, native: false, antigravity: true }) ? a.fresh : null;
+        const own: NewChatOwn | undefined = fresh ? { ...(fresh.mode ? { mode: fresh.mode } : {}), ...(fresh.effort ? { effort: fresh.effort } : {}), ...(fresh.fast !== null ? { fast: fresh.fast } : {}), conversationId: a.sessionId } : undefined;
+        await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: fresh?.mode === 'bypass', provider, ...(fresh ? {} : { resumeSessionId: a.sessionId }), meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) }, own);
+        // (not waited for when new: it may be asking "Trust this folder?", which the person answers from any device)
+        if (own) {
+          const s = sessionOf(a.chat); if (!s) return failed('The program started and then had no session.');
+          if (own.effort !== undefined || own.fast !== undefined) await d.keepModes?.(s, own);
+          return true;
+        }
       } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the cause goes to the caller, who leaves the chat this device's */ }
       // WHY: see first-start.ts. A program that exits at once is answered "cannot start", so the chat goes back.
       // (only Claude Code comes up after its start returns)

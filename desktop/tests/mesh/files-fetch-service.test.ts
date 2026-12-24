@@ -10,6 +10,7 @@ vi.setConfig({ testTimeout: 240_000 });
 import { cc } from './support/store/fixtures';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
+import { MeshProject } from '../../src/main/mesh/files/project';
 import { serviceWorld } from './service-world';
 import { tmp } from './helpers';
 
@@ -66,6 +67,21 @@ describe('copy a chat\'s project through two real services', () => {
     await live(() => fs.existsSync(path.join(dest, 'later.txt')), 'a later edit on A reaches B');
     fs.writeFileSync(path.join(dest, 'back.txt'), 'edit on B\n');
     await live(() => fs.existsSync(path.join(folderA, 'back.txt')), 'an edit on B reaches A (two-way, no divergence)');
+  });
+
+  it('a copy that fails for a project listed here but not running yet leaves it on the list (only what a request added is undone)', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x\n');
+    const { A, B } = await setup(); await A.svc.shareFolder(folderA);
+    await A.svc.unshareFolder(folderA);   // listed, not running: as during a start-up
+    const list = path.join(A.dir, 'mesh', 'files', 'project-ids.json'); const before = fs.readFileSync(list, 'utf8');
+    // the request fails after the sharing, before it counts as made: A's first look at the project goes wrong
+    const offer = vi.spyOn(MeshProject.prototype, 'offer').mockRejectedValue(new Error('disk said no'));
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    await settle(B.svc.fetchProject(CHAT), 'the start');
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the request is refused', 120_000);
+    offer.mockRestore();
+    expect(events.at(-1)).toMatchObject({ type: 'failed' });
+    expect(fs.readFileSync(list, 'utf8')).toBe(before);
   });
 
   // WHY (owner, E-9: "this should literally be the same as enabling the existing sync feature"): the receiver gets the project's real git history, once, and the two devices then keep their OWN repositories.

@@ -1,4 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
+import { createTrustDeclined } from './trust-declined';
+import { TRUST_PROMPT_TITLE } from '../shared/ink-select-parser';
 import { setTravelledCopy } from './harness/image-support';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
@@ -43,7 +45,7 @@ import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart } from './mesh/watch/app-bridge';
-import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats } from './mesh-remote-chats';
+import { RemoteChats, bindRemoteChats, remoteChats as boundRemoteChats, PHONE_VIEW, phoneMessages } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi, meshSettled } from './mesh/active';
 import { prepareTalkOnlySettings } from './talk-only-settings';
@@ -51,7 +53,7 @@ import { reportFailure } from './report-failure';
 import { makeMoveHost, signInForTakeover, type NewChatOwn } from './mesh-move-host';
 import { listPickerFolders } from './folders-service';
 import { FirstStarts } from './first-start';
-import { adoptChatModes, deviceModes, launchModesOf, launchable, rememberChatMode, setChatModes } from './chat-modes';
+import { adoptChatModes, deviceModes, launchModesOf, launchable, rememberChatMode, setChatModes, chatModesOf } from './chat-modes';
 import { SessionModeTrust } from './persisted-mode';
 import { prepareFastSettings } from './launch-fast-settings';
 import { lastChatMode, resolveResumeMode, sharesWithDevices, carriesMode } from './carried-start';
@@ -216,6 +218,7 @@ export function registerIpcHandlers(
   // message box at all. The window is told, on the end-of-tab event itself, that this end is a hand-over (fourth value), so it keeps the old tab on screen until the new one is named (make before break, renderer/App.tsx).
   // WHY the chat id rides along (fifth value): if the replacement tab is never named, the old tab stays and offers to open the chat where it runs now; it needs the chat's id for that.
   const handingOver = new Map<string, string>();
+  if (remoteServer) remoteServer.handOverOf = (id) => handingOver.get(id);
   const endedArgs = (sessionId: string, exitCode: number): unknown[] => handingOver.has(sessionId) ? [sessionId, exitCode, null, true, handingOver.get(sessionId)] : [sessionId, exitCode];
   runtime.fills.setExpireHandler((key, sessionId) => {
     const id = Number(key.slice(1));
@@ -233,7 +236,9 @@ export function registerIpcHandlers(
   });
 
   // The computer's one reading of a Claude Code session's live facts (permission mode, /model, /compact, clear).
+  const trustDeclined = createTrustDeclined();
   const liveFacts = new SessionLiveFacts({
+    onPromptShown: (id, title) => { if (title === TRUST_PROMPT_TITLE) trustDeclined.asked(id); },
     publish,
     records: runtime.records,
     currentMode: (id) => sessionManager.getSession(id)?.permissionMode,
@@ -399,11 +404,12 @@ export function registerIpcHandlers(
     // good (prompt cache). Waits only in the first moments after launch.
     await adminCapabilityReady();
     checkWindow();
-    let opts: typeof rawOpts & { startMode?: string; launchEffort?: string; launchFastSettings?: string; launchFast?: boolean } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, launchEffort: undefined, launchFastSettings: undefined, launchFast: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
+    let opts: typeof rawOpts & { conversationId?: string; startMode?: string; launchEffort?: string; launchFastSettings?: string; launchFast?: boolean } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, conversationId: undefined, launchEffort: undefined, launchFastSettings: undefined, launchFast: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
     // WHY a separate argument: a new chat a paired device asked for starts with the mode, effort and Fast it picked (mesh-move-host.ts); no screen or phone can name these.
     if (own && !opts.resumeSessionId) {
       const { effort } = launchable({ effort: own.effort });
-      opts = { ...opts, ...(own.mode && !isNativeMode(own.mode) ? { startMode: own.mode } : {}), ...(effort ? { launchEffort: effort } : {}),
+      // WHY an id of our own: Claude Code reports one only after its start-up questions ("Trust this folder?") are answered, and the asking device has to watch the chat to answer them
+      opts = { ...opts, ...(isClaudeCode(opts.provider) ? { conversationId: own.conversationId ?? randomUUID() } : { conversationId: own.conversationId }), ...(own.mode && !isNativeMode(own.mode) ? { startMode: own.mode } : {}), ...(effort ? { launchEffort: effort } : {}),
         ...(own.fast !== undefined ? { launchFast: own.fast, launchFastSettings: await prepareFastSettings(app.getPath('userData'), own.fast) } : {}) };
     }
     // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
@@ -520,6 +526,7 @@ export function registerIpcHandlers(
     }
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
+    if (opts.conversationId && isClaudeCode(opts.provider)) chosenConversationIds.set(info.id, opts.conversationId);
     if (info.provider === 'claude' && opts.resumeSessionId) firstStarts.expect(info.id, opts.resumeSessionId);
     if (opts.talkOnly) chatOnlyModes.set(info.id, keptMode); else chatOnlyModes.delete(info.id);   // WHY the delete: an assistant chat keeps its id across reopens
     if (isClaudeCode(info.provider)) {
@@ -892,10 +899,15 @@ export function registerIpcHandlers(
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('pty-output', (sessionId: string, data: string) => firstStarts.output(sessionId, data));
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
+    // "No, exit" on the trust question is the person closing the chat: every device closes it (read before the ids below are forgotten)
+    if (trustDeclined.ended(sessionId)) {
+      const conversation = sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId); const open = instances.get(sessionId);
+      if (conversation && open) void activeMeshUi()?.userClosedChat(`claude-code:${conversation}`, open).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
+    }
     firstStarts.ended(sessionId, exitCode);
     chatOnlyModes.delete(sessionId);
     modeTrust.end(sessionId);
-    startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId);
+    startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId); chosenConversationIds.delete(sessionId);
     void claudeQueues?.forget(sessionId).catch(error => {
       // WHY (shutdown noise): quitting closes every queue first, so each session's own tidy-up then finds its queue already gone ("Unknown queue"): the job is done, not failed
       if (sessionManager.isShuttingDown() && /Unknown queue/.test(String(error))) log('INFO','ClaudeQueue','Queue already closed during shutdown (expected)',{sessionId});
@@ -993,6 +1005,8 @@ export function registerIpcHandlers(
   const startAfter = new Map<string, () => Promise<void>>();
   /** Chats that started again and still need their own effort / Fast mode typed in (desktop id -> conversation id), done at the first SessionStart report. */
   const resumedWithOwnModes = new Set<string>();
+  /** New chats started under a conversation id the app chose (desktop id -> id), until Claude Code's own report says which one it runs (the mapping every other reader uses). */
+  const chosenConversationIds = new Map<string, string>();
   // Ids already told to the store, so only the first message writes.
   const welcomeBackTracked = new Set<string>();
   // skipPermissions: Welcome back reopens the chat with it still on.
@@ -1363,7 +1377,7 @@ export function registerIpcHandlers(
       if (hookEventName === 'SessionStart') {
         if (resumedWithOwnModes.delete(desktopId)) { /* launched with its own modes: nothing to do */ } else void adoptChatModes(desktopId, claudeId).catch((e) => log('ERROR', 'IPC', 'could not move a new chat\'s effort / Fast mode to its own id', { error: String(e) }));
       }
-      if (hookEventName === 'SessionStart') firstStarts.up(desktopId);
+      if (hookEventName === 'SessionStart') { firstStarts.up(desktopId); trustDeclined.started(desktopId); }
       if (hookEventName === 'SessionStart') { const after = startAfter.get(desktopId); if (after) { startAfter.delete(desktopId); void after().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) })); } }
       // WHY (reviewer round 5, talk-only backstop): a talk-only chat must stay on its own conversation id; a new one means rows would land under the scratch folder and reach no other device. End it (loudly), never remap it.
       if (hookEventName === 'SessionStart' && current && current !== claudeId && sessionManager.isTalkOnly(desktopId)) { sessionManager.endTalkOnlyDiverged(desktopId); return; }
@@ -1629,8 +1643,8 @@ export function registerIpcHandlers(
   bindMeshHost(makeMeshHostApp({
     isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
     providerOf: (id) => sessionManager.getSession(id)?.provider,
-    claudeIdOf: (id) => sessionIdMap.get(id),
-    claudePairs: () => sessionIdMap.entries(),
+    claudeIdOf: (id) => sessionIdMap.get(id) ?? chosenConversationIds.get(id),
+    claudePairs: () => new Map([...chosenConversationIds, ...sessionIdMap]).entries(),
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     terminalScreen: (id) => screens.styledScreen(id),
     runtime: () => runtime,
@@ -1648,6 +1662,7 @@ export function registerIpcHandlers(
     // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
     // WHY proof first (rebuild step 3): an ordinary close only ASKS the program to end. If it has not, this throws, the Mesh keeps refusing messages for the chat and tries again (forcing it).
     destroySession: async (sid, chat) => {
+      trustDeclined.started(sid); // ended by the Mesh, not by the person: an unanswered trust question is not a "No" here
       handingOver.set(sid, chat ?? '');
       try {
         const info = sessionManager.getSession(sid);
@@ -1657,8 +1672,16 @@ export function registerIpcHandlers(
     },
     // WHY the fallbacks (rig L11: "handover-session-ended window -1"): a session with no owning window (and nothing watching it) sends its events to the leader window (sendForSession's own rule). The move must name the same window, or nobody tells it which tab replaced the ended one
     // and the old tab waits out its whole linger (2.7 s) before the words are carried.
-    ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,
-    createSession: (opts) => createSession(null, opts),
+    ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? (remoteServer ? PHONE_VIEW : null),
+    createSession: (opts, own) => createSession(null, opts, own as NewChatOwn | undefined),
+    keepModes: (id, m) => setChatModes(id, m as Parameters<typeof setChatModes>[1]),
+    sessionFacts: async (id) => {
+      const info = sessionManager.getSession(id);
+      const conversation = sessionIdMap.get(id) ?? chosenConversationIds.get(id);
+      const modes = { ...(await chatModesOf(id)), ...(conversation ? await chatModesOf(conversation) : {}) };
+      const cwd = info?.cwd && path.basename(info.cwd) !== NO_FOLDER_DIR_NAME ? info.cwd : null;
+      return { cwd, model: info?.model ?? null, effort: modes.effort ?? null, fast: modes.fast ?? null };
+    },
     projects: () => listPickerFolders(),
     deviceModes,
     isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
@@ -1710,8 +1733,11 @@ export function registerIpcHandlers(
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
   if (runtime) {
     const remote = new RemoteChats({
-      fills: runtime.fills, toWindow: (id, channel, args) => sendToRenderer(webContents.fromId(id), channel, args),
-      isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? null,
+      fills: runtime.fills,
+      // phones are one more screen of a watched chat (a phone with its own backend has no other)
+      phoneView: remoteServer ? PHONE_VIEW : undefined,
+      toWindow: (id, channel, args) => { if (id !== PHONE_VIEW) sendToRenderer(webContents.fromId(id), channel, args); else remoteServer?.sendToPhoneViews(phoneMessages(channel, args), args, runtime.fills); },
+      isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? (remoteServer ? PHONE_VIEW : null),
       // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
       log: (line) => log('WARN', 'Mesh', line),

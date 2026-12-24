@@ -40,8 +40,8 @@ const Line = React.memo(function Line({ runs }: { runs: ScreenRun[] }) {
   return <div style={{ height: '1.2em' }}>{runs.map((r, i) => <span key={i} style={runStyle(r)}>{r[0]}</span>)}</div>;
 }, (a, b) => JSON.stringify(a.runs) === JSON.stringify(b.runs));
 
-/** 'fit' = shrunk until the running device's whole width shows; 'scroll' = full size, moved sideways. (The workbench shows both: `?watchTerm=scroll`.) */
-const widthChoice = (): 'fit' | 'scroll' => (isWorkbenchMode() && new URLSearchParams(location.search).get('watchTerm') === 'scroll' ? 'scroll' : 'fit');
+/** 'scroll' = full size, moved sideways (the app's: a shrunk phone screen cannot be read); 'fit' = shrunk until the whole width shows, in the workbench only (`?watchTerm=fit`). */
+const widthChoice = (): 'fit' | 'scroll' => (isWorkbenchMode() && new URLSearchParams(location.search).get('watchTerm') === 'fit' ? 'fit' : 'scroll');
 
 /** Asks for the screen for as long as the view is on screen, and says when it no longer is. */
 function useWatchedScreen(sessionId: string, visible: boolean): { screen: WatchScreen | null; unsupported: boolean } {

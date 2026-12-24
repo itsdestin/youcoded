@@ -61,10 +61,10 @@ const watchedTerminal = (name: string, more: Record<string, string>): ScreenEntr
 ];
 
 export const MESH: readonly ScreenEntry[] = [
-  // the look-only terminal of a chat another device runs; on the phone both widths (`watchTerm=scroll` = full size, moved sideways)
+  // the look-only terminal of a chat another device runs; on the phone both widths (full size moved sideways; `watchTerm=fit` = shrunk)
   ...watchedTerminal('chat/terminal-watched#live', {}),
   ...watchedTerminal('chat/terminal-watched#offline', { watch: 'offline' }),
-  { name: 'chat/terminal-watched#sideways-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', watchTerm: 'scroll' }, waitMs: 1500 },
+  { name: 'chat/terminal-watched#fit-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', watchTerm: 'fit' }, waitMs: 1500 },
   // the menu of devices: a chat on another device (that device is the chosen row), and a chat on this one; the off device is greyed in both
   // (on the phone the chat runs on the Desktop, so its chip is named after that)
   ...menuScenes('chat#mesh-menu-other', { watch: 'live', steps: [chip('This chat runs on Phone. Devices')] }).map((e) => (e.name.endsWith('-phone') ? { ...e, open: [chip('This chat runs on Desktop. Devices')] } : e)),

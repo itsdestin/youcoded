@@ -55,8 +55,8 @@ export function tabNamedByDestroy(remote: boolean, third: string | null | undefi
 /** How long an ended old tab waits to be named before it SAYS so (it is never removed or replaced on a timer). About the time the main process keeps asking for the new device's copy after a brief "gone". */
 export const MOVED_NOTICE_MS = 4000;
 /** WHY (run 19, make before break): a chat handed to another device ends its tab and opens the watch tab a moment later; the old tab must stay on screen (message box and all) until the new one is named. True when this end-of-tab event is the first half of such a hand-over for a tab the window still has. There is no timer: a replacement that never comes leaves the old tab, which says so (App.tsx). */
-export function lingersAtHandOver(i: { handingOver?: boolean; replacedBy: string | null; remote: boolean; known: boolean }): boolean {
-  return !!i.handingOver && !i.replacedBy && !i.remote && i.known;
+export function lingersAtHandOver(i: { handingOver?: boolean; replacedBy: string | null; known: boolean }): boolean {
+  return !!i.handingOver && !i.replacedBy && i.known;
 }
 
 /** The old tab of a moved chat whose replacement was never named says so, and (when the chat's id is known) offers to open the chat where it runs now. Shown by a timer ({@link MOVED_NOTICE_MS}); the timer never removes or replaces the tab. */

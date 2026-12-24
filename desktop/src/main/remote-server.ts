@@ -1,4 +1,5 @@
 import { canRunClaudeCode } from './claude-box';
+import { remoteChats, PHONE_VIEW } from './mesh-remote-chats';
 import http from 'http';
 import { dropSubscriber } from './artifacts/project-watcher';
 import { dropGitSubscriber } from './git/git-watcher';
@@ -583,10 +584,21 @@ export class RemoteServer {
     this.broadcast({ type: 'session:created', payload: info });
   };
 
+  /** Set by ipc-handlers.ts: the chat id of a session that is ending BECAUSE its chat moved away ('' = not named). */
+  handOverOf?: (sessionId: string) => string | undefined;
+
+  /** A watched chat's news for every phone, held for one that is still being filled with it (like publish). */
+  sendToPhoneViews(messages: Array<{ type: string; payload: unknown }>, args: unknown[], fills: { hold(key: string, sessionId: string, deliver: () => void): boolean }): void {
+    const first = args[0] as { sessionId?: unknown } | string | undefined;
+    const sessionId = typeof first === 'string' ? first : typeof first?.sessionId === 'string' ? first.sessionId : '';
+    for (const m of messages) this.broadcast(m, undefined, sessionId ? (audienceId, deliver) => fills.hold(`s${audienceId}`, sessionId, deliver) : undefined);
+  }
+
   private onSessionExit = (sessionId: string, exitCode: number = 0) => {
     this.lastTopics.delete(sessionId);
     // exitCode drives the 'session-died' banner.
-    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() } } });
+    const movedChat = this.handOverOf?.(sessionId); // defined = the chat moved away: the phone keeps its tab until the new view is named
+    this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() }, ...(movedChat !== undefined ? { handingOver: true, movedChat } : {}) } });
   };
 
   // --- HTTP static file serving ---
@@ -913,7 +925,7 @@ export class RemoteServer {
   /** Session list, topic names and last status, sent on `client:ready` (the shim drops earlier pushes). */
   private sendHello(client: AuthenticatedClient): void {
     const send = (msg: { type: string; payload: unknown }) => { if (client.ws.readyState === WebSocket.OPEN) client.ws.send(JSON.stringify(msg)); };
-    for (const session of this.sessionManager.listSessions()) send({ type: 'session:created', payload: session });
+    for (const session of [...this.sessionManager.listSessions(), ...(remoteChats()?.infosFor(PHONE_VIEW) ?? [])]) send({ type: 'session:created', payload: session });
     for (const [desktopId, name] of this.lastTopics) send({ type: 'session:renamed', payload: { sessionId: desktopId, name } });
     if (this.lastStatusData) send({ type: 'status:data', payload: this.lastStatusData });
   }

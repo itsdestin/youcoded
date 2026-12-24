@@ -11,6 +11,7 @@ import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { findBestMatch, buildArtifactifyArgs } from '../components/filepath-match';
 import { describeReadError } from '../components/artifact-views/read-error-copy';
 import { isWatchedChat } from '../state/watch-state';
+import { watchedCopyPath } from '../utils/chat-shell';
 import { getCapabilities } from '../platform';
 import { hasProjectFiles, inFolder, lookUpProjectFile } from '../components/mesh/project-files';
 import { originalFileName } from '../../shared/upload-name';
@@ -144,7 +145,7 @@ export async function openFilepath(
   const { state } = ctx;
   const drawerOpensImmediately = options?.drawerOpensImmediately ?? true;
   // A chat another device runs: the path is THAT device's, so nothing here may look it up, record it or read it on this one (a same-named local file would be shown in its place).
-  // A click still opens the files panel, which says plainly that this lives on the other device (SessionDrawer.tsx); an auto-open nobody clicked does nothing.
+  // A click opens this device's synced copy of it when there is one, else the files panel, which says plainly that this lives on the other device (SessionDrawer.tsx); an auto-open nobody clicked does nothing.
   const name = originalFileName(path.replace(/[\\/]+$/, '')) || path;
   const watched = isWatchedChat(sessionId);
   const cwdNow = ctx.state.sessionCwd?.[sessionId];
@@ -174,6 +175,12 @@ export async function openFilepath(
     // the popup either shows the file now, or has nothing more to say
     if (did === 'opened') { if (attachedFile() === popup) showAttachedFile(null); return; }
     if (saved) { failed(`Couldn’t open ${name}.`); return; }
+    // a watched chat whose project is synced here: the tap opens this device's copy, as the menu's "Open file" does
+    if (watched) {
+      const here = await watchedCopyPath(sessionId, path);
+      if (!wanted() || here === 'missing') return;
+      if (here) { await openCopy(here, failed, name); return; }
+    }
   }
   if (watched) { if (drawerOpensImmediately) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); return; }
 

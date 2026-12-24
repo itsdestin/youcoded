@@ -32,7 +32,7 @@ import type { WelcomeBackStore } from '../welcome-back-store';
 import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
-import { remoteChats } from '../mesh-remote-chats';
+import { remoteChats, PHONE_VIEW } from '../mesh-remote-chats';
 import { forwarded, ifWatched, meshMoveHold, movingWords, watchFailureText } from './watched';
 export { meshMoveHold, movingWords };
 import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
@@ -327,7 +327,8 @@ const sessionEntries: MainChannelDef[] = [
       if (ctx.door === 'desktop' && ctx.windowId !== undefined) ops().handStatusTo?.(ctx.windowId);
       // A phone has no window: it sees every session. A window sees its own; a session with no owner yet
       // (started from a phone) belongs to the primary window.
-      if (ctx.door === 'remote' || !registry) return all;
+      if (ctx.door === 'remote') return ctx.peer === true ? all : [...all, ...(remoteChats()?.infosFor(PHONE_VIEW) ?? [])];
+      if (!registry) return all;
       const callerId = ctx.windowId;
       const primaryId = registry.getLeaderId();
       const own = all.filter((s) => {
@@ -496,15 +497,18 @@ const sessionEntries: MainChannelDef[] = [
     name: IPC.SESSION_OPEN, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async (req, ctx) => {
       // A chat this window only WATCHES (it runs on another device, mesh-remote-chats.ts): answered from the mesh proxy's fill, with the same hold the local path uses below so the
-      // answer and the live stream never overlap. Only a window can show one; a phone asking is told the chat is not here.
+      // answer and the live stream never overlap. A window or a phone shows one; a paired device asking is told the chat is not here.
       const watched = remoteChats();
       const watchedId = typeof req?.sessionId === 'string' ? req.sessionId : '';
       if (watched && watchedId && watched.owns(watchedId) && ctx.runtime) {
         const rt = ctx.runtime; const sessionId = watchedId;
-        if (ctx.door !== 'desktop' || ctx.windowId === undefined) return { ok: false as const, error: 'That conversation is not open on this computer.', gone: true };
-        const key = `w${ctx.windowId}`;
+        const view = ctx.door === 'desktop'
+          ? (ctx.windowId !== undefined ? { key: `w${ctx.windowId}`, id: ctx.windowId } : null)
+          : (ctx.peer !== true && ctx.audienceId !== undefined ? { key: `s${ctx.audienceId}`, id: PHONE_VIEW } : null);
+        if (!view) return { ok: false as const, error: 'That conversation is not open on this computer.', gone: true };
+        const key = view.key;
         rt.fills.begin(key, sessionId, { reset: true });
-        const answer = watched.open(sessionId, ctx.windowId);
+        const answer = watched.open(sessionId, view.id);
         if (ctx.afterReply) ctx.afterReply(() => rt.fills.release(key, sessionId));
         else rt.fills.release(key, sessionId);
         return answer;

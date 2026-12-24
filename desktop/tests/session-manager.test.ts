@@ -1002,6 +1002,17 @@ describe('shell sessions', () => {
       expect(args[args.indexOf('--settings') + 1]).toBe('/u/launch-fast-on.json');
       expect(inputMessages()).toEqual([]);
     });
+    it('a new chat another device asked for is launched under the id the app chose; a resumed chat never is', () => {
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, conversationId: 'chosen-id' });
+      const args = spawnMessage().args as string[];
+      expect(args[args.indexOf('--session-id') + 1]).toBe('chosen-id');
+      mockWorker.send.mockClear();
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, resumeSessionId: 'abc', conversationId: 'chosen-id' });
+      expect(spawnMessage().args).not.toContain('--session-id');
+    });
+    it('an Antigravity chat started new under a chosen id keeps it (an unused chat moving here)', () => {
+      expect(manager.createSession({ name: 'a', cwd: tmpDir, skipPermissions: false, provider: 'antigravity', conversationId: 'chosen-id' }).id).toBe('chosen-id');
+    });
     it('a chat with no values of its own gets neither flag, and a terminal never does', () => {
       manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, resumeSessionId: 'abc' });
       expect(spawnMessage().args).not.toContain('--effort'); expect(spawnMessage().args).not.toContain('--settings');

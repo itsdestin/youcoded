@@ -192,17 +192,20 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     // Destin, watching deck W-13: full parity. A chat another device runs is switched on THAT device, so the list shown is the models that device has (its providers), never this device's own.
     if (sessionId && getWatchState(sessionId)) {
       let live = true;
+      let again: ReturnType<typeof setTimeout> | undefined;
       setHostLists(null);
-      void window.claude.mesh?.watchCall?.(sessionId, 'models:available').then((r) => {
-        // no answer = still loading (asked again when the connection changes), never this device's list passed off as the other's
-        if (!live || !r.ok) return;
+      const ask = (): void => void window.claude.mesh?.watchCall?.(sessionId, 'models:available').then((r) => {
+        // no answer = still loading and asked again, never this device's list passed off as the other's
+        if (!live) return;
+        if (!r.ok) { again = setTimeout(ask, 3000); return; }
         const m = r.result as { native?: Array<{ providerId: string; modelId: string; label: string }>; providerLabels?: Record<string, string>; providerTypes?: Record<string, string>; binding?: { providerId: string; modelId: string } | null } | null;
         const rows = (m?.native ?? []).map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label }));
         setCatalog(rows);
         setNativeBinding(m?.binding ?? null);
         setHostLists({ catalog: rows, providers: [...new Set(rows.map((x) => x.providerId))].map((id) => ({ id, label: m?.providerLabels?.[id] ?? id, type: m?.providerTypes?.[id] ?? '', ready: true })) });
       });
-      return () => { live = false; };
+      ask();
+      return () => { live = false; clearTimeout(again); };
     }
     // The provider list can take a second on first launch, so each part fills in
     // as it arrives; `stale` drops answers for a previous open or chat.

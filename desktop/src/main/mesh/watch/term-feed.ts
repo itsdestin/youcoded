@@ -2,7 +2,7 @@
 //
 // WHY the figures: every frame through the relay counts against its allowance. Nothing is sent while the screen is still; while it changes, at most one
 // frame per SEND_MIN_MS; and a viewer that has not confirmed the last ones gets nothing more until it does, then the NEWEST screen (never a backlog).
-import { screenPatch, type WatchScreen } from '../../../shared/watch-screen';
+import { screenPatch, RUN_WIDE, type ScreenRun, type WatchScreen } from '../../../shared/watch-screen';
 import type { WatchClock, Timer } from './clock';
 
 /** The least time between two frames to one viewer. */
@@ -15,6 +15,22 @@ export const TERM_WINDOW = 3;
 export const TERM_LEASE_MS = 45_000;
 /** Unconfirmed for this long = a frame or a confirmation was lost: the whole screen again. */
 const TERM_RESEND_MS = 15_000;
+
+/** The most a screen may weigh, in bytes, so a frame of it stays well under the message limit (a screen with every character its own colour does not). */
+export const TERM_MAX_BYTES = 600_000;
+const bytes = (s: WatchScreen): number => Buffer.byteLength(JSON.stringify(s.lines));
+/** Too big: without its colours; still too big: the newest lines only. */
+export function fitScreen(screen: WatchScreen): WatchScreen {
+  if (bytes(screen) <= TERM_MAX_BYTES) return screen;
+  const plain = (line: ScreenRun[]): ScreenRun[] => line.reduce<ScreenRun[]>((out, [text, , , flags]) => {
+    const last = out[out.length - 1]; const wide = flags & RUN_WIDE;
+    if (!wide && last && !last[3]) last[0] += text; else out.push([text, null, null, wide]);
+    return out;
+  }, []);
+  let fitted: WatchScreen = { cols: screen.cols, lines: screen.lines.map(plain) };
+  while (fitted.lines.length > 1 && bytes(fitted) > TERM_MAX_BYTES) fitted = { cols: fitted.cols, lines: fitted.lines.slice(Math.ceil(fitted.lines.length / 4)) };
+  return fitted;
+}
 
 interface Viewer { device: string; version: string; sent: WatchScreen | null; seq: number; acked: number; at: number; heard: number; gen: number | null }
 
@@ -63,11 +79,12 @@ export class TermFeed {
     }
     const screen = this.d.screen(v.version);
     if (!screen || screen.gen === v.gen) return;
-    const after: WatchScreen = { cols: screen.cols, lines: screen.lines };
+    const after = fitScreen({ cols: screen.cols, lines: screen.lines });
     const patch = screenPatch(v.sent, after);
     v.gen = screen.gen;
     if (!patch) return;
-    if (!this.d.send(v.device, v.version, v.seq + 1, JSON.stringify(patch))) { v.gen = null; return; }
+    // a failed send waits its turn like a sent one, never the next look
+    if (!this.d.send(v.device, v.version, v.seq + 1, JSON.stringify(patch))) { v.gen = null; v.at = now; return; }
     v.seq += 1; v.sent = after; v.at = now;
   }
 }

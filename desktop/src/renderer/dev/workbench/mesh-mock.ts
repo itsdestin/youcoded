@@ -205,7 +205,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
   return {
     state: async () => s,
     watchedFiles: async () => ({ ok: false as const }),
-    // the look-only terminal of a watched chat (`?mesh=watch`; `&watchTerm=scroll` shows the phone's other width)
+    // the look-only terminal of a watched chat (`?mesh=watch`; `&watchTerm=fit` shows the phone's other width)
     watchTerminal: async (req) => ({ ok: true as const, rev: 1, ...(req.on && req.since !== 1 ? { screen: watchedScreen() } : {}) }),
     projectFiles: async (req: { folder: string }) => ({ ok: true as const, root: req.folder, files: bigNow ? [bigNow] : [] }),
     // WHY a fixed picture for `get`: a screen that opens the file must still show the arrow

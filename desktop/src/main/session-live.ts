@@ -49,6 +49,8 @@ export interface SessionLiveDeps {
   records: Pick<SessionRecords, 'facts' | 'hasPrompt' | 'isCompacting' | 'openPrompts' | 'epochOf' | 'browserAskOf' | 'mediaAskOf' | 'mediaJobsOf'>;
   /** Called once a Stop is confirmed for the session (the media ask book withdraws its open card). */
   onStopConfirmed?: (sessionId: string) => void;
+  /** A question card from the terminal was put up. */
+  onPromptShown?: (sessionId: string, title: string) => void;
   /** Is this a Claude Code session? (A native session's host says these things itself; a shell has none.) */
   isClaude(sessionId: string): boolean;
   now?: () => number;
@@ -435,6 +437,7 @@ export class SessionLiveFacts {
     if (this.deps.records.hasPrompt(sessionId, card.promptId) || this.deps.records.openPrompts(sessionId).some((p) => p.title === card.title)) return;
     // Destin, watching deck W-13: full parity. The id above is made from the options' words, so two different showings can share it; the instance token names THIS one, and an answer from another device must carry it.
     this.live(sessionId, { kind: 'prompt-show', ...card, instance: randomBytes(12).toString('hex') });
+    this.deps.onPromptShown?.(sessionId, card.title);
   }
 
   /** The Browser's card for this conversation changed (main/ipc/browser.ts reports every Browser state push). Published only when the card

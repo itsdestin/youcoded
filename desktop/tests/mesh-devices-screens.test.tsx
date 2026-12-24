@@ -920,10 +920,11 @@ describe('the super-host screens', () => {
     expect(screen.getByText(/^Not reachable since /)).toBeInTheDocument();
     expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
     cleanup();
-    // with cloud caching off the server holds nothing, so there is no box
+    // with cloud caching off the server holds nothing, so the box only asks to check the super-host
     current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: false });
     await openDevices();
     expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
+    expect(screen.getByText('Check that it is on and online.')).toBeInTheDocument();
     cleanup();
     current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }], { cloudCaching: true });
     await openDevices();

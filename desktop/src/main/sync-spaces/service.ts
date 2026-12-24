@@ -760,12 +760,15 @@ const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
 export function setDeviceSyncProjects(d: DeviceSyncProjects | null): void { deviceSync = d; tellDeviceSync(); }
 function tellDeviceSync(): void { void deviceSync?.reconcile().catch(deviceSyncFailed); }
-/** The project folders as the screens show them: `on` = synced, `off` = stopped or removed. `on` only for a device that had GitHub sync turned on: a folder that was never synced is not synced now. */
-export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[] }> {
-  if (!roots) return { on: [], off: [] };
-  const all = roots.spaces().filter((s) => s.kind === 'project');
-  const live = new Set((await activeSpaces()).map((s) => s.id));
-  return { on: githubSyncConfigured() ? all.filter((s) => live.has(s.id)).map((s) => s.root) : [], off: all.filter((s) => !live.has(s.id)).map((s) => s.root) };
+/** The project folders for device sync. `off` = the person pressed Stop syncing or Remove (a record says so; no record is never "off"). `on` only for a device that had GitHub sync turned on.
+ *  `all` = every project folder. WHY not spaces(): it leaves out folders the Mesh holds, a set that changes while the records are read, and a project that started in between was taken for stopped. */
+export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[]; all: string[] }> {
+  if (!roots) return { on: [], off: [], all: [] };
+  const registry = await readProjectRegistry(roots.personalRoot);
+  const stopped = new Set(registry.filter((e) => e.state === 'stopped').map((e) => e.name));
+  const projects = roots.listProjects();
+  const all = projects.map((p) => p.path);
+  return { on: githubSyncConfigured() ? projects.filter((p) => !stopped.has(p.name)).map((p) => p.path) : [], off: projects.filter((p) => stopped.has(p.name)).map((p) => p.path), all };
 }
 /** A project turned on after the switch: backed up to GitHub one way, and kept in step by the Mesh. WHY never the two-way setup below: it made a second syncing history beside the backup's own. */
 async function turnOnAfterSwitch(folder: string): Promise<void> {

@@ -264,6 +264,8 @@ export function withOnDemandStart<P extends {
 /** A NEW chat on this device, asked by a paired device: the same gate as a resumed one (sign-in, project folder, model), then the app's own start. */
 export async function startNewHere(app: MoveHostApp, wish: MeshNewChatWish): Promise<NewChatStart> {
   if (!app.startNewChat) return { ok: false, reason: 'not-available' };
+  // WHY before the gate: the gate looks the folder up on disk, and a path from another device that was never offered must not be touched (a network path would sign in to it)
+  if (wish.project !== null && !app.offersProject?.(wish.project)) return { ok: false, reason: 'project-missing' };
   const refusal = await app.canStart({ chat: `${wish.kind}:new`, cwd: wish.project, runtime: wish.kind, model: wish.model, provider: wish.provider });
   return refusal ? { ok: false, reason: refusal } : app.startNewChat(wish);
 }
