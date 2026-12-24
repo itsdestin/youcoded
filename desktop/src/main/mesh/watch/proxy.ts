@@ -165,12 +165,15 @@ export class SessionProxy {
   }
 
   /** Ask the host for a (fresh) snapshot. Used at the start, after a gap, and after the host comes back. */
+  /** Which open of the chat this view last showed. */
+  #seen: string | undefined;
+  #saw(): { seen?: string } { return this.#seen ? { seen: this.#seen } : {}; }
   ask(): void {
     if (this.#state === 'closed') return;
     if (this.#state !== 'update-needed') this.set('connecting');
     this.#snap = null;
     this.#awaitingSnapTimer?.cancel();
-    const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion });
+    const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#saw() });
     // no answer in time (or the link could not send): the host is not reachable now. Say so, and keep listening for its heartbeat to ask again.
     this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#o.snapTimeoutMs ?? 5000) : 0);
   }
@@ -215,6 +218,7 @@ export class SessionProxy {
     if (!reply.ok) { this.set('gone'); return; }
     this.#n = reply.headSeq;
     this.#hostSessionId = reply.hostSessionId ?? this.#hostSessionId;
+    this.#seen = (reply as { hostInstance?: string }).hostInstance ?? this.#seen;
     this.set('live');
     // a fresh fill (the host came back): it has forgotten who was looking
     if (this.#term.on) this.#sayTerm(true);
@@ -300,7 +304,7 @@ export class SessionProxy {
         // WHY a quiet re-ask (a restarted host never beats to a watcher it has forgotten, and the one ask sent when its device came back can
         // reach it before it is ready): without this the watcher would say "offline" forever after the host app restarts. It sends no state
         // change of its own, so a host that really is off shows no flicker; a host that answers fills the view and the state turns live.
-        if (++this.#offlineTicks % OFFLINE_RETRY_TICKS === 0) this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion });
+        if (++this.#offlineTicks % OFFLINE_RETRY_TICKS === 0) this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#saw() });
         return;
       }
       this.#offlineTicks = 0;
@@ -385,7 +389,7 @@ export class SessionProxy {
     if (json.length > 290_000) return Promise.resolve({ state: 'not-sent', reason: 'too-big', keepText: true });
     const callId = newCallId();
     return new Promise<SendResult>((resolve) => {
-      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json });
+      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json, ...this.#saw() });
       if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
       const timer = this.#c.clock.setTimeout(() => {
         this.#calls.delete(callId);

@@ -53,14 +53,15 @@ const jsonText = (v: unknown, what: string, max = MAX_EVENT_JSON): string => asT
 type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big';
 const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big'];
 
-export interface AskBody { version: string; proto: number; appVersion: string }
+/** `seen`: which open of the chat the sender's view shows. A view of an open that was closed never starts the chat again. */
+export interface AskBody { version: string; proto: number; appVersion: string; seen?: string }
 export interface StopBody { version: string }
 export interface OkBody { version: string; hostEntry: string; proto: number; bootId: string; beat: number; beatMs: number; snapId: string; chunks: number }
 export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number }
 export interface SnapBody { version: string; snapId: string; index: number; of: number; json: string }
 export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string }
 interface BeatBody { n: number; bootId: string }
-export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string }
+export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string; seen?: string }
 /** The chat's own numbers as the RUNNING device reads them: one bounded JSON text (what the status bar draws). `hostEntry` says whose they are, so a superseded host's numbers are ignored. */
 export interface StatusBody { version: string; hostEntry: string; json: string }
 export interface ResultBody { callId: string; ok: boolean; refusal?: string; json?: string }
@@ -82,7 +83,7 @@ export function parseBody(kind: string, body: unknown): Body {
   return guard(() => {
     const m = asMap(body, kind);
     switch (kind) {
-      case K_ask: return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64) };
+      case K_ask: return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64), ...(m.seen === undefined ? {} : { seen: asText(m.seen, 'seen', 128) }) };
       case K_stop: return { version: idText(m.version, 'version') };
       case K_ok: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), proto: asUint(m.proto, 'proto', 1000), bootId: idText(m.bootId, 'bootId'), beat: asUint(m.beat, 'beat'), beatMs: asUint(m.beatMs, 'beatMs', 3_600_000), snapId: idText(m.snapId, 'snapId'), chunks: asUint(m.chunks, 'chunks', MAX_SNAP_CHUNKS) };
@@ -97,7 +98,7 @@ export function parseBody(kind: string, body: unknown): Body {
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json') };
       case K_beat: return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
       case K_call: 
-        return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000) };
+        return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000), ...(m.seen === undefined ? {} : { seen: asText(m.seen, 'seen', 128) }) };
       case K_result: 
         if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
         return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json') }) };
