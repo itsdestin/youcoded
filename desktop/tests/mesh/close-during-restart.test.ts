@@ -316,3 +316,51 @@ describe('a start that takes 25 seconds', () => {
   }, 180_000);
 });
 
+describe('a person\'s act lasts only as long as the screen shows it under way', () => {
+  /** B clicks while A cannot be reached; returns once B's view has said so. */
+  async function clickOutOfReach(x: Awaited<ReturnType<typeof setup>>) {
+    x.dev.B.carrier.setOnline(false); await W.elapse(30_000, 1_000);
+    const proxy = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), true);
+    await W.elapse(30_000, 1_000);
+    expect(proxy.state).toBe('host-offline');
+    return proxy;
+  }
+
+  it('a chat opened while out of reach and then closed on A stays closed when A is back', async () => {
+    const x = await setup('claude-code');
+    await x.watch();
+    await clickOutOfReach(x);
+    const up = x.a.running()[0]; const open = x.a.app.instanceOf!(up)!; await x.a.destroy(up);
+    await x.on('A', () => x.dev.A.svc.userClosedChat(x.chat, open));
+    await W.elapse(600_000, 5_000);
+    x.dev.B.carrier.setOnline(true); await W.elapse(60_000, 1_000);
+    expect(x.a.running()).toEqual([]);
+  }, 300_000);
+
+  it('a click that ran out starts nothing when A is back, and a new press does', async () => {
+    const x = await setup('claude-code');
+    await x.watch();
+    await x.restartA();
+    await clickOutOfReach(x);
+    x.dev.B.carrier.setOnline(true); await W.elapse(60_000, 1_000);
+    expect(x.a.running()).toEqual([]);
+    x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), true);
+    await W.until(() => x.a.running().length === 1, 'the new press starts it', 60_000);
+  }, 300_000);
+
+  it('a start that failed while B could not hear of it is not tried again when A is restarted', async () => {
+    const x = await setup('claude-code');
+    await x.watch();
+    await x.restartA();
+    let fail!: (e: Error) => void;
+    const hung: Gate = (x.a.gates.preparing = { wait: new Promise<void>((_, no) => { fail = no; }), open: () => {}, reached: false });
+    const proxy = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), true);
+    await W.until(() => hung.reached, 'A is starting it', 60_000);
+    x.dev.B.carrier.setOnline(false); await W.elapse(30_000, 1_000);
+    expect(proxy.state).toBe('host-offline');
+    x.a.gates.preparing = undefined; fail(new Error('the program did not start'));
+    await x.restartA();
+    x.dev.B.carrier.setOnline(true); await W.elapse(60_000, 1_000);
+    expect(x.a.running()).toEqual([]);
+  }, 300_000);
+});

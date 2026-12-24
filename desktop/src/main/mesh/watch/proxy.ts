@@ -160,6 +160,8 @@ export class SessionProxy {
   open(): Promise<OpenReply> { return this.#firstOpen; }
 
   private set(state: ProxyState): void {
+    // WHY: what a person asked for is under way only while the view shows it so. Once it says offline or could not, a later ask (the computer back, or restarted) starts nothing; a new press does.
+    if (state !== 'connecting' && state !== 'live') { this.wake = false; this.#sending = false; }
     if (this.#state === state) return;
     this.#state = state;
     for (const l of [...this.#listeners]) l.onState?.(state);
@@ -171,7 +173,7 @@ export class SessionProxy {
   /** Ask the host for a (fresh) snapshot. Used at the start, after a gap, and after the host comes back. */
   /** Which open of the chat this view last showed. */
   #seen: string | undefined;
-  /** A person's opening, not yet answered. Spent by the first answer: a later ask of this view speaks only of what it saw. */
+  /** A person's opening, still under way (see set()). A later ask of this view speaks only of what it saw. */
   wake = false;
   /** This ask is made because a person is sending a message. */
   #sending = false;
@@ -407,11 +409,10 @@ export class SessionProxy {
   /** Ask again and wait for the answer. WHY a long wait: the other device starts the chat's program before it answers. */
   #reopen(waitMs: number): Promise<void> {
     return new Promise((resolve) => {
-      let starting = false;
       const done = (): void => { this.#onStarting = null; off(); timer.cancel(); resolve(); };
-      const off = this.subscribe({ onState: (s) => { if (s === 'live' || s === 'gone' || s === 'not-hosted' || s === 'closed' || s === 'update-needed' || (starting && s === 'host-offline')) done(); } });
+      const off = this.subscribe({ onState: (s) => { if (s !== 'connecting') done(); } });
       let timer = this.#c.clock.setTimeout(done, waitMs);
-      this.#onStarting = (): void => { starting = true; timer.cancel(); timer = this.#c.clock.setTimeout(done, waitMs); };
+      this.#onStarting = (): void => { timer.cancel(); timer = this.#c.clock.setTimeout(done, waitMs); };
       this.ask();
     });
   }
