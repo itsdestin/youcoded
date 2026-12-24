@@ -270,3 +270,25 @@ describe('a shared project that keeps failing to save here', () => {
     expect(syncPillFor('/home/me/Budget', { ...status, failing: [] })?.short).not.toBe('Sync problem');
   });
 });
+
+describe('a project kept in step between the person\'s own devices', () => {
+  const root = 'C:\\Users\\x\\YouCoded\\Projects\\shared';
+  const mesh = [{ id: 'project:shared', kind: 'project' as const, root, state: 'active' as const, mesh: true as const }];
+
+  it('reads Synced, with GitHub sync off or on, and is found so Stop syncing is offered', () => {
+    for (const enabled of [false, true]) {
+      const st = status({ enabled, meshPaired: true, mesh });
+      expect(syncPillFor(root, st)).toMatchObject({ short: 'Synced', tone: 'ok' });
+      expect(findSpaceFor(root, st)?.id).toBe('project:shared');
+    }
+  });
+
+  it('a failing save still outranks it', () => {
+    expect(syncPillFor(root, status({ mesh, failing: [{ folder: root, why: 'no room' }] }))?.short).toBe('Sync problem');
+  });
+
+  it('is not one of GitHub\'s spaces, so it never reads there as a half-finished set-up', () => {
+    const st = status({ mesh });
+    expect(st.spaces.map((s) => s.id)).not.toContain('project:shared');
+  });
+});

@@ -200,6 +200,16 @@ describe('ProjectHero on desktop', () => {
     window.removeEventListener('youcoded:notice', hear);
   });
 
+  it('a folder outside YouCoded Projects has the same Stop syncing box, named to device sync', async () => {
+    const stopProject = vi.fn(async () => ({ ok: true }));
+    (window as any).claude.syncSpaces = { stopProject };
+    renderHero({ canRemove: false, sync: { dot: { color: 'green' }, spaceId: 'mesh:/home/d/proj', lastSynced: null, errorMessage: null, stopped: false } });
+    fireEvent.click(screen.getByLabelText('Sync status: Synced'));
+    fireEvent.click(screen.getByText('Stop syncing'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Stop syncing/ }));
+    await vi.waitFor(() => expect(stopProject).toHaveBeenCalledWith('mesh:/home/d/proj'));
+  });
+
   // A stopped project is a permanent tombstone — never re-offer the action.
   it('hides Stop syncing once the project is already stopped', () => {
     renderHero({

@@ -25,7 +25,7 @@
 //    their body; null means the chat's main version. `restored` takes its version from the `deleted` entry it names.
 //  * Deliberate forks: a takeover with `knowing: true` marks the version(s) it leads to as `deliberate` (2.7 "Versions": both stay, no archive prompt).
 import { createHash } from 'node:crypto';
-import type { ClaimBody, DeletedBody, FormatBody, BoundBody, RelationBody, RestoredBody, TakeoverBody, TalkOnlyBody } from './entries';
+import type { ClaimBody, DeletedBody, BoundBody, RelationBody, RestoredBody, TakeoverBody, TalkOnlyBody } from './entries';
 import { acceptsCombineRelation, combineOf, orderPair } from './combine';
 import { close, fold, inPast, parseOrder, type ChatControl, type Closed, type ParsedEntry } from './fold';
 
@@ -93,7 +93,6 @@ export interface Decision {
   /** 'none': no takeover entry is valid. 'pending': some version cannot be settled yet. 'settled': otherwise. */
   takeover: 'none' | 'pending' | 'settled';
   /** The highest valid `format` (rule 14): it never goes down. */
-  minAppVersion: number | null;
   /** The latest valid `bound` (rule 14 style). */
   runtimeSessionId: string | null;
   /** Round 15, C-10: versions that stay live although another version of the chat was deleted (the deleter had not seen them). The list labels the row so it does not look like a ghost. */
@@ -463,7 +462,6 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   for (const [h, owners] of sharedOwners) entryVersion[h] = owners.find((x) => versions[x]?.deleted) ?? owners[0];
 
   // Rule 14: `format` is the highest of all valid values; `bound` the latest.
-  const fm = cv.filter((e) => e.body?.kind === 'format').map((e) => (e.body as FormatBody).minAppVersion);
   const bound = latest(cv.filter((e) => e.body?.kind === 'bound'));
 
   // Round 15, C-10: a delete does not reach a version its author never saw; that version stays live and is labelled.
@@ -486,7 +484,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
 
   const out: Decision = {
     chat, main: chat, versions, aliases, status, entryVersion, relVoid: Object.fromEntries(relVoid), members, parked, takeover: anyPending ? 'pending' : anyTakeover ? 'settled' : 'none',
-    minAppVersion: fm.length ? Math.max(...fm) : null, runtimeSessionId: bound ? (bound.body as BoundBody).runtimeSessionId : null, leftLive, control,
+    runtimeSessionId: bound ? (bound.body as BoundBody).runtimeSessionId : null, leftLive, control,
   };
   Object.defineProperty(out, 'isReady', { value: (id: string) => ready.has(id), enumerable: false });
   Object.defineProperty(out, 'isAfter', { value: (a: string, b: string) => before(b, a), enumerable: false });

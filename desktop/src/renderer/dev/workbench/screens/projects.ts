@@ -22,6 +22,11 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects#sync-problem-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', problems: 'here' }, mark: 'projects', waitMs: 800 },
   { ...pr('projects/sync-problems', 'dialog'), params: { problems: 'here' }, waitMs: 800 },
   { ...pr('projects/sync-problems#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', problems: 'here' }, mark: 'projects/sync-problems', waitMs: 800 },
+  // a project kept in step between paired devices (no GitHub sync): the same pill, box and confirmation
+  { ...pr('projects#synced-devices', 'view'), params: { sync: 'mesh' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects#synced-devices-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android' }, open: ['Sync status: Synced'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects/stop-sync#devices', 'dialog'), params: { sync: 'mesh' } },
+  { ...pr('projects/stop-sync#devices-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android' } },
   pr('projects/switcher', 'dialog'),
   // The pointer moves the highlight off the project you are in.
   { ...pr('projects/switcher#many', 'dialog'), params: { projects: 'many' } },
@@ -30,6 +35,8 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files#not-synced', 'view'), open: ['youcoded', 'wecoded-marketplace, Not synced'] },
   pr('projects/remove', 'dialog'),
   pr('projects/remove/synced', 'dialog'),
+  { ...pr('projects/remove/synced#devices', 'dialog'), params: { sync: 'mesh' } },
+  { ...pr('projects/remove/synced#devices-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'mesh', platform: 'android' } },
   { ...pr('projects/remove/missing', 'dialog'), params: { projects: 'many' } },
   pr('projects/add', 'dialog'),
   pr('projects/turn-on-sync', 'dialog'),

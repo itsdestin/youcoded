@@ -20,7 +20,7 @@
 import { clampAt, plausibleAt } from './clock';
 import { createHash } from 'node:crypto';
 import type { CborValue } from '../crypto/cbor';
-import { asArray, asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
+import { asArray, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
 import { encodeEntry, type SignedEntry } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
@@ -131,7 +131,6 @@ export class ControlLog {
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
   restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
-  format(chat: string, minAppVersion: number): Promise<SignedEntry> { return this.make(chat, { kind: 'format', minAppVersion }); }
 
   /** The full host-change answer for one chat (decide.ts) against the roster as it is NOW. The service builds `roster` with `rosterView(verifier, rosterEntries)`. */
   decision(chat: string, roster: DecideRoster): Promise<Decision & DecisionTools> {
@@ -243,7 +242,7 @@ export class ControlLog {
   }
 
   private async onEntries(body: unknown): Promise<void> {
-    const raws = guard(() => { const m = asMap(body, 'ctl.entries'); onlyKeys(m, ['entries'], 'ctl.entries'); return asArray(m.entries, 'entries', MAX_ENTRIES_PER_FRAME).map((v) => asBytes(v, 'entry')); });
+    const raws = guard(() => { const m = asMap(body, 'ctl.entries'); return asArray(m.entries, 'entries', MAX_ENTRIES_PER_FRAME).map((v) => asBytes(v, 'entry')); });
     let refused: ControlRefused | null = null;
     // WHY every entry is tried before the first refusal is raised: one bad entry from a member must not hide the good ones sent with it.
     for (const raw of raws) {
@@ -256,7 +255,7 @@ export class ControlLog {
   }
 
   private async onSum(from: Buffer, body: unknown): Promise<void> {
-    const sums = guard(() => { const m = asMap(body, 'ctl.sum'); onlyKeys(m, ['chats', 'ask'], 'ctl.sum'); return asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'sum'); onlyKeys(c, ['chat', 'n', 'digest'], 'sum'); return { chat: asText(c.chat, 'chat', MAX_CHAT), n: asUint(c.n, 'n'), digest: asBytes(c.digest, 'digest', 32).toString('hex') }; }); });
+    const sums = guard(() => { const m = asMap(body, 'ctl.sum'); return asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'sum'); return { chat: asText(c.chat, 'chat', MAX_CHAT), n: asUint(c.n, 'n'), digest: asBytes(c.digest, 'digest', 32).toString('hex') }; }); });
     await this.serial(async () => {
       const differing: Array<{ chat: string; c: Cached }> = [];
       for (const s of sums) {
@@ -308,9 +307,9 @@ export class ControlLog {
 
   private async onHave(from: Buffer, body: unknown): Promise<void> {
     const h = guard(() => {
-      const m = asMap(body, 'ctl.have'); onlyKeys(m, ['chats', 'ask'], 'ctl.have');
+      const m = asMap(body, 'ctl.have'); 
       let total = 0;
-      const chats = asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'have'); onlyKeys(c, ['chat', 'ids'], 'have'); const ids = asArray(c.ids, 'ids', MAX_IDS_PER_HAVE).map((i) => asBytes(i, 'id', 32).toString('hex')); total += ids.length; return { chat: asText(c.chat, 'chat', MAX_CHAT), ids: new Set(ids) }; });
+      const chats = asArray(m.chats, 'chats', MAX_CHATS_PER_SUM).map((v) => { const c = asMap(v, 'have'); const ids = asArray(c.ids, 'ids', MAX_IDS_PER_HAVE).map((i) => asBytes(i, 'id', 32).toString('hex')); total += ids.length; return { chat: asText(c.chat, 'chat', MAX_CHAT), ids: new Set(ids) }; });
       if (total > MAX_IDS_PER_HAVE) bad('ids');
       return { chats, ask: m.ask === true ? true : m.ask === false ? false : bad('ask') };
     });

@@ -49,7 +49,7 @@ const mainOf = (d: Decision) => d.versions[d.main];
 describe('entry kinds', () => {
   it('every Phase 5 kind round-trips through the strict reader', () => {
     const l = new Log(); const c = l.mk(A, claim(A)); const t = l.mk(B, takeover(B, [c], 2));
-    const made: NewEntry[] = [relation(c, t, true), { kind: 'version', from: c.idHex, atLines: 2, deliberate: true, splitBy: [t.idHex] }, { kind: 'bound', runtimeSessionId: 'abc' }, { kind: 'talk-only', on: true }, { kind: 'deleted' }, { kind: 'restored', deleted: c.idHex }, { kind: 'format', minAppVersion: 3 }];
+    const made: NewEntry[] = [relation(c, t, true), { kind: 'version', from: c.idHex, atLines: 2, deliberate: true, splitBy: [t.idHex] }, { kind: 'bound', runtimeSessionId: 'abc' }, { kind: 'talk-only', on: true }, { kind: 'deleted' }, { kind: 'restored', deleted: c.idHex }];
     for (const n of made) { const e = l.mk(A, n); expect(e.body?.kind).toBe(n.kind); }
     expect(l.all.every((p) => p.body !== null)).toBe(true);
   });
@@ -177,13 +177,13 @@ describe('order, duplication, the roster', () => {
     const l = new Log(); const c = l.mk(A, claim(A));
     const t1 = l.mk(B, takeover(B, [c], 4), [c]); const t2 = l.mk(C, takeover(C, [c], 6), [c]);
     l.mk(C, relation(t1, t2, true), [t1, t2]); l.mk(B, { kind: 'renamed', title: 'x' }); l.mk(C, { kind: 'renamed', title: 'y' }, [c]);
-    l.mk(A, { kind: 'format', minAppVersion: 2 }); l.mk(B, { kind: 'format', minAppVersion: 5 }); l.mk(C, { kind: 'bound', runtimeSessionId: 'r1' });
+    l.mk(C, { kind: 'bound', runtimeSessionId: 'r1' });
     return l;
   };
   it('the same set in any order and with duplicates gives the identical answer', () => {
     const l = build(); const r = roster([A, B, C]); const base = JSON.stringify(decide(CHAT, l.all, r.view));
     for (let s = 1; s <= 25; s++) { const es = shuffled([...l.all, ...l.all.filter((_, i) => (i + s) % 3 === 0)], s); expect(JSON.stringify(decide(CHAT, es, r.view))).toBe(base); }
-    const d = decide(CHAT, l.all, r.view); expect(d.minAppVersion).toBe(5); expect(d.runtimeSessionId).toBe('r1');
+    const d = decide(CHAT, l.all, r.view); expect(d.runtimeSessionId).toBe('r1');
   });
   it('an entry whose signer is not on the roster yet is parked, and applies as soon as it is known', () => {
     const l = new Log(); l.mk(A, claim(A)); const x = l.mk(D, { kind: 'renamed', title: 'from D' });

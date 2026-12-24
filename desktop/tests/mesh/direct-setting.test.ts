@@ -1,5 +1,7 @@
 // The same-wifi on/off setting: on by default (DECISIONS section 9), switchable live, remembered across restarts, and "off" means no listener, no discovery and no connection at all.
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { serviceWorld } from './service-world';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
@@ -67,6 +69,17 @@ describe('same-wifi setting', () => {
     await W.until(async () => (await reachable(A.svc.directPort() as number)), 'listening again', 5_000);
     B.svc.directDial('127.0.0.1', A.svc.directPort() as number);
     await W.until(() => A.svc.status().directPeers.length === 1, 'linked again', 15_000);
+  }, 120_000);
+  it('a damaged settings file keeps off off, and with both copies damaged nothing listens', async () => {
+    W = serviceWorld(['A', 'B'], { direct: true });
+    const A = await W.boot('A'); await pairOf(A);
+    await A.svc.setDirectEnabled(false);
+    const file = path.join(A.dir, 'mesh', 'mesh-settings.json');
+    for (const bad of [[file], [file, `${file}.good`]]) {
+      await W.stop('A');
+      for (const f of bad) fs.writeFileSync(f, '{"directEn');
+      expect((await W.boot('A')).svc.directSetting().enabled).toBe(false);
+    }
   }, 120_000);
   it('the choice survives a restart: off stays off (nothing listens, discovery never starts); on stays on', async () => {
     const first = counting();

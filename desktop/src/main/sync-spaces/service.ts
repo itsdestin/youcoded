@@ -19,7 +19,7 @@ import { mapLimit } from '../map-limit';
 import { readProjectRegistry, projectRecordsReadable, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
-import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
+import { overlapsMeshRoot, isMeshRoot, meshRootPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
 import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
 import { reportFailure } from '../report-failure';
@@ -575,6 +575,8 @@ export async function syncSpacesStatus() {
       };
     }) ?? [],
     recentEvents,
+    // Projects kept in step between the person's own devices. WHY beside `spaces`, not in it: those are GitHub's, and one with no `remote` reads there as a half-finished set-up.
+    mesh: meshEntries(byName),
     // Shared with other devices and failing to save here, over and over.
     failing: deviceSync?.failing?.() ?? [],
     // Removed projects and where their GitHub backup is (Backup & Sync lists them).
@@ -684,6 +686,13 @@ export async function syncSpacesRemoveProject(name: string) {
 /** Stop syncing: tombstone the registry record, push it, detach the live space, KEEP the
  *  folder. Peers detach theirs through discovery. */
 export async function syncSpacesStopProject(name: string) {
+  // a folder outside YouCoded Projects is named `mesh:<folder>`: only device sync knows it
+  if (name.startsWith(MESH_SPACE)) {
+    const stopped = await deviceSync?.stop?.(name.slice(MESH_SPACE.length), true).catch((cause) => { deviceSyncFailed(cause); return false; });
+    if (!stopped) return { ok: false as const, error: "Couldn't stop syncing this project. Try again." };
+    notifyProjectsChanged();
+    return { ok: true as const };
+  }
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   if (validateSyncName(name) !== null) return { ok: false as const, error: "This project's name can't be used by sync, so it couldn't be stopped. Nothing was changed." };
   try {
@@ -724,9 +733,23 @@ export async function syncSpacesEnable(enabled: boolean) {
   return syncSpacesStatus();
 }
 
+type MeshEntry = { id: string; kind: 'project'; root: string; displayName?: string; description?: string | null; state?: 'active' | 'stopped'; mesh: true };
+/** A folder outside YouCoded Projects has no project record: it says Synced and can be retried, but has no Stop or remove-everywhere (those go by project name). */
+function meshEntries(byName: Map<string, { displayName?: string; description?: string | null; state?: 'active' | 'stopped' }>): MeshEntry[] {
+  const listed = roots?.listProjects() ?? [];
+  const inProjects: MeshEntry[] = listed.filter((p) => isMeshRoot(p.path)).map((p) => {
+    const rec = byName.get(p.name);
+    return { id: `project:${p.name}`, kind: 'project', root: p.path, displayName: rec?.displayName ?? p.name, description: rec?.description ?? null, state: rec?.state ?? 'active', mesh: true };
+  });
+  const names = new Set(listed.map((p) => path.resolve(p.path)));
+  const outside: MeshEntry[] = meshRootPaths().filter((f) => !names.has(path.resolve(f))).map((f) => ({ id: `${MESH_SPACE}${f}`, kind: 'project', root: f, mesh: true }));
+  return [...inProjects, ...outside];
+}
+
 export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {
   // "Try again" on a project that keeps failing to save: `mesh:<folder>` when GitHub sync holds no such project
-  const folder = spaceId?.startsWith(MESH_SPACE) ? spaceId.slice(MESH_SPACE.length) : roots?.spaces().find((s) => s.id === spaceId)?.root;
+  const folder = spaceId?.startsWith(MESH_SPACE) ? spaceId.slice(MESH_SPACE.length)
+    : roots?.spaces().find((s) => s.id === spaceId)?.root ?? roots?.listProjects().find((p) => `project:${p.name}` === spaceId && isMeshRoot(p.path))?.path;
   if (folder) await deviceSync?.retry?.(folder);
   if (spaceId?.startsWith(MESH_SPACE)) return { ok: true };
   if (oldPullOff && !backupMode) return { ok: false, reason: 'old-sync-paused' }; // WHY: nothing would sync, so "ok" would be a lie
@@ -754,7 +777,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean): Promise<boolean> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
@@ -770,6 +793,11 @@ export async function syncedProjectFolders(): Promise<{ on: string[]; off: strin
   const projects = roots.listProjects();
   const all = projects.map((p) => p.path);
   return { on: githubSyncConfigured() ? projects.filter((p) => !stopped.has(p.name)).map((p) => p.path) : [], off: projects.filter((p) => stopped.has(p.name)).map((p) => p.path), all, unsure };
+}
+/** A folder taken off the saved list must not go on syncing where nothing shows it. YouCoded's own projects are removed by syncSpacesRemoveProject, by name. Throws, so a folder that could not be stopped stays listed. */
+export async function syncSpacesFolderRemoved(folder: string): Promise<void> {
+  if (roots?.listProjects().some((p) => path.resolve(p.path) === path.resolve(folder))) return;
+  if (await deviceSync?.stop?.(folder, false)) notifyProjectsChanged();
 }
 /** A project turned on after the switch: backed up to GitHub one way, and kept in step by the Mesh. WHY never the two-way setup below: it made a second syncing history beside the backup's own. */
 async function turnOnAfterSwitch(folder: string): Promise<void> {

@@ -2,7 +2,7 @@
 // hear announcements, and two such computers cannot be called at all. A device that knows where the other is can call it, and when BOTH call each other at once from the ports they named,
 // each firewall takes the other's call for the answer to its own.
 import os from 'node:os';
-import { asMap, asText, asUint, onlyKeys, type CborValue } from '../crypto/cbor';
+import { asMap, asText, asUint, type CborValue } from '../crypto/cbor';
 import { isLoopback, isPrivateAddress } from './discovery';
 
 export const KIND_WHERE = 'direct.where';
@@ -13,7 +13,7 @@ export const MAX_WHERE_HOSTS = 4;
 export const whereBody = (w: Where): CborValue => ({ h: w.hosts, p: w.port, x: w.punch, a: w.ask });
 export function parseWhere(body: unknown): Where | null {
   try {
-    const m = asMap(body, 'where'); onlyKeys(m, ['h', 'p', 'x', 'a'], 'where');
+    const m = asMap(body, 'where'); 
     if (!Array.isArray(m.h) || m.h.length > MAX_WHERE_HOSTS || typeof m.a !== 'boolean') return null;
     const hosts = m.h.map((h) => asText(h, 'host', 45));
     const port = asUint(m.p, 'port'); const punch = asUint(m.x, 'punch');

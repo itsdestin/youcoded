@@ -3,9 +3,9 @@
 // escape as a raw error and the link counts them as a rejection by name.
 //
 // WHY STRICT: these bodies come from a device that is on the roster but may be broken, out of date or hostile. Every count, length and
-// text field has a fixed ceiling BEFORE anything is allocated from it, unknown fields are refused (`onlyKeys`), and hashes and signatures
+// text field has a fixed ceiling BEFORE anything is allocated from it, unknown fields are ignored (a newer build may add one; known fields are still type-checked), and hashes and signatures
 // must be exactly their size. A claim in a body (a head, a count) schedules work and never proves anything (replicator.ts invariant 4).
-import { CborValue, asArray, asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
+import { CborValue, asArray, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
 import { type MeshChatKind, MESH_CHAT_KINDS } from '../../../shared/mesh-chat-kind';
 
@@ -73,17 +73,14 @@ export const linesBody = (b: LinesBody): CborValue => ({
 export function parseLinesBody(body: unknown): LinesBody {
   return guard(() => {
     const m = asMap(body, 'lines body');
-    onlyKeys(m, ['v', 'from', 'lines', 'head', 'part'], 'lines body');
     const lines = asArray(m.lines, 'lines', MAX_LINES_PER_FRAME).map((l) => asBytes(l, 'line'));
     if (lines.length === 0) throw new RangeError('no lines');
     const from = asUint(m.from, 'from');
     const h = asMap(m.head, 'head');
-    onlyKeys(h, ['lines', 'hash', 'sig'], 'head');
     const head = { lines: asUint(h.lines, 'head lines'), hash: hash(h.hash, 'head hash'), sig: asBytes(h.sig, 'head sig', 64) };
     let part: LinesBody['part'];
     if (m.part !== undefined) {
       const p = asMap(m.part, 'part');
-      onlyKeys(p, ['index', 'of', 'total'], 'part');
       part = { index: asUint(p.index, 'part index', MAX_PARTS - 1), of: asUint(p.of, 'part of', MAX_PARTS), totalBytes: asUint(p.total, 'part total', MAX_LINE_BYTES) };
       if (part.of < 2 || part.index >= part.of || lines.length !== 1) throw new RangeError('part shape');
       if (part.totalBytes <= (part.of - 1) * PART_BYTES || part.totalBytes > part.of * PART_BYTES) throw new RangeError('part total');
@@ -102,7 +99,7 @@ export function parseLinesBody(body: unknown): LinesBody {
 export const sumBody = (b: SumBody): CborValue => ({ count: b.count, digest: b.digest, ask: b.ask });
 export function parseSumBody(body: unknown): SumBody {
   return guard(() => {
-    const m = asMap(body, 'sum body'); onlyKeys(m, ['count', 'digest', 'ask'], 'sum body');
+    const m = asMap(body, 'sum body'); 
     if (typeof m.ask !== 'boolean') throw new RangeError('ask flag');
     return { count: asUint(m.count, 'count', 1 << 24), digest: hash(m.digest, 'digest'), ask: m.ask };
   });
@@ -114,21 +111,20 @@ export const headsBodyOf = (b: HeadsBody): CborValue => ({
 export function parseHeadsBody(body: unknown): HeadsBody {
   return guard(() => {
     const m = asMap(body, 'heads body');
-    onlyKeys(m, ['page', 'of', 'ask', 'heads'], 'heads body');
     const of = asUint(m.of, 'of', MAX_PAGES);
     const page = asUint(m.page, 'page', MAX_PAGES);
     if (of < 1 || page >= of || typeof m.ask !== 'boolean') throw new RangeError('page numbers');
-    const heads = asArray(m.heads, 'heads', MAX_HEADS_PER_PAGE).map((v): HeadEntry => {
+    const heads = asArray(m.heads, 'heads', MAX_HEADS_PER_PAGE).flatMap((v): HeadEntry[] => {
       const e = asMap(v, 'head entry');
-      onlyKeys(e, ['v', 'lines', 'hash', 'conv', 'stamp', 'state'], 'head entry');
-      return { version: ver(e.v), lines: asUint(e.lines, 'lines'), hash: hash(e.hash, 'hash'), conversationHash: hash(e.conv, 'conv'), stamp: asUint(e.stamp, 'stamp', 0xffffffff), state: oneOf(e.state, STATES, 'state') };
+      // WHY only this line is left out: a state a newer build added says nothing this one can act on, and the rest of the page does
+      if (typeof e.state === 'string' && !(STATES as readonly string[]).includes(e.state)) return [];
+      return [{ version: ver(e.v), lines: asUint(e.lines, 'lines'), hash: hash(e.hash, 'hash'), conversationHash: hash(e.conv, 'conv'), stamp: asUint(e.stamp, 'stamp', 0xffffffff), state: oneOf(e.state, STATES, 'state') }];
     });
     return { page, of, ask: m.ask, heads };
   });
 }
 
 // ---- intro ----
-const INTRO_KEYS = ['v', 'chat', 'rt', 'parent', 'forkLine', 'forkHash', 'token', 'writer', 'nonce', 'sig'] as const;
 export const introBodyOf = (b: IntroBody): CborValue => ({
   v: b.version, chat: b.chatId, rt: b.runtime, parent: b.parent, forkLine: b.forkLine, forkHash: b.forkHash, token: b.token, writer: b.writer, nonce: b.nonce ?? null, sig: b.sig,
 });
@@ -137,12 +133,16 @@ export const MAX_INTROS_PER_FRAME = 100;
 export const introsBodyOf = (b: IntroBody[]): CborValue => ({ batch: b.map(introBodyOf) });
 export function parseIntrosBody(body: unknown): IntroBody[] {
   if (!body || typeof body !== 'object' || !('batch' in body)) return [parseIntroBody(body)];
-  return guard(() => { const m = asMap(body, 'intro batch'); onlyKeys(m, ['batch'], 'intro batch'); return asArray(m.batch, 'batch', MAX_INTROS_PER_FRAME).map(parseIntroBody); });
+  return guard(() => {
+    const m = asMap(body, 'intro batch');
+    // WHY: a kind of chat a newer build added is left out by itself, not with every other chat in the batch
+    const known = (v: unknown): boolean => { const rt = (v as { rt?: unknown } | null)?.rt; return typeof rt !== 'string' || (MESH_CHAT_KINDS as readonly string[]).includes(rt); };
+    return asArray(m.batch, 'batch', MAX_INTROS_PER_FRAME).filter(known).map(parseIntroBody);
+  });
 }
 export function parseIntroBody(body: unknown): IntroBody {
   return guard(() => {
     const m = asMap(body, 'intro body');
-    onlyKeys(m, INTRO_KEYS, 'intro body');
     const parent = m.parent === null ? null : ver(m.parent);
     const forkLine = m.forkLine === null ? null : asUint(m.forkLine, 'forkLine');
     const forkHash = m.forkHash === null ? null : hash(m.forkHash, 'forkHash');
@@ -161,22 +161,20 @@ export const wantBodyOf = (b: WantBody): CborValue => ({ v: b.version, have: b.h
 export function parseWantBody(body: unknown): WantBody {
   return guard(() => {
     const m = asMap(body, 'want body');
-    onlyKeys(m, ['v', 'have', 'hash', 'through', 'intro', 'cover', 'first'], 'want body');
     if (typeof m.intro !== 'boolean') throw new RangeError('intro flag');
     let cover: SignedHead | null = null;
-    if (m.cover !== undefined) { const c = asMap(m.cover, 'cover'); onlyKeys(c, ['lines', 'hash', 'sig'], 'cover'); cover = { lines: asUint(c.lines, 'cover lines'), hash: hash(c.hash, 'cover hash'), sig: asBytes(c.sig, 'cover sig', 64) }; }
+    if (m.cover !== undefined) { const c = asMap(m.cover, 'cover'); cover = { lines: asUint(c.lines, 'cover lines'), hash: hash(c.hash, 'cover hash'), sig: asBytes(c.sig, 'cover sig', 64) }; }
     return { version: ver(m.v), haveLines: asUint(m.have, 'have'), haveHash: hash(m.hash, 'hash'), through: m.through === null ? null : asUint(m.through, 'through'), intro: m.intro, cover, ...(m.first === true ? { first: true } : {}) };
   });
 }
 export const ackBodyOf = (b: AckBody): CborValue => ({ v: b.version, lines: b.lines, hash: b.hash, sig: b.sig });
 export function parseAckBody(body: unknown): AckBody {
-  return guard(() => { const m = asMap(body, 'ack body'); onlyKeys(m, ['v', 'lines', 'hash', 'sig'], 'ack body'); return { version: ver(m.v), lines: asUint(m.lines, 'lines'), hash: hash(m.hash, 'hash'), sig: asBytes(m.sig, 'sig', 64) }; });
+  return guard(() => { const m = asMap(body, 'ack body'); return { version: ver(m.v), lines: asUint(m.lines, 'lines'), hash: hash(m.hash, 'hash'), sig: asBytes(m.sig, 'sig', 64) }; });
 }
 export const nakBodyOf = (b: NakBody): CborValue => ({ v: b.version, at: b.at, why: b.why, mine: b.hashAtYourCount });
 export function parseNakBody(body: unknown): NakBody {
   return guard(() => {
     const m = asMap(body, 'nak body');
-    onlyKeys(m, ['v', 'at', 'why', 'mine'], 'nak body');
     return { version: ver(m.v), at: asUint(m.at, 'at'), why: oneOf(m.why, NAK_WHYS, 'why'), hashAtYourCount: m.mine === null ? null : hash(m.mine, 'mine') };
   });
 }

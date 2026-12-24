@@ -1,6 +1,7 @@
 // watched.ts — the helpers for "this chat runs on ANOTHER device" (Destin, watching deck W-13: full parity).
 // A control pressed in a window on a chat that only WATCHES goes to the device running it as a named call, and the running device's own answer comes back as the answer. A window never does it to a local session
 // of the same id (there is none), and a refusal or silence becomes the channel's own failure shape, so the screen says so instead of doing nothing.
+import type { SendHold } from '../../shared/mesh-devices-types';
 import { remoteChats } from '../mesh-remote-chats';
 import { meshHost } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
@@ -41,20 +42,42 @@ export function controlled<P extends { sessionId?: unknown }>(what: Parameters<R
     .then((r) => (r.ok ? (r.result ?? true) : (what === 'kill-shell' ? { ok: false as const, reason: r.reason ?? 'not-reachable' } : false))));
 }
 
-/** May this session take a message (MeshService.sendHeld)? null = yes; a name ("Moving this chat to Desktop") or '' = no. So ask `!== null`. */
-export function meshMoveHold(sessionId: string): string | null {
+/** May this session take a message (MeshService.sendHeld)? null = yes. */
+export function meshMoveHold(sessionId: string): SendHold | null {
   const chat = meshHost()?.chatIdForSession(sessionId);
   return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
+}
+
+/** Must a message waiting in line for this session stay there? Not while a chat is only moving: the move carries the line itself. */
+export function holdsWaiting(sessionId: string): boolean {
+  const hold = meshMoveHold(sessionId);
+  if (!hold) return false;
+  switch (hold.why) {
+    case 'moving': return false;
+    case 'closed': case 'update': return true;
+  }
 }
 
 let askContinue: ((sessionId: string, chatId: string) => void) | null = null;
 /** The app says how a window is asked "Continue this chat here?" (ipc-handlers.ts). */
 export const onClosedChatInput = (ask: (sessionId: string, chatId: string) => void): void => { askContinue = ask; };
+let sayUpdate: ((sessionId: string, chatId: string) => void) | null = null;
+/** The app says how a window is told a chat needs a newer YouCoded (ipc-handlers.ts). */
+export const onUpdateNeeded = (say: (sessionId: string, chatId: string) => void): void => { sayUpdate = say; };
+export const tellUpdateNeeded = (sessionId: string, chatId: string): void => sayUpdate?.(sessionId, chatId);
 /** Something was typed into a chat that is closed here: it is refused, and this is the way out. */
 export function askToContinue(sessionId: unknown): void {
   const chat = typeof sessionId === 'string' ? meshHost()?.chatIdForSession(sessionId) : null;
-  if (chat) askContinue?.(sessionId as string, chat);
+  if (!chat) return;
+  if (activeMeshUi()?.sendHeld(chat)?.why === 'update') sayUpdate?.(sessionId as string, chat);
+  else askContinue?.(sessionId as string, chat);
 }
 
 /** The one sentence every refused entry says (text, where there is some, stays where the person typed it). WHY no device named for '': the chat is not on its way anywhere. */
-export const movingWords = (to: string): string => (to ? `Moving this chat to ${to}. Try again in a moment.` : CHAT_COULDNT_TAKE_MESSAGE);
+export function movingWords(hold: SendHold): string {
+  switch (hold.why) {
+    case 'update': return 'Update YouCoded to keep using this chat.';
+    case 'moving': return `Moving this chat to ${hold.to}. Try again in a moment.`;
+    case 'closed': return CHAT_COULDNT_TAKE_MESSAGE;
+  }
+}

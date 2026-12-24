@@ -53,13 +53,15 @@ describe('peer context', () => {
 
 describe('hostile frame bodies', () => {
   it.each([
-    [K.call, { callId: 'x', version: 'v', hostEntry: 'h', bootId: 'b', afterBeat: 0, channel: 'c', json: '{}', extra: 1 }],
     [K.call, { callId: 'bad id with spaces', version: 'v', hostEntry: 'h', bootId: 'b', afterBeat: 0, channel: 'c', json: '{}' }],
     [K.live, { version: 'v', hostEntry: 'h', n: -1, type: 't', json: '{}' }],
-    [K.no, { version: 'v', reason: 'because' }],
     [K.result, { callId: 'x', ok: 'yes' }],
     ['watch-unknown', {}],
   ])('%s is refused as malformed', (kind, body) => {
     expect(() => parseBody(kind, body)).toThrow();
+  });
+  it('a newer build: an unknown field is dropped, and an unknown "no" reason reads as this build being the old one', () => {
+    expect(parseBody(K.call, { callId: 'x', version: 'v', hostEntry: 'h', bootId: 'b', afterBeat: 0, channel: 'c', json: '{}', extra: 1 })).not.toHaveProperty('extra');
+    expect(parseBody(K.no, { version: 'v', reason: 'because' })).toMatchObject({ reason: 'too-old' });
   });
 });

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const watching = { owns: (id: string) => id === 'watched-1', hostCall: vi.fn(async () => ({ ok: true as const, result: { ok: true } })), nativeControl: vi.fn(async () => ({ ok: true })) };
 vi.mock('../../src/main/mesh-remote-chats', async (orig) => ({ ...(await orig<typeof import('../../src/main/mesh-remote-chats')>()), remoteChats: () => watching }));
 vi.mock('../../src/main/mesh/watch/app-bridge', async (orig) => ({ ...(await orig<typeof import('../../src/main/mesh/watch/app-bridge')>()), meshHost: () => ({ chatIdForSession: (id: string) => (id === 'moving-1' ? 'chat-1' : null) }) }));
-vi.mock('../../src/main/mesh/active', async (orig) => ({ ...(await orig<typeof import('../../src/main/mesh/active')>()), activeMeshUi: () => ({ sendHeld: () => 'Desktop' }) }));
+vi.mock('../../src/main/mesh/active', async (orig) => ({ ...(await orig<typeof import('../../src/main/mesh/active')>()), activeMeshUi: () => ({ sendHeld: () => ({ why: 'moving', to: 'Desktop' }) }) }));
 
 import { CHANNEL_TABLE, registerDesktopChannels } from '../../src/main/ipc/channel-table';
 import { PEER_CALL_CHANNELS } from '../../src/main/mesh/watch/policy';

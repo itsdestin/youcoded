@@ -23,7 +23,7 @@ afterEach(() => { bindRemoteChats(null); bindMeshHost(null); setActiveMeshUi(nul
 describe('a message sent while a chat is being moved away', () => {
   it('an assistant chat refuses it with the same hold Claude Code chats have, naming the device, and nothing reaches the runtime', async () => {
     bindMeshHost({ chatIdForSession: (id: string) => (id === 'ns1' ? 'native:c1' : null) } as never);
-    setActiveMeshUi({ sendHeld: (c: string) => (c === 'native:c1' ? 'Desktop' : null) } as never);
+    setActiveMeshUi({ sendHeld: (c: string) => (c === 'native:c1' ? { why: 'moving', to: 'Desktop' } : null) } as never);
     const { nativeChannels } = await import('../../src/main/ipc/native');
     const send = vi.fn(() => ({ status: 'sent' }));
     const ctx = { door: 'desktop', runtime: { nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send }, records: { noteSend: () => undefined } } };
@@ -35,7 +35,7 @@ describe('a message sent while a chat is being moved away', () => {
   });
   it('a Claude Code chat\'s queue answers with the device name too, so both kinds say the same sentence', async () => {
     bindMeshHost({ chatIdForSession: () => 'claude-code:c2' } as never);
-    setActiveMeshUi({ sendHeld: () => 'Laptop' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'moving', to: 'Laptop' }) } as never);
     const { queueChannels } = await import('../../src/main/ipc/queue');
     const h = queueChannels[0].handler as (p: unknown, c: unknown) => Promise<any>;
     const out = await h({ sessionId: 's2', action: { kind: 'enqueue', queueId: '11111111-2222-4333-8444-555555555555', payload: { sendEpoch: '66666666-7777-4888-9999-aaaaaaaaaaaa', sendId: 'send-1', originalText: 'hi', displayContent: 'hi', attachments: [] } } }, { door: 'desktop' });
@@ -46,7 +46,7 @@ describe('a message sent while a chat is being moved away', () => {
 describe('the other queue actions while a chat is being moved away', () => {
   it('clear, send-now and remove are refused like a new message, so the old session does nothing more', async () => {
     bindMeshHost({ chatIdForSession: () => 'claude-code:c3' } as never);
-    setActiveMeshUi({ sendHeld: () => 'Laptop' } as never);
+    setActiveMeshUi({ sendHeld: () => ({ why: 'moving', to: 'Laptop' }) } as never);
     const { queueChannels } = await import('../../src/main/ipc/queue');
     const h = queueChannels[0].handler as (p: unknown, c: unknown) => Promise<any>;
     for (const action of [{ kind: 'clear' }, { kind: 'send-now', itemId: 'i1' }, { kind: 'remove', itemId: 'i1' }]) {

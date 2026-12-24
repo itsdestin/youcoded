@@ -70,6 +70,11 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       // Background helpers and commands die with the process and no notice will say so.
       const toolCalls = stopRunningBackground(session.toolCalls, () => true);
       const backgroundCommands = stopRunningCommands(session.backgroundCommands, () => true);
+      // WHY: ended on purpose with its tab kept (a chat that needs an update): the turn reads as stopped, not as a crash
+      if (action.onPurpose && hadInFlight) {
+        next.set(action.sessionId, { ...session, toolCalls, backgroundCommands, ...endTurn({ ...session, toolCalls }, 'Turn interrupted') });
+        return next;
+      }
       if (action.exitCode === 0 && !hadInFlight) {
         if (session === exited && toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands) return state;
         next.set(action.sessionId, { ...session, toolCalls, backgroundCommands });

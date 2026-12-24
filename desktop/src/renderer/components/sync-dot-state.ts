@@ -21,6 +21,8 @@ export interface SyncStatusData {
   oversize?: Array<{ spaceId: string; files: string[] }>;
   /** Projects removed from every device; githubUrl null when the account is unknown. Older hosts don't send it. */
   removed?: Array<{ name: string; displayName: string; githubUrl: string | null }>;
+  /** Projects kept in step between the person's own devices; not in `spaces`, which are GitHub's. Older hosts don't send it. */
+  mesh?: Array<{ id: string; kind: 'project'; root: string; displayName?: string; description?: string | null; state?: 'active' | 'stopped'; mesh: true }>;
   oversizeLimitMb?: number;
 }
 
@@ -30,7 +32,8 @@ const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCas
 
 export function findSpaceFor(folderPath: string, status: SyncStatusData | null): SyncStatusData['spaces'][number] | null {
   if (!status) return null;
-  return status.spaces.find((s) => norm(s.root) === norm(folderPath)) ?? null;
+  const at = (s: { root: string }): boolean => norm(s.root) === norm(folderPath);
+  return status.spaces.find(at) ?? status.mesh?.find(at) ?? null;
 }
 
 function latestEventFor(spaceId: string, status: SyncStatusData) {
@@ -52,6 +55,8 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   if (!space) return { color: 'gray', label: 'Only on this computer' };
   // A stopped project is detached on every device: never an error.
   if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
+  // WHY before anything about GitHub sync: these travel between the devices without it
+  if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
   // WHY no mark at all for paired devices: "Sync is turned off" would be false (their projects travel without GitHub sync), and nothing here knows more
   if (!status.enabled && status.meshPaired) return null;
   if (!status.enabled) return { color: 'gray', label: 'Sync is turned off — will sync once you turn on Sync in Settings' };

@@ -30,6 +30,8 @@ export interface MeshDeviceRow {
   addedBy: string | null;
   /** Added by this person but not finished joining (never signed anything yet). */
   pending: boolean;
+  /** A newer YouCoded added this device in a way this one cannot act on: listed, not hidden, until this device is updated. */
+  updateNeeded?: true;
   /** A super-host: a device left on at home that holds everything. */
   alwaysOn: boolean;
   /** Super-host phase 1 (screens only; the engine fills these in phase 2, until then they are absent and the screens show nothing new).
@@ -85,6 +87,7 @@ export interface MeshFailure {
     | 'claude-missing'    // Claude Code is not installed on the device that would run it
     | 'agy-missing' | 'agy-signed-out' | 'agy-notice' // Antigravity is not installed, not signed in, or its notice is not accepted on the device that would run it
     | 'cannot-start'      // the other device cannot start this kind of chat by itself
+    | 'update-needed'     // the two devices run versions that cannot do this together
     | 'already-here'      // this device already runs the chat
     | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet
     | 'phone'              // a phone cannot be the super-host
@@ -224,7 +227,11 @@ export interface MeshUnsentRow { id: string; /** what the row shows */ content: 
 interface MeshResumeVersionRequest { chatId: string; version: string }
 export interface MeshUnsentRequest { version: string; /** forget this one */ drop?: string }
 
+/** Why a chat takes no message here (MeshService.sendHeld). `closed` = not on its way anywhere. WHY a type: every switch over `why` must name each one. */
+export type SendHold = { why: 'moving'; to: string } | { why: 'closed' } | { why: 'update' };
 export interface MeshChatFact {
+  /** The chat holds something a newer YouCoded wrote; this device shows it but does not act on it until updated. Absent otherwise. */
+  updateNeeded?: true;
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
   secondVersions?: MeshSecondVersion[];
   /** This device was to run the chat and its program did not start. `version` names the copy a watch tab of it shows; `from` can take it back. */
@@ -335,7 +342,7 @@ export interface MeshNewChatWish {
 interface MeshNewChatStartRequest { device: string; request: string; wish: MeshNewChatWish }
 export type MeshNewChatFailure =
   | 'off' | 'not-in-set' | 'device-offline' | 'no-answer' | 'busy' | 'bad-request' | 'project-missing' | 'model-missing' | 'signed-out' | 'claude-missing'
-  | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'unknown-result' | 'not-available';
+  | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'unknown-result' | 'not-available' | 'update-needed';
 export type MeshNewChatOfferResult = { ok: true; offer: MeshNewChatOffer } | { ok: false; reason: MeshNewChatFailure };
 /** `sessionId` absent: it started, and its tab appears in this window by itself in a moment. */
 export type MeshNewChatStartResult = { ok: true; sessionId?: string; chatId: string } | { ok: false; reason: MeshNewChatFailure; detail?: string };

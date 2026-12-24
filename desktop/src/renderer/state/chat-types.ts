@@ -546,6 +546,8 @@ export type ChatAction =
       type: 'SESSION_PROCESS_EXITED';
       sessionId: string;
       exitCode: number;
+      /** The app ended it and keeps the tab (a chat that needs an update): never read as a crash. */
+      onPurpose?: boolean;
     }
   | {
       // Native only: model residency changed.

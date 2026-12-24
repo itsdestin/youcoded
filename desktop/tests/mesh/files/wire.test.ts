@@ -9,7 +9,7 @@ const rt = (v: unknown) => decode(encode(v as never));
 describe('wire bodies are strict', () => {
   it('a tip round-trips', () => { expect(parseTipBody(rt(tipBody({ project: 'p1', tip, count: 3, ack: true })))).toEqual({ project: 'p1', tip, count: 3, ack: true }); });
   it('a tip with an id that is not 40 hex characters is malformed', () => { expect(() => parseTipBody(rt({ project: 'p1', tip: 'zz', count: 1, ack: false }))).toThrow(); });
-  it('a tip with an extra field is malformed', () => { expect(() => parseTipBody(rt({ project: 'p1', tip, count: 1, ack: false, x: 1 }))).toThrow(); });
+  it('a tip with a newer field is read without it', () => { expect(parseTipBody(rt({ project: 'p1', tip, count: 1, ack: false, x: 1 }))).not.toHaveProperty('x'); });
   it('a project id with a path in it is malformed', () => { expect(() => parseTipBody(rt({ project: '../x', tip, count: 1, ack: false }))).toThrow(); });
   it('a chunk round-trips', () => { expect(parseChunkBody(rt(chunkBody(chunk() as never))).total).toBe(10); });
   it('the sizes must agree with each other (a hostile count cannot reserve more than it sends)', () => {

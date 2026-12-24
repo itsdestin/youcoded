@@ -2,6 +2,8 @@
 
 Source: `proto.ts` (handshake, records), `messages.ts` (record bodies), `discovery.ts` (announcement), `meeting.ts` (pairing room), `peers.ts` (listener rules). Review: `docs/active/reviews/2026-12-04-mesh-samewifi-security-review.md`. Tests: `tests/mesh/direct-*.test.ts`.
 
+How different builds stay together (unknown fields, `must`): `../PROTOCOL.md`. The handshake and framing below are strict.
+
 ## Notation
 - `S_new` = the NEWEST set secret the device holds. Older secrets never open the direct door (a removed device keeps every old one).
   A listener never accepts an older one. A DIALLER does use one, for one thing: an announcement under an older secret it holds marks a device that has not heard of a removal. It dials with that secret (so it is that device's listener that accepts its own newest), writes the signed list of devices and the new secret sealed for members, sends and takes nothing else of its own, and closes after 3 s. Both ends still prove membership by signature, so the removed device, which can make such announcements, gets nothing but the knowledge that this device is on the network.

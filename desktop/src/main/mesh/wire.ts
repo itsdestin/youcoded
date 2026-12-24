@@ -9,7 +9,7 @@
 //   note     { text }                               TEST MODE ONLY stand-in for a durable payload; the service
 //                                                    refuses to send or accept it outside test mode
 // Every parser returns plain values or throws MeshCryptoError('malformed'): hostile input never escapes as a raw error.
-import { CborValue, asArray, asBytes, asMap, asText, asUint, onlyKeys } from './crypto/cbor';
+import { CborValue, asArray, asBytes, asMap, asText, asUint } from './crypto/cbor';
 import { entryToValue, parseEntryValue, MAX_ROSTER_ENTRIES, type SignedEntry } from './crypto/roster';
 import { guard } from './crypto/errors';
 
@@ -25,7 +25,6 @@ export const rosterBody = (entries: readonly SignedEntry[]): CborValue => ({ ent
 export function parseRosterBody(body: unknown): SignedEntry[] {
   return guard(() => {
     const m = asMap(body, 'roster body');
-    onlyKeys(m, ['entries'], 'roster body');
     return asArray(m.entries, 'entries', MAX_ROSTER_ENTRIES).map((v) => parseEntryValue(v));
   });
 }
@@ -47,7 +46,6 @@ export const removalBody = (b: RemovalBundle): CborValue => ({
 export function parseRemovalBody(body: unknown): RemovalBundle {
   return guard(() => {
     const m = asMap(body, 'removal body');
-    onlyKeys(m, ['entries', 'stmt', 'sealed'], 'removal body');
     const sealed = new Map<string, Buffer>();
     const sm = asMap(m.sealed, 'sealed');
     const keys = Object.keys(sm);
@@ -67,7 +65,6 @@ export const headsBody = (heads: readonly Buffer[], gens: readonly number[] = []
 export function parseHeadsBody(body: unknown): { heads: Buffer[]; gens: number[] } {
   return guard(() => {
     const m = asMap(body, 'heads body');
-    onlyKeys(m, ['heads', 'gens'], 'heads body');
     return { heads: asArray(m.heads, 'heads', 64).map((h) => asBytes(h, 'head', 32)), gens: asArray(m.gens, 'gens', 16).map((g) => asUint(g, 'gen', 0x7fffffff)) };
   });
 }
@@ -75,7 +72,6 @@ export const needBody = (want: readonly Buffer[], gens: readonly number[] = []):
 export function parseNeedBody(body: unknown): { want: Buffer[]; gens: number[] } {
   return guard(() => {
     const m = asMap(body, 'need body');
-    onlyKeys(m, ['want', 'gens'], 'need body');
     return { want: asArray(m.want, 'want', 64).map((h) => asBytes(h, 'want', 32)), gens: asArray(m.gens, 'gens', 8).map((g) => asUint(g, 'gen', 0x7fffffff)) };
   });
 }
@@ -84,7 +80,6 @@ export const noteBody = (text: string): CborValue => ({ text });
 export function parseNoteBody(body: unknown): string {
   return guard(() => {
     const m = asMap(body, 'note body');
-    onlyKeys(m, ['text'], 'note body');
     return asText(m.text, 'text', 4096);
   });
 }

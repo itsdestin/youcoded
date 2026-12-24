@@ -19,11 +19,13 @@ const BAD_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
 /** The app's permission answer: `{ decision: { behavior: 'allow' | 'deny' }, ...optional extras }` (ToolCard.tsx). A closed list: unknown keys or wrong types make it NOT an app answer. Rebuilt, so nothing extra rides along. */
 const ANSWER_FLAGS = ['allowOutsideCommentsForSession', 'allowEditsForChat'] as const;
+const ANSWER_KEYS = ['decision', 'updatedPermissions', 'adminApprovalScope', 'grantScope', ...ANSWER_FLAGS];
+/** An answer carrying a part this build does not know (a newer device sent it). */
+const newerAnswer = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).some((k) => !(ANSWER_KEYS as readonly string[]).includes(k));
 function permissionAnswer(v: unknown): Record<string, unknown> | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
-  const allowed = ['decision', 'updatedPermissions', 'adminApprovalScope', 'grantScope', ...ANSWER_FLAGS];
-  if (Object.keys(o).some((k) => !allowed.includes(k))) return null;
+  if (newerAnswer(o)) return null;
   const d = o.decision as Record<string, unknown> | null;
   if (!d || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).length !== 1 || (d.behavior !== 'allow' && d.behavior !== 'deny')) return null;
   const out: Record<string, unknown> = { decision: { behavior: d.behavior } };
@@ -57,7 +59,9 @@ const MAX_TEXT = 262144;
 const ITEM_ID = /^[^\u0000-\u001f\u007f]{1,256}$/;
 type Obj = Record<string, unknown>;
 const plain = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
-const onlyKeys = (o: Obj, allowed: readonly string[]): boolean => Object.keys(o).every((k) => allowed.includes(k));
+// WHY strict here: these are commands a peer makes THIS computer run. A newer part may limit one, so it is refused, and said as 'update-needed' (checkPeerCall)
+let sawUnknown = false;
+const onlyKeys = (o: Obj, allowed: readonly string[]): boolean => { const ok = Object.keys(o).every((k) => allowed.includes(k)); if (!ok) sawUnknown = true; return ok; };
 const text = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_TEXT && !BAD_CONTROL.test(v);
 /** At most 32 absolute-looking paths; WHERE they point is checked on the host after symlinks are resolved (attachment-paths.ts), because only the host's disk can say. */
 function paths(v: unknown): string[] | null {
@@ -154,11 +158,14 @@ function promptAnswer(p: unknown): Obj | null {
 const AGY_CHOICE = /^[A-Za-z0-9_-]{1,40}$/;
 function bindingOf(b: Obj): Obj | null {
   if (!shortText(b.providerId, 128)) return null;
-  if (onlyKeys(b, ['providerId', 'modelId'])) return shortText(b.modelId, 256) ? { providerId: b.providerId, modelId: b.modelId } : null;
-  if (b.providerId !== 'antigravity' || b.modelId !== '') return null;
+  // WHY one unknown-field check over every field a pick may have: asking it per shape would call a merely wrong pick a newer build's
+  if (!onlyKeys(b, ['providerId', 'modelId', 'effort', 'mode'])) return null;
+  const has = Object.keys(b);
+  if (has.length === 2 && has.includes('modelId')) return shortText(b.modelId, 256) ? { providerId: b.providerId, modelId: b.modelId } : null;
+  if (b.providerId !== 'antigravity' || b.modelId !== '' || has.length !== 3) return null;
   for (const key of ['effort', 'mode'] as const) {
     const v = b[key];
-    if (onlyKeys(b, ['providerId', 'modelId', key]) && typeof v === 'string' && AGY_CHOICE.test(v)) return { providerId: 'antigravity', modelId: '', [key]: v };
+    if (typeof v === 'string' && AGY_CHOICE.test(v)) return { providerId: 'antigravity', modelId: '', [key]: v };
   }
   return null;
 }
@@ -174,7 +181,7 @@ const BROWSER_ANSWERS_FOR_PEERS: readonly unknown[] = ['allow_chat', 'allow_alwa
 const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>> = {
   'session:claude-control': (p) => {
     // typing and stopping (any member that is watching may, no switch); `command` (model, clear, compact) changes host state and is refused for peers
-    if (!isClaudeControlRequest(p)) return { ok: false, refusal: 'bad-request' };
+    if (!isClaudeControlRequest(p)) { if (plain(p)) onlyKeys(p, ['kind', 'text', 'sendId', 'command', 'args', 'notice']); return { ok: false, refusal: 'bad-request' }; }   // (the call only notes a part this build does not know)
     if (p.kind === 'stop') return { ok: true, payload: { kind: 'stop' } };
     if (p.kind === 'send-text') {
       if (BAD_CONTROL.test(p.text)) return { ok: false, refusal: 'control-characters' };
@@ -252,7 +259,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     // Anything that is not one of those shapes is refused; the host's own handler still re-derives any rule from the selector, never from text a peer wrote.
     if (!p || typeof p !== 'object' || Array.isArray(p)) return { ok: false, refusal: 'bad-request' };
     const { requestId, decision, ...rest } = p as Record<string, unknown>;
-    if (Object.keys(rest).length) return { ok: false, refusal: 'bad-request' };
+    // WHY refused and said, not ignored: an extra part of an answer may LIMIT what is allowed; allowing without it would over-grant
+    if (Object.keys(rest).length || newerAnswer(decision)) return { ok: false, refusal: 'update-needed' };
     // 128 random bits = 32 hex characters at least; native asks are 'native-' prefixed, so allow that prefix (S-9)
     if (typeof requestId !== 'string' || !/^(native-)?[A-Za-z0-9_-]{22,128}$/.test(requestId)) return { ok: false, refusal: 'bad-request' };
     const answer = permissionAnswer(decision);
@@ -277,7 +285,10 @@ export const NEVER_FOR_PEERS = ['session:input', 'session:resize', 'terminal-rea
 
 export function checkPeerCall(channel: string, payload: unknown): PeerVerdict {
   const rule = Object.prototype.hasOwnProperty.call(PEER_CHANNELS, channel) ? PEER_CHANNELS[channel] : undefined;
-  return rule ? rule(payload) : { ok: false, refusal: 'not-for-peers' };
+  if (!rule) return { ok: false, refusal: 'not-for-peers' };
+  sawUnknown = false;
+  const verdict = rule(payload);
+  return !verdict.ok && sawUnknown ? { ok: false, refusal: 'update-needed' } : verdict;
 }
 
 // ---------------------------------------------------------------- 2. what a watcher cannot do

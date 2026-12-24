@@ -1,4 +1,5 @@
 // The approval row a waiting tool draws: Yes / No / Always allow and its safety-stop variants.
+import { watchWords } from '../mesh/mesh-words';
 import { fingerSized } from '../../device';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { type FloorStop } from '../../../shared/types';
@@ -171,7 +172,9 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     await respond(() => (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision)));
   }, [requestId, onAnswerNow, custom, respond]);
   // Same note in every button layout below.
-  const unconfirmedNote = failure?.refusal ? (
+  const unconfirmedNote = failure?.refusal === 'update-needed' ? (
+    <p role="alert" className="text-3xs text-fg-muted leading-relaxed">{watchWords.updateNeeded}</p>
+  ) : failure?.refusal ? (
     // MOCKUP wording: the reason is main's own short sentence.
     <p role="alert" className="text-3xs text-fg-muted leading-relaxed">That answer wasn&apos;t accepted: {failure.refusal}. Pick again and send it again.</p>
   ) : failure || answerUnconfirmed ? <UnconfirmedNote /> : null;

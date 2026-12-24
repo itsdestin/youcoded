@@ -78,6 +78,17 @@ const wrongCode = (not: string): string => {
   }
 };
 
+describe('a newer build\'s pairing messages', () => {
+  it('a field this build does not know on any message is ignored', () => {
+    const { E } = makeSet();
+    const N = newDev(E.openInvite());
+    const seen: string[] = [];
+    pipeRun(E, N, { mangle: (item) => { seen.push(tOf(item.bytes)); return [{ ...item, bytes: Buffer.from(encode({ ...(decode(item.bytes) as Record<string, never>), later: 1 })) }]; } });
+    expect(seen).toEqual(expect.arrayContaining(['reveal', 'agree']));
+    expect(N.result?.ok).toBe(true);
+  });
+});
+
 describe('typed code, honest devices, a recording pipe', () => {
   const { E, state, prompts, added, id } = makeSet();
   const inv = E.openInvite();
@@ -527,7 +538,7 @@ describe('every failed attempt costs a try, whoever caused it', () => {
     E.openInvite();
     E.onMessage('c', encode({ t: 'pake1', Y: randomBytes(5) }));
     expect(E.failureCount).toBe(1);
-    E.onMessage('c', encode({ t: 'pake1', Y: randomBytes(32), extra: 1 }));
+    E.onMessage('c', encode({ t: 'pake1', Y: 'not bytes' }));
     expect(E.failureCount).toBe(2);
     E.onMessage('nobody', randomBytes(30));
     E.onMessage('nobody', encode({ t: 'cN', mac: randomBytes(32) }));

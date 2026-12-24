@@ -105,14 +105,28 @@ describe('a device whose list lost a project', () => {
     expect(listed(list)).toEqual({}); expect(again.svc.projectShared(`${rb}-renamed`)).toBe(false);
   }, 400_000);
 
-  it('switched on again after a stop, nothing either side removed meanwhile is removed from the other', async () => {
-    const { A, B, ra, rb, lists, combine } = await pair();
-    write(ra, 'second.txt', 'from A too\n'); await combine(A, B, () => fs.existsSync(path.join(rb, 'second.txt')));
-    lists.A.off = [ra]; lists.B.off = [rb];
-    await A.svc.reconcileSyncedProjects(); await B.svc.reconcileSyncedProjects();
+  // WHY renamed: a stop is matched by folder NAME and its record is never cleared, so sharing the same-named folder again is switched off at the next look (project-stop-travels.test.ts).
+  // A renamed folder is the one way a project really is switched on again today.
+  it('switched on again after a stop, under another folder name, nothing either side removed meanwhile is removed from the other', async () => {
+    const { A, B, ra: was, rb: wasB, lists } = await pair();
+    const ra = `${was}-again`; const rb = `${wasB}-again`;
+    const combine = async (cond: () => boolean): Promise<void> => {
+      await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return cond(); }, 'the two copies combine', 120_000, 500);
+    };
+    // what syncedProjectFolders answers: the folders whose name carries a stop. Nothing below ever takes a stop back.
+    const stopped = new Set<string>();
+    const look = async (): Promise<void> => {
+      for (const [n, f] of [['A', [was, ra]], ['B', [wasB, rb]]] as const) { const here = f.filter((x) => fs.existsSync(x)); lists[n].all = here; lists[n].off = here.filter((x) => stopped.has(path.basename(x))); }
+      await A.svc.reconcileSyncedProjects(); await B.svc.reconcileSyncedProjects();
+    };
+    write(was, 'second.txt', 'from A too\n');
+    await W.until(async () => { await A.svc.sharedProject(was)?.pump(); await B.svc.sharedProject(wasB)?.pump(); return fs.existsSync(path.join(wasB, 'second.txt')); }, 'the two copies combine', 120_000, 500);
+    stopped.add('projL'); await look();
+    fs.renameSync(was, ra); fs.renameSync(wasB, rb);
     fs.rmSync(path.join(ra, 'first.txt')); fs.rmSync(path.join(rb, 'second.txt')); write(rb, 'only-b.txt', 'b\n');
-    lists.A.off = []; lists.B.off = [];
     await B.svc.shareFolder(rb); await A.svc.shareFolder(ra);
+    W.clock.jump(5_000); await look();
+    expect([A.svc.projectShared(ra), B.svc.projectShared(rb)]).toEqual([true, true]);
     const all = ['app.py', 'first.txt', 'only-b.txt', 'second.txt'];
     const names = (r: string): string[] => fs.readdirSync(r).filter((f) => !f.startsWith('.')).sort();
     const asked = async () => (await Promise.all([A, B].map(async (d) => (await d.svc.projectAttention()).some((r) => r.attention.some((x) => x.reason === 'diverged')))));
@@ -121,7 +135,7 @@ describe('a device whose list lost a project', () => {
     // nothing has been removed or added by switching on
     expect([names(ra), names(rb)]).toEqual([['app.py', 'second.txt'], ['app.py', 'first.txt', 'only-b.txt']]);
     await (who[0] ? A : B).svc.resetupProject(ID);
-    await combine(A, B, () => JSON.stringify(names(ra)) === JSON.stringify(all) && JSON.stringify(names(rb)) === JSON.stringify(all));
+    await combine(() => JSON.stringify(names(ra)) === JSON.stringify(all) && JSON.stringify(names(rb)) === JSON.stringify(all));
   }, 400_000);
 
   it('a stop record that cannot be read: nothing comes back by itself at that start', async () => {

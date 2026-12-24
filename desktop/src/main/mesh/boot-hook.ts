@@ -291,7 +291,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     started = svc;
     await svc.start();
     // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
-    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), retry: (f) => svc.retryProject(f) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); stopProjects = () => sp.setDeviceSyncProjects(null); }
+    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f), reconcile: () => svc.reconcileSyncedProjects(), failing: () => svc.failingProjects(), retry: (f) => svc.retryProject(f), stop: (f, everywhere) => svc.stopFolder(f, everywhere) }); svc.onFailingSaves = () => sp.notifyProjectsChanged(); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');

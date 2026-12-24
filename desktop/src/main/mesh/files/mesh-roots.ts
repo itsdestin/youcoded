@@ -10,16 +10,19 @@ const MARKER = path.join('.youcoded', 'mesh-files', 'owner');
 const foldsNames = (): boolean => process.platform === 'win32' || process.platform === 'darwin';
 const key = (p: string): string => { const r = path.resolve(p); return foldsNames() ? r.toLowerCase() : r; };
 
-const roots = new Set<string>();
+const roots = new Map<string, string>(); // compared form → the folder as given
 /** The service tells this about every folder it shares (the real folder) and every one it stops sharing. */
-export function setMeshRoot(real: string, on: boolean): void { if (on) roots.add(key(real)); else roots.delete(key(real)); }
+export function setMeshRoot(real: string, on: boolean): void { if (on) roots.set(key(real), real); else roots.delete(key(real)); }
 
 const sep = path.sep;
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+/** Is exactly this folder one the mesh shares right now? */
+export const isMeshRoot = (p: string): boolean => roots.has(key(p));
+export const meshRootPaths = (): string[] => [...roots.values()];
 /** Equal, inside, or a parent of any folder the mesh shares right now (compared as text, no disk). */
 export function overlapsMeshRoot(p: string): boolean {
   const k = key(p);
-  for (const r of roots) if (inside(k, r) || inside(r, k)) return true;
+  for (const r of roots.keys()) if (inside(k, r) || inside(r, k)) return true;
   return false;
 }
 

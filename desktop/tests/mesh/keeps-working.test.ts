@@ -98,7 +98,7 @@ describe('first pairing with an old chat both devices already had', () => {
         for (const d of [A, B]) {
           const h = d.svc.sendHeld(CHAT);
           if (h === null) continue;
-          muted.push(`${d.name}:${h}`);
+          muted.push(`${d.name}:${h.why}`);
           const dec = await (d.svc as unknown as { hostChange: { decision(c: string): Promise<{ main: string; versions: Record<string, { host: unknown }> }> } }).hostChange.decision(CHAT);
           if (typeof dec.versions[dec.main]?.host !== 'string') early.push(d.name);
         }
@@ -109,7 +109,7 @@ describe('first pairing with an old chat both devices already had', () => {
       await A.svc.chatFeedPoke(); await B.svc.chatFeedPoke();
       for (let i = 0; i < 200; i++) { await W.elapse(500, 500); await look(); }
       expect(early, 'muted before it was settled').toEqual([]);
-      expect(muted).toEqual([expect.stringMatching(/^[AB]:$/)]);
+      expect(muted).toEqual([expect.stringMatching(/^[AB]:closed$/)]);
     }, 180_000);
   }
 });

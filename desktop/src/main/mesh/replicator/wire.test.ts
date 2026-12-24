@@ -31,6 +31,12 @@ describe('replicator wire: round trips', () => {
     expect(parseIntrosBody(via(introBodyOf(intro)))).toEqual([intro]);
     expect(() => parseIntrosBody(via(introsBodyOf(Array.from({ length: MAX_INTROS_PER_FRAME + 1 }, () => intro))))).toThrow();
   });
+  it('a chat state or chat kind a newer build added leaves out that line only', () => {
+    const head = (state: string) => ({ version: v, lines: 9, hash: h32(), conversationHash: h32(3), stamp: 2, state: state as 'ok' });
+    expect(parseHeadsBody(via(headsBodyOf({ page: 0, of: 1, ask: false, heads: [head('ok'), head('frozen'), head('damaged')] }))).heads.map((h) => h.state)).toEqual(['ok', 'damaged']);
+    const intro = { version: v, chatId: 'chat-1', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9), nonce: null, sig };
+    expect(parseIntrosBody(via(introsBodyOf([{ ...intro, runtime: 'later' as 'native' }, intro])))).toEqual([intro]);
+  });
   it('every signed statement covers a different label, so one signature can never stand in for another kind', () => {
     const msgs = [headMessage(v, 5, h32()), ackMessage(Buffer.alloc(16, 1), v, 5, h32())];
     expect(msgs[0].equals(msgs[1])).toBe(false);
@@ -44,8 +50,8 @@ describe('replicator wire: round trips', () => {
 
 describe('replicator wire: hostile lines bodies are refused', () => {
   const ok = { v, from: 0, lines: [line('x')], head: { lines: 1, hash: h32(), sig } };
-  it('an unknown field, a missing field, wrong sizes and a head that is not from + count are all refused', () => {
-    refuses(() => parseLinesBody(via({ ...ok, extra: 1 })));
+  it('a newer field is ignored', () => { expect(parseLinesBody(via({ ...ok, extra: 1 }))).not.toHaveProperty('extra'); });
+  it('a missing field, wrong sizes and a head that is not from + count are all refused', () => {
     refuses(() => parseLinesBody(via({ ...ok, v: undefined } as never)));
     refuses(() => parseLinesBody(via({ ...ok, head: { ...ok.head, hash: Buffer.alloc(31) } })));
     refuses(() => parseLinesBody(via({ ...ok, head: { ...ok.head, sig: Buffer.alloc(63) } })));
@@ -69,7 +75,6 @@ describe('replicator wire: hostile lines bodies are refused', () => {
     refuses(() => parseLinesBody(part({ index: 0, of: 2, total: 10 }))); // total too small for two parts
     refuses(() => parseLinesBody(part({ index: 0, of: 2, total: 2 * PART_BYTES + 1 }))); // total too large for two parts
     refuses(() => parseLinesBody(part({ index: 0, of: 2, total: PART_BYTES + 5 }, 2))); // a part carries exactly one chunk
-    refuses(() => parseLinesBody(part({ index: 0, of: 2, total: PART_BYTES + 5, x: 1 })));
   });
 });
 
@@ -79,7 +84,7 @@ describe('replicator wire: the other parsers refuse hostile shapes', () => {
     refuses(() => parseHeadsBody(via({ page: 1, of: 1, ask: false, heads: [] })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 0, ask: false, heads: [] })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: 1, heads: [] } as never)));
-    refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: [{ ...e, state: 'fine' }] })));
+    refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: [{ ...e, state: 7 }] })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: Array.from({ length: 2001 }, () => e) })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: [{ ...e, stamp: 2 ** 33 }] })));
   });
