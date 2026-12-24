@@ -101,7 +101,7 @@ export function parseBody(kind: string, body: unknown): Body {
         return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000) };
       case K_result: onlyKeys(m, ['callId', 'ok', 'refusal', 'json'], kind);
         if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
-        return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json', 300_000) }) };
+        return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json') }) };
       case K_status: onlyKeys(m, ['version', 'hostEntry', 'json'], kind);
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), json: jsonText(m.json, 'json', MAX_STATUS_JSON) };
       case K_term: onlyKeys(m, ['version', 'on', 'ack', 'full'], kind);

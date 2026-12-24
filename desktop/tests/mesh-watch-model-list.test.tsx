@@ -23,7 +23,7 @@ function mount(provider: 'native' | 'antigravity' = 'native') {
   };
   const onClose = vi.fn();
   render(<ModelPickerPopup open onClose={onClose} sessionId="w1" currentModel={null} onSelectModel={vi.fn()} sendPtyCommand={vi.fn(() => true)} provider={provider} />);
-  return { onClose };
+  return { onClose, watchCall: (window as any).claude.mesh.watchCall as ReturnType<typeof vi.fn> };
 }
 
 describe('the model list of a chat another device runs', () => {
@@ -38,6 +38,17 @@ describe('the model list of a chat another device runs', () => {
     mount('antigravity');
     expect(await screen.findByText('Their Model')).toBeInTheDocument();
     expect(screen.queryByText('My Model')).toBeNull();
+  });
+  it('asks again when the answer does not arrive', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      watch('live');
+      const { watchCall } = mount();
+      watchCall.mockResolvedValueOnce({ ok: false, reason: 'no-answer' });
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(await screen.findByText('Their Model')).toBeInTheDocument();
+      expect(watchCall.mock.calls.filter((c) => c[1] === 'models:available').length).toBeGreaterThan(1);
+    } finally { vi.useRealTimers(); }
   });
   it('closes when that device is off', async () => {
     watch('live');
