@@ -60,6 +60,7 @@ const ROWS: Table = {
   'mesh:delete-second-version': second,
   'mesh:move-facts': move,
   'mesh:move-chat': move,
+  'mesh:cancel-move': { full: { chatId: 'c', version: 'v', sessionId: 's' }, other: { chatId: 'c2', version: 'v2', sessionId: 's2' } },
   'mesh:new-chat-offer': device,
   'mesh:new-chat-start': { full: { device: 'd', request: 'r', wish }, other: { device: 'd2', request: 'r2', wish: { ...wish, model: 'opus' } } },
   // a pasted picture travels as bytes; a file travels as its path (and only when there are no bytes)
