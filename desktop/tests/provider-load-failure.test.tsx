@@ -38,7 +38,8 @@ describe('new-session form when the model lists will not load', () => {
 it('lists a model that finished downloading while the form was open, so it can be started', async () => {
   let progress: (p: { state: string }) => void = () => {};
   const model = { id: 'tiny', providerId: 'local', label: 'Tiny' };
-  const catalog = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([model]);
+  let downloaded = false;
+  const catalog = vi.fn(async () => (downloaded ? [model] : []));
   (globalThis as any).window.claude = {
     capabilities: DESKTOP_WINDOW_CAPABILITIES,
     native: { supported: true },
@@ -53,8 +54,11 @@ it('lists a model that finished downloading while the form was open, so it can b
     return <div data-testid="form">{nb.nativeCreateBlocked ? 'blocked' : 'can start'}</div>;
   }
   render(<Form />);
-  await waitFor(() => expect(catalog).toHaveBeenCalledTimes(1));
+  // The form reads the lists again by itself for a model they don't hold; that must not unblock it.
+  await waitFor(() => expect(catalog).toHaveBeenCalledTimes(2));
+  await act(async () => {});
   expect(screen.getByTestId('form').textContent).toBe('blocked');
+  downloaded = true;
   act(() => progress({ state: 'done' }));
   await waitFor(() => expect(screen.getByTestId('form').textContent).toBe('can start'));
 });

@@ -6,9 +6,8 @@ import {
 } from './auto-check';
 import { isAppGenerated } from './compaction';
 import { typedPart } from '../../shared/specialist-retry-message';
-import { DECLINED_RESULT } from '../../shared/declined-result';
-
-const STOPPED_BY_CHECK = 'Not run. The automatic check stopped this:';
+import { isDeclinedResult } from '../../shared/declined-result';
+import { checkStoppedResult, checkStopReason } from '../../shared/tool-result-words';
 
 /** Quoted passages (web page, file, chat) and a recording's written copy are not words the person typed. */
 function ownWords(text: string): string {
@@ -29,6 +28,9 @@ function typedWords(m: ModelMessage): string {
 export function personWords(history: readonly ModelMessage[]): string[] {
   return history.map(typedWords).filter(Boolean);
 }
+
+/** The card's sentence; its title is the question. */
+const askNote = (reason: string) => `Full auto stopped to ask you. ${reason.replace(/^./, (c) => c.toUpperCase())}`;
 
 const YES = /^\s*(y|yes|yeah|yep|yup|sure|ok|okay|please|do (it|that|so)|go (ahead|for it)|sounds good|that works|perfect|great|alright|approved|confirm(ed)?|proceed)\b/i;
 
@@ -64,8 +66,8 @@ export function recentActions(history: readonly ModelMessage[], beforeCallId: st
         const call = open.get(part.toolCallId);
         const value = (part.output as { value?: unknown }).value;
         if (!call || typeof value !== 'string') continue;
-        if (value === DECLINED_RESULT) call.refused = 'the person said no';
-        else if (value.startsWith(STOPPED_BY_CHECK)) call.refused = 'stopped by this check';
+        if (isDeclinedResult(value)) call.refused = 'the person said no';
+        else if (checkStopReason(value) !== null) call.refused = 'stopped by this check';
       }
     }
     if (m.role !== 'assistant' || typeof m.content === 'string') continue;
@@ -118,23 +120,23 @@ export class AutoCheckGate {
         return { kind: 'run' };
       }
       if (verdict.kind !== 'block') {
-        return { kind: 'ask', note: verdict.why === 'unseen' ? 'The automatic check could not see the whole script this runs.'
-          : 'The automatic check could not judge this one.' };
+        return { kind: 'ask', note: verdict.why === 'unseen' ? askNote('The script this runs couldn’t be read first.')
+          : askNote('This one couldn’t be checked first.') };
       }
       reason = verdict.reason;
     }
-    if (options.answering) return { kind: 'ask', note: `The automatic check wants your OK: ${reason}` };
+    if (options.answering) return { kind: 'ask', note: askNote(reason) };
     this.inRow += 1;
     this.total += 1;
     if (this.inRow >= MAX_BLOCKS_IN_A_ROW || this.total >= MAX_BLOCKS_PER_CHAT) {
       if (this.total >= MAX_BLOCKS_PER_CHAT) this.total = 0;
       this.inRow = 0;
-      return { kind: 'ask', note: `The automatic check has stopped several actions. This one: ${reason}` };
+      return { kind: 'ask', note: askNote(reason) };
     }
     this.stopped.set(key, reason);
     return {
       kind: 'blocked',
-      text: `${STOPPED_BY_CHECK} ${reason} Do not work around it. Find a safer way, or tell the user what you need; if they ask for it in their own words it can run.`,
+      text: checkStoppedResult(reason),
     };
   }
 }

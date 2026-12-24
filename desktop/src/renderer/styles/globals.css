@@ -9,7 +9,7 @@
 @import "./phone-density.css"; /* Phone-width chat spacing. */
 @import "./keyboard.css"; @import "./terminal-scrollbar.css"; /* Empty-chat hint above the keyboard; the terminal's scroll bar. */
 @import "./input-bar.css"; /* Message box hint on one line. */
-@import "./brand.css"; /* Logo and setup's brand surface. */ @import "./send-note.css"; /* The not-sent note inside a sent bubble. */
+@import "./ask-card.css"; @import "./brand.css"; /* Logo and setup's brand surface. */ @import "./send-note.css"; /* The not-sent note inside a sent bubble. */
 
 @source "../../";
 

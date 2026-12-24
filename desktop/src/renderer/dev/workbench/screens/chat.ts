@@ -3,6 +3,8 @@ import type { ScreenEntry } from './types';
 
 const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['chat', ...tags] });
 
+const STEPS_ROW = 'Edited 2 files, tested twice and pushed to master';
+
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
   // The copy button on a finished reply: under the pointer on a computer, always there (faint) on a phone.
@@ -44,7 +46,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#phone-reconnecting', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', platform: 'android', conversation: 'reconnecting' } },
   { ...chat('chat#phone-slow', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' } },
   { ...chat('chat#phone-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote' } },
-  { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {} },
+  { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {}, sameAs: { name: 'chat#reply-copy-phone', why: 'The plain phone chat, kept under both names for the decks that point at them.' } },
   { ...chat('chat#top-menu', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' }, sameAs: { name: 'chat#phone', why: 'since the build the phone bar IS the phone screen; kept under this name for the phone-menu decks' } },
   { ...chat('chat#phone-unreachable', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, waitMs: 16_000 },
   { ...chat('chat#phone-catching-up', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', conversation: 'restoring' } },
@@ -52,7 +54,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#remote-reconnecting-wide', 'view'), session: 'wb-1', params: { connection: 'remote', conversation: 'reconnecting' } },
   { ...chat('chat#held-message-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-cc' } },
   { ...chat('chat#messages-workflow-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' } },
-  { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'] },
+  { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions, messaged another session and ran a work', 'Ran a workflow · release-checks'] },
   { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a specialist and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' } },
   // Typeset formulas (fixtures/bubbles/maths.jsonl): inline, display, in a table, a wide one and a broken one.
@@ -83,6 +85,7 @@ export const CHAT: readonly ScreenEntry[] = [
   ...(['here', 'about', 'not-here', 'unknown', 'unsaved', 'maybe-charged'] as const).map((k) => ({ ...chat(`chat#media-sound-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-sound-${k}` } })),
   ...(['approve-sound', 'approve-sound-openrouter', 'no-provider-sound'] as const).map((k) => ({ ...chat(`chat#media-ask-${k}`, 'view'), session: 'wb-1', params: { mediaAsk: k } })),
   { ...chat('chat#media-ask-approve-sound-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve-sound', platform: 'android' } },
+  ...(['', '-makers'] as const).map((open) => ({ ...chat(`chat#media-ask-approve-video-phone${open}`, 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve-video', platform: 'android' }, ...(open ? { open: ['Who makes it'] } : {}) })),
   { ...chat('chat#media-sound-playing', 'view'), session: 'wb-2', params: { seed: 'bubbles-media-sound-here', soundDemo: 'playing' }, open: ['Play'] },
   { ...chat('chat#media-sound-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android' } },
   { ...chat('chat#media-sound-phone-playing', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android', soundDemo: 'playing' }, open: ['Play'] },
@@ -290,13 +293,12 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#web-visit', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-web-visit-approval', latency: '150' } },
   ...['curl-download', 'curl-upload', 'npm-install'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
   { ...chat('chat#grant-curl-redirect', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow'] },
-  { ...chat('chat#grant-curl-redirect-site', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow', 'Always allow downloads from example.com only'] },
-  ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow', 'Each part on its own'] })),
+  ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
   // A delete waiting for a Yes: the command and the warning are on the closed card.
   { ...chat('chat#delete-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' } },
   { ...chat('chat#delete-ask-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#edit-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
-  { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow', 'Files in src/components'] },
+  { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow'] },
   // Full auto's automatic check stopping to ask, with its reason.
   { ...chat('chat#check-stop', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' } },
   { ...chat('chat#check-stop-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' }, open: ['Always allow'] },
@@ -317,6 +319,35 @@ export const CHAT: readonly ScreenEntry[] = [
       ...(phase === 'ready' ? {} : { mark: `chat/native-startup-${phase}` }) },
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
+  // One request of every other kind, and three waiting at once.
+  ...['count', 'long', 'loop', 'secret', 'outside', 'hire', 'service', 'password'].flatMap((k) => [false, true].map((phone) => ({
+    ...chat(`chat#ask-${k}${phone ? '-phone' : ''}`, 'view', 'approval', ...(phone ? ['narrow'] : [])), session: 'wb-2',
+    ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: `bubbles-ask-${k}`, latency: '150', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
+  }))),
+  // A long command nobody described, and Claude Code's own offer on a file change.
+  ...['undescribed', 'edit-cc'].map((k) => ({ ...chat(`chat#ask-${k}`, 'view', 'approval'), session: k === 'edit-cc' ? 'wb-1' : 'wb-2', params: { seed: `bubbles-ask-${k}`, latency: '150' } })),
+  { ...chat('chat#ask-undescribed-command', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-ask-undescribed', latency: '150' }, open: ['Show the command'] },
+  { ...chat('chat#ask-undescribed-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-ask-undescribed', latency: '150' }, viewport: { width: 390, height: 844 } },
+  { ...chat('chat#ask-no', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-ask-count', latency: '150' }, open: ['No'] },
+  // A reply's steps: the closed row, the opened list, one opened step, and a list still being added to.
+  ...([['', []], ['-open', [STEPS_ROW, 'Build the site and check its size Failed']], ['-command', [STEPS_ROW, 'Build the site and check its size Failed', '# 48 lines of output']]] as Array<[string, string[]]>).flatMap(([k, open]) => [false, true].map((phone) => ({
+    ...chat(`chat#steps${k}${phone ? '-phone' : ''}`, 'view', ...(phone ? ['narrow'] : [])), session: 'wb-2', open,
+    ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: 'bubbles-steps', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
+  }))),
+  ...[false, true].map((phone) => ({
+    ...chat(`chat#steps-service${phone ? '-phone' : ''}`, 'view', ...(phone ? ['narrow'] : [])), session: 'wb-2', open: ['Read a file and used Calendar', 'Calendar: Create Event · Recipe site review 1s'],
+    ...(phone ? { viewport: { width: 390, height: 844 } } : {}), params: { seed: 'bubbles-steps-service', ...(phone ? { platform: 'android' } : {}) } as Record<string, string>,
+  })),
+  { ...chat('chat#steps-reasoned', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-reasoned' }, open: ['Reasoned'] },
+  { ...chat('chat#steps-running', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-running' } },
+  { ...chat('chat#steps-working', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-working' }, open: ['Running the tests (+60 completed)'] },
+  { ...chat('chat#steps-check-stopped', 'view'), session: 'wb-2', params: { seed: 'bubbles-check-stopped-step' }, open: ['Upload the budget spreadsheet Blocked'] },
+  { ...chat('chat#steps-single', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-single' }, open: ['Failed Ran a command · "Build the site and check its size"', '# 48 lines of output'] },
+  { ...chat('chat#steps-denied', 'view'), session: 'wb-2', params: { seed: 'bubbles-steps-denied' }, open: ['Delete dist Permission denied'] },
+  { ...chat('chat#trust-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-trust-cc' } },
+  { ...chat('chat#theme-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-theme-cc' } },
+  { ...chat('chat#login-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-login-cc' } },
+  { ...chat('chat#login-cc-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-login-cc', platform: 'android' } },
   // Plan first: the chip tapped round to Plan, with the assistant's plan waiting.
   { ...chat('chat#plan-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-plan-native' }, open: ['ASK FIRST', 'AUTO EDIT'] },
   { ...chat('chat#plan-native-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-plan-native', platform: 'android' }, open: ['ASK', 'EDIT'] },

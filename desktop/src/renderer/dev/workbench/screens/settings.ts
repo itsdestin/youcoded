@@ -154,7 +154,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }], escapeStepsBack: PHONE_BACK },
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   // The editor. The buttons sit under the tier rows, so scroll to them first.
-  { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   { ...settings('settings/assistant/specialists#new', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist'], escapeStepsBack: 'Escape closes the new-specialist form; the window stays' },
   { ...settings('settings/assistant/specialists#edit', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Edit'], escapeStepsBack: 'Escape closes the specialist form; the window stays' },
   { ...settings('settings/assistant/specialists#delete-confirm', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Delete'] },

@@ -300,6 +300,8 @@ export type SubagentSegment =
       denyListed?: boolean;
       external?: boolean;
       floorStop?: FloorStop;
+      /** Claude Code asks: a danger the card shows. Never decides anything (main/ask-risk.ts). */
+      risk?: FloorStop;
       checkNote?: string;
       permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       chainsHonoured?: boolean;
@@ -467,6 +469,8 @@ export interface ToolCallState {
   external?: boolean;
   /** Forced by a floor below every rule: "Always allow" hidden; the Full auto stop band names it. */
   floorStop?: FloorStop;
+  /** Claude Code asks: a danger the card shows. Never decides anything (main/ask-risk.ts). */
+  risk?: FloorStop;
   /** Why Full auto's automatic check asked; the stop card shows it. */
   checkNote?: string;
   /** This command's sudo waits for the password: `status` is 'awaiting-approval' meanwhile. No top-level
@@ -499,6 +503,9 @@ export interface ToolCallState {
   answerPending?: { requestId: string; inFlight: boolean };
   /** Restored after an answer got no reply: says so and stays answerable. */
   answerUnconfirmed?: boolean;
+  /** Epoch ms of the call (moved to the Yes when one was needed) and of its result. */
+  startedAt?: number;
+  endedAt?: number;
   response?: string;
   error?: string;
   /** Set when the tool result carries a structuredPatch (Edit/MultiEdit). */

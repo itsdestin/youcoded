@@ -1,0 +1,7 @@
+{"type": "user_message", "text": "clean up the recipe site"}
+{"type": "tool_use", "id": "q1", "name": "Bash", "input": {"command": "npm install", "description": "Install the site’s packages"}}
+{"type": "permission_request", "tool_use_id": "q1", "requestId": "native-q1", "permissionMode": "ask", "denyListed": false}
+{"type": "tool_use", "id": "q2", "name": "Edit", "input": {"file_path": "src/menu.ts", "old_string": "a", "new_string": "b"}}
+{"type": "permission_request", "tool_use_id": "q2", "requestId": "native-q2", "permissionMode": "ask", "denyListed": false}
+{"type": "tool_use", "id": "q3", "name": "Bash", "input": {"command": "npm test", "description": "Run every test"}}
+{"type": "permission_request", "tool_use_id": "q3", "requestId": "native-q3", "permissionMode": "ask", "denyListed": false}

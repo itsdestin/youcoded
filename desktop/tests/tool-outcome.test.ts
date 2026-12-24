@@ -46,12 +46,12 @@ describe('toolOutcome', () => {
 });
 
 describe('group headline counts the same outcomes', () => {
-  it('a helper that failed after launch is "failed", not completed', () => {
+  it('a helper that failed after launch is not counted as completed, and the line leaves failures to the icon and the list', () => {
     const tools = [
       card({ toolUseId: 'a', ccBackground: { taskId: 'a', status: 'running' } }),
       card({ toolUseId: 'b', ccBackground: { taskId: 'b', status: 'failed' } }),
       card({ toolUseId: 'c', ccBackground: { taskId: 'c', status: 'completed' } }),
     ];
-    expect(buildToolGroupHeadline(tools)).toContain('1 completed, 1 failed');
+    expect(buildToolGroupHeadline(tools)).toBe('Running a specialist (+1 completed)');
   });
 });

@@ -1,8 +1,8 @@
-// The pieces of an "ask an outside agent" card: what a Yes covers (the hand-off and each step it asks about) and
+// The pieces of an "ask an outside agent" card: what a Yes covers (each step it asks about) and
 // how a failed run reads. The card itself is the helper card (ToolBody's AgentView).
 import { useState } from 'react';
 import type { ToolCallState } from '../../../shared/types';
-import { isLinkedStopped, linkedAgentName, stripAgentFrame } from '../../../shared/linked-agents';
+import { isLinkedStopped, stripAgentFrame } from '../../../shared/linked-agents';
 import { asString } from '../../utils/tool-input';
 import { ErrorState } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
@@ -32,21 +32,6 @@ export function AgentStepDetails({ tool }: { tool: ToolCallState }) {
       {details && <Exact label="Details" text={details} />}
       {tool.response && tool.status === 'complete' && <Exact label="Result" text={tool.response} />}
       {tool.error && <Exact label="Error" text={tool.error} />}
-    </div>
-  );
-}
-
-/** Before a hand-off starts: who gets it, what that means, and the whole task. */
-export function LinkedConsentBlock({ tool, folder }: { tool: ToolCallState; folder?: string }) {
-  const name = linkedAgentName(asString(tool.input.agent));
-  return (
-    <div className="px-3 pb-2">
-      <div className="rounded-lg border border-edge bg-inset/40 px-3 py-2 text-xs space-y-1.5" data-testid="linked-agent-consent">
-        <p className="text-fg-2">
-          {name} runs on the computer with its own settings and safety rules{folder ? `, in ${folder}` : ''}. It may read, change or run things without asking.
-        </p>
-        <Exact label="Task" text={asString(tool.input.prompt)} />
-      </div>
     </div>
   );
 }

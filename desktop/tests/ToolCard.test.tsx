@@ -85,39 +85,39 @@ describe('an answer with no reply', () => {
   });
 
   describe('question card — same rule', () => {
-    it('a Submit that got no reply is not marked expired, and says it could not be confirmed', async () => {
+    it('a Send that got no reply is not marked expired, and says it could not be confirmed', async () => {
       respond.mockRejectedValue(TIMEOUT);
       renderCard(questionAsk());
-      fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('radio', { name: /^Blue/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
       expect(await screen.findByText(/couldn.t confirm/i)).toBeInTheDocument();
       expect(expiredWasBroadcast()).toBe(false);
     });
-    it('a Dismiss that got no reply says it could not be confirmed', async () => {
+    it('a Skip that got no reply says it could not be confirmed', async () => {
       respond.mockRejectedValue(TIMEOUT);
       renderCard(questionAsk());
-      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Skip the questions' }));
 
       expect(await screen.findByText(/couldn.t confirm/i)).toBeInTheDocument();
       expect(expiredWasBroadcast()).toBe(false);
     });
-    it('a Submit the host says is already closed still expires', async () => {
+    it('a Send the host says is already closed still expires', async () => {
       respond.mockResolvedValue(false);
       renderCard(questionAsk());
-      fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('radio', { name: /^Blue/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
       await waitFor(() => expect(expiredWasBroadcast()).toBe(true));
     });
-    it('a second Submit clears the "couldn\'t confirm" line while it is in flight (code review F8)', async () => {
+    it('a second Send clears the "couldn\'t confirm" line while it is in flight (code review F8)', async () => {
       respond.mockRejectedValueOnce(TIMEOUT).mockReturnValueOnce(new Promise(() => {}));
       renderCard(questionAsk());
-      fireEvent.click(screen.getByRole('button', { name: /^Blue/ }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('radio', { name: /^Blue/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
       expect(await screen.findByText(/couldn.t confirm/i)).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
       await waitFor(() => expect(screen.queryByText(/couldn.t confirm/i)).toBeNull());
     });
   });
@@ -141,8 +141,7 @@ describe('a stray Enter', () => {
     ...over,
   } as ToolCallState);
 
-  // The command from the reported screenshot — it yields two grant widths, so
-  // Always allow routes through the confirm.
+  // It yields two grant widths, so Always allow opens a menu.
   const bashAsk = () => nativeAsk({
     toolName: 'Bash',
     input: { command: 'python3 scripts/ui-review/review-cards.py serve docs/x.json --no-build --port 4791 --timeout 180' },
@@ -163,10 +162,10 @@ describe('a stray Enter', () => {
   const pressEnterOnBody = () => fireEvent.keyDown(document.body, { key: 'Enter' });
 
   describe('a permission card in a chat that is not on screen', () => {
-    it('ignores Enter — no confirm opens on a Bash ask', () => {
+    it('ignores Enter — no menu opens on a Bash ask', () => {
       mount(bashAsk(), false);
       pressEnterOnBody();
-      expect(screen.queryByText(/Always allow this/)).toBeNull();
+      expect(screen.queryByRole('menuitem')).toBeNull();
       expect(respondToPermission).not.toHaveBeenCalled();
     });
 
@@ -223,7 +222,8 @@ describe('a stray Enter', () => {
       mount(bashAsk(), true);
       fireEvent.keyDown(document.body, { key: 'ArrowRight' });
       pressEnterOnBody();
-      expect(screen.queryByText(/Always allow this/)).not.toBeNull();
+      expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(1);
+      expect(respondToPermission).not.toHaveBeenCalled();
     });
   });
 
@@ -261,7 +261,7 @@ describe('a stray Enter', () => {
 });
 
 /** The Always-allow confirm on deny-listed tools:
- *  1. "Nevermind, allow once" SENDS a plain allow, not just closes.
+ *  1. "Just this once" SENDS a plain allow, not just closes.
  *  2. It promises no Settings undo: there is no UI to remove a remembered rule. */
 describe('Always-allow on a deny-listed tool', () => {
   const respondToPermission = vi.fn().mockResolvedValue(true);
@@ -304,21 +304,19 @@ expect(screen.getByText(/Always allow this exact command/)).toBeTruthy();
 
     it('states the project-scoped consequence (copy shared with the full-auto stop)', () => {
       renderConfirm();
-      expect(
-        screen.getByText("This can delete files or change published code, and you won't be asked again in this project."),
-      ).toBeTruthy();
+      expect(screen.getByText(/can delete files or change published code\. You won't be asked again in this project\./)).toBeTruthy();
     });
 
     it('echoes the exact command the remembered rule will store', () => {
       renderConfirm();
       // harness-session.ts persists input.command verbatim as the rule pattern;
       // showing anything else would misstate the grant.
-      expect(screen.getByText('git worktree remove ../wt-grep && git branch -D fix/grep')).toBeTruthy();
+      expect(screen.getByTestId('ask-command').textContent).toContain('git worktree remove ../wt-grep && git branch -D fix/grep');
     });
 
-    it('"Nevermind, allow once" sends a plain allow and remembers nothing', async () => {
+    it('"Just this once" sends a plain allow and remembers nothing', async () => {
       renderConfirm();
-      fireEvent.click(screen.getByRole('button', { name: 'Nevermind, allow once' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Just this once' }));
       await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
       const [, decision] = respondToPermission.mock.calls[0];
       expect(decision).toEqual({ decision: { behavior: 'allow' } });

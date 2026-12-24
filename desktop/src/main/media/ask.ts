@@ -1,6 +1,7 @@
 // The media money card: the `media-ask` session fact, ONE open ask per chat (rest queued), cleared on every way out.
 // Security: an answer is only a choice among what main offered; a renderer's price, maker list or limit is never read.
 // Answers are idempotent by ask id: two windows may press at once.
+import { cleanNote } from '../../shared/declined-result';
 import { randomUUID } from 'crypto';
 import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact } from '../../shared/media-types';
 
@@ -8,7 +9,7 @@ const MEDIA_ASK_TIMEOUT_MS = 10 * 60_000;
 
 export type WithdrawReason = 'abort' | 'stop' | 'transcript' | 'exit';
 export type AskOutcome =
-  | { kind: 'answered'; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }
+  | { kind: 'answered'; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number; note?: string }
   | { kind: 'skipped' }
   | { kind: 'timeout' }
   | { kind: 'withdrawn'; reason: WithdrawReason };
@@ -146,6 +147,8 @@ export class MediaAsks {
     if (e.notice) { this.finish(sessionId, e, { kind: 'answered', choice: 'decline' }); return { ok: true }; }
     const kind = e.spec.fact.kind;
     const out: Extract<AskOutcome, { kind: 'answered' }> = { kind: 'answered', choice };
+    const note = choice === 'decline' ? cleanNote(req.note) : undefined;
+    if (note) out.note = note;
     if (choice !== 'decline') {
       if (kind === 'limit') {
         if (choice !== 'approve') return { ok: false, error: 'not offered on this card' };

@@ -1,30 +1,25 @@
-// The AskUserQuestion card: pick or type an answer to each question, then Submit or Dismiss.
-import { fingerSized } from '../../device';
+// The question form: one question a page, with Back, a box for the person's own words, the count and Next on one line.
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ToolCallState } from '../../../shared/types';
-import { Button, Textarea } from '../ui';
+import { Button, CheckboxMark, CloseButton, Textarea } from '../ui';
+import { BackIcon } from '../Icons';
 import { isTypingTarget, isInteractiveTarget, keepTypedTextOnEsc } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
-import { useCompactSurface } from '../../state/compact-surface-context';
-import { AskQuestionCompact } from '../AskQuestionCompact';
-import { normalizeQuestions, OTHER, OTHER_LABEL, OTHER_DESCRIPTION, textPlaceholder } from '../ask-question-normalize';
+import { useAskQueuePlace } from '../ask-card/queue-context';
+import { normalizeQuestions, OWN_WORDS } from '../ask-question-normalize';
 import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond';
 
-// --- AskUserQuestion UI ---
-// Claude Code's AskUserQuestion tool sends 1-4 multiple-choice questions.
-// Unlike regular tools (allow/deny), we must collect the user's selections
-// and return them via updatedInput.answers so Claude gets the actual answer.
+// The answers go back through `updatedInput`. Words typed with nothing picked ARE the answer; typed beside a single
+// pick they ride along as a note; with several picks allowed they join the list.
 
-// Each question gets an "Other" row plus one text box: "Explain…" when Other is picked (the text IS the answer,
-// required), "Add a note…" when a listed option is (optional steering). The sentinel is an internal selection key
-// that never reaches the model.
-
-export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
+export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFailed }: {
   tool: ToolCallState;
   requestId: string;
   onResponded?: () => void;
   onFailed?: () => void;
+  /** A specialist's own question names it. */
+  asker?: string;
 }) {
   // Fix: render (and echo back) the NORMALIZED questions, never the raw input —
   // see normalizeQuestions. Memoized so the array identity is stable for
@@ -40,21 +35,19 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
   const [text, setText] = useState<Record<string, string>>({});
   const textRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const cardRef = useRef<HTMLDivElement>(null);
+  const place = useAskQueuePlace();
+  const [page, setPage] = useState(0);
+  const at = Math.min(page, questions.length - 1);
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   const unconfirmed = failure !== null;
-  // Track which question is "active" for keyboard nav, and which option is focused
   const [focusedOption, setFocusedOption] = useState(0);
-  // The buddy's small window draws this card one question at a time (AskQuestionCompact).
-  const compact = useCompactSurface();
 
-  const allAnswered = questions.every((q, qi) => {
-    const sel = answers[keyFor(q.question, qi)];
-    if (!sel || sel.size === 0) return false;
-    // "Other" with nothing typed is not an answer yet — Submit stays off until
-    // the user explains, so the model never receives an empty "own answer".
-    if (sel.has(OTHER) && !(text[keyFor(q.question, qi)] ?? '').trim()) return false;
-    return true;
-  });
+  const answered = (qi: number) => {
+    const key = keyFor(questions[qi].question, qi);
+    const sel = answers[key];
+    return !!sel?.size || !!(text[key] ?? '').trim();
+  };
+  const allAnswered = questions.every((_q, qi) => answered(qi));
 
   const handleSelect = useCallback((key: string, label: string, multiSelect: boolean) => {
     setAnswers(prev => {
@@ -65,25 +58,18 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
         if (next.has(label)) next.delete(label);
         else next.add(label);
       } else {
-        // Replace for single-select
+        // A second press takes the pick back, so the typed words can stand alone.
+        const had = next.has(label);
         next.clear();
-        next.add(label);
+        if (!had) next.add(label);
       }
       return { ...prev, [key]: next };
     });
-    // Picking Other is an invitation to type — put the cursor in the box so the
-    // user doesn't have to click twice. (Deselecting Other leaves focus alone.)
-    if (label === OTHER) {
-      requestAnimationFrame(() => textRefs.current[key]?.focus());
-    }
   }, []);
 
   const handleSubmit = useCallback(async () => {
     if (!allAnswered || responding) return;
-    // Build answers object: question text → "Label" or "Label1, Label2". When
-    // Other is selected the typed text takes its place in the list (so a
-    // multi-select can be "Charts, my own idea"); when it is NOT selected the
-    // typed text becomes a note that rides alongside the choice.
+    // Question text → "Label" or "Label1, Label2".
     const answersObj: Record<string, string> = {};
     const notesObj: Record<string, string> = {};
     // Claude Code's own AskUserQuestion input carries free-text notes as
@@ -98,12 +84,13 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
       const key = keyFor(q.question, qi);
       const sel = answers[key] ?? new Set<string>();
       const typed = (text[key] ?? '').trim();
-      const labels = Array.from(sel).filter((l) => l !== OTHER);
+      const labels = Array.from(sel);
       const apart = sendApart ? { picked: [...labels], ...(typed ? { typed } : {}) } : {};
-      if (sel.has(OTHER) && typed) labels.push(typed);
+      const own = labels.length === 0 || q.multiSelect;
+      if (own && typed) labels.push(typed);
       answersObj[q.question] = labels.join(', ');
-      orderedAnswers.push({ answer: labels.join(', '), ...(!sel.has(OTHER) && typed ? { note: typed } : {}), ...apart });
-      if (!sel.has(OTHER) && typed) {
+      orderedAnswers.push({ answer: labels.join(', '), ...(!own && typed ? { note: typed } : {}), ...apart });
+      if (!own && typed) {
         notesObj[q.question] = typed;
         annotationsObj[q.question] = { notes: typed };
       }
@@ -128,16 +115,24 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
     await respond(() => window.claude.session.respondToPermission(requestId, { decision: { behavior: 'deny' } }));
   }, [requestId, respond]);
 
-  // Total flat list of all options across questions (for keyboard nav). The
-  // synthetic Other row is a real stop in the list, after each question's own
-  // options, so arrow keys reach it like any other choice.
-  const allOptions = questions.flatMap((q, qi) => [
-    ...q.options.map(o => ({ q, qi, o })),
-    { q, qi, o: { label: OTHER, description: OTHER_DESCRIPTION } },
-  ]);
-  const optionCount = allOptions.length;
+  const q = questions[at];
+  const key = keyFor(q.question, at);
+  const last = at === questions.length - 1;
+  const turned = useRef(false);
+  const goTo = (next: number) => { turned.current = true; setPage(next); setFocusedOption(0); };
+  // The control that turned the page can be gone or disabled on the new one, which would drop a keyboard's place.
+  useEffect(() => {
+    if (turned.current) cardRef.current?.querySelector<HTMLElement>('[data-ask-option="0"]')?.focus();
+    turned.current = false;
+  }, [at]);
+  const next = () => { if (last) void handleSubmit(); else if (answered(at)) goTo(at + 1); };
+  // Only the page on show: a key must never answer a question that is not drawn.
+  const shown = q.options.map((o) => o.label);
+  const optionCount = shown.length;
+  const act = useRef({ next, shown });
+  act.current = { next, shown };
 
-  // Keyboard: Arrow Up/Down cycles options, Enter toggles selection, Ctrl+Enter submits.
+  // Keyboard: Arrow Up/Down cycles options, Enter picks, Ctrl+Enter goes on.
   // Off while this card's chat is not the one on screen (state/card-keys-context.ts).
   const keysLive = useCardKeysLive();
   const popupOpen = usePopupOpen();
@@ -152,143 +147,85 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
 
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        const next = e.key === 'ArrowDown' ? (focusedOption + 1) % optionCount : (focusedOption - 1 + optionCount) % optionCount;
-        setFocusedOption(next);
+        const to = e.key === 'ArrowDown' ? (focusedOption + 1) % optionCount : (Math.max(focusedOption, 0) - 1 + optionCount) % optionCount;
+        setFocusedOption(to);
         // Focus goes along with the highlight, as on a permission card: the message box takes an Enter that reaches
         // the page, so only a focused option hears it. Another card's focused option is left to that card.
         const held = document.activeElement as HTMLElement | null;
         const onOption = held?.dataset.askOption !== undefined;
         const card = cardRef.current ?? (onOption ? held!.closest('[data-ask-card]') : null);
         if (onOption && !card?.contains(held)) return;
-        const target = card?.querySelector<HTMLElement>(`[data-ask-option="${next}"]`);
-        // Not drawn (the buddy shows one question at a time): drop focus rather than leave it on the old option.
-        if (target) target.focus(); else if (onOption) held!.blur();
+        const target = card?.querySelector<HTMLElement>(`[data-ask-option="${to}"]`);
+        target?.focus();
+      } else if (e.key === 'Enter' && (e.repeat || performance.now() < place.readyAt)) {
+        // Pressed for the card this one replaced.
+        e.preventDefault();
       } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
-        // A focused Submit, Dismiss or option gets its own Enter.
+        // A focused button or option gets its own Enter.
         if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
-        // Select the focused option
-        if (optionCount > 0) {
-          const { q, qi, o } = allOptions[focusedOption];
-          handleSelect(keyFor(q.question, qi), o.label, q.multiSelect);
-        }
+        const label = act.current.shown[focusedOption];
+        if (label !== undefined) handleSelect(key, label, q.multiSelect);
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-        // Ctrl/Cmd+Enter to submit
         e.preventDefault();
-        handleSubmit();
+        act.current.next();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [responding, keysLive, focusedOption, optionCount, allOptions, handleSelect, handleSubmit, popupOpen]);
+  }, [responding, keysLive, focusedOption, optionCount, key, q.multiSelect, handleSelect, popupOpen, place]);
 
-  const pad = fingerSized() ? 'py-2' : 'py-1.5';
-  let flatIdx = 0; // Running index across all questions' options for keyboard focus
-
-  if (compact) {
-    // The buddy's small window: the same answers through a smaller drawing (AskQuestionCompact.tsx says why).
-    return (
-      <AskQuestionCompact
-        questions={questions} keyFor={keyFor} answers={answers} text={text} setText={setText} textRefs={textRefs}
-        responding={responding} unconfirmed={unconfirmed} focusedOption={focusedOption} allAnswered={allAnswered}
-        onSelect={handleSelect} onSubmit={handleSubmit} onDeny={handleDeny} onFocusOption={setFocusedOption}
-      />
-    );
-  }
-
+  const picked = answers[key];
   return (
-    <div ref={cardRef} data-ask-card className="border-t border-edge px-3 py-2 space-y-3">
-      {questions.map((q, qi) => (
-        <div key={qi}>
-          <div className="text-xs font-medium text-fg-2 mb-1">
-            {q.header && <span className="text-fg-muted mr-1">{/[?:]$/.test(q.header) ? q.header : `${q.header}:`}</span>}
-            {q.question}
-          </div>
-          <div className="space-y-1">
-            {[...q.options, { label: OTHER, description: OTHER_DESCRIPTION }].map((opt, oi) => {
-              const idx = flatIdx++;
-              const selected = answers[keyFor(q.question, qi)]?.has(opt.label) ?? false;
-              const focused = idx === focusedOption;
-              const isOther = opt.label === OTHER;
-              return (
-                <button
-                  key={oi}
-                  aria-label={isOther ? `${OTHER_LABEL} — ${OTHER_DESCRIPTION}` : undefined}
-                  disabled={responding}
-                  onClick={() => handleSelect(keyFor(q.question, qi), opt.label, q.multiSelect)}
-                  data-ask-option={idx}
-                  onFocus={() => setFocusedOption(idx)}
-                  // P-18: one row shape for both states — a visible dim border
-                  // when unselected, the accent border when selected — so rows
-                  // don't jump between "flat" and "outlined" as the user picks.
-                  className={`w-full text-left px-2.5 ${pad} rounded-md border text-xs transition-colors
-                    ${selected
-                      ? 'bg-accent/15 border-accent text-fg'
-                      : 'bg-inset/40 border-edge-dim hover:bg-inset/70 text-fg-dim'}
-                    ${focused ? 'ring-1 ring-white/30' : ''}
-                    disabled:opacity-50`}
-                >
-                  <div className="flex items-center gap-2">
-                    {/* Selection indicator. P-18: the two shapes are written out in
-                        full — Tailwind only generates classes it can read verbatim,
-                        so a computed `rounded-${...}` never produced any styling. */}
-                    <span className={`w-3 h-3 shrink-0 border ${q.multiSelect ? 'rounded-sm' : 'rounded-full'}
-                      ${selected ? 'bg-accent border-accent' : 'border-edge'}`}
-                    />
-                    <span className="font-medium">{isOther ? OTHER_LABEL : opt.label}</span>
-                  </div>
-                  {opt.description && (
-                    <div className="text-fg-muted ml-5 mt-0.5">{opt.description}</div>
-                  )}
-                </button>
-              );
-            })}
-            {/* One box per question. Its role follows the selection (see
-                textPlaceholder): the answer itself when Other is picked, an
-                optional steering note otherwise. Ctrl/Cmd+Enter submits from
-                inside the box, matching the card-wide shortcut — the window
-                handler skips typing targets, so the box handles it itself. */}
-            <Textarea
-              ref={(el) => { textRefs.current[keyFor(q.question, qi)] = el; }}
-              size="sm"
-              rows={1}
-              disabled={responding}
-              value={text[keyFor(q.question, qi)] ?? ''}
-              placeholder={textPlaceholder(answers[keyFor(q.question, qi)])}
-              aria-label={textPlaceholder(answers[keyFor(q.question, qi)])}
-              onChange={(e) => {
-                const value = e.target.value;
-                setText(prev => ({ ...prev, [keyFor(q.question, qi)]: value }));
-                // Grow with the text instead of scrolling inside a one-line box.
-                e.target.style.height = 'auto';
-                e.target.style.height = `${e.target.scrollHeight}px`;
-              }}
-              onKeyDown={(e) => {
-                keepTypedTextOnEsc(e);
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); handleSubmit(); }
-              }}
-              // Full row width, like the choices above it — a short box reads as an afterthought.
-              className="mt-1 w-full text-xs"
-            />
-          </div>
-        </div>
-      ))}
-      {/* Submit + Deny. Unlike the permission triad (status colours), this pair goes through ui/Button. Dismissing
-          a question isn't destructive (nothing is lost, Claude just gets no answer), so it reads as `ghost`, with
-          no red hover. */}
-      <div className="flex items-center gap-2 pt-1">
-        <Button
-          disabled={!allAnswered || responding}
-          onClick={handleSubmit}
-          className={pad}
-        >
-          Submit
-        </Button>
-        <Button variant="ghost" disabled={responding} onClick={handleDeny} className={pad}>
-          Dismiss
-        </Button>
+    <div ref={cardRef} data-ask-card>
+      <div className="flex items-start gap-2 px-1.5 pt-0.5 pb-2.5 select-none">
+        <p id={`ask-q-${requestId}`} className="min-w-0 flex-1 text-sm leading-5 font-semibold text-fg break-words">{q.question}{asker && <span className="block pt-1 text-xs leading-snug font-normal text-fg-2">{asker} is asking.</span>}</p>
+        {place.count && <span className="text-xs leading-5 text-fg-dim tabular-nums whitespace-nowrap">{place.count}</span>}
+        <CloseButton size="icon-sm" label="Skip the questions" disabled={responding} onFocus={() => setFocusedOption(-1)} onClick={() => void handleDeny()} />
       </div>
-      {unconfirmed && <UnconfirmedNote />}
+      <div className="ask-panel p-1" role={q.multiSelect ? 'group' : 'radiogroup'} aria-labelledby={`ask-q-${requestId}`}>
+        {q.options.map((opt, oi) => {
+          const on = picked?.has(opt.label) ?? false;
+          return (
+            <button
+              key={oi} type="button" role={q.multiSelect ? 'checkbox' : 'radio'} aria-checked={on}
+              disabled={responding} data-ask-option={oi} data-on={on || undefined}
+              data-current={oi === focusedOption || undefined} className="ask-option"
+              onClick={() => handleSelect(key, opt.label, q.multiSelect)}
+              onFocus={() => setFocusedOption(oi)}
+            >
+              <span className="h-5 flex items-center">{q.multiSelect ? <CheckboxMark checked={on} /> : <span className="ask-dot" data-on={on || undefined} aria-hidden="true" />}</span>
+              {/* A short explanation shares the line; one that does not fit goes under the name. */}
+              <span className="min-w-0 flex flex-wrap items-baseline gap-x-2.5">
+                <span className="font-medium text-fg break-words">{opt.label}</span>
+                {opt.description && <span className="text-xs leading-snug text-fg-dim break-words">{opt.description}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="ask-form-foot">
+        {at > 0 && <Button variant="secondary" size="icon" aria-label="Back" disabled={responding} onClick={() => goTo(at - 1)}><BackIcon className="w-4 h-4" /></Button>}
+        <Textarea
+          ref={(el) => { textRefs.current[key] = el; }}
+          key={key} size="sm" rows={1} className="ask-note" disabled={responding}
+          value={text[key] ?? ''} placeholder={OWN_WORDS} aria-label={OWN_WORDS}
+          onChange={(e) => {
+            const value = e.target.value;
+            setText((prev) => ({ ...prev, [key]: value }));
+            // Grow with the text instead of scrolling inside a one-line box.
+            e.target.style.height = 'auto';
+            e.target.style.height = `${e.target.scrollHeight}px`;
+          }}
+          onKeyDown={(e) => {
+            keepTypedTextOnEsc(e);
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); next(); }
+          }}
+        />
+        {questions.length > 1 && <span className="text-xs text-fg-dim tabular-nums whitespace-nowrap">{at + 1} of {questions.length}</span>}
+        <Button disabled={responding || !(last ? allAnswered : answered(at))} onClick={next}>{last ? 'Send' : 'Next'}</Button>
+      </div>
+      {unconfirmed && <div className="px-1.5 pt-2"><UnconfirmedNote /></div>}
     </div>
   );
 }

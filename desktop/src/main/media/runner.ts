@@ -232,7 +232,7 @@ export class MediaRunner {
     if (forceCard || (!skipCard && !allowed())) {
       const outcome = await this.d.asks.ask(sessionId, {
         fact: {
-          kind: 'approve', media, prompt: prompt.slice(0, 300), makerId: offer.maker.id, shape,
+          kind: 'approve', media, prompt, makerId: offer.maker.id, shape,
           makers: offers.map(toAskMaker), // WHY outside + folder only on a forced card: the person is being asked to send a file from beyond this chat's project, so the card says where it is
           // (a folder to read, never the file path or a way to open it) and the card hides "Allow for this chat", which cannot apply.
           ...(edit ? { edit: { name: path.basename(edit.path), ...(edit.mediaId ? { mediaId: edit.mediaId } : {}), ...(forceCard ? { outside: true, folder: path.dirname(edit.path) } : {}) } } : {}),
@@ -466,7 +466,7 @@ export class MediaRunner {
     await this.safeRelease(chatKey, chargeId);
     if (outcome.kind === 'timeout') return notDone('Not done: the user did not answer the approval card in time. Ask the user in the chat.');
     if (outcome.kind === 'withdrawn') return outcome.reason === 'abort' ? err('Canceled: the user stopped this. Nothing was charged.', { kind: 'stopped', charged: 'none' }) : notDone('Not done: the approval card was withdrawn. Nothing was charged. Ask the user in the chat before trying again.');
-    return notDone('The user declined. Nothing was made or charged. Do not try again unless they ask; tell them in the chat and offer another way.', { kind: 'declined', charged: 'none' });
+    return notDone('The user declined. Nothing was made or charged. Do not try again unless they ask; tell them in the chat and offer another way.' + (outcome.note ? ` They wrote: ${outcome.note}` : ''), { kind: 'declined', charged: 'none' });
   }
 
   // ---- failures: what happens to the charge (design §6) ----

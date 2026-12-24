@@ -65,8 +65,8 @@ describe('collapsed group header outcomes (A3 / B9)', () => {
     const { container } = render(<ChatProvider><CollapsedToolGroup tools={tools} sessionId="s1" /></ChatProvider>);
     return container.querySelector('button')!.textContent ?? '';
   };
-  it('counts a helper that failed after launch as failed', () => {
-    expect(header(two('completed', 'failed'))).toContain('1 failed');
+  it('leaves a failure to the icon and the opened list', () => {
+    expect(header(two('completed', 'failed'))).toBe('|Ran 2 specialists');
   });
   it('counts a stopped helper as stopped, not failed', () => {
     const h = header(two('completed', 'stopped'));

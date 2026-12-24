@@ -9,8 +9,8 @@ import { OPEN_TERMINAL_VIEW_EVENT } from '../src/renderer/utils/open-terminal-vi
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe.each([
-  ['a plan card that cannot be read', () => <PlanApprovalCard sessionId="s1" onAnswered={() => {}} />],
-  ['a card whose buttons stopped working', () => <ExpiredApprovalActions sessionId="s1" toolName="Bash" input={{}} onDismiss={() => {}} />],
+  ['a plan card that cannot be read', () => <PlanApprovalCard sessionId="s1" plan="" onAnswered={() => {}} />],
+  ['a card whose buttons stopped working', () => <ExpiredApprovalActions sessionId="s1" words={{ icon: 'terminal', title: 'Run this command?' }} toolName="Bash" input={{}} onDismiss={() => {}} />],
 ])('%s', (_name, card) => {
   it('opens terminal view for its chat', () => {
     vi.useFakeTimers();

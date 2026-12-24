@@ -285,7 +285,7 @@ export function bridgeMethods(wire: BridgeWire) {
       info: () => call('browser:info'),
       watch: (sessionId: string) => call('browser:watch', { sessionId }),
       unwatch: (sessionId: string) => call('browser:unwatch', { sessionId }),
-      answer: (sessionId: Req<'browser:answer'>['sessionId'], promptId: Req<'browser:answer'>['promptId'], answer: Req<'browser:answer'>['answer']) => call('browser:answer', { sessionId, promptId, answer }),
+      answer: (sessionId: Req<'browser:answer'>['sessionId'], promptId: Req<'browser:answer'>['promptId'], answer: Req<'browser:answer'>['answer'], note?: string) => call('browser:answer', { sessionId, promptId, answer, ...(note ? { note } : {}) }),
       openWindowForHandoff: (sessionId: string) => call('browser:open-window-for-handoff', { sessionId }),
       setShowWindow: (show: boolean) => call('browser:set-show-window', { show }),
       updateSettings: (patch: Record<string, unknown>) => call('browser:update-settings', patch),
@@ -577,7 +577,7 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     // A made file is looked up by its media id; the backend resolves the path.
     media: {
-      answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }) => wire.call('media:answer', req),
+      answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number; note?: string }) => wire.call('media:answer', req),
       info: (sessionId: string, mediaId: string) => wire.call('media:info', { sessionId, mediaId }),
       read: (sessionId: string, mediaId: string) => wire.call('media:read', { sessionId, mediaId }),
       openFile: (sessionId: string, mediaId: string) => wire.call('media:open-file', { sessionId, mediaId }),

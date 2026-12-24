@@ -1,5 +1,5 @@
 import { bindPermissionHooks, permissionsChannels } from '../src/main/ipc/permissions';
-import { DECLINED_RESULT } from '../src/shared/declined-result';
+import { DECLINED_RESULT, MAX_NOTE, declinedResult } from '../src/shared/declined-result';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { EventEmitter } from 'events';
 import * as path from 'path';
@@ -134,6 +134,12 @@ describe('a plain No to Claude Code', () => {
   };
   it('tells Claude Code the person declined', async () => {
     expect(await answer({ decision: { behavior: 'deny' } })).toEqual({ decision: { behavior: 'deny', message: DECLINED_RESULT } });
+  });
+  it('passes on what the person wrote with a No, and never the app\'s own field', async () => {
+    expect(await answer({ decision: { behavior: 'deny', note: '  keep it until Friday ' } })).toEqual({ decision: { behavior: 'deny', message: declinedResult('keep it until Friday') } });
+    expect(await answer({ decision: { behavior: 'deny', note: '   ' } })).toEqual({ decision: { behavior: 'deny', message: DECLINED_RESULT } });
+    expect(await answer({ decision: { behavior: 'allow', note: 'x' } })).toEqual({ decision: { behavior: 'allow' } });
+    expect((await answer({ decision: { behavior: 'deny', note: 'x'.repeat(9000) } })).decision.message.length).toBeLessThan(MAX_NOTE + 80);
   });
   it('leaves a Yes, and a No that has its own reason, as they are', async () => {
     expect(await answer({ decision: { behavior: 'allow' } })).toEqual({ decision: { behavior: 'allow' } });

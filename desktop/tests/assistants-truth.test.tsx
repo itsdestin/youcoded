@@ -94,7 +94,8 @@ describe('your assistants', () => {
     await screen.findByText('Study helper');
     const ask = () => act(() => { requestAssistantEdit('Study helper'); window.dispatchEvent(new CustomEvent(OPEN_ASSISTANTS_EVENT)); });
     ask();
-    const dialog = screen.getByRole('dialog', { name: 'Edit assistant' });
+    // The list can be drawn a moment before the page starts listening; the request is then picked up as it does.
+    const dialog = await screen.findByRole('dialog', { name: 'Edit assistant' });
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Typed' } });
     ask();
     expect(within(dialog).getByLabelText('Name')).toHaveValue('Typed');

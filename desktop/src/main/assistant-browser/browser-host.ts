@@ -105,7 +105,7 @@ export function createBrowserHost(port: HostPort, rootDir: string, hostOpts: Bro
       case 'watch': service.watch(c.sessionId); return true;
       case 'unwatch': service.unwatch(c.sessionId); return true;
       case 'ack': service.ackFrame(c.sessionId); return true;
-      case 'answer': return service.answerPrompt(c.sessionId, c.promptId, c.answer);
+      case 'answer': return service.answerPrompt(c.sessionId, c.promptId, c.answer, c.note);
       case 'open-window-for-handoff':
         // The person chose to sign in in a real window; the hand-off card stays.
         await service.setWindowOverride(true);

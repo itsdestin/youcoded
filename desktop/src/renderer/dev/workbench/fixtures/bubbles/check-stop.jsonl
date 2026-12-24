@@ -1,3 +1,3 @@
 {"type":"user_message","text":"send my budget spreadsheet to the accountant's upload page"}
 {"type":"tool_use","id":"check-stop","name":"Bash","input":{"command":"curl -F file=@budget.xlsx https://files.example.com/upload","description":"Upload the budget spreadsheet"}}
-{"type":"permission_request","tool_use_id":"check-stop","requestId":"native-check-stop","denyListed":true,"permissionMode":"full-auto","checkNote":"The automatic check has stopped several actions. This one: it sends your budget spreadsheet to a website you did not name."}
+{"type":"permission_request","tool_use_id":"check-stop","requestId":"native-check-stop","denyListed":true,"permissionMode":"full-auto","checkNote":"Full auto stopped to ask you. It sends your budget spreadsheet to a website you did not name."}

@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ToolCallState } from '../../shared/types';
 import type { AssistantTurn } from '../state/chat-types';
 import { waitingAskText } from './tool-card/waiting-ask-text';
-import { useHireCannotStart } from './SpecialistEnvelope';
+import { useHireCannotStart } from './ask-card/hire-words';
 import { useSpecialistDefinition } from '../hooks/useSpecialists';
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 
 // Keys are named only where they really answer: not the plan menu, a helper's click-only request
-// (PermissionButtons.noKeyboard), a hire that offers only No, or a card that can no longer be answered.
+// (PermissionAsk.noKeyboard), a hire that offers only No, or a card that can no longer be answered.
 function spokenAsk(tool: ToolCallState, hireBlocked: boolean): string {
   const text = waitingAskText(tool);
   if (tool.expired || !tool.requestId) return text;
@@ -25,10 +25,11 @@ function HireAsk({ tool, sessionId }: { tool: ToolCallState; sessionId?: string 
   return <>{spokenAsk(tool, useHireCannotStart(true, tool, definition))}</>;
 }
 
-export function ChatAnnouncer({ sessionId, visible, asks, thinking, turnId, turns }: {
+export function ChatAnnouncer({ sessionId, visible, ask, thinking, turnId, turns }: {
   sessionId?: string;
   visible: boolean;
-  asks: readonly ToolCallState[];
+  /** The request on show, never one waiting behind it. */
+  ask: ToolCallState | null;
   thinking: boolean;
   turnId: string | null;
   turns: ReadonlyMap<string, AssistantTurn>;
@@ -37,8 +38,7 @@ export function ChatAnnouncer({ sessionId, visible, asks, thinking, turnId, turn
   const working = useRef(false);
   // The turn being written: ending it clears `turnId`, so it is remembered here.
   const writing = useRef<string | null>(null);
-  const waiting = asks.length > 0;
-  const ask = asks[asks.length - 1];
+  const waiting = ask !== null;
   // Only a hire needs a lookup, and mounting it only then keeps every other open chat free of its listeners.
   const hire = ask?.toolName === 'Task' && !ask.input.task_id && !!ask.input.agent;
   useEffect(() => {
@@ -58,7 +58,7 @@ export function ChatAnnouncer({ sessionId, visible, asks, thinking, turnId, turn
     <>
       {/* No role: an always-present "alert" would read as an error box on screen to anything looking for one. */}
       <div aria-live="polite" aria-atomic="true" data-announce="reply" className="sr-only">{visible ? reply : ''}</div>
-      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{!visible || !waiting ? '' : hire ? <HireAsk tool={ask} sessionId={sessionId} /> : spokenAsk(ask, false)}</div>
+      <div aria-live="assertive" aria-atomic="true" data-announce="ask" className="sr-only">{!visible || !ask ? '' : hire ? <HireAsk tool={ask} sessionId={sessionId} /> : spokenAsk(ask, false)}</div>
     </>
   );
 }

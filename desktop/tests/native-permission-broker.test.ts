@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { declinedNote, declinedResult } from '../src/shared/declined-result';
+import { notRunKind } from '../src/shared/tool-result-words';
 import { PermissionBroker, ASK_REANNOUNCE_MS } from '../src/main/harness/permission-broker';
 
 // The emitted payload uses CC's snake_case field names because hook-dispatcher
@@ -16,6 +18,23 @@ describe('PermissionBroker', () => {
     expect(requestId).toMatch(/^native-/); // MUST NOT collide with CC hook ids
     expect(broker.respond(requestId, { behavior: 'allow' })).toBe(true);
     await expect(p).resolves.toMatchObject({ behavior: 'allow' });
+  });
+
+  it('turns a typed note into the reason the assistant reads, for a No only', async () => {
+    const broker = new PermissionBroker();
+    const emitted: any[] = [];
+    broker.on('hook-event', (e) => emitted.push(e));
+    const answer = (decision: object) => {
+      const p = broker.ask({ sessionId: 's1', toolName: 'Bash', toolInput: {}, denyListed: false });
+      broker.respond(emitted.filter((e) => e.type === 'PermissionRequest').at(-1).payload._requestId, { decision });
+      return p;
+    };
+    const said = await answer({ behavior: 'deny', note: 'use the other folder' });
+    expect(said).toMatchObject({ behavior: 'deny', dismissed: true, message: declinedResult('use the other folder') });
+    expect(notRunKind(said.message)).toBe('refused');
+    expect(declinedNote(said.message)).toBe('use the other folder');
+    expect((await answer({ behavior: 'deny', note: { a: 1 } })).message).toBeUndefined();
+    expect((await answer({ behavior: 'allow', note: 'x' })).message).toBeUndefined();
   });
 
   it('unwraps the real ToolCard decision shape and flags Always-allow', async () => {
