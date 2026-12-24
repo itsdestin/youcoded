@@ -322,8 +322,8 @@ export class ChatMover {
           // WHY asked again and never passed on: the chat HAS moved; "still checking" only says the target has not read or settled the entry yet
           const unsettled = (): boolean => !!a && a !== 'offline' && !a.ok && a.reason === 'chat-checking';
           while (unsettled() && this.now() < until && !this.#stopped) { await this.delay(WORKING_STEP_MS); a = await yours(); }
-          // WHY silence (and a target still comparing) is "moved": the hand-over is written, and the target takes the chat in when it reads it
-          return a && a !== 'offline' && !a.ok && !unsettled() ? no(id, a.reason as MoveRefusal, a.detail) : { id, ok: true };
+          // WHY silence is still "moved": the hand-over is written, and the target takes the chat in when it reads it. A target that after all this still has not read it says "still arriving", which the screen waits on
+          return a && a !== 'offline' && !a.ok ? no(id, unsettled() ? 'chat-arriving' : a.reason as MoveRefusal, a.detail) : { id, ok: true };
         }
         kept = 'chat-checking';
       }

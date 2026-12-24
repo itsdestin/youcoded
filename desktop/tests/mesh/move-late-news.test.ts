@@ -144,7 +144,7 @@ describe('a hand-over to a device that is then gone does not block the chat', ()
     // B's "I run it now" entry is lost: it never leaves B (B is then gone for good)
     const c = all.B.carrier; const hold = c.hold.bind(c); c.hold = async (g, ...rest) => (g.startsWith('ctl.') ? 'stored' : hold(g, ...rest)); c.passFilter = (g) => (g.startsWith('ctl.') ? 'drop' : 'deliver');
     expect(await move('A', 'B')).toMatchObject({ ok: true });
-    expect(await continueHere('C'), 'while B is on, its news is on the way').toMatchObject({ ok: false, failure: { reason: 'chat-checking' } });
+    expect(await continueHere('C'), 'while B is on, its news is on the way').toMatchObject({ ok: false, failure: { reason: 'chat-arriving' } });
     all.B.carrier.setOnline(false); running.delete('B');
     if (how === 'removed') await who.run('A', () => all.A.svc.removeDevice(all.B.svc.status().deviceId));
     await W.elapse(10_000, 500);
