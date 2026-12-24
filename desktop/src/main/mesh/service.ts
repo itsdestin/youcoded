@@ -71,6 +71,7 @@ import { GROUP_NEW_CHAT, NewChats, isNewChatKind, type NewChatRecord } from './n
 import { startNewHere } from './move-follow';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, type MoveTargetPort, type MoveWish, type PortAnswer } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
+import type { CopyStep } from './move-chat';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost, type StartRefusal } from './move-bridge';
@@ -397,6 +398,9 @@ export class NoRelayConfiguredError extends Error { constructor() { super('no re
 
 /** A lost same-wifi connection is offered this device's address again no sooner than this. */
 const TELL_AGAIN_MS = 60_000;
+/** The answer to a copy question one device asks another. */
+export type RemoteCopy = { ok: true; facts?: FetchFacts; job?: string; event?: FetchEvent & { chat: string | null } } | { ok: false; failure: FetchFailure };
+
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -1580,7 +1584,7 @@ export class MeshService {
       log: (m) => this.o.log('watch-host', { note: m.slice(0, 120) }),   // (follow-after-clear notes and the serving-watch line)
     });
     // WHY the port is wrapped (Destin, move follow-ups): a chat that is this device's by the control log but has no live session here (it was just moved here, or its session ended) must START when another of the person's
-    // devices opens it or types into it, instead of answering "no longer has this chat open". The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.
+    // devices opens it or types into it, instead of refusing what they type. The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.
     // WHY `hosted` says nothing when the app has bound no way to start sessions (headless, tests): with nothing to start WITH, a chat with no live session must be answered "not hosted" exactly as before on-demand start existed.
     const port = withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c) => this.startChatHere(c), failed: (c) => this.#startFailed.has(c) });
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
@@ -1749,6 +1753,8 @@ export class MeshService {
         else this.bg('show a moved chat where it runs now', this.#watchOpens!.open(chat, windowId, sessionId));
       },
       offer: async (chat) => {
+        const copy = this.#copyAnswers.get(chat);
+        if (copy !== undefined) { this.#copyAnswers.delete(chat); return copy; }
         const row = (await this.chats()).find((r) => r.chatId === chat);
         // assistant chats only: a Claude Code chat's models are the same names on every device
         if (!row || !byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false })) return undefined;
@@ -1761,6 +1767,7 @@ export class MeshService {
       ready: async (chat, fin, wish) => {
         const row = (await this.chats()).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
+        if (wish.copy) { this.#copyAnswers.set(chat, await this.#copyStep(chat, wish.copy)); return 'project-missing'; }
         if (wish.talk) { const why = await this.talkOnlyPreflight(chat); if (why) return why; }
         else {
           // WHY a missing project folder refuses by name: the chat would be run by a device that cannot work where it was working
@@ -2227,7 +2234,7 @@ export class MeshService {
       emit: (e) => {
         const chat = this.#fetcher?.chatOf(e.job) ?? this.#fetchLast.get(e.job)?.chat ?? null;
         const full = { ...e, chat };
-        if (e.type === 'progress') this.#fetchLast.set(e.job, full); else this.#fetchLast.delete(e.job);
+        if (e.type === 'progress') this.#fetchLast.set(e.job, full); else { this.#fetchLast.delete(e.job); if (chat) this.#fetchEnded.set(chat, full); }
         for (const cb of this.#fetchListeners) cb(full);
         if (e.type !== 'progress') this.#superProjects?.soon(); // the next project
       },
@@ -2748,6 +2755,27 @@ export class MeshService {
   async fetchProject(chat: string, answer?: 'combine' | 'apart'): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
     const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
     return f.start(chat, answer);
+  }
+  /** This device's answers to another device's copy questions, waiting to ride out with the move answer. */
+  #copyAnswers = new Map<string, string>();
+  /** This device's side of a copy asked for by the device a chat is leaving: the same three calls its own screens make. */
+  async #copyStep(chat: string, step: CopyStep): Promise<string> {
+    let out: RemoteCopy;
+    if (step === 'facts') { const r = await this.fetchProjectFacts(chat); out = r.ok ? { ok: true, facts: r.facts } : r; }
+    else if (step === 'stop') { const e = this.fetchActive().find((x) => x.chat === chat); if (e) this.cancelFetch(e.job); out = { ok: true }; }
+    else if (step === 'status') {
+      const e = this.fetchActive().find((x) => x.chat === chat) ?? this.#fetchEnded.get(chat);
+      out = e ? { ok: true, event: e } : { ok: true };
+    } else { this.#fetchEnded.delete(chat); const r = await this.fetchProject(chat, step === 'start' ? undefined : step); out = r.ok ? { ok: true, job: r.job } : r; }
+    return JSON.stringify(out);
+  }
+  /** How each chat's last copy here ended (a finished one is no longer in `fetchActive`). */
+  #fetchEnded = new Map<string, FetchEvent & { chat: string | null }>();
+  /** Ask `deviceHex` about, or start, a copy of this chat's project onto IT. */
+  async fetchOn(deviceHex: string, chat: string, step: CopyStep): Promise<RemoteCopy> {
+    const r = await this.#mover?.askCopy(deviceHex, chat, step);
+    if (r && !r.ok && r.detail) { try { return JSON.parse(r.detail) as RemoteCopy; } catch { /* benign: an older app's words, not an answer */ } }
+    return { ok: false, failure: { reason: r && !r.ok && r.reason === 'offline' ? 'holder-offline' : 'error' } };
   }
   cancelFetch(job: string): boolean { return this.#fetcher?.cancel(job) ?? false; }
   /** The copies going or waiting, each as its latest event; a copy waiting its turn after a restart is shown as waiting with its size. */

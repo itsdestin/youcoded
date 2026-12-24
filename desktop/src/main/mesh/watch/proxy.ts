@@ -365,7 +365,18 @@ export class SessionProxy {
     const clear = channel === 'native:clear' || (channel === 'session:claude-control' && p?.kind === 'command' && p.command === 'clear') || (channel === 'session:queue-action' && p?.action?.kind === 'clear');
     return (this.#o.callTimeoutMs ?? 8000) + (clear ? CLEAR_EXTRA_WAIT_MS : 0) + (SENDS.includes(channel) ? START_EXTRA_WAIT_MS : 0);
   }
-  #call(channel: string, payload: unknown): Promise<SendResult> {
+  /** Ask again and wait for the answer. WHY a long wait: the other device starts the chat's program before it answers. */
+  #reopen(waitMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = (): void => { off(); timer.cancel(); resolve(); };
+      const off = this.subscribe({ onState: (s) => { if (s === 'live' || s === 'gone' || s === 'closed' || s === 'update-needed') done(); } });
+      const timer = this.#c.clock.setTimeout(done, waitMs);
+      this.ask();
+    });
+  }
+  async #call(channel: string, payload: unknown): Promise<SendResult> {
+    // the device said it could not serve the chat (its program did not start then): typing asks again, which starts it, and then the message goes
+    if (this.#state === 'gone') await this.#reopen(this.#waitFor(channel, payload));
     if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) {
       return Promise.resolve({ state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state, keepText: true });
     }

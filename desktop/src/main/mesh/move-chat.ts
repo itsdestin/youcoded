@@ -46,8 +46,12 @@ export interface MoveWish {
   talk: boolean;
   /** False: the target's own window opens it, so nothing is started for it. */
   start: boolean;
+  /** Not a move: a question about, or the start of, a copy of the chat's project onto the target. Answered as `project-missing` with the answer as its detail. */
+  copy?: CopyStep;
 }
-interface AskBody { id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; mdl: string; talk: boolean; start: boolean; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
+export type CopyStep = 'facts' | 'start' | 'combine' | 'apart' | 'status' | 'stop';
+const COPY_STEPS: readonly string[] = ['facts', 'start', 'combine', 'apart', 'status', 'stop'];
+interface AskBody { id: string; chat: string; role: MoveRole; check: boolean; /** give: the target */ to: string; /** give: the number a check answered ('-' = none) */ num: string; prov: string; mdl: string; talk: boolean; start: boolean; copy?: string; /** ready: the copy the target must hold */ fin?: string; /** yours: the hand-over entry */ entry?: string }
 interface AnswerBody { id: string; ok: boolean; reason?: string; num?: string; /** `cannot-start`: what the program said */ detail?: string }
 const FIN = /^[0-9a-f]{2,128}\.[0-9]{1,10}\.[0-9a-f]{64}$/;
 const finText = (f: FinalCopy): string => `${f.v}.${f.lines}.${f.hash}`;
@@ -65,11 +69,12 @@ const OFFER_MAX = 24_000;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new MeshCryptoError('malformed', what); return s; };
 const bool = (v: unknown, what: string): boolean => { if (typeof v !== 'boolean') throw new MeshCryptoError('malformed', what); return v; };
 
+function copyStep(v: unknown): string { const s = asText(v, 'copy', 8); if (!COPY_STEPS.includes(s)) throw new MeshCryptoError('malformed', 'copy'); return s; }
 function parseAsk(body: unknown): AskBody {
   return guard(() => {
-    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'role', 'check', 'to', 'num', 'prov', 'mdl', 'talk', 'start', 'fin', 'entry'], 'move.ask');
+    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'role', 'check', 'to', 'num', 'prov', 'mdl', 'talk', 'start', 'copy', 'fin', 'entry'], 'move.ask');
     const role = asText(m.role, 'role', 16); if (!ROLES.includes(role)) throw new MeshCryptoError('malformed', 'role');
-    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }) };
+    return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }) };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
@@ -141,7 +146,7 @@ export interface MoverOptions {
 
 const REMEMBER = 200;
 const bounded = <K, V>(m: Map<K, V>, k: K, v: V): void => { m.set(k, v); if (m.size > REMEMBER) m.delete(m.keys().next().value as K); };
-const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => ({ id, ok: false, reason, ...(detail ? { detail: detail.slice(0, reason === 'model-missing' ? OFFER_MAX : DETAIL_MAX) } : {}) });
+const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => ({ id, ok: false, reason, ...(detail ? { detail: detail.slice(0, reason === 'model-missing' || reason === 'project-missing' ? OFFER_MAX : DETAIL_MAX) } : {}) });
 
 export class ChatMover {
   readonly #o: MoverOptions;
@@ -185,8 +190,8 @@ export class ChatMover {
 
   // ---------------------------------------------------------------- the asker
   /** Move `chat` to `target` (hex), or with `check` only ask whether it could. Each call is a fresh request; one call's own retries share one id. */
-  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; model?: string; provider?: string; talk?: boolean; start?: boolean } = {}): Promise<MoveOutcome> {
-    const wish: MoveWish = { model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false };
+  async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number; model?: string; provider?: string; talk?: boolean; start?: boolean; copy?: CopyStep } = {}): Promise<MoveOutcome> {
+    const wish: MoveWish = { model: o.model ?? null, prov: o.provider ?? null, talk: o.talk === true, start: o.start !== false, ...(o.copy ? { copy: o.copy } : {}) };
     let owner: string | null;
     try { owner = await this.#o.port.hostNow(chat); } catch { this.#o.log?.('move-host-read-failed'); return { ok: false, reason: 'error' }; }
     if (owner === 'pending') return { ok: false, reason: 'chat-checking' };
@@ -202,6 +207,10 @@ export class ChatMover {
     try { if ((await this.#o.port.hostNow(chat)) === target) return { ok: true }; } catch { this.#o.log?.('move-host-read-failed'); /* benign: the log could not be read, so "moved" is not claimed */ }
     return { ok: false, reason: 'no-answer' };
   }
+  /** Ask `target` about, or start, a copy of the chat's project onto it. Straight to the target: nothing about who runs the chat is asked, held or changed. */
+  async askCopy(target: string, chat: string, copy: CopyStep): Promise<MoveOutcome> {
+    return this.outcome(await this.call(target, { id: this.newId(), chat, role: 'ready', check: true, wish: { model: null, prov: null, talk: false, start: false, copy } }, { tries: 1, waitMs: 20_000 }));
+  }
   private outcome(a: AnswerBody | null | 'offline'): MoveOutcome {
     if (a === 'offline') return { ok: false, reason: 'offline' };
     if (!a) return { ok: false, reason: 'no-answer' };
@@ -212,7 +221,7 @@ export class ChatMover {
   private async call(to: string, r: { id: string; chat: string; role: MoveRole; check: boolean; to?: string; num?: string; fin?: FinalCopy; entry?: string; wish: MoveWish }, o: { tries?: number; waitMs?: number; limitMs?: number } = {}): Promise<AnswerBody | null | 'offline'> {
     const tries = o.tries ?? this.#o.tries ?? 3; const waitMs = o.waitMs ?? this.#o.waitMs ?? 6000;
     const until = this.now() + (o.limitMs ?? WORKING_LIMIT_MS);
-    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}) };
+    const body = { id: r.id, chat: r.chat, role: r.role, check: r.check, to: r.to ?? NONE, num: r.num ?? NONE, prov: r.wish.prov ?? NONE, mdl: r.wish.model ?? NONE, talk: r.wish.talk, start: r.wish.start, ...(r.wish.copy ? { copy: r.wish.copy } : {}), ...(r.fin ? { fin: finText(r.fin) } : {}), ...(r.entry ? { entry: r.entry } : {}) };
     let sentOnce = false; let silent = 0;
     while (silent < tries && this.now() < until) {
       const answer = this.listen(r.id, waitMs);
@@ -275,7 +284,7 @@ export class ChatMover {
     const p = this.#o.port;
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
     const w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
-    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' ? no(id, why, this.#offers.get(chat)) : { id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why };
+    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : { id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why };
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
     const first = await this.askReady(to, chat, fin, check, w);
@@ -320,7 +329,7 @@ export class ChatMover {
 
   // ---------------------------------------------------------------- the target
   private async refusal(id: string, chat: string, why: MoveRefusal): Promise<AnswerBody> {
-    return no(id, why, why === 'model-missing' ? await this.#o.port.offer?.(chat) : undefined);
+    return no(id, why, why === 'model-missing' || why === 'project-missing' ? await this.#o.port.offer?.(chat) : undefined);
   }
   /** The target's model list from its last `model-missing` answer, kept while the refusal is passed on to the asker. */
   #offers = new Map<string, string>();
@@ -331,7 +340,7 @@ export class ChatMover {
   }
   private async doAsk(from: string, a: AskBody): Promise<AnswerBody> {
     const p = this.#o.port;
-    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start };
+    const wish: MoveWish = { model: a.mdl === NONE ? null : a.mdl, prov: a.prov === NONE ? null : a.prov, talk: a.talk, start: a.start, ...(a.copy ? { copy: a.copy as CopyStep } : {}) };
     if (a.role === 'give') {
       if (a.to === NONE) return no(a.id, 'error');
       if (!a.check) {

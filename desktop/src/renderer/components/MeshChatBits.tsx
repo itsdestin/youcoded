@@ -119,7 +119,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
             ? <p>{prompt.kind === 'offline' && fact.contents === 'here' ? `This chat runs on ${name}.` : watchWords.storedOffline(name)}</p>
             : why === 'removed' ? <p>The device this chat ran on was removed. Continuing here moves the chat to this device.</p>
             : why === 'unsettled' ? <p>This chat was continued on two devices at once. Continuing here moves it to this device, and anything different on another device stays as a second version.</p>
-            : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
+            : <p>Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
         </OneJobText>
         {prompt.waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
         {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}

@@ -413,6 +413,8 @@ export class ClaudeQueue {
       const tomb = r.tombstones.find(t => t.attempt && attemptMatches(t.attempt, a));
       if (tomb) { if (tomb.reason === 'dismissed') return; if (tomb.transcriptUuid !== transcriptUuid) throw Error('Conflicting transcript identity'); return; }
       const i = this.attempted(r, a); this.retire(r, i, 'confirmed', transcriptUuid);
+      // the message that stopped a running queue did arrive: what waits behind it goes by itself
+      this.releaseCause(r, a.attemptId);
     });
   }
   /** Attempts a Stop quarantined, so the later proof that nothing was written is still accepted. */

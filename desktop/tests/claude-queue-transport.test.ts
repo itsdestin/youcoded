@@ -123,6 +123,14 @@ describe('Claude queue transport', () => {
     expect(f.queue.snapshot(f.id)).toMatchObject({paused:false,items:[]});
     await f.transport.close();
   });
+  it('continues the messages queued behind an unconfirmed one once it is found to have arrived', async () => {
+    const f = await fixture(); await f.add(); const pending = f.transport.offer('app','incarnation',f.offer()); const lease = await stage(f);
+    await f.add('behind'); await f.transport.event('app','incarnation',{kind:'unknown',attemptId:lease.attemptId,wireHash:lease.wireHash}); await pending;
+    expect(f.queue.snapshot(f.id).paused).toBe(true);
+    await f.queue.confirm(f.id, f.queue.snapshot(f.id).items[0].attempt!, 'late-row');
+    expect(f.queue.snapshot(f.id)).toMatchObject({ paused: false, items: [{ sendId: 'behind', status: 'waiting' }] });
+    await f.transport.close();
+  });
   it('keeps a queue that was already paused for another reason paused when an unconfirmed message is dismissed', async () => {
     const f = await fixture(); const first = await f.add(); const pending = f.transport.offer('app','incarnation',f.offer()); const lease = await stage(f);
     await f.add('older'); await f.transport.event('app','incarnation',{kind:'unknown',attemptId:lease.attemptId,wireHash:lease.wireHash}); await pending;

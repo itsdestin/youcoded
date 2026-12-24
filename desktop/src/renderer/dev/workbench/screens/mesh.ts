@@ -75,15 +75,15 @@ export const MESH: readonly ScreenEntry[] = [
   // the person confirmed with the reply still running: the move waits (the wait line, OK leaves it waiting, Cancel drops it)
   ...moveFrom('pending', { session: 'wb-2', confirm: true, more: { move: 'pending' } }),
   ...moveFrom('commands', { session: 'wb-1', more: { seed: 'bubbles-background-cc' } }),
-  ...moveFrom('project', { quiet: true, more: { move: 'notshared' } }),
   ...moveFrom('model', { quiet: true, more: { move: 'model' } }),
   // an assistant chat whose model the other device lacks: the model chooser with THAT device's models
   ...moveFrom('model-native', { quiet: true, more: { move: 'model-native' } }).map((e) => ({ ...e, mark: 'chat/resume/pick-model' })),
-  ...moveFrom('refuses', { quiet: true, more: { move: 'refuses' } }),
+  // the project is not on the device the chat is going to: the project window, naming that device, and its confirmation
+  ...moveFrom('plain', { quiet: true, more: { move: 'refuses' } }).map((e) => ({ ...e, name: e.name.replace(`${MOVE}#plain`, `${MOVE}#project`), mark: 'chat/talk-offer' })),
   ...moveFrom('busy', { quiet: true, more: { move: 'busy' }, confirm: true }),
   ...moveFrom('failed', { quiet: true, more: { move: 'failed' }, confirm: true }),
   // bringing a chat that runs on another device here
-  ...menuScenes(`${MOVE}#here`, { watch: 'live', more: { move: 'both' }, mark: MOVE, steps: [] }),
+  ...menuScenes(`${MOVE}#here`, { watch: 'live', mark: MOVE, steps: [] }),
   // the offer for a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer): opened by its name from the watch strip, on the computer and on the phone
   ...menuScenes('chat/talk-offer#main', { watch: 'live', more: { project: 'missing' }, mark: 'chat/talk-offer', steps: [] }),
   // project copy (owner decks mesh-sync-project-copy and -2): the offer with its second button, the one-card confirmation, the strip above the message box in every state. `copy=` scripts the engine (dev/workbench/mesh-mock.ts).

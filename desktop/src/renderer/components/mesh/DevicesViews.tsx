@@ -66,7 +66,7 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
-export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, hereExtra, caching }: { /** Cloud caching is on: only then is the server holding anything. */ caching?: boolean; hereExtra?: React.ReactNode; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
+export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, caching }: { /** Cloud caching is on: only then is the server holding anything. */ caching?: boolean; devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
   if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
@@ -93,7 +93,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, h
       {/* design-2 S-2: a phone that lost its key shows a red box IN PLACE of its own row, with Pair again at the bottom (no extra right margin: his mark) */}
       {here && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{onRepair
         ? <Callout tone="danger" title={<span className="flex items-center gap-2"><span data-testid="repair-dot" className="w-2 h-2 rounded-full shrink-0 bg-red-500" />{here.name} · {repairWords.box}</span>} actionsPlacement="below" actions={<Button size="sm" onClick={onRepair}>{repairWords.pairAgain}</Button>}>{repairWords.detail}</Callout>
-        : <div className="space-y-2">{row(here)}{hereExtra}</div>}</section>}
+        : row(here)}</section>}
       {others.length > 0 && <section><SectionLabel className="mb-2">{W.otherDevices}</SectionLabel><div className="space-y-2">{others.map(row)}</div></section>}
     </div>
   );
@@ -101,7 +101,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, h
 
 /** The same-wifi switch (design-2 S-4). Shown only when the engine says it is `available`, so shipped builds do not show it until release. */
 export function DirectRow({ enabled, busy, onToggle }: { enabled: boolean; busy: boolean; onToggle: () => void }) {
-  return <SettingRow variant="item" title={directWords.title} description={directWords.description} control={<Toggle enabled={enabled} disabled={busy} label={directWords.title} onToggle={onToggle} />} />;
+  return <SettingRow variant="item" title={directWords.title} control={<Toggle enabled={enabled} disabled={busy} label={directWords.title} onToggle={onToggle} />} />;
 }
 
 /** "Save old chats in full" (computers) and "Enable cloud caching?" (one value for every device): drawn like the same-wifi switch. */
@@ -260,7 +260,7 @@ export function RemoveBody({ preview, ticked, onTick, onRemove, onCancel, busy, 
 export function StaleBody({ offer, onRemove, onKeep, busy }: { offer: MeshStaleOffer; onRemove: () => void; onKeep: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button variant="danger" onClick={onRemove} disabled={busy}>{W.staleRemove(offer.name)}</Button><Button variant="secondary" onClick={onKeep} disabled={busy}>{W.staleKeep}</Button></>}>
-      <OneJobText><p>{W.staleBody(offer.name, offer.days)}</p></OneJobText>
+      <OneJobText><p>{W.staleBody()}</p></OneJobText>
     </OneJobCard>
   );
 }

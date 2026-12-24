@@ -71,7 +71,7 @@ export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<Fe
     isOnline: async () => true, nameOf: () => 'Desktop',
     tempProject: (root, projectId) => new MeshProject({ space: { id: `project:${projectId}`, kind: 'project', root }, projectId, unpacking: true, deviceName: 'B', selfId: B_HEX, group: 'x', peers: () => [], link: { sendLive: () => false } }),
     syncedFolders: () => r.synced,
-    registerSync: async (folder, project) => { r.registered.push({ folder, project }); },
+    registerSync: async (folder, project) => { r.registered.push({ folder, project }); r.synced.push(folder); },   // as the service: a copied project is a synced one
     ...over,
   };
   // a second fetcher on the same journal and disk is "the app after a restart" (resume tests)

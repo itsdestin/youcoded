@@ -16,7 +16,7 @@ export function bigLine(f: MeshProjectFile): string | null {
 }
 
 const sentence = (f: MeshProjectFile): string => {
-  if (f.state === 'cant-now') return f.from ? `${f.from} is off. This carries on by itself when it is back on.` : 'This carries on by itself.';
+  if (f.state === 'cant-now') return f.from ? `${f.from} is off. This carries on by itself when it is back on.` : '';
   return f.free === undefined ? 'Not enough room.' : `Not enough room. ${formatFileSize(f.free)} free on this device.`;
 };
 
@@ -96,7 +96,9 @@ export function BigViewer({ file }: { file: AwayFile }) {
     <div className="h-full flex flex-col items-center justify-center gap-2 px-4">
       {movable(file)
         ? <><BigControl file={file} size="card" /><span className="text-xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span></>
-        : <Callout compact tone={file.state === 'cant-now' ? 'info' : 'warning'} className="w-full max-w-md">{sentence(file)}</Callout>}
+        : sentence(file)
+          ? <Callout compact tone={file.state === 'cant-now' ? 'info' : 'warning'} className="w-full max-w-md">{sentence(file)}</Callout>
+          : <span className="text-xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span>}
     </div>
   );
 }
