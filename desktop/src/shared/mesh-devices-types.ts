@@ -54,6 +54,7 @@ export interface MeshFailure {
     | 'removed-device'    // the other group removed this device's key earlier (a device that is turned away or knows it was removed simply joins as a new member)
     | 'bad-code'          // the typed code is not 19 letters and digits
     | 'wrong-code'        // the other device did not accept the code ('rejected')
+    | 'cancelled'         // the person closed the question they were asked; nothing is said
     | 'code-closed'       // the other device closed it ('closed': used up, timed out or too many wrong tries)
     | 'busy'              // the other device is busy with other pairings
     | 'declined'          // the other device's person said no

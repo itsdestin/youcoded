@@ -10,12 +10,13 @@ import { failureWords, stuckWords } from './mesh-words';
 import { deviceNoun } from '../../platform';
 import { showChatHere } from './project-copy-actions';
 import { showWhereItRuns, type Words } from './start-failed';
+import { continueHereAsking } from './model-ask';
 
 /** A chat left on this device with nothing running: ask for the same start again (only a start without its project reaches here without a `retry` of its own). */
 async function startAgain(chat: string, where: string): Promise<void> {
   try {
-    const r = await window.claude.mesh?.continueHere({ chatId: chat, talkOnly: true });
-    if (!r) return;
+    const r = await continueHereAsking({ chatId: chat, talkOnly: true });
+    if (!r || (!r.ok && r.failure.reason === 'cancelled')) return;
     if (r.ok) void showChatHere(chat); else reportContinueFailure(r.failure, where);
   } catch (cause) { reportFailure({ what: 'start this chat on this device', cause, where, show: 'toast' }); }
 }

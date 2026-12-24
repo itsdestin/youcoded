@@ -172,13 +172,28 @@ describe('the strip above the message box', () => {
     watch('update-needed');
     const a = strip();
     expect(await screen.findByText('Update YouCoded to keep using this chat.')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
+    const asked = vi.fn(); window.addEventListener('youcoded:open-update', asked);
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    expect(asked).toHaveBeenCalled(); window.removeEventListener('youcoded:open-update', asked);
     a.unmount();
   });
   it('a chat its device stopped serving shows no bar: opening it or typing starts it again', async () => {
     watch('gone');
     const { container } = strip();
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(container.querySelector('[data-watch-strip]')).toBeNull();
+  });
+  it.each(['gone', 'not-hosted'])('a typed message that could not go to a %s chat is said, with the way to continue here', async (state) => {
+    watch(state); strip();
+    act(() => { noteNotSent(SID, state); });
+    expect(await screen.findByText('Phone did not confirm it got your message.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue here' })).toBeInTheDocument();
+  });
+  it('"Connecting to…" for a chat the other device does not run goes away after a minute', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    watch('not-hosted'); const { container } = strip();
+    expect(await screen.findByText('Connecting to Phone…')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
     expect(container.querySelector('[data-watch-strip]')).toBeNull();
   });
   it('a chat this device cannot run (Antigravity on a phone) offers no Continue here', async () => {

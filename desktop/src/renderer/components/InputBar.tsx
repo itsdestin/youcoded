@@ -8,7 +8,7 @@ import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
 import { pendingQueueSend } from '../state/pending-queue-send';
-import { getWatchState, isWatchedChat, useWatchState, watchedNoticeText } from '../state/watch-state';
+import { getWatchState, isWatchedChat, watchedNoticeText } from '../state/watch-state';
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
@@ -185,7 +185,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // restored text/files must block a late edit response just like newly typed input.
   // WHY the draft KEY, not the tab id (state/chat-draft.ts): a chat's tabs share one draft, so the words are stored and read under the key.
   const draftKey = draftKeyOf(sessionId);
-  const watchedOff = useWatchState(sessionId)?.state === 'host-offline';
   const [text, setTextState] = useState(() => readComposerDraft(`composer:${draftKey}`)?.text ?? '');
   const [attachments, setAttachmentsState] = useState<Attachment[]>(() =>
     (readComposerDraft(`composer:${draftKey}`)?.attachments ?? []).map((path) =>
@@ -1201,7 +1200,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {connection && view !== 'terminal' && <ConnectionStrip sessionId={sessionId} {...connection} />}
       {/* Destin, watching deck W-6..W-9 / chats-3 O-2: the thin strip for a chat another device runs (offline, not sent, update needed). Nothing unless the Mesh is on and the chat is watched. */}
       {/* the terminal view shows the bar too while the other device is off: there is no terminal to work in, and Continue here must be reachable */}
-      {(view !== 'terminal' || watchedOff) && <MeshWatchStripGate sessionId={sessionId} />}
+      {view !== 'terminal' && <MeshWatchStripGate sessionId={sessionId} />}
       {view !== 'terminal' && <MeshCopyStripGate sessionId={sessionId} />}
       {/* A model chosen at setup that is still downloading (first-run local
           models, Q-4/Q-7): the same thin band, above the box. */}

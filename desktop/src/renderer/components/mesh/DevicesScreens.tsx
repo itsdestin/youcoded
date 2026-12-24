@@ -2,10 +2,11 @@
 // returns the popup's title, size and body. No engine calls of their own are started here; DevicesFlow.tsx hands them in.
 import type { ReactNode } from 'react';
 import { deviceNoun } from '../../platform';
-import { Button, Callout, OneJobCard, OneJobText, SectionLabel } from '../ui';
+import { Button, Callout, OneJobCard, OneJobText } from '../ui';
 import type { MeshAck, MeshBridge, MeshFailure, MeshHosting, MeshJoining, MeshState } from '../../../shared/mesh-devices-types';
+import { PhoneBackgroundRow } from './BatteryAsk';
 import { CountsBody, DeviceListBody, type DeviceCog, DirectRow, FailureNotice, NumberAskBody, SwitchRow } from './DevicesViews';
-import { clockWords, nothingToCombine, switchWords, W } from './mesh-words';
+import { clockWords, nothingToCombine, W } from './mesh-words';
 
 export interface Screen { title: string; size: 'panel' | 'prompt'; body: ReactNode; destructive?: boolean; onBack?: () => void; footer?: ReactNode }
 
@@ -73,6 +74,7 @@ export function listScreen(p: {
   const cache = s.inSet && s.cloudCaching !== undefined && b?.setCloudCaching
     ? <SwitchRow kind="cache" enabled={s.cloudCaching} busy={busy} onToggle={() => void run(() => b.setCloudCaching!(!s.cloudCaching))} /> : null;
   const direct = s.inSet && s.direct?.available ? <DirectRow enabled={s.direct.enabled} busy={p.directBusy} onToggle={p.onToggleDirect} /> : null;
+  const phone = s.inSet ? <PhoneBackgroundRow /> : null;
   const body = (
     <div className="space-y-3">
       {/* the box at the top, only while the engine reports a clock gap; it goes the moment the gap is gone */}
@@ -80,9 +82,8 @@ export function listScreen(p: {
       {p.note && <Callout compact tone="info">{p.note}</Callout>}
       {p.failure && <FailureNotice failure={p.failure} onReport={p.onReport} />}
       <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} caching={!!s.cloudCaching} now={p.now} onRemove={(d) => p.onRemove(d.id)} {...(s.needsRepair ? { onRepair: p.onJoin } : {})} {...(cog ? { cog } : {})} />
-      {/* every switch sits under the device lists; only warning boxes go above them */}
-      {(direct || old) && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel><div className="space-y-2">{direct}{old}</div></section>}
-      {cache && <section><SectionLabel className="mb-2">{switchWords.allDevices}</SectionLabel>{cache}</section>}
+      {/* every switch sits under the device lists, in one group; only warning boxes go above them */}
+      {(direct || old || cache || phone) && <div className="space-y-2" data-devices-switches="">{direct}{old}{cache}{phone}</div>}
     </div>
   );
   return { title: W.listTitle, size: 'panel', body, footer };

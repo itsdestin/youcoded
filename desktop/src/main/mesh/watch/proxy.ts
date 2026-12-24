@@ -369,14 +369,14 @@ export class SessionProxy {
   #reopen(waitMs: number): Promise<void> {
     return new Promise((resolve) => {
       const done = (): void => { off(); timer.cancel(); resolve(); };
-      const off = this.subscribe({ onState: (s) => { if (s === 'live' || s === 'gone' || s === 'closed' || s === 'update-needed') done(); } });
+      const off = this.subscribe({ onState: (s) => { if (s === 'live' || s === 'gone' || s === 'not-hosted' || s === 'closed' || s === 'update-needed') done(); } });
       const timer = this.#c.clock.setTimeout(done, waitMs);
       this.ask();
     });
   }
   async #call(channel: string, payload: unknown): Promise<SendResult> {
     // the device said it could not serve the chat (its program did not start then): typing asks again, which starts it, and then the message goes
-    if (this.#state === 'gone') await this.#reopen(this.#waitFor(channel, payload));
+    if (this.#state === 'gone' || this.#state === 'not-hosted') await this.#reopen(this.#waitFor(channel, payload));
     if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) {
       return Promise.resolve({ state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state, keepText: true });
     }
