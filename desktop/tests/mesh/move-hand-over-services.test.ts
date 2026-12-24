@@ -169,9 +169,6 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     const open = opens.instanceOf('asess2');
     expect(await opens.latest(SESSION)).toBe(open);
     expect([...disk.keys()]).toEqual([SESSION]);
-    // …and a close told under the second id marks the chat itself
-    await A.svc.userClosedChat(`claude-code:${placed}`, 'some-open');
-    expect(await A.svc.isOpenClosed(CHAT, 'some-open')).toBe(true);
     let opened: { ok: boolean; sessionId?: string; reason?: string } = { ok: false };
     for (let i = 0; i < 6 && !opened.ok; i++) { opened = await uiB.openChat(CHAT, 7); if (!opened.ok) await W.elapse(1_500, 500); }
     expect(opened).toMatchObject({ ok: true, sessionId: 'asess2' });
@@ -207,5 +204,8 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     await W.elapse(5_000);
     pairs.set('by-hand', placed2);
     expect(meshHost()!.chatIdForSession('by-hand')).toBe(`claude-code:${placed2}`);
+    // a close told under a second id marks the chat itself
+    await A.svc.userClosedChat(`claude-code:${placed}`, 'some-open');
+    expect(await A.svc.isOpenClosed(CHAT, 'some-open')).toBe(true);
   }, 360_000);
 });

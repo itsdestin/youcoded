@@ -35,7 +35,7 @@ async function rig(o: { refuse?: 'model-missing' } = {}) {
   const hex = { A: A.svc.status().deviceId, B: B.svc.status().deviceId, P: P.svc.status().deviceId };
   // (devicesOnline left alone)
 
-  let runsOn: Dev | null = A; let target: Dev | null = A; let release: () => void = () => undefined; let gating = false;
+  let runsOn: Dev | null = A; let target: Dev | null = A; let release: () => void = () => undefined; let gating = false; let released = false;
   const gate = new Promise<void>((r) => { release = r; });
   const sidOf = (): string => (runsOn === A ? 'sA' : 'sB');
   const delivered: Array<{ sid: string; text: string; sendId: string }> = [];
@@ -54,7 +54,7 @@ async function rig(o: { refuse?: 'model-missing' } = {}) {
   bindMoveHost({
     hasSession: (c) => c === CHAT && !!runsOn && (/ensureRunning/.test(new Error().stack ?? '') ? runsOn === target : true), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
     endSession: async () => { if (runsOn !== target) runsOn = null; return { windowId: 7 }; },
-    canStart: async () => { if (gating) { await gate; return o.refuse ?? null; } return null; },   // (the window's own look at the chat asks too: only the MOVE's check waits)
+    canStart: async () => { if (gating && (released || A.svc.sendHeld(CHAT) !== null)) { await gate; return o.refuse ?? null; } return null; },   // (the window's own look and the get-ready step ask too: only a check made while A holds sends, or after it, is gated or refused)
     startSession: async (a) => { runsOn = target; const f = files((target as Dev).claudeDir).find((x) => path.basename(x) === `${a.sessionId}.jsonl`); if (!f) throw new Error('no placed file'); await (target as Dev).svc.chatFeedPoke(); return true; },
   });
   const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
@@ -64,7 +64,7 @@ async function rig(o: { refuse?: 'model-missing' } = {}) {
   await W.until(async () => { const r = (await P.svc.chats()).find((x) => x.chatId === CHAT); version = r?.versions[0]?.version ?? ''; return !!r && r.hostDeviceName === 'A'; }, 'the phone lists the chat on A', 30_000);
   const proxy = P.svc.watchChat(hex.A, version);
   await W.until(() => proxy.state === 'live', `the phone watches A (state ${proxy.state})`, 30_000);
-  return { A, B, P, hex, proxy, delivered, release: () => release(), start: (to: Dev) => { target = to; gating = true; const p = A.svc.moveChatTo(to.svc.status().deviceId, CHAT); return p; } };
+  return { A, B, P, hex, proxy, delivered, release: () => { released = true; release(); }, start: (to: Dev) => { target = to; gating = true; const p = A.svc.moveChatTo(to.svc.status().deviceId, CHAT); return p; } };
 }
 /** What the phone's window shows: the call got through AND the host's handler took the message (a handler that answers "moving" is a refusal, the text stays in the box). */
 const landed = (r: { state: string; result?: unknown }): boolean => r.state === 'sent' && (r.result as { status?: string } | undefined)?.status === 'accepted';

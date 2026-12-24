@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); delete (window as any).claude; 
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 describe('waiting for a chat to arrive', () => {
-  it('asks again until it goes through, and gives the last answer after five minutes', async () => {
+  it('asks again until it goes through, and gives the last answer after ten minutes', async () => {
     const call = vi.fn().mockResolvedValueOnce(arriving).mockResolvedValueOnce(arriving).mockResolvedValue({ ok: true, sessionId: 's' });
     const done = continueWhenArrived(call, { stopped: () => false, waiting: () => {} });
     await tick(10_000);
@@ -20,6 +20,21 @@ describe('waiting for a chat to arrive', () => {
     const never = continueWhenArrived(async () => arriving, { stopped: () => false, waiting: () => {} });
     await tick(ARRIVE_LIMIT_MS + 5_000);
     expect(await never).toEqual(arriving);
+  });
+
+  it('Cancel while a try is still out is told at once, and the try then counts as given up', async () => {
+    let stopped = false; let end: (r: unknown) => void = () => {};
+    const call = () => new Promise<any>((r) => { end = r; });
+    const cancel = vi.fn(() => end({ ok: false, failure: { reason: 'cancelled' } }));
+    const done = continueWhenArrived(call, { stopped: () => stopped, waiting: () => {}, cancel });
+    await tick(5_000);
+    stopped = true; await tick(1_000);
+    expect(cancel).toHaveBeenCalled();
+    expect(await done).toBe('stopped');
+    // one that had gone through already is still finished
+    const went = continueWhenArrived(call, { stopped: () => true, waiting: () => {}, cancel: () => end({ ok: true, sessionId: 's' }) });
+    await tick(1_000);
+    expect(await went).toMatchObject({ ok: true });
   });
 
   it('the popup says it is downloading, and Cancel stops the asking', async () => {

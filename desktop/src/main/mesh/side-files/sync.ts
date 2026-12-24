@@ -196,13 +196,20 @@ export class SideFiles {
   fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> { return this.#asked(chat, from, { ...o, moving: true }); }
   /** Ahead of a move, while `from` still runs the chat: into our own copy only, so nothing is put in place and nothing is owed. */
   prefetchSideFiles(chat: string, from: string, signal?: AbortSignal): Promise<SideResult> { return this.#asked(chat, from, { signal, moving: true, ahead: true }); }
+  /** The fetches made because a chat was opened: one per chat, and all of them given up for a move. */
+  readonly #opening = new Map<string, Promise<void>>();
+  #looks = new AbortController();
   /** A chat was opened on this device. Never rejects. */
-  async opened(chat: string): Promise<void> {
-    try {
+  opened(chat: string): Promise<void> {
+    const running = this.#opening.get(chat); if (running) return running;
+    const looks = this.#looks.signal;
+    const done: Promise<void> = (async () => {
       const note = await this.#note(chat); const [c] = await this.#o.chats([chat]); if (!c) return;
       const from = note?.owes?.[0] ?? (c.host !== this.#o.self ? c.host : null);
-      if (from) await this.#asked(chat, from, {}); else await this.placeHere(chat);
-    } catch (e) { this.#failed('side-open-failed', e); }
+      if (from) await this.#asked(chat, from, { signal: looks }); else await this.placeHere(chat);
+    })().catch((e) => this.#failed('side-open-failed', e)).finally(() => { if (this.#opening.get(chat) === done) this.#opening.delete(chat); });
+    this.#opening.set(chat, done);
+    return done;
   }
   #failed(event: string, e: unknown): void { this.#o.log?.(event, { err: String((e as Error)?.message).slice(0, 80) }); }
   /** The chat's program is about to start here: from now, nothing but that start's own `placeHere` writes beside it. */
@@ -408,14 +415,14 @@ export class SideFiles {
     } catch (e) { this.#failed('side-place-failed', e); }
   }
   /** How many files could not be put in place (the chat's program is running, no room, ...). */
-  async #place(note: Note, runsHere: boolean, blocked: () => boolean): Promise<number> {
+  async #place(note: Note, runsHere: boolean, blocked: () => boolean, blockedNew?: () => boolean): Promise<number> {
     // attached files are never put at a runtime place: they are looked up (`attachment`)
     const keys = [...(await mirrorList(this.#mirror(note.chat), splitChatId(note.chat)!.runtime)).keys()].filter((k) => !k.startsWith('att/'));
     if (!keys.length) return 0;
     const where = await this.#where(note.chat); if (!where) return keys.length;
     this.#placedAs(note, where.id);
     const outside = where.runtime === 'claude-code' ? (): Promise<boolean> => claudeRunsOutside(path.dirname(where.root), [where.id, splitChatId(note.chat)!.id]) : undefined;
-    const guard: Guard = { blocked, elsewhere: outside, before: this.#o.beforeWrite };
+    const guard: Guard = { blocked, blockedNew, elsewhere: outside, before: this.#o.beforeWrite };
     const left = await place(this.#chat(note.chat), where, keys, note.recs, runsHere, guard);
     await this.#lineage.flush();
     return left;
@@ -435,6 +442,8 @@ export class SideFiles {
     const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
     // WHY the background work gives way: a person is waiting on this one
     this.#background?.abort(); this.#waiting++;
+    // WHY a move goes ahead of fetches for chats merely opened: they take turns, one request that gets no answer holds the turn for many seconds, and a row of them kept a move "still arriving"
+    if (o.moving) { this.#looks.abort(); this.#looks = new AbortController(); this.#opening.clear(); }
     const work = this.#inTurn(async () => { const [c] = await this.#o.chats([chat]); return c ? await this.#pull(c, from, { level: 'files', asked: !o.ahead, moving: o.moving, signal, onProgress: o.onProgress }) : { ok: false as const, reason: 'no-such-chat' as const, missing: nothing }; })
       .catch((e): SideResult => { this.#failed('side-fetch-failed', e); return { ok: false, reason: 'error', missing: nothing }; })
       .finally(() => { this.#waiting--; });
@@ -557,13 +566,13 @@ export class SideFiles {
     for (const source of [from, ...(note.owes ?? [])]) if (!asked.has(source) && !p.signal.aborted) { asked.add(source); await ask(source); }
     // the one named could not give everything: the device that runs the chat or the super-host may have it (they pay off no one else's debt)
     for (const source of [c.host, this.#o.superHost(), ...(c.before ?? [])]) if (!answered && source && !asked.has(source) && !p.signal.aborted) { asked.add(source); await ask(source); }
-    // WHY not after "go on without": the program is being started at that moment. The files stay owed and are put in place at the next open.
+    // A move's files may come after its program has started: new ones are added under it, changed ones wait for the next open.
     if (owed && !this.#stop.signal.aborted && !(p.moving && p.signal.aborted)) {
       await this.#withChat(chat, async () => {
         try {
           // WHY who ran it last: a move's own step comes from the device that just ran it; otherwise the control log says which device the chat is on
           // the move's own step is part of the start, so the "about to start" mark is not against it
-          const left = await this.#place(note, !p.moving && c.host === this.#o.self, () => this.#o.running(chat) || (!p.moving && (this.#starting.get(chat) ?? 0) > this.#now()));
+          const left = await this.#place(note, !p.moving && c.host === this.#o.self, () => this.#o.running(chat) || (!p.moving && (this.#starting.get(chat) ?? 0) > this.#now()), p.moving ? () => false : undefined);
           if (left && result.ok) result = { ok: false, reason: 'incomplete', missing: { files: left, bytes: 0 } };
           // not all in place: the same devices are asked again, which fetches nothing already here and places the rest
           if (left) note.owes = [...new Set([from, ...(note.owes ?? [])])].filter((d) => d !== this.#o.self);

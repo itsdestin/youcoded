@@ -538,6 +538,7 @@ export const IPC = {
   MESH_DELETE_SECOND_VERSION: 'mesh:delete-second-version',
   MESH_MOVE_FACTS: 'mesh:move-facts',
   MESH_MOVE_CHAT: 'mesh:move-chat',
+  MESH_CANCEL_MOVE: 'mesh:cancel-move',
   MESH_NEW_CHAT_OFFER: 'mesh:new-chat-offer',
   MESH_NEW_CHAT_START: 'mesh:new-chat-start',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',

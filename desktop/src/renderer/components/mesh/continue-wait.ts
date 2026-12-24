@@ -1,22 +1,29 @@
 // "Continue here" for a chat whose messages are not all here yet ends by itself, so the screen asks again instead of the person.
 import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
 
-export const ARRIVE_LIMIT_MS = 5 * 60_000;
+// WHY ten minutes: a move may first fetch files for four (service.ts SIDE_AHEAD_LIMIT_MS) and, if they did not all come, wait five more before starting the chat
+export const ARRIVE_LIMIT_MS = 10 * 60_000;
 const STEP_MS = 2_000;
+const CANCEL_LOOK_MS = 200;
 
 const arriving = (r: MeshContinueResult | undefined): boolean => !!r && !r.ok && (r.failure.reason === 'chat-arriving' || r.failure.reason === 'chat-checking');
 
 /** `call` until the chat is here or the limit passes (the last answer then carries the ordinary error). 'stopped': the person gave up while it was waiting. */
-export async function continueWhenArrived<R = MeshContinueResult | undefined>(call: () => Promise<R>, o: { stopped: () => boolean; waiting: () => void; /** which answer means "not yet", for a call that answers in its own shape */ notYet?: (r: R) => boolean }): Promise<R | 'stopped'> {
+export async function continueWhenArrived<R = MeshContinueResult | undefined>(call: () => Promise<R>, o: { stopped: () => boolean; waiting: () => void; /** which answer means "not yet", for a call that answers in its own shape */ notYet?: (r: R) => boolean; /** tells the engine the person gave up, so a move not yet made does not happen */ cancel?: () => void }): Promise<R | 'stopped'> {
   const notYet = o.notYet ?? ((r: R) => arriving(r as MeshContinueResult | undefined));
   const until = Date.now() + ARRIVE_LIMIT_MS;
   for (;;) {
-    const r = await call();
+    // WHY looked for while the call is out: one try can last most of a minute, and the chat must not move after a Cancel.
+    // WHY told again and again: the engine may not have got as far as this move yet
+    const look = o.cancel ? setInterval(() => { if (o.stopped()) o.cancel!(); }, CANCEL_LOOK_MS) : undefined;
+    let r: R;
+    try { r = await call(); } finally { clearInterval(look); }
+    if (o.stopped() && (r as { failure?: { reason?: string } } | undefined)?.failure?.reason === 'cancelled') return 'stopped';
     // WHY only an answer still waiting is dropped: one that went through has moved the chat here and must be finished
     if (!notYet(r) || Date.now() >= until) return r;
-    if (o.stopped()) return 'stopped';
+    if (o.stopped()) { o.cancel?.(); return 'stopped'; }
     o.waiting();
     await new Promise<void>((done) => setTimeout(done, STEP_MS));
-    if (o.stopped()) return 'stopped';
+    if (o.stopped()) { o.cancel?.(); return 'stopped'; }
   }
 }

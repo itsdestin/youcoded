@@ -623,6 +623,10 @@ export class MeshDevicesUi {
       }
     }
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
+    // the window starts the chat itself, so the wait for the files beside it is asked here
+    if ((await svc.filesInPlace?.(chatId)) === false) return fail('chat-arriving');
+    // closed while it was on its way: the window must not start it
+    if (svc.closedSince?.(chatId, svc.pressBegan?.(chatId))) return { ok: false, failure: { reason: 'cancelled' } };
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
@@ -819,6 +823,13 @@ export class MeshDevicesUi {
     if (!refuses && projectMissingHere && t.target.isThis && row?.runtime === 'claude-code' && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.talkOnlyPreflight(t.chat).catch(() => null /* benign: claims nothing */)) === 'model-missing') refuses = 'model-missing';
     const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;
     return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row && !answered && await this.#svc.projectNeedsSync(row), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
+  }
+  /** Cancel: the chat named stays where it is, unless it has been handed over already. */
+  cancelMove(req: { chatId?: string; version?: string; sessionId?: string }): MeshAck {
+    const svc = this.#svc;
+    const chat = req.chatId ?? (req.version && /^[0-9a-f]{2,128}$/.test(req.version) ? svc.chatOfVersion(req.version) : undefined) ?? (req.sessionId ? meshHost()?.chatIdForSession(req.sessionId) : undefined);
+    if (chat) svc.cancelMove(chat);
+    return { ok: true };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {

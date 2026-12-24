@@ -13,9 +13,12 @@ import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { SessionRecords } from '../../src/main/session-record';
 import { claudeAliasForModelId, resumeModelArg } from '../../src/shared/model-ids';
 import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
-import type { MeshContinueRequest, MeshContinueResult, MeshMoveFacts } from '../../src/shared/mesh-devices-types';
+import type { MeshContinueRequest, MeshContinueResult, MeshMoveResult, MeshMoveFacts } from '../../src/shared/mesh-devices-types';
 import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
 import { serviceWorld, type SDev } from './service-world';
+import { disk, resetDisk } from './support/slow-disk';
+
+vi.mock('../../src/main/mesh/side-files/transfer', async (orig) => (await import('./support/slow-disk')).slowTransfer(await orig()));
 
 type Kind = 'claude-code' | 'native' | 'antigravity';
 /** `own`: a name outside the built-in ones that Claude Code on B is set up to take. */
@@ -43,6 +46,7 @@ const modelOf = (c: Case): string | null => (c.model === 'own' ? MODELS['claude-
 
 interface Start { chat: string; opts: Record<string, unknown>; own?: Record<string, unknown> }
 interface App { live: Map<string, string>; starts: Start[]; records: SessionRecords; host: MoveHostApp }
+disk.timer = (fn, ms) => W.clock.setTimeout(fn, ms);
 const apps: Record<string, App> = {};
 const dev: Record<string, SDev> = {};
 let W: ReturnType<typeof serviceWorld>;
@@ -345,4 +349,66 @@ describe('a chat waiting at a question asked before it starts', () => {
     expect(out.failed).toBe('reply-running');
     expect(apps.A.live.has(chat)).toBe(true);
   }, 120_000);
+});
+
+// What a person, or a bad connection, does WHILE the files are on their way: the table above only looks between one press and the next.
+describe('a file still coming while the chat is asked to move', () => {
+  afterEach(async () => { resetDisk(); await W.elapse(400_000, 5_000); });
+  const plain: Case = { action: 'move to', kind: 'claude-code', model: 'here', project: 'here', said: true };
+  const setUp = async (action: 'move to' | 'continue here', ms = 20_000) => {
+    await world();
+    const { chat, id, folderA } = await chatOnA(plain);
+    // attached and listed before it is pressed, with the background's own fetch held up too
+    disk.ms = ms;
+    const up = path.join(dev.A.dir, 'upload'); fs.mkdirSync(up, { recursive: true }); const shot = path.join(up, 'shot.png'); fs.writeFileSync(shot, Buffer.from([1, 2, 3, 4]));
+    await on('A', () => dev.A.svc.keepAttachments(chat, [shot]));
+    fs.appendFileSync(path.join(dev.A.claudeDir, ccProjectSlug(folderA), `${id}.jsonl`), Buffer.concat([cc.user(`look at ${shot}`, { sessionId: id, cwd: folderA }), cc.turnDuration()]));
+    await on('A', () => dev.A.svc.chatFeedPoke()); fs.rmSync(up, { recursive: true });
+    await W.inSync(60_000);
+    const d = action === 'move to' ? 'A' : 'B'; const ui = new MeshDevicesUi(dev[d].svc); const to = dev.B.svc.status().deviceId;
+    const once = () => on<MeshContinueResult | MeshMoveResult>(d, () => (action === 'move to' ? ui.moveChat({ chatId: chat, to }) : ui.continueHere({ chatId: chat })));
+    /** As the screen presses: "still arriving" is asked again (continue-wait.ts). */
+    const press = async (stopped: () => boolean = () => false) => {
+      let r = await once();
+      for (let i = 0; i < 40 && !r.ok && r.failure.reason === 'chat-arriving' && !stopped(); i++) { await W.elapse(2_000, 500); if (stopped()) break; r = await once(); }
+      return r;
+    };
+    const hasFile = async (): Promise<boolean> => !!(await dev.B.svc.attachmentCopy(shot, { chats: [chat] }))?.copy;
+    const stays = async () => { await W.elapse(600_000, 5_000); expect([apps.A.live.has(chat), apps.B.live.has(chat), apps.B.starts.length]).toEqual([true, false, 0]); };
+    return { chat, d, ui, press, hasFile, stays };
+  };
+  describe.each(['move to', 'continue here'] as const)('%s', (action) => {
+    it.each([500, 3_000, 8_000, 18_000])('Cancel %i ms into the wait: the press ends at once and the chat never moves', async (after) => {
+      const { chat, d, ui, press, stays } = await setUp(action);
+      let cancelled = false; let endedAt = 0; let cancelledAt = 0;
+      W.clock.setTimeout(() => { cancelled = true; cancelledAt = W.clock.now(); onDevice(d, () => ui.cancelMove({ chatId: chat })); }, after);
+      const r = await press(() => cancelled).finally(() => { endedAt = W.clock.now(); });
+      expect(r.ok).toBe(false);
+      // at once: long before the file would have come
+      if (cancelled) expect(endedAt - cancelledAt).toBeLessThan(10_000);
+      await stays();
+    }, 300_000);
+    it('typing on the old computer while the file comes is always taken', async () => {
+      const { chat, press, hasFile } = await setUp(action);
+      const held: unknown[] = []; let looks = 0;
+      let fetching = 0; disk.during = async () => { fetching = W.clock.now(); };
+      const look = (): void => { if (fetching && W.clock.now() - fetching < 19_000 && apps.A.live.has(chat)) { looks++; held.push(dev.A.svc.sendHeld(chat)); } if (!apps.B.live.has(chat)) W.clock.setTimeout(look, 500); };
+      W.clock.setTimeout(look, 500);
+      expect((await press()).ok).toBe(true);
+      expect([looks > 0, held.filter((h) => h !== null)]).toEqual([true, []]);
+      expect(await hasFile()).toBe(true);
+    }, 300_000);
+    it('a fetch that breaks off halfway is made again: the chat starts with its file', async () => {
+      // (long enough that a start which does not wait for the whole of it goes without)
+      const { chat, press, hasFile } = await setUp(action, 90_000);
+      disk.fail.set(chat, 2);
+      // what is there at the moment the program starts: the move starts it itself; "continue here" leaves that to the window, which does it on the answer
+      let had: Promise<boolean> | undefined;
+      const watch = (): void => { if (apps.B.live.has(chat)) had ??= hasFile(); else W.clock.setTimeout(watch, 100); };
+      if (action === 'move to') W.clock.setTimeout(watch, 100);
+      expect((await press()).ok).toBe(true);
+      had ??= hasFile();
+      expect([await had, disk.fail.get(chat)]).toEqual([true, 0]);
+    }, 300_000);
+  });
 });

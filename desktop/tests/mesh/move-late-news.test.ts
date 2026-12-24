@@ -193,7 +193,7 @@ describe('an ordinary move is not slowed by the news checks', () => {
       await W.elapse(15_000, 500);
     }
     // a second "can you" or "it is yours" would be a not-yet answer, or a file or news wait passed back to the asker
-    expect(steps).toEqual([['ready', 'yours'], ['give', 'ready', 'give', 'ready', 'yours'], ['ready', 'yours']]);
+    expect(steps).toEqual([['prepare', 'ready', 'yours'], ['prepare', 'give', 'ready', 'give', 'ready', 'yours'], ['prepare', 'ready', 'yours']]);
     expect(newsWaits).toBe(0);
   }, 300_000);
 });
