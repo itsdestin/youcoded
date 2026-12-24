@@ -287,7 +287,7 @@ export type MeshOpenChatResult = { ok: true; sessionId: string } | { ok: false; 
  * names the version it is watching (`version`, hex). `sessionId` on success is the id to resume the chat under on this device (a fresh one when its file was
  * placed beside an older one). A failure is always a NAMED reason (MeshFailure).
  */
-export type MeshContinueRequest = { chatId?: string; version?: string;
+export type MeshContinueRequest = { chatId?: string; version?: string; /** as MeshMoveRequest.press */ press?: string;
   /** "Talk here; files stay there": the chat may continue on this device although its project folder is not here (no files, no commands; the assistant is told). Without it, a missing project is refused as `project-missing`. */
   talkOnly?: boolean;
   /** with `talkOnly`: start the chat WITHOUT its project files even though the project is here (puts a chat back as it was after the person said no to Claude's folder question, or the project could not be opened). */
@@ -354,8 +354,9 @@ export type MeshNewChatStartResult = { ok: true; sessionId?: string; chatId: str
  * `moveFacts` asks what is TRUE about this move right now (only what the app can know); `moveChat` does it. The window ends its own copy of the chat and opens the other device's.
  */
 /** Names the chat one of the three ways a move does. */
-export type MeshCancelRequest = { chatId?: string; version?: string; sessionId?: string };
-export type MeshMoveRequest = { /** Only for `moveChat`: the other device runs it without the project's files. */ talk?: boolean; chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string;
+export type MeshCancelRequest = { chatId?: string; version?: string; sessionId?: string; /** the press being cancelled */ press?: string; /** cancel nothing, only say whether the hand-over is written */ look?: boolean };
+export type MeshCancelResult = MeshAck & { handedOver?: boolean };
+export type MeshMoveRequest = { /** One press of the button: its tries share it, and a Cancel names it. */ press?: string; /** Only for `moveChat`: the other device runs it without the project's files. */ talk?: boolean; chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string;
   /** Only for `moveChat`: a Claude Code model alias the person picked because the other device lacks the chat's own model; the other device starts the chat on it. */ model?: string;
   /** Only for `moveChat`: an assistant chat's model, picked from the other device's own list (`targetModels`). */ binding?: { providerId: string; modelId: string } };
 /** What the other device offers for an assistant chat whose model it lacks: its own providers and models, in the model picker's shape. */
@@ -471,7 +472,7 @@ export interface MeshChannelTypes {
   'mesh:delete-second-version': { request: MeshResumeVersionRequest; response: MeshAck };
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
-  'mesh:cancel-move': { request: MeshCancelRequest; response: MeshAck };
+  'mesh:cancel-move': { request: MeshCancelRequest; response: MeshCancelResult };
   'mesh:new-chat-offer': { request: { device: string }; response: MeshNewChatOfferResult };
   'mesh:new-chat-start': { request: MeshNewChatStartRequest; response: MeshNewChatStartResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
@@ -540,7 +541,7 @@ export interface MeshBridge {
   /** Ask another device that is on to take the chat over. The caller then ends its own copy and opens the chat there. */
   moveChat(req: MeshMoveRequest): Promise<MeshMoveResult>;
   /** The person pressed Cancel while a move or a "continue here" was still on its way. */
-  cancelMove(req: MeshCancelRequest): Promise<MeshAck>;
+  cancelMove(req: MeshCancelRequest): Promise<MeshCancelResult>;
   /** What another device that is on can start a new chat with. Optional like the upload. */
   newChatOffer?(device: string): Promise<MeshNewChatOfferResult>;
   /** Start a new chat on another device and show it here, watched. */

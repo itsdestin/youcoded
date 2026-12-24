@@ -57,8 +57,8 @@ export default function ContinueAsk() {
   const go = async () => {
     const mine = press.current = { stopped: false };
     setAsked({ sessionId, prompt: { ...prompt, busy: true, failure: undefined } });
-    const r = await continueWhenArrived(async () => continueHereAsking(chat).catch(() => undefined /* benign: said below as an unknown failure */), {
-      stopped: () => mine.stopped, cancel: () => { void window.claude.mesh?.cancelMove?.({ chatId: chat.chatId }); }, waiting: () => setAsked({ sessionId, prompt: { ...prompt, busy: true, waiting: true, failure: undefined } }),
+    const r = await continueWhenArrived(async (press) => continueHereAsking({ ...chat, press }).catch(() => undefined /* benign: said below as an unknown failure */), {
+      stopped: () => mine.stopped, cancel: (press) => window.claude.mesh?.cancelMove?.({ chatId: chat.chatId, press }), waiting: () => setAsked({ sessionId, prompt: { ...prompt, busy: true, waiting: true, failure: undefined } }),
     });
     if (r === 'stopped') return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setAsked(null); return; }

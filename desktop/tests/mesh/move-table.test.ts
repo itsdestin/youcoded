@@ -363,7 +363,11 @@ describe('a file still coming while the chat is asked to move', () => {
     await on('A', () => dev.A.svc.chatFeedPoke()); fs.rmSync(up, { recursive: true });
     await W.inSync(60_000);
     const d = action === 'move to' ? 'A' : 'B'; const ui = new MeshDevicesUi(dev[d].svc); const to = dev.B.svc.status().deviceId;
-    const once = () => on(d, () => (action === 'move to' ? ui.moveChat({ chatId: chat, to }) : ui.continueHere({ chatId: chat })));
+    let pressId = 'press-1';
+    const once = () => on(d, () => (action === 'move to' ? ui.moveChat({ chatId: chat, to, press: pressId }) : ui.continueHere({ chatId: chat, press: pressId })));
+    /** The person presses the button again: a press of its own. */
+    const again = () => { pressId = `${pressId}-next`; };
+    const cancel = (which: string = pressId) => onDevice(d, () => ui.cancelMove({ chatId: chat, press: which }));
     /** As the screen presses: "still arriving" is asked again (continue-wait.ts). */
     const press = async (stopped: () => boolean = () => false) => {
       let r = await once();
@@ -372,18 +376,42 @@ describe('a file still coming while the chat is asked to move', () => {
     };
     const hasFile = async (): Promise<boolean> => !!(await dev.B.svc.attachmentCopy(shot, { chats: [chat] }))?.copy;
     const stays = async () => { await W.elapse(600_000, 5_000); expect([apps.A.live.has(chat), apps.B.live.has(chat), apps.B.starts.length]).toEqual([true, false, 0]); };
-    return { chat, d, ui, press, hasFile, stays };
+    return { chat, d, ui, press, hasFile, stays, again, cancel, current: () => pressId };
   };
   describe.each(['move to', 'continue here'] as const)('%s', (action) => {
     it.each([500, 3_000, 8_000, 18_000])('Cancel %i ms into the wait: the press ends at once and the chat never moves', async (after) => {
-      const { chat, d, ui, press, stays } = await setUp(action);
+      const { press, stays, cancel } = await setUp(action);
       let cancelled = false; let endedAt = 0; let cancelledAt = 0;
-      W.clock.setTimeout(() => { cancelled = true; cancelledAt = W.clock.now(); onDevice(d, () => ui.cancelMove({ chatId: chat })); }, after);
+      W.clock.setTimeout(() => { cancelled = true; cancelledAt = W.clock.now(); void cancel(); }, after);
       const r = await press(() => cancelled).finally(() => { endedAt = W.clock.now(); });
       expect(r.ok).toBe(false);
       // at once: long before the file would have come
       if (cancelled) expect(endedAt - cancelledAt).toBeLessThan(10_000);
       await stays();
+    }, 300_000);
+    it('a new press after Cancel is its own: neither the Cancel nor one arriving late reaches it', async () => {
+      const { chat, d, ui, press, cancel, again, current, hasFile } = await setUp(action);
+      const first = current();
+      let cancelled = false;
+      W.clock.setTimeout(() => { cancelled = true; void cancel(first); }, 3_000);
+      expect((await press(() => cancelled)).ok).toBe(false);
+      again();
+      const look = () => on(d, async () => ui.cancelMove({ chatId: chat, press: current(), look: true }));
+      // the first press's Cancel is said once more while the second is on its way, and there is still something to cancel
+      let early: unknown;
+      W.clock.setTimeout(() => { void cancel(first); void look().then((a) => { early = a; }); }, 2_000);
+      expect((await press()).ok).toBe(true);
+      expect(await hasFile()).toBe(true);
+      expect([early, await look()]).toEqual([{ ok: true, handedOver: false }, { ok: true, handedOver: true }]);
+    }, 300_000);
+    it('closed, opened again and pressed again at once: the new press is not answered "cancelled"', async () => {
+      const { chat, d, press, again } = await setUp(action);
+      let closed = false;
+      W.clock.setTimeout(() => { closed = true; void on(d, () => dev[d].svc.userClosedChat(chat, 'open-1')); }, 8_000);
+      expect((await press(() => closed)).ok).toBe(false);
+      await W.elapse(1_000, 500);
+      again();
+      expect((await press()).ok).toBe(true);
     }, 300_000);
     it('typing on the old computer while the file comes is always taken', async () => {
       const { chat, press, hasFile } = await setUp(action);

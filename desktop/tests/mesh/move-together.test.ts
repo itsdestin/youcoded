@@ -142,16 +142,16 @@ describe('several chats moving at once between the same devices', () => {
       // as the screen does: "still arriving" is asked again, and until the move goes through the chat runs where it was
       const press = async (p: (typeof plans)[number]) => {
         w.pressed.set(p.c, W.clock.now());
-        const x = cancels.get(p.c); let over = false;
+        const x = cancels.get(p.c); let over = false; const id = `press-${++n}`;
         // (the screen says it again while the call is out: continue-wait.ts)
-        const tell = (): void => { if (!over) { void onDevice(p.by, async () => w.dev[p.by].svc.cancelMove(p.c)); W.clock.setTimeout(tell, 200); } };
+        const tell = (): void => { if (!over) { void onDevice(p.by, async () => w.dev[p.by].svc.cancelMove(p.c, id)); W.clock.setTimeout(tell, 200); } };
         const z = closes.get(p.c);
         // (what the app's close does: the program ends where it runs, and the close is noted for the other computers)
         if (z) W.clock.setTimeout(() => { if (over) return; z.at = W.clock.now(); for (const d of NAMES) w.run[d].delete(p.c); void onDevice(z.on, () => w.dev[z.on].svc.userClosedChat(p.c, `open-${++n}`)); }, z.after);
         if (x) W.clock.setTimeout(() => { if (over) return; x.at = W.clock.now(); x.binding = w.run[p.from].has(p.c); tell(); }, x.after);
         try {
           for (let i = 0; ; i++) {
-            const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c));
+            const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c, false, undefined, { press: id }));
             if (a.ok || a.reason !== 'chat-arriving' || i >= 60 || x?.at !== undefined || z?.at !== undefined) return a;
             // (where the files could not all be had beforehand, after giving up or when the old computer lacks one itself, it may be handed over and not started yet)
             const on = NAMES.filter((d) => w.run[d].has(p.c)); const gaveUp = W.clock.now() - w.pressed.get(p.c)! >= GAVE_UP_MS || disk.ms >= 45_000;

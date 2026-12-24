@@ -49,7 +49,7 @@ describe('moving a Claude Code chat whose model the other computer cannot run', 
     mesh.moveFacts.mockImplementation(async () => facts({}));
     await press(/^move to desktop$/i);
     expect(mesh.moveFacts).toHaveBeenLastCalledWith({ sessionId: 't1', to: 'bb', model: 'haiku' });
-    await vi.waitFor(() => expect(mesh.moveChat).toHaveBeenCalledWith({ sessionId: 't1', to: 'bb', model: 'haiku' }));
+    await vi.waitFor(() => expect(mesh.moveChat).toHaveBeenCalledWith({ press: expect.any(String), sessionId: 't1', to: 'bb', model: 'haiku' }));
   });
 
   it('asks about the project next when that is missing too, and keeps the pick', async () => {
@@ -59,14 +59,14 @@ describe('moving a Claude Code chat whose model the other computer cannot run', 
     await press(/^move to desktop$/i);
     expect(mesh.moveChat).not.toHaveBeenCalled();
     await press(/continue without project files/i);
-    await vi.waitFor(() => expect(mesh.moveChat).toHaveBeenCalledWith({ sessionId: 't1', to: 'bb', model: 'haiku', talk: true }));
+    await vi.waitFor(() => expect(mesh.moveChat).toHaveBeenCalledWith({ press: expect.any(String), sessionId: 't1', to: 'bb', model: 'haiku', talk: true }));
   });
 
   it('brings it to this computer on the model picked', async () => {
     open({ version: 'ab12', hostDevice: 'bb', state: 'live' }, HERE); await settle();
     await pickHaiku();
     await press(/^continue here$/i);
-    expect(mesh.continueHere).toHaveBeenCalledWith({ version: 'ab12', model: 'haiku' });
+    expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), version: 'ab12', model: 'haiku' });
   });
 
   it('from the Resume list: asked in the app\'s model window, and the chat continues on the pick', async () => {
@@ -109,5 +109,35 @@ describe('moving a Claude Code chat whose model the other computer cannot run', 
       expect(resume).toHaveBeenLastCalledWith('claude-code:c', 'ab12', { model: 'haiku' });
       expect(started).toHaveBeenCalledWith('haiku');
     } finally { window.removeEventListener('youcoded:resume-here', on); }
+  });
+});
+
+describe('Cancel while a chat is on its way', () => {
+  const start = async () => {
+    mesh.moveFacts.mockImplementation(async () => facts({}));
+    mesh.moveChat.mockImplementation(() => new Promise(() => {}));
+    const onClose = vi.fn();
+    render(<ChatProvider><MoveDialog sessionId="t1" watch={undefined as never} devices={[HERE, DESK]} target={DESK} onClose={onClose} /></ChatProvider>);
+    await settle(); await press(/^move to desktop$/i);
+    return onClose;
+  };
+
+  it('is usable from the first moment, and greys once the hand-over is written', async () => {
+    let written = false;
+    mesh.cancelMove = vi.fn(async () => ({ ok: true, handedOver: written }));
+    await start();
+    expect(screen.getByRole('button', { name: /^cancel$/i })).toBeEnabled();
+    written = true;
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /^cancel$/i })).toBeDisabled());
+    expect(mesh.cancelMove.mock.calls.every(([r]) => r.look === true)).toBe(true);
+  });
+
+  it('pressed at once, tells the engine which press to stop', async () => {
+    mesh.cancelMove = vi.fn(async () => ({ ok: true, handedOver: false }));
+    const onClose = await start();
+    await press(/^cancel$/i);
+    expect(onClose).toHaveBeenCalled();
+    const { press: id } = mesh.moveChat.mock.calls[0][0];
+    await vi.waitFor(() => expect(mesh.cancelMove).toHaveBeenCalledWith({ sessionId: 't1', to: 'bb', press: id, look: undefined }));
   });
 });

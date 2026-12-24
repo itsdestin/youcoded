@@ -153,6 +153,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const native = (seq.kind ?? (seq.seed % 2 ? 'native' : 'claude')) === 'native';
   const CHAT = `${native ? 'native' : 'claude-code'}:${SESSION}`;
   const W = serviceWorld(names, { countFs: false });
+  // what the relay did, in order, for the report of a failure (times are the test's own clock; a device's clock is that plus its `skew`)
+  const traffic: string[] = [];
+  W.hub.watch = (what, from, to, group, note) => { traffic.push(`${W.clock.now()} ${what} ${from}->${to} ${group.slice(0, 12)} ${note}`); };
   const dev: Record<string, SDev> = {}; const app: Record<string, App> = {};
   const removed = new Set<string>(); const written: Mark[] = []; const unclosed = new Set<string>(); const exempt = new Set<string>(); const inMain = new Set<string>();
   let cut = false; let everCut = false; let n = 0;
@@ -503,6 +506,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const windowCloses = (by: string, owner: string | null): void => { if (owner !== by && app[by].open) shut(by); };
   /** What the asking window does after "moved": only the computer that ran the chat has a copy of its own to replace. */
   const moved = async (by: string, owner: string | null): Promise<void> => { if (owner === by) await follow(by); else windowCloses(by, owner); };
+  // (every press of a button has an id of its own, as the screen gives it)
+  let presses = 0; const newPress = (): string => `press-${++presses}`;
   const step = async (s: Step, offered = false): Promise<void> => {
     const at = (i: number): string => (i < 0 ? live().find((x) => app[x].open && !(extra.has(x) && held(x))) ?? live()[0] : live()[i % live().length]);
     if (s.k === 'move') {
@@ -515,7 +520,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const muted = s.fault === 'mute-target' ? to : s.fault === 'mute-old' ? holder : undefined;
       if (muted) dev[muted].carrier.passFilter = () => 'drop';
       handed.clear();
-      const r = await drive(by, `move to ${to}`, () => dev[by].svc.moveChatTo(idOf(to), CHAT));
+      const r = await drive(by, `move to ${to}`, () => dev[by].svc.moveChatTo(idOf(to), CHAT, false, undefined, { press: newPress() }));
       for (const x of live()) if (app[x].fault !== 'old-stuck') app[x].fault = null;
       // (a network lost in the middle of a move can leave the asker without an answer to give: "no answer" then claims nothing either way)
       if (muted) dev[muted].carrier.passFilter = null;
@@ -547,7 +552,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const holder = live().find((x) => app[x].open && !(extra.has(x) && held(x))); const to = at(s.to); const d2 = at(s.d);
       if (!holder || holder === to || holder === d2 || (await hostOf(holder)) !== holder || ![holder, to, d2].every(online)) return;
       const [r, c] = await Promise.all([
-        drive(holder, `move to ${to}`, () => dev[holder].svc.moveChatTo(idOf(to), CHAT)),
+        drive(holder, `move to ${to}`, () => dev[holder].svc.moveChatTo(idOf(to), CHAT, false, undefined, { press: newPress() })),
         drive(d2, `Continue here on ${d2}`, async () => {
           const res = await new MeshDevicesUi(dev[d2].svc).continueHere({ chatId: CHAT });
           if (res.ok && !res.started && !app[d2].open) { const f = await record(d2, res.sessionId); if (f) await resume(d2, f); }
@@ -769,7 +774,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (to) {
       let r: unknown;
       const owner = await hostOf(host!);
-      for (let tries = 0; tries < 3; tries++) { exited = null; r = await drive(host, `final move to ${to}`, () => dev[host!].svc.moveChatTo(idOf(to), CHAT)); if ((r as { ok?: boolean }).ok) break; await settle(); }
+      for (let tries = 0; tries < 3; tries++) { exited = null; r = await drive(host, `final move to ${to}`, () => dev[host!].svc.moveChatTo(idOf(to), CHAT, false, undefined, { press: newPress() })); if ((r as { ok?: boolean }).ok) break; await settle(); }
       if (!(r as { ok?: boolean }).ok) breaksNow('refused-for-ever', `all online and quiet, but the move from ${host} to ${to} answers ${JSON.stringify(r)}`);
       else {
       await moved(host!, owner);
@@ -793,6 +798,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (!app[d].open || held(d)) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
       await step({ k: 'say', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show(); await check(true);
     }
+  } catch (e) {
+    if (e instanceof Error) Object.assign(e, { traffic });
+    throw e;
   } finally {
     hooks.dropped = null;
     HostChange.prototype.handOver = realHandOver;

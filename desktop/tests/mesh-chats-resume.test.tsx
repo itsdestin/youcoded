@@ -303,7 +303,7 @@ describe('Resume for a chat whose device is off', () => {
     await open('off one');
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ chatId: 'claude-code:a' }));
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:a' }));
     await waitFor(() => expect(onResume).toHaveBeenCalled());
     expect(onResume.mock.calls[0][0]).toBe('moved');
     await waitFor(() => expect(onClose).toHaveBeenCalled());

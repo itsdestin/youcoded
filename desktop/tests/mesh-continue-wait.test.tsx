@@ -37,6 +37,24 @@ describe('waiting for a chat to arrive', () => {
     expect(await went).toMatchObject({ ok: true });
   });
 
+  it('one press keeps one id, and Cancel stays usable until the hand-over is written', async () => {
+    const ids: string[] = []; let written = false; const greyed = vi.fn(); let end: (r: unknown) => void = () => {};
+    const call = (press: string) => { ids.push(press); return new Promise<any>((r) => { end = r; }); };
+    const cancel = vi.fn(async (_press: string, look?: boolean) => ({ handedOver: !!look && written }));
+    const done = continueWhenArrived(call, { stopped: () => false, waiting: () => {}, cancel, handedOver: greyed });
+    await tick(2_000);
+    expect(greyed).not.toHaveBeenCalled();
+    written = true; await tick(1_000);
+    expect(greyed).toHaveBeenCalled();
+    // looking cancels nothing
+    expect(cancel.mock.calls.every(([press, look]) => look === true && press === ids[0])).toBe(true);
+    end(arriving); await tick(3_000); end({ ok: true, sessionId: 's' });
+    expect(await done).toMatchObject({ ok: true });
+    const next = continueWhenArrived(call, { stopped: () => false, waiting: () => {} });
+    end({ ok: true, sessionId: 's' }); await next;
+    expect([ids[1] === ids[0], ids[2] === ids[0]]).toEqual([true, false]);
+  });
+
   it('the popup says it is downloading, and Cancel stops the asking', async () => {
     let live: (e: unknown) => void = () => {};
     const continueHere = vi.fn(async () => arriving);

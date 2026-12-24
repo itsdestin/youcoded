@@ -21,7 +21,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
 import { markMissing, placeInCopy } from './files/chat-copy';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshCancelRequest, MeshCancelResult, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult, SendHold } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -536,7 +536,7 @@ export class MeshDevicesUi {
   private async moveEmptyHere(req: MeshContinueRequest, chatId: string, model: string | undefined, provider: string | undefined): Promise<MeshContinueResult> {
     if (req.talkOnly === true) await this.#svc.noteProjectAnswered(chatId);
     const talk = req.talkOnly === true || await this.#svc.projectAnswered(chatId);
-    const r = await this.#svc.moveChatTo(this.#svc.status().deviceId, chatId, false, model, { start: true, ...(provider ? { provider } : {}), ...(talk ? { talk: true } : {}) });
+    const r = await this.#svc.moveChatTo(this.#svc.status().deviceId, chatId, false, model, { start: true, ...(provider ? { provider } : {}), ...(talk ? { talk: true } : {}), ...(req.press ? { press: req.press } : {}) });
     return r.ok ? { ok: true, sessionId: chatId.slice(chatId.indexOf(':') + 1), started: true } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
   private async continueHereNow(req: MeshContinueRequest): Promise<MeshContinueResult> {
@@ -593,7 +593,7 @@ export class MeshDevicesUi {
     if (before && !before.isThisDevice) this.#cameFrom.set(chatId, before.device);
     const filesOn = this.#filesOn.get(chatId) ?? null;
     // WHY the device the chat runs on gives it away when it is on (only it knows the last line, and whether a reply is being written there). "Continue here" alone takes a chat: the device is off, or nobody runs it.
-    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, pick?.modelId ?? alias, { ...(pick ? { provider: pick.providerId } : {}), start: false, talk: projectMissing }) : null;
+    const asked = before && !before.isThisDevice && before.deviceName && before.deviceOnline ? await svc.moveChatTo(svc.status().deviceId, chatId, false, pick?.modelId ?? alias, { ...(pick ? { provider: pick.providerId } : {}), start: false, talk: projectMissing, ...(req.press ? { press: req.press } : {}) }) : null;
     // WHY 'offline' takes it here after all: nothing could even be sent to that device, so it is silent AND not connected, whatever the list still showed
     if (before && asked && !(!asked.ok && asked.reason === 'offline')) {
       const r = asked;
@@ -624,7 +624,7 @@ export class MeshDevicesUi {
     // the window starts the chat itself, so the wait for the files beside it is asked here
     if ((await svc.filesInPlace?.(chatId)) === false) return fail('chat-arriving');
     // closed while it was on its way: the window must not start it
-    if (svc.closedSince?.(chatId, svc.pressBegan?.(chatId))) return { ok: false, failure: { reason: 'cancelled' } };
+    if (svc.closedSince?.(chatId, svc.pressBegan?.(chatId, req.press))) return { ok: false, failure: { reason: 'cancelled' } };
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
@@ -822,10 +822,12 @@ export class MeshDevicesUi {
     return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row && !answered && await this.#svc.projectNeedsSync(row), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Cancel: the chat named stays where it is, unless it has been handed over already. */
-  cancelMove(req: { chatId?: string; version?: string; sessionId?: string }): MeshAck {
+  cancelMove(req: MeshCancelRequest): MeshAck | Promise<MeshCancelResult> {
     const svc = this.#svc;
     const chat = req.chatId ?? (req.version && /^[0-9a-f]{2,128}$/.test(req.version) ? svc.chatOfVersion(req.version) : undefined) ?? (req.sessionId ? meshHost()?.chatIdForSession(req.sessionId) : undefined);
-    if (chat) svc.cancelMove(chat);
+    // `look`: only asks whether there is still something to cancel
+    if (chat && req.look) return svc.handedOver(chat, req.press ?? '').then((handedOver) => ({ ok: true, handedOver }));
+    if (chat) svc.cancelMove(chat, req.press);
     return { ok: true };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
@@ -837,7 +839,7 @@ export class MeshDevicesUi {
     const model = pick ? pick.modelId : plainModel(req.model) ? req.model : undefined;
     if (req.talk) await this.#svc.noteProjectAnswered(t.chat);
     const talk = req.talk || await this.#svc.projectAnswered(t.chat);
-    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}) });
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}), ...(req.press ? { press: req.press } : {}) });
     return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
 
