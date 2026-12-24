@@ -82,6 +82,10 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       if (!chat) return null;
       return sessionOf(version) ? d.hostEntryOfChat(chat) : null;
     },
+    openKeyOf(version) {
+      const s = sessionOf(version);
+      return s ? `${s.sessionId}|${s.app.instanceOf?.(s.sessionId) ?? ''}` : null;
+    },
     terminal(version) {
       const s = sessionOf(version);
       return s?.app.terminalScreen?.(s.sessionId) ?? null;

@@ -143,6 +143,7 @@ import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
+import { SendLedger, withSendLedger } from './watch/send-ledger';
 import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish, onTranscriptStart } from './watch/app-bridge';
 import { kindOfChatId, type MeshChatKind, byKind, writtenByYouCoded } from '../../shared/mesh-chat-kind';
 
@@ -1632,7 +1633,8 @@ export class MeshService {
     // WHY the port is wrapped (Destin, move follow-ups): a chat that is this device's by the control log but has no live session here (it was just moved here, or its session ended) must START when another of the person's
     // devices opens it or types into it, instead of refusing what they type. The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.
     // WHY `hosted` says nothing when the app has bound no way to start sessions (headless, tests): with nothing to start WITH, a chat with no live session must be answered "not hosted" exactly as before on-demand start existed.
-    const port = withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c) => this.startChatHere(c), failed: (c) => this.#startFailed.has(c) });
+    // (and in front of that: a message a watching device sends again is taken once, however often the chat or the app restarted)
+    const port = withSendLedger(withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c) => this.startChatHere(c), failed: (c) => this.#startFailed.has(c) }), chatOf, new SendLedger(path.join(this.dir, 'watch-sends.json')));
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     this.#watching = startWatching({
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,

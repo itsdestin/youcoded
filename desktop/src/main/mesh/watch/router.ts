@@ -32,6 +32,8 @@ interface WatchLinkOut {
 export interface HostSessionPort {
   /** The id of the `claim` entry that makes this device the chat's host, or null when this device does not host the chat. */
   hostEntryOf(version: string): string | null;
+  /** Which running session serves this chat now (a new one after any restart, same id or not), or null when none runs. Absent = never changes. */
+  openKeyOf?(version: string): string | null;
   /** The snapshot a watcher is filled from (the OpenReply of session-open.ts, as plain data). */
   open(version: string): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean }>;
   /** The chat's terminal screen as drawn, or null when it has none here. `gen` only moves when the screen may have changed. Absent = no terminal is shown to others. */
@@ -90,6 +92,10 @@ export class SessionRouter {
   /** Uploads being received, by `<device>/<uploadId>`. Each is held in memory only: nothing touches the disk until the whole file has arrived and matched its checksum. */
   readonly #uploads = new Map<string, Upload>();
   #snap = 0;
+  /** version -> the running session its watchers were last filled from. */
+  readonly #served = new Map<string, string>();
+  /** version -> devices told "not running" that are filled by themselves once it runs. */
+  readonly #waiting = new Map<string, Set<string>>();
   readonly #terms: TermFeed;
   constructor(o: RouterOptions) {
     this.#o = o;
@@ -119,6 +125,7 @@ export class SessionRouter {
     for (const [id, b] of this.#seen) if (this.#beat - b > MAX_BEAT_LAG + 1) this.#seen.delete(id);
     // a status that had to wait its turn goes out now that the turn has come
     for (const [v, s] of this.#status) if (s.held !== null && this.#clock.now() - s.sentAt >= STATUS_MIN_MS) { const held = s.held; s.held = null; try { this.pushStatus(v, JSON.parse(held)); } catch { this.log('status-bad-json'); } }
+    for (const v of new Set([...this.#served.keys(), ...this.#waiting.keys()])) this.followChat(v);
     const devices = new Set<string>();
     for (const set of this.#watchers.values()) for (const d of set) devices.add(d);
     for (const d of devices) this.send(d, K.beat, { n: this.#beat, bootId: this.bootId });
@@ -148,9 +155,10 @@ export class SessionRouter {
   watchedVersions(): string[] { return [...this.#watchers].filter(([, set]) => set.size > 0).map(([v]) => v); }
   watchersOf(version: string): string[] { return [...(this.#watchers.get(version) ?? [])]; }
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
-  dropDevice(deviceHex: string): void { this.#terms.forgetDevice(deviceHex); for (const set of this.#watchers.values()) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
+  dropDevice(deviceHex: string): void { this.#terms.forgetDevice(deviceHex); for (const set of [...this.#watchers.values(), ...this.#waiting.values()]) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
   private dropUpload(key: string): void { this.#uploads.get(key)?.timer?.cancel(); this.#uploads.delete(key); }
   chatMoved(version: string): void {
+    this.#served.delete(version); this.#waiting.delete(version);
     const set = this.#watchers.get(version);
     if (!set) return;
     for (const d of set) this.send(d, K.no, { version, reason: 'not-hosted' } satisfies NoBody);
@@ -170,6 +178,8 @@ export class SessionRouter {
   publish(version: string, seq: number, push: { type: string; payload: unknown }): void {
     const set = this.#watchers.get(version);
     const hostEntry = this.#o.port.hostEntryOf(version);
+    // (an event of a session the watchers were not filled from: they get a fresh fill, which holds it)
+    if (this.followChat(version)) return;
     if (!set || set.size === 0 || !hostEntry) return;
     const json = JSON.stringify(push.payload ?? null);
     if (json.length > MAX_EVENT_JSON) { this.log('live-event-too-big', { n: seq }); return; }
@@ -186,9 +196,29 @@ export class SessionRouter {
     const body = parseBody(kind, f.body);
     if (kind === K.ask) await this.onAsk(from, body as AskBody);
     else if (kind === K.term) { const t = body as TermBody; if (this.#watchers.get(t.version)?.has(from)) this.#terms.hear(from, t.version, t.on, t.ack, t.full); }
-    else if (kind === K.stop) { this.#terms.hear(from, (body as StopBody).version, false, 0, false); const set = this.#watchers.get((body as StopBody).version); set?.delete(from); if (set && set.size === 0) this.#status.delete((body as StopBody).version); }
+    else if (kind === K.stop) { this.#terms.hear(from, (body as StopBody).version, false, 0, false); const set = this.#watchers.get((body as StopBody).version); set?.delete(from); this.#waiting.get((body as StopBody).version)?.delete(from); if (set && set.size === 0) this.#status.delete((body as StopBody).version); }
     else if (kind === K.put) await this.onPut(from, body as PutBody);
     else await this.onCall(from, body as CallBody);
+    return true;
+  }
+
+  /**
+   * A watch follows the CHAT, not one running session: when the chat runs as another session than its watchers were filled from (the program died
+   * and something started it again, a restart by a message or a setting), they are all filled again, unasked. True when that was started.
+   */
+  private followChat(version: string): boolean {
+    if (!this.#served.has(version) && !this.#waiting.get(version)?.size) return false; // nobody to fill again: the port is not asked (this runs on every event)
+    const now = this.#o.port.openKeyOf?.(version);
+    if (!now || !this.#o.port.hostEntryOf(version)) return false;
+    const set = this.#watchers.get(version) ?? new Set<string>();
+    const back = this.#waiting.get(version);
+    if (!back?.size && (!set.size || this.#served.get(version) === now)) return false;
+    this.#waiting.delete(version);
+    for (const d of back ?? []) set.add(d);
+    if (!set.size) return false;
+    this.#watchers.set(version, set);
+    this.#served.set(version, now);
+    void this.fill(version, [...set]).catch(() => { this.log('refill-failed'); this.#served.set(version, ''); });
     return true;
   }
 
@@ -202,17 +232,38 @@ export class SessionRouter {
     let set = this.#watchers.get(a.version);
     if (!set) this.#watchers.set(a.version, (set = new Set()));
     set.add(from);
-    const opened = await this.#o.port.open(a.version);
-    if (!opened.ok) { set.delete(from); return no('gone'); }
+    await this.fill(a.version, [from]);
+  }
+
+  /** Read the chat once and fill each of `devices` from it. */
+  private async fill(version: string, devices: string[]): Promise<void> {
+    // (read BEFORE the snapshot: a restart during the read is then seen as a change and filled again)
+    const before = this.#o.port.openKeyOf?.(version) ?? '';
+    const opened = await this.#o.port.open(version);
+    const set = this.#watchers.get(version);
+    const no = (reason: NoBody['reason']): void => { for (const d of devices) { set?.delete(d); this.send(d, K.no, { version, reason } satisfies NoBody); } };
+    const hostEntry = this.#o.port.hostEntryOf(version);
+    if (!hostEntry) return no('not-hosted');
+    if (!opened.ok) {
+      let w = this.#waiting.get(version);
+      if (!w) this.#waiting.set(version, (w = new Set()));
+      for (const d of devices) w.add(d);
+      this.#served.delete(version);
+      return no('gone');
+    }
     const json = JSON.stringify(opened.reply);
     const chunks = Math.max(1, Math.ceil(json.length / SNAP_CHUNK_CHARS));
-    if (chunks > MAX_SNAP_CHUNKS) { set.delete(from); return no('too-big'); }
+    if (chunks > MAX_SNAP_CHUNKS) return no('too-big');
+    // (the open may have started the chat: the session it started is the one served)
+    this.#served.set(version, before || (this.#o.port.openKeyOf?.(version) ?? ''));
     const snapId = `${this.bootId}-${++this.#snap}`;
-    // (the latest numbers follow the snapshot below)
-    this.send(from, K.ok, { version: a.version, hostEntry, proto: WATCH_PROTO, bootId: this.bootId, beat: this.#beat, beatMs: this.beatMs, snapId, chunks });
-    for (let i = 0; i < chunks; i++) this.send(from, K.snap, { version: a.version, snapId, index: i, of: chunks, json: json.slice(i * SNAP_CHUNK_CHARS, (i + 1) * SNAP_CHUNK_CHARS) });
-    const have = this.#status.get(a.version);
-    if (have) this.send(from, K.status, { version: a.version, hostEntry, json: have.json });
+    const have = this.#status.get(version);
+    for (const d of devices) {
+      this.send(d, K.ok, { version, hostEntry, proto: WATCH_PROTO, bootId: this.bootId, beat: this.#beat, beatMs: this.beatMs, snapId, chunks });
+      for (let i = 0; i < chunks; i++) this.send(d, K.snap, { version, snapId, index: i, of: chunks, json: json.slice(i * SNAP_CHUNK_CHARS, (i + 1) * SNAP_CHUNK_CHARS) });
+      // (the latest numbers follow the snapshot)
+      if (have) this.send(d, K.status, { version, hostEntry, json: have.json });
+    }
   }
 
   private async onCall(from: string, c: CallBody): Promise<void> {
