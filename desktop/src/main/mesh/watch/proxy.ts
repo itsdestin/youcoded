@@ -73,8 +73,8 @@ let callSeq = 0;
 const CLEAR_EXTRA_WAIT_MS = 20_000;
 /** Added to a send: the host may first have to start the chat, and waits up to 5 s for the program to come up (main/first-start.ts). */
 const START_EXTRA_WAIT_MS = 6_000;
-/** How long a start that the running computer says it began is waited for: its own limit (move-follow.ts START_LIMIT_MS) and the trip back, so it always answers first. */
-const STARTING_WAIT_MS = 70_000;
+/** How long after the running computer last said it is starting a chat its "not ready yet" answers are still that start: its own limit (move-follow.ts START_LIMIT_MS) and some. */
+const STARTING_REMEMBERED_MS = 70_000;
 const SENDS: readonly string[] = ['native:send', 'session:claude-control', 'session:queue-action'];
 const newCallId = (): string => `c${Date.now().toString(36)}-${(++callSeq).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -141,7 +141,7 @@ export class SessionProxy {
   #awaitingSnapTimer: Timer | null = null;
   #beatTimer: Timer | null = null;
   #offlineTicks = 0;
-  readonly #calls = new Map<string, { resolve: (r: SendResult) => void; timer: Timer; /** what running out of time does; calls that may follow a start carry it */ expire?: () => void }>();
+  readonly #calls = new Map<string, { resolve: (r: SendResult) => void; timer: Timer; /** its ordinary wait, begun again (calls that may follow a start) */ again?: () => Timer }>();
   readonly #timedOut = new Set<string>();
   /** The first answer to an open, for callers that just want to wait for it. */
   #firstOpen: Promise<OpenReply>;
@@ -184,7 +184,7 @@ export class SessionProxy {
   #startingAt: number | null = null;
   #onStarting: (() => void) | null = null;
   /** A start this view asked for is, or was moments ago, under way. */
-  get starting(): boolean { return this.#startingAt !== null && this.#c.clock.now() - this.#startingAt < STARTING_WAIT_MS; }
+  get starting(): boolean { return this.#startingAt !== null && this.#c.clock.now() - this.#startingAt < STARTING_REMEMBERED_MS; }
   #asking(): { wake?: true; send?: true } { return { ...(this.wake ? { wake: true as const } : {}), ...(this.#sending ? { send: true as const } : {}) }; }
 
   ask(): void {
@@ -221,11 +221,11 @@ export class SessionProxy {
     this.#awaitingSnapTimer?.cancel();
     if (b.reason === 'starting') {
       this.#startingAt = this.#c.clock.now();
-      // (a call already waiting on this start waits as long as the start does)
-      for (const c of this.#calls.values()) if (c.expire) { c.timer.cancel(); c.timer = this.#c.clock.setTimeout(c.expire, STARTING_WAIT_MS); }
+      // WHY only the ordinary waits, begun again: the computer says this again while it is still at it, and silence after it ends like any silence
+      for (const c of this.#calls.values()) if (c.again) { c.timer.cancel(); c.timer = c.again(); }
       if (this.#state !== 'live') {
         this.set('connecting');
-        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, STARTING_WAIT_MS);
+        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, this.#o.snapTimeoutMs ?? 5000);
         this.#onStarting?.();
       }
       return;
@@ -411,7 +411,7 @@ export class SessionProxy {
       const done = (): void => { this.#onStarting = null; off(); timer.cancel(); resolve(); };
       const off = this.subscribe({ onState: (s) => { if (s === 'live' || s === 'gone' || s === 'not-hosted' || s === 'closed' || s === 'update-needed' || (starting && s === 'host-offline')) done(); } });
       let timer = this.#c.clock.setTimeout(done, waitMs);
-      this.#onStarting = (): void => { starting = true; timer.cancel(); timer = this.#c.clock.setTimeout(done, STARTING_WAIT_MS); };
+      this.#onStarting = (): void => { starting = true; timer.cancel(); timer = this.#c.clock.setTimeout(done, waitMs); };
       this.ask();
     });
   }
@@ -439,7 +439,8 @@ export class SessionProxy {
         // no answer: the box keeps the text. The host may still have taken it; a late result clears the box (onLateConfirm).
         resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId });
       };
-      this.#calls.set(callId, { resolve, expire, timer: this.#c.clock.setTimeout(expire, this.#waitFor(channel, payload)) });
+      const again = (): Timer => this.#c.clock.setTimeout(expire, this.#waitFor(channel, payload));
+      this.#calls.set(callId, { resolve, again, timer: again() });
     });
   }
   onResult(r: ResultBody): void {
