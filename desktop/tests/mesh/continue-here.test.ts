@@ -48,7 +48,7 @@ describe('Continue here while the other device is on (that device gives the chat
   /** `answer`: what the other device says when asked. `seen`: the chat's facts before the press, then after it. */
   const asked = (answer: unknown, ...seen: unknown[]) => {
     const takeOver = vi.fn(async () => 'e'); const moveChatTo = vi.fn(async () => answer);
-    const t = new MeshDevicesUi({ moveChatTo, takeOver, status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    const t = new MeshDevicesUi({ moveChatTo, takeOver, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
     let calls = 0;
     (t as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => seen[Math.min(calls++, seen.length - 1)];
     return { ui: t, takeOver, moveChatTo };
