@@ -22,7 +22,7 @@ import type {
 import type { SessionInfo, TranscriptEvent } from './types';
 import type { MarketplaceChannelTypes, SkillsBridge, MarketplaceBridge, FirstRunBridge } from './marketplace-channel-types';
 import type { SyncChannelTypes } from './sync-channel-types';
-import type { SessionChannelTypes } from './session-channel-types';
+import type { SessionChannelTypes, SessionEnd } from './session-channel-types';
 import type { ConversationQueueChannelTypes, ConversationQueueBridge } from './conversation-queue-channel-types';
 import type { NativeChannelTypes } from './native-channel-types';
 import type { ModelsChannelTypes } from './models-channel-types';
@@ -1005,7 +1005,7 @@ interface SessionBridge {
   onRefill(cb: (sessionId: string) => void): () => void;
   /** Mesh watching: the connection state of a chat this window shows but another device runs (connecting / live / host-offline / ...). Data only. */
   onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string }) => void): () => void;
-  destroy(sessionId: string, opts?: { userClose?: boolean }): Promise<boolean>;
+  destroy(sessionId: string, what: SessionEnd): Promise<boolean>;
   list(): Promise<any[]>;
   /** False on a remote client whose connection is down; always true on desktop. */
   canSend(): boolean;

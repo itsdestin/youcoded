@@ -179,7 +179,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     openChat: (chatId) => bridge()!.openChat(chatId),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
     carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
-    destroyOld: () => { void window.claude.session.destroy(sessionId); },
+    destroyOld: () => { void window.claude.session.destroy(sessionId, { only: watch ? 'view' : 'running' }); },
     oldSessionId: sessionId,
     shown: () => alive.current,
     onMoveFailed: (failure) => {
@@ -194,7 +194,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       else reportFailure({ what: 'show the chat on the other device (it was moved; open it from the Resume list)', cause: 'the chat did not open in time', where: 'MoveChat.followMove', show: 'toast' });
     },
     onDone: onClose,
-  }), [req, target.id, sessionId, onClose]);
+  }), [req, target.id, sessionId, onClose, watch]);
 
   // the assistant model picked from the other device's list, for a move away
   const picked = useRef<ModelBinding | undefined>(undefined);
@@ -290,7 +290,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.
   if (offer) {
     return <TalkOnlyOfferFlow target={offer} onClose={onClose} sessionId={sessionId}
-      onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }}
+      onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); }}
       onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   }
   // WHY the app's own chooser, before anything moves: this device lacks the built-in chat's model; Cancel leaves the chat where it runs
@@ -311,7 +311,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // the project window, the same one in both directions: the project is missing on the device the chat goes to, or is not synced with it
   const needsProject = step.kind === 'ask' && !!step.facts && !without.current && (asked === 'project-missing' || ((!asked || (asked === 'model-missing' && chosen)) && step.facts.projectNotShared));
   if (needsProject && toHere && watch) return <TalkOnlyOfferFlow target={{ version: watch.version }} onClose={onClose} sessionId={sessionId} hostName={fromName}
-    onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }} onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
+    onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); }} onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   if (needsProject && !toHere && step.kind === 'ask' && step.facts) {
     const chat = step.facts.chatId;
     return <SendAwayOffer chatId={chat} to={target.id} name={target.name} from={fromHere ? `this ${deviceNoun()}` : fromName} onClose={onClose}

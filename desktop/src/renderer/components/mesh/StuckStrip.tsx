@@ -24,7 +24,7 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
     setBusy(true);
     try {
       const r = await window.claude.mesh?.moveChat?.({ chatId, to: from.id });
-      if (r?.ok) { setChatStuck(sessionId, null); await showWhereItRuns(chatId); void window.claude.session.destroy(sessionId); }
+      if (r?.ok) { setChatStuck(sessionId, null); await showWhereItRuns(chatId); void window.claude.session.destroy(sessionId, { only: 'running' }); }
       else if (r) reportContinueFailure(r.failure, 'StuckStrip.sendBack');
     } catch (cause) { console.warn("[mesh] couldn't send the chat back:", cause instanceof Error ? cause.message : cause); reportContinueFailure({ reason: 'error' }, 'StuckStrip.sendBack'); }
     finally { setBusy(false); }
