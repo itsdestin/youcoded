@@ -344,6 +344,35 @@ async function olderCopy(extra: Parameters<ReturnType<typeof serviceWorld>['boot
 }
 
 describe('Continue here: the app\'s own chat file is replaced only when it is certainly safe', () => {
+  // a built-in chat's record has no "beside": while it may not be written, this device keeps following its older one
+  it('while the taken-over lines cannot be placed, also after a restart, a move never hands over this device\'s older record', async () => {
+    const chat = `native:${SESSION}`;
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B', { chatInUse: () => false });
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
+    const header = Buffer.from(`${JSON.stringify({ v: 1, sessionId: SESSION, cwd: '/synthetic/project', createdAt: 1 })}\n`);
+    const file = (d: Dev): string => { const dir = path.join(d.nativeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${SESSION}.jsonl`); };
+    fs.writeFileSync(file(A), cat([header, nativeFix.user('the newer question'), nativeFix.complete()])); await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).some((r) => r.chatId === chat && r.lines === 3), 'B holds the chat', 20_000);
+    A.carrier.setOnline(false);
+    fs.writeFileSync(file(B), cat([header, nativeFix.user('something said only here'), nativeFix.complete()])); await B.svc.chatFeedPoke();
+    fs.chmodSync(file(B), 0o444);
+    await B.svc.takeOver(chat, { reason: 'host-offline' });
+    expect(B.svc.hostStatus(chat)).toMatchObject({ outcome: 'waiting' });
+    await B.svc.stop();
+    const again = await W.boot('B', { chatInUse: () => false });
+    type Named = { lines: number; v: string } | null;
+    const svc = again.svc as unknown as { handOverCopy(c: string): Promise<Named>; hostChange: { named(c: string, e: string): Promise<unknown> } };
+    const text = async (n: Named): Promise<string> => (n ? cat(await again.svc.chatLines(n.v, 0, n.lines)).toString() : '');
+    expect(await text(await svc.handOverCopy(chat)), 'what would be handed over').toContain('the newer question');
+    // the named lines not being here is answered "nothing to name yet", and only until they are
+    const gone = vi.spyOn(svc.hostChange, 'named').mockResolvedValue(undefined);
+    expect(await svc.handOverCopy(chat)).toBeNull();
+    gone.mockRestore();
+    expect(await text(await svc.handOverCopy(chat))).toContain('the newer question');
+  }, 300_000);
+
   it('a file a session has open is never replaced, even when it is a proven start of the chat: placement waits by name and goes ahead once the session closes', async () => {
     const open = { on: true };
     const { B } = await olderCopy({ chatInUse: () => open.on });

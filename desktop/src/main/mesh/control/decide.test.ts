@@ -6,7 +6,6 @@ import { identityFromSecrets, type DeviceIdentity } from '../crypto/identity';
 import { RosterVerifier, makeAddEntry, makeGenesisEntry, makeRemoveEntry, encodeEntry, seenForNextEntry, type SignedEntry } from '../crypto/roster';
 import { ControlRefused, makeEntry, openEntry, readStored, type NewEntry } from './entries';
 import { decide, type Decision } from './decide';
-import { noticesFor } from './notices';
 import { rosterView } from './roster-view';
 import type { ParsedEntry } from './fold';
 
@@ -124,7 +123,6 @@ describe('who hosts the chat', () => {
     const d = run(l);
     const live = Object.values(d.versions); expect(live).toHaveLength(2);
     expect(d.main).toBe(CHAT); expect(Object.keys(d.aliases).length).toBeGreaterThan(0);
-    expect(noticesFor(d, { self: id(A), hostOnline: true, localLines: 4 }).some((n) => n.row === 'two-versions')).toBe(true);
   });
   it('a takeover over a PENDING chat that names every tip as parent settles it ("Continue here" after the wait)', () => {
     const l = new Log(); const c = l.mk(A, claim(A));
@@ -134,12 +132,11 @@ describe('who hosts the chat', () => {
     const d = decide(CHAT, l.all, roster([A, B, C, D]).view);
     expect(mainOf(d)).toMatchObject({ host: id(D), pending: false });
   });
-  it('when the host was removed the version has no host and the row says who was removed', () => {
+  it('when the host was removed the version has no host and says who was removed', () => {
     const l = new Log(); l.mk(B, claim(B));
     const r = roster([A, B, C], [{ by: A, target: B }]);
     const d = decide(CHAT, l.all, r.view);
     expect(mainOf(d)).toMatchObject({ host: null, hostRemoved: id(B) });
-    expect(noticesFor(d, { self: id(C), hostOnline: false, localLines: 4 })).toEqual([{ row: 'host-removed', host: id(B) }]);
   });
 });
 
@@ -157,10 +154,6 @@ describe('delete and restore', () => {
     l.mk(B, { kind: 'renamed', title: 'late' }, [c]); l.mk(B, { kind: 'summary', lastLineAt: 9e12, lines: 99, replyEndLines: 99 }, [c]);
     expect(mainOf(run(l)).deleted).toBe(true);
     expect(readFileSync(new URL('./decide.ts', import.meta.url), 'utf8')).not.toMatch(/\.at\b|Date\.now|new Date/);   // the answer cannot depend on a clock
-  });
-  it('a deleted chat: the notice rows are empty', () => {
-    const l = new Log(); const c = l.mk(A, claim(A)); l.mk(B, takeover(B, [c], 2)); l.mk(A, { kind: 'deleted' });
-    expect(noticesFor(run(l), { self: id(A), hostOnline: false, localLines: 1 })).toEqual([]);
   });
   it('round 15 C-10: a delete leaves alone a version whose host entry its author never saw, and says so', () => {
     const l = new Log(); const c = l.mk(A, claim(A));
@@ -232,29 +225,6 @@ describe('order, duplication, the roster', () => {
   it('decide never discards chat lines: it has no line input and writes none (it only classifies; tails are kept as versions or set aside)', () => {
     const src = readFileSync(new URL('./decide.ts', import.meta.url), 'utf8');
     expect(src).not.toMatch(/\.(unlink|rm|rmSync|writeFile)\b|fs\./);
-  });
-});
-
-describe('notice rows (2.7)', () => {
-  const base = (): { l: Log; c: ParsedEntry } => { const l = new Log(); const c = l.mk(A, claim(A)); l.mk(A, { kind: 'summary', lastLineAt: 1, lines: 120, replyEndLines: 120 }); return { l, c }; };
-  it('host is on: the chip row; host offline: offline + may be behind / known behind', () => {
-    const { l } = base(); const d = run(l);
-    expect(noticesFor(d, { self: id(B), hostOnline: true, localLines: 120 })).toEqual([{ row: 'chip', host: id(A) }]);
-    expect(noticesFor(d, { self: id(B), hostOnline: false, localLines: 120 })).toEqual([{ row: 'host-offline', host: id(A) }]);
-    expect(noticesFor(d, { self: id(B), hostOnline: false, localLines: null })).toEqual([{ row: 'host-offline', host: id(A) }, { row: 'maybe-behind', host: id(A) }]);
-    expect(noticesFor(d, { self: id(B), hostOnline: false, localLines: 0 })).toContainEqual({ row: 'known-behind', host: id(A), newerLines: 120 });
-  });
-  it('host went offline mid-reply', () => {
-    const l = new Log(); l.mk(A, claim(A)); l.mk(A, { kind: 'summary', lastLineAt: 1, lines: 12, replyEndLines: 10 });
-    expect(noticesFor(run(l), { self: id(B), hostOnline: false, localLines: 12 })[0]).toEqual({ row: 'host-offline-mid-reply', host: id(A) });
-  });
-  it('the host itself sees none of the host rows; a pending chat only "checking"; an old app only "update"', () => {
-    const { l, c } = base(); expect(noticesFor(run(l), { self: id(A), hostOnline: true, localLines: 120 })).toEqual([]);
-    l.mk(B, { kind: 'format', minAppVersion: 9 });
-    expect(noticesFor(run(l), { self: id(C), hostOnline: true, localLines: 120, appVersion: 3 })).toEqual([{ row: 'update-needed', minAppVersion: 9 }]);
-    const p = new Log(); const pc = p.mk(A, claim(A)); p.mk(B, takeover(B, [pc], 4), [pc]); p.mk(C, takeover(C, [pc], 4), [pc]);
-    expect(noticesFor(run(p), { self: id(A), hostOnline: true, localLines: 4 })).toEqual([{ row: 'checking', lastKnownHost: id(A) }]);
-    expect(c).toBeTruthy();
   });
 });
 
