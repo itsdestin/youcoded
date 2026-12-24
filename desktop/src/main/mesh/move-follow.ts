@@ -242,7 +242,7 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
 
 /**
  * Wrap the host side of watching so a chat that is THIS device's by the control log, but has no live session here, starts one when another device opens it or types into it
- * (instead of being answered "no longer has this chat open"). `hosted(chat)` is the control log's claim for this device (null = not this device's); `ensure` starts the session (ensureRunning).
+ * (rather than being refused). `hosted(chat)` is the control log's claim for this device (null = not this device's); `ensure` starts the session (ensureRunning).
  * WHY a wrapper and not an edit of watch/**: another builder works there; the host port is already a plain object of functions.
  */
 export function withOnDemandStart<P extends {

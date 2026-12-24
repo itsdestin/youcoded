@@ -544,6 +544,8 @@ export class MeshDevicesUi {
     // WHY `restricted` counts as missing (R5, live: after a declined folder question the chat was never reopened, because with the project here this call only answers where to resume it): the person's chat is put back as it was, without files
     const projectMissing = req.restricted === true || (!!before?.cwd && !(await svc.projectIsHereFor(before.cwd)));
     if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
+    // WHY a folder that is here but not synced asks the same way: the chat's files would stay apart from the device it comes from
+    if (!projectMissing && req.talkOnly !== true && before?.cwd && !before.isThisDevice && before.talkOnly !== true && !svc.projectShared(await svc.localProjectFolder(before.cwd))) return fail('project-missing');
     // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
     const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
     const builtIn = byKind(kindOfChatId(chatId), { 'claude-code': false, native: true, antigravity: false });
@@ -625,10 +627,14 @@ export class MeshDevicesUi {
   /** The confirmation's facts for the chat's project, or a named failure. Reads and asks the other devices; changes nothing here. */
   /** The folder on THIS device for a project folder a chat records (a project copied here lives at this device's own place; otherwise the same path). */
   localFolder(recorded: string): Promise<string> { return this.#svc.localProjectFolder(recorded); }
-  async fetchProjectFacts(chatId: string, version?: string): Promise<MeshFetchFactsResult> {
+  async fetchProjectFacts(chatId: string, version?: string, to?: string): Promise<MeshFetchFactsResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
     // WHY a version is accepted: a window watching a chat names the VERSION it shows, not the chat (same as "Continue here"); only a well-formed version is looked up
     const chat = !chatId && version && /^[0-9a-f]{2,128}$/.test(version) ? this.#svc.chatOfVersion(version) : chatId;
+    if (to) {
+      const there = await this.#svc.fetchOn(to, chat ?? '', 'facts');
+      return there.ok && there.facts ? { ok: true, facts: { ...there.facts, chat: chat ?? '' } } : { ok: false, failure: there.ok ? { reason: 'error' } : there.failure };
+    }
     const r = await this.#svc.fetchProjectFacts(chat ?? '');
     // WHY the chat id rides in the facts (review M1): a popup opened from a watch strip knows only a version; the copy must be started, and its strip shown, under the CHAT
     if (r.ok) return { ok: true, facts: { ...r.facts, chat: chat ?? '' } };
@@ -705,6 +711,12 @@ export class MeshDevicesUi {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
     return this.#svc.fetchProject(chatId, existing);
   }
+  /** The same copy, run on the device a chat is about to move to: `status` answers how far it has got. */
+  async fetchProjectOn(to: string, chatId: string, step: 'start' | 'combine' | 'apart' | 'status' | 'stop'): Promise<MeshFetchStartResult> {
+    if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
+    const r = await this.#svc.fetchOn(to, chatId, step);
+    return r.ok ? { ok: true, job: r.job ?? '', ...(r.event ? { event: r.event } : {}) } : r;
+  }
   async cancelFetchProject(job: string): Promise<{ ok: boolean }> { return { ok: this.#svc.cancelFetch(job) }; }
 
   // ---------------------------------------------------------------- "run it there": move a chat to another device that is on (watching deck 2, T-3..T-5)
@@ -748,7 +760,7 @@ export class MeshDevicesUi {
       else if (row?.runtime === 'native' && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     }
     const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;
-    return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
+    return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(await this.#svc.localProjectFolder(row.project)), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
@@ -759,7 +771,7 @@ export class MeshDevicesUi {
     const plain = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9._:/[\]-]{1,80}$/.test(s);
     const pick = plain(req.binding?.providerId) && plain(req.binding?.modelId) ? req.binding : undefined;
     const model = pick ? pick.modelId : plain(req.model) ? req.model : undefined;
-    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, pick ? { provider: pick.providerId } : {});
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(req.talk ? { talk: true } : {}) });
     return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
 

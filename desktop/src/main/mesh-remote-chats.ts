@@ -350,7 +350,7 @@ export class RemoteChats {
       // the app reuses a live watch of the same conversation, so "show it again" was handed the old, already-filled watch, never heard a fill, and waited for ever. Every line of this watch names the old
       // session id and is dropped anyway, so nothing is lost by ending it; the window keeps its tab (and says "not connected" if the chat cannot be found).
       if (deadProxy) { e.off(); e.proxy.close(); }
-      // WHY a slow second phase (Mesh live check: after the other device restarted, one open tab stayed on "no longer has this chat open" for good while another came back by itself): the device is
+      // WHY a slow second phase (Mesh live check: after the other device restarted, one open tab stayed dead for good while another came back by itself): the device is
       // often back BEFORE the person has resumed the chat on it, so the first few quick looks all say "not open there" and used to end the watching for good. The window now says "not connected" after the quick
       // looks (as before) but keeps looking every few seconds, so the tab comes back whenever the chat is resumed there, whether it resumes under the same conversation or a new one.
       let lastReason = '';

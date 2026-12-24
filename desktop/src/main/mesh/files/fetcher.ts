@@ -136,13 +136,16 @@ export class ProjectFetcher {
     if (folder === 'no-such-chat') return fail('chat-not-found');
     if (!folder) return fail('no-folder');
     // WHY the recorded folder goes through the alias first: a project copied here earlier lives at this device's own place for it
-    if (await (this.#o.folderIsHere ?? projectFolderIsHere)(await this.#o.ids.resolve(folder))) return fail('already-here');
+    const local = await this.#o.ids.resolve(folder);
+    const present = await (this.#o.folderIsHere ?? projectFolderIsHere)(local);
+    // WHY a folder that is here but NOT synced is not "already here": the person is asked whether it is the same project, and the two are then synced
+    if (present && this.#o.port.syncedFolders().some((f) => path.resolve(f) === path.resolve(local))) return fail('already-here');
     const found = await this.findHolder(chat, signal);
     if (!found.ok) return found;
     const { holder, info } = found;
     if (info.historyBytes! + info.bytes! > FETCH_MAX_BYTES) return fail('too-large', { bytes: info.historyBytes! + info.bytes!, maxBytes: FETCH_MAX_BYTES });
     // WHY the destination is NOT the folder the chat names: the chat names the folder as it is on the other device; this device's copy goes to the same place RELATIVE to its own home
-    const wanted = destinationFor(info.folder!, info.home!, this.#o.home, info.name!);
+    const wanted = present ? local : destinationFor(info.folder!, info.home!, this.#o.home, info.name!);
     let destination = wanted;
     // WHY before the overlap check: the folder in the way may be another synced project of the same name, which is stepped beside and not refused
     if (beside) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }

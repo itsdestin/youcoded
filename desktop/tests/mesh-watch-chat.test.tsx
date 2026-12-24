@@ -77,10 +77,11 @@ describe('the device chip in the status bar', () => {
     bar();
     expect(await screen.findByText('Phone')).toBeInTheDocument();
   });
-  it('an off device reads "Phone (offline)"', async () => {
+  it('an off device reads just its name: the bar above the box already says it is offline', async () => {
     watch('host-offline');
     bar();
-    expect(await screen.findByText('Phone (offline)')).toBeInTheDocument();
+    expect(await screen.findByText('Phone')).toBeInTheDocument();
+    expect(screen.queryByText('Phone (offline)')).toBeNull();
   });
   it('is a button that opens the menu of devices (watching deck 2, T-3)', async () => {
     bar();
@@ -173,11 +174,12 @@ describe('the strip above the message box', () => {
     expect(await screen.findByText('Update YouCoded to keep using this chat.')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
     a.unmount();
-    watch('not-hosted');
-    strip();
-    expect(await screen.findByText('Phone no longer has this chat open.')).toBeInTheDocument();
-    // a chat that was not marked complete stays, with the offer to run it on this device (main closes the tab of one that was: mesh/move-integration.test.ts)
-    expect(screen.getByRole('button', { name: 'Continue here' })).toBeInTheDocument();
+  });
+  it('a chat its device stopped serving shows no bar: opening it or typing starts it again', async () => {
+    watch('gone');
+    const { container } = strip();
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(container.querySelector('[data-watch-strip]')).toBeNull();
   });
   it('a chat this device cannot run (Antigravity on a phone) offers no Continue here', async () => {
     act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', state: 'host-offline', stays: true }); });

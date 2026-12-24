@@ -5,9 +5,14 @@ import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatB
 import { resumeHere } from './MoveChat';
 import { confirmStarted } from './confirm-started';
 import { continueWhenArrived } from './continue-wait';
+import { TalkOnlyOfferFlow } from './TalkOnlyOffer';
+import { reportContinueFailure } from './continue-failure';
+import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
 
 export default function ContinueAsk() {
   const [asked, setAsked] = useState<{ sessionId: string; prompt: MeshPrompt } | null>(null);
+  // the project is missing here (or not synced): the same window "Continue here" opens elsewhere
+  const [offer, setOffer] = useState<{ sessionId: string; chatId: string } | null>(null);
   // the press being waited on; Cancel stops it
   const press = useRef({ stopped: false });
   useEffect(() => window.claude.on.sessionLive?.((e) => {
@@ -17,6 +22,16 @@ export default function ContinueAsk() {
       if (fact) setAsked({ sessionId: e.sessionId, prompt: { kind: 'offline', fact, ask: true } });
     }, () => undefined /* benign: the next Enter asks again */);
   }), []);
+  // the chat is restarted in its tab: the program running it holds only what it had before
+  const restart = async (tab: string, chatId: string, r: MeshContinueResult) => {
+    if (!r.ok || !r.resume) return;
+    const resume = r.resume;
+    if (await resumeHere(r.sessionId, resume, tab)) confirmStarted({ chatId }, r.sessionId, () => resumeHere(r.sessionId, resume));
+  };
+  if (offer) {
+    const { sessionId: tab, chatId } = offer;
+    return <TalkOnlyOfferFlow target={{ chatId }} sessionId={tab} onClose={() => setOffer(null)} onStarted={(r) => { void restart(tab, chatId, r); }} onFailed={(failure) => reportContinueFailure(failure, 'ContinueAsk')} />;
+  }
   if (!asked) return null;
   const { sessionId, prompt } = asked;
   const chat = { chatId: prompt.fact.chatId };
@@ -28,11 +43,10 @@ export default function ContinueAsk() {
       stopped: () => mine.stopped, waiting: () => setAsked({ sessionId, prompt: { ...prompt, busy: true, waiting: true, failure: undefined } }),
     });
     if (r === 'stopped') return;
+    if (!r?.ok && r?.failure?.reason === 'project-missing') { setAsked(null); setOffer({ sessionId, chatId: chat.chatId }); return; }
     if (!r?.ok) return fail(r?.failure ?? { reason: 'error' });
     setAsked(null);
-    // the chat is restarted in its tab: the program running it holds only what it had before
-    const resume = r.resume;
-    if (resume && await resumeHere(r.sessionId, resume, sessionId)) confirmStarted(chat, r.sessionId, () => resumeHere(r.sessionId, resume));
+    await restart(sessionId, chat.chatId, r);
   };
   return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(); }} onClose={() => { press.current.stopped = true; setAsked(null); }} />;
 }

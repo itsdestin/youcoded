@@ -20,8 +20,8 @@ export interface CopyView {
   held: string[];
   /** the folder the project now has on this device, once done */
   folder?: string;
-  /** after `done`: `waiting-move` = the chat moves here when the reply running on the other device ends; `manual` = a native chat that is not switched by itself; `lost` = the switch failed AND the chat could not be reopened (the text is saved); the chat is waiting for its reply to end, then switches; or the switch failed (the chat stays usable as it was) */
-  switching?: 'waiting-move' | 'waiting-reply' | 'switching' | 'failed' | 'lost' | 'manual';
+  /** after `done`: `waiting-reply` = not switched yet; `reply-wait` = a reply is running here; `waiting-move` = one runs on the other device (the chat moves here when it ends); `manual` = a native chat, not switched by itself; `failed` = the chat stays usable as it was; `lost` = it could not be reopened either (the text is saved) */
+  switching?: 'waiting-move' | 'waiting-reply' | 'reply-wait' | 'switching' | 'failed' | 'lost' | 'manual';
 }
 const views = new Map<string, CopyView>();
 const subs = new Set<() => void>();
@@ -32,6 +32,11 @@ const subscribe = (cb: () => void): (() => void) => { subs.add(cb); return () =>
 /** Facts the window learns at the confirmation (the engine's events do not carry them). */
 const meta = new Map<string, { name: string | null; holderName: string | null }>();
 export function rememberCopyMeta(chat: string, m: { name: string | null; holderName: string | null }): void { meta.set(chat, m); }
+
+/** Copies running on ANOTHER device (the chat is being sent there): chat -> that device, so Stop reaches it. */
+const there = new Map<string, string>();
+export function noteCopyThere(chat: string, device: string): void { there.set(chat, device); }
+export const copyingThere = (chat: string): string | undefined => there.get(chat);
 
 /** Jobs the window gave up on (the chat could not be opened after the copy started): their late events must not draw a strip. */
 const ignored = new Set<string>();
@@ -123,4 +128,4 @@ export function ensureCopyFeed(): void {
   void mesh.fetchProjectActive?.().then((r) => { for (const e of r?.jobs ?? []) if (!views.has(e.chat ?? '')) noteCopyEvent(e); }, (cause) => console.warn('[project-copy] could not ask for the copies in progress', cause));
 }
 /** Tests only. */
-export function resetProjectCopyForTests(): void { views.clear(); meta.clear(); ignored.clear(); installed = false; emit(); }
+export function resetProjectCopyForTests(): void { views.clear(); meta.clear(); there.clear(); ignored.clear(); installed = false; emit(); }
