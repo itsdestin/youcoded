@@ -281,6 +281,8 @@ const READY_MS = 120_000;
 const SIDE_FILES_LIMIT_MS = 5 * 60_000;
 /** How long one answer waits for them before saying "not yet": inside the time the asking device listens (move-chat.ts). */
 const SIDE_FILES_ANSWER_MS = 30_000;
+const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
+const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 const CLOSED_PREFIX = 'closed:';
 const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
@@ -1919,6 +1921,8 @@ export class MeshService {
           if (this.now() >= until) return 'chat-arriving';
           await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
         }
+        // WHY here, before the yes: the old device still runs the chat, so "still arriving" leaves it there and giving up changes nothing
+        if (wish.start && !(await this.sideFilesAhead(chat))) return 'chat-arriving';
         this.#readyFor.set(chat, this.now());
         return null;
       },
@@ -1984,6 +1988,26 @@ export class MeshService {
   }
   /** Fetches of the files beside a chat that a start is waiting for, by chat; `entry` is the hand-over that began it. */
   readonly #sideComing = new Map<string, { entry: string; done: boolean; gone: Promise<void> }>();
+  /** Fetches made before a hand-over, by chat. */
+  readonly #sideAhead = new Map<string, { since: number; doneAt?: number; gone: Promise<void> }>();
+  /** The files beside a chat, taken from the device that still runs it. False: still coming. */
+  private async sideFilesAhead(chat: string): Promise<boolean> {
+    let ahead = this.#sideAhead.get(chat);
+    if (!ahead || (ahead.doneAt !== undefined && this.now() - ahead.doneAt > SIDE_AHEAD_KEPT_MS)) {
+      const from = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
+      if (!from || from === toHex(this.id.deviceId) || !this.#side) return true;
+      const next: { since: number; doneAt?: number; gone: Promise<void> } = { since: this.now(), gone: Promise.resolve() };
+      // (a fetch that fails holds nothing up: the start asks again after the hand-over)
+      next.gone = this.#side.prefetchSideFiles(chat, from).then(() => undefined, () => undefined /* benign: said by the fetch itself */).finally(() => { next.doneAt = this.now(); });
+      this.#sideAhead.set(chat, ahead = next);
+    }
+    // WHY a limit under the screen's own: after it the move goes ahead, and the start takes what is left
+    if (ahead.doneAt !== undefined || this.now() - ahead.since >= SIDE_AHEAD_LIMIT_MS) return true;
+    let t: { cancel(): void } | undefined;
+    await Promise.race([ahead.gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, SIDE_FILES_ANSWER_MS); })]);
+    t?.cancel();
+    return ahead.doneAt !== undefined;
+  }
   /** Helpers' work and attachments, fetched before the program starts. False: still coming, so the start waits; after the limit it goes on without them. */
   private async sideFilesBeforeStart(chat: string, waitMs: number, began?: { entry: string; from: string }): Promise<boolean> {
     let coming = this.#sideComing.get(chat);
