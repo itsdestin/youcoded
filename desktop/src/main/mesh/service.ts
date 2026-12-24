@@ -2508,9 +2508,8 @@ export class MeshService {
       },
     });
     const client = this.#fetchClient;
-    // already on this device, stopped, or removed: what neither a super-host nor the list of other projects takes
-    const have = async (id: string): Promise<boolean> => {
-      if ((await this.readStop(id)) !== null || this.#listedProjects().some((h) => h.id === id)) return true;
+    const onThisDevice = async (id: string): Promise<boolean> => {
+      if (this.#listedProjects().some((h) => h.id === id)) return true;
       const at = await ids.folderOf(id); return at !== null && (await projectFolderIsHere(at));
     };
     if (home) this.#otherProjects = new OtherProjects({
@@ -2520,7 +2519,9 @@ export class MeshService {
       list: (h) => client.list(h),
       size: async (h, ref) => { const r = await client.ask(h, ref); return r.ok ? (r.info.bytes ?? 0) + (r.info.largeBytes ?? 0) : null; },
       hidden: async (p) => {
-        if ((await have(p.id)) || (await this.settingsOf(stopKey(p.id))).stopped === true) return true;
+        // WHY a project only removed from THIS device stays listed: turning it on here is the person's act that brings it back
+        const stop = await this.readStop(p.id);
+        if ((stop && !stop.removed) || (await onThisDevice(p.id)) || (await this.settingsOf(stopKey(p.id))).stopped === true) return true;
         // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
         const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
         if (parent !== 'Projects' || root !== 'YouCoded') return false;
@@ -2532,7 +2533,8 @@ export class MeshService {
       holdsRole: () => this.holdsRole(),
       online: async () => (await this.devicesOnline()).filter((h) => h !== selfHex && this.isMember(h)),
       list: (h) => client.list(h),
-      have,
+      // WHY removed counts here too: nobody is at this screen to choose it again
+      have: async (id) => (await this.readStop(id)) !== null || (await onThisDevice(id)),
       start: async (ref) => this.#fetcher?.start(ref, this.o.copyBesideExisting ? 'beside' : undefined) ?? { ok: false, failure: { reason: 'off' } },
       timer: (fn, ms) => this.#clock.setTimeout(fn, ms) as { cancel(): void },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? '',

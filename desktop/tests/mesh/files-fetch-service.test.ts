@@ -128,9 +128,16 @@ describe('copy a chat\'s project through two real services', () => {
     const dest = await B.svc.localProjectFolder(folderA);
     expect([events.find((e) => e.type === 'failed'), B.svc.projectShared(dest), fs.readFileSync(path.join(dest, 'a.txt'), 'utf8')]).toEqual([undefined, true, 'from A\n']);
     expect(await settle(B.svc.otherProjects(), 'the list after')).toEqual([]);
-    // removed here: not offered again
+    // removed from this device only: listed again, and turning it on here brings it back
     await B.svc.stopFolder(dest, false);
-    expect(await settle(B.svc.otherProjects(), 'the list after Remove')).toEqual([]);
+    expect(await settle(B.svc.otherProjects(), 'the list after Remove')).toMatchObject([{ chatId: rows[0].chatId, available: true }]);
+    W.clock.jump(5_000);
+    expect((await settle(B.svc.fetchProject(rows[0].chatId, 'combine'), 'on again')).ok).toBe(true);
+    await live(() => events.filter((e) => e.type === 'done' || e.type === 'failed').length === 2, 'it is combined');
+    expect([events.find((e) => e.type === 'failed'), B.svc.projectShared(dest)]).toEqual([undefined, true]);
+    // stopped on every device: not listed
+    await A.svc.stopFolder(folderA, true);
+    await live(async () => (await B.svc.otherProjects()).length === 0 && (await B.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).stopped === true, 'the stop reaches B');
   });
 
   it('a copy that fails for a project listed here but not running yet leaves it on the list (only what a request added is undone)', async () => {
