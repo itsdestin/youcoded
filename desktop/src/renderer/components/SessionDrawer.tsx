@@ -1166,7 +1166,7 @@ const LocalSessionDrawer = React.memo(function LocalSessionDrawer({ sessionId, p
                   {/* After sending, leave Comments mode so the chat and the sent message are in view; in an expanded
                       pane the send happens out of sight and the button seems dead. */}
                   {/* Same comment location as the open file's own panel (comment-target.ts). */}
-                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.toggleComments()} />
+                  <CommentsFloatingActions {...commentTargetFor(active, projectRoot)} beforeSend={() => editRef.current?.toggleComments()} watchedSession={watched ? sessionId : undefined} />
                 </div>
               )}
               {active && (

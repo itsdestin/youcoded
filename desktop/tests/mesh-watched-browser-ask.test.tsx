@@ -25,3 +25,22 @@ describe('a website question on a watched chat', () => {
     expect(answer).toHaveBeenCalledWith('w', 'p1', 'cant');
   });
 });
+
+describe('an answer that does not reach the running device', () => {
+  const draw = (answer: () => Promise<boolean>, prompt: BrowserPrompt) => {
+    (window as any).claude = { browser: { answer }, mesh: { state: async () => ({ devices: [] }) }, session: {} };
+    applyWatchState({ sessionId: 'w', hostDevice: 'hostdev', version: 'v', state: 'live' });
+    render(<ChatProvider><ChatBrowserAsk sessionId="w" browserAsk={prompt} /></ChatProvider>);
+  };
+  const NOTE = /couldn.t confirm your answer reached the session/;
+  it('says so on the hand-off card', async () => {
+    draw(async () => false, handoff);
+    fireEvent.click(screen.getByRole('button'));
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+  });
+  it('says so on a permission card', async () => {
+    draw(async () => false, { id: 'p2', kind: 'final', message: 'Buy it?' } as BrowserPrompt);
+    fireEvent.click(screen.getByRole('button', { name: /^Yes/ }));
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+  });
+});

@@ -11,6 +11,7 @@ import { useIsWatchedChat, useWatchedDeviceName } from '../../state/watch-state'
 import { Button, ProgressBar } from '../ui';
 import { GlobeIcon } from '../Icons';
 import ToolCard from '../ToolCard';
+import { UnconfirmedNote } from '../tool-card/use-permission-respond';
 import { PendingAskBubble } from '../PendingAskBubble';
 import type { ToolCallState } from '../../../shared/types';
 
@@ -84,7 +85,9 @@ function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; pr
     answer: async (d: any): Promise<boolean> => {
       const remember = Array.isArray(d?.updatedPermissions) && d.updatedPermissions.length > 0;
       // false = the answer did not get there (only a card answered from another screen says so): the card says it is unconfirmed
-      return (await answer(d?.decision?.behavior === 'deny' ? 'no' : remember ? 'allow_always' : yes)) !== false;
+      // WHY a throw, not `false`: the card reads `false` as "expired" and says nothing; a throw shows its "couldn't confirm your answer" line
+      if ((await answer(d?.decision?.behavior === 'deny' ? 'no' : remember ? 'allow_always' : yes)) === false) throw new Error('not-confirmed');
+      return true;
     },
   }), [p.kind, host, copy.title, copy.body, canAlways, answer, yes]);
   return (
@@ -101,10 +104,15 @@ function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; pr
  */
 export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId, prompt: p }: { sessionId: string; prompt: BrowserPrompt }) {
   const [sending, setSending] = useState(false);
+  const [unsure, setUnsure] = useState(false);
   const runsOn = useWatchedDeviceName(sessionId);
   const answer = useCallback(async (a: PromptAnswer) => {
-    setSending(true);
-    try { return await bridge().answer(sessionId, p.id, a); } finally { setSending(false); }
+    setSending(true); setUnsure(false);
+    try {
+      const ok = await bridge().answer(sessionId, p.id, a);
+      if (ok === false) setUnsure(true);
+      return ok;
+    } catch (err) { console.warn('[browser] the answer was not confirmed', err); setUnsure(true); return false; } finally { setSending(false); }
   }, [p.id, sessionId]);
   if (p.kind === 'site' || p.kind === 'form' || p.kind === 'final' || p.kind === 'local') {
     return <PermissionAsk key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
@@ -126,6 +134,7 @@ export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId
             {p.kind === 'handoff' ? "I can't do this" : 'Not now'}
           </Button>
         </div>
+        {unsure && <UnconfirmedNote />}
       </div>
     </PendingAskBubble>
   );

@@ -6,6 +6,8 @@
 // tests/chat-shell-origin.test.ts fails if a chat-content component calls the raw bridge (shell.openPath / showItemInFolder) itself.
 // Settings, projects, downloads and logs have no chat origin and keep calling the bridge directly: they are never refused.
 import { createContext, useContext } from 'react';
+import { getWatchState } from '../state/watch-state';
+import { announce } from './announce';
 
 const bridge = () => (window as { claude?: { shell?: any } }).claude?.shell;
 
@@ -19,6 +21,20 @@ const copies = new Map<string, string>();
 export function setChatCopyFolder(sessionId: string, folder: string | null): void { if (folder) copies.set(sessionId, folder.replace(/\\/g, '/')); else copies.delete(sessionId); }
 /** The watched chat's folder in this device's copy, once something has asked for it. */
 export const chatCopyFolder = (sessionId: string): string | undefined => copies.get(sessionId);
+/**
+ * A file a watched chat names, in this device's copy: asked of main at the click, which knows both devices' folders.
+ * The path here; 'missing' when the copy does not hold it (already said to the person); null when there is no copy of this project here.
+ */
+export async function watchedCopyPath(sessionId: string, filePath: string): Promise<string | 'missing' | null> {
+  const chatId = getWatchState(sessionId)?.chatId;
+  const ask = (window as { claude?: { mesh?: { watchedFiles?: (r: { chatId: string; paths: string[] }) => Promise<any> } } }).claude?.mesh?.watchedFiles;
+  const r = chatId && ask ? await ask({ chatId, paths: [filePath] }).catch(() => null /* benign: treated as no copy */) : null;
+  if (!r?.ok) return null;
+  const file = r.files[0];
+  if (file && !file.missing) return file.here;
+  announce("That file isn't on this device.", { durationMs: 5000 });
+  return 'missing';
+}
 const originOf = (sessionId: string, filePath: string): string | undefined => {
   const copy = copies.get(sessionId); const p = filePath.replace(/\\/g, '/');
   return copy && p.startsWith(`${copy}/`) && !p.split('/').includes('..') ? undefined : sessionId;

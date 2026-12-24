@@ -742,7 +742,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // left for the user to type.
   useEffect(() => {
     const listener = (e: Event) => {
-      const detail = (e as CustomEvent<{ lead?: string; refs?: ComposeRef[] }>).detail;
+      const detail = (e as CustomEvent<{ lead?: string; refs?: ComposeRef[]; text?: string }>).detail;
+      // `text`: the comments written out (a chat another device runs). Same rule: a draft is added to and not sent.
+      if (detail?.text) {
+        const draft = inputRef.current?.value ?? '';
+        if (draft.trim() || attachmentsRef.current.length > 0) { setText(draft.trim() ? `${draft}\n\n${detail.text}` : detail.text); return; }
+        setText(detail.text);
+        requestAnimationFrame(() => sendRef.current(false));
+        return;
+      }
       if (!detail?.refs?.length) return;
       // With a draft or attached files waiting, the comments chip is added and nothing is sent (sending would
       // send the unfinished text too). Never replace the box's text. An empty box keeps the one-click send.
