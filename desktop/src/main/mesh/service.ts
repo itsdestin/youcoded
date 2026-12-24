@@ -161,7 +161,7 @@ export interface MeshServiceOptions {
   /** Is the older sync syncing two ways right now? Absent: assumed yes (a folder with its history is never taken over). */
   oldSyncTwoWay?: () => boolean | Promise<boolean>;
   /** The project folders the older sync lists: `on` = shown as synced, `off` = the person stopped or removed them. Read after the switch to carry the same choice on here. */
-  syncedProjects?: () => Promise<{ on: string[]; off: string[] }>;
+  syncedProjects?: () => Promise<{ on: string[]; off: string[]; all?: string[] }>;
   /** Test seam: timings of the folder watch that starts a round after a local save (defaults: 1 s quiet, 4 s ceiling). */
   projectWatch?: { debounceMs?: number; maxWaitMs?: number; budget?: number; pollMs?: number };
   userData: string;
@@ -551,6 +551,10 @@ export class MeshService {
   #fetchLast = new Map<string, FetchEvent & { chat: string | null }>();
   /** Folders of this device that are shared, with their project: what the answering side serves from. */
   readonly #sharedProjects = new Map<string, HeldProject>();
+  /** Projects that should be syncing here and could not be started (id -> folder): they carry the "Sync problem" mark. */
+  readonly #unsynced = new Map<string, string>();
+  /** Folders (fold keys) a copy request is sharing that the list did not name before it: the only ones its undo may take back off the list. */
+  readonly #addedByRequest = new Set<string>();
   /**
    * Folders the Mesh carries for the app itself and that are NOT the person's projects (today: the personal Pages folder). They are registered like any shared folder (one carrier, one history), but every list of projects leaves them out:
    * the project lists, "needs attention", "Restore deleted files", the chats-by-project map and what another device may ask to copy. A folder that appeared in those lists would read as a project the person never made.
@@ -736,7 +740,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#hostChange = null; this.#eraser = null; this.#feedStarted = false; this.#erasing.clear(); this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#side = null; this.#sharedProjects.clear(); this.#unsynced.clear(); this.#addedByRequest.clear(); this.#registering.clear(); this.#mover?.stop(); this.#mover = null; this.#newChats?.stop(); this.#newChats = null; this.#untouchedTimer?.cancel(); this.#untouchedTimer = null; this.#untouched.clear(); this.#handOver = null; this.#watchOpens = null; this.#initiated.clear(); this.#adopted.clear(); this.#movedAway.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear();
     this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear(); this.#endOwed.clear(); this.#oldSession.clear(); this.#shut.clear();
@@ -2289,6 +2293,7 @@ export class MeshService {
         share: async (folder, id) => {
           const real = await realOrResolved(folder);
           try {
+          if (await ids.lookup(real)) this.#addedByRequest.delete(this.foldKey(real)); else this.#addedByRequest.add(this.foldKey(real));
           // WHY remembered BEFORE anything is written: what this request creates is the only thing its undo may remove (a history that was already there stays)
           if (!this.#madeByRequest.has(this.foldKey(real))) this.#madeByRequest.set(this.foldKey(real), await this.existingHidden(real));
           await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
@@ -2296,7 +2301,11 @@ export class MeshService {
           } catch (e) { await this.removeMadeByRequest(real); throw e; }
         },
         keep: async (folder, id) => { await this.claimId(ids, id, folder); this.#madeByRequest.delete(this.foldKey(await realOrResolved(folder))); this.startWatcher(folder); },
-        unshare: async (folder) => { await this.unshareFolder(folder); await ids.forget(folder); await this.removeMadeByRequest(folder); },
+        // WHY only what this request added: a listed project can be "not running yet" (a start-up still under way), and the undo of its failed copy took it off the list for good
+        unshare: async (folder) => {
+          if (!this.#addedByRequest.delete(this.foldKey(await realOrResolved(folder)))) return;
+          await this.unshareFolder(folder); await ids.forget(folder); await this.removeMadeByRequest(folder);
+        },
       },
     });
     this.#fetchClient = new FetchClient({ link, log: this.o.log, isOnline: async (h) => (await this.devicesOnline()).includes(h) });
@@ -2354,12 +2363,13 @@ export class MeshService {
     try { await this.#fetcher?.sweep(); } catch (cause) { reportFailure({ what: 'clean up or continue project copies after a restart', cause, where: 'mesh.service' }); }
     // WHY only now: a look before the sweep could take a half-placed copy for someone else's folder and make another beside it
     this.#superProjects?.start();
-    for (const [id, folder] of await ids.all()) {
+    // WHY caught: an unreadable list is left exactly as it is, and the step below still marks the projects it named
+    for (const [id, folder] of await ids.all().catch((cause) => { reportFailure({ what: 'read the list of projects this device syncs', cause, where: 'mesh.service' }); return [] as Array<[string, string]>; })) {
       if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
       { const ident = await meshFolderIdentity(folder, id); if (ident !== 'ok') { await this.noteAbsent(id, folder, ident === 'none' ? 'history-gone' : 'other'); continue; } }
       // WHY through registerProject (idempotent, one at a time per folder): a request that shares the same folder while this runs gets the same project, never a second one
-      await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }));
+      await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => { this.#unsynced.set(id, folder); this.#tellAttention(); reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }); });
     }
     // WHY caught apart: an unreadable project list must not stop the copies below from being swept
     try { await this.reconcileSyncedProjects(); } catch (cause) { reportFailure({ what: 'carry the synced projects over to device sync (the next start tries again)', cause, where: 'mesh.service' }); }
@@ -2501,6 +2511,7 @@ export class MeshService {
       if (this.#files !== files) throw new Error('project files restarted while this folder was being shared');
       // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
       this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
+      if (this.#unsynced.delete(projectId)) this.#tellAttention();
       await p.hello(); this.armAbsent();
       // WHY one tidy a few seconds after a project starts (live run 7: an older project sat at 2.7 times its size for 25 minutes): the shrink otherwise waits for a round that has something to do
       this.#clock.setTimeout(() => { if (this.#stopped) return; void p.tidyNow().catch((cause) => reportFailure({ what: 'tidy a project\'s hidden history after it started', cause, where: 'mesh.files', scope: projectId })); }, 5_000);
@@ -2615,12 +2626,14 @@ export class MeshService {
   async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }>> {
     const ids = this.#projectIds; if (!ids) return [];
     // WHY the running ones too: a project registered by a path that does not record an id (a test, an old start) is still a registered project
-    const known = new Map<string, string>(await ids.all()); for (const h of this.#listedProjects()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const known = new Map<string, string>(await ids.all().catch(() => [] as Array<[string, string]>) /* benign: reported at start; the projects it named are in #unsynced */); for (const h of this.#listedProjects()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    for (const [id, folder] of this.#unsynced) if (!known.has(id)) known.set(id, folder);
     const out: Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> = [];
     for (const [id, folder] of known) {
       const list = new Map<string, { reason: string; path?: string; device?: string; at: number }>();
       const running = this.#listedProjects().find((h) => h.id === id);
       if (running) for (const a of running.project.attentionNow()) list.set(`${a.reason}|${a.path ?? a.device ?? ''}`, a);
+      if (this.#unsynced.has(id)) list.set('not-started|', { reason: 'not-started', at: this.now() });   // the screens' general sentence
       const a = this.#absent.get(id);
       if (a) list.set(`project-root-gone:${a.told}|`, { reason: `project-root-gone:${a.told}`, at: a.at ?? this.now() });
       out.push({ id, folder: running?.folder ?? folder, attention: [...list.values()] });
@@ -2712,15 +2725,18 @@ export class MeshService {
       await ids.move(id, folder); return;
     }
     // a stale id minted for this folder (never used) is dropped, so the folder has exactly one id: the mark's
-    const k = await ids.lookup(folder); if (k && k !== id) await ids.forget(folder);
-    await ids.adopt(id, folder);
+    // WHY one write (`move`): forgetting and then adopting leaves the folder off the list if the app stops between the two
+    await ids.move(id, folder);
   }
   /** Make what this device shares match what its screens list as synced (design 2.9). Nothing while the older two-way sync still runs, or before project files run. Safe to call at any time. */
   async reconcileSyncedProjects(): Promise<void> {
     if (!this.#files || !this.#projectIds || !this.o.syncedProjects || (await (this.o.oldSyncTwoWay?.() ?? true))) return;
-    const { on, off } = await this.o.syncedProjects();
+    const { on, off, all = [] } = await this.o.syncedProjects();
+    await this.restoreUnlisted(this.#projectIds, [...on, ...all], off);
+    // WHY `off` holds only folders whose record says the person pressed Stop syncing (or Remove): nothing else may take a project off the list
     for (const folder of off) {
       const real = await realOrResolved(folder);
+      for (const [id, at] of this.#unsynced) if (path.resolve(at) === path.resolve(real)) { this.#unsynced.delete(id); this.#tellAttention(); }
       if (!this.heldAt(real) && !(await this.#projectIds.lookup(real))) continue;
       // WHY forgotten as well as let go: a registered id is shared again at the next start
       await this.unshareFolder(real); await this.#projectIds.forget(real);
@@ -2728,7 +2744,41 @@ export class MeshService {
     for (const folder of on) {
       if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
       // one project that cannot be shared must not keep the others out
-      await this.shareFolder(folder).catch((cause) => reportFailure({ what: 'keep a synced project in step with the other devices (the next start tries again)', cause, where: 'mesh.service' }));
+      await this.shareFolder(folder).catch(async (cause) => {
+        const id = await readMeshMarkerId(folder); if (id) { this.#unsynced.set(id, folder); this.#tellAttention(); }
+        reportFailure({ what: 'keep a synced project in step with the other devices (the next start tries again)', cause, where: 'mesh.service' });
+      });
+    }
+  }
+  /** A project this device has synced (its save counter is in the app's own state) that the list no longer names is taken up again from the mark in its folder. An ordinary restart of its history: both sides' changes merge. */
+  private async restoreUnlisted(ids: ProjectIds, folders: string[], stopped: string[]): Promise<void> {
+    const file = (id: string): string => id.replace(/[^\w.-]/g, '_');   // as the counter's file is named (files/project.ts)
+    const listed = new Set((await ids.all().catch(() => [] as Array<[string, string]>) /* benign: reported at start; adopting below then fails and marks them */).map(([id]) => file(id)));
+    const lost = new Set((await fs.promises.readdir(path.join(this.dir, 'files', 'seen')).catch(() => [] as string[]) /* benign: nothing was ever synced */)
+      .filter((n) => !listed.has(n) && !INTERNAL_PROJECT_IDS.has(n)));
+    if (lost.size === 0) return;
+    const chats = await this.chats().catch(() => [] /* benign: the project folders are still looked at */);
+    const recorded = await Promise.all(chats.flatMap((c) => (c.project && !c.deleted ? [ids.resolve(c.project).catch(() => c.project!)] : [])));
+    const off = new Set(await Promise.all(stopped.map(async (f) => this.foldKey(await realOrResolved(f)))));
+    const found = new Map<string, Set<string>>();
+    for (const folder of new Set([...folders, ...recorded])) {
+      const real = await realOrResolved(folder); if (off.has(this.foldKey(real))) continue;
+      const id = await readMeshMarkerId(real);
+      if (!id || !lost.has(file(id)) || (await meshFolderIdentity(real, id)) !== 'ok') continue;
+      found.set(id, (found.get(id) ?? new Set()).add(real));
+    }
+    for (const [id, at] of found) {
+      const [folder] = at;
+      try {
+        // two folders carry the same mark (one was copied by hand): neither is taken on a guess
+        if (at.size > 1) throw new Error('duplicate-of-shared-project');
+        await ids.adopt(id, folder);
+        await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id);
+        this.o.log('files', { note: `project listed again ${id.slice(0, 8)}` });
+      } catch (cause) {
+        this.#unsynced.set(id, folder); this.#tellAttention();
+        reportFailure({ what: 'take up a project again that was missing from the list of synced projects', cause, where: 'mesh.service', scope: id });
+      }
     }
   }
   /** The id both devices give a project they synced through GitHub, or null (not one, or another folder here already has it). */
@@ -2740,8 +2790,8 @@ export class MeshService {
     // WHY: a folder copied by hand carries the original's history. The older sync named the repository after the folder, so where several synced folders
     // hold one history only the one the repository is named for is the project; a copy gets an id of its own.
     if (repositoryName(old.url) !== repoNameForSpace({ id: `project:${path.basename(real)}`, kind: 'project', root: '' })) {
-      const { on, off } = await this.o.syncedProjects?.() ?? { on: [], off: [] };
-      for (const other of [...on, ...off]) {
+      const { on, off, all = [] } = await this.o.syncedProjects?.() ?? { on: [], off: [] };
+      for (const other of new Set([...on, ...off, ...all])) {
         const o = await realOrResolved(other); if (path.resolve(o) === path.resolve(real)) continue;
         const theirs = await olderGitHubHistory(o);
         if (theirs && githubProjectId(theirs) === id) return null;
