@@ -173,7 +173,7 @@ export interface HarnessSessionOpts {
   /** Absent = plain chat with no tool plumbing. */
   tools?: NativeTool[];
   /** Synchronous claim; `restore` returns it if the append fails. No await between. */
-  takeReadyBusyMessage?: () => ({ id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
+  takeReadyBusyMessage?: () => ({ id: string; sendId?: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
   decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
@@ -1274,9 +1274,9 @@ export class HarnessSession extends EventEmitter {
     return this.beginTurn(null, () => '');
   }   // Try again / Keep going: CONTINUE_TURN_TEXT's WHY
   /** Composer text stays byte-identical so the optimistic bubble dedups. */
-  async send(text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[]): Promise<void> {
+  async send(text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[], sendId?: string): Promise<void> {
     // The model reads the prepared copy; `attachments` keeps the path the screen shows.
-    return this.beginTurn(text, () => this.emitEvent('user-message', userMessageData(text, attachments, modelAttachments)),
+    return this.beginTurn(text, () => this.emitEvent('user-message', userMessageData(text, attachments, modelAttachments, sendId)),
       modelAttachments ?? attachments);
   }
 
@@ -1346,7 +1346,7 @@ export class HarnessSession extends EventEmitter {
     // A queued message reaches the model and disk like a sent one.
     return claimBusyMessage(this.opts.takeReadyBusyMessage, item => this.acceptUserMessage(
       item.text, item.modelAttachments ?? item.attachments, () => this.emitEvent('user-message',
-        userMessageData(item.text, item.attachments, item.modelAttachments))));
+        userMessageData(item.text, item.attachments, item.modelAttachments, item.sendId))));
   }
 
   /** `attachments` is what the model reads. */

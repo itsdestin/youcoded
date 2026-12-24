@@ -284,6 +284,9 @@ describe('resuming the other version of a chat', () => {
     if (!r.ok) throw new Error(r.failure.reason);
     expect(asked, 'asked once for each thing that was missing, the model first').toEqual([...(c.model === 'missing' ? ['model'] : []), ...(c.project === 'missing, sync first' ? ['project'] : [])]);
     expect(r.resume!.projectPath).toBe(folderB);
+    // the pick belongs to the chat that was made, also when a first press with it failed: the chat it came from keeps its own model
+    expect(await dev.B.svc.pickedModel(chat)).toBeNull();
+    expect(await dev.B.svc.pickedModel(`${c.kind}:${r.sessionId}`)).toBe(pick.binding?.modelId ?? pick.model ?? (c.model === 'own' ? 'my-model' : MODELS[c.kind].has));
     // what the window starts it on (SecondVersion.tsx resumeAndOpen): the chat's model, or the one picked
     if (c.kind === 'native') expect(r.resume!.binding).toEqual(c.model === 'here' ? { providerId: 'p', modelId: 'm-1' } : { providerId: 'q', modelId: 'm-2' });
     else expect(resumeModelArg(r.resume!.model)).toBe({ here: 'sonnet', missing: 'haiku', own: 'my-model' }[c.model]);

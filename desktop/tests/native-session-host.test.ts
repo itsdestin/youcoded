@@ -2409,6 +2409,15 @@ describe('NativeSessionHost', () => {
       expect(host.removeQueued(id, receipt.queueId)).toBe(false);
     });
 
+    it('puts the typing screen\'s id on the recorded line, sent at once or from the queue', async () => {
+      const lines: Array<[string, string | undefined]> = [];
+      host.on('transcript-event', (event: any) => { if (event.type === 'user-message') lines.push([event.data.text, event.data.sendId]); });
+      expect(host.send(id, 'opening', [], undefined, 'send-1').status).toBe('sent');
+      expect(host.send(id, 'correction', [], undefined, 'send-2').status).toBe('queued');
+      await vi.waitFor(() => expect(lines).toEqual([['opening', 'send-1'], ['correction', 'send-2']]));
+      await (host as any).live.get(id).running;
+    });
+
     it('consumes ready input at a second empty response without host-draining another turn', async () => {
       let requests = 0;
       const prompts: any[] = [];

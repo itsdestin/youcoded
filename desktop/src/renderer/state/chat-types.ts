@@ -191,7 +191,7 @@ export type TimelineEntry =
   // `boundUuid`: the transcript line it became, so it confirms by identity.
   // `sendStale`: the screen stopped waiting for the echo; still pending, but no longer held
   // at the bottom. `sentAfterTurn`: the reply it was drawn after ('' = none).
-  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
+  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; /** Drawn after a line with these words had already arrived, which may or may not be this message. */ echoed?: true; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
   // /cost and /usage render a snapshot card inline. Permanent (not dismissible).
@@ -754,6 +754,8 @@ export type ChatAction =
       slashCommand?: boolean;
       /** Files attached to a Claude Code queue send (TranscriptEvent.data.attachedFiles), drawn as chips. */
       attachedFiles?: string[];
+      /** The id of the send that typed this line, where the computer running the chat names it (built-in and Antigravity chats). */
+      sendId?: string;
       // Host-injected user turn: drawn as a report card, not a bubble.
       injected?: string;
       injectedMeta?: InjectedMeta;

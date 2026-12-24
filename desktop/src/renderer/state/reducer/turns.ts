@@ -183,6 +183,11 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       // Queue sends are confirmed by identity: Claude Code records the queue's wording.
       confirmedIdx = boundPendingIndex(session.timeline, action.uuid);
       if (confirmedIdx >= 0) confirmedEntry = session.timeline[confirmedIdx] as Extract<TimelineEntry, { kind: 'user' }>;
+      // A line that names its send is that bubble's and no other's.
+      if (action.sendId && confirmedIdx < 0) {
+        confirmedIdx = session.timeline.findIndex((e) => e.kind === 'user' && e.pending === true && e.sendId === action.sendId);
+        if (confirmedIdx >= 0) confirmedEntry = session.timeline[confirmedIdx] as Extract<TimelineEntry, { kind: 'user' }>;
+      }
       // Waiting bubbles first, given-up ones after, or a retyped "yes" confirms the lost one.
       for (let k = 0, n = session.timeline.length; confirmedIdx < 0 && k < 2 * n; k++) {
         const i = k % n, entry = session.timeline[i];
@@ -192,6 +197,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
           // A refused native draft was never accepted, so older identical history can't
           // confirm it; other send notes may still be corrected by a real echo.
           !entry.sendRefused &&
+          !(action.sendId && entry.sendId) &&
           sameUserMessage(entry.message, action.text)
         ) {
           confirmedIdx = i;
@@ -208,6 +214,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
           message: entry.message,
           pending: false,
           uuid: action.uuid,
+          ...(action.sendId ? { sendId: action.sendId } : {}),
         };
         // Placed where the transcript recorded it (see appendAbovePending).
         const timeline = appendAbovePending(
@@ -299,7 +306,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       const suppressBubble = isCompactCommandEcho(action.text)
         || (action.slashCommand === true && /^\/clear(\s|$)/.test(action.text.trim()));
 
-      const sendsInFlight = session.sendsInFlight?.map((f) => ({ ...f, landed: [...f.landed.slice(-9), action.text] }));
+      const sendsInFlight = action.sendId ? undefined : session.sendsInFlight?.map((f) => ({ ...f, landed: [...f.landed.slice(-9), action.text] }));
       // No pending match (a drained queue message, a remote client, terminal typing).
       const message = recordedUserMessage(nextMessageId(), action);
 
@@ -307,7 +314,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
         ...session,
         // A host-injected turn has no optimistic bubble, so `injected` only lands here.
         timeline: suppressBubble ? session.timeline : appendAbovePending(session.timeline, {
-          kind: 'user', message, pending: false, uuid: action.uuid,
+          kind: 'user', message, pending: false, uuid: action.uuid, ...(action.sendId ? { sendId: action.sendId } : {}),
           ...(action.injected ? { injected: action.injected } : {}),
           ...(action.injectedMeta ? { injectedMeta: action.injectedMeta } : {}),
         }),
