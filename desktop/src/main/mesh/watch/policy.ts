@@ -158,11 +158,14 @@ function promptAnswer(p: unknown): Obj | null {
 const AGY_CHOICE = /^[A-Za-z0-9_-]{1,40}$/;
 function bindingOf(b: Obj): Obj | null {
   if (!shortText(b.providerId, 128)) return null;
-  if (onlyKeys(b, ['providerId', 'modelId'])) return shortText(b.modelId, 256) ? { providerId: b.providerId, modelId: b.modelId } : null;
-  if (b.providerId !== 'antigravity' || b.modelId !== '') return null;
+  // WHY one unknown-field check over every field a pick may have: asking it per shape would call a merely wrong pick a newer build's
+  if (!onlyKeys(b, ['providerId', 'modelId', 'effort', 'mode'])) return null;
+  const has = Object.keys(b);
+  if (has.length === 2 && has.includes('modelId')) return shortText(b.modelId, 256) ? { providerId: b.providerId, modelId: b.modelId } : null;
+  if (b.providerId !== 'antigravity' || b.modelId !== '' || has.length !== 3) return null;
   for (const key of ['effort', 'mode'] as const) {
     const v = b[key];
-    if (onlyKeys(b, ['providerId', 'modelId', key]) && typeof v === 'string' && AGY_CHOICE.test(v)) return { providerId: 'antigravity', modelId: '', [key]: v };
+    if (typeof v === 'string' && AGY_CHOICE.test(v)) return { providerId: 'antigravity', modelId: '', [key]: v };
   }
   return null;
 }

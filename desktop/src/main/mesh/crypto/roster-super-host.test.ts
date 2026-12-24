@@ -81,9 +81,9 @@ describe('the one super-host statement', () => {
 });
 
 describe('what is refused or ignored', () => {
-  it('a malformed body is refused when it arrives (extra key, wrong length, wrong type, missing key)', () => {
+  it('a malformed body is refused when it arrives (wrong length, wrong type, missing key)', () => {
     const { A, base, head } = three();
-    const bodies: unknown[] = [{ to: Buffer.alloc(15) }, { to: 'abc' }, { to: Buffer.alloc(16), extra: 1 }, {}, [], 5];
+    const bodies: unknown[] = [{ to: Buffer.alloc(15) }, { to: 'abc' }, {}, [], 5];
     for (const body of bodies) {
       const bad = signEntry(A, { kind: 'super-host', body: body as never, seen: [head], at: 10 });
       expect(() => verifyRosterLog([...base, bad]), JSON.stringify(body)).toThrow(MeshCryptoError);

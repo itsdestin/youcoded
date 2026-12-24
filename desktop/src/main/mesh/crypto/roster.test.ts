@@ -64,9 +64,11 @@ describe('entries', () => {
   });
   it('parse rejects wrong shapes with MeshCryptoError', () => {
     const v = entryToValue(signEntry(A, base)) as Record<string, unknown>;
-    const bad = [{ ...v, id: Buffer.alloc(3) }, { ...v, extra: 1 }, { ...v, at: -1 }, { ...v, seen: 'x' }, { ...v, signature: Buffer.alloc(63) }, { ...v, kind: 7 }, 'x', null];
+    const bad = [{ ...v, id: Buffer.alloc(3) }, { ...v, must: [] }, { ...v, at: -1 }, { ...v, seen: 'x' }, { ...v, signature: Buffer.alloc(63) }, { ...v, kind: 7 }, 'x', null];
     for (const b of bad) expect(codeOf(() => parseEntryValue(b))).toBe('malformed');
     expect(codeOf(() => parseEntry(Buffer.from('ff', 'hex')))).toBe('malformed');
+    // a field added after signing is read (it may be a newer build's) but breaks the id
+    expect(verifyEntry(parseEntryValue({ ...v, added: 1 }), A.signKey)).toBe(false);
   });
 });
 
@@ -109,11 +111,11 @@ describe('roster log verification', () => {
     expect(v.facts.get(hex(r.id))!.void).toBe(true);
     expect(v.removed.size).toBe(0);
   });
-  it('an add body with extra fields or short keys is rejected', () => {
+  it('an add body with short keys is rejected; a field a member added and signed is ignored', () => {
     const badBody = signEntry(A, { kind: 'add', body: { name: 'x', platform: 'p', signKey: Buffer.alloc(31), agreeKey: Buffer.alloc(32) }, seen: [g.id], at: 2 });
     expect(codeOf(() => verifyRosterLog([g, badBody]))).toBe('malformed');
     const extra = signEntry(A, { kind: 'add', body: { name: 'x', platform: 'p', signKey: B.signKey, agreeKey: B.agreeKey, admin: true }, seen: [g.id], at: 2 });
-    expect(codeOf(() => verifyRosterLog([g, extra]))).toBe('malformed');
+    expect(verifyRosterLog([g, extra]).active()).toHaveLength(2);
   });
 });
 

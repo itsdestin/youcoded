@@ -200,7 +200,7 @@ export class MeshDevicesUi {
     // WHY a removed device lands on the not-paired view: it is no longer one of the person's devices, and its list would otherwise show itself and the others as if nothing happened.
     const inSet = svc.inSet() && !svc.removedHere();
     const online = new Set(inSet ? await svc.devicesOnline() : []);
-    const unusable = svc.unusableDevices();
+    const unusable: Set<string> = svc.unusableDevices?.() ?? new Set();
     const rows = this.rows(online).rows.map((r): MeshDeviceRow => (unusable.has(r.id) && !r.isThis ? { ...r, updateNeeded: true } : r));
     return {
       on: true, inSet, relay: st.relay,
@@ -430,7 +430,7 @@ export class MeshDevicesUi {
   async newChatOffer(device: string): Promise<MeshNewChatOfferResult> {
     const engine = this.#svc.newChats;
     if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
-    if (this.#svc.unusableDevices().has(device)) return { ok: false, reason: 'update-needed' };
+    if (this.#svc.unusableDevices?.().has(device)) return { ok: false, reason: 'update-needed' };
     if (!(await this.#svc.devicesOnline()).includes(device)) return { ok: false, reason: 'device-offline' };
     const r = await engine.offer(device);
     return r.ok ? { ok: true, offer: r.offer } : { ok: false, reason: r.reason };
@@ -439,7 +439,7 @@ export class MeshDevicesUi {
   async startChatOn(device: string, request: string, wish: unknown, windowId?: number): Promise<MeshNewChatStartResult> {
     const engine = this.#svc.newChats; const app = meshWatcher();
     if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
-    if (this.#svc.unusableDevices().has(device)) return { ok: false, reason: 'update-needed' };
+    if (this.#svc.unusableDevices?.().has(device)) return { ok: false, reason: 'update-needed' };
     const checked = newChatWish(wish);
     if (!checked) return { ok: false, reason: 'bad-request' };
     if (!app) return { ok: false, reason: 'not-available' };
@@ -753,7 +753,7 @@ export class MeshDevicesUi {
     if (!chat) return { failure: { reason: 'chat-not-found' } };
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
-    if (!target || (target.isThis && !allowSelf) || target.pending || svc.unusableDevices().has(target.id)) return { failure: { reason: 'not-an-active-device' } };
+    if (!target || (target.isThis && !allowSelf) || target.pending || svc.unusableDevices?.().has(target.id)) return { failure: { reason: 'not-an-active-device' } };
     if (!target.online && !target.isThis) return { failure: { reason: 'device-offline' } };
     return { chat, target };
   }

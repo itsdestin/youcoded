@@ -105,7 +105,6 @@ describe('what another device may send for an Antigravity chat', () => {
     ['both at once', { ...agy, effort: 'high', mode: 'plan' }],
     ['a model and a mode', { providerId: 'antigravity', modelId: 'gemini-pro', mode: 'auto' }],
     ['another provider with an empty model', { providerId: 'openai', modelId: '', mode: 'auto' }],
-    ['an extra key', { ...agy, mode: 'plan', cwd: '/etc' }],
     ['a mode that is not a word', { ...agy, mode: { value: 'auto' } }],
     ['a mode with spaces or control bytes', { ...agy, mode: 'auto\u001b[Z' }],
     ['a path as the level', { ...agy, effort: '../../x' }],
@@ -114,6 +113,10 @@ describe('what another device may send for an Antigravity chat', () => {
     ['a list', [agy]],
   ])('refuses %s', (_name, binding) => {
     expect(change(binding)).toEqual({ ok: false, refusal: 'bad-request' });
+  });
+
+  it('a field this build does not know is refused as a newer build\'s, never dropped from the command', () => {
+    expect(change({ ...agy, mode: 'plan', cwd: '/etc' })).toEqual({ ok: false, refusal: 'update-needed' });
   });
 
   it('answers its asks: the ids are one unguessable word; the old colon form stays refused', () => {
