@@ -249,9 +249,11 @@ no usable preset file:
     heads (dense only until b13146; mixture-of-experts included since, see below) (`model-presets.ts` `MTP_ENTRIES`, chosen in `EngineManager.refreshMtpModels`).**
     Recent Qwen GGUFs carry their own next-token heads (`blk.N.nextn.*`,
     `<arch>.nextn_predict_layers`). The section gets `spec-type = draft-mtp` and
-    `spec-draft-n-max = 3`; the command line keeps `--spec-default`, and the child gets
-    both (probed: `--spec-default --spec-draft-n-max 3 --spec-type draft-mtp`), so file
-    rewrites keep the n-gram win. Measured b10665, Vulkan, Strix Halo, `-ctk q8_0`, 4 slots,
+    `spec-draft-n-max = 2`; the command line keeps `--spec-default`, and the child gets
+    both (probed: `--spec-default --spec-draft-n-max 3 --spec-type draft-mtp`, before the change to 2), so file
+    rewrites keep the n-gram win. **Draft length 2, not 3:** Qwen4-35B-A3B, Vulkan, Strix
+    Halo, 4 rounds, 3 → 2: chat 49 → 60 t/s, code 66 → 73, rewrite 48 → 47, reading +1-2%.
+    Other MTP models were not compared. Measured with length 3 on b10665, Vulkan, Strix Halo, `-ctk q8_0`, 4 slots,
     ~15k opening, two passes each:
     - Qwen3.8-27B (dense): replies 6.5-6.7 → 11.0-12.0 t/s; a 700-token file rewrite
       42 → 57 t/s; the opening read 91.5-91.8 s → 95-96 s (~4%; earlier gaps were a busy
