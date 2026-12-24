@@ -26,6 +26,8 @@ vi.mock('../../src/main/mesh/side-files/transfer', async (orig) => {
 });
 
 const NAMES = ['A', 'B', 'C'];
+/** A move stops waiting for a chat's files this long after the first press (service.ts): only then may it start without one. */
+const GAVE_UP_MS = 4 * 60_000;
 let W: ReturnType<typeof serviceWorld>;
 beforeEach(() => { tagDevices(); });
 afterEach(async () => { bindMeshHost(null); bindMoveHost(null); await W?.stopAll(); vi.restoreAllMocks(); });
@@ -36,7 +38,7 @@ interface World {
   dev: Record<string, SDev>; run: Record<string, Set<string>>; id: (d: string) => string; file: (d: string, chat: string) => string;
   /** chats a device refuses for lack of their model; how long a device's next start of a chat takes; attachments a chat must have when it starts */
   lacks: Record<string, Set<string>>; slow: Map<string, number>; needs: Map<string, Map<string, Buffer>>; missing: string[];
-  wait: <T>(d: string, p: () => Promise<T>) => Promise<T>; newChat?: string;
+  wait: <T>(d: string, p: () => Promise<T>) => Promise<T>; newChat?: string; pressed: Map<string, number>;
 }
 const sidOf = (chat: string): string => chat.slice(chat.indexOf(':') + 1);
 
@@ -63,7 +65,7 @@ async function world(): Promise<World> {
   for (const n of NAMES) dev[n] = await onDevice(n, () => W.boot(n));
   const id = (d: string): string => dev[d].svc.status().deviceId;
   const w: World = {
-    dev, id, run: { A: new Set(), B: new Set(), C: new Set() }, lacks: { A: new Set(), B: new Set(), C: new Set() }, slow: new Map(), needs: new Map(), missing: [],
+    dev, id, run: { A: new Set(), B: new Set(), C: new Set() }, lacks: { A: new Set(), B: new Set(), C: new Set() }, slow: new Map(), needs: new Map(), missing: [], pressed: new Map(),
     // where the chat's file is on that device (the engine places it under the project's folder); a chat not there yet is written where the fixtures write
     file: (d, chat) => {
       const there = (fs.readdirSync(dev[d].claudeDir, { recursive: true, encoding: 'utf8' }) as string[]).find((f) => f.endsWith(`${sidOf(chat)}.jsonl`)); if (there) return path.join(dev[d].claudeDir, there);
@@ -83,7 +85,7 @@ async function world(): Promise<World> {
       if (ms) await new Promise<void>((done) => { W.clock.setTimeout(done, ms); });
       // a chat started elsewhere has no file before its first message
       if (a.chat !== w.newChat && !fs.existsSync(w.file(d, a.chat))) return false;
-      for (const [at, bytes] of w.needs.get(a.chat) ?? []) { const got = (await dev[d].svc.attachmentCopy(at, { chats: [a.chat] }))?.copy; if (!got || !fs.readFileSync(got).equals(bytes)) w.missing.push(`${d} started ${a.chat.slice(-4)} without ${path.basename(at)}`); }
+      for (const [at, bytes] of w.needs.get(a.chat) ?? []) { const got = (await dev[d].svc.attachmentCopy(at, { chats: [a.chat] }))?.copy; if ((!got || !fs.readFileSync(got).equals(bytes)) && W.clock.now() - (w.pressed.get(a.chat) ?? 0) < GAVE_UP_MS) w.missing.push(`${d} started ${a.chat.slice(-4)} without ${path.basename(at)}`); }
       running().add(a.chat); return true;
     },
     startNewChat: async () => { running().add(w.newChat!); return { ok: true, chat: w.newChat! }; },
@@ -104,6 +106,8 @@ describe('several chats moving at once between the same devices', () => {
   const seeds = Array.from({ length: Number(process.env.MOVE_SEEDS ?? 2) }, (_, i) => Number(process.env.MOVE_FROM ?? 1) + i);
   it.each(seeds)('seed %i: every chat ends where its own move put it, whole, and runs exactly once', async (seed) => {
     const r = rng(seed); const w = await world();
+    // (its own dice: which files are slow to arrive does not change what a seed does)
+    const slowDisk = rng(seed + 7_000_003);
     const chats = Array.from({ length: 4 }, () => `claude-code:${randomUUID()}`);
     const host = new Map<string, string>(); const said = new Map<string, string[]>(); const trail: string[] = [];
     let n = 0;
@@ -122,16 +126,30 @@ describe('several chats moving at once between the same devices', () => {
         if (extra) fs.rmSync(path.dirname(extra), { recursive: true });
       }
       await W.inSync(60_000);
+      // some rounds receive slowly: a little, about as long as one press waits, or past every limit
+      disk.ms = [0, 0, 0, 5_000, 45_000, 100_000, 400_000][slowDisk(7)];
       // two to four chats move at the same moment, asked on the computer that runs them, the one they go to, or a third
       const moving = chats.filter(() => r(4) !== 0); const plans = moving.map((c) => {
         const from = host.get(c)!; const to = NAMES.filter((x) => x !== from)[r(2)]; const by = NAMES[r(3)];
         const lacks = r(6) === 0; if (lacks) w.lacks[to].add(c); if (r(4) === 0) w.slow.set(c, 30_000);
         return { c, from, to, by, lacks };
       });
-      const answers = await Promise.all(plans.map((p) => w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c))));
+      // as the screen does: "still arriving" is asked again, and until the move goes through the chat runs where it was
+      const press = async (p: (typeof plans)[number]) => {
+        w.pressed.set(p.c, W.clock.now());
+        for (let i = 0; ; i++) {
+          const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c));
+          if (a.ok || a.reason !== 'chat-arriving' || i >= 60) return a;
+          expect(NAMES.filter((x) => w.run[x].has(p.c)), `${trail.join('\n')}\n${p.c.slice(-4)} ${p.from}->${p.to} "still arriving"`).toEqual([p.from]);
+          await W.elapse(10_000, 1_000);
+        }
+      };
+      const answers = await Promise.all(plans.map(press));
       plans.forEach((p, i) => trail.push(`round ${round}: ${p.c.slice(-4)} ${p.from}->${p.to} asked on ${p.by}${p.lacks ? ' (lacks model)' : ''} ${JSON.stringify(answers[i])}`));
       for (const p of plans) { w.lacks[p.to].delete(p.c); w.slow.delete(p.c); }
+      disk.ms = 0;
       await W.elapse(20_000, 1_000); await W.inSync(60_000);
+      await W.until(() => plans.every((p, i) => !(answers[i] as { ok: boolean }).ok || w.run[p.to].has(p.c)), `every moved chat starts\n${trail.join('\n')}`, 900_000, 5_000);
       for (const [i, p] of plans.entries()) {
         const a = answers[i] as { ok: boolean; reason?: string };
         expect(a.ok, `${trail.join('\n')}\n${p.c.slice(-4)}: ${JSON.stringify(a)}`).toBe(!p.lacks);
@@ -145,8 +163,10 @@ describe('several chats moving at once between the same devices', () => {
         expect(marks, why).toEqual(said.get(c));
       }
       expect(w.missing, trail.join('\n')).toEqual([]);
+      // and what a start went on without has arrived since
+      for (const p of plans) for (const [at, bytes] of w.needs.get(p.c) ?? []) await W.until(async () => { const got = (await w.dev[host.get(p.c)!].svc.attachmentCopy(at, { chats: [p.c] }))?.copy; return !!got && fs.readFileSync(got).equals(bytes); }, `${path.basename(at)} arrives\n${trail.join('\n')}`, 900_000, 5_000);
     }
-  }, 900_000);
+  }, 1_800_000);
 });
 
 describe('a slow disk on the device a chat moves to', () => {
