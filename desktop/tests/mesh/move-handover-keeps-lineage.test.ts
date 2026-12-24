@@ -14,7 +14,7 @@ import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bri
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindRemoteChats } from '../../src/main/mesh-remote-chats';
-import { serviceWorld } from './service-world';
+import { moveAsAsked, serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); setActiveMeshUi(null); await W?.stopAll(); });
@@ -75,16 +75,15 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
       fs.appendFileSync(file as string, prompt(sid, `Write about ${text}.`)); replying = true; await on.svc.chatFeedPoke();
       // WHY wait first: the pressing device asks whoever it believes runs the chat; right after a move its view may still name the old host, and then nobody is asked (a test race, seen 1 run in 5)
       if (midMove) await W.until(async () => (await midMove.svc.chats()).find((c) => c.chatId === CHAT)?.hostDeviceName === on.name, `${midMove.name} sees ${on.name} as the host`, 30_000);
-      if (midMove) { const r = await midMove.svc.moveChatTo(midMove.svc.status().deviceId, CHAT, false, undefined, { start: false }); expect(r, JSON.stringify({ r, on: on.name, mid: midMove.name }).slice(0, 600)).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
+      if (midMove) { const r = await moveAsAsked(W, midMove, midMove.svc.status().deviceId, CHAT, `mid-${text}`, `${midMove.name} is refused while ${on.name} writes`, { start: false }); expect(r, JSON.stringify({ r, on: on.name, mid: midMove.name }).slice(0, 600)).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
       fs.appendFileSync(file as string, Buffer.concat([reply(sid, text), cc.turnDuration(), cc.bookkeeping('last-prompt')])); replying = false; turns.push(text);
       await on.svc.chatFeedPoke();
     };
+    let presses = 0;
     const move = async (to: Dev): Promise<void> => {
       const from = runsOn as Dev; target = to;
       // (no wait for the other device to catch up: the old host's last writes are still on their way)   // (the other device holds what this one wrote: the real world moves at network speed, this one at the speed of the virtual clock)
-      // WHY the clock is moved while the move runs: a refusal that is retried ("still checking") waits on the virtual clock, which stands still while the test only awaits the call
-      let done = false; const mp = from.svc.moveChatTo(to.svc.status().deviceId, CHAT).finally(() => { done = true; });
-      await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250); const r = await mp;
+      const r = await moveAsAsked(W, from, to.svc.status().deviceId, CHAT, `run13-${++presses}`, `the move to ${to.name} finishes`);
       expect(r, `move to ${to.name}`).toMatchObject({ ok: true });
       await W.until(() => runsOn === to, `the chat runs on ${to.name}`, 60_000);
     };

@@ -117,6 +117,14 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       await quiet();
     }
   }
+  /** A call that may wait on the clock (a paced send, a retry): time moves until it answers, and a call that never does fails by name.
+   *  WHY never awaited bare: with the clock standing still such a wait has no end, and the test only times out, saying nothing. */
+  async function during<T>(call: Promise<T>, what: string, limitMs = 600_000): Promise<T> {
+    let done = false; const p = call.finally(() => { done = true; });
+    p.catch(() => undefined /* benign: thrown to the caller below */);
+    await until(() => done, what, limitMs, 250);
+    return p;
+  }
   /** Move virtual time forward by `ms` in steps of `stepMs`, quiet after each. */
   async function elapse(ms: number, stepMs = 5_000): Promise<void> {
     for (let t = 0; t < ms; t += stepMs) { await clock.advance(Math.min(stepMs, ms - t), quiet); await quiet(); }
@@ -152,5 +160,18 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   async function stopAll(): Promise<void> { for (const d of Object.values(devs)) await d.svc.stop().catch(() => undefined /* benign (test cleanup): a service already stopped */); }
   // WHY: a failure that only shows under load must explain itself (the cause of such a failure was found only because the last events were kept); the last service events of every device are printed with a failing test
   try { onTestFailed(() => { console.log('WORLDDIAG ' + JSON.stringify({ virtualNow: clock.now(), logs: logs.slice(-80) })); }); } catch { /* outside a test */ }
-  return { hub, clock, devs, dirs, logs, boot, quiet, until, elapse, inSync, pair, stop, stopAll };
+  return { hub, clock, devs, dirs, logs, boot, quiet, until, during, elapse, inSync, pair, stop, stopAll };
 }
+
+/** "Move this chat to `to`", asked on `by` as the screen does it: again while the answer is "still arriving" (30 virtual seconds of get-ready pass in under a real one), with time moving.
+ *  WHY not awaited bare: see `during`. */
+export async function moveAsAsked(w: ReturnType<typeof serviceWorld>, by: { svc: MeshService }, to: string, chat: string, press: string, what: string, o: { start?: boolean } = {}): Promise<Awaited<ReturnType<MeshService['moveChatTo']>>> {
+  let r!: Awaited<ReturnType<MeshService['moveChatTo']>>;
+  for (let ask = 0; ask < 20; ask++) {
+    r = await w.during(by.svc.moveChatTo(to, chat, false, undefined, { ...o, press }), what);
+    if (r.ok || r.reason !== 'chat-arriving') break;
+    await w.elapse(2_000, 500);
+  }
+  return r;
+}
+

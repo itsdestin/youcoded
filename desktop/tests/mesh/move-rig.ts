@@ -10,7 +10,7 @@ import { expect } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
 import { bindMeshHost, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
-import { serviceWorld } from './service-world';
+import { moveAsAsked, serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
 export const stopRig = async (): Promise<void> => { await W?.stopAll(); };
@@ -71,7 +71,7 @@ export async function rig(names: string[] = ['A', 'B']) {
       const sid = path.basename(file as string, '.jsonl'); const on = runsOn as Dev;
       fs.appendFileSync(file as string, prompt(sid, `Write about ${text}.`)); replying = true; await on.svc.chatFeedPoke();
       // WHY in sync first: the device that asks has just taken part in a move; the real world hears the takeover at network speed, this one at the speed of the virtual clock (the hand-over is control traffic that must settle too)
-      if (midMove) { await W.inSync(60_000); await W.until(async () => (await midMove.svc.chats()).find((x) => x.chatId === CHAT)?.hostDeviceName === on.name, `${midMove.name} has heard that ${on.name} runs the chat`, 60_000); const r = await midMove.svc.moveChatTo(midMove.svc.status().deviceId, CHAT, false, undefined, { start: false }); expect(r).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
+      if (midMove) { await W.inSync(60_000); await W.until(async () => (await midMove.svc.chats()).find((x) => x.chatId === CHAT)?.hostDeviceName === on.name, `${midMove.name} has heard that ${on.name} runs the chat`, 60_000); const r = await moveAsAsked(W, midMove, midMove.svc.status().deviceId, CHAT, `mid-${text}`, `${midMove.name} is refused while ${on.name} writes`, { start: false }); expect(r).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
       fs.appendFileSync(file as string, Buffer.concat([reply(sid, text), cc.turnDuration(), cc.bookkeeping('last-prompt')])); replying = false; turns.push(text);
       await on.svc.chatFeedPoke();
     };
@@ -79,16 +79,7 @@ export async function rig(names: string[] = ['A', 'B']) {
     const move = async (to: Dev): Promise<void> => {
       const from = runsOn as Dev; target = to;
       await W.inSync(60_000);   // (the other device holds what this one wrote: the real world moves at network speed, this one at the speed of the virtual clock)
-      // WHY the clock is moved while the move runs: a refusal that is retried ("still checking") waits on the virtual clock, which stands still while the test only awaits the call
-      // WHY asked again, as the screen does (continue-wait.ts): 30 virtual seconds pass in about a quarter of a real one here, so a busy machine's disk is enough for "still arriving"
-      const press = `rig-${++presses}`; let r!: Awaited<ReturnType<typeof from.svc.moveChatTo>>;
-      for (let ask = 0; ask < 20; ask++) {
-        let done = false; const mp = from.svc.moveChatTo(to.svc.status().deviceId, CHAT, false, undefined, { press }).finally(() => { done = true; });
-        await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250); r = await mp;
-        if (r.ok || r.reason !== 'chat-arriving') break;
-        expect(runsOn, `"still arriving": the chat stays where it was`).toBe(from);
-        await W.elapse(2_000, 500);
-      }
+      const r = await moveAsAsked(W, from, to.svc.status().deviceId, CHAT, `rig-${++presses}`, `the move to ${to.name} finishes`);
       expect(r, `move to ${to.name}`).toMatchObject({ ok: true });
       await W.until(() => runsOn === to, `the chat runs on ${to.name}`, 60_000);
     };
