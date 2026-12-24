@@ -237,6 +237,7 @@ export class ChatMover {
   private outcome(a: AnswerBody | null | 'offline'): MoveOutcome {
     if (a === 'offline') return { ok: false, reason: 'offline' };
     if (!a) return { ok: false, reason: 'no-answer' };
+    if (!a.ok && a.reason === 'error' && (a.detail === 'offline' || a.detail === 'no-answer')) return { ok: false, reason: a.detail };
     return a.ok ? { ok: true } : { ok: false, reason: a.reason as MoveRefusal, ...(a.detail ? { detail: a.detail } : {}) };
   }
 
@@ -310,7 +311,8 @@ export class ChatMover {
     const p = this.#o.port;
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
     const w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
-    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : { id, ok: false, reason: why === 'offline' || why === 'no-answer' ? 'chat-unreachable' : why };
+    // WHY silence from the target travels as 'error' with its word in `detail`: it is not a refusal (an older asker would read an unknown reason as "update needed")
+    const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : why === 'offline' || why === 'no-answer' ? no(id, 'error', why) : no(id, why);
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
     // WHY refused without `fresh`: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer (only one that can be started new under its id moves)
