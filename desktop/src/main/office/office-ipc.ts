@@ -11,6 +11,7 @@ import { saveEditorSettings } from './editor-settings';
 import { createOfficeCommands, OFFICE_COMMANDS, type EditorBinData } from './office-commands';
 import { grantPicked } from './office-pictures';
 import { phoneWindows } from './office-phone-door';
+import { forgetPhoneRecord, keepPhoneRecordsIn } from './office-phone-record';
 import { watchOfficeFile } from './office-watch';
 import { discardRecoveryFor, keepRecoveryIn, moveRecovery, offerRecovery, pruneRecovery } from './office-recovery';
 import type { createSessions, OfficeSession } from './office-sessions';
@@ -175,6 +176,7 @@ const saveTargets = new WeakMap<OfficeSession, Map<string, string>>();
 export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void {
   // ipcMain.handle throws on re-registration (dev reload).
   for (const ch of CHANNELS) ipc.removeHandler(ch);
+  void keepPhoneRecordsIn(deps.userData).catch((e) => log('WARN', 'Office', 'tidying phones\' places failed', errorKind(e)));
   keepRecoveryIn(deps.userData); // where each open document's crash-recovery journal lives
   void pruneRecovery().catch((e) => log('WARN', 'Office', 'tidying recovery journals failed', errorKind(e)));
   activePruner?.cancel();
@@ -299,7 +301,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
       const phone = phoneWindows.get(session.senderId);
       if (!phone) return fail(MSG.openElsewhere);
       if (!phone.endIfAway()) return fail(MSG.openOnPhone);
-      // Its typing is saved as it ends; a phone that comes back opens the file again if it is free.
+      // Its typing is in its recovery journal and, if it returns, in its editor (office-commands.ts continueFrom).
       return open(sender, filePath);
     }
     // The window may have closed during the open; nothing else would end this session.
@@ -462,6 +464,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     if (left > 0) { mine!.set(token, left); return; }
     mine?.delete(token);
     await reg.close(token);
+    if (sender.single) forgetPhoneRecord(token);
   }
 
   async function saveCopy(sender: OfficeSender, token: unknown, mode: unknown, data?: unknown): Promise<OfficeSaveCopyResult> {

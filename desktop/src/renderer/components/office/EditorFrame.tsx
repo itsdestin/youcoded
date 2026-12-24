@@ -577,7 +577,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
 
   // Another program or the assistant wrote the file: only an untouched document follows it. With unsaved typing
   // nothing changes, since the next save keeps their version in Versions and then writes ours (Destin's Q-6).
-  const followOutsideChange = (token: string) => {
+  const followOutsideChange = (token: string, renewed = false) => {
     const s = save.current;
     if (keptRef.current || replacedRef.current) return;
     if (phaseRef.current !== 'open') { outsideWaitingRef.current = true; return; }
@@ -588,7 +588,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     void officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.outsideChange', show: 'log-only' }));
     reopen();
     // After reopen, which resets the strip: the words on screen changed, so say so.
-    markNote(file.path, UPDATED_OUTSIDE, { stay: true });
+    if (!renewed) markNote(file.path, UPDATED_OUTSIDE, { stay: true });
   };
   useEffect(() => {
     if (phase !== 'open' || !opened || !outsideWaitingRef.current) return;
@@ -602,8 +602,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   useEffect(() => {
     const token = opened?.token;
     if (!token) return;
-    return onDocumentReplaced(token, (outside) => {
-      if (outside) { followOutsideChange(token); return; }
+    return onDocumentReplaced(token, (outside, renewed) => {
+      if (outside) { followOutsideChange(token, renewed); return; }
       const s = save.current;
       if (keptRef.current) return;
       const unsaved = !!(s.dirty || s.requested || s.saving || s.timer);

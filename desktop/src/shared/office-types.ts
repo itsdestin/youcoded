@@ -70,7 +70,9 @@ export interface OfficeBridge {
   /** A document this window has open was replaced. A restore: the editor holding `token` must reopen the file, and
    *  main refuses its saves until it does. `outside`: another program or the assistant wrote it; reload only an
    *  untouched document. Optional: only hosts with Office send it. */
-  onChanged?(cb: (p: { path: string; token: string; outside?: boolean }) => void): () => void;
+  /** `renewed`: a phone's editor went on after its session ended and must open afresh; the words are the same.
+   *  `copiedAs`: the file had changed meanwhile, so that editor's version went beside it under this name. */
+  onChanged?(cb: (p: { path: string; token: string; outside?: boolean; renewed?: boolean; copiedAs?: string }) => void): () => void;
   /** "Save a copy…" after a failed save: `check` (can it succeed), `save` (asks where, never touches the original), `again`
    *  (rewrite that copy if the bytes changed), 'release' (the editor kept after a restore was let go). */
   saveCopy(token: string, mode: 'check' | 'save' | 'again' | 'release', editorBin?: string | Uint8Array | ArrayBuffer): Promise<OfficeSaveCopyResult>;

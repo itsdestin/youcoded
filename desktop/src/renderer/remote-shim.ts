@@ -517,6 +517,8 @@ export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'tra
   'appearance:broadcast': 'user-action',
   // page-saves.ts retries these itself.
   'pages:set-data': 'user-action',
+  'office:comments-answer': 'user-action', // main stops waiting for an answer long before a reconnect
+  'office:comments-changed': 'read',
 };
 
 /** While set, messages are collected for the next socket's opening request (shared/first-frames.ts). */

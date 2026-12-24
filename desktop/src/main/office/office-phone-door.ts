@@ -7,7 +7,6 @@
 // everyone, need no key, and only a request on the PROGRAM list is ever kept or shared.
 import http from 'node:http';
 import { gzip } from 'node:zlib';
-import { readFileSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -46,13 +45,12 @@ const SETTINGS = /^(yc-settings\.json|yc-fonts\/(css|file))$/;
 let handler: Handler | null = null;
 let editors = '';
 /** Phones keep program files for a week, so the editor's version is in their address. */
-let base = '/e0';
+let base = Promise.resolve('/e0');
 /** The office:// handler, which phones are answered through too (office-protocol.ts). */
 export function setPhoneDoorHandler(h: Handler, editorsDir: string): void {
   handler = h; editors = editorsDir;
-  let version = '0';
-  try { version = String(JSON.parse(readFileSync(path.join(editorsDir, '..', 'manifest.json'), 'utf8')).version); } catch { /* benign: no add-on here, so nothing is served */ }
-  base = `/e${version.replace(/[^\w.-]/g, '')}`;
+  // benign: no add-on here, so nothing is served
+  base = readFile(path.join(editorsDir, '..', 'manifest.json'), 'utf8').then((s) => `/e${String(JSON.parse(s).version).replace(/[^\w.-]/g, '')}`).catch(() => '/e0');
 }
 
 /**
@@ -60,7 +58,7 @@ export function setPhoneDoorHandler(h: Handler, editorsDir: string): void {
  * And the editor numbers new content from 1 at every open, so after recovered typing a new piece would take a recovered
  * one's number and replace it (a picture vanishes, then the editor stops): each open numbers from the clock instead.
  */
-const KEY_SCRIPT = `(function(){ var n=0, t=setInterval(function(){ var c=window.AscCommon&&AscCommon.g_oIdCounter; if(c){ var clear=c.Clear; (c.Clear=function(){ clear.apply(this,arguments); this.m_nIdCounterEdit=Date.now()-17e11; }).call(c); } if(c||++n>3000) clearInterval(t); },20);
+const KEY_SCRIPT = `(function(){ var n=0, t=setInterval(function(){ var c=window.AscCommon&&AscCommon.g_oIdCounter; if(c){ var clear=c.Clear, on=function(){ c.m_nIdCounterEdit=Math.max(c.m_nIdCounterEdit,Date.now()-17e11); }; c.Clear=function(){ clear.apply(c,arguments); on(); }; on(); } if(c||++n>3000) clearInterval(t); },20);
   var w=window; try{ while(w.parent!==w&&w.parent.location.host===location.host) w=w.parent; }catch(e){}
   var k=new URLSearchParams(w.location.search).get('k'); if(!k) return;
   function add(u){ try{ var x=new URL(u,document.baseURI); if(x.origin===location.origin&&/^\\/(asc|upload)\\//.test(x.pathname)&&!x.searchParams.has('k')){ x.searchParams.set('k',k); return x.href; } }catch(e){} return u; }
@@ -227,14 +225,14 @@ export function createPhoneDoors(at: { bind?: string; firstPort: number; live: (
     ready: () => inTurn(async () => {
       warming ??= warm().catch((e) => { warming = null; console.warn('[office-phone-door] warming failed:', String(e)); });
       const door = doors[0] ?? await free();
-      return door && { port: door.port, base };
+      return door && { port: door.port, base: await base };
     }),
     open: ({ token, file, device, peer }) => inTurn(async () => {
       const door = await free(token);
       if (!door) return null;
       if (door.held?.token !== token || door.held.device !== device) door.held = { token, key: randomBytes(24).toString('hex'), device, peer: plainPeer(peer), kind: kindOf(file) };
       else door.held.peer = plainPeer(peer);
-      return { port: door.port, base, key: door.held.key };
+      return { port: door.port, base: await base, key: door.held.key };
     }),
     moved(device, peer) { for (const d of doors) if (d.held?.device === device) d.held.peer = plainPeer(peer); },
     dropDevice(device) { for (const d of doors) if (d.held?.device === device) d.held = undefined; },

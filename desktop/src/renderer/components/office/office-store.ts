@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import type { OfficeFile } from '../../../shared/office-types';
 import { holdUnsavedEditor } from '../../state/unsaved-editors';
+import { announce } from '../../utils/announce';
 
 export const HOME_TAB = 'home';
 
@@ -375,7 +376,7 @@ export function showVersions(file: OfficeFile | null): void {
 
 // A file was replaced (a restore, or a change outside Office): main pushes office:changed {path, token, outside?} and
 // the holder decides whether to reopen. One subscription fanned out by token — the path may be a link.
-type Reload = (outside: boolean) => void;
+type Reload = (outside: boolean, renewed: boolean) => void;
 const reloaders = new Map<string, Set<Reload>>();
 let changedSubscribed = false;
 /** Run `reload` when main replaces the file behind `token`. Returns the unsubscribe. */
@@ -383,7 +384,13 @@ export function onDocumentReplaced(token: string, reload: Reload): () => void {
   const office = typeof window === 'undefined' ? undefined : window.claude?.office;
   if (!changedSubscribed && office?.onChanged) {
     changedSubscribed = true;
-    office.onChanged((p) => { reloaders.get(p?.token)?.forEach((r) => r(p.outside === true)); });
+    office.onChanged((p) => {
+      if (p?.copiedAs) {
+        announce(`“${p.path.split(/[\\/]/).pop()}” changed on your computer while your phone was away, so your version was saved beside it as “${p.copiedAs}”.`, { untilClosed: true });
+        return;
+      }
+      reloaders.get(p?.token)?.forEach((r) => r(p.outside === true, p.renewed === true));
+    });
   }
   const group = reloaders.get(token) ?? new Set();
   group.add(reload);

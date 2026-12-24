@@ -4,7 +4,7 @@ import { plainMessage } from './utils/ipc-error';
 type Office = Pick<OfficeBridge, 'open' | 'status' | 'invoke' | 'close' | 'onChanged'>;
 type Changed = Parameters<NonNullable<OfficeBridge['onChanged']>>[0];
 interface Doc { path: string; /** The computer's token for it now; the editor keeps the one it opened with. */ now: string; again: Promise<void> | null;
-  /** The token whose session holds bytes this editor handed over. */ gave?: string; resumed?: boolean; gone?: boolean }
+  /** The token whose session holds bytes this editor handed over. */ gave?: string; resumed?: boolean; told?: boolean; gone?: boolean }
 
 const RETRY_MS = 1_500;
 const OPEN_TRIES_MS = 120_000;
@@ -16,11 +16,13 @@ export const lostConnection = (e: unknown): boolean => (e as { outcomeUnknown?: 
 
 /** Office on the computer this screen is paired with. The editor's address names that computer, never the page: the phone
  *  apps' own page is not served by it. The computer ends a phone's documents once it has been away a while, or when it
- *  restarts; an editor still open here is given a new session, so what was typed can still be saved. */
+ *  restarts; an editor still open here is given a new session, so what was typed can still be saved, and is then opened
+ *  afresh: its pictures and its recovery journal belong to the old session. */
 export function officeAtHost(office: Office, hostname: () => string, pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Required<Office> {
   const at = (port: number) => `http://${hostname()}:${port}`;
   const docs = new Map<string, Doc>();
   let opening = 0;
+  const listeners = new Set<Changed>();
 
   /** `note` runs before a waiting close may look again. */
   const openAtHost = async (path: string, note: (token: string) => void = () => {}) => {
@@ -49,7 +51,10 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
     const r = await openAtHost(d.path);
     if (!r.ok) throw new Error(r.message);
     if (r.token === d.now) return; // still open there: the refusal meant something else
-    await office.invoke(r.token, 'open_file', { resume: true });
+    try { await office.invoke(r.token, 'open_file', { resume: d.now }); } catch (e) {
+      if (!lostConnection(e)) void closeAtHost(r.token); // else the file stays locked by a session nothing uses
+      throw e;
+    }
     d.now = r.token;
     d.resumed = true;
     if (d.gone) void closeAtHost(r.token);
@@ -78,9 +83,12 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
         const answer = await office.invoke(used, cmd, args);
         if (cmd === 'write_editor_bin') d.gave = used;
         if (cmd === 'save_file' && d.resumed) {
-          d.resumed = false;
-          // Edits kept from the ended session are in the file now; offered later they would undo newer ones.
-          void office.invoke(used, 'recovery_discard', {}).catch(() => { /* benign: at worst they are offered again */ });
+          const copiedAs = /^copy:(.+)$/.exec(String(answer))?.[1];
+          const first = !d.told; d.told = true;
+          if (copiedAs && first) for (const cb of listeners) cb({ path: d.path, token, copiedAs });
+          // Said after every save until it happens: an editor with newer typing does not open afresh.
+          void pause(RETRY_MS).then(() => { if (docs.get(token) === d) for (const cb of listeners) cb({ path: d.path, token, outside: true, renewed: !copiedAs }); });
+          return 'ok';
         }
         if (cmd === 'open_file' && typeof answer === 'string' && answer.length > MOST_OPENED) throw new Error('This file is too large to edit on your phone. Open it on your computer.');
         return answer;
@@ -98,9 +106,13 @@ export function officeAtHost(office: Office, hostname: () => string, pause: (ms:
       if (d) { d.gone = true; docs.delete(token); }
       await closeAtHost(d?.now ?? token);
     },
-    onChanged: (cb: Changed) => office.onChanged?.((p) => {
-      const known = [...docs].find(([, d]) => d.now === p.token)?.[0];
-      cb({ ...p, token: known ?? p.token });
-    }) ?? (() => {}),
+    onChanged: (cb: Changed) => {
+      listeners.add(cb);
+      const off = office.onChanged?.((p) => {
+        const known = [...docs].find(([, d]) => d.now === p.token)?.[0];
+        cb({ ...p, token: known ?? p.token });
+      });
+      return () => { listeners.delete(cb); off?.(); };
+    },
   };
 }
