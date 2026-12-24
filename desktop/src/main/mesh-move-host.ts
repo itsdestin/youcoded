@@ -219,7 +219,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
         if (a.talkOnly && !d.talkOnlyDir) return failed('No folder to continue in without project files.'); // no scratch folder to run in: a talk-only start is refused, never run somewhere else
         const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd ?? NO_FOLDER_CWD;
         // WHY a new start under the same id for a chat with no message yet: there is no file to resume
-        const fresh = a.fresh && !a.talkOnly && byKind(a.runtime, { 'claude-code': true, native: false, antigravity: true }) ? a.fresh : null;
+        const fresh = a.fresh && byKind(a.runtime, { 'claude-code': true, native: false, antigravity: true }) ? a.fresh : null;
         const own: NewChatOwn | undefined = fresh ? { ...(fresh.mode ? { mode: fresh.mode } : {}), ...(fresh.effort ? { effort: fresh.effort } : {}), ...(fresh.fast !== null ? { fast: fresh.fast } : {}), conversationId: a.sessionId } : undefined;
         await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: fresh?.mode === 'bypass', provider, ...(fresh ? {} : { resumeSessionId: a.sessionId }), meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) }, own);
         // (not waited for when new: it may be asking "Trust this folder?", which the person answers from any device)

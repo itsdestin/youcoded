@@ -560,6 +560,8 @@ if (r.state === 'sent') {
     const e = this.#by.get(sessionId);
     if (!e) return;
     this.#by.delete(sessionId);
+    // WHY: while a session of this id runs here the tab is that session's: ending the view must never take it off the screen
+    if (focusSessionId === undefined && this.#d.isLocalSession(sessionId)) focusSessionId = sessionId;
     e.ended?.abort();
     e.off();
     e.proxy.close();

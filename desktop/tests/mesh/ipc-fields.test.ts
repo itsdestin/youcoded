@@ -52,8 +52,8 @@ const ROWS: Table = {
   'mesh:notices-ack': { full: { keys: ['k'] }, other: { keys: ['k2'] } },
   'mesh:open-chat': { full: { chatId: 'c' }, other: { chatId: 'c2' } },
   'mesh:continue-here': {
-    full: { chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick },
-    other: { chatId: 'c2', version: 'v2', talkOnly: false, restricted: false, startedSession: 's2', binding: pick2 },
+    full: { chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick, model: 'sonnet' },
+    other: { chatId: 'c2', version: 'v2', talkOnly: false, restricted: false, startedSession: 's2', binding: pick2, model: 'haiku' },
   },
   'mesh:unsent': { full: { version: 'v', drop: 'x' }, other: { version: 'v2', drop: 'y' } },
   'mesh:resume-second-version': second,

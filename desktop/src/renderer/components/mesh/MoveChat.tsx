@@ -179,7 +179,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     openChat: (chatId) => bridge()!.openChat(chatId),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
     carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
-    destroyOld: () => { void window.claude.session.destroy(sessionId); },
+    destroyOld: () => { void window.claude.session.destroy(sessionId, { only: watch ? 'view' : 'running' }); },
     oldSessionId: sessionId,
     shown: () => alive.current,
     onMoveFailed: (failure) => {
@@ -194,7 +194,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       else reportFailure({ what: 'show the chat on the other device (it was moved; open it from the Resume list)', cause: 'the chat did not open in time', where: 'MoveChat.followMove', show: 'toast' });
     },
     onDone: onClose,
-  }), [req, target.id, sessionId, onClose]);
+  }), [req, target.id, sessionId, onClose, watch]);
 
   // the assistant model picked from the other device's list, for a move away
   const picked = useRef<ModelBinding | undefined>(undefined);
@@ -202,7 +202,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const without = useRef(false);
 
   // WHY these two end in 'retry' for a reply or message still going: the running device said "not yet", which is not a failure but a wait (pending-move.ts)
-  const continueHere = useCallback(async (binding?: ModelBinding): Promise<'retry' | 'finished'> => {
+  const continueHere = useCallback(async (binding?: ModelBinding, model?: string): Promise<'retry' | 'finished'> => {
     const b = bridge();
     if (!b) return 'finished';
     // WHY shown: the watch view can have gone while the popup was open; a press must never do nothing at all
@@ -210,7 +210,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     setStep({ kind: 'busy' });
     stopWaiting.current = false;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    const ack = await continueWhenArrived<MeshContinueResult>(async () => { try { return await continueHereAsking({ version: watch.version, ...(binding ? { binding } : {}) }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
+    const ack = await continueWhenArrived<MeshContinueResult>(async () => { try { return await continueHereAsking({ version: watch.version, ...(binding ? { binding } : {}), ...(model ? { model } : {}) }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
       stopped: () => stopWaiting.current, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); },
     });
     if (ack === 'stopped') return 'finished';
@@ -246,7 +246,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   }, [deps]);
 
   // The one try both directions make; `model` is only for a move to another device whose model had to be picked.
-  const attempt = useCallback((model?: string, binding?: ModelBinding): PendingAttempt => () => (toHere ? continueHere(binding) : moveAway(model)), [toHere, continueHere, moveAway]);
+  const attempt = useCallback((model?: string, binding?: ModelBinding): PendingAttempt => () => (toHere ? continueHere(binding, model) : moveAway(model)), [toHere, continueHere, moveAway]);
   const pending = usePending(sessionId);
   // WHY known from two places: the window's own chat state (live) and the running device's answer to the popup's question; either one means a reply is going
   const waitingNow = !!situation.replyRunning || !!situation.messageWaiting;
@@ -255,10 +255,24 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const [chosen, setChosen] = useState(false);
   const confirm = (): void => {
     picked.current = toHere ? undefined : binding ?? undefined;
-    const go = attempt(model ?? undefined, binding ?? undefined);
+    // WHY asked again with a Claude model picked for a move away: the other device answers about the model first, so what else it lacks (the project) is learned only now
+    if (!toHere && pickModel && model && !chosen && !without.current) {
+      setStep({ kind: 'busy' });
+      void bridge()!.moveFacts({ ...req(target.id), model }).catch(() => null /* benign: the move itself says what it finds */).then((r) => {
+        setChosen(true);
+        if (r?.ok && (r.facts.targetRefuses === 'project-missing' || (!r.facts.targetRefuses && r.facts.projectNotShared))) { setStep({ kind: 'ask', facts: r.facts }); return; }
+        if (lastAsk.current.kind === 'ask') setStep(lastAsk.current);
+        go();
+      });
+      return;
+    }
+    go();
+  };
+  const go = (): void => {
+    const attempted = attempt(model ?? undefined, binding ?? undefined);
     // WHY a refusal at the very moment of the move also becomes a wait: a reply can start between the popup and the tap
-    if (waitingNow) { startPending(sessionId, go); return; }
-    void go().then((r) => { if (r === 'retry') startPending(sessionId, go); });
+    if (waitingNow) { startPending(sessionId, attempted); return; }
+    void attempted().then((r) => { if (r === 'retry') startPending(sessionId, attempted); });
   };
   const retry = (): void => {
     if (step.kind !== 'failed') return;
@@ -290,7 +304,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.
   if (offer) {
     return <TalkOnlyOfferFlow target={offer} onClose={onClose} sessionId={sessionId}
-      onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }}
+      onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); }}
       onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   }
   // WHY the app's own chooser, before anything moves: this device lacks the built-in chat's model; Cancel leaves the chat where it runs
@@ -311,12 +325,12 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   // the project window, the same one in both directions: the project is missing on the device the chat goes to, or is not synced with it
   const needsProject = step.kind === 'ask' && !!step.facts && !without.current && (asked === 'project-missing' || ((!asked || (asked === 'model-missing' && chosen)) && step.facts.projectNotShared));
   if (needsProject && toHere && watch) return <TalkOnlyOfferFlow target={{ version: watch.version }} onClose={onClose} sessionId={sessionId} hostName={fromName}
-    onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }} onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
+    onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); }} onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   if (needsProject && !toHere && step.kind === 'ask' && step.facts) {
     const chat = step.facts.chatId;
     return <SendAwayOffer chatId={chat} to={target.id} name={target.name} from={fromHere ? `this ${deviceNoun()}` : fromName} onClose={onClose}
       onWithoutFiles={() => { without.current = true; setChosen(true); confirm(); }}
-      onCopying={({ name }) => { picked.current = binding ?? undefined; onClose(); void followCopyThere({ chat, to: target.id, name, sessionId }).then((done) => { if (done) void attempt()().then((r) => { if (r === 'retry') startPending(sessionId, attempt()); setSwitching(chat, undefined); }); }); }} />;
+      onCopying={({ name }) => { picked.current = binding ?? undefined; const go = attempt(model ?? undefined); onClose(); void followCopyThere({ chat, to: target.id, name, sessionId }).then((done) => { if (done) void go().then((r) => { if (r === 'retry') startPending(sessionId, go); setSwitching(chat, undefined); }); }); }} />;
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (

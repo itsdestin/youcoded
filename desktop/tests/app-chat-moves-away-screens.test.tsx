@@ -35,6 +35,9 @@ let server: any; let chats: RemoteChats; let fills: AudienceFills;
 /** The phone's end of the connection (the real shim's socket). */
 let phone: PhoneSocket;
 let shim: any;
+/** Set once the chat runs on this computer: what it then answers for it. */
+let here: string[] | null = null;
+const destroys: unknown[][] = [];
 /** The computer's end of the same connection. */
 let hostSide: any;
 const offs: Array<[string, unknown]> = [];
@@ -89,7 +92,7 @@ function computer(screen: Screen) {
   server.addClient(ws, own ? 'local' : 'a-phone', '127.0.0.1', own ? { owner: true } : {});
   hostSide = { client: [...server.clients].find((c: any) => c.ws === ws) };
   chats = new RemoteChats({
-    fills, phoneView: PHONE_VIEW, isLocalSession: () => false,
+    fills, phoneView: PHONE_VIEW, isLocalSession: () => !!here, chatOfVersion: () => CHAT,
     // as ipc-handlers.ts wires it; a phone with its own backend has no window at all
     defaultWindowId: () => (own ? PHONE_VIEW : WINDOW),
     toWindow: (id, channel, args) => {
@@ -113,9 +116,11 @@ async function mount(screen: Screen): Promise<void> {
       claude.session = new Proxy({}, { get: (_t, k: string) => {
         if (k === 'onWatchState' || k === 'onRefill') return shim.session[k];
         if (k === 'open') return (req: { sessionId: string }) => {
+          if (here && !chats.owns(req.sessionId)) return Promise.resolve({ ok: true, epoch: 'mine', headSeq: 0, resume: 'page', before: [], after: [], facts: { working: false, attention: 'ok' }, page: { events: here.map((text, i) => ({ type: 'user-message', sessionId: req.sessionId, uuid: `h${i}`, timestamp: 900 + i, data: { text } })), cursor: null, hasMore: false } });
           if (!chats.owns(req.sessionId)) return session.open(req);
           return screen === 'computer' ? Promise.resolve(findChannel('session:open')!.handler(req, { door: 'desktop', windowId: WINDOW, runtime: { fills } } as never)) : shim.session.open(req);
         };
+        if (k === 'destroy') return (...a: unknown[]) => { destroys.push(a); return session.destroy(...a); };
         return session[k];
       } });
     },
@@ -154,7 +159,7 @@ async function movesAway(screen: Screen, old: string, next: string, provider: 'c
   return there;
 }
 
-beforeEach(() => { lastVisible.clear(); vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); });
+beforeEach(() => { here = null; destroys.length = 0; lastVisible.clear(); vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); });
 afterEach(() => {
   try { expect(app?.crashes() ?? []).toEqual([]); }
   finally { for (const [channel, cb] of offs.splice(0)) shim.off(channel, cb); cleanup(); vi.useRealTimers(); bindRemoteChats(null); bindSessionOps(null); server?.stop?.(true); hostSide = null; delete (window as any).__PLATFORM__; setConnectionMode('local'); }
@@ -184,6 +189,33 @@ describe('the chat on screen starts running on another device', () => {
         });
       }
     }
+  }
+  it('computer, built-in chat pulled here under the same id: the view becomes this computer\'s copy and stays', async () => {
+    await mount('computer');
+    const id = app.sessionIds[1];
+    await app.switchTo(id);
+    await say(id, 'BASE words');
+    await movesAway('computer', id, id, 'native', ['BASE words']);
+    await act(async () => { here = ['BASE words', 'PULLED words']; chats.closeWatchesOf(CHAT, id); });
+    await app.wait(1500);
+    expect(lastVisible.get(id)).toBe(true);
+    expect(shown()).toContain('PULLED words');
+    expect(box()).not.toBeNull();
+  });
+  for (const view of [true, false]) {
+    it(`"Continue here" that resumes a chat replacing ${view ? 'a view of another device ends only the view' : 'a chat of this computer ends only that running chat'}`, async () => {
+      await mount('computer');
+      const old = app.sessionIds[0];
+      await app.switchTo(old);
+      await say(old, 'BASE words');
+      let tab = old;
+      if (view) { tab = 'host-session-9'; await movesAway('computer', old, tab, 'claude', ['BASE words']); }
+      let answered: boolean | undefined;
+      await act(async () => { window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: 'conv-1', projectSlug: 's', projectPath: '/p', provider: 'claude', replaceSessionId: tab, onResult: (ok: boolean) => { answered = ok; } } })); });
+      await app.wait(3000);
+      expect(answered).toBe(true);
+      expect(destroys).toEqual([[tab, { only: view ? 'view' : 'running' }]]);
+    });
   }
   it('a phone that reconnects is told about the view again, so it stays', async () => {
     computer('paired phone');
