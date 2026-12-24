@@ -33,20 +33,20 @@ beforeEach(() => { state = new Map(); dispatch({ type: 'SESSION_INIT', sessionId
 type Answer = 'taken' | 'refused' | 'timed out';
 type When = 'before' | 'after' | 'never';
 type Check = 'received' | 'not-received' | 'unknown';
-const rows: Array<[Answer, When, Check, boolean]> = [];
+const rows: Array<[Answer, When, Check]> = [];
 for (const answer of ['taken', 'refused', 'timed out'] as const) for (const when of ['before', 'after', 'never'] as const) {
-  for (const said of ['received', 'not-received', 'unknown'] as const) for (const named of [true, false]) {
+  for (const said of ['received', 'not-received', 'unknown'] as const) {
     if (answer === 'taken' && said === 'not-received') continue;   // it said it took it
     if (answer === 'refused' && said === 'received') continue;     // it did not take it
-    rows.push([answer, when, said, named]);
+    rows.push([answer, when, said]);
   }
 }
 
 describe('every order of the line, the answer and the check', () => {
-  it.each(rows)('answer %s, line %s, check says %s (the line names the send: %s)', async (answer, when, said, named) => {
+  it.each(rows)('answer %s, line %s, check says %s', async (answer, when, said) => {
     let id = '';
     // (a refused send has no line of its own: whatever arrives is someone else's, saying the same words)
-    const arrive = () => turn('u1', named && answer !== 'refused' ? id : undefined);
+    const arrive = () => turn('u1', answer !== 'refused' ? id : undefined);
     (window as any).claude = { session: {}, native: { send: async (_s: string, _t: string, _a: string[], sendId: string) => {
       id = sendId;
       if (when === 'before') arrive();
@@ -62,12 +62,10 @@ describe('every order of the line, the answer and the check', () => {
     later();
     if (when !== 'never') expect(thinking(), 'thinking, two minutes on').toBe(false);
 
-    // the one case nobody can know: an unnamed line with these words came while the answer was lost, and the computer cannot say
-    const guess = answer === 'timed out' && when === 'before' && !named && said !== 'received';
-    const copies = answer === 'refused' ? (when === 'never' ? 1 : 2) : guess ? 2 : 1;
+    const copies = answer === 'refused' && when !== 'never' ? 2 : 1;
     expect(mine()).toHaveLength(copies);
     const want = answer === 'refused' ? [said === 'unknown' ? 'unsure' : 'not-sent']
-      : when === 'after' ? [] : when === 'before' && !guess ? []
+      : when !== 'never' ? []
         : answer === 'taken' ? ['-'] : [said === 'received' ? '-' : said === 'not-received' ? 'not-sent' : 'unsure'];
     expect(notes()).toEqual(want);
   });

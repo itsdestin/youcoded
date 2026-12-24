@@ -63,6 +63,16 @@ describe('the model picked during one resume', () => {
     holdPick('native:b', pick); holdPick('native:b', null); await continueHereAsking({ chatId: 'native:b' });
     expect(call).toHaveBeenLastCalledWith({ chatId: 'native:b' });
   });
+  it('dies with the press it was picked for: a later press that picks nothing sends nothing', async () => {
+    const other = { ok: false as const, failure: { reason: 'chat-too-big' as const } };
+    const call = vi.fn().mockResolvedValueOnce(missing).mockResolvedValueOnce(other).mockResolvedValue(done); claude(call); chooser(pick.binding);
+    await continueHereAsking({ chatId: 'native:c', press: '1' }); await continueHereAsking({ chatId: 'native:c', press: '2' });
+    expect(call).toHaveBeenLastCalledWith({ chatId: 'native:c', press: '2' });
+    // still arriving when its press gave up: the next press starts clean too
+    const late = vi.fn().mockResolvedValueOnce(arriving).mockResolvedValue(done); claude(late);
+    holdPick('native:d', pick); await continueHereAsking({ chatId: 'native:d', press: '1' }); await continueHereAsking({ chatId: 'native:d', press: '2' });
+    expect(late).toHaveBeenLastCalledWith({ chatId: 'native:d', press: '2' });
+  });
   it('follows a watched version to the chat it turns out to be; another version asks for its own', async () => {
     const call = vi.fn().mockResolvedValue(noProject); claude(call);
     await continueHereAsking({ version: 'ab12', binding: pick.binding }); carryPick('ab12', 'native:v'); await continueHereAsking({ chatId: 'native:v' });

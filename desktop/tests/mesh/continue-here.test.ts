@@ -32,6 +32,17 @@ describe('MeshDevicesUi.continueHere', () => {
   ])('the engine\'s "%s" is the named reason "%s"', async (said, reason) => {
     expect(await ui(async () => { throw new Error(said); }).continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason } });
   });
+  // the picked model is saved in one place, once the chat is here to run: a press that ends short of that leaves nothing behind
+  it.each([
+    ['the takeover is refused', async (): Promise<string> => { throw new Error('chat-too-big'); }, 'placed', 0],
+    ['the files are still arriving', async (): Promise<string> => 'entry', 'waiting', 0],
+    ['the chat is here', async (): Promise<string> => 'entry', 'placed', 1],
+  ] as const)('a model picked, and %s: saved %#', async (_n, takeOver, outcome, times) => {
+    const chooseModel = vi.fn(async () => {});
+    const svc = { takeOver, chooseModel, chatOfVersion: () => null, inSet: () => true, hostStatus: () => ({ outcome }), placeForPress: async () => {}, placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } };
+    await new MeshDevicesUi(svc as never).continueHere({ chatId: 'claude-code:abc', model: 'haiku' });
+    expect(chooseModel).toHaveBeenCalledTimes(times);
+  });
   it('a chat that is already this device\'s answers ok with its id (a second press)', async () => {
     expect(await ui(async () => { throw new Error('already-host'); }).continueHere({ version: 'ab12' })).toEqual({ ok: true, sessionId: 'abc' });
   });
