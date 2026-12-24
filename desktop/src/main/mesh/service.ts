@@ -1385,6 +1385,8 @@ export class MeshService {
       this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: fresh.length });
       await meshHost()?.closeChat?.(chat, fresh);
       meshWatcher()?.closeChat?.(chat, fresh);
+      // (while something is starting the token is kept: what starts takes it up and is ended, startForView / endIfClosed)
+      if (!this.#starting.has(chat)) for (const o of fresh) meshHost()?.forgetOpen?.(o);
     }
   }
   /** May a session of this chat that is open here still take messages? A chat has ONE device: once the copies are compared, every other one asks first.
@@ -1400,7 +1402,7 @@ export class MeshService {
     if (elsewhere || (moved && needsContinue(mv))) this.#shut.add(chat); else this.#shut.delete(chat);
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
-  async userClosedChat(chat: string, open: string): Promise<void> { await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
+  async userClosedChat(chat: string, open: string): Promise<void> { this.#closedHere.add(`${chat}|${open}`); await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
   /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
    *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
   async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
@@ -1681,7 +1683,7 @@ export class MeshService {
     // devices opens it or types into it, instead of refusing what they type. The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.
     // WHY `hosted` says nothing when the app has bound no way to start sessions (headless, tests): with nothing to start WITH, a chat with no live session must be answered "not hosted" exactly as before on-demand start existed.
     // (and in front of that: a message a watching device sends again is taken once, however often the chat or the app restarted)
-    const port = withSendLedger(withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c) => this.startChatHere(c), failed: (c) => this.#startFailed.has(c) }), chatOf, new SendLedger(path.join(this.dir, 'watch-sends.json')));
+    const port = withSendLedger(withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c, by) => this.startForView(c, by), failed: (c) => this.#startFailed.has(c) }), chatOf, new SendLedger(path.join(this.dir, 'watch-sends.json')));
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     this.#watching = startWatching({
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
@@ -1745,7 +1747,7 @@ export class MeshService {
     });
     // WHY one open per chat, kept apart from the hand-over: it may wait minutes for a device that cannot be reached (open-watch.ts)
     this.#watchOpens = new WatchOpens({
-      open: async (chat, windowId, endedSessionId, wanted) => activeMeshUi()?.openChat(chat, windowId ?? undefined, endedSessionId, wanted),
+      open: async (chat, windowId, endedSessionId, wanted) => activeMeshUi()?.openChat(chat, windowId ?? undefined, endedSessionId, wanted, true),
       swap: (windowId, ended, sessionId) => meshWatcher()?.endedInto?.(windowId, ended, sessionId),
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false, finished: () => this.#closedForGood,
       paired: async (chat) => stillPaired(await this.chats(), chat, (h) => this.isMember(h)),
@@ -2149,6 +2151,30 @@ export class MeshService {
     if (pick.providerId) { await this.#providers.set(chat, pick.providerId); this.#providerNoted.add(chat); }
   }
 
+  /** Closed by the person? From the moment they press, not only once the control log has it. */
+  private isClosed(chat: string, open: string | null | undefined): boolean { return !!open && (this.#closedHere.has(`${chat}|${open}`) || this.#marksHandled.has(`${chat}|${open}`)); }
+  readonly #closedHere = new Set<string>();
+  /**
+   * A watching device opened or used the chat. THE ONE GATE (Destin: nothing but the person restarts a chat a person closed): a program is started only for a person's own opening (`wake`), or for a view of an open
+   * nobody has closed (`seen`: its program died, or this device restarted). A window that looks again by itself, and a late request from a closed view, start nothing.
+   */
+  private async startForView(chat: string, by: { seen?: string; wake?: boolean }): Promise<boolean> {
+    const running = meshHost()?.sessionIdForChat(chat) != null;
+    const closed = this.isClosed(chat, by.seen);
+    // (a start already under way, a move's for one, is joined: somebody else asked for it)
+    if (!running && !this.#starting.has(chat) && !by.wake && (!by.seen || closed)) return false;
+    const ok = await this.startChatHere(chat);
+    // the close arrived while it was starting
+    if (ok && !running && !by.wake && this.isClosed(chat, by.seen)) { await this.endClosed(chat); return false; }
+    return ok;
+  }
+  private async endClosed(chat: string): Promise<void> {
+    const app = meshHost(); const s = app?.sessionIdForChat(chat); const open = s ? app?.instanceOf?.(s) : null;
+    if (!open) return;
+    this.o.log('close-ended-a-start', { chat: chat.slice(-8), open: open.slice(0, 8) });
+    await app!.closeChat?.(chat, [open]);
+    app!.forgetOpen?.(open);
+  }
   startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }): Promise<boolean> {
     // WHY one start per chat at a time, and options never mixed (R5 review): the asked/restricted marks below belong to ONE start. A second call with the SAME options simply shares the running start's answer; one with DIFFERENT options
     // waits for it and then makes its own start (which finds the chat already running if the first one worked, and answers true then).
@@ -2163,7 +2189,13 @@ export class MeshService {
       if (o?.talkOnly) this.#talkAsked.set(chat, o.filesOn ?? null);
       // WHY (R5): restricted = start WITHOUT the project even though it is here (a declined folder question puts the chat back as it was). Memory only, for this one start: a later open, or a restart, decides from the project folder and the log again
       if (o?.restricted) this.#forceRestricted.add(chat);
-      const run: Promise<boolean> = this.startChatHereChecked(chat).finally(() => { if (this.#starting.get(chat)?.run === run) this.#starting.delete(chat); this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
+      // WHY looked at after the start: a session that came up as an open already closed (its program had died, then the close came) had nothing to end when the close arrived
+      const run: Promise<boolean> = this.startChatHereChecked(chat).then(async (ok) => {
+        const s = ok ? meshHost()?.sessionIdForChat(chat) : null;
+        if (!s || !this.isClosed(chat, meshHost()?.instanceOf?.(s))) return ok;
+        await this.endClosed(chat);
+        return false;
+      }).finally(() => { if (this.#starting.get(chat)?.run === run) this.#starting.delete(chat); this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
       this.#starting.set(chat, { key, run });
       return run;
     };
@@ -3222,11 +3254,12 @@ export class MeshService {
   }
   onFetchEvent(cb: (e: FetchEvent & { chat: string | null }) => void): () => void { this.#fetchListeners.add(cb); return () => { this.#fetchListeners.delete(cb); }; }
   /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
-  watchChat(hostDeviceHex: string, version: string): SessionProxy {
+  /** `byPerson` false: the app looks again by itself (a re-point, the open after a move), which never starts a closed chat. */
+  watchChat(hostDeviceHex: string, version: string, byPerson = true): SessionProxy {
     if (!this.#watching) throw new Error('watching is not running (needs the replicator and a set)');
     // opening a chat that runs elsewhere is when an old chat's (or, on a phone, any chat's) files are fetched
     const chat = this.chatOfVersion(version); if (chat && this.#side) this.bg('fetch the work beside an opened chat (tried again when its device is on)', this.#side.opened(chat));
-    return this.#watching.client.watch(hostDeviceHex, version);
+    return this.#watching.client.watch(hostDeviceHex, version, byPerson);
   }
   /** Which chat a stored version (hex) belongs to, or null when this device knows no such version. Needed by "Continue here": the window names the VERSION it is watching, the takeover names the CHAT. */
   /** The session id of this device's own file for a chat taken over onto it under a fresh name (see ChatFeedOptions.binding), or null when the chat's file has the chat's own id. WHY: the Resume list must show one row per chat (mergeMeshRows). */

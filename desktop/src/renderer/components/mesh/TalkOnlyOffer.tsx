@@ -196,6 +196,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
         resume: (t, id) => new Promise<boolean>((resolve) => window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
           claudeSessionId: id, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider, binding: t.binding, replaceSessionId: sessionId, onResult: resolve } }))),
         show: () => showChatHere(chat),
+        tabOpen: async () => (await listTabs()).some((s) => s.id === sessionId),
         // WHY: the other device may be mid-reply; the strip says the switch waits, and the chat moves by itself when it ends. Dismissing the strip or closing the tab ends the wait.
         wait: {
           set: (on) => setSwitching(chat, on ? 'waiting-move' : undefined),

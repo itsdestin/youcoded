@@ -1,5 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { createTrustDeclined } from './trust-declined';
+import { createSessionOpens } from './session-opens';
 import { TRUST_PROMPT_TITLE } from '../shared/ink-select-parser';
 import { setTravelledCopy } from './harness/image-support';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
@@ -762,8 +763,8 @@ export function registerIpcHandlers(
   };
   // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one
   // device closes it everywhere; the close names the open it saw, so it can only ever end that one.
-  const instances = new Map<string, string>();
-  const instanceOf = (sessionId: string): string => { let t = instances.get(sessionId); if (!t) { t = randomUUID(); instances.set(sessionId, t); } return t; };
+  const opens = createSessionOpens((sessionId) => sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId);
+  const instanceOf = opens.instanceOf;
   // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
   // SECOND process on the same conversation. The conversation is registered here, before the first await, on every path (window, phone and Mesh all come through this function), and cleared when the start ends either way.
   const startingConversations = new Map<string, number>();
@@ -803,7 +804,7 @@ export function registerIpcHandlers(
     // WHY: admission is keyed by CONVERSATION id; a Claude session's desktop id
     // differs. Capture it before teardown can drop the mapping.
     const conversationId = sessionIdMap.get(sessionId) ?? sessionId;
-    instances.delete(sessionId);   // the open is over: a later session with this id (a native chat keeps its id) is a new open
+    opens.closed(sessionId);   // the open is over: a later session with this id (a native chat keeps its id) is a new open
     // Idempotent + no-op for non-native ids: flushes/tears down the native
     // HarnessSession if this id is live, otherwise returns immediately.
     await nativeHost.destroy(sessionId);
@@ -903,10 +904,12 @@ export function registerIpcHandlers(
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     // "No, exit" on the trust question is the person closing the chat: every device closes it (read before the ids below are forgotten)
     if (trustDeclined.ended(sessionId)) {
-      const conversation = sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId); const open = instances.get(sessionId);
+      const conversation = sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId); const open = opens.peek(sessionId);
+      opens.closed(sessionId);
       if (conversation && open) void activeMeshUi()?.userClosedChat(`claude-code:${conversation}`, open).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
     }
     firstStarts.ended(sessionId, exitCode);
+    opens.exited(sessionId); // (a close went through destroySession first, which already ended the open)
     chatOnlyModes.delete(sessionId);
     modeTrust.end(sessionId);
     startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId); chosenConversationIds.delete(sessionId);
@@ -1480,7 +1483,6 @@ export function registerIpcHandlers(
   // The provider arrives with the event: the chat is already removed, so it cannot be looked up here.
   sessionManager.on('session-exit', (sessionId: string, _exitCode: number, provider?: string) => {
     if (nativeStarting.has(sessionId)) nativeExited.add(sessionId);
-    instances.delete(sessionId);   // the open ended (an exit with no close button behind it): its token goes with it
     teardownSessionWatchers(sessionId);
     // Exit can happen without SESSION_DESTROY, so tear down here too; a failed native stop keeps the lease.
     void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: failureKind(e) }));
@@ -1647,6 +1649,8 @@ export function registerIpcHandlers(
     providerOf: (id) => sessionManager.getSession(id)?.provider,
     claudeIdOf: (id) => sessionIdMap.get(id) ?? chosenConversationIds.get(id),
     claudePairs: () => new Map([...chosenConversationIds, ...sessionIdMap]).entries(),
+    resuming: () => sessionManager.listSessions().flatMap((i) => (i.status !== 'destroyed' && isClaudeCode(i.provider) && i.resumeSessionId ? [[i.id, i.resumeSessionId] as const] : [])),
+    forgetOpen: opens.forget,
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     terminalScreen: (id) => screens.styledScreen(id),
     runtime: () => runtime,

@@ -2,7 +2,7 @@
 // A message sent into a chat another device runs: the recorded line can come back BEFORE the send's answer does (two different messages over the
 // network). The words are then in the chat, and a second, forever-waiting bubble must never be drawn: after a move it read "Not sure this was sent".
 import { describe, it, expect, beforeEach } from 'vitest';
-import { sendToNative } from './submit-outgoing';
+import { sendToNative, retainFailedOutgoing } from './submit-outgoing';
 import { chatReducer } from './chat-reducer';
 import { dueStaleSends } from './stale-sends';
 import type { ChatAction, ChatState } from './chat-types';
@@ -25,13 +25,6 @@ describe('a sent message whose line is in the chat is settled for good', () => {
     expect(late()).toEqual([]);
     dispatch({ type: 'SESSION_FILL_RESET', sessionId: 's' });
     expect(mine()).toEqual([]);
-  });
-
-  it('the line came and then no answer: no "Not sure this was sent" bubble beside it', async () => {
-    host(async () => { line('u1'); throw Object.assign(new Error('timed out'), { outcomeUnknown: true }); });
-    await sendToNative(base);
-    expect(mine()).toHaveLength(1);
-    expect(late()).toEqual([]);
   });
 
   it('an answer first still draws the bubble, and its line confirms it', async () => {
@@ -58,5 +51,28 @@ describe('a sent message whose line is in the chat is settled for good', () => {
     dispatch({ type: 'SENDS_STALE', sessionId: 's', messageIds: late(), now: Date.now() + 120_000 });
     expect(mine()).toHaveLength(1);
     expect((mine()[0] as { sendNote?: string }).sendNote).toBeUndefined();
+  });
+
+  // Recorded lines carry no send id, so a line with the same words may be anyone's: another screen's, or an earlier queued "continue". Words a person
+  // typed stay on screen in every order, except where the runner says it took them (then its own line draws them, whenever it comes).
+  const orders = ['no line', 'a line before the answer', 'a line after the answer'] as const;
+  const table = (['taken', 'refused', 'timed out'] as const).flatMap((answer) => orders.map((when) => [answer, when] as const));
+  it.each(table)('%s, %s', async (answer, when) => {
+    host(async () => {
+      if (when === 'a line before the answer') line('other');
+      if (answer === 'timed out') throw Object.assign(new Error('timed out'), { outcomeUnknown: true });
+      return { status: answer === 'taken' ? 'sent' : 'failed' };
+    });
+    const send = { ...base };
+    const out = await sendToNative(send);
+    if (out.status === 'failed') retainFailedOutgoing(send, out);
+    if (when === 'a line after the answer') line('other');
+    const waiting = mine().filter((e) => (e as { pending?: boolean }).pending);
+    const notes = waiting.map((e) => (e as { sendNote?: string }).sendNote);
+    if (answer === 'refused') expect(notes).toEqual(['not-sent']);
+    // (a line that comes after the bubble is taken as its own, as every echo is)
+    else if (answer === 'timed out') expect(notes).toEqual(when === 'a line after the answer' ? [] : ['unsure']);
+    else expect(waiting).toHaveLength(when === 'no line' ? 1 : 0);
+    expect(mine().some((e) => (e as { message: { content: string } }).message.content === 'two')).toBe(true);
   });
 });

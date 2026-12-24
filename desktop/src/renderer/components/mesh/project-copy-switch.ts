@@ -150,6 +150,8 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
     if ((await untilIdle(tab.id, d)) === 'gone') { setSwitching(chat, undefined); return 'done'; }
     const r = await d.continueInfo(chat);
     if (!r.ok || !r.resume || !tab.resumeSessionId) { fail(r.ok ? 'no place for the project came back' : r.failure.reason); return 'done'; }
+    // closed by the person while the engine was asked: a closed chat is not opened again
+    if (!(await d.tabs()).some((s) => s.id === tab.id)) { setSwitching(chat, undefined); return 'done'; }
     // a message may have been sent while the engine was asked: look again before going on
     if (d.busy(tab.id)) return 'again';
     setSwitching(chat, 'switching');

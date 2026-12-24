@@ -14,7 +14,7 @@ export function takeCarried(conversationId: string): Words | undefined { const w
 export async function showWhereItRuns(chatId: string, words?: Words): Promise<void> {
   const mesh = window.claude?.mesh;
   if (!mesh) return;
-  const r = await openAfterMove({ openChat: (c) => mesh.openChat(c) }, chatId);
+  const r = await openAfterMove({ openChat: (c) => mesh.openChat(c, true) }, chatId);
   if (r && r !== 'cancelled') { if (words && r.sessionId) appendDraft(r.sessionId, words.text, words.paths); return; }
   reportFailure({ what: 'show the chat on the other device (open it from the Resume list)', cause: 'the chat did not open in time', where: 'start-failed.showWhereItRuns', show: 'toast' });
 }
