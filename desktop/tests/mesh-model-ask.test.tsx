@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // "Continue here" for a chat whose model this device lacks asks for one with the app's chooser and goes on; it never words that as a refusal.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ResumeOptionsForm } from '../src/renderer/components/ResumeOptions';
 import { carryPick, continueHereAsking, holdPick, resumeVersionAsking, setModelChooser } from '../src/renderer/components/mesh/model-ask';
 
 const missing = { ok: false as const, failure: { reason: 'model-missing' as const } };
@@ -69,5 +71,56 @@ describe('the model picked during one resume', () => {
     (window as unknown as { claude: unknown }).claude = { mesh: { resumeSecondVersion } };
     await resumeVersionAsking('native:v', 'cd34');
     expect(resumeSecondVersion).toHaveBeenCalledWith('native:v', 'cd34');
+  });
+});
+
+// Where picked: every screen's model box is the same form, so its button is where the pick is taken; the other pickers hand theirs to the same place.
+describe('where the model was picked', () => {
+  const binding = { providerId: 'p', modelId: 'm' };
+  const missingNative = { ok: false as const, failure: { reason: 'model-missing' as const } };
+  const done = { ok: true as const, sessionId: 's' };
+  const form = (id: string, provider: 'native' | 'claude', pick: object | null) => {
+    const onResume = vi.fn();
+    (window as unknown as { claude: unknown }).claude = { session: {}, providers: { list: vi.fn().mockResolvedValue([]), catalog: vi.fn().mockResolvedValue([]) } };
+    const options = { pickedFor: () => pick, shown: () => false, setOwn: () => {}, setDangerous: () => {}, newWindow: false, setNewWindow: () => {}, bindingFor: () => binding, choiceFor: () => ({ runtime: 'antigravity' }), select: () => {}, resumingId: null };
+    render(<ResumeOptionsForm session={{ sessionId: id, provider, projectPath: '/p' } as any} options={options as any} onResume={onResume} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume session' })); cleanup();
+    return onResume;
+  };
+  it.each([
+    { provider: 'native' as const, chat: 'native:box', pick: { binding } },
+    { provider: 'claude' as const, chat: 'claude-code:box', pick: { model: 'haiku' } },
+  ])('the box of any screen (Resume list, side panel, Projects preview): $provider', async ({ provider, chat, pick }) => {
+    expect(form('box', provider, pick)).toHaveBeenCalled();
+    const call = vi.fn().mockResolvedValue(done); claude(call);
+    await continueHereAsking({ chatId: chat });
+    expect(call).toHaveBeenLastCalledWith({ chatId: chat, ...pick });
+  });
+  it('a press with an untouched box carries no earlier pick', async () => {
+    holdPick('claude-code:again', { model: 'haiku' }); form('again', 'claude', null);
+    const call = vi.fn().mockResolvedValue(done); claude(call);
+    await continueHereAsking({ chatId: 'claude-code:again' });
+    expect(call).toHaveBeenLastCalledWith({ chatId: 'claude-code:again' });
+  });
+  it.each([
+    { name: 'native', chat: 'native:row', pick: { binding }, refusal: missingNative },
+    { name: 'claude', chat: 'claude-code:row', pick: { model: 'haiku' }, refusal: { ok: false as const, failure: { reason: 'model-missing' as const, detail: 'claude-code' } } },
+  ])('the row\'s box, for another version whose model is missing here: used, not asked ($name)', async ({ chat, pick, refusal }) => {
+    let asked = 0; setModelChooser((answer) => { if (answer) { asked++; queueMicrotask(() => answer(null)); } });
+    const resumeSecondVersion = vi.fn().mockResolvedValueOnce(refusal).mockResolvedValueOnce(done);
+    (window as unknown as { claude: unknown }).claude = { mesh: { resumeSecondVersion } };
+    expect(await resumeVersionAsking(chat, 'ef56', pick)).toEqual(done);
+    expect(resumeSecondVersion).toHaveBeenLastCalledWith(chat, 'ef56', pick);
+    expect(asked).toBe(0);
+  });
+  it('the row\'s box is not applied to a version whose own model is here; a pick that is missing too opens the chooser', async () => {
+    const here = vi.fn().mockResolvedValue(done);
+    (window as unknown as { claude: unknown }).claude = { mesh: { resumeSecondVersion: here } };
+    await resumeVersionAsking('native:row2', 'ef56', { binding });
+    expect(here).toHaveBeenCalledWith('native:row2', 'ef56');
+    let asked = 0; setModelChooser((answer) => { if (answer) { asked++; queueMicrotask(() => answer(null)); } });
+    (window as unknown as { claude: unknown }).claude = { mesh: { resumeSecondVersion: vi.fn().mockResolvedValue(missingNative) } };
+    await resumeVersionAsking('native:row3', 'ef56', { binding });
+    expect(asked).toBe(1);
   });
 });

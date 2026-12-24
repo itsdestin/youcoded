@@ -17,9 +17,11 @@ export function holdPick(key: string, pick: ModelPick | null): void { if (pick) 
 export function carryPick(from: string, to: string): void { const p = held.get(from); if (p) held.set(to, p); }
 
 /** A call that may be refused for the chat's model: the chooser opens and the call is made again with the pick. Closing it answers `cancelled`: nothing happened and nothing is said. */
-async function askingForModel(key: string, chatId: string | undefined, call: (pick?: ModelPick) => Promise<MeshContinueResult>): Promise<MeshContinueResult> {
+/** `fallback` is a pick from a box that was about something else (the chat, not this version of it): used only if a model turns out to be needed. */
+async function askingForModel(key: string, chatId: string | undefined, call: (pick?: ModelPick) => Promise<MeshContinueResult>, fallback?: ModelPick | null): Promise<MeshContinueResult> {
   const done = (r: MeshContinueResult): MeshContinueResult => { if (r?.ok || (r && r.failure.reason === 'cancelled')) held.delete(key); return r; };
-  const r = await call(held.get(key));
+  let r = await call(held.get(key));
+  if (fallback && r && !r.ok && r.failure.reason === 'model-missing') r = await call(fallback);
   if (!r || r.ok || r.failure.reason !== 'model-missing' || !show) return done(r);
   const claude = r.failure.detail === 'claude-code';
   // (a Claude Code chat refused for its model in any other way has nothing to choose from here)
@@ -38,6 +40,6 @@ export function continueHereAsking(req: Request): Promise<MeshContinueResult> {
 }
 
 /** "Resume conversation" on another version of a chat. */
-export function resumeVersionAsking(chatId: string, version: string): Promise<MeshContinueResult> {
-  return askingForModel(`${chatId} ${version}`, chatId, (pick) => (pick ? window.claude.mesh!.resumeSecondVersion!(chatId, version, pick) : window.claude.mesh!.resumeSecondVersion!(chatId, version)));
+export function resumeVersionAsking(chatId: string, version: string, rowPick?: ModelPick | null): Promise<MeshContinueResult> {
+  return askingForModel(`${chatId} ${version}`, chatId, (pick) => (pick ? window.claude.mesh!.resumeSecondVersion!(chatId, version, pick) : window.claude.mesh!.resumeSecondVersion!(chatId, version)), rowPick);
 }

@@ -406,6 +406,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Model, Skip permissions, new window and the in-flight resume — shared with
   // the Projects page's preview (ResumeOptions.tsx).
   const resumeOptions = useResumeOptions(defaultModel, defaultSkipPermissions);
+  // read at the moment of a press inside a row that was not redrawn
+  const boxRef = useRef(resumeOptions); boxRef.current = resumeOptions;
   // Show complete: completed sessions are hidden by default. Deliberately NOT persisted; resets on every open
   // like the project/tag filters.
   const [showComplete, setShowComplete] = useState(false);
@@ -1037,6 +1039,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     }
     // WHY the step comes from meshOpenStep: in Welcome back the row must be marked launched (like the bulk Resume does); closing did nothing there and the click looked dead.
     const step = meshOpenStep(r, !!wb);
+    if (step === 'close-list' || step === 'mark-launched') holdPick(f.chatId, null);   // opened to watch: that resume is over
     if (step === 'close-list') { onClose(); return true; }
     if (step === 'mark-launched') { setLaunched((prev) => new Set(prev).add(s.sessionId)); return true; }
     // the device went off after the list was drawn: say so with the same popup rather than a failure
@@ -1189,8 +1192,6 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   useScreenOpen('chat/resume/mesh-away', () => { const f = sessions.find((r) => r.mesh?.contents === 'away')?.mesh; if (f) setMeshPrompt({ kind: 'away', fact: f }); });
 
   const handleConfirmResume = async (s: PastSession) => {
-    // the model box's pick goes with whatever this press has to ask next
-    if (s.mesh) holdPick(s.mesh.chatId, resumeOptions.pickedFor(s));
     // a Mesh chat whose project is not on this device: the offer, never a start in the home folder
     // WHY only the 'normal' route (Y1, live run 17): a chat that RUNS ON AN ONLINE DEVICE opens to watch and type like any other (approved design "looks and works like any other"); the offer used to come first and hid that.
     // The offline / away routes reach the same offer through handleMeshContinue when Continue here answers project-missing.
@@ -1390,7 +1391,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         </Tooltip>
       )}
       {!!s.mesh?.secondVersions?.length && previewLaneFor(s.provider) && (
-        <SecondVersion versions={s.mesh.secondVersions} chatId={s.mesh.chatId} provider={previewLaneFor(s.provider)!} id={s.sessionId} title={s.name} name={s.name} />
+        <SecondVersion versions={s.mesh.secondVersions} chatId={s.mesh.chatId} provider={previewLaneFor(s.provider)!} id={s.sessionId} title={s.name} name={s.name} boxPick={() => boxRef.current.pickedFor(s)} />
       )}
       {/* Tags and note. Always visible rather than hover-revealed — a
           hover-only affordance is invisible on touch and undiscoverable on
