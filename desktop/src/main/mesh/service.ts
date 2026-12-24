@@ -3459,7 +3459,7 @@ export class MeshService {
   onLogStart(cb: () => void): () => void { this.#logStartListeners.add(cb); return () => { this.#logStartListeners.delete(cb); }; }
   onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   /** "Resume conversation" on another version of a chat: it becomes a chat of its own on this device (version-resume.ts), and leaves the original's list. */
-  async resumeVersion(chat: string, version: string): Promise<{ ok: true; chat: string; cwd: string; runtime: MeshChatKind; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
+  async resumeVersion(chat: string, version: string, pick?: { providerId?: string; modelId: string }): Promise<{ ok: true; chat: string; cwd: string; runtime: MeshChatKind; model: string | null } | { ok: false; why: 'chat-not-found' | 'project-missing' | 'not-here' }> {
     const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     const v = row?.versions.find((x) => x.version === version);
     const root = this.o.chatRoots?.find((r) => r.runtime === row?.runtime);
@@ -3484,9 +3484,10 @@ export class MeshService {
     // the resumed chat keeps the original's settings, tags, model and provider
     for (const [field, value] of Object.entries(await this.settingsOf(chat))) await this.setSetting(newChat, field, value);
     for (const [name, on] of Object.entries(row.flags)) if (on && (name === 'priority' || name === 'complete' || name.startsWith('tag:'))) await this.flagChat(newChat, name, true);
-    const model = (await this.#modelChoices.get(chat)) ?? row.model; const provider = await this.#providers.get(chat);
+    const model = pick?.modelId ?? (await this.#modelChoices.get(chat)) ?? row.model; const provider = pick?.providerId ?? await this.#providers.get(chat);
     if (model) await this.#modelChoices.set(newChat, model);
     if (provider) await this.#providers.set(newChat, provider);
+    if (pick?.providerId) this.#providerNoted.add(newChat);
     await this.renameChat(newChat, title);
     await this.flagChat(chat, doneFlag(version, v.lines), true);
     return { ok: true, chat: newChat, cwd, runtime: row.runtime, model };
