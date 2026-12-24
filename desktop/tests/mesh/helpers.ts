@@ -11,10 +11,18 @@ export function tmp(prefix = 'mesh-'): string {
   made.push(d);
   return d;
 }
-afterEach(() => {
+/** Remove every folder `tmp` has made so far, with the snapshots named after them (`<folder>-fsnap-N`). A seeded run calls it after each passing seed: one test holds thousands of seeds, and /tmp is memory. */
+export function dropTmp(): void {
   // WHY maxRetries (test-suite-hygiene: temp teardown retries): a service still finishing a write when the folder is removed made a bare rmSync throw ENOTEMPTY into a passing test under heavy load
-  while (made.length) fs.rmSync(made.pop() as string, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-});
+  const gone = (p: string): void => fs.rmSync(p, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  while (made.length) {
+    const d = made.pop() as string;
+    gone(d);
+    if (!fs.existsSync(path.dirname(d))) continue;
+    for (const e of fs.readdirSync(path.dirname(d))) if (e.startsWith(`${path.basename(d)}-`)) gone(path.join(path.dirname(d), e));
+  }
+}
+afterEach(dropTmp);
 
 /** All files below a folder, relative, sorted. */
 export function listFiles(dir: string): string[] {
