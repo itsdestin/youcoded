@@ -53,6 +53,8 @@ export interface RemoteChatsDeps {
   fills: Pick<AudienceFills, 'begin' | 'release' | 'hold'>;
   /** Deliver `(channel, ...args)` to one window. */
   toWindow(windowId: number, channel: string, args: unknown[]): void;
+  /** Set when phones can be connected: every watched chat is theirs to show too. */
+  phoneView?: number;
   /** Is this id a session this device runs itself? (a watched chat must never share an id with one) */
   isLocalSession(sessionId: string): boolean;
   /** The window to show a chat in when the caller names none. */
@@ -147,6 +149,22 @@ function uploadMessage(reason: string): string {
   }
 }
 
+/** The "window" that stands for every phone showing this device's chats. Window ids are positive, so 0 is free. */
+export const PHONE_VIEW = 0;
+
+/** What a phone is sent for one thing a window would be sent about a watched chat. */
+export function phoneMessages(channel: string, args: unknown[]): Array<{ type: string; payload: unknown }> {
+  const [a, b, c] = args as [any, any, any];
+  // WHY nothing: a phone hears a hand-over from publish (ipc-handlers.ts endedInto); a second copy would be the same news twice
+  if (channel === IPC.SESSION_HANDED_OVER) return [];
+  // WHY a named replacement is sent as a hand-over: a window reads the third value as the new tab; a phone reads it as the computer's focus, and would drop the chat off the screen
+  if (channel === IPC.SESSION_DESTROYED) return [{ type: channel, payload: { sessionId: a, exitCode: b, ...(c ? { handingOver: true } : {}) } }, ...(c ? [{ type: IPC.SESSION_HANDED_OVER, payload: { oldId: a, newId: c } }] : [])];
+  if (channel === IPC.SESSION_REFILL) return [{ type: channel, payload: { sessionId: a } }];
+  if (channel === IPC.SESSION_RENAMED) return [{ type: channel, payload: { sessionId: a, name: b } }];
+  if (channel === IPC.SESSION_META_CHANGED) return [{ type: channel, payload: { sessionId: a, ...b } }];
+  return [{ type: channel, payload: a }];
+}
+
 export class RemoteChats {
   readonly #d: RemoteChatsDeps;
   readonly #by = new Map<string, Entry>();
@@ -192,7 +210,7 @@ export class RemoteChats {
       ...(o.replacesTab ? { replacesTab: o.replacesTab } : {}),
       ...(chatId ? { chatId } : {}),
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, waiting: [], off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId, ...(this.#d.phoneView !== undefined ? [this.#d.phoneView] : [])]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, waiting: [], off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
@@ -203,7 +221,7 @@ export class RemoteChats {
       onStatus: (s) => this.onStatus(e, s),
     });
     this.#by.set(sessionId, e);
-    this.#d.toWindow(windowId, IPC.SESSION_CREATED, [info]);
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_CREATED, [info]);
     this.sendState(e);
     return { ok: true, sessionId, windowId, info };
   }

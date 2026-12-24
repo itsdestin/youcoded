@@ -758,7 +758,7 @@ function AppInner() {
       // WHY make-before-break (two-computer run 19: Enter at 0.1 s and typing at 0.15 s were lost; the window had NO message box for about 0.1 s): when a chat is handed to another device its tab ends first and the watch tab appears a moment later.
       // The main process says the end IS a hand-over; the old tab then stays on screen, box and all, until the main process NAMES the new tab (the handed-over event removes it). Nothing here guesses a replacement.
       // If none is ever named the old tab stays: after a few seconds it says it cannot send here and offers to open the chat where it runs now. Words typed or sent meanwhile are refused as "moving" (back in the box) or stay in the shared draft.
-      if (lingersAtHandOver({ handingOver, replacedBy, remote: isRemoteMode(), known: registry.has(id) })) {
+      if (lingersAtHandOver({ handingOver, replacedBy, known: registry.has(id) })) {
         // WHY only "ended" is noted, not "was on screen" (two-computer try F): the new tab can come minutes later, when the person may be on another chat; the tab stays listed, so the swap asks what is on screen THEN
         noteEnded(id);
         lingeredRef.current.add(id);
@@ -1759,13 +1759,13 @@ function AppInner() {
   }, [handleResumeSession]);
 
   // A chat was taken to another device (the main process names the old tab and the tab that shows it now). Own event so a phone or the web gets it unambiguously (desktop windows and remote clients both).
-  // On this computer's own window the old tab (kept on screen until now) is removed by the same steps as any close, and the new tab is shown if the old one was on screen: ONLY the named replacement ever replaces it.
-  // A phone or the web has no old tab to remove: it just follows (select / wait). Never selects a tab that is not there. The words need no carrying: both tabs share one draft (state/chat-draft.ts).
+  // Where the old tab is still listed (kept on screen until now, on a computer or a phone) it is removed by the same steps as any close, and the new tab is shown if the old one was on screen: ONLY the named replacement ever replaces it.
+  // A screen with no old tab left just follows (select / wait). Never selects a tab that is not there. The words need no carrying: both tabs share one draft (state/chat-draft.ts).
   const finishHandOver = useCallback((oldId: string, newId: string): void => {
     // WHY (a native chat keeps one id on every device): the "new" tab IS the old one, now showing the chat where it runs. Swapping them removed it, with its box and its place on screen.
     if (oldId === newId) { noteStarted(oldId); clearChatNotice(oldId, 'chat-moved-away'); return; }
     if (!swapGateRef.current.claim(oldId, newId)) return;   // already swapped by the other announcement
-    if (!isRemoteMode() && registry.has(oldId)) {
+    if (registry.has(oldId)) {
       shareDraft(oldId, newId);
       // WHY no focus is named for a tab opened another way (the list, "Continue here") while the old one is not on screen: naming it would put the person "back" on the chat they were on before they opened it
       const openedByPerson = lingeredRef.current.has(oldId) && !namedOnCreateRef.current.has(newId);

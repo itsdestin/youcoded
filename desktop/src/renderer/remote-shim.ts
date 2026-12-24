@@ -917,6 +917,8 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   'mesh:notices-changed',
   // The phone's own backend runs this device's setup.
   'first-run:state',
+  // A chat another device runs: how its connection is doing, and "fill it again".
+  'session:watch-state', 'session:refill',
 ]);
 
 /** Used for live pushes and a `session.open` answer's replays, so both draw through the same handlers. */
@@ -970,6 +972,8 @@ function routePush(type: string, payload: any): void {
         typeof payload?.exitCode === 'number' ? payload.exitCode : 0,
         // What the desktop is showing, for a phone whose conversation went away.
         typeof payload?.focus?.sessionId === 'string' ? payload.focus.sessionId : null,
+        // the chat moved to another device: keep the tab until the view of it is named
+        ...(payload?.handingOver === true ? [true, typeof payload?.movedChat === 'string' ? payload.movedChat : undefined] : []),
       );
       break;
     case 'session:handed-over':
