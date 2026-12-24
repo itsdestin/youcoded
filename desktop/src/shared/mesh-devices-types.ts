@@ -225,6 +225,8 @@ export interface MeshSecondVersion { version: string; deviceName?: string; updat
 /** A message typed on this device for a chat that left it before the message went. */
 export interface MeshUnsentRow { id: string; /** what the row shows */ content: string; /** what would be sent */ text: string; attachments: string[]; timestamp: number; uncertain?: true }
 interface MeshResumeVersionRequest { chatId: string; version: string }
+/** `model` / `binding`: picked because this device lacks the chat's own. */
+interface MeshResumePickRequest extends MeshResumeVersionRequest { model?: string; binding?: { providerId: string; modelId: string } }
 export interface MeshUnsentRequest { version: string; /** forget this one */ drop?: string }
 
 /** Why a chat takes no message here (MeshService.sendHeld). `closed` = not on its way anywhere. WHY a type: every switch over `why` must name each one. */
@@ -463,7 +465,7 @@ export interface MeshChannelTypes {
   'mesh:open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
   'mesh:unsent': { request: MeshUnsentRequest; response: MeshUnsentRow[] };
-  'mesh:resume-second-version': { request: MeshResumeVersionRequest; response: MeshContinueResult };
+  'mesh:resume-second-version': { request: MeshResumePickRequest; response: MeshContinueResult };
   'mesh:delete-second-version': { request: MeshResumeVersionRequest; response: MeshAck };
   'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
@@ -584,7 +586,7 @@ export interface MeshBridge {
   setCloudCaching?(on: boolean): Promise<MeshAck>;
   setKeepOldChats?(on: boolean): Promise<MeshAck>;
   /** Make another version its own chat ("(version 2)") and take it off this chat's list. No channel yet: without it the button is not drawn. */
-  resumeSecondVersion?(chatId: string, version: string): Promise<MeshContinueResult>;
+  resumeSecondVersion?(chatId: string, version: string, pick?: { model?: string; binding?: { providerId: string; modelId: string } }): Promise<MeshContinueResult>;
   /** Delete another version for good, on every device. No channel yet: without it the button is not drawn. */
   deleteSecondVersion?(chatId: string, version: string): Promise<MeshAck>;
   /** Super-host phase 1: stubs the screens call. The real channels (`mesh:rename-device`, `mesh:make-super-host`, `mesh:remove-super-host`) arrive in phase 2; optional so a build without them draws the screens and the buttons do nothing. */

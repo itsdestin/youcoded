@@ -9,6 +9,7 @@
 //   - the TERMINAL STREAM: output bytes with their own epoch and offset, so a phone's terminal resumes.
 //
 // Electron-free on purpose: create-runtime builds it (pinned by tests/create-runtime.test.ts).
+import { START_QUESTION_TITLES } from '../shared/ink-select-parser';
 import { randomBytes } from 'crypto';
 import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
@@ -970,7 +971,8 @@ export class SessionRecords {
     const inFlight = rec.lastSendAt > rec.lastTurnEndAt && now - rec.lastSendAt < SEND_IN_FLIGHT_MS;
     // WHY an open permission question, password question or pop-up counts as a reply still running: the person has not answered it, and a move now would lose it (it lives only in this device's session). Usually `working` is
     // already true then (the turn has not ended), but a question kept open after its turn, or a pop-up between turns, must hold the move too: a waiting move, never a lost prompt.
-    const asking = rec.asks.size + rec.passwordAsks.size + rec.prompts.size > 0;
+    // WHY a question asked before the chat starts does not count: nothing is being written, and the computer the chat moves to asks its own.
+    const asking = rec.asks.size > 0 || rec.passwordAsks.size > 0 || [...rec.prompts.values()].some((p) => !START_QUESTION_TITLES.has(p.title));
     // WHY not tied to turn ends: input newer than the last user line recorded is on its way into Claude, whatever the turns around it did
     const inputOnItsWay = rec.inputTick > rec.userTick && now - rec.inputTakenAt < SEND_IN_FLIGHT_MS;
     // WHY the queue's own counts too (run 19): a message queued behind a long reply was noted when it was queued, so the cap above had run out by the time Claude was handed it; and once handed over it is hidden from the queue list until its

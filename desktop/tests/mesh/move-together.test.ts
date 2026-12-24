@@ -212,6 +212,49 @@ describe('a slow disk on the device a chat moves to', () => {
   }, 600_000);
 });
 
+describe('a slow disk on the device a chat moves to', () => {
+  // (a write still waiting on the test's clock is let finish before the services stop)
+  afterEach(async () => { disk.ms = 0; await W.elapse(400_000, 5_000); });
+  const moveWithFile = async (ms: number) => {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    const up = path.join(w.dev.A.dir, 'upload'); fs.mkdirSync(up, { recursive: true }); const at = path.join(up, 'shot.png'); const bytes = Buffer.from([1, 2, 3, 4]); fs.writeFileSync(at, bytes);
+    disk.ms = ms;   // before anything is attached, so B's own fetch in the background has not got it first
+    await onDevice('A', () => w.dev.A.svc.keepAttachments(c, [at]));
+    w.needs.set(c, new Map([[at, bytes]])); await say(w, 'A', c, '«2»', at); fs.rmSync(up, { recursive: true });
+    await W.inSync(60_000);
+        return { w, c, move: () => w.wait('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c)) };
+  };
+  it('a short wait: one press moves it, and it starts with the file attached to it', async () => {
+    const { w, c, move } = await moveWithFile(20_000);
+    expect(await move()).toEqual({ ok: true });
+    expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
+  }, 300_000);
+  it('a long one: "still arriving" with the chat left where it was, and it moves once the file is there', async () => {
+    const { w, c, move } = await moveWithFile(90_000);
+    expect(await move()).toEqual({ ok: false, reason: 'chat-arriving' });
+    // nothing has changed yet: A still runs it, and giving up here would cancel the move
+    expect([NAMES.filter((x) => w.run[x].has(c)), await hostsSeen(w, c)]).toEqual([['A'], ['A', 'A', 'A']]);
+    await W.elapse(90_000, 1_000);
+    expect(await move()).toEqual({ ok: true });
+    expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
+  }, 400_000);
+  it('a very long one: after a few minutes one press moves AND starts it, and the file arrives afterwards', async () => {
+    const { w, c, move } = await moveWithFile(400_000);
+    let answer = await move(); let presses = 1;
+    // every "still arriving" leaves the chat where it was
+    while (!answer.ok && presses < 40) { expect([answer.reason, NAMES.filter((x) => w.run[x].has(c))]).toEqual(['chat-arriving', ['A']]); await W.elapse(10_000, 1_000); answer = await move(); presses++; }
+    expect(answer).toEqual({ ok: true });
+    // no second press (this stand-in's start looks for the file, so it takes a moment more)
+    await W.until(() => w.run.B.has(c), 'it runs on B', 120_000, 1_000);
+    expect(NAMES.filter((x) => w.run[x].has(c))).toEqual(['B']);
+    const [at, bytes] = [...w.needs.get(c)!][0];
+    disk.ms = 0;
+    await W.until(async () => { const got = (await w.dev.B.svc.attachmentCopy(at, { chats: [c] }))?.copy; return !!got && fs.readFileSync(got).equals(bytes); }, 'the file arrives', 900_000, 5_000);
+  }, 600_000);
+});
+
 describe('a chat started on another device, then moved', () => {
   const start = async (w: World): Promise<string> => {
     w.newChat = `claude-code:${randomUUID()}`;

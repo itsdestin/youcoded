@@ -30,7 +30,7 @@ describe('what the screens report as stopped', () => {
       fs.writeFileSync(record, '{"half');
       expect(await syncedProjectFolders()).toMatchObject({ off: [folder], unsure: false, damaged: [] });   // put back from the second copy
       fs.writeFileSync(record, '{"half'); fs.rmSync(`${record}.good`);
-      expect((await syncedProjectFolders()).unsure).toBe(true);
+      expect(await syncedProjectFolders()).toMatchObject({ off: [], unsure: false, damaged: [folder] });   // no copy left: set aside, and the project is named
     } finally { setMeshRoot(folder, false); await stopSyncSpaces(); }
   });
 });

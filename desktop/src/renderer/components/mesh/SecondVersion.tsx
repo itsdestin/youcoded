@@ -12,6 +12,8 @@ import { useScreenOpen } from '../../shoot-mode';
 import type { ChatsearchProvider } from '../../../shared/chatsearch-refs';
 import type { MeshAck, MeshFailure, MeshSecondVersion } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
+import { resumeVersionAsking } from './model-ask';
+import { resumeModelArg } from '../../../shared/model-ids';
 import { versionWords as V } from './mesh-words';
 
 const day = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -41,6 +43,8 @@ export function SecondVersion({ versions, chatId, provider, id, title, name }: P
     setBusy(true); setFailure(null);
     try {
       const r = await call(chatId, v.version);
+      // the model window was closed: nothing happened
+      if (!r.ok && r.failure?.reason === 'cancelled') return;
       if (!r.ok) { setFailure(r.failure ?? { reason: 'error' }); setDeleting(null); return; }
       setGone((g) => new Set(g).add(v.version));
       setReading(null); setDeleting(null);
@@ -49,9 +53,9 @@ export function SecondVersion({ versions, chatId, provider, id, title, name }: P
   };
   // the new chat opens like any resumed chat
   const resumeAndOpen = async (chat: string, version: string): Promise<MeshAck> => {
-    const r = await bridge!.resumeSecondVersion!(chat, version);
+    const r = await resumeVersionAsking(chat, version);
     if (!r.ok) return r;
-    if (r.resume) window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: r.sessionId, projectSlug: r.resume.projectSlug, projectPath: r.resume.projectPath, provider: r.resume.provider, binding: r.resume.binding } }));
+    if (r.resume) window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: { claudeSessionId: r.sessionId, projectSlug: r.resume.projectSlug, projectPath: r.resume.projectPath, provider: r.resume.provider, model: r.resume.provider === 'claude' ? resumeModelArg(r.resume.model) : undefined, binding: r.resume.binding } }));
     return { ok: true };
   };
   const resume = bridge?.resumeSecondVersion && !phoneCannotRun(deviceNoun(), kindOfChatId(chatId)) ? (v: MeshSecondVersion) => void act(v, resumeAndOpen) : null;

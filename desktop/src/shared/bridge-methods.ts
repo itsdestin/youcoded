@@ -45,7 +45,7 @@ export function bridgeMethods(wire: BridgeWire) {
       openChat: (chatId: string) => call('mesh:open-chat', { chatId }),
       continueHere: (req: Req<'mesh:continue-here'>) => call('mesh:continue-here', req, MOVE),
       unsent: (req: Req<'mesh:unsent'>) => call('mesh:unsent', req, MOVE),
-      resumeSecondVersion: (chatId: string, version: string) => call('mesh:resume-second-version', { chatId, version }, MOVE),
+      resumeSecondVersion: (chatId: string, version: string, pick?: { model?: string; binding?: { providerId: string; modelId: string } }) => call('mesh:resume-second-version', { chatId, version, ...(pick?.model ? { model: pick.model } : {}), ...(pick?.binding ? { binding: pick.binding } : {}) }, MOVE),
       deleteSecondVersion: (chatId: string, version: string) => call('mesh:delete-second-version', { chatId, version }, MOVE),
       moveFacts: (req: Req<'mesh:move-facts'>) => call('mesh:move-facts', req),
       moveChat: (req: Req<'mesh:move-chat'>) => call('mesh:move-chat', req, MOVE),
