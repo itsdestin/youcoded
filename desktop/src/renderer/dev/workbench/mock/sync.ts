@@ -102,6 +102,11 @@ export function createSyncMocks(ctx: MockContext) {
       // `off`: the sync switch in Settings; `nocause`: a project that fails with no reason given
       if (syncSwitch === 'off') return { ...st, enabled: false, recentEvents: events };
       if (syncSwitch === 'nocause') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'project:youcoded', at: SYNC_NOW - 30_000 }] };
+      // `mesh`: kept in step between paired devices, with GitHub sync off
+      if (syncSwitch === 'mesh') {
+        const held = st.spaces.find((x: { id: string }) => x.id === 'project:youcoded');
+        return { ...st, enabled: false, meshPaired: true, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x !== held && x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }] };
+      }
       // one project's other states, on the project shown first
       if (syncSwitch === 'notsynced') return { ...st, spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), recentEvents: events };
       if (syncSwitch === 'stopped') return { ...st, spaces: st.spaces.map((x: { id: string; state: string }) => (x.id === 'project:youcoded' ? { ...x, state: 'stopped' } : x)), recentEvents: events };

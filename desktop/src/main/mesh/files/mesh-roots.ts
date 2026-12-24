@@ -16,6 +16,8 @@ export function setMeshRoot(real: string, on: boolean): void { if (on) roots.add
 
 const sep = path.sep;
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+/** Is exactly this folder one the mesh shares right now? */
+export const isMeshRoot = (p: string): boolean => roots.has(key(p));
 /** Equal, inside, or a parent of any folder the mesh shares right now (compared as text, no disk). */
 export function overlapsMeshRoot(p: string): boolean {
   const k = key(p);

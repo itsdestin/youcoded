@@ -574,6 +574,18 @@ describe('sync-spaces service transition serialization', () => {
     return svc;
   }
 
+  it('a project the Mesh keeps in step is listed beside the GitHub ones, so the screens can say Synced and stop it', async () => {
+    const svc = await enabledSvc();
+    const { setMeshRoot } = await import('../src/main/mesh/files/mesh-roots');
+    await svc.syncSpacesCreateProject('held');
+    const root = (await svc.syncSpacesStatus()).spaces!.find((x: any) => x.id === 'project:held')!.root;
+    setMeshRoot(root, true);
+    try {
+      expect((await svc.syncSpacesStatus()).mesh).toMatchObject([{ id: 'project:held', root, state: 'active', mesh: true }]);
+    } finally { setMeshRoot(root, false); }
+    expect((await svc.syncSpacesStatus()).mesh).toEqual([]);
+  });
+
   it('discovery materializes a registered active project missing locally', async () => {
     const svc = await enabledSvc();
     h.registry = [{ schemaVersion: 1, name: 'gamma', repoName: 'r-gamma', displayName: 'gamma', state: 'active', updatedAt: 1 }];

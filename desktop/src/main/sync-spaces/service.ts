@@ -19,7 +19,7 @@ import { mapLimit } from '../map-limit';
 import { readProjectRegistry, projectRecordsReadable, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
-import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
+import { overlapsMeshRoot, isMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
 import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
 import { reportFailure } from '../report-failure';
@@ -575,6 +575,11 @@ export async function syncSpacesStatus() {
       };
     }) ?? [],
     recentEvents,
+    // Projects kept in step between the person's own devices. WHY beside `spaces`, not in it: those are GitHub's, and one with no `remote` reads there as a half-finished set-up.
+    mesh: (roots?.listProjects() ?? []).filter((p) => isMeshRoot(p.path)).map((p) => {
+      const rec = byName.get(p.name);
+      return { id: `project:${p.name}`, kind: 'project' as const, root: p.path, displayName: rec?.displayName ?? p.name, description: rec?.description ?? null, state: rec?.state ?? 'active', mesh: true as const };
+    }),
     // Shared with other devices and failing to save here, over and over.
     failing: deviceSync?.failing?.() ?? [],
     // Removed projects and where their GitHub backup is (Backup & Sync lists them).
@@ -726,7 +731,8 @@ export async function syncSpacesEnable(enabled: boolean) {
 
 export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {
   // "Try again" on a project that keeps failing to save: `mesh:<folder>` when GitHub sync holds no such project
-  const folder = spaceId?.startsWith(MESH_SPACE) ? spaceId.slice(MESH_SPACE.length) : roots?.spaces().find((s) => s.id === spaceId)?.root;
+  const folder = spaceId?.startsWith(MESH_SPACE) ? spaceId.slice(MESH_SPACE.length)
+    : roots?.spaces().find((s) => s.id === spaceId)?.root ?? roots?.listProjects().find((p) => `project:${p.name}` === spaceId && isMeshRoot(p.path))?.path;
   if (folder) await deviceSync?.retry?.(folder);
   if (spaceId?.startsWith(MESH_SPACE)) return { ok: true };
   if (oldPullOff && !backupMode) return { ok: false, reason: 'old-sync-paused' }; // WHY: nothing would sync, so "ok" would be a lie
