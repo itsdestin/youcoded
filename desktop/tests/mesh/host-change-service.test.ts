@@ -35,7 +35,7 @@ const readable = async (d: Dev): Promise<string> => [await opened(d), ...(await 
 const refused = async (d: Dev): Promise<boolean> => (await new MeshDevicesUi(d.svc).chatElsewhere('claude-code', SESSION)) === CHAT;
 /** The chat's device was removed. What a person must see on every device that is left: the chat opens with every line, and it says who had it. */
 const seesRemovedHost = async (devs: Dev[], removed: string, words: string[]): Promise<void> => {
-  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r?.notices.some((n) => n.row === 'host-removed' && n.host === removed)) return false; const text = await opened(d); if (!words.every((w) => text.includes(w))) return false; } return true; },
+  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (r?.needsContinue !== 'removed') return false; const text = await opened(d); if (!words.every((w) => text.includes(w))) return false; } return true; },
     'the chat opens with every line and says whose it was', 90_000, 250);
   for (const d of devs) expect((await rowOf(d))!.hostDevice).toBe(removed);
   // nobody may simply resume it (two devices would then run it): only "Continue here"

@@ -13,7 +13,7 @@ type V = Partial<ChatRow['versions'][number]>;
 const version = (o: V = {}): ChatRow['versions'][number] => ({ version: 'v1', writer: PHONE, writerName: 'Phone', mine: false, lines: 100, conversationLines: 90, replyEnds: 10, state: 'in-sync', behindBy: 0, waiting: 0, bytes: 30_100_000, heldBy: [PHONE], ...o });
 const chat = (id: string, host: string, v: V | null = {}, o: Partial<ChatRow> = {}): ChatRow => ({
   chatId: `claude-code:${id}`, runtime: 'claude-code', title: 'A title', project: '/home/x/proj', model: 'claude-sonnet-4-6', lastUsedMs: 5, hostDevice: host, hostDeviceName: names.get(host) ?? null,
-  behindBy: 0, waiting: 0, versions: v === null ? [] : [version(v)], state: 'ok', lines: 100, deleted: false, logicalVersions: [], notices: [], flags: {}, ...o,
+  behindBy: 0, waiting: 0, versions: v === null ? [] : [version(v)], state: 'ok', lines: 100, deleted: false, logicalVersions: [], flags: {}, ...o,
 });
 
 describe('which device runs a chat and whether it is on', () => {

@@ -29,7 +29,7 @@ export interface StartChoice { kind: StartKind; carried: Carried | null }
  * The mode to start in, or null for "this device's own way". `why` is for the log and the report.
  * WHY no caps (Destin, 2026-12-19): the permission mode is a setting of the CHAT, and a moved chat starts in its own mode exactly as a new chat started in that mode on this device would.
  * A paired device is already fully trusted (a watcher can type into and approve prompts of a chat hosted elsewhere), so holding back "bypass" or "full-auto" protected nothing. What stays is
- * protection against a STALE value (pickCarried: the seal's lease and head, `none`), and a value that is not a mode of this kind of chat at all.
+ * protection against a STALE value (pickCarried: the hand-over's own mode, `none`), and a value that is not a mode of this kind of chat at all.
  */
 export function chooseStartMode(c: StartChoice): { mode: string | null; why: 'none' | 'carried' | 'unknown-mode' } {
   const m = c.carried?.mode;

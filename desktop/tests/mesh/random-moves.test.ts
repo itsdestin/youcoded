@@ -5,10 +5,9 @@
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
-import { Broken, describeStep, EXPECTED, kindOf, run, sequence, shorten, tagDevices, type Sequence, type Step } from './random-moves-sim';
+import { Broken, describeStep, kindOf, run, sequence, shorten, tagDevices, type Sequence, type Step } from './random-moves-sim';
 
-// Fixed step lists. KEPT: each must keep every promise (the first three fail when their old fix is switched off). KNOWN: one short way into each expected failure; when a build step mends one, its case here fails,
-// and the name leaves EXPECTED and this list together.
+// Fixed step lists: each must keep every promise (the first three fail when their old fix is switched off).
 type Move = Extract<Step, { k: 'move' }>;
 const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k: 'move', by, to, fault, settle: true });
 const step = (k: 'say' | 'begin' | 'close' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'probe', d = -1, settle = true): Step => ({ k, d, settle });
@@ -29,6 +28,8 @@ const KEPT: Array<[string, Sequence]> = [
   ['both pressed at once, for the same computer: it runs there and both computers show it', seq(2, [step('say'), { k: 'both', to: 1, d: 1, settle: true }, step('say')])],
   ['both pressed at once, for different computers: one runs it and every computer still shows it', seq(3, [move(-1, 1), step('say'), { k: 'both', to: 2, d: 0, settle: true }, step('say')])],
   ['a move asked on the computer that runs the chat keeps its tab there', seq(2, [step('say'), move(0, 1), step('say')])],
+  ['what the program writes as it exits is handed over with the chat', seq(2, [step('say'), move(-1, 1, 'slow-exit'), step('say')])],
+  ['a chat is handed over only to a computer that already has it', seq(2, [step('say'), move(-1, 1, 'slow-lines'), step('say')])],
   ['a chat is not moved away from under a waiting message', seq(2, [step('queue'), move(-1, 1), step('say')])],
   // several presses of "Continue here", by the same and by different devices cut off from each other, then with one of them off or removed (review of move rebuild step 5)
   ['a "Continue here" made offline holds when the device reconnects', seq(2, [step('say'), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('offline', 1), step('continue', 1), step('say', 1), step('online', 1)])],
@@ -37,7 +38,6 @@ const KEPT: Array<[string, Sequence]> = [
   ['the same with the losing device removed before the last press', seq(4, [step('say'), step('offline', 1), step('offline', 2), step('continue', 1), step('say', 1), step('continue', 2), step('say', 2), step('say', 2), step('online', 1), step('online', 2), step('continue', 1), step('remove', 1), step('continue', 0)])],
   ['three presses in a row by two devices, neither hearing the other', seq(3, [step('say'), step('offline', 1), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('continue', 2), step('online', 1), step('continue', 1), step('say', 1), step('remove', 2), step('continue', 0)])],
 ];
-const KNOWN: Array<[string, Sequence]> = [];
 
 // The stand-ins (random-moves-sim.ts): file operations answer at once, on the same real files in the same order; signatures are a hash of the public key and the message.
 vi.mock('node:fs/promises', async () => { const m = await import('./sim-fs'); return { ...m.promises, default: m.promises }; });
@@ -69,7 +69,6 @@ describe('random moves between devices', () => {
       expect(seen.some((l) => l.includes('«p3»«r3»') && l.includes('B resumes')), 'the new program starts from a file holding the message and its answer').toBe(true);
     }, 120_000);
     for (const both of ['same', 'less', 'more'] as const) for (const shut of [[], ['A'], ['B'], ['A', 'B']]) it(`a chat two computers already had (B holds ${both === 'same' ? 'the same' : both}), closed on ${shut.join(' and ') || 'neither'}, pairs cleanly${shut.length === 1 ? ' and one computer keeps it' : ''}`, async () => { await run({ ...seq(2, [step('say')]), both, shut }); }, 120_000);
-    for (const [name, one] of KNOWN) it(`still breaks: ${name}`, async () => { expect([...await run(one)], EXPECTED[name]).toContain(name); }, 120_000);
     // the checks themselves: a "Continue here" that is broken must not pass, with right clocks or wrong ones (and the same steps unbroken do)
     for (const skew of [undefined, [0, 2 * 86_400_000]]) it(`passes unbroken${skew ? ', with wrong clocks' : ''}`, async () => { await run(seq(2, [step('say'), move(-1, 1), step('say')], skew)); }, 120_000);
     for (const [how, answer] of [
@@ -82,15 +81,13 @@ describe('random moves between devices', () => {
         await expect(run(seq(2, [step('say'), move(-1, 1), step('say')], skew))).rejects.toThrow(/continue-refused|threw|way-fails|unnamed-error/);
       }, 120_000);
     }
-    it('every expected failure has its case', () => { expect(KNOWN.map(([n]) => n).sort()).toEqual(Object.keys(EXPECTED).sort()); });
   }
   it(`${seeds.length} seeded sequences keep every promise`, async () => {
     const failed: string[] = []; const shortened = new Set<string>(); let clean = 0;
     for (const seed of seeds) {
       const seq = { ...sequence(seed, env.MESH_SIM_FOCUS?.split(',')), ...(env.MESH_SIM_KIND ? { kind: env.MESH_SIM_KIND as 'claude' | 'native' } : {}) };
       try {
-        const hit = await run(seq, env.MESH_SIM_SEED ? say : undefined); clean++;
-        if (env.MESH_SIM_OUT && hit.size) say(`EXPECTED ${seed} ${[...hit].join(' ')}`);
+        await run(seq, env.MESH_SIM_SEED ? say : undefined); clean++;
       } catch (first) {
         // wrong clocks must change nothing: the same steps with right clocks say whether they were the cause
         let e = first;
@@ -99,7 +96,7 @@ describe('random moves between devices', () => {
         // only the first few of a kind are shortened: that is what takes the time
         const nth = [...shortened].filter((x) => x.startsWith(`${kind}#`)).length;
         const small = nth < Number(env.MESH_SIM_SHORTEN ?? 2) && !env.MESH_SIM_SEED ? (shortened.add(`${kind}#${seed}`), await shorten(seq, kind)) : null;
-        const line = `seed ${seed} (${seq.devices} devices${seq.skew ? ', wrong clocks' : ''}) ${(e as Error).message.split('\n')[0]}${e instanceof Broken && e.after.length ? ` [after ${e.after.join(' ')}]` : ''}${small ? `\n    shortest: ${small.steps.map(describeStep).join(' ; ')}` : ''}`;
+        const line = `seed ${seed} (${seq.devices} devices${seq.skew ? ', wrong clocks' : ''}) ${(e as Error).message.split('\n')[0]}${small ? `\n    shortest: ${small.steps.map(describeStep).join(' ; ')}` : ''}`;
         failed.push(line); say(`FAIL ${line}`);
         if (env.MESH_SIM_STOP || kind.includes('ENOSPC')) break;
       }
