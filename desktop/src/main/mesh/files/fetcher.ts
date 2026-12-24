@@ -73,6 +73,8 @@ export interface FetcherPort {
   joinExisting?(folder: string, projectId: string): Promise<{ done(): Promise<boolean>; leave(): Promise<void> }>;
   /** The folders this device already syncs as projects (a copy may never land inside one or around one). */
   syncedFolders(): string[];
+  /** The one folder on this device's project list that carries this project's mark (null: none, or more than one). */
+  markedFolder?(project: string): Promise<string | null>;
   /** Put a reason code on the project's list of sync problems (the folder is the finished copy). */
   noteProblem?(folder: string, reason: string): void;
 }
@@ -145,10 +147,12 @@ export class ProjectFetcher {
     const { holder, info } = found;
     if (info.historyBytes! + info.bytes! > FETCH_MAX_BYTES) return fail('too-large', { bytes: info.historyBytes! + info.bytes!, maxBytes: FETCH_MAX_BYTES });
     // WHY the destination is NOT the folder the chat names: the chat names the folder as it is on the other device; this device's copy goes to the same place RELATIVE to its own home
-    const wanted = present ? local : destinationFor(info.folder!, info.home!, this.#o.home, info.name!);
+    // WHY the mark is looked for first: a folder the person moved would otherwise get a second copy at the old place, and edits in the moved one would stay there
+    const moved = present ? null : await this.#o.port.markedFolder?.(info.project!) ?? null;
+    const wanted = moved ?? (present ? local : destinationFor(info.folder!, info.home!, this.#o.home, info.name!));
     let destination = wanted;
     // WHY before the overlap check: the folder in the way may be another synced project of the same name, which is stepped beside and not refused
-    if (beside) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }
+    if (beside && !moved) { try { destination = await numberedName(wanted, this.#o.port.syncedFolders()); } catch (e) { return fail(cannotOrError(e)); } }
     // WHY before touching the disk: sync over a folder that already belongs to another synced project would mix two projects' histories
     if (overlapsProject(destination, this.#o.port.syncedFolders())) return fail('inside-another-project');
     let state;

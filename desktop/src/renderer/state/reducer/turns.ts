@@ -299,6 +299,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
       const suppressBubble = isCompactCommandEcho(action.text)
         || (action.slashCommand === true && /^\/clear(\s|$)/.test(action.text.trim()));
 
+      const sendsInFlight = session.sendsInFlight?.map((f) => ({ ...f, landed: [...f.landed.slice(-9), action.text] }));
       // No pending match (a drained queue message, a remote client, terminal typing).
       const message = recordedUserMessage(nextMessageId(), action);
 
@@ -310,6 +311,7 @@ export function turnCases(state: ChatState, action: ChatAction, next: ChatState)
           ...(action.injected ? { injected: action.injected } : {}),
           ...(action.injectedMeta ? { injectedMeta: action.injectedMeta } : {}),
         }),
+        ...(sendsInFlight ? { sendsInFlight } : {}),
         seenUuids,
         queuedMessages,
         // A slash command starts no turn: many get no reply.

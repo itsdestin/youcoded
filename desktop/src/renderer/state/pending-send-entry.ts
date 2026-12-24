@@ -11,7 +11,12 @@ export function updatePendingSendEntry(timeline: TimelineEntry[], action: Pendin
     // Only definite pre-dispatch unavailability moves a direct send to PTY Enter recovery.
     if (entry.sendTransport === action.transport) return null;
     updated = { ...entry, sendTransport: action.transport };
+  } else if (action.accepted) {
+    if (entry.sendAccepted) return null;
+    const { sendNote: _was, ...rest } = entry;
+    updated = { ...rest, sendAccepted: true };
   } else {
+    if (action.note === 'unsure' && entry.sendAccepted) return null;
     if ((entry.sendNote ?? null) === action.note || (entry.sendNoteDismissed && action.note === 'unsure')) return null;
     const { sendNote: _old, ...rest } = entry;
     updated = action.note ? { ...rest, sendNote: action.note } : action.dismissed ? { ...rest, sendNoteDismissed: true } : rest;

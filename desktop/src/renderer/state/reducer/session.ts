@@ -27,7 +27,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       // which no page brings back.
       const pending = prev ? prev.timeline.filter((e) => (e.kind === 'user' && e.pending) || e.kind === 'control-failure') : [];
       const shownBeforeReset = pending.some((e) => e.kind === 'user') ? (prev!.shownBeforeReset ?? prev!.seenUuids) : undefined;
-      next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending, shownBeforeReset } : {}) });
+      next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending, shownBeforeReset, sendsInFlight: prev.sendsInFlight } : {}) });
       return next;
     }
 

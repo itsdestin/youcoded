@@ -1,14 +1,20 @@
 import type { ChatAction, SessionChatState, TimelineEntry } from './chat-types';
+import { sameUserMessage } from './reducer/turns';
 
 type LocalUserAction = Extract<ChatAction, { type: 'USER_PROMPT' | 'UNSENT_RETAINED' }>;
 
 /** A local bubble is either an admitted send or retained text; only the former starts a turn. */
-export function localUserMessage(session: SessionChatState, action: LocalUserAction, messageId: string): SessionChatState {
+export function localUserMessage(before: SessionChatState, action: LocalUserAction, messageId: string): SessionChatState {
+  const flight = before.sendsInFlight?.find((f) => f.sendId === action.sendId);
+  const session = flight ? { ...before, sendsInFlight: before.sendsInFlight!.filter((f) => f !== flight) } : before;
+  const accepted = action.type === 'USER_PROMPT' && action.accepted ? { sendAccepted: true as const } : {};
   const message = {
     id: messageId, role: 'user' as const, content: action.content, timestamp: action.timestamp,
     // Exact paths preserve file chips with spaces; content remains the transcript's matching key.
     ...(action.attachments?.length ? { attachments: action.attachments } : {}),
   };
+  // WHY no bubble: the words are in the chat already; a second one would wait for a line that has come
+  if (flight?.landed.some((text) => sameUserMessage(message, text))) return session;
   if (action.type === 'UNSENT_RETAINED') {
     // A refused draft is not a new turn: keep the error/park/prefill state and its controls.
     return { ...session, timeline: [...session.timeline,
@@ -29,7 +35,7 @@ export function localUserMessage(session: SessionChatState, action: LocalUserAct
   const base = session.timeline.some((e) => e.kind === 'control-failure') ? session.timeline.filter((e) => e.kind !== 'control-failure') : session.timeline;
   return {
     ...session,
-    timeline: [...base, { kind: 'user', message, pending: true, ...(action.sendId ? { sendId: action.sendId } : {}),
+    timeline: [...base, { kind: 'user', message, pending: true, ...(action.sendId ? { sendId: action.sendId } : {}), ...accepted,
       ...(action.sendTransport ? { sendTransport: action.sendTransport } : {}), sentAfterTurn: lastTurnId(session.timeline) }],
     // A new send is not the old recorded turn, or an addressed Stop would hit it.
     transcriptTurnUuid: undefined,
