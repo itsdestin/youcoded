@@ -478,3 +478,22 @@ describe('a chat closed by its person, and asked for again later', () => {
     } finally { resetDisk(); await W.elapse(100_000, 5_000); }
   }, 600_000);
 });
+
+describe('a close saved before this computer was restarted', () => {
+  it('is about no press made since, even one made before the records are all read', async () => {
+    await world();
+    const { chat } = await chatOnA({ action: 'continue here', kind: 'claude-code', model: 'here', project: 'here', said: true });
+    apps.A.live.delete(chat);
+    await on('A', () => dev.A.svc.userClosedChat(chat, 'open-1'));
+    await W.inSync(60_000);
+    await onDevice('B', () => W.stop('B'));
+    // the records are held back from being acted on until a press has been made, as on a computer that has only just started
+    const proto = Object.getPrototypeOf(dev.B.svc) as { onControlChanged(c: string): Promise<void> };
+    const real = proto.onControlChanged; let go = (): void => {}; const held = new Promise<void>((done) => { go = done; });
+    const spy = vi.spyOn(proto, 'onControlChanged').mockImplementation(async function (this: unknown, c: string) { await held; return real.call(this, c); });
+    dev.B = await onDevice('B', () => W.boot('B', { chatInUse: (c) => apps.B.live.has(c) }));
+    dev.B.svc.presses.of(chat, 'press-early', true);
+    go(); await W.elapse(60_000, 1_000); spy.mockRestore();
+    expect(dev.B.svc.presses.refusal('press-early')).toBeNull();
+  }, 300_000);
+});

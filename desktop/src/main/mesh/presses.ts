@@ -40,6 +40,8 @@ export class Presses {
   closed(chat: string, here: boolean, only?: readonly string[]): void {
     for (const id of only ?? this.existing(chat)) { const p = this.#all.get(id); if (p?.chat === chat) { p.closed = true; this.kill(p, here && p.mine); } }
   }
+  /** The same, for a press whose hand-over is already written: the chat has moved, so only a close still counts. */
+  closedOff(id: string | undefined): 'cancelled' | 'error' | null { return this.get(id)?.closed ? this.refusal(id) : null; }
   /** Why nothing more may happen for this press, or null. `error` (the general sentence) is for a close made on another computer: the person asking here is not left with silence. */
   refusal(id: string | undefined): 'cancelled' | 'error' | null { const p = this.get(id); return !p?.dead ? null : p.silent ? 'cancelled' : 'error'; }
 }

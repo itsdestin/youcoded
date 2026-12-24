@@ -1079,7 +1079,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (why?.startsWith('agy-')) { setMeshPrompt(null); reportContinueFailure({ reason: why }, 'ResumeBrowser.meshContinue'); return; }
     } catch { /* benign: a failed check claims nothing; the takeover's own checks still run */ }
     const r = await continueWhenArrived<MeshContinueResult | undefined>(async (press) => continueHereAsking({ chatId: p.fact.chatId, press }), {
-      stopped: () => mine.stopped, cancel: (press) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press }), waiting: () => setMeshPrompt({ ...p, busy: true, waiting: true, failure: undefined }),
+      stopped: () => mine.stopped, cancel: (press, look) => (window as any).claude.mesh?.cancelMove?.({ chatId: p.fact.chatId, press, look }), handedOver: () => setMeshPrompt((m) => (m && !m.tooLate ? { ...m, tooLate: true } : m)),
+      // (a popup closed after the hand-over stays closed while the chat is finished)
+      waiting: () => { if (!mine.stopped) setMeshPrompt((m) => m && { ...m, busy: true, waiting: true, failure: undefined }); },
     });
     if (r === 'stopped') return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setMeshPrompt(null); return; }

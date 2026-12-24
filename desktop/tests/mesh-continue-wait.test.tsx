@@ -55,6 +55,17 @@ describe('waiting for a chat to arrive', () => {
     expect([ids[1] === ids[0], ids[2] === ids[0]]).toEqual([true, false]);
   });
 
+  it('given up after the hand-over is written: not cancelled, and asked until the chat is here', async () => {
+    let stopped = false;
+    const call = vi.fn().mockResolvedValueOnce(arriving).mockResolvedValue({ ok: true, sessionId: 's' });
+    const cancel = vi.fn(async () => ({ handedOver: true }));
+    const done = continueWhenArrived(call, { stopped: () => stopped, waiting: () => {}, cancel });
+    stopped = true; await tick(5_000);
+    expect(await done).toMatchObject({ ok: true });
+    // (only ever looked at, never cancelled)
+    expect(cancel.mock.calls.every((c) => (c as unknown[])[1] === true)).toBe(true);
+  });
+
   it('the popup says it is downloading, and Cancel stops the asking', async () => {
     let live: (e: unknown) => void = () => {};
     const continueHere = vi.fn(async () => arriving);
