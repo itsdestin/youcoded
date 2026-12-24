@@ -6,7 +6,7 @@
 //  * a tab that is named as the replacement of a tab still on screen is NOT selected when it appears (the old tab stays until the swap, so box and focus do not jump); it is selected when the old tab goes, only if the old one was on screen;
 //  * a person looking at a DIFFERENT chat is never moved. Every other new tab is selected as usual: nothing is held back for a replacement that was never named.
 // WHY here and not inside App.tsx: App is far too big to drive in a test; the real message box and these rules are driven together in tests/mesh-move-draft-flow.test.tsx.
-import { noteEnded, shareDraft, isGone, keepDraftForChat, chatDraftName } from './chat-draft';
+import { noteEnded, shareDraft, isGone, keepDraftForChat } from './chat-draft';
 import { showChatNotice } from './chat-notice-store';
 import { CHAT_MOVED_AWAY } from '../utils/notice-words';
 
@@ -76,7 +76,7 @@ export function raiseMovedAway(id: string, chat: string | undefined, open: (oldI
 /** Closing a tab whose session the engine already ended (a leftover view). WHY (review 5): it must NOT be a "the person closed this chat" close (`userClose` tells the person's other devices, and the chat may now run on one of them), and the engine has no session left to send an end-of-tab event for, so the tab is removed here. True when it was such a tab (nothing more to do). */
 export function closeLeftoverTab(id: string, d: { destroy: (id: string) => unknown; removeLocally: (id: string) => void; /** the chat's id when known: its draft is kept for the chat's next tab */ chat?: string }): boolean {
   if (!isGone(id)) return false;
-  keepDraftForChat(chatDraftName(d.chat), id);   // words left in its box are the chat's draft, not the tab's: they stay (item: closing a leftover tab must not lose them)
+  keepDraftForChat(d.chat, id);   // words left in its box are the chat's draft, not the tab's: they stay (item: closing a leftover tab must not lose them)
   void d.destroy(id);       // a plain local teardown: no `userClose`
   d.removeLocally(id);
   return true;

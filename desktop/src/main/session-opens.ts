@@ -41,7 +41,8 @@ export function fileOpenStore(file: () => string, failed: (cause: unknown) => vo
  * is turned into a conversation (ipc-handlers.ts), so no reader has to translate.
  */
 export function chatsOwnId(conversation: string, keyFor: ((kind: 'claude-code', id: string) => string) | undefined): string {
-  return keyFor ? keyFor('claude-code', conversation).slice('claude-code:'.length) : conversation;
+  const keyed: unknown = keyFor?.('claude-code', conversation);
+  return typeof keyed === 'string' ? keyed.slice('claude-code:'.length) : conversation;
 }
 export function createSessionOpens(conversationOf: (sessionId: string) => string, store: OpenStore) {
   /** Running sessions and the open each one is. */

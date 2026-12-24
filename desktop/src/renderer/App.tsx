@@ -44,7 +44,7 @@ import { sendClaudeCommand } from './state/claude-control';
 import { reportFailure } from './utils/report-failure';
 import { getWatchState, isWatchedChat, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
 import { chooseAfterDestroyedHere } from './state/swap-tab';
-import { noteStarted, noteEnded, syncTabs, shareDraft, claimDraftForChat, keepDraftForChat, chatDraftName } from './state/chat-draft';
+import { noteStarted, noteEnded, syncTabs, shareDraft, claimDraftForChat, keepDraftForChat } from './state/chat-draft';
 import { isUpdateNeededTab, clearUpdateNeeded } from './state/update-needed-tabs';
 import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
@@ -703,7 +703,7 @@ function AppInner() {
       if (lingeredRef.current.delete(info.id)) { const t = lingering.get(info.id); if (t) { clearTimeout(t); lingering.delete(info.id); } clearChatNotice(info.id, 'chat-moved-away'); void firstPages.refill(info.id, { fresh: true }); }
       // WHY here, before the tab is listed: the main process names which old tab this new tab replaces (a chat that moved away from this window); from now on both tabs are views of one message-box draft, so the swap carries nothing
       if (info.replacesTab) { shareDraft(info.replacesTab, info.id); if (swapsOnCreate(info.replacesTab, registry.has(info.replacesTab))) swapOnListedRef.current.push({ old: info.replacesTab, to: info.id }); }
-      claimDraftForChat(chatDraftName(info.chatId) ?? info.resumeSessionId, info.id); // words left in the box of a tab of this chat that closed
+      claimDraftForChat(info.chatId ?? info.resumeSessionId, info.id); // words left in the box of a tab of this chat that closed
       const conversation = info.resumeSessionId ?? info.id;
       const asked = reopeningRef.current.get(conversation);
       const onItsPastChat = openSessionIdRef.current === pastTabId(conversation);
@@ -806,7 +806,7 @@ function AppInner() {
       // and a person on a different chat is put back on it (state/hand-over-follow.ts; driven with the real message box in tests/mesh-move-draft-flow.test.tsx). Watch-tab replacement by a local session is the same call.
       followHandOver(id, replacedBy);
       // WHY: a tab that views a chat on another device can be closed from there while words are in its box; they are the chat's, not the tab's
-      if (!replacedBy) keepDraftForChat(chatDraftName(registry.get().sessions.find((s) => s.id === id)?.chatId), id);
+      if (!replacedBy) keepDraftForChat(registry.get().sessions.find((s) => s.id === id)?.chatId, id);
       const remaining = registry.get().sessions.filter((s) => s.id !== id);
       registry.dispatch({ type: 'remove', id });
       // Auto-switch to another session when closing the active one

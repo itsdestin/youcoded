@@ -765,7 +765,7 @@ export function registerIpcHandlers(
   // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one
   // device closes it everywhere; the close names the open it saw, so it can only ever end that one.
   const opens = createSessionOpens((sessionId) => chatsOwnId(sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId,
-    activeMeshUi() ? (kind, id) => activeMeshUi()!.chatKeyFor(kind, id) : undefined),
+    (kind, id) => activeMeshUi()?.chatKeyFor?.(kind, id) ?? `${kind}:${id}`),
     fileOpenStore(() => path.join(app.getPath('userData'), 'mesh-opens.json'), (cause) => log('WARN', 'Mesh', 'the record of which opening of each chat is the latest could not be read or saved', { error: failureKind(cause) })));
   const instanceOf = opens.instanceOf;
   // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
