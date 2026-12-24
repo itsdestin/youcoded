@@ -13,7 +13,8 @@ vi.mock('../../src/main/report-failure', () => ({ reportFailure: () => undefined
 import { MeshService } from '../../src/main/mesh/service';
 import { meshRootPaths } from '../../src/main/mesh/files/mesh-roots';
 import { addFolder, listPickerFolders, listSharedFolder, removeFolder } from '../../src/main/folders-service';
-import { ensureProjectEntry, projectRecordsReadable, readProjectRegistry, setProjectStopped } from '../../src/main/sync-spaces/project-registry';
+import { projectKey } from '../../src/main/mesh/control/settings';
+import { ensureProjectEntry, repairProjectRecords, projectRecordsReadable, readProjectRegistry, setProjectStopped } from '../../src/main/sync-spaces/project-registry';
 import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import { cc } from './support/store/fixtures';
@@ -106,9 +107,10 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   const lists = (n: N) => async () => {
     const at = inProjects(n);
     if (at && fs.existsSync(at)) ensureProjectEntry(personal(n), { name: path.basename(at), repoName: 'r' });
+    const broken = await repairProjectRecords(personal(n), () => 'r', async (name) => (await (s[n].dev?.svc as unknown as { settingsOf(k: string): Promise<{ stopped?: unknown }> } | undefined)?.settingsOf(projectKey(name)))?.stopped === true);
     const unsure = !(await projectRecordsReadable(personal(n)));
     const off = !!at && (await readProjectRegistry(personal(n))).some((e) => e.state === 'stopped' && e.name === path.basename(at));
-    return { on: at && !off ? [at] : [], off: at && off ? [at] : [], all: at ? [at] : [], unsure };
+    return { on: at && !off ? [at] : [], off: at && off ? [at] : [], all: at ? [at] : [], unsure, damaged: at && broken.includes(path.basename(at)) ? [at] : [] };
   };
   const boot = async (n: N, home: string): Promise<SDev> => {
     let svc: MeshService | null = null;
@@ -315,7 +317,10 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         if (!targets.length) break;
         const target = targets[st.n % targets.length];
         trace?.(`    damaged: ${path.relative(base, target)}`);
-        fs.writeFileSync(target, 'not json{'); await restart(n); break;
+        fs.writeFileSync(target, 'not json{');
+        // half the time the second copy of a record is lost with it
+        if (st.n % 2 && fs.existsSync(`${target}.good`)) fs.writeFileSync(`${target}.good`, 'not json{');
+        await restart(n); break;
       }
       // switched on again: the one way it sticks in the app is under another folder name, after which the person says it is the same project
       case 'again': if (inProjects(n) && x.stopped && x.folder && !x.away && !stoppedAll && !x.movedIn) { const to = `${x.folder} again`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; x.stopped = null; save(); fs.renameSync(x.was, to); await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
