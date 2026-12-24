@@ -352,11 +352,11 @@ describe('a chat waiting at a question asked before it starts', () => {
 describe('a file still coming while the chat is asked to move', () => {
   afterEach(async () => { resetDisk(); await W.elapse(400_000, 5_000); });
   const plain: Case = { action: 'move to', kind: 'claude-code', model: 'here', project: 'here', said: true };
-  const setUp = async (action: 'move to' | 'continue here') => {
+  const setUp = async (action: 'move to' | 'continue here', ms = 20_000) => {
     await world();
     const { chat, id, folderA } = await chatOnA(plain);
     // attached and listed before it is pressed, with the background's own fetch held up too
-    disk.ms = 20_000;
+    disk.ms = ms;
     const up = path.join(dev.A.dir, 'upload'); fs.mkdirSync(up, { recursive: true }); const shot = path.join(up, 'shot.png'); fs.writeFileSync(shot, Buffer.from([1, 2, 3, 4]));
     await on('A', () => dev.A.svc.keepAttachments(chat, [shot]));
     fs.appendFileSync(path.join(dev.A.claudeDir, ccProjectSlug(folderA), `${id}.jsonl`), Buffer.concat([cc.user(`look at ${shot}`, { sessionId: id, cwd: folderA }), cc.turnDuration()]));
@@ -396,14 +396,16 @@ describe('a file still coming while the chat is asked to move', () => {
       expect(await hasFile()).toBe(true);
     }, 300_000);
     it('a fetch that breaks off halfway is made again: the chat starts with its file', async () => {
-      const { chat, press, hasFile } = await setUp(action);
+      // (long enough that a start which does not wait for the whole of it goes without)
+      const { chat, press, hasFile } = await setUp(action, 90_000);
       disk.fail.set(chat, 2);
+      // what is there at the moment the program starts: the move starts it itself; "continue here" leaves that to the window, which does it on the answer
       let had: Promise<boolean> | undefined;
-      const watch = (): void => { if (apps.B.live.has(chat) || had) had ??= hasFile(); else W.clock.setTimeout(watch, 100); };
-      W.clock.setTimeout(watch, 100);
+      const watch = (): void => { if (apps.B.live.has(chat)) had ??= hasFile(); else W.clock.setTimeout(watch, 100); };
+      if (action === 'move to') W.clock.setTimeout(watch, 100);
       expect((await press()).ok).toBe(true);
-      await W.elapse(60_000, 1_000);
-      expect([await (had ?? hasFile()), disk.fail.get(chat)]).toEqual([true, 0]);
+      had ??= hasFile();
+      expect([await had, disk.fail.get(chat)]).toEqual([true, 0]);
     }, 300_000);
   });
 });
