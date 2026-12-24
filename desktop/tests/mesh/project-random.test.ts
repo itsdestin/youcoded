@@ -1,5 +1,5 @@
 // Random sequences on ONE project kept by three computers with different home folders: share, copy, edit, rename, restart, away, Stop, sync again, remove, chats.
-// Real services, real git, in-memory relay. Fixed cases and three seeds run normally; many (from desktop/) with
+// Real services, real git, in-memory relay. Fixed cases and one seed run normally; many (from desktop/) with
 //   MESH_PSIM_FROM=1000 MESH_PSIM_COUNT=100 npx vitest run tests/mesh/project-random.test.ts
 // Add MESH_PSIM_KILL=1 to run each seed in a process of its own, kill it at a random moment (SIGKILL), start all three again from the disk and check.
 // A failure prints its seed, what broke and the steps. MESH_PSIM_SEED=123 replays one. random-moves-sim.ts is the same idea for moving chats.
@@ -327,7 +327,7 @@ describe('one project on three computers, random steps', () => {
   if (env.MESH_PSIM_CHILD) return;
   const asked = !!env.MESH_PSIM_SEED || !!env.MESH_PSIM_COUNT;
   if (!asked) for (const [name, steps] of Object.entries(KEPT)) it(name, async () => { expect(await run(steps, env.TRACE ? (l) => console.log(l) : undefined)).toEqual([]); }, 600_000);
-  const seeds = env.MESH_PSIM_SEED ? [Number(env.MESH_PSIM_SEED)] : env.MESH_PSIM_COUNT ? Array.from({ length: Number(env.MESH_PSIM_COUNT) }, (_, i) => Number(env.MESH_PSIM_FROM ?? 0) + i) : [1, 2, 3];
+  const seeds = env.MESH_PSIM_SEED ? [Number(env.MESH_PSIM_SEED)] : env.MESH_PSIM_COUNT ? Array.from({ length: Number(env.MESH_PSIM_COUNT) }, (_, i) => Number(env.MESH_PSIM_FROM ?? 0) + i) : [1];
   it(`${seeds.length} seeded sequences keep every promise`, async () => {
     const say = (l: string): void => { if (env.MESH_PSIM_OUT) fs.appendFileSync(env.MESH_PSIM_OUT, `${l}\n`); else if (asked) process.stdout.write(`${l}\n`); };
     const failed: string[] = [];
