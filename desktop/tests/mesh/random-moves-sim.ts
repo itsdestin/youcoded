@@ -212,7 +212,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   /** What the app does on "resume": a fresh file under a fresh id that starts as a copy of the resumed one, and says which file the session writes. */
   const resume = async (d: string, from: string): Promise<void> => {
     // (a copy left open from pairing asks before it takes anything: it is not the chat's program)
-    const other = live().find((x) => x !== d && online(x) && app[x].open && !(extra.has(x) && held(x)));
+    // (nor one that would not end and that the chat was since taken past by a computer that could not reach it: nothing can stop it)
+    if (!online(d)) for (const x of live()) if (x !== d && app[x].wasStuck) passed.add(x);
+    const other = live().find((x) => x !== d && online(x) && app[x].open && !(extra.has(x) && held(x)) && !(passed.has(x) && app[x].wasStuck));
     if (other && online(d)) breaks('started-before-old-exited', `${d} starts the chat while ${other} still runs it`);
     if (exited && exited.d !== d) { const has = new Set(given(d, from)); const miss = exited.marks.filter((m) => !has.has(m)); if (miss.length && !cut) breaks('final-line-not-handed', `${d} starts without ${miss.join('')} that ${exited.d} had written`); }
     // Claude Code writes a fresh file that starts as a copy of the resumed one; the built-in assistant goes on writing the one it read
@@ -361,6 +363,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const lagged = new Set<string>();
   /** Devices whose copy stayed open from before pairing, though the chat ended up on another. */
   const extra = new Set<string>();
+  const passed = new Set<string>();
   const lag = (d: string, ms: number): void => {
     const c = dev[d].carrier; let through = false; let k = 0;
     if (ms === 0) { c.passFilter = null; return; }
