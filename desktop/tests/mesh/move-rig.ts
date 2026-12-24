@@ -75,12 +75,20 @@ export async function rig(names: string[] = ['A', 'B']) {
       fs.appendFileSync(file as string, Buffer.concat([reply(sid, text), cc.turnDuration(), cc.bookkeeping('last-prompt')])); replying = false; turns.push(text);
       await on.svc.chatFeedPoke();
     };
+    let presses = 0;
     const move = async (to: Dev): Promise<void> => {
       const from = runsOn as Dev; target = to;
       await W.inSync(60_000);   // (the other device holds what this one wrote: the real world moves at network speed, this one at the speed of the virtual clock)
       // WHY the clock is moved while the move runs: a refusal that is retried ("still checking") waits on the virtual clock, which stands still while the test only awaits the call
-      let done = false; const mp = from.svc.moveChatTo(to.svc.status().deviceId, CHAT).finally(() => { done = true; });
-      await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250); const r = await mp;
+      // WHY asked again, as the screen does (continue-wait.ts): 30 virtual seconds pass in about a quarter of a real one here, so a busy machine's disk is enough for "still arriving"
+      const press = `rig-${++presses}`; let r!: Awaited<ReturnType<typeof from.svc.moveChatTo>>;
+      for (let ask = 0; ask < 20; ask++) {
+        let done = false; const mp = from.svc.moveChatTo(to.svc.status().deviceId, CHAT, false, undefined, { press }).finally(() => { done = true; });
+        await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250); r = await mp;
+        if (r.ok || r.reason !== 'chat-arriving') break;
+        expect(runsOn, `"still arriving": the chat stays where it was`).toBe(from);
+        await W.elapse(2_000, 500);
+      }
       expect(r, `move to ${to.name}`).toMatchObject({ ok: true });
       await W.until(() => runsOn === to, `the chat runs on ${to.name}`, 60_000);
     };
