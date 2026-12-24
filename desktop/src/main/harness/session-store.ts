@@ -28,9 +28,26 @@ export interface NativeSessionHeader {
 }
 
 export interface NativeSessionListEntry extends NativeSessionHeader {
+  /** `title` is only the chat's first message (or absent): nobody and nothing has named the chat. */
+  titleIsOpening?: true;
   mtimeMs: number;
   sizeBytes: number;
   slug: string;
+}
+
+/** Header title, else the opening words of the first message. Also what the other devices are told (mesh/first-message.ts). `lines` = the file's head, header first. */
+export function openingName(lines: unknown[]): string | undefined {
+  const header = lines[0] as { title?: unknown } | undefined;
+  if (typeof header?.title === 'string' && header.title) return header.title;
+  for (const line of lines.slice(1)) {
+    // Untrusted disk shape.
+    const e = line as TranscriptEvent;
+    if (e && typeof e === 'object' && e.type === 'user-message' && e.data?.text != null) {
+      // Shorten path tokens for display without rewriting the persisted text.
+      return shortenPathTokens(stripLeadingAttachmentPaths(String(e.data.text))).slice(0, DERIVED_TITLE_MAX);
+    }
+  }
+  return undefined;
 }
 
 // Delta types merged by partId, which replays identically.
@@ -380,7 +397,7 @@ export class SessionStore {
   // Persisted across restarts (app-private, never synced): same size and mtime give the same row.
   private scanCache: ScanCache<{ entry: NativeSessionListEntry | null; child: boolean }> | null = null;
   private listCache() {
-    this.scanCache ??= createScanCache(path.join(this.home.root, 'cache', 'native-session-list.json'), 1);
+    this.scanCache ??= createScanCache(path.join(this.home.root, 'cache', 'native-session-list.json'), 2);
     return this.scanCache;
   }
 
@@ -398,21 +415,11 @@ export class SessionStore {
     // Specialist children are hidden by default. Check both fields so a partial writer cannot leak one.
     if (!includeChildren && (header.sessionKind === 'specialist' || header.parentSessionId)) return null;
     // No auto-title hook, so the first user message is the label.
-    let title = header.title;
-    if (!title) {
-      for (const line of lines.slice(1)) {
-        // Untrusted disk shape.
-        const e = line as TranscriptEvent;
-        if (e && typeof e === 'object' && e.type === 'user-message' && e.data?.text != null) {
-          // Shorten path tokens for display without rewriting the persisted text.
-          title = shortenPathTokens(stripLeadingAttachmentPaths(String(e.data.text))).slice(0, DERIVED_TITLE_MAX);
-          break;
-        }
-      }
-    }
+    const title = openingName([header, ...lines.slice(1)]);
     return {
       ...header,
       ...(title !== undefined ? { title } : {}),
+      ...(header.title ? {} : { titleIsOpening: true as const }),
       mtimeMs: file.mtimeMs,
       sizeBytes: file.sizeBytes,
       slug: file.slug,

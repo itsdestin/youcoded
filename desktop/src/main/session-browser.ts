@@ -497,6 +497,7 @@ export async function listPastSessions(
       lastModified: entry.mtimeMs,
       size: entry.sizeBytes,
       provider: 'native',
+      ...(entry.titleIsOpening ? { nameIsFallback: true as const } : {}),
       // Raw header id, for the preset label only.
       harnessId: entry.harnessId,
     });
@@ -512,6 +513,8 @@ export async function listPastSessions(
       lastModified: entry.mtimeMs,
       size: entry.sizeBytes,
       provider: 'antigravity',
+      // WHY always: a title in the file is Antigravity's or the app's, never one a person typed, and a copied file keeps an old one
+      nameIsFallback: true,
     });
   }
 

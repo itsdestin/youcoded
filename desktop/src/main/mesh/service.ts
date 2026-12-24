@@ -95,7 +95,7 @@ import { realFs, type Fs } from './store/fsio';
 import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
-import { readSessionTranscriptMeta } from '../session-browser';
+import { firstMessageName } from './first-message';
 import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
 import { RelaySyncState } from './relay-sync';
@@ -1460,7 +1460,7 @@ export class MeshService {
     const missed = this.#fallbackMissedAt.get(chat); if (missed !== undefined && lines - missed < 64) return null;
     const file = this.#feed?.pathOf(chat); if (!file) return null;
     let title: string | null = null;
-    try { title = (await readSessionTranscriptMeta(file, true)).fallbackTitle ?? null; } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
+    try { title = await firstMessageName(kindOfChatId(chat), file); } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
     if (title) this.#fallbackTitles.set(chat, title); else this.#fallbackMissedAt.set(chat, lines);
     return title;
   }
@@ -3392,12 +3392,14 @@ export class MeshService {
     const host = dec.control.host;
     // another device is the host: say so with this device's own claim when its copy is the same chat (identical or a prefix); a longer or different copy is left as it is
     if (host !== null && host !== toHex(this.id.deviceId)) { await this.#hostChange!.claimOwnCopy(c.chatId); await this.gate(c.chatId); return; }
-    if (host === toHex(this.id.deviceId) && dec.control.summary) return;
+    // WHY written again when it has no name: a chat nobody types in again would stay "Untitled" on the other devices
+    const unnamed = !!dec.control.summary && !dec.control.summary.title && !dec.control.title;
+    if (host === toHex(this.id.deviceId) && dec.control.summary && !unnamed) return;
     if (host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash }, ranHere: this.openHere(c.chatId), ...(await this.#hostChange!.combineHead(c.chatId).then((x) => (x ? { combine: x } : {}))) });
-    // WHY the app's own title reader: the chat list on this device derives a chat's title from the transcript this way (session-browser), so the title other devices see matches.
     let title: string | null = null;
-    try { title = (await readSessionTranscriptMeta(c.path, true)).fallbackTitle ?? null; } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
+    try { title = await firstMessageName(kindOfChatId(c.chatId), c.path); } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
     if (title) this.#fallbackTitles.set(c.chatId, title);
+    if (unnamed && !title) return;
     const ver = this.#feed?.versionOf(c.chatId);
     if (!ver) return;
     const local = await this.rep.localId(Buffer.from(ver, 'hex'));

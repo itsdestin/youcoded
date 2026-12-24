@@ -49,6 +49,8 @@ export interface ChatRow {
   title: string | null;
   /** True when the title is a person's rename (not a generated or first-message name). */
   titleIsRename?: boolean;
+  /** The person's note on the chat. */
+  note?: string;
   project: string | null;
   model: string | null;
   lastUsedMs: number | null;
@@ -170,7 +172,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
     const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
     const runtime = main?.runtime ?? kindOfChatId(chatId);
     out.push({
-      chatId, runtime, title: dec?.control.title ?? main?.title ?? null, ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
+      chatId, runtime, title: dec?.control.title ?? main?.title ?? null, ...(typeof dec?.control.settings.note === 'string' && dec.control.settings.note ? { note: dec.control.settings.note } : {}), ...(dec?.control.titleSource === 'renamed' ? { titleIsRename: true as const } : {}), project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
       // the running copy's own message time only (an old copy of an earlier host must not make the chat look newer); none known = the list falls back to its own file's time
       lastMessageMs: shown?.lineMs ?? null,
       lastUsedMs,
