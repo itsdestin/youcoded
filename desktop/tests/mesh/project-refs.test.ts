@@ -1,7 +1,7 @@
 // A chat's folder is a path on the computer that recorded it. Which folder that is HERE goes through the shared project id the chat's summary names (files/project-refs.ts),
 // whatever the other computer's home folder and path style (Windows, macOS, Linux). Old records with only a path still use the alias a copy recorded.
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ProjectIds } from '../../src/main/mesh/files/project-ids';
 import { ProjectRefs, placeInside } from '../../src/main/mesh/files/project-refs';
 import { tmp } from './helpers';
@@ -36,5 +36,28 @@ describe('where a chat recorded elsewhere lives here', () => {
     const root = path.resolve('/x/y');
     expect(placeInside(root, root)).toBe(''); expect(placeInside(root, path.join(root, 'a', 'b'))).toBe('a/b');
     expect(placeInside(root, path.resolve('/x/yz'))).toBeNull(); expect(placeInside(root, 'relative')).toBeNull(); expect(placeInside(root, WIN)).toBeNull();
+  });
+});
+
+// WHY `path` is swapped: these functions use the path rules of the computer they run on, and only the Linux ones are here
+describe('the same, on a Windows computer', () => {
+  it('chats from a Mac or Linux open in this folder; capitals and either slash do not matter inside it', async () => {
+    vi.resetModules();
+    vi.doMock('path', async () => { const real = await vi.importActual<{ default: typeof path }>('node:path'); return { ...real.default.win32, default: real.default.win32 }; });
+    let saved: Buffer | null = null;
+    vi.doMock('../../src/main/mesh/fs-durable', () => ({ readFileIfExists: async () => saved, writeFileDurable: async (_f: string, b: Buffer) => { saved = b; } }));
+    try {
+      const refsW = await import('../../src/main/mesh/files/project-refs');
+      const { ProjectIds: Ids } = await import('../../src/main/mesh/files/project-ids');
+      const refs = new refsW.ProjectRefs(); const ids = new Ids('C:\\state\\ids.json', undefined, refs);
+      await ids.adopt('p1', WIN);
+      refs.add('/home/ann/garden', 'p1', ''); refs.add(`${MAC}/web/src`, 'p1', 'web/src');
+      expect(await ids.resolve('/home/ann/garden')).toBe(WIN);
+      expect(await ids.resolve(`${MAC}/web/src`)).toBe(`${WIN}\\web\\src`);
+      for (const same of ['c:\\users\\KIM\\projects\\garden\\web', 'C:/Users/kim/Projects/Garden/web']) {
+        expect(refsW.placeInside(WIN, same)).toBe('web'); expect(await ids.resolve(same)).toBe(same);
+      }
+      expect(refsW.placeInside(WIN, '/home/ann/garden')).toBeNull(); expect(refsW.placeInside(WIN, 'D:\\Garden')).toBeNull();
+    } finally { vi.doUnmock('path'); vi.doUnmock('../../src/main/mesh/fs-durable'); vi.resetModules(); }
   });
 });

@@ -135,6 +135,15 @@ describe('a newer build\'s choice that must not fall back', () => {
     expect(B.svc.sendHeld(chatOf(1))).toBeNull();
   });
 
+  it('what a start writes down ("normal") does not erase the unreadable choice; a mode the person picks does', async () => {
+    const t = await twoDevices(); const B = t.booted.B.dev;
+    await t.fromA(1, { kind: 'setting', body: { field: 'permissionMode', value: 'ask-always' } });
+    expect(await B.svc.setSetting(chatOf(1), 'permissionMode', 'normal')).toBe(false);
+    expect((await settings(B.svc, 1)).permissionMode).toBe('unreadable');
+    expect(await B.svc.setSetting(chatOf(1), 'permissionMode', 'auto-accept')).toBe(true);
+    expect(await B.svc.setSetting(chatOf(1), 'permissionMode', 'normal')).toBe(true);
+  });
+
   it('the same from a hand-over that names an unknown mode', async () => {
     const t = await twoDevices(); const B = t.booted.B.dev;
     await t.fromA(2, { kind: 'setting', body: { field: 'permissionMode', value: 'bypass' } });
@@ -152,6 +161,10 @@ describe('a newer build\'s choice that must not fall back', () => {
       (B.svc as unknown as { o: { sessions: unknown } }).o.sessions = { hasSession: (c: string) => c === chatOf(1) && !ended.length, replyRunning: () => replying, messageWaiting: () => false, needsUpdate: () => { told.push('told'); }, watchedWaiting: () => null, dropUnsent: async () => {}, takeInWaiting: async () => {}, endSession: async (c: string) => { ended.push(c + (told.length ? ' after the screen was told' : '')); return { windowId: null }; } };
       await t.takeover(1, { reason: 'chip', must: ['later-limit'] });
       await W.until(() => ended.length > 0, 'the program is ended', 60_000);
+      expect(ended).toEqual([`${chatOf(1)} after the screen was told`]);
+      // a session that was still starting then is ended when it appears
+      ended.length = 0; told.length = 0;
+      await B.svc.sessionAppeared(chatOf(1));
       expect(ended).toEqual([`${chatOf(1)} after the screen was told`]);
     });
   }
