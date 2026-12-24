@@ -7,8 +7,9 @@
   let last = null, copied = null;
   // The test's first tap only finds out where the page starts on screen; it must press nothing.
   let aimed = false;
-  const drop = (e) => { if (aimed) return; e.preventDefault(); e.stopImmediatePropagation(); };
-  window.addEventListener('touchend', () => setTimeout(() => { aimed = true; }, 800), { once: true, capture: true });
+  // The press follows the finger by over a second on a busy Mac, so it is waited for.
+  const drop = (e) => { if (aimed) return; e.preventDefault(); e.stopImmediatePropagation(); if (e.type === 'click') aimed = true; };
+  window.addEventListener('touchend', () => setTimeout(() => { aimed = true; }, 4000), { once: true, capture: true });
   window.addEventListener('mousedown', drop, true); window.addEventListener('mouseup', drop, true); window.addEventListener('click', drop, true);
   const exec = document.execCommand.bind(document);
   document.execCommand = (c, ...a) => { if (c === 'copy') copied = document.activeElement?.value ?? null; return exec(c, ...a); };
