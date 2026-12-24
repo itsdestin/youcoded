@@ -1,7 +1,7 @@
 // The look-only terminal of a watched chat: what travels, when, and that nothing goes back to the other device's terminal.
 import { describe, expect, it } from 'vitest';
 import { applyScreenPatch, lineRuns, screenPatch, RUN_BOLD, type ScreenRun, type WatchScreen } from '../../src/shared/watch-screen';
-import { TermFeed, TERM_LEASE_MS, TERM_SEND_MIN_MS, TERM_WINDOW } from '../../src/main/mesh/watch/term-feed';
+import { fitScreen, TermFeed, TERM_MAX_BYTES, TERM_LEASE_MS, TERM_SEND_MIN_MS, TERM_WINDOW } from '../../src/main/mesh/watch/term-feed';
 import { enc, GROUP_WATCH, K, parseBody } from '../../src/main/mesh/watch';
 import { SessionScreens } from '../../src/main/session-screens';
 import { settle, watchWorld, type FakeChatHost } from './watch-world';
@@ -131,5 +131,30 @@ describe('between two devices', () => {
     expect(w.devs.watcher.framesSeen.filter((k) => k === K.screen).length).toBe(frames);
     // and nothing was ever done on the running device on the watcher's behalf
     expect(host.calls).toEqual([]);
+  });
+});
+
+describe('a screen too big to send', () => {
+  const rainbow: WatchScreen = { cols: 300, lines: Array.from({ length: 140 }, (_, y): ScreenRun[] => Array.from({ length: 300 }, (_c, x): ScreenRun => ['x', `#${((y * 300 + x) % 0xffffff).toString(16).padStart(6, '0')}`, null, 0])) };
+  it('goes without its colours, and only the newest lines when that is still too big', () => {
+    const fitted = fitScreen(rainbow);
+    expect(Buffer.byteLength(JSON.stringify(fitted.lines))).toBeLessThanOrEqual(TERM_MAX_BYTES);
+    expect(fitted.lines).toHaveLength(140);
+    expect(fitted.lines[0]).toEqual([['x'.repeat(300), null, null, 0]]);
+    const huge: WatchScreen = { cols: 500, lines: Array.from({ length: 240 }, (_, y): ScreenRun[] => [[`${y} ${'─'.repeat(2000)}`, null, null, 0]]) };
+    const cut = fitScreen(huge);
+    expect(Buffer.byteLength(JSON.stringify(cut.lines))).toBeLessThanOrEqual(TERM_MAX_BYTES);
+    expect(text(cut).at(-1)!.startsWith('239 ')).toBe(true);
+    expect(cut.lines.length).toBeLessThan(240);
+  });
+  it('a send that fails is not tried again for two seconds', () => {
+    const clock = fakeClock(); let tries = 0;
+    const f = new TermFeed({ clock, screen: () => ({ ...screen('a'), gen: 1 }), send: () => { tries++; return false; } });
+    f.hear('d', 'v', true, 0, true);
+    clock.advance(TERM_SEND_MIN_MS - 100);
+    expect(tries).toBe(1);
+    clock.advance(600);
+    expect(tries).toBe(2);
+    f.stop();
   });
 });
