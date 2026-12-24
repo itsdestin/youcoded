@@ -38,7 +38,8 @@ export interface RecordsMesh {
   knowsChat(chatId: string): Promise<boolean>;
   /** The chat's one name (MeshService.nameOfChat) and the way to change it. Absent in a test double. */
   nameOfChat?(chat: string): Promise<{ title: string; renamed: boolean; at: number } | null>;
-  renameChat?(chat: string, title: string): Promise<void>;
+  /** `at`: when the person typed it, for a name typed before the other devices could be told. */
+  renameChat?(chat: string, title: string, at?: number): Promise<void>;
   /** The app's own automatic name for a chat; taken only from the device that runs it (MeshService.titleGenerated). */
   titleGenerated?(chat: string, title: string): Promise<void>;
   /** The chat a conversation id of this device belongs to (MeshService.chatKeyFor): a moved chat runs under an id that is not its own. */
@@ -196,14 +197,15 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   // AFTER the move, and that name then replaced the chat's name on every device.
   async function applyName(chat: string): Promise<void> {
     const p = chatParts(chat); const store = d.store(); const naming = d.naming; if (!p) return;
-    let name = await mesh.nameOfChat?.(chat); if (!name) return;
+    let name = await mesh.nameOfChat?.(chat) ?? null;
     const here = store && naming ? await recordsOf(chat) : [];
     const owned = await Promise.all(here.map(async (h) => ({ ...h, own: await naming!.get(p.provider, h.id) })));
     const newest = owned.map((h) => h.own).filter((o) => !!o?.manual).sort((x, y) => timeOf(y!.manualAt) - timeOf(x!.manualAt))[0];
-    // a name typed here that the other devices never heard of (typed while the Mesh was off) goes to them
-    if (name.renamed && newest?.manual && newest.manual !== name.title && timeOf(newest.manualAt) > name.at && mesh.renameChat) {
-      await mesh.renameChat(chat, newest.manual); name = { title: newest.manual, renamed: true, at: timeOf(newest.manualAt) };
+    // A name typed here that the other devices never heard of (typed with sync off, or before they knew the chat) goes to them, dated when it was typed: of two typed names the later one wins, whichever device pairs first.
+    if (newest?.manual && mesh.renameChat && newest.manual !== name?.title && (!name?.renamed || timeOf(newest.manualAt) > name.at) && await mesh.knowsChat(chat)) {
+      await mesh.renameChat(chat, newest.manual, timeOf(newest.manualAt) || undefined); name = { title: newest.manual, renamed: true, at: timeOf(newest.manualAt) };
     }
+    if (!name) return;
     const { title, renamed, at } = name;
     // The running computer's own automatic name is the chat's: it names a chat at the first message, before the Mesh has claimed it, so that name is offered again here (refused unless the chat runs here).
     const ran = owned.find((h) => h.id === (mesh.placedSessionOf?.(chat) ?? p.id));
@@ -281,6 +283,14 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       if (Object.keys(rec.flags ?? {}).some(ourFlag)) await syncFlags(chatKey(meshKindOf(provider), rec.id));
     }
   }
+  // Names, the same way. WHY every record and not only chats with settings: a chat that was only renamed (or titled) has none, and nothing else would look at it until it changed again.
+  async function importNames(): Promise<void> {
+    const store = d.store(); if (!store) return;
+    for (const provider of RECORD_PROVIDERS) for (const rec of await store.list(provider)) {
+      const key = chatKey(meshKindOf(provider), rec.id);
+      if (await mesh.knowsChat(key)) await applyName(key);
+    }
+  }
   async function importChatModes(): Promise<void> {
     const store = d.store(); if (!store) return;
     for (const rec of await store.list('claude')) await shareChatModes(chatKey('claude-code', rec.id), rec.id);
@@ -292,7 +302,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });
   const offMesh = mesh.onRecordChange((key) => { void enqueue('apply a tag, project or note change from another device (it applies at the next change)', () => applyKey(key)); });
-  const copyRecords = (): Promise<void> => enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await importChatFlags(); await applyAll(); });
+  const copyRecords = (): Promise<void> => enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importNames(); await importChatModes(); await importChatFlags(); await applyAll(); });
   // WHY here too: the personal Pages folder is the same kind of thing (the person's own, kept in step across devices) and starts at the same moment. Its own step, so a failure of one never stops the other.
   const sharePages = (): Promise<void> => enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
     const root = d.personalRoot(); if (root && mesh.syncPersonalPages) await mesh.syncPersonalPages(path.join(root, PAGES_DIR));

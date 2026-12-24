@@ -1,8 +1,10 @@
 // One list of past chats for every screen that shows them: this device's own, plus (with the Mesh on) the other devices' chats, merged the same way.
 import { listPastSessions } from './session-browser';
 import { activeMeshUi } from './mesh/active';
+import { meshKindOf, providerOfKind } from '../shared/mesh-chat-kind';
 import { reportFailure } from './report-failure';
 import type { PastSession } from '../shared/types';
+import type { MeshChatFact } from '../shared/mesh-devices-types';
 
 /**
  * The Resume list with the chats of every paired device in it (Mesh, owner decks "Chats"). WHY it returns the very same promise when the Mesh is off: with the switch off the list
@@ -16,7 +18,7 @@ export function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySe
     try {
       const facts = await ui.chatFacts();
       if (!facts) return list;
-      const merged = (await import('./mesh/browse-rows')).mergeMeshRows(list, facts, openIds);
+      const merged = (await import('./mesh/browse-rows')).mergeMeshRows(await keepTypedNames(list, facts), facts, openIds);
       // WHY here, async and cached (owner deck mesh-sync-talk-only-offer): the rows carry whether their project is on this device, so no screen ever asks per row
       return (await import('./mesh/project-here')).markMissingProjects(merged, Date.now, (d) => ui.localFolder(d));
     } catch (cause) {
@@ -24,6 +26,21 @@ export function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySe
       return list;
     }
   });
+}
+
+/**
+ * A name a person typed is never a placeholder for the shared name to replace. WHY asked here and not by the list itself: only a row the shared name would change needs its
+ * naming record read, and with the Mesh off nothing does.
+ */
+async function keepTypedNames(rows: PastSession[], facts: MeshChatFact[]): Promise<PastSession[]> {
+  const shared = new Map(facts.flatMap((f) => [[f.sessionId, f], ...(f.placedAs ? [[f.placedAs, f] as const] : [])] as const));
+  const { getNamingRecord } = await import('./conversations/service');
+  return Promise.all(rows.map(async (row) => {
+    const title = shared.get(row.sessionId)?.title;
+    if (!row.nameIsFallback || !title || title === row.name || !(await getNamingRecord(providerOfKind(meshKindOf(row.provider)), row.sessionId))?.manual) return row;
+    const { nameIsFallback: _placeholder, ...typed } = row;
+    return typed;
+  }));
 }
 
 /**

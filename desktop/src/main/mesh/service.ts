@@ -3772,7 +3772,7 @@ export class MeshService {
     this.bg('delete another version of a chat (tried again shortly)', this.#eraser.run(chat));
   }
   #feedStarted = false;
-  async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
+  async renameChat(chatId: string, title: string, at?: number): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title, at); }
   /** The one name the chat has on every device, or null when it has none. */
   async nameOfChat(chatId: string): Promise<{ title: string; renamed: boolean; at: number } | null> {
     const row = this.#ctl ? await this.#ctl.row(chatId) : null;

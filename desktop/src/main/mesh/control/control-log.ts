@@ -113,7 +113,7 @@ export class ControlLog {
   summary(chat: string, a: { title?: string | null; projectId?: string | null; projectDir?: string; projectRel?: string; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'summary', ...a });
   }
-  rename(chat: string, title: string): Promise<SignedEntry> { return this.make(chat, { kind: 'renamed', title }); }
+  rename(chat: string, title: string, at?: number): Promise<SignedEntry> { return this.make(chat, { kind: 'renamed', title }, at, at !== undefined); }
   flag(chat: string, name: string, on: boolean, at?: number): Promise<SignedEntry> { return this.make(chat, { kind: 'flag', name, on }, at, at !== undefined); }
   segment(chat: string, a: { segment: number; previousHead?: { segment: number; lines: number; hash: string } | null }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'segment', ...a });
