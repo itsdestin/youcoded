@@ -61,7 +61,7 @@ describe('SpecialistAskBlock — copy', () => {
           sessionId="s1"
           specialistName="Wren"
           compact
-          leading={<span>Wren wants to: Running a command</span>}
+          leading={<span>Wren wants to run a command</span>}
         />
       </ChatProvider>,
     );

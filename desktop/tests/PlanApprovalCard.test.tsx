@@ -264,21 +264,21 @@ describe('a kept card that is not a plan', () => {
     mountKept('kept', '/tmp/plan-e2e/a1/hello.txt');
     fireEvent.click(await screen.findByRole('button', { name: 'No' }));
     expect(sendInput.mock.calls).toEqual([['kept', '3']]);
-    expect(screen.getByRole('button', { name: 'I answered in the terminal' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Close this card' })).toBeTruthy();
     expect(respondToPermission).not.toHaveBeenCalled();
   });
 
   it('a same-named file in another folder is a different call — no buttons', async () => {
     await termWith('samename', WRITE_HELLO);
     mountKept('samename', '/tmp/plan-e2e/a1/sub/hello.txt');
-    await screen.findByText(/Answer it there, or dismiss this/);
+    await screen.findByText(/Answer it there/);
     expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
   });
 
   it('through ToolCard with no known session folder, an absolute path cannot match a relative one — no buttons', async () => {
     await termWith('nocwd', WRITE_HELLO);
     mount('nocwd', writeTool('/tmp/plan-e2e/a1/hello.txt'));
-    await screen.findByText(/Answer it there, or dismiss this/);
+    await screen.findByText(/Answer it there/);
     expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
   });
 
@@ -287,7 +287,7 @@ describe('a kept card that is not a plan', () => {
     // B's prompt (Write hello.txt). A's "Yes" must not be able to approve B.
     await termWith('next', WRITE_HELLO);
     mountKept('next', '/tmp/plan-e2e/a1/a.txt');
-    await screen.findByText(/Answer it there, or dismiss this/);
+    await screen.findByText(/Answer it there/);
     expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'No' })).toBeNull();
   });
@@ -306,7 +306,7 @@ describe('a kept card that is not a plan', () => {
   it('an AskUserQuestion kept card gets Dismiss only — no rows are guessed', async () => {
     await termWith('ask', ' Pick one\n ❯ 1. Red\n   2. Blue\n');
     mount('ask', planTool({ toolName: 'AskUserQuestion', input: { questions: [{ question: 'Pick one', header: 'Q', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] }] }, requestId: undefined, expired: true } as Partial<ToolCallState>));
-    await screen.findByRole('button', { name: 'I answered in the terminal' });
+    await screen.findByRole('button', { name: 'Close this card' });
     expect(screen.queryByRole('button', { name: 'Red' })).toBeNull();
   });
 });

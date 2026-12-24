@@ -10,8 +10,10 @@ import { AskButton, AskCommand, AskFrame } from '../ask-card/AskCard';
  * the app's own: a command can set sudo's prompt to anything, so it is never shown, and the
  * command line comes from the real sudo process. No Skip; the chat's Stop backs out.
  */
-export function AdminPasswordPrompt({ ask, aside, onSubmit }: {
+export function AdminPasswordPrompt({ ask, asker, aside, onSubmit }: {
   ask: PasswordAsk;
+  /** The specialist whose command it is. */
+  asker?: string;
   /** "1 of 3" when other requests wait behind it. */
   aside?: string;
   /** Rejects when the password did not get through. */
@@ -50,7 +52,7 @@ export function AdminPasswordPrompt({ ask, aside, onSubmit }: {
   const wrong = typeof ask.triesLeft === 'number';
   const why = (
     <div className="space-y-2">
-      <p>To run this with full control of your computer:</p>
+      <p>{asker ? `${asker} is asking. ` : ''}To run this with full control of your computer:</p>
       {/* A script asking for admin partway is the shape of an attack, so who asks stands out. */}
       {ask.via && (
         <Callout tone="info" compact title={`Asked partway through ${ask.via}`}>

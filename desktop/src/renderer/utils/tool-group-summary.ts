@@ -393,6 +393,17 @@ export function toolActionLabel(toolName: string, active: boolean, failed = fals
   return capitalize(active ? phrasing.active(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
 }
 
+/** Where dropping "ing" is not enough. */
+const PLAIN_VERB: Record<string, string> = {
+  running: 'run', putting: 'put', setting: 'set', stopping: 'stop', using: 'use', writing: 'write', creating: 'create',
+  replacing: 'replace', messaging: 'message', resuming: 'resume', changing: 'change', updating: 'update', making: 'make',
+};
+
+/** "run a command", for "Wren wants to …". */
+export function toolWantLabel(toolName: string): string {
+  return phrasingFor(toolName).active(1).replace(/^[a-z]+ing\b/, (verb) => PLAIN_VERB[verb] ?? verb.slice(0, -3));
+}
+
 // Same rule (tool-outcome.ts) as the group icon, so they never disagree.
 const isRunning = (t: ToolCallState): boolean => toolOutcome(t) === 'running';
 const isDone = (t: ToolCallState): boolean => toolOutcome(t) === 'completed';

@@ -6,14 +6,12 @@ import { BackIcon } from '../Icons';
 import { isTypingTarget, isInteractiveTarget, keepTypedTextOnEsc } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
-import { useCompactSurface } from '../../state/compact-surface-context';
 import { useAskQueuePlace } from '../ask-card/queue-context';
-import { AskQuestionCompact } from '../AskQuestionCompact';
-import { normalizeQuestions, OTHER, OWN_WORDS } from '../ask-question-normalize';
+import { normalizeQuestions, OWN_WORDS } from '../ask-question-normalize';
 import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond';
 
 // The answers go back through `updatedInput`. Words typed with nothing picked ARE the answer; typed beside a single
-// pick they ride along as a note; with several picks allowed they join the list, except in the small window's note box. OTHER never reaches the model.
+// pick they ride along as a note; with several picks allowed they join the list.
 
 export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFailed }: {
   tool: ToolCallState;
@@ -43,14 +41,11 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   const unconfirmed = failure !== null;
   const [focusedOption, setFocusedOption] = useState(0);
-  // The buddy's small window draws this card one question at a time (AskQuestionCompact).
-  const compact = useCompactSurface();
 
-  // The buddy's "Other" chip needs words too: the model never receives an empty answer.
   const answered = (qi: number) => {
     const key = keyFor(questions[qi].question, qi);
     const sel = answers[key];
-    return sel?.has(OTHER) || !sel?.size ? !!(text[key] ?? '').trim() : true;
+    return !!sel?.size || !!(text[key] ?? '').trim();
   };
   const allAnswered = questions.every((_q, qi) => answered(qi));
 
@@ -66,23 +61,15 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
         // A second press takes the pick back, so the typed words can stand alone.
         const had = next.has(label);
         next.clear();
-        if (!had || label === OTHER) next.add(label);
+        if (!had) next.add(label);
       }
       return { ...prev, [key]: next };
     });
-    // Picking Other is an invitation to type — put the cursor in the box so the
-    // user doesn't have to click twice. (Deselecting Other leaves focus alone.)
-    if (label === OTHER) {
-      requestAnimationFrame(() => textRefs.current[key]?.focus());
-    }
   }, []);
 
   const handleSubmit = useCallback(async () => {
     if (!allAnswered || responding) return;
-    // Build answers object: question text → "Label" or "Label1, Label2". When
-    // Other is selected the typed text takes its place in the list (so a
-    // multi-select can be "Charts, my own idea"); when it is NOT selected the
-    // typed text becomes a note that rides alongside the choice.
+    // Question text → "Label" or "Label1, Label2".
     const answersObj: Record<string, string> = {};
     const notesObj: Record<string, string> = {};
     // Claude Code's own AskUserQuestion input carries free-text notes as
@@ -97,9 +84,9 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
       const key = keyFor(q.question, qi);
       const sel = answers[key] ?? new Set<string>();
       const typed = (text[key] ?? '').trim();
-      const labels = Array.from(sel).filter((l) => l !== OTHER);
+      const labels = Array.from(sel);
       const apart = sendApart ? { picked: [...labels], ...(typed ? { typed } : {}) } : {};
-      const own = sel.has(OTHER) || labels.length === 0 || (q.multiSelect && !compact);
+      const own = labels.length === 0 || q.multiSelect;
       if (own && typed) labels.push(typed);
       answersObj[q.question] = labels.join(', ');
       orderedAnswers.push({ answer: labels.join(', '), ...(!own && typed ? { note: typed } : {}), ...apart });
@@ -122,7 +109,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
         },
       },
     }));
-  }, [allAnswered, responding, questions, answers, text, requestId, isNative, compact, respond]);
+  }, [allAnswered, responding, questions, answers, text, requestId, isNative, respond]);
 
   const handleDeny = useCallback(async () => {
     await respond(() => window.claude.session.respondToPermission(requestId, { decision: { behavior: 'deny' } }));
@@ -134,7 +121,7 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   const goTo = (next: number) => { setPage(next); setFocusedOption(0); };
   const next = () => { if (last) void handleSubmit(); else if (answered(at)) goTo(at + 1); };
   // Only the page on show: a key must never answer a question that is not drawn.
-  const shown = compact ? [...q.options.map((o) => o.label), OTHER] : q.options.map((o) => o.label);
+  const shown = q.options.map((o) => o.label);
   const optionCount = shown.length;
   const act = useRef({ next, shown });
   act.current = { next, shown };
@@ -181,18 +168,6 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [responding, keysLive, focusedOption, optionCount, key, q.multiSelect, handleSelect, popupOpen, place]);
-
-  if (compact) {
-    // The buddy's small window: the same answers through a smaller drawing (AskQuestionCompact.tsx says why).
-    return (
-      <AskQuestionCompact
-        questions={questions} keyFor={keyFor} answers={answers} text={text} setText={setText} textRefs={textRefs}
-        responding={responding} unconfirmed={unconfirmed} focusedOption={focusedOption} allAnswered={allAnswered}
-        page={at} onPage={goTo} asker={asker} count={place.count}
-        onSelect={handleSelect} onSubmit={handleSubmit} onDeny={handleDeny} onFocusOption={setFocusedOption}
-      />
-    );
-  }
 
   const picked = answers[key];
   return (

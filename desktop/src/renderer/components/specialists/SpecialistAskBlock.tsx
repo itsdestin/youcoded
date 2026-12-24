@@ -31,10 +31,10 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
   if (segment.passwordAsk) {
     const ask = segment.passwordAsk;
     return (
-      <div data-testid="nested-ask" className={compact ? 'nested-ask space-y-1' : 'nested-ask px-2.5 pb-2.5'}>
-        {compact && leading}
+      <div data-testid="nested-ask" className={compact ? 'nested-ask' : 'nested-ask px-2.5 pb-2.5'}>
         <AdminPasswordPrompt
           ask={ask}
+          asker={specialistName}
           onSubmit={async (password) => {
             const requestId = ask.requestId;
             const ok = await window.claude.native.submitAdminPassword(requestId, password);

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // What a request card must still say or do in its less common forms.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ModelMessage } from 'ai';
 import { recentActions } from '../src/main/harness/auto-check-context';
 import { declinedResult } from '../src/shared/declined-result';
 import { splitIntoBubbles } from '../src/renderer/components/AssistantTurnBubble';
 import { AskQueueProvider } from '../src/renderer/components/ask-card/queue-context';
+import { askLine } from '../src/renderer/components/tool-card/tool-display';
 import ToolCard from '../src/renderer/components/ToolCard';
 import PromptCard from '../src/renderer/components/PromptCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
@@ -88,28 +89,17 @@ describe('questions', () => {
     expect(screen.getAllByRole('radio')[0].getAttribute('aria-checked')).toBe('true');
   });
 
-  it('the small window says how many wait, and taking a pick back stays on the question', () => {
-    vi.useFakeTimers();
+  it('the small window draws the same form', () => {
     show(question(false), { compact: true, count: '1 of 2' });
-    expect(screen.getByText('Request 1 of 2.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'One' }));
-    act(() => { vi.runAllTimers(); });
-    expect(screen.getByText('Then?')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'One' }));
-    act(() => { vi.runAllTimers(); });
-    expect(screen.getByText('Which?')).toBeTruthy();
-    vi.useRealTimers();
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['One', 'Two']);
+    expect(screen.getByRole('textbox', { name: 'Something else…' })).toBeTruthy();
+    expect(screen.getAllByText('1 of 2')).toHaveLength(2);
   });
+});
 
-  it('a note in the small window is a note, not another pick', async () => {
-    show(question(true), { compact: true });
-    fireEvent.click(screen.getByRole('button', { name: 'One' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Note' }));
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'only on Mondays' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
-    expect(respond.mock.calls[0][1].decision.updatedInput).toMatchObject({ answers: { 'Which?': 'One' }, notes: { 'Which?': 'only on Mondays' } });
-  });
+it.each([
+  ['Bash', 'run a command'], ['Edit', 'edit a file'], ['Write', 'create a file'], ['WebFetch', 'open a webpage'], ['WebSearch', 'search the web'],
+  ['mcp__gmail__send', 'use Gmail'], ['SomethingNew', 'use a tool'],
+])('a specialist asking for %s wants to %s', (name, wanted) => {
+  expect(askLine('Wren', tool({ toolName: name })).wants).toBe(`Wren wants to ${wanted}`);
 });
