@@ -209,3 +209,12 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     expect(await A.svc.isOpenClosed(CHAT, 'some-open')).toBe(true);
   }, 360_000);
 });
+
+// Who runs a chat is said by the computer: once it has started one, no view from elsewhere may still name another device (the footer's device chip).
+it('a start the window made ends the views of that chat at once, without waiting for the session to say anything', async () => {
+  const { A } = await setup();
+  const closed: Array<[string, string | undefined]> = [];
+  bindMeshWatcher({ show: async () => ({ ok: false, reason: 'none' }), close: () => undefined, closeWatchesOf: (chat, focus) => { closed.push([chat, focus]); } });
+  await A.svc.sessionAppeared(CHAT);
+  expect(closed).toContainEqual([CHAT, APP_SESSION]);
+}, 120_000);

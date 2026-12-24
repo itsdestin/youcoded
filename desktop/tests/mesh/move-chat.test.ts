@@ -61,6 +61,16 @@ const settle = async <T>(p: Promise<T>, ms = 40_000): Promise<T> => { const r = 
 const two = (): { w: World; a: ChatMover; b: ChatMover } => { const w = new World(); return { w, a: w.add(A), b: w.add(B) }; };
 
 describe('moving a chat to another device', () => {
+  it('a question that gets no answer is written down on both devices, so the two logs say which side lost it', async () => {
+    const { w, a } = two();
+    let dropped = false;
+    w.drop.push((kind) => { if (kind !== 'move.answer' || dropped) return false; dropped = true; return true; });
+    expect(await settle(a.move(B, CHAT))).toEqual({ ok: true });
+    const lines = w.logs.map((l) => l.split(' ')[0]);
+    expect(lines).toEqual(expect.arrayContaining(['move-ask-unanswered', 'move-ask-answered-late', 'move-ask-heard', 'move-ask-answer']));
+    expect(w.logs.find((l) => l.startsWith('move-ask-unanswered'))).toContain('"role":"ready","ms":1000,"unanswered":1');
+    expect(w.logs.some((l) => l.startsWith('move-ask-heard') && l.includes('"state":"answered"'))).toBe(true);
+  });
   it('closes the program, reads to the end, asks again for those lines, writes the hand-over and only then starts the new one', async () => {
     const { w, a } = two();
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: true });

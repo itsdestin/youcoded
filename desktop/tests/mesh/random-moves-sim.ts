@@ -277,7 +277,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     hasSession: (chat) => chat === CHAT && !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => (native ? 'p' : null),
     nativeBinding: async (model: string, provider: string) => ({ providerId: provider, modelId: model }),
     canStart: async () => {
-      const h = names.find((x) => app[x].fault === 'answers-first' && app[x].open);
+      // (only once that device holds the chat: the get-ready ask before it also lands here, while a reply may still be writing, and no program answers a second message then)
+      const h = names.find((x) => app[x].fault === 'answers-first' && app[x].open && dev[x].svc.sendHeld(CHAT) !== null);
       if (h) { app[h].fault = null; await lastWords(h, app[h].file!); await as(h, () => dev[h].svc.chatFeedPoke()); }
       return here()?.fault === 'refuse' ? 'project-missing' : here()?.fault === 'no-model' ? 'model-missing' : null;
     },

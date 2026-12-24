@@ -24,7 +24,7 @@ export function fileOpenStore(file: () => string, failed: (cause: unknown) => vo
   let saving = read;
   const save = (): void => {
     saving = saving.then(async () => {
-      try { const to = file(); await fs.promises.writeFile(`${to}.tmp`, JSON.stringify(Object.fromEntries(all))); await fs.promises.rename(`${to}.tmp`, to); } catch (cause) { failed(cause); }
+      try { const to = file(); const tmp = `${to}.${process.pid}.tmp`; await fs.promises.writeFile(tmp, JSON.stringify(Object.fromEntries(all))); await fs.promises.rename(tmp, to); } catch (cause) { failed(cause); }
     });
   };
   return {

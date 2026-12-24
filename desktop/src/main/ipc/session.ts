@@ -144,7 +144,6 @@ async function closeSession(sessionId: string, userClose: boolean, only?: 'view'
   const chat = !ui ? null : watchedVersion ? ui.chatOfVersion(watchedVersion) : meshHost()?.chatIdForSession(sessionId) ?? null;
   const instance = !ui ? null : watched ? w!.instanceOf(sessionId) : meshHost()?.instanceOf?.(sessionId) ?? null;
   const said = watched ? w!.saidOf?.(sessionId) : undefined;   // (read before the view is closed)
-  let closed: boolean;
   // WHY (review): a watch tab whose open is not known would close without telling anyone, and the chat would stay open on the device running it. The running device is asked to close its current open itself.
   if (watched && ui && chat && !instance) {
     const r = await w!.call(sessionId, 'mesh:close-chat', {});
@@ -153,10 +152,13 @@ async function closeSession(sessionId: string, userClose: boolean, only?: 'view'
   }
   // WHY every close and not only the person's: this is the only door that closes a moved chat's leftover tab (the hand-over itself ends sessions without it), and its pending open must stop with it
   if (!(only === 'running' && remoteChats()?.owns(sessionId))) activeMeshUi()?.tabClosed?.(sessionId);
-  if (watched) { w!.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
+  const ending = watched ? (w!.close(sessionId), Promise.resolve(true)) : ops().destroySession(sessionId);
+  // WHY noted now and not after the program has ended: a move under way for this chat must find the close before it decides anything, and a program can be slow to end.
+  const told = ui && chat && instance ? ui.userClosedChat(chat, instance, said).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' })) : null;
+  const closed = await ending;
   // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
   log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);
-  if (closed && ui && chat && instance) await ui.userClosedChat(chat, instance, said).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
+  await told;
   return closed;
 }
 

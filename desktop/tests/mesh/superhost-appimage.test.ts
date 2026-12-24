@@ -285,7 +285,8 @@ describe('setup puts the super-host copy in place', () => {
     const b = await box();
     b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
     b.update('2.0.0'); b.start();
-    b.up(119); b.stop('success', 'killed', 'TERM');
+    // (well short of the two minutes: the script reads the real running time, which moves on while a busy machine gets to the stop)
+    b.up(60); b.stop('success', 'killed', 'TERM');
     expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 1.0.0');
     b.start(); b.up(121); b.stop('success', 'killed', 'TERM');
     expect(fs.readFileSync(`${b.l.target}.prev`, 'utf8')).toContain('echo 2.0.0');

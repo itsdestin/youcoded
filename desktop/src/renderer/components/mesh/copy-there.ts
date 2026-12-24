@@ -10,7 +10,7 @@ export async function followCopyThere(a: { chat: string; to: string; name: strin
   for (;;) {
     await new Promise<void>((r) => setTimeout(r, a.pollMs ?? 2000));
     if (!getCopy(a.chat)) return false;   // the person pressed Stop or Dismiss
-    const r = await window.claude.mesh?.fetchProject?.({ chatId: a.chat, to: a.to, status: true }).catch(() => undefined);
+    const r = await window.claude.mesh?.fetchProject?.({ chatId: a.chat, to: a.to, status: true }).catch(() => undefined /* benign: asked again on the next pass */);
     const e = r?.ok ? r.event : undefined;
     if (!e) continue;   // no answer: the other device may be off for a moment; the copy carries on there
     noteCopyEvent({ ...e, chat: a.chat });

@@ -580,8 +580,11 @@ if (r.state === 'sent') {
     e.off();
     e.proxy.close();
     // WHY no end-of-tab event when the replacement has the SAME id (a native chat keeps one id on every device): the window has one tab under that id, now the local session's, and ending "the watch tab" removed it. It only stops being a watched one.
-    if (focusSessionId === sessionId) { for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed' }]); return; }
+    // (`inDoubt`: a send the other device never confirmed is still said to be in doubt)
+    if (focusSessionId === sessionId) { for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed', ...(e.unconfirmed.size > 0 ? { inDoubt: [...e.unconfirmed.values()].map((u) => u.sendId) } : {}) }]); return; }
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, focusSessionId ? [sessionId, 0, focusSessionId] : [sessionId, 0]);
+    // WHY said here too: a window's record of who runs a chat (watch-state.ts) outlives the tab. A built-in chat started here later has this same id and was still named after the other device. After the destroy, so no tab is refilled.
+    if (!focusSessionId) for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), state: 'closed' }]);
   }
   /**
    * This device now runs the chat itself: each watch tab of it is replaced by the local session `focusSessionId` (one chat, one tab). The window gets the close WITH that session named, so it keeps the same chat selected and
@@ -595,7 +598,8 @@ if (r.state === 'sent') {
   closeWatchesOf(chatId: string, focusSessionId?: string): void {
     for (const e of [...this.#by.values()]) {
       if (this.#d.chatOfVersion?.(e.version) !== chatId) continue;
-      if (e.unconfirmed.size > 0) { this.#d.info?.('left a watch tab of a chat that now runs here open: a message in it is still waiting to be confirmed'); continue; }
+      // (not so for a view with the running session's own id: that is one tab, and a view left on it names the other device and takes what is typed there)
+      if (e.unconfirmed.size > 0 && e.sessionId !== focusSessionId) { this.#d.info?.('left a watch tab of a chat that now runs here open: a message in it is still waiting to be confirmed'); continue; }
       this.#d.info?.('replacing the watch tab of a chat that now runs here');
       this.close(e.sessionId, focusSessionId);
     }
