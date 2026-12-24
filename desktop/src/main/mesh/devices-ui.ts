@@ -531,11 +531,7 @@ export class MeshDevicesUi {
     // WHY logged (two-computer run 19r): a tester's presses "did nothing" and nothing recorded whether the app ever got them. No chat words, no ids.
     if (req.startedSession !== undefined) return this.continueHereNow(req);
     log('INFO', 'Mesh', 'continue-here pressed');
-    const chat = req.chatId ?? (/^[0-9a-f]{2,128}$/.test(req.version ?? '') ? this.#svc.chatOfVersion(req.version!) : null);
-    const undo = chat && (req.binding || req.model) ? await this.#svc.choiceUndo?.(chat) : undefined;
     const r = await this.continueHereNow(req);
-    // WHY: a pick is saved only for a chat that goes on to run; a question still to be asked carries it again
-    if (!r.ok && r.failure.reason !== 'chat-arriving') await undo?.();
     log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }) });
     return r;
   }
@@ -557,19 +553,21 @@ export class MeshDevicesUi {
     if (!chatId) return fail('chat-not-found');
     if (svc.chatNeedsUpdate?.(chatId)) return fail('update-needed');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
-    // a model picked here is kept for this chat, so the questions that follow are asked and answered about it
+    // a model picked here answers the questions below; it is saved only once the chat is here to run (`keep`), so every try carries it
     const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
     const builtIn = byKind(kindOfChatId(chatId), { 'claude-code': false, native: true, antigravity: false });
     const alias = !builtIn && plainModel(req.model) ? req.model : undefined;
-    if (pick && builtIn) await svc.chooseModel(chatId, pick);
-    else if (alias) await svc.chooseModel(chatId, { modelId: alias });
+    const wanted = pick && builtIn ? { model: pick.modelId, provider: pick.providerId } : alias ? { model: alias, provider: null } : undefined;
+    const keep = async (): Promise<void> => { if (wanted) await svc.chooseModel(chatId!, { modelId: wanted.model, ...(wanted.provider ? { providerId: wanted.provider } : {}) }); };
     // WHY a chat with nothing said is moved by the engine and started by it: there is no file for the window's own resume to open
     if (await svc.nothingSaid?.(chatId)) {
       // WHY asked first: the folder such a chat works in is known only to the device that has it open, and arrives with its answer
       await svc.moveChatTo(svc.status().deviceId, chatId, true);
       const listed = (await svc.chats()).find((r) => r.chatId === chatId);
       if (req.talkOnly !== true && listed && await svc.projectNeedsSync(listed) && !(await svc.projectAnswered(chatId))) return fail('project-missing');
-      return this.moveEmptyHere(req, chatId, pick?.modelId ?? alias, pick?.providerId);
+      const moved = await this.moveEmptyHere(req, chatId, pick?.modelId ?? alias, pick?.providerId);
+      if (moved.ok) await keep();
+      return moved;
     }
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
@@ -582,7 +580,7 @@ export class MeshDevicesUi {
     // WHY before anything moves: a built-in chat whose model this device lacks is asked about while the chat still runs where it was, so Cancel leaves it there; asked before the project, so nothing is copied for a chat that then cannot start
     if (builtIn && before && !before.isThisDevice && (await svc.bindingHere(chatId, pick)).state === 'missing') return fail('model-missing');
     // (the detail tells the window which models to offer)
-    if (!builtIn && before && !before.isThisDevice && await svc.claudeModelMissing?.(chatId)) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
+    if (!builtIn && !alias && before && !before.isThisDevice && await svc.claudeModelMissing?.(chatId)) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
     if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) {
       if (!(await svc.projectAnswered(chatId))) return fail('project-missing');
       req = { ...req, talkOnly: true };   // WHY: answered once; the chat goes on the same way without asking
@@ -592,7 +590,7 @@ export class MeshDevicesUi {
       const listed = (await svc.chats()).find((r) => r.chatId === chatId);
       if (listed && await svc.projectNeedsSync(listed) && !(await svc.projectAnswered(chatId))) return fail('project-missing');
     }
-    if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
+    if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId, wanted); if (why) return fail(why); }
     // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
     // (a repeat press, or the screen asking again while the chat arrives, finds it already here and keeps what the first one saw)
     if (before && !before.isThisDevice && before.deviceName) this.#filesOn.set(chatId, before.deviceName);
@@ -633,6 +631,7 @@ export class MeshDevicesUi {
     if (svc.closedSince?.(chatId, svc.pressBegan?.(chatId, req.press))) return { ok: false, failure: { reason: 'cancelled' } };
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
+    await keep();
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
     // WHY the followed file first: a chat already this device's may have been written into a newer file since it was placed (service.ts sessionIdOf)
     const sessionId = svc.placedSessionOf(chatId) ?? (st && 'beside' in st && st.beside ? st.beside.sessionId : idPart);
