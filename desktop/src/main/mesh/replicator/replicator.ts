@@ -50,7 +50,7 @@ import { IdMap, incarnationId, MAX_INCARNATIONS, type Probe } from './idmap';
 import { askIntro, dropReassembly, receiveLines, restartPoint, sendNak } from './receive';
 import { checkRepair, onCorruptRead, retireAndRecopy } from './repair';
 import { isSelfForkToken, selfForkToken, type SelfForkJournal } from './selffork';
-import { onAck, onWant, pushNew } from './serve';
+import { endSession, onAck, onWant, pushNew } from './serve';
 import { SignedHeads } from './signed-heads';
 import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, KIND_SUM, KIND_WANT, parseAckBody, parseHeadsBody, parseIntrosBody, introsBodyOf, MAX_INTROS_PER_FRAME, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, REPLICATOR_KINDS, sumBody, wantBodyOf, type AdvertisedState, type HeadEntry, type NakBody, type HeadsBody } from './wire';
 
@@ -693,7 +693,7 @@ export class Replicator {
     this.#discovery?.cancel();
     this.#gateTimer?.cancel();
     this.#scrub?.cancel();
-    for (const s of this.#ctx.sessions.values()) s.timer?.cancel();
+    for (const s of this.#ctx.sessions.values()) endSession(s);
     this.#ctx.sessions.clear();
     this.#ctx.delayedAnswers.clear();                                                      // (answers kept for later are forgotten with the process: the asker asks again)
     for (const r of this.#ctx.runs.values()) r.stall?.cancel();
@@ -711,7 +711,7 @@ export class Replicator {
   /** Connected (or reconnected, or the timer): say what I hold. Drops everything that belonged to the old connection. */
   hello(): void {
     if (this.#stopped) return;
-    for (const s of this.#ctx.sessions.values()) s.timer?.cancel();
+    for (const s of this.#ctx.sessions.values()) endSession(s);
     this.#ctx.sessions.clear(); // WHY: "reconnect: drop all sessions"; the receiver re-asks
     // WHY acks are NOT wiped here any more (review 1, F2): a quiet, in-sync system must still be able to list them. An ack is valid only while the holder's latest heads agree with it (see peerAcks), and `solicitAcks` asks again.
     for (const r of this.#ctx.runs.values()) { r.rewanted.clear(); r.skip.clear(); }

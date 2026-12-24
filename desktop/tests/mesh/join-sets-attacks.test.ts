@@ -84,6 +84,7 @@ describe('r07: a kill before the switch was prepared', () => {
     expect(await W.setIdOf('B')).not.toBe(aSet);
     await W.pair('A', 'B');
     await until(async () => (await W.setIdOf('C')) === aSet, 'the second try goes through', 60_000);
-    expect(W.get('A').status().pendingDevices).not.toContain(b);
+    // (A learns this from B's first signed entry, which can arrive after C has followed)
+    await until(() => !W.get('A').status().pendingDevices.includes(b), 'A stops calling B pending', 60_000);
   }, 200_000);
 });
