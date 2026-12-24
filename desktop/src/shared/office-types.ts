@@ -29,13 +29,16 @@ export interface OfficeVersion {
 
 /** The token and sealed origin of an opened document; frame `${origin}/index.html`. `recoverOffer`: edits kept from last
  *  time for a file that changed since. */
-export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true; readOnly?: true; /** Where a paired phone loads the editor. */ phone?: { port: number; key: string } } | { ok: false; message: string };
+export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true; readOnly?: true;
+  /** A paired phone: the computer's port that serves this document's editor. remote-office.ts turns it into `origin` and `key`. */
+  phone?: { port: number; key: string }; key?: string } | { ok: false; message: string };
 
 export interface OfficeStatus {
   /** False when this build carries no Office add-on (e.g. a platform without a bundle yet). */
   available: boolean;
-  /** TRIAL: where a phone fetches the editor ahead of time. */
+  /** A paired phone: where it can fetch the editor ahead of time (remote-office.ts makes the address of the port). */
   phonePort?: number | null;
+  editorOrigin?: string;
   recent: OfficeFile[];
   /** Office files in the project of the focused conversation. partial: the list is not all of them — still being
    *  read (ask again), or cut because the project is too large. */

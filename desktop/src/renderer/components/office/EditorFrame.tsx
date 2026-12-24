@@ -69,7 +69,7 @@ export const autosaveDelay = (handOverMs: number) =>
   Math.min(AUTOSAVE_MAX_DELAY_MS, Math.max(AUTOSAVE_DELAY_MS, Math.round(handOverMs * AUTOSAVE_FREEZE_FACTOR)));
 /** The longest a closing tab waits for its last save. Main still drains a save it already has. */
 const CLOSE_SAVE_WAIT_MS = 5_000;
-/** TRIAL, phone: how long a save may ride out a slow or dropped connection. */
+/** Phone: how long a save may ride out a slow or dropped connection. */
 const PHONE_SAVE_WAIT_MS = 120_000;
 /** Safe to send twice: each replaces what it wrote before. */
 const RESENDABLE = new Set(['write_editor_bin', 'save_file', 'open_file']);
@@ -403,7 +403,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if ((s.dirty || s.failed) && !s.saving && !s.requested) requestSave();
     });
   };
-  // TRIAL, phone: a half-typed cell is no change yet, so the editor finishes it before the flush judges.
+  // Phone: a half-typed cell is no change yet, so the editor finishes it before the flush judges.
   const phoneFlush = async (capMs?: number): Promise<FlushResult> => {
     if (!isRemoteMode()) return flush(capMs);
     const say = () => { if (mountedRef.current) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
@@ -513,9 +513,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         noteRecoverOffer(file.path, r.recoverOffer === true);
         if (r.readOnly) markNote(file.path, READ_ONLY, { stay: true });
         else if (saveStateFor(file.path).note === READ_ONLY) clearNote(file.path); // made writable since
-        setOpened(r.phone
-          ? { token: r.token, origin: `${window.location.protocol}//${window.location.hostname}:${r.phone.port}`, key: r.phone.key }
-          : { token: r.token, origin: r.origin });
+        setOpened({ token: r.token, origin: r.origin, key: r.key });
       };
       // Give back this share. An Office tab keeps the file: bring it forward.
       const giveWay = (keep: string | null) => {

@@ -37,6 +37,7 @@ import { openTab } from './utils/open-tab';
 import { setThemeFilesBase } from './themes/theme-file-address';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
+import { officeAtHost } from './remote-office';
 import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
 import type { SharedFile, SharedIn } from './hooks/use-shared-into-app';
@@ -2147,6 +2148,7 @@ export function installShim(): void {
     // Desktop only. Members still invoke, so the call is refused rather than "not a function".
     office: {
       ...shared.office,
+      ...officeAtHost(shared.office, () => (targetUrl ? new URL(targetUrl).hostname : location.hostname)),
       onChanged: subscribe('office:changed'),
     },
     // Literal 'project:*' strings are required by the IPC parity test.

@@ -1,4 +1,4 @@
-// Office's channels in the table (main/ipc/office.ts): one entry each, computer only, and the modules that serve them
+// Office's channels in the table (main/ipc/office.ts): one entry each, and the modules that serve them
 // (registered through `officeIpc`) get the same positional arguments and window they got from ipcMain before the move.
 import { describe, it, expect, vi } from 'vitest';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
@@ -8,17 +8,54 @@ const office = CHANNEL_TABLE.filter((d) => d.name.startsWith('office:'));
 const ctx = (extra: any = {}): any => ({ door: 'desktop', runtime: null, broadcast: vi.fn(), sender: { id: 7 }, ...extra });
 
 describe('the office:* channels', () => {
-  it('are the eighteen Office channels, all computer-only; a phone is refused before any handler runs', async () => {
+  it('are the eighteen Office channels; a phone may only open, edit and close a file, and the rest are refused before any handler runs', async () => {
     expect(office.map((d) => d.name).sort()).toEqual([
       'office:close', 'office:comments-answer', 'office:comments-changed', 'office:create', 'office:dismiss', 'office:duplicate', 'office:forget-recent', 'office:invoke',
       'office:journal-done', 'office:open', 'office:other-unsaved', 'office:pick', 'office:proceed', 'office:rename', 'office:restore',
       'office:save-copy', 'office:status', 'office:versions',
     ]);
-    expect(office.every((d) => d.desktopOnly)).toBe(true);
-    const handler = vi.fn(); officeIpc.removeHandler('office:open'); officeIpc.handle('office:open', handler);
-    expect(await serveRemoteChannel(findChannel('office:open')!, { path: '/x.docx' }, { door: 'remote', runtime: null, broadcast: vi.fn() } as any))
-      .toEqual({ reply: true, payload: { ok: false, error: "This feature isn't available over remote access yet (office:open).", unsupported: true } });
+    expect(office.filter((d) => !d.desktopOnly).map((d) => d.name).sort()).toEqual(['office:close', 'office:invoke', 'office:open', 'office:status']);
+    const handler = vi.fn(); officeIpc.removeHandler('office:rename'); officeIpc.handle('office:rename', handler);
+    expect(await serveRemoteChannel(findChannel('office:rename')!, { path: '/x.docx', newName: 'y.docx' }, { door: 'remote', runtime: null, broadcast: vi.fn() } as any))
+      .toEqual({ reply: true, payload: { ok: false, error: "This feature isn't available over remote access yet (office:rename).", unsupported: true } });
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  describe('from a phone', () => {
+    const phone = { id: -1 };
+    const doors = { ready: vi.fn(async () => 9920), open: vi.fn(async (): Promise<{ port: number; key: string } | null> => ({ port: 9920, key: 'k' })) };
+    const remote = { door: 'remote', runtime: null, broadcast: vi.fn(), remote: { office: () => ({ sender: phone, doors, device: 'd', peer: '100.64.0.9' }) } } as any;
+    const serve = (name: string, payload: unknown) => serveRemoteChannel(findChannel(name)!, payload as any, remote);
+    const hear = (name: string, answer: unknown) => { const h = vi.fn(async () => answer); officeIpc.removeHandler(name); officeIpc.handle(name, h); return h; };
+
+    it('opens a file as a window of its own, with the address its editor is served at', async () => {
+      const h = hear('office:open', { ok: true, token: 't', origin: 'office://t' });
+      expect(await serve('office:open', { path: '/work/Plan.docx' })).toMatchObject({ payload: { ok: true, phone: { port: 9920, key: 'k' } } });
+      expect(h).toHaveBeenCalledWith({ sender: phone }, '/work/Plan.docx');
+      expect(doors.open).toHaveBeenCalledWith({ token: 't', file: '/work/Plan.docx', device: 'd', peer: '100.64.0.9' });
+    });
+
+    it('gives the document back when no port is free, rather than leave it open unseen', async () => {
+      hear('office:open', { ok: true, token: 't', origin: 'office://t' });
+      const close = hear('office:close', undefined);
+      doors.open.mockResolvedValueOnce(null);
+      expect(await serve('office:open', { path: '/work/Plan.docx' })).toMatchObject({ payload: { ok: false } });
+      expect(close).toHaveBeenCalledWith({ sender: phone }, 't');
+    });
+
+    it('never opens a password or key file', async () => {
+      const h = hear('office:open', { ok: true });
+      expect(await serve('office:open', { path: `${process.env.HOME}/.ssh/id_rsa` })).toMatchObject({ payload: { ok: false } });
+      expect(h).not.toHaveBeenCalled();
+    });
+
+    it('is refused anything that opens a dialog on the computer', async () => {
+      const h = hear('office:invoke', 'ok');
+      for (const cmd of ['open_dialog', 'save_dialog', 'save_file_as', 'print_document']) await serve('office:invoke', { token: 't', cmd, args: {} }).catch(() => {});
+      expect(h).not.toHaveBeenCalled();
+      await serve('office:invoke', { token: 't', cmd: 'save_file', args: {} });
+      expect(h).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('a request reaches the module that registered it with the calling window and the old positional arguments', async () => {

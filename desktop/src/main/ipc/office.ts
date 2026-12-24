@@ -5,8 +5,6 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 import { IPC } from '../../shared/backend-contract';
 import type { MainChannelCtx } from './channel-def';
 import { isPhoneDeniedFile } from '../phone-read-deny';
-import { openPhoneDoor, readyPhoneDoor } from '../office/office-phone-door';
-import { getOfficeSessions } from '../office/office-session-registry';
 
 type Listener = (event: { sender: any }, ...args: any[]) => unknown;
 const handlers = new Map<string, Listener>();
@@ -42,7 +40,7 @@ function tell(channel: string, event: { sender: unknown }, ...args: unknown[]): 
   for (const l of [...(listeners.get(channel) ?? [])]) l(event as { sender: any }, ...args);
 }
 
-// TRIAL: a paired phone stands in as a window of its own.
+// A paired phone is a window of its own to the Office modules.
 const from = (ctx: MainChannelCtx): { sender: unknown } => ({ sender: ctx.remote?.office?.().sender ?? ctx.sender });
 /** These open a dialog on the computer, where a phone's owner cannot see it. */
 const COMPUTER_ONLY = new Set(['open_dialog', 'save_dialog', 'save_file_as', 'print_document', 'save_editor_settings']);
@@ -51,7 +49,7 @@ export const officeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.OFFICE_STATUS, kind: 'handle', handler: async ({ projectRoot }, ctx) => {
     const status = await ask(IPC.OFFICE_STATUS, from(ctx), projectRoot) as any;
     const at = ctx.remote?.office?.();
-    return at && status?.available ? { ...status, phonePort: await readyPhoneDoor(at) } : status;
+    return at && status?.available ? { ...status, phonePort: await at.doors.ready() } : status;
   } }),
   defineChannel({ name: IPC.OFFICE_CREATE, kind: 'handle', desktopOnly: true, handler: ({ kind, projectRoot }, ctx) => ask(IPC.OFFICE_CREATE, { sender: ctx.sender }, kind, projectRoot) as any }),
   defineChannel({ name: IPC.OFFICE_PICK, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => ask(IPC.OFFICE_PICK, { sender: ctx.sender }) as any }),
@@ -61,7 +59,10 @@ export const officeChannels: MainChannelDef[] = [
       const opened = await ask(IPC.OFFICE_OPEN, from(ctx), path) as any;
       const at = ctx.remote?.office?.();
       if (!at || !opened?.ok) return opened;
-      return { ...opened, phone: await openPhoneDoor(opened.token, path, at, (t) => !!getOfficeSessions()?.get(t)) };
+      const phone = await at.doors.open({ token: opened.token, file: path, device: at.device, peer: at.peer });
+      if (phone) return { ...opened, phone };
+      await ask(IPC.OFFICE_CLOSE, from(ctx), opened.token);
+      return { ok: false as const, message: 'Too many documents are open on your phone. Close one and try again.' };
     } }),
   defineChannel({ name: IPC.OFFICE_INVOKE, kind: 'handle', handler: ({ token, cmd, args }, ctx) => {
     if (ctx.remote && COMPUTER_ONLY.has(String(cmd))) { if (cmd === 'save_editor_settings') return null; throw new Error('This works only on your computer for now.'); }

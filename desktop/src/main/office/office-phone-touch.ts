@@ -1,4 +1,4 @@
-// TRIAL (never merge as is): press-and-hold in the phone's editor. The pages are drawn on a canvas, so the phone has no
+// Press-and-hold in the phone's editor. The pages are drawn on a canvas, so the phone has no
 // text to select there; this drives the editor's own selection and offers Cut, Copy and Paste in place of its desktop menu.
 export const PHONE_TOUCH_SCRIPT = `(function(){
   /* The theme the app sends the editor (office-theme.ts). */

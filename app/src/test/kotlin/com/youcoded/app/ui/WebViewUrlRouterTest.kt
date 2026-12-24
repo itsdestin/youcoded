@@ -181,6 +181,26 @@ class WebViewUrlRouterTest {
         assertEquals(emptyList<String>(), actions.external)
     }
 
+    @Test fun `office - a paired computer's editor loads inside the page only, and nothing near it does`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, { h, p -> h == "100.64.0.9" && p == 9900 })
+        for (ok in listOf("http://100.64.0.9:9920/index.html?k=ab", "http://100.64.0.9:9927/web-apps/apps/documenteditor/main/index.html")) {
+            assertFalse(ok, router.onNavigation(ok, isMainFrame = false, hasGesture = false))
+            assertTrue(ok, router.onNavigation(ok, isMainFrame = true, hasGesture = true))
+        }
+        for (bad in listOf(
+            "http://100.64.0.9:9919/index.html", "http://100.64.0.9:9928/index.html", "http://100.64.0.9:9900/index.html",
+            "http://100.64.0.8:9920/index.html", "https://100.64.0.9:9920/index.html", "http://100.64.0.9:9920@evil.example/index.html",
+            "http://100.64.0.9.evil.example:9920/index.html",
+        )) assertTrue(bad, router.onNavigation(bad, isMainFrame = false, hasGesture = false))
+        assertEquals(emptyList<String>(), actions.external)
+    }
+
+    @Test fun `office - the ports are the ones the computer uses`() {
+        val door = java.io.File("../desktop/src/main/office/office-phone-door.ts").readText()
+        assertTrue(door.contains("PHONE_DOOR_OFFSET = 20;") && door.contains("PHONE_DOOR_COUNT = 8;"))
+    }
+
     @Test fun `a frame inside the page cannot navigate itself out unless it was tapped`() {
         val actions = FakeActions()
         val router = WebViewUrlRouter(actions, paired)
