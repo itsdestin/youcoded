@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
+import { AUTO_NAME_MAX, shortenPathTokens, stripLeadingAttachmentPaths } from '../conversations/naming-core';
 import { nativeStoreSlug } from '../slug-encoding';
 import { AGY_IGNORE, AGY_SET, AGY_SETTINGS, laneEvents, laneSettings, olderLine1, type AgySettings } from './lane-file';
 import type { TranscriptEvent } from '../../shared/types';
@@ -66,6 +67,16 @@ function asHeader(value: unknown, sessionId?: string): AgySessionHeader | null {
   if (typeof h.sessionId !== 'string' || typeof h.cwd !== 'string') return null;
   if (sessionId !== undefined && h.sessionId !== sessionId) return null;
   return { ...h, acpSessionId: typeof h.acpSessionId === 'string' ? h.acpSessionId : null } as AgySessionHeader;
+}
+
+const openingOf = (events: unknown[]): string => {
+  const first = (events as TranscriptEvent[]).find((e) => e.type === 'user-message');
+  return shortenPathTokens(stripLeadingAttachmentPaths(String((first?.data as { text?: unknown } | undefined)?.text ?? ''))).trim().slice(0, AUTO_NAME_MAX);
+};
+/** The chat's title as the file has it now, else the opening words of its first message. `lines` = line 1 first. */
+export function agyName(lines: unknown[]): string | undefined {
+  const header = lines[0] as { title?: unknown } | undefined;
+  return laneSettings(lines).title || (typeof header?.title === 'string' && header.title) || openingOf(laneEvents(lines.slice(1))) || undefined;
 }
 
 export class AgyStore {

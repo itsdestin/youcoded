@@ -22,10 +22,10 @@ import { AgyQuestions } from './questions';
 import { atMost, failureKind } from './helpers';
 import { AgyAppTools, type AttachAppTools } from './app-tools';
 import type { AgyChatTools } from './mcp-calls';
-import { AUTO_NAME_MAX, shortenPathTokens, stripLeadingAttachmentPaths } from '../conversations/naming-core';
 import { AgyModelCache, type AgyModelCacheData } from './model-cache';
 import type { AcpContentBlock, AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
+import { agyName } from './store';
 import type { AgyOrphanGroups } from './orphan-groups';
 import type { AgyUsageReader } from './usage';
 import { agyGroupFor, agyLimitMessage, pruneAgyUsage, type AgyUsage } from '../../shared/agy-usage';
@@ -214,8 +214,7 @@ export class AgyManager {
     const saved = store ? await store.locate(sessionId) : null;
     if (!store || !saved) return {};
     if (saved.title) return { title: saved.title };
-    const first = (await store.eventsIn(saved.path)).find((e) => e.type === 'user-message');
-    const opening = shortenPathTokens(stripLeadingAttachmentPaths(String((first?.data as { text?: unknown } | undefined)?.text ?? ''))).trim().slice(0, AUTO_NAME_MAX);
+    const opening = agyName([saved, ...await store.eventsIn(saved.path)]);
     return opening ? { opening } : {};
   }
 

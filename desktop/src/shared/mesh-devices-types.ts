@@ -246,6 +246,8 @@ export interface MeshChatFact {
   /** True when the title is a person's rename: it then replaces a name saved on this device (the newest human rename wins everywhere). */
   titleIsRename?: boolean;
   cwd: string | null;
+  /** The person's note on the chat. Absent: none. */
+  note?: string;
   lastUsedMs: number | null;
   /** When the newest message was written (its own recorded time), not when it reached this device. Absent until a copy of the chat has one. */
   lastMessageMs?: number | null;

@@ -10,6 +10,25 @@ import type { MeshChatFact } from '../../shared/mesh-devices-types';
 import { defaultProjectFolder } from './transcript-place';
 import { meshKindOf, providerOfKind, byKind } from '../../shared/mesh-chat-kind';
 
+/**
+ * WHAT A ROW CARRIES, and whether two devices read the same. `same`: equal on every device, with or without the chat's file there (all three kinds; tests/mesh/list-parity.test.ts
+ * compares exactly these). Every other entry says why not. A new field of PastSession does not compile until it is placed here.
+ *   name            a person's rename, else the app's automatic title, else the first message (mesh/first-message.ts, each kind's own rule)
+ *   flags, tags     pin and complete; the records bridge writes them where the file is, a row without one takes them from the facts
+ *   note            as above, and filled from the facts where this device's record has none yet
+ *   projectPath     the same project, in whatever folder it is on that computer
+ */
+export const ROW_FIELDS: Record<keyof PastSession, 'same' | 'how the list draws it' | 'about this computer' | 'not sent to other devices'> = {
+  name: 'same', flags: 'same', tags: 'same', note: 'same', projectPath: 'same', lastModified: 'same', provider: 'same',
+  nameIsFallback: 'how the list draws it', mesh: 'how the list draws it',
+  sessionId: 'about this computer', // a chat that moved away and back runs under a second id
+  projectSlug: 'about this computer', device: 'about this computer', missingProject: 'about this computer', notSyncedYet: 'about this computer', open: 'about this computer',
+  size: 'not sent to other devices', // an estimate without the file
+  branch: 'not sent to other devices', created: 'not sent to other devices',
+  harnessId: 'not sent to other devices', // a built-in chat's preset
+  lastUsedModel: 'not sent to other devices', // a Claude model's name does travel
+};
+
 /** A chat this device runs but the mesh has not listed yet (a file the chat feed has not copied): still shown on its own device, so its row says "this device" like the rest. */
 const localFact = (s: PastSession): MeshChatFact => ({
   chatId: `${meshKindOf(s.provider)}:${s.sessionId}`, sessionId: s.sessionId, title: s.name, cwd: s.projectPath || null, lastUsedMs: s.lastModified, model: null,
@@ -42,14 +61,13 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     // WHY a chat that runs HERE also takes the shared title when its own name is only the first message it holds (live run 15): the device that runs a chat listed it by its first prompt while every other device showed the shared title,
     // two names for one chat. A saved topic or rename on this device still wins (nameIsFallback is absent then).
     // WHY only a fallback name is replaced, on either kind of row (review S3): a name the person saved on this device is never overridden
-    // WHY the shared name also wins when it is a PERSON's rename (2026-12-17): a name saved on this device used to block every later rename from another device for good. Every rename of a chat the Mesh knows is written to the Mesh,
-    // so when the Mesh's title is a rename it is the newest one; an automatic title still never replaces a saved name.
-    const named = f.title && (s.nameIsFallback || f.titleIsRename) ? { name: f.title } : {};
+    const named = f.title && (s.nameIsFallback || s.name === 'Untitled' || f.titleIsRename) ? { name: f.title } : {};
+    const noted = f.note && !s.note ? { note: f.note } : {};
     // WHY the message time too when the chat runs here (live run 15): the device that runs a chat shows the same last-message time it publishes, not a second figure from its own file's reading
     // WHY exactly the mesh's figure, not the larger of it and this file's time (live run 16): the same chat must read the same instant on every device, and this file's time may come from bookkeeping lines written after the last message
     const when = f.isThisDevice && f.lastMessageMs ? { lastModified: f.lastMessageMs } : {};
     const figures = !f.isThisDevice ? { size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? s.lastModified } : {};   // message time, else THIS file's own last time (a row never jumps back when the message time arrives except from the arrival time, which only a row with no file uses)
-    return { ...s, ...named, ...when, ...figures, mesh: { ...f, transcriptHere: true } }; });
+    return { ...s, ...named, ...noted, ...when, ...figures, mesh: { ...f, transcriptHere: true } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
   for (const f of facts) {
@@ -67,6 +85,7 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
       provider: providerOfKind(f.runtime),
       // (only a Claude model's name says which provider ran it; the other kinds' providers are not in the Mesh's facts)
       ...(f.model ? byKind(f.runtime, { 'claude-code': { lastUsedModel: { modelId: f.model, providerType: 'claude-code' as const, providerLabel: 'Claude Code' } }, native: {}, antigravity: {} }) : {}),
+      ...(f.note ? { note: f.note } : {}),
       ...(f.flags ? { flags: { ...reserved(f) }, ...(tagsOf(f).length ? { tags: tagsOf(f) } : {}) } : {}),
       // WHY notSyncedYet for a chat of this device: there is no transcript file to resume from yet (the card's existing wording)
       ...(f.isThisDevice ? { notSyncedYet: true } : {}),
