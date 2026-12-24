@@ -305,11 +305,14 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         const facts = await answer(x.dev.svc.fetchProjectFacts(chat));
         if (!facts?.ok) { trace?.(`    facts: ${JSON.stringify(facts)}`); break; }
         const events: FetchEvent[] = []; const off = x.dev.svc.onFetchEvent((e) => events.push(e));
+        const left = x.folder;
         x.removedHere = false; x.folder = facts.facts.destination; save();
         const went = await answer(x.dev.svc.fetchProject(chat, facts.facts.existing ? 'combine' : undefined));
         if (went?.ok) await world.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 600_000, 500);
         off();
         if (!went?.ok || events.some((e) => e.type === 'failed')) { trace?.(`    enable failed: ${JSON.stringify(went)} ${JSON.stringify(events.at(-1))}`); if (!shared(n)) x.removedHere = true; }
+        // moved by hand since it was removed, the folder can be somewhere else than where the copy lands: what was typed there stays there, on this computer only
+        if (x.folder !== left && fs.existsSync(left)) { strays.push(left); const got = new Set(walk(x.folder).flatMap((g) => read(x.folder!, g))); walk(left).flatMap((g) => read(left, g)).forEach((t) => { if (!got.has(t)) removed.add(t); }); }
         save(); break;
       }
       case 'damage': {
