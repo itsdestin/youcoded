@@ -4,8 +4,9 @@
 // the desktop lets a throw reject.
 import os from 'os';
 import { IPC } from '../../shared/backend-contract';
-import { listPickerFolders, addFolder, removeFolder, renameFolder, setFolderDescription } from '../folders-service';
+import { listPickerFolders, addFolder, removeListedFolder, renameFolder, setFolderDescription } from '../folders-service';
 import { syncSpacesFolderRemoved } from '../sync-spaces/service';
+import { isMeshRoot } from '../mesh/files/mesh-roots';
 import { loadFolderUsage } from '../folder-usage';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -24,7 +25,7 @@ export const foldersChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.FOLDERS_REMOVE, kind: 'handle',
-    handler: async (payload) => { await syncSpacesFolderRemoved(payload.folderPath); return removeFolder(payload.folderPath); },
+    handler: (payload) => removeListedFolder(payload.folderPath, { stop: syncSpacesFolderRemoved, shared: isMeshRoot }),
     remoteOnError: () => false,
   }),
   defineChannel({

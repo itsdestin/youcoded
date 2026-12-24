@@ -19,7 +19,7 @@ import { mapLimit } from '../map-limit';
 import { readProjectRegistry, projectRecordsReadable, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
-import { overlapsMeshRoot, isMeshRoot, meshRootPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
+import { overlapsMeshRoot, isMeshRoot, meshRootPaths, meshStoppedPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
 import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
 import { reportFailure } from '../report-failure';
@@ -571,7 +571,7 @@ export async function syncSpacesStatus() {
         displayName: rec?.displayName ?? name,
         // Unlike displayName, unset is null, not the space's name.
         description: rec?.description ?? null,
-        state: rec?.state ?? (s.kind === 'project' ? 'active' : undefined),
+        state: meshStoppedPaths().includes(path.resolve(s.root)) ? 'stopped' : rec?.state ?? (s.kind === 'project' ? 'active' : undefined),
       };
     }) ?? [],
     recentEvents,
@@ -743,7 +743,8 @@ function meshEntries(byName: Map<string, { displayName?: string; description?: s
   });
   const names = new Set(listed.map((p) => path.resolve(p.path)));
   const outside: MeshEntry[] = meshRootPaths().filter((f) => !names.has(path.resolve(f))).map((f) => ({ id: `${MESH_SPACE}${f}`, kind: 'project', root: f, mesh: true }));
-  return [...inProjects, ...outside];
+  const stopped: MeshEntry[] = meshStoppedPaths().filter((f) => !isMeshRoot(f) && !names.has(path.resolve(f))).map((f) => ({ id: `${MESH_SPACE}${f}`, kind: 'project', root: f, state: 'stopped', mesh: true }));
+  return [...inProjects, ...outside, ...stopped];
 }
 
 export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {
@@ -777,7 +778,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean): Promise<boolean> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean): Promise<boolean>; removed?(folder: string): Promise<boolean> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
@@ -844,7 +845,9 @@ async function projectNameConflict(name: string): Promise<string | null> {
 const MESH_OWNS_ERROR = 'Unable to add this project.';
 async function meshOwns(folder: string): Promise<boolean> {
   const real = await fs.promises.realpath(folder).catch(() => path.resolve(folder) /* benign: a folder that does not exist yet is compared by its written path */);
-  return overlapsMeshRoot(real) || overlapsMeshRoot(path.resolve(folder)) || await hasMeshMarker(real);
+  if (overlapsMeshRoot(real) || overlapsMeshRoot(path.resolve(folder))) return true;
+  // WHY: the mark of a project the person removed here must not stop them adding it again
+  return await hasMeshMarker(real) && !(await deviceSync?.removed?.(real));
 }
 
 export async function syncSpacesCreateProject(name: string) {

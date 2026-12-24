@@ -8,7 +8,7 @@ One rule for everything devices exchange or keep in a shared log: device-list en
    - **`add` and `remove` are always obeyed.** A device added with an unknown `must` is a member like any other (keys, signatures, its entries, the Remove button) but *not usable*: no chat is moved to it or started on it from here. A removal and its key change can never be held back.
    - Any other device-list entry has no effect.
    - Entries of a removed device never mark a chat.
-   - A marked chat's program is ended (reply and background work); its tab stays on screen with the update sentence.
+   - A marked chat's program is ended (reply and background work), also one still starting; its tab stays on screen with the update sentence.
    - A chat entry has no effect, and **only that chat** says "Update YouCoded to keep using this chat." and is not started, moved or written to here. A chat whose entries are all understood works normally, whichever device wrote them.
    - A key statement is always read.
 4. **A new value** of a known choice (takeover reason, relation basis) is the same as not understood. A new setting field or choice (except a **permission mode**, in the setting or in a hand-over: it is kept as unreadable, so the chat starts asking for everything and no earlier, looser mode applies; this holds for a removed device's entries too), a new kind of entry or message, and a new state on one line of a list are ignored (that line only). A request with an unknown operation is answered "update needed", never taken for another one.
@@ -22,4 +22,8 @@ Every member holds the same chat key. A `must` can keep an older device from act
 
 ## Stopping a folder outside YouCoded Projects
 
-It has no project name record, so "Stop syncing" writes the sticky setting `stopped` under `rec:project:id:<project id>`; every device that has that id stops it and sets its history aside. "Remove" stops the removing device only and writes nothing.
+It has no project name record, so "Stop syncing" writes the sticky setting `stopped` under `rec:project:id:<project id>`; every device that has that id stops it and sets its history aside. "Remove" stops the removing device only and writes nothing: the project then counts as not on that device until a person there chooses to sync it again. Another device's request to share a project that is stopped or removed here is refused.
+
+A folder that starts syncing on a device (however it came to) is put on that device's project list at the same moment.
+
+A build that reads an unreadable permission mode never writes its own strictest mode over it.
