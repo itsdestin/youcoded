@@ -8,6 +8,7 @@ import { linkedAgentName } from '../../../shared/linked-agents';
 import { asString } from '../../utils/tool-input';
 import { appToolOf } from '../../utils/app-tool-words';
 import { mcpToolDisplay } from '../tool-card/tool-display';
+import { normalizeQuestions } from '../ask-question-normalize';
 import type { AskWords } from '../tool-card/PermissionAsk';
 import { AskBox, AskCommand, AskFacts } from './AskCard';
 import { AskChange } from './AskChange';
@@ -69,6 +70,13 @@ export function agyExtras(tool: ToolCallState): { why: string; rest?: ReactNode 
   return { why: why.join(' '), rest: Object.keys(left).length ? <div className="pt-2" data-testid="also-sent">{facts(left)}</div> : undefined };
 }
 
+/** How a command runs, said only when it is unusual. */
+export const commandRunNotes = (input: Record<string, unknown>): string => [
+  input.run_in_background === true && 'It keeps running in the background.',
+  input.persistent_env === true && 'Settings it makes stay for later commands.',
+  input.dangerouslyDisableSandbox === true && 'It runs outside the sandbox.',
+].filter(Boolean).join(' ');
+
 /** What cannot be taken back is named first. */
 const cost = (clause: string) => (/removes files|erases/.test(clause) ? 0 : /discards/.test(clause) ? 1 : 2);
 
@@ -100,13 +108,12 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
   if ((toolName === 'Bash' || toolName.endsWith('PowerShell')) && command) {
     const description = asString(input.description);
     const known = toolName === 'Bash' ? commandTitle(command) : null;
-    const { command: _c, description: _d, run_in_background: background, persistent_env: keepsEnv, dangerouslyDisableSandbox: unboxed, timeout: _t, ...more } = input;
+    const { command: _c, description: _d, run_in_background: _b, persistent_env: _p, dangerouslyDisableSandbox: _s, timeout: _t, ...more } = input;
     const list = toolName === 'Bash' && !known ? explained(command) : null;
     // A title alone would not say it happens somewhere else.
     const from = known ? startsIn(command) : undefined;
     const elsewhere = from && from !== '.' && from.replace(/\/+$/, '') !== cwd?.replace(/\/+$/, '') ? `It starts in ${from}.` : '';
-    // Said only when on: off is how every command runs.
-    const why = [list?.where, elsewhere, background === true && 'It keeps running in the background.', keepsEnv === true && 'Settings it makes stay for later commands.', unboxed === true && 'It runs outside the sandbox.'].filter(Boolean).join(' ');
+    const why = [list?.where, elsewhere, commandRunNotes(input)].filter(Boolean).join(' ');
     return {
       icon: 'terminal', title: question(known ?? (description.trim() || list?.title || (toolName === 'Bash' ? commandGist(command) : 'Run this command'))),
       why: why || undefined,
@@ -169,6 +176,13 @@ function coreWords(tool: ToolCallState, cwd?: string): AskWords {
         icon: command ? 'terminal' : 'person', title: title && title.length <= 80 ? question(title) : 'Allow this step?',
         thing: <>{command && <AskCommand command={command} />}{rows.length > 0 && <div className={command ? 'pt-2' : undefined}><AskFacts rows={rows} /></div>}</>,
       };
+    }
+    // Drawn here only when its form cannot answer any more, so the choices are read, not pressed.
+    case 'AskUserQuestion': {
+      const asked = normalizeQuestions(input);
+      if (asked.length === 0) return { icon: 'question', title: 'The assistant has a question' };
+      if (asked.length === 1) return { icon: 'question', title: asked[0].question, thing: <AskBox>{asked[0].options.map((o) => o.label).join('\n')}</AskBox> };
+      return { icon: 'question', title: 'The assistant has some questions', thing: <AskFacts rows={asked.map((q, i) => ({ name: q.header || `${i + 1}`, value: q.question }))} /> };
     }
     case 'max_steps': return { icon: 'question', title: 'Keep going?', why: `The assistant has taken ${Number(input.steps) || 0} steps on this task without stopping.` };
     case 'doom_loop': {

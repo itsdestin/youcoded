@@ -330,5 +330,8 @@ describe('a kept card that is not a plan', () => {
     mount('ask', planTool({ toolName: 'AskUserQuestion', input: { questions: [{ question: 'Pick one', header: 'Q', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] }] }, requestId: undefined, expired: true } as Partial<ToolCallState>));
     await screen.findByRole('button', { name: 'Close this card' });
     expect(screen.queryByRole('button', { name: 'Red' })).toBeNull();
+    expect(screen.getByText('Pick one')).toBeTruthy();
+    expect(screen.getByText(/Red\s+Blue/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Ask User Question|\[|\{/);
   });
 });

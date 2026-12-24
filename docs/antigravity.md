@@ -86,10 +86,10 @@ test copies (`accountLocked`). Not found: an install into a custom `--dir` that 
   A mode chosen while a reply runs counts from the next message (agy 1.6.0, `v160-auto-midturn`): the host sends `mode-later` and the chip
   reads "<Mode> starts with your next message" until that reply ends (`StatusBar.tsx`; awaiting Destin's approval).
 - **Approvals** (`session/request_permission`): `permissions.ts` turns each into the same PermissionRequest the native broker
-  publishes, so `ToolCard.tsx` draws it unchanged; agy's own option words are shown. Arguments a card has no place for are listed
+  publishes, so `ToolAskCard.tsx` draws it unchanged; agy's own option words are shown. Arguments a card has no place for are listed
   ("Also sent", `tool-shapes.ts`); the ones agy is known to send are said in words instead: `BypassSandbox` "Runs outside Antigravity's
   sandbox", `Overwrite` "Replaces the file if it exists", `Append` "Adds to the end of the file", a search's `domain` "Only on <site>"
-  (`AgyAskDetails.tsx`), and `read_file`'s `StartLine`/`EndLine` become the Read card's own range ("lines 1-300", `acp-translator.ts`).
+  (`agyExtras` in `ask-card/tool-words.tsx`), and `read_file`'s `StartLine`/`EndLine` become the Read card's own range ("lines 1-300", `acp-translator.ts`).
 - **Always allow** is YouCoded's, not agy's. `grants.ts` offers it only for an ask it understands completely (a closed list of
   arguments per tool; an unknown one, `BypassSandbox`, a bare shell or interpreter, or a command that could touch agy's own
   settings folders, `settings-words.ts`, always gets a card). Matching is the native engine's. Saved answers live in

@@ -68,6 +68,17 @@ describe('AskUserQuestion card', () => {
     expect(sentInput().orderedAnswers).toEqual([{ answer: 'Blue', note: 'lighter shade' }, { answer: 'teal trim' }]);
   });
 
+  it('turning the page puts the keyboard on its first choice, never on nothing', () => {
+    renderCard(two('native-q1'));
+    expect(document.activeElement).toBe(document.body); // appearing takes no focus
+    fireEvent.click(option(/^Blue/));
+    fireEvent.click(next());
+    expect(document.activeElement).toBe(option(/^Green/));
+    expect(on(option(/^Green/))).toBe(false);
+    fireEvent.click(back());
+    expect(document.activeElement).toBe(option(/^Blue/));
+  });
+
   it('every page is reachable, and nothing can be sent from a page before the last', async () => {
     const tool = askTool();
     tool.input = { questions: ['a', 'b', 'c', 'd'].map((q) => ({ question: `Question ${q}?`, header: q, multiSelect: false, options: [{ label: `${q}1` }, { label: `${q}2` }] })) };

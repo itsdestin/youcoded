@@ -15,6 +15,10 @@ export interface QueuedAsk {
 export interface QueueState { order: string[]; shown: string | null; answered: number; requests: Record<string, string> }
 export const EMPTY_QUEUE: QueueState = { order: [], shown: null, answered: 0, requests: {} };
 
+/** Models may number their steps alike ("call_0"), so two helpers' requests can share a step id. */
+export const askKey = (t: { toolUseId: string; specialist?: { childId: string } }): string =>
+  (t.specialist ? `${t.specialist.childId}:${t.toolUseId}` : t.toolUseId);
+
 /** The same queue under the keys its requests have now. */
 function renamed(prev: QueueState, asks: readonly QueuedAsk[]): QueueState {
   const to = new Map<string, string>();
@@ -29,7 +33,9 @@ function renamed(prev: QueueState, asks: readonly QueuedAsk[]): QueueState {
 }
 
 /** The next state, or the same object when nothing changed. A card on show stays while it can still be answered. */
-export function advance(before: QueueState, asks: readonly QueuedAsk[]): QueueState {
+export function advance(before: QueueState, all: readonly QueuedAsk[]): QueueState {
+  // One per key: two requests under one key would never settle, and this runs while drawing.
+  const asks = all.filter((a, i) => all.findIndex((b) => b.key === a.key) === i);
   const prev = renamed(before, asks);
   const now = new Map(asks.map((a) => [a.key, a]));
   const order = prev.order.filter((k) => now.has(k));

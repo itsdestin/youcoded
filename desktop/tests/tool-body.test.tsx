@@ -150,3 +150,8 @@ describe('a comment card is words and the file, not the raw call', () => {
     expect(c.textContent).not.toContain('person:');
   });
 });
+
+it('a connected service\'s result is shown exactly as it came', () => {
+  const c = renderBody(tool('mcp__files__where', { name: 'notes' }, 'Saved to C:\\new\\temp'));
+  expect(c.textContent).toContain('C:\\new\\temp');
+});

@@ -118,7 +118,13 @@ export function AskUserQuestionCard({ tool, requestId, asker, onResponded, onFai
   const q = questions[at];
   const key = keyFor(q.question, at);
   const last = at === questions.length - 1;
-  const goTo = (next: number) => { setPage(next); setFocusedOption(0); };
+  const turned = useRef(false);
+  const goTo = (next: number) => { turned.current = true; setPage(next); setFocusedOption(0); };
+  // The control that turned the page can be gone or disabled on the new one, which would drop a keyboard's place.
+  useEffect(() => {
+    if (turned.current) cardRef.current?.querySelector<HTMLElement>('[data-ask-option="0"]')?.focus();
+    turned.current = false;
+  }, [at]);
   const next = () => { if (last) void handleSubmit(); else if (answered(at)) goTo(at + 1); };
   // Only the page on show: a key must never answer a question that is not drawn.
   const shown = q.options.map((o) => o.label);

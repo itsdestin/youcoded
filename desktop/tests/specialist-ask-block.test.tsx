@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** The nested SpecialistAskBlock's copy: the external-ask explainer, and no "waited, then carried on" line. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { fireEvent, render, screen, cleanup } from '@testing-library/react';
 import { SpecialistAskBlock } from '../src/renderer/components/specialists/SpecialistAskBlock';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { SubagentSegment } from '../src/shared/types';
@@ -43,6 +43,17 @@ describe('SpecialistAskBlock — copy', () => {
     const { container } = renderBlock({});
     expect(container.textContent).not.toMatch(/waited|carried on|follow-up/i);
     expect(screen.queryByTestId('nested-ask-held')).toBeNull();
+  });
+
+  it('says when a command runs outside the sandbox or in the background', () => {
+    renderBlock({ input: { command: 'npm test', run_in_background: true, dangerouslyDisableSandbox: true } });
+    expect(screen.getByText('It keeps running in the background. It runs outside the sandbox.')).toBeTruthy();
+  });
+
+  it.each(['doom_loop', 'max_steps'])('%s: No answers at once, because nothing would read a note', (toolName) => {
+    renderBlock({ toolName, input: {} });
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    expect((window as any).claude.session.respondToPermission).toHaveBeenCalledWith('native-req-1', { decision: { behavior: 'deny' } });
   });
 
   it('names the specialist and why Full Auto stopped a risky command in the nested card', () => {

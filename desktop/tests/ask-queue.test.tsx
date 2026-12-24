@@ -3,7 +3,7 @@
 // one card from answering the next.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { advance, EMPTY_QUEUE, SWAP_GUARD_MS, useAskQueue, type QueuedAsk } from '../src/renderer/state/ask-queue';
+import { advance, askKey, EMPTY_QUEUE, SWAP_GUARD_MS, useAskQueue, type QueuedAsk } from '../src/renderer/state/ask-queue';
 import { AskQueueProvider } from '../src/renderer/components/ask-card/queue-context';
 import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
@@ -27,6 +27,19 @@ describe('which request is on show', () => {
   });
   it('the same id asked twice is one request, and different ids are never merged', () => {
     expect(run([ask('t1'), ask('browser:t1'), ask('media:t1'), ask('t1')]).order).toEqual(['t1', 'browser:t1', 'media:t1']);
+  });
+  it('two helpers whose models number steps alike are two requests', () => {
+    const wren = askKey({ toolUseId: 'call_0', specialist: { childId: 'c1' } });
+    expect(wren).not.toBe(askKey({ toolUseId: 'call_0', specialist: { childId: 'c2' } }));
+    expect(wren).not.toBe(askKey({ toolUseId: 'call_0' }));
+  });
+  it('two requests under one key settle, so the chat never redraws forever', () => {
+    const twins = [ask('call_0', { request: 'a' }), ask('call_0', { request: 'b' })];
+    const once = run(twins);
+    expect(advance(once, twins)).toBe(once);
+    const { result, rerender } = renderHook(({ asks }) => useAskQueue(asks), { initialProps: { asks: twins } });
+    rerender({ asks: twins.slice(1) });
+    expect(result.current.shown).toBe('call_0');
   });
   it('nothing new keeps the same object, and an empty queue starts the count again', () => {
     const one = run([ask('a')]);

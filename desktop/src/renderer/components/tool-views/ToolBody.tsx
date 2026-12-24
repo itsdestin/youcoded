@@ -659,7 +659,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   const run = isNative ? tool.specialistRun : undefined;
   const taskId = isNative ? asString(tool.input.task_id) : '';
   const target = useSpecialistRunByChild(sessionId, taskId || undefined);
-  // The same per-cwd lookup as ToolCard/TaskConsentBlock: a project's OWN specialists resolve only with this
+  // The same per-cwd lookup as ToolAskCard: a project's OWN specialists resolve only with this
   // session's cwd. Narrow selector, so other sessions' file writes don't redraw this card.
   const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const definition = useSpecialistDefinition(cwd, isNative ? subagent : undefined);
@@ -1153,7 +1153,9 @@ function RawFallbackView({ tool, sessionId }: { tool: ToolCallState; sessionId?:
 
   return (
     <div className="space-y-2">
-      <NamedFields tool={tool} input={input} sessionId={sessionId} plain={(text) => <CollapsibleBlock maxLines={15}>{unescapeForDisplay(text)}</CollapsibleBlock>} />
+      <NamedFields tool={tool} input={input} sessionId={sessionId}
+        sentText={(text) => <CollapsibleBlock maxLines={15}>{unescapeForDisplay(text)}</CollapsibleBlock>}
+        resultText={(text) => <CollapsibleBlock maxLines={20}>{text}</CollapsibleBlock>} />
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );

@@ -29,7 +29,7 @@ import BrowserAskCard, { PhoneBrowserAskCard, useChatBrowserPrompt } from './bro
 import { MediaAskCard } from './media/MediaAskCard';
 import { AskBubble } from './ask-card/AskCard';
 import { AskSlot } from './ask-card/AskSlot';
-import { useAskQueue } from '../state/ask-queue';
+import { askKey, useAskQueue } from '../state/ask-queue';
 import { browserSupported } from '../state/browser-store';
 import AttentionBanner, { isPlanLimitMessage } from './AttentionBanner';
 import ModelLoadingBar from './ModelLoadingBar';
@@ -318,7 +318,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const browserPrompt = ownBrowser ? ownBrowserPrompt : state.browserAsk?.id ?? null;
   const waitingAsks = useMemo(() => [
     ...toolAsks.map((t) => ({
-      key: t.toolUseId, request: t.requestId, urgent: !!t.passwordAsk,
+      key: askKey(t), request: t.requestId ?? t.passwordAsk?.requestId, urgent: !!t.passwordAsk,
       // A plan is answered through Claude Code's own menu, so it still works without its request.
       lost: !t.requestId && !t.passwordAsk && !(t.toolName === 'ExitPlanMode' && t.expired),
     })),
@@ -326,7 +326,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     ...(state.mediaAsk ? [{ key: `media:${state.mediaAsk.id}` }] : []),
   ], [toolAsks, browserPrompt, state.mediaAsk]);
   const { shown: shownAsk, place: askPlace } = useAskQueue(waitingAsks);
-  const shownTool = toolAsks.find((t) => t.toolUseId === shownAsk);
+  const shownTool = toolAsks.find((t) => askKey(t) === shownAsk);
 
 
 
@@ -1017,7 +1017,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             })()}
             {/* The request on show, at the bottom of the chat. The others wait behind it (state/ask-queue.ts). */}
             {shownTool && (
-              <AskSlot key={shownTool.requestId ?? shownTool.toolUseId} place={askPlace}>
+              <AskSlot key={shownTool.requestId ?? askKey(shownTool)} place={askPlace}>
                 <AskBubble size={shownTool.toolName === 'ExitPlanMode' ? 'wide' : undefined}>
                   <ToolCard tool={shownTool} sessionId={sessionId} />
                 </AskBubble>

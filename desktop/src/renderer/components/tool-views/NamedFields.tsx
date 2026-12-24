@@ -17,7 +17,12 @@ function objectOf(text: string | undefined): Record<string, unknown> | null {
   } catch { return null; } // benign: it is shown as text
 }
 
-export function NamedFields({ tool, input, plain, sessionId }: { tool: ToolCallState; input: Record<string, unknown>; plain: (text: string) => React.ReactNode; sessionId?: string }) {
+export function NamedFields({ tool, input, sentText, resultText, sessionId }: {
+  tool: ToolCallState; input: Record<string, unknown>; sessionId?: string;
+  sentText: (text: string) => React.ReactNode;
+  /** Draws a result exactly as it came. */
+  resultText: (text: string) => React.ReactNode;
+}) {
   const [open, toggle] = useCardOpen(`details:${sessionId ?? ''}:${tool.toolUseId}`);
   const answer = useMemo(() => objectOf(tool.response), [tool.response]);
   const sent = fieldsOf(input);
@@ -26,11 +31,11 @@ export function NamedFields({ tool, input, plain, sessionId }: { tool: ToolCallS
     <div className="space-y-2">
       {sent.length > 0 && <AskFacts rows={sent} />}
       {got.length > 0 ? <div><div className="pb-1 text-xs text-fg-dim">Result</div><AskFacts rows={got} /></div>
-        : tool.response ? <div><div className="pb-1 text-xs text-fg-dim">Result</div>{plain(tool.response)}</div> : null}
+        : tool.response ? <div><div className="pb-1 text-xs text-fg-dim">Result</div>{resultText(tool.response)}</div> : null}
       {(sent.length > 0 || got.length > 0) && (
         <div>
           <button type="button" onClick={toggle} aria-expanded={open} className="inline-flex items-center gap-1 text-xs text-fg-dim hover:text-fg">Details <ChevronIcon className="w-3 h-3" expanded={open} /></button>
-          {open && <div className="pt-1 space-y-2">{sent.length > 0 && plain(JSON.stringify(input, null, 2))}{got.length > 0 && plain(tool.response ?? '')}</div>}
+          {open && <div className="pt-1 space-y-2">{sent.length > 0 && sentText(JSON.stringify(input, null, 2))}{got.length > 0 && resultText(tool.response ?? '')}</div>}
         </div>
       )}
     </div>

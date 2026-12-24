@@ -4,6 +4,7 @@ import { PermissionAsk } from '../tool-card/PermissionAsk';
 import { AdminPasswordPrompt } from '../permissions/AdminPasswordPrompt';
 import { useChatDispatch } from '../../state/chat-context';
 import { useArtifactSelectorOptional } from '../../state/ArtifactContext';
+import { commandRunNotes } from '../ask-card/tool-words';
 import { siteKeyFor } from '../../../shared/site-key';
 
 type ToolSegment = Extract<SubagentSegment, { type: 'tool' }>;
@@ -75,6 +76,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
     window.claude?.remote?.broadcastAction(action);
   };
   const note = compact ? 'text-2xs leading-snug' : 'px-3 pt-2 text-xs';
+  const runs = segment.toolName === 'Bash' ? commandRunNotes(segment.input ?? {}) : '';
   const buttons = (
     <PermissionAsk
       requestId={requestId}
@@ -92,7 +94,8 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
       suppressAlwaysAllow={segment.external === true || !!segment.floorStop || segment.toolName === 'AgentStep'}
       floorStop={segment.floorStop}
       risk={segment.risk}
-      noNote={segment.toolName === 'AgentStep'}
+      // The engine answers these with words of its own.
+      noNote={segment.toolName === 'AgentStep' || segment.toolName === 'doom_loop' || segment.toolName === 'max_steps'}
       checkNote={segment.checkNote}
       onResponded={onResponded}
       onFailed={onFailed}
@@ -108,6 +111,7 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
           <div className="shrink-0 max-w-full ml-auto">{buttons}</div>
         </div>
       )}
+      {runs && <p className={`${note} text-fg-muted`}>{runs}</p>}
       {segment.external && (
         <p className={`${note} text-fg-muted`}>
           {/* No "no Always allow" clause: the button is simply absent here (suppressAlwaysAllow). */}
