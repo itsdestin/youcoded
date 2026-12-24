@@ -576,13 +576,13 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
 
   // Another program or the assistant wrote the file: only an untouched document follows it. With unsaved typing
   // nothing changes, since the next save keeps their version in Versions and then writes ours (Destin's Q-6).
+  const busyWithChanges = () => { const s = save.current; return !!(s.dirty || s.requested || s.saving || s.timer || s.failed || s.saveAsDirty || s.saveAsUntil > Date.now() || copyingRef.current || recoveringRef.current); };
   const followOutsideChange = (token: string, renewed = false) => {
-    const s = save.current;
     if (keptRef.current || replacedRef.current) return;
     if (phaseRef.current !== 'open') { outsideWaitingRef.current = true; return; }
     // A Save As or a copy under way needs this editor too, and typing held through a Save As is only in it,
     // however long the dialog stays open.
-    if (s.dirty || s.requested || s.saving || s.timer || s.failed || s.saveAsDirty || s.saveAsUntil > Date.now() || copyingRef.current || recoveringRef.current) return;
+    if (busyWithChanges()) return;
     // Nothing here is unsaved, so its journal must not come back as "unsaved changes" over the new file.
     void officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.outsideChange', show: 'log-only' }));
     reopen();
@@ -603,7 +603,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     if (!token) return;
     return onDocumentReplaced(token, (outside, renewed) => {
       if (outside) {
-        if (!isRemoteMode() || phaseRef.current !== 'open') { followOutsideChange(token, renewed); return; }
+        if (!isRemoteMode() || phaseRef.current !== 'open' || busyWithChanges()) { followOutsideChange(token, renewed); return; }
         void finishTyping().then(() => { if (mountedRef.current && openedRef.current?.token === token) followOutsideChange(token, renewed); });
         return;
       }
