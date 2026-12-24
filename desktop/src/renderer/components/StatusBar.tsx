@@ -588,6 +588,11 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
   // Version pill now opens the in-app UpdatePanel (changelog + update action) instead of firing external URLs.
   const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
   useScreenOpen('chat/update', () => setUpdatePanelOpen(true)); // photo-only build
+  useEffect(() => {
+    const open = (): void => setUpdatePanelOpen(true);
+    window.addEventListener('youcoded:open-update', open);
+    return () => window.removeEventListener('youcoded:open-update', open);
+  }, []);
   const [contextPopupOpen, setContextPopupOpen] = useState(false);
   useScreenOpen('chat/context', () => setContextPopupOpen(true)); // photo-only build
   // Full-text view of the announcement chip — the chip itself truncates at 280px,

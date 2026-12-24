@@ -7,7 +7,7 @@ import { setActiveMeshUi } from '../../src/main/mesh/active';
 const SELF = 'aa'.repeat(16); const DESK = 'bb'.repeat(16); const PHONE = 'cc'.repeat(16);
 const id = (h: string) => Buffer.from(h, 'hex');
 type Out = { ok: true; notes: string[] } | { ok: false; reason: string; notes: string[] };
-function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: string | null; host?: string; preflight?: string | null } = {}) {
+function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: string | null; host?: string; preflight?: string | null; answered?: boolean } = {}) {
   const moveChatTo = vi.fn(async (_to: string, _chat: string, _check?: boolean, _model?: string): Promise<Out> => o.out ?? { ok: true, notes: [] });
   const svc = {
     inSet: () => true, removedHere: () => false, status: () => ({ deviceId: SELF, directPeers: [] }), o: { platform: 'linux' },
@@ -17,7 +17,7 @@ function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: strin
     chats: async () => [{ chatId: 'claude-code:abc', project: o.project === undefined ? '/home/x/p' : o.project, hostDevice: o.host ?? DESK }],
     projectIsHereFor: async () => true,
     talkOnlyPreflight: async () => o.preflight ?? null,
-    localProjectFolder: async (f: string) => f, projectShared: () => o.shared === true, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }),
+    projectAnswered: async () => (o as { answered?: boolean }).answered === true, noteProjectAnswered: async () => undefined, projectNeedsSync: async (r: { project?: string | null }) => !!r.project && o.shared !== true, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }),
   };
   return { ui: new MeshDevicesUi(svc as never), moveChatTo };
 }
@@ -86,6 +86,16 @@ describe('moveChat', () => {
   });
   it.each([['project-missing', 'project-missing'], ['reply-running', 'reply-running'], ['model-missing', 'model-missing'], ['signed-out', 'signed-out'], ['cannot-start', 'cannot-start'], ['busy', 'target-busy'], ['no-answer', 'no-answer'], ['chat-unreachable', 'chat-unreachable'], ['error', 'error']])('the other device\'s "%s" is the named reason "%s"', async (said, reason) => {
     expect(await ui({ out: { ok: false, reason: said, notes: [] } }).ui.moveChat({ chatId: 'claude-code:abc', to: DESK })).toEqual({ ok: false, failure: { reason } });
+  });
+});
+
+describe('a person who once chose to go on without the project', () => {
+  it('is not asked again: no sharing question, and the move carries the choice', async () => {
+    const x = ui({ answered: true });
+    expect(await x.ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { projectNotShared: false } });
+    expect(x.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', true, undefined, { talk: true });
+    await x.ui.moveChat({ chatId: 'claude-code:abc', to: DESK });
+    expect(x.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, undefined, { talk: true });
   });
 });
 

@@ -107,6 +107,9 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes(`${MOVE}#continue-busy`, { watch: 'busy', mark: MOVE, steps: ['Continue here'] }),
   ...menuScenes(`${MOVE}#continue-failed`, { watch: 'failed', mark: MOVE, steps: ['Continue here'] }),
   ...watchChat('connecting', 2200),
+  // the terminal view of a chat whose device is off keeps the same bar and its button
+  { name: 'chat#mesh-watch-offline-terminal', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'offline' }, waitMs: 1500, open: [{ do: 'click', target: { role: 'button', label: 'Terminal' } }] },
+  { name: 'chat#mesh-watch-offline-terminal-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'offline' }, waitMs: 1500, open: [{ do: 'click', target: { role: 'button', label: 'Terminal' } }] },
   // messages that did not go before the chat left: "Not sent"
   { name: 'chat#mesh-unsent', tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'live', unsent: '1' }, waitMs: 1500 },
   { name: 'chat#mesh-unsent-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', unsent: '1' }, waitMs: 1500 },

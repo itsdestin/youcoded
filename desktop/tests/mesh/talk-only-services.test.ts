@@ -54,6 +54,14 @@ async function setup(o: { failTalk?: boolean; signedOut?: boolean; bHasProject?:
 }
 
 describe('talk-only through two real services', () => {
+  it('a choice to go on without the project reaches the other device, so it does not ask either', async () => {
+    const { A, B } = await setup();
+    expect(await A.svc.projectAnswered(CHAT)).toBe(false);
+    await A.svc.noteProjectAnswered(CHAT);
+    await W.until(async () => B.svc.projectAnswered(CHAT), 'the other device knows the answer', 30_000);
+    // and nothing about how the chat starts changed
+    expect((await B.svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly).toBe(false);
+  });
   it('B (no project) takes the chat, talks only, its lines reach A, the chat moves back to A: one chat, every line in order, talk-only off', async () => {
     const { A, B, aFile, bFile, starts, ends, state } = await setup();
     const mainTalk = async (svc: typeof A.svc) => (await svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly;

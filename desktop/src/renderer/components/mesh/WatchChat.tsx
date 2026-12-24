@@ -106,6 +106,7 @@ export function DeviceChip({ sessionId, runtime }: { sessionId: string | null; r
 
 /** A state that has lasted this long is worth saying; a connection that opens in a blink never flashes a strip (the chat is usable while it opens). */
 const CONNECTING_SHOWS_AFTER_MS = 1500;
+const NOT_HOSTED_SHOWS_FOR_MS = 60_000;
 function useDelayed(on: boolean, ms: number): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -158,6 +159,8 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   // A chat that came back live (or a different chat) leaves nothing to say; the note about an unsent message goes with it.
   useEffect(() => { if (watch?.state === 'live' && sessionId) clearNotSent(sessionId); }, [watch?.state, sessionId]);
   const connectingShown = useDelayed(watch?.state === 'connecting', CONNECTING_SHOWS_AFTER_MS);
+  // WHY bounded: nothing promises the other device will ever be found to run it; after this the strip goes, and typing asks again
+  const gaveUp = useDelayed(watch?.state === 'not-hosted', NOT_HOSTED_SHOWS_FOR_MS);
 
   const version = watch?.version;
   const thisDevice = rows?.find((d) => d.isThis);
@@ -189,10 +192,12 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
     // WHY no button and no claim for 'no-answer': the device may well have got it; only "did not confirm" is known.
     if (notSent === 'no-answer') return wrap(<StatusStrip tone="warn">{T.notConfirmed(host)}</StatusStrip>);
   }
+  // the other device cannot show this chat (unreadable, too large, not running it): the typed message did not go, and continuing here is the way out
+  if (notSent === 'gone' || notSent === 'not-hosted') return wrap(<StatusStrip tone="warn" action={button}>{T.notConfirmed(host)}</StatusStrip>);
   if (s === 'host-offline') return wrap(<StatusStrip tone="warn" action={button}>{T.offline(host)}</StatusStrip>);
-  if (s === 'update-needed') return wrap(<StatusStrip tone="warn">{T.updateNeeded}</StatusStrip>);
+  if (s === 'update-needed') return wrap(<StatusStrip tone="warn" action={<Button variant="primary" size="sm" className="shrink-0" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-update'))}>{T.update}</Button>}>{T.updateNeeded}</StatusStrip>);
   // WHY no bar for 'gone': closing a chat closes it on every device, and one whose program merely stopped starts again when opened or typed into. 'not-hosted' = main is still looking for where it runs.
-  if (s === 'not-hosted' || (s === 'connecting' && connectingShown)) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
+  if ((s === 'not-hosted' && !gaveUp) || (s === 'connecting' && connectingShown)) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
   // WHY the offer is kept even when the strip itself draws nothing: it is open only because the person asked, and it must not vanish with the strip (the state can settle to 'live' while it is up)
   return <>{signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}{offer ? <TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} /> : null}</>;
 }
