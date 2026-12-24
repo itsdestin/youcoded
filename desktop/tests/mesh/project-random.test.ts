@@ -13,7 +13,7 @@ import { ccProjectSlug } from '../../src/main/slug-encoding';
 import { cc } from './support/store/fixtures';
 import { rng } from './files/world';
 import { serviceWorld, type SDev } from './service-world';
-import { tmp } from './helpers';
+import { tmp, dropTmp } from './helpers';
 
 const env = process.env;
 const NAMES = ['A', 'B', 'C'] as const;
@@ -242,6 +242,7 @@ describe('one project on three computers, random steps', () => {
       say(`ran ${seed} ${Math.round(performance.now() - t0)}ms ${out.length ? 'FAIL' : 'ok'}`);
       for (const o of out) say(`FAIL ${seed} ${o}`);
       if (out.length) { say(`    steps ${seed}: ${steps.map(describeStep).join(' ; ')}`); failed.push(`${seed} ${out[0]}`); }
+      else dropTmp();   // a failed seed's folders stay until the test ends
     }
     expect(failed, failed.join('\n')).toEqual([]);
   }, 24 * 3_600_000);
