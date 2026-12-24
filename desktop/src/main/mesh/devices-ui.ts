@@ -200,12 +200,13 @@ export class MeshDevicesUi {
     // WHY a removed device lands on the not-paired view: it is no longer one of the person's devices, and its list would otherwise show itself and the others as if nothing happened.
     const inSet = svc.inSet() && !svc.removedHere();
     const online = new Set(inSet ? await svc.devicesOnline() : []);
-    const { rows } = this.rows(online);
+    const unusable = svc.unusableDevices();
+    const rows = this.rows(online).rows.map((r): MeshDeviceRow => (unusable.has(r.id) && !r.isThis ? { ...r, updateNeeded: true } : r));
     return {
       on: true, inSet, relay: st.relay,
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
-      devices: inSet ? [...rows, ...this.#svc.newerDevices().map((d): MeshDeviceRow => ({ id: d.id, name: d.name, platform: d.platform, isThis: false, online: false, lastSeenMs: null, addedBy: null, pending: false, updateNeeded: true, alwaysOn: false, superHost: false }))] : [],
+      devices: inSet ? rows : [],
       // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
       ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),
@@ -429,6 +430,7 @@ export class MeshDevicesUi {
   async newChatOffer(device: string): Promise<MeshNewChatOfferResult> {
     const engine = this.#svc.newChats;
     if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    if (this.#svc.unusableDevices().has(device)) return { ok: false, reason: 'update-needed' };
     if (!(await this.#svc.devicesOnline()).includes(device)) return { ok: false, reason: 'device-offline' };
     const r = await engine.offer(device);
     return r.ok ? { ok: true, offer: r.offer } : { ok: false, reason: r.reason };
@@ -437,6 +439,7 @@ export class MeshDevicesUi {
   async startChatOn(device: string, request: string, wish: unknown, windowId?: number): Promise<MeshNewChatStartResult> {
     const engine = this.#svc.newChats; const app = meshWatcher();
     if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    if (this.#svc.unusableDevices().has(device)) return { ok: false, reason: 'update-needed' };
     const checked = newChatWish(wish);
     if (!checked) return { ok: false, reason: 'bad-request' };
     if (!app) return { ok: false, reason: 'not-available' };
@@ -485,7 +488,8 @@ export class MeshDevicesUi {
   async chatElsewhere(kind: MeshChatKind, conversationId: string): Promise<string | null> {
     if (!this.#svc.inSet()) return null;
     const chat = this.chatKeyFor(kind, conversationId);
-    return (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
+    // WHY a chat saying "update" is refused too: this build cannot tell who runs it, and a second start would give it two writers
+    return (await this.#svc.needsUpdate(chat)) || (await this.#svc.mustContinue(chat)) || (await this.#svc.runsElsewhere(chat)) ? chat : null;
   }
   /** The window's start came up (see MeshService.sessionAppeared). */
   sessionAppeared(kind: MeshChatKind, conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
@@ -749,7 +753,7 @@ export class MeshDevicesUi {
     if (!chat) return { failure: { reason: 'chat-not-found' } };
     const online = await svc.devicesOnline();
     const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
-    if (!target || (target.isThis && !allowSelf) || target.pending || target.updateNeeded) return { failure: { reason: 'not-an-active-device' } };
+    if (!target || (target.isThis && !allowSelf) || target.pending || svc.unusableDevices().has(target.id)) return { failure: { reason: 'not-an-active-device' } };
     if (!target.online && !target.isThis) return { failure: { reason: 'device-offline' } };
     return { chat, target };
   }

@@ -114,9 +114,11 @@ export function parseHeadsBody(body: unknown): HeadsBody {
     const of = asUint(m.of, 'of', MAX_PAGES);
     const page = asUint(m.page, 'page', MAX_PAGES);
     if (of < 1 || page >= of || typeof m.ask !== 'boolean') throw new RangeError('page numbers');
-    const heads = asArray(m.heads, 'heads', MAX_HEADS_PER_PAGE).map((v): HeadEntry => {
+    const heads = asArray(m.heads, 'heads', MAX_HEADS_PER_PAGE).flatMap((v): HeadEntry[] => {
       const e = asMap(v, 'head entry');
-      return { version: ver(e.v), lines: asUint(e.lines, 'lines'), hash: hash(e.hash, 'hash'), conversationHash: hash(e.conv, 'conv'), stamp: asUint(e.stamp, 'stamp', 0xffffffff), state: oneOf(e.state, STATES, 'state') };
+      // WHY only this line is left out: a state a newer build added says nothing this one can act on, and the rest of the page does
+      if (typeof e.state === 'string' && !(STATES as readonly string[]).includes(e.state)) return [];
+      return [{ version: ver(e.v), lines: asUint(e.lines, 'lines'), hash: hash(e.hash, 'hash'), conversationHash: hash(e.conv, 'conv'), stamp: asUint(e.stamp, 'stamp', 0xffffffff), state: oneOf(e.state, STATES, 'state') }];
     });
     return { page, of, ask: m.ask, heads };
   });
@@ -131,7 +133,12 @@ export const MAX_INTROS_PER_FRAME = 100;
 export const introsBodyOf = (b: IntroBody[]): CborValue => ({ batch: b.map(introBodyOf) });
 export function parseIntrosBody(body: unknown): IntroBody[] {
   if (!body || typeof body !== 'object' || !('batch' in body)) return [parseIntroBody(body)];
-  return guard(() => { const m = asMap(body, 'intro batch'); return asArray(m.batch, 'batch', MAX_INTROS_PER_FRAME).map(parseIntroBody); });
+  return guard(() => {
+    const m = asMap(body, 'intro batch');
+    // WHY: a kind of chat a newer build added is left out by itself, not with every other chat in the batch
+    const known = (v: unknown): boolean => { const rt = (v as { rt?: unknown } | null)?.rt; return typeof rt !== 'string' || (MESH_CHAT_KINDS as readonly string[]).includes(rt); };
+    return asArray(m.batch, 'batch', MAX_INTROS_PER_FRAME).filter(known).map(parseIntroBody);
+  });
 }
 export function parseIntroBody(body: unknown): IntroBody {
   return guard(() => {

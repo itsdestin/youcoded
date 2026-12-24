@@ -14,6 +14,7 @@ import { newChatWish } from '../../src/main/mesh/watch/policy';
 import { NO_FOLDER_CWD } from '../../src/shared/no-folder';
 import type { MeshNewChatWish } from '../../src/shared/mesh-devices-types';
 import { serviceWorld } from './service-world';
+import { NewChats } from '../../src/main/mesh/new-chat';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { mergeMeshRows } from '../../src/main/mesh/browse-rows';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
@@ -274,4 +275,12 @@ describe('starting a new chat on another device', () => {
     for (const bad of [{ ...wish(), resumeSessionId: 'x' }, { ...wish(), initialInput: 'rm' }, { ...wish(), cwd: '/' }, wish({ model: '--settings' }), wish({ mode: 'full-auto' }), wish({ kind: 'shell' as never }),
       wish({ effort: 'extreme' as never }), wish({ kind: 'native', mode: null }), wish({ project: '' })]) expect(newChatWish(bad)).toBeNull();
   });
+});
+
+it('an operation a newer build added is answered "update needed", never taken for a start', async () => {
+  const sent: unknown[] = []; const startAndClaim = vi.fn();
+  const engine = new NewChats({ link: { sendLive: (m: { body: unknown }) => { sent.push(m.body); } }, isMember: () => true, port: { startAndClaim } } as unknown as ConstructorParameters<typeof NewChats>[0]);
+  await engine.onFrame({ header: { from: Buffer.alloc(16, 1), kind: 0 }, body: { id: 'request0000000001', op: 'a-later-operation', num: '', wish: '' } } as unknown as Parameters<NewChats['onFrame']>[0]);
+  await vi.waitFor(() => expect(sent).toEqual([{ id: 'request0000000001', ok: false, reason: 'update-needed' }]));
+  expect(startAndClaim).not.toHaveBeenCalled();
 });

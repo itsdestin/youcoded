@@ -31,6 +31,12 @@ describe('replicator wire: round trips', () => {
     expect(parseIntrosBody(via(introBodyOf(intro)))).toEqual([intro]);
     expect(() => parseIntrosBody(via(introsBodyOf(Array.from({ length: MAX_INTROS_PER_FRAME + 1 }, () => intro))))).toThrow();
   });
+  it('a chat state or chat kind a newer build added leaves out that line only', () => {
+    const head = (state: string) => ({ version: v, lines: 9, hash: h32(), conversationHash: h32(3), stamp: 2, state: state as 'ok' });
+    expect(parseHeadsBody(via(headsBodyOf({ page: 0, of: 1, ask: false, heads: [head('ok'), head('frozen'), head('damaged')] }))).heads.map((h) => h.state)).toEqual(['ok', 'damaged']);
+    const intro = { version: v, chatId: 'chat-1', runtime: 'native' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: Buffer.alloc(16, 9), nonce: null, sig };
+    expect(parseIntrosBody(via(introsBodyOf([{ ...intro, runtime: 'later' as 'native' }, intro])))).toEqual([intro]);
+  });
   it('every signed statement covers a different label, so one signature can never stand in for another kind', () => {
     const msgs = [headMessage(v, 5, h32()), ackMessage(Buffer.alloc(16, 1), v, 5, h32())];
     expect(msgs[0].equals(msgs[1])).toBe(false);
@@ -78,7 +84,7 @@ describe('replicator wire: the other parsers refuse hostile shapes', () => {
     refuses(() => parseHeadsBody(via({ page: 1, of: 1, ask: false, heads: [] })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 0, ask: false, heads: [] })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: 1, heads: [] } as never)));
-    refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: [{ ...e, state: 'fine' }] })));
+    refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: [{ ...e, state: 7 }] })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: Array.from({ length: 2001 }, () => e) })));
     refuses(() => parseHeadsBody(via({ page: 0, of: 1, ask: false, heads: [{ ...e, stamp: 2 ** 33 }] })));
   });

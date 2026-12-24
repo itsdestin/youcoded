@@ -563,6 +563,8 @@ export class MeshService {
   /** Chats holding an entry a newer build wrote that this one must not act on (control/entries.ts isNewerEntry). Read again from the log at every start, so an update applies it by itself. */
   readonly #newer = new Set<string>();
   chatNeedsUpdate(chat: string): boolean { return this.#newer.has(chat); }
+  /** The same answer read from the log itself, for the gates that may be asked before the log's first pass has run. */
+  async needsUpdate(chat: string): Promise<boolean> { if (!this.#newer.has(chat)) await this.readEntries(chat); return this.#newer.has(chat); }
   /** Folders (fold keys) a copy request is sharing that the list did not name before it: the only ones its undo may take back off the list. */
   readonly #addedByRequest = new Set<string>();
   /**
@@ -2157,7 +2159,7 @@ export class MeshService {
         const fresh = row.empty ? this.#fresh.get(c) : undefined;
         return { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)), ...(fresh ? { fresh } : {}) };
       },
-      stillMine: async (c) => { if (this.removedHere()) return true; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      stillMine: async (c) => { if (this.removedHere()) return true; try { if (await this.needsUpdate(c)) return false; const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
       //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;
       //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;
@@ -3206,10 +3208,9 @@ export class MeshService {
     this.#side?.keepOldChanged(on);
   }
   /** This device's own name: what the set lists it as, else what it would pair as. */
-  /** Devices a newer YouCoded added that this one does not act on (crypto/roster.ts READS). */
-  newerDevices(): Array<{ id: string; name: string; platform: string }> {
-    const v = this.roster.verified as import('./crypto/roster').RosterVerifier | null;
-    return (v?.newer().adds ?? []).map((d) => ({ id: toHex(deviceIdFor(d.signKey)), name: d.name, platform: d.platform }));
+  /** Members a newer YouCoded added in a way this one cannot use (crypto/roster.ts `unusable`). */
+  unusableDevices(): Set<string> {
+    return (this.roster.verified as import('./crypto/roster').RosterVerifier | null)?.unusable() ?? new Set();
   }
   selfName(): string { return this.roster.verified ? (this.roster.activeDevices().find((d) => d.deviceId.equals(this.id.deviceId))?.name ?? this.o.deviceName) : this.o.deviceName; }
 

@@ -76,7 +76,7 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog, c
     const tag = d.superHost ? <Pill>{W.superHostTag}</Pill> : null;
     const control = d.isThis
       ? (cog || tag ? <span className="flex items-center gap-2">{tag}{cog && <CogMenu cog={cog} />}</span> : undefined)
-      : d.updateNeeded ? undefined : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
+      : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
     const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now)} control={control} />;
     if (!d.superHost) return item;
     // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.

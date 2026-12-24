@@ -1,15 +1,17 @@
 // People's devices run different versions for weeks. A pretend NEXT version writes things this build does not know, this build (the old one) takes them,
 // and then it is "updated" (told to read them, restarted): nothing may be lost, and both devices must end up equal.
-// WHY the next version is pretended with `READS` / `TAKEOVER_REASONS` (the lists of what a build reads): both devices run in one process.
+// WHY the next version is pretended with `UNDERSTANDS` / `TAKEOVER_REASONS` (what a build understands): both devices run in one process.
+// The "review" cases are the seven faults an independent reviewer ran against the first version of this.
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ControlLog } from '../../src/main/mesh/control/control-log';
 import { TAKEOVER_REASONS } from '../../src/main/mesh/control/entries';
-import { READS, RosterVerifier, encodeEntry, makeAddEntry, makeGenesisEntry, parseEntry, signEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
+import { MAX_UNKNOWN_BYTES, RosterVerifier, UNDERSTANDS, encodeEntry, makeAddEntry, makeGenesisEntry, makeRemoveEntry, parseEntry, signEntry, type SignedEntry } from '../../src/main/mesh/crypto/roster';
 import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { encodeStatement, parseStatement, signStatement, verifyStatement } from '../../src/main/mesh/crypto/generation';
 import { setIdFor } from '../../src/main/mesh/crypto/identity';
+import { carryOver } from '../../src/main/mesh/join-sets';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import type { MeshService } from '../../src/main/mesh/service';
 import { cc } from './support/store/fixtures';
@@ -17,11 +19,10 @@ import { serviceWorld, type SDev } from './service-world';
 vi.setConfig({ testTimeout: 240_000 });
 
 const reasons = TAKEOVER_REASONS as unknown as string[];
-const addKeys = [...READS.addKeys];
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => {
   await W?.stopAll(); vi.restoreAllMocks();
-  READS.entryVersion = 1; READS.addKeys.splice(0, Infinity, ...addKeys);
+  UNDERSTANDS.clear();
   const i = reasons.indexOf('from-the-future'); if (i >= 0) reasons.splice(i, 1);
 });
 
@@ -51,19 +52,19 @@ async function twoDevices() {
   await W.until(async () => (await row(booted.A.dev.svc, 1))?.lines === 3 && (await row(booted.A.dev.svc, 2))?.lines === 3, 'A holds both chats', 60_000);
   await W.inSync(60_000);
   /** A (the newer build) writes an entry of chat `n`; it reaches B as any entry does. */
-  const fromA = async (n: number, f: { kind: string; body: Record<string, unknown>; v?: number; extra?: Record<string, never> | Record<string, string> }): Promise<SignedEntry> => {
+  const fromA = async (n: number, f: { kind: string; body: Record<string, unknown>; must?: string[]; extra?: Record<string, string> }, signer?: DeviceIdentity): Promise<SignedEntry> => {
     const a = booted.A.log; const seen = (await a.entries(chatOf(n))).map((e) => e.entry.id);
-    const e = signEntry((booted.A.dev.svc as unknown as { id: DeviceIdentity }).id, { ...f, body: f.body as never, seen, at: Date.now(), chat: chatOf(n) });
+    const e = signEntry(signer ?? (booted.A.dev.svc as unknown as { id: DeviceIdentity }).id, { ...f, body: f.body as never, seen, at: Date.now(), chat: chatOf(n) });
     await a.accept(encodeEntry(e)); await booted.B.log.accept(encodeEntry(e));
     await (booted.B.dev.svc as unknown as { onControlChanged(c: string): Promise<void> }).onControlChanged(chatOf(n));
     return e;
   };
   /** A moves chat `n` to itself. */
-  const takeover = async (n: number, more: { reason: string; v?: number; extra?: Record<string, string> }) => {
-    const id = (booted.A.dev.svc as unknown as { id: DeviceIdentity }).id;
+  const takeover = async (n: number, more: { reason: string; must?: string[]; extra?: Record<string, string> }, by?: DeviceIdentity) => {
+    const id = by ?? (booted.A.dev.svc as unknown as { id: DeviceIdentity }).id;
     const claim = (await booted.A.log.entries(chatOf(n))).find((e) => e.body?.kind === 'claim')!;
     const head = (claim.body as { head: { lines: number; hash: string } }).head;
-    return fromA(n, { kind: 'takeover', body: { parent: [claim.entry.id], to: id.deviceId, segment: 0, atLines: head.lines, atHash: Buffer.from(head.hash, 'hex'), knowing: true, reason: more.reason, newerField: 'x' }, ...(more.v ? { v: more.v, extra: more.extra } : {}) });
+    return fromA(n, { kind: 'takeover', body: { parent: [claim.entry.id], to: id.deviceId, segment: 0, atLines: head.lines, atHash: Buffer.from(head.hash, 'hex'), knowing: true, reason: more.reason, newerField: 'x' }, ...(more.must ? { must: more.must, extra: more.extra } : {}) }, id);
   };
   const held = async (log: ControlLog, n: number): Promise<string[]> => (await log.entries(chatOf(n))).map((e) => e.idHex).sort();
   const hostOn = async (svc: MeshService, n: number) => (await row(svc, n))?.hostDevice;
@@ -88,8 +89,8 @@ describe('a newer build\'s chat entries', () => {
   });
 
   for (const [name, more, update] of [
-    ['a new value in a known entry', { reason: 'from-the-future' }, () => { reasons.push('from-the-future'); }],
-    ['a higher envelope version', { reason: 'chip', v: 2, extra: { alsoSigned: 'yes' } }, () => { READS.entryVersion = 2; }],
+    ['a new value in a known entry', { reason: 'from-the-future' } as { reason: string; must?: string[]; extra?: Record<string, string> }, () => { reasons.push('from-the-future'); }],
+    ['a `must` this build does not know', { reason: 'chip', must: ['later-limit'] as string[], extra: { alsoSigned: 'yes' } as Record<string, string> }, () => { UNDERSTANDS.add('later-limit'); }],
   ] as const) {
     it(`${name}: only that chat says to update and is not acted on; after the update it takes effect by itself`, async () => {
       const t = await twoDevices(); let B = t.booted.B.dev;
@@ -100,6 +101,9 @@ describe('a newer build\'s chat entries', () => {
       expect(await B.svc.moveChatTo(t.booted.A.dev.svc.status().deviceId, chatOf(1))).toMatchObject({ ok: false, reason: 'update-needed' });
       expect((await t.row(B.svc, 2))?.updateNeeded).toBeUndefined();    // only that chat
       expect(B.svc.sendHeld(chatOf(2))).toBeNull();
+      // review 4: the start gate, which asks before anything runs
+      expect(await new MeshDevicesUi(B.svc).chatElsewhere('claude-code', session(1))).toBe(chatOf(1));
+      expect(await new MeshDevicesUi(B.svc).chatElsewhere('claude-code', session(2))).toBeNull();
       expect(await t.held(t.booted.B.log, 1)).toContain(e.id.toString('hex'));
       const kept = (await t.booted.B.log.entries(chatOf(1))).find((x) => x.idHex === e.id.toString('hex'))!;
       expect(encodeEntry(kept.entry)).toEqual(encodeEntry(e));           // passed on byte for byte
@@ -114,16 +118,48 @@ describe('a newer build\'s chat entries', () => {
   }
 });
 
-describe('a newer build\'s device list on a running device', () => {
-  it('a device added in a way this build cannot act on is still listed, saying to update; nothing else changes', async () => {
+describe('a device a newer build added (review)', () => {
+  /** A and B, then A admits C with something B does not understand. C is a key this test signs with. */
+  async function withNewDevice() {
     const t = await twoDevices(); const B = t.booted.B.dev; const C = generateIdentity();
-    const before = (await new MeshDevicesUi(B.svc).state()).devices!.map((d) => d.name);
-    const roster = B.svc.roster; const id = (t.booted.A.dev.svc as unknown as { id: DeviceIdentity }).id;
-    await roster.append(signEntry(id, { kind: 'add', body: { name: 'Tablet', platform: 'linux', signKey: C.signKey, agreeKey: C.agreeKey, onlyReads: true }, seen: roster.heads(), at: Date.now() }));
-    const after = (await new MeshDevicesUi(B.svc).state()).devices!;
-    expect(after.map((d) => d.name)).toEqual([...before, 'Tablet']);
-    expect(after.at(-1)).toMatchObject({ updateNeeded: true, online: false });
-    expect((await t.row(B.svc, 1))?.updateNeeded).toBeUndefined();
+    const idA = (t.booted.A.dev.svc as unknown as { id: DeviceIdentity }).id;
+    const put = async (e: SignedEntry): Promise<void> => { await t.booted.A.dev.svc.roster.append(e); await B.svc.roster.append(e); };
+    await put(makeAddEntry(idA, { name: 'Tablet', platform: 'linux', signKey: C.signKey, agreeKey: C.agreeKey }, B.svc.roster.heads(), Date.now(), ['later-limit']));
+    const hexC = C.deviceId.toString('hex');
+    return { t, B, C, idA, put, hexC, ui: () => new MeshDevicesUi(B.svc) };
+  }
+
+  it('1: it is a member, not a removed one, and a chat B starts afterwards still reaches A', async () => {
+    const { t, B, hexC, ui } = await withNewDevice();
+    expect(B.svc.roster.excludedIds().size).toBe(0);
+    expect((await ui().state()).devices!.find((d) => d.id === hexC)).toMatchObject({ name: 'Tablet', updateNeeded: true });
+    expect(await ui().newChatOffer(hexC)).toMatchObject({ ok: false, reason: 'update-needed' });
+    const d = path.join(B.claudeDir, '-synthetic-project');
+    fs.writeFileSync(path.join(d, `${session(3)}.jsonl`), Buffer.concat([cc.user('q', { sessionId: session(3) }), cc.block('c1', 'end_turn', 'text', { sessionId: session(3) }), cc.turnDuration()]));
+    await B.svc.chatFeedPoke();
+    await W.until(async () => (await t.row(t.booted.A.dev.svc, 3))?.lines === 3, 'A gets the chat B started', 60_000);
+  });
+
+  it('2 and 7: its removal of another device is obeyed, and once it is removed its row is gone', async () => {
+    const { B, C, idA, put, hexC, ui } = await withNewDevice(); const D = generateIdentity(); const hexD = D.deviceId.toString('hex');
+    await put(makeAddEntry(idA, { name: 'Phone', platform: 'android', signKey: D.signKey, agreeKey: D.agreeKey }, B.svc.roster.heads(), Date.now()));
+    await put(makeRemoveEntry(C, D.deviceId, B.svc.roster.heads(), Date.now()));
+    expect(B.svc.roster.signKeyFor(D.deviceId)).toBeUndefined();
+    expect([...B.svc.roster.excludedIds()]).toEqual([hexD]);
+    await put(makeRemoveEntry(idA, C.deviceId, B.svc.roster.heads(), Date.now()));
+    expect((await ui().state()).devices!.map((d) => d.id)).not.toContain(hexC);
+  });
+
+  it('3: a chat it takes over in ordinary words is its chat; one it marks `must` is not startable here', async () => {
+    const { t, B, C, hexC, ui } = await withNewDevice();
+    await t.takeover(1, { reason: 'chip' }, C);
+    expect((await t.row(B.svc, 1))?.updateNeeded).toBeUndefined();   // its ordinary entry is read like anyone's
+    await W.until(async () => (await t.hostOn(B.svc, 1)) === hexC, 'B sees C runs it', 60_000);
+    expect(await ui().chatElsewhere('claude-code', session(1))).toBe(chatOf(1));
+    await t.takeover(2, { reason: 'chip', must: ['later-limit'] }, C);
+    expect((await t.row(B.svc, 2))?.updateNeeded).toBe(true);
+    expect(await ui().chatElsewhere('claude-code', session(2))).toBe(chatOf(2));
+    expect(B.svc.sendHeld(chatOf(2))).toBe('update-needed');
   });
 });
 
@@ -132,37 +168,47 @@ describe('a newer build\'s device list and key statements', () => {
   const info = (id: DeviceIdentity, name: string) => ({ name, platform: 'linux', signKey: id.signKey, agreeKey: id.agreeKey });
   const read = (entries: SignedEntry[]): RosterVerifier => { const v = new RosterVerifier(); for (const e of entries) v.add(parseEntry(encodeEntry(e))); return v; };
   const names = (v: RosterVerifier): string[] => v.active().map((d) => d.name).sort();
+  const g = makeGenesisEntry(A, 'Desk', 'linux', 1);
+  const b = makeAddEntry(A, info(B, 'Laptop'), [g.id], 2);
 
-  for (const [name, more, update] of [
-    ['a new field on a member', { body: { ...info(C, 'Tablet'), signKey: C.signKey, onlyReads: true } }, () => { READS.addKeys.push('onlyReads'); }],
-    ['a higher envelope version', { body: info(C, 'Tablet'), v: 2, extra: { region: 'x' } }, () => { READS.entryVersion = 2; }],
-  ] as const) {
-    it(`${name}: nobody is removed, the entry is kept and named, and applies after the update`, () => {
-      const g = makeGenesisEntry(A, 'Desk', 'linux', 1);
-      const b = makeAddEntry(A, info(B, 'Laptop'), [g.id], 2);
-      const c = signEntry(A, { kind: 'add', seen: [b.id], at: 3, ...more });
-      const later = signEntry(B, { kind: 'a-kind-from-the-future', body: {}, seen: [c.id], at: 4 });
-      const old = read([g, b, c, later]);
-      expect(names(old)).toEqual(['Desk', 'Laptop']);
-      expect(old.newer()).toMatchObject({ any: true, adds: [{ name: 'Tablet' }] });
-      expect(old.size).toBe(4);
-      READS.entryVersion = 1;
-      update();
-      const next = read([g, b, c, later]);
-      expect(names(next)).toEqual(['Desk', 'Laptop', 'Tablet']);
-      expect(next.newer().any).toBe(false);
-    });
-  }
+  it('unknown fields are ignored; an `add` with an unknown `must` still adds, flagged until the update', () => {
+    const c = signEntry(A, { kind: 'add', seen: [b.id], at: 3, body: { ...info(C, 'Tablet'), signKey: C.signKey, onlyReads: true }, must: ['only-reads'], extra: { region: 'x' } });
+    const later = signEntry(B, { kind: 'a-kind-from-the-future', body: {}, seen: [c.id], at: 4 });
+    const old = read([g, b, c, later]);
+    expect(names(old)).toEqual(['Desk', 'Laptop', 'Tablet']);
+    expect([...old.unusable()]).toEqual([C.deviceId.toString('hex')]);
+    expect(old.size).toBe(4);
+    UNDERSTANDS.add('only-reads');
+    expect(read([g, b, c, later]).unusable().size).toBe(0);
+  });
 
-  it('a key statement of a higher version is still read, so chats that sync keep syncing; version 1 stays closed', () => {
+  it('a rename with an unknown `must` changes nothing until the update', () => {
+    const r = signEntry(B, { kind: 'rename', body: { name: 'Other' }, seen: [b.id], at: 3, must: ['later'] });
+    expect(names(read([g, b, r]))).toEqual(['Desk', 'Laptop']);
+    UNDERSTANDS.add('later');
+    expect(names(read([g, b, r]))).toEqual(['Desk', 'Other']);
+  });
+
+  it('joining two groups keeps an unusable device unusable', () => {
+    const mine = makeGenesisEntry(B, 'Laptop', 'linux', 1);
+    const c = makeAddEntry(B, info(C, 'Tablet'), [mine.id], 2, ['later-limit']);
+    const carried = carryOver({ me: B, old: [mine, c], into: [g, b], now: 3 });
+    expect([...read(carried.roster).unusable()]).toEqual([C.deviceId.toString('hex')]);
+  });
+
+  it('too much that is unknown is refused', () => {
+    const big = 'x'.repeat(MAX_UNKNOWN_BYTES + 1);
+    expect(() => parseEntry(encodeEntry(signEntry(A, { kind: 'hello', body: {}, seen: [b.id], at: 3, extra: { big } })))).toThrow();
+    expect(() => read([g, b, signEntry(B, { kind: 'rename', body: { name: 'N', big }, seen: [b.id], at: 3 })])).toThrow();
+    expect(() => parseEntry(encodeEntry(signEntry(A, { kind: 'hello', body: {}, seen: [b.id], at: 3, must: Array.from({ length: 9 }, (_, i) => `n${i}`) })))).toThrow();
+  });
+
+  it('a key statement with fields this build does not know is read, and its signature covers them', () => {
     const setId = setIdFor(A.signKey);
-    const base = signStatement(A, { set: setId, removed: [], members: [A.deviceId], secret: Buffer.alloc(32, 7) });
-    expect(verifyStatement(parseStatement(encodeStatement(base)), A.signKey, setId, A.signKey)).toBe(true);
-    expect(() => parseStatement(encodeStatement({ ...base, extra: { x: 1 } }))).toThrow();
-    // a next version signs its extra field too
-    const next = signStatement(A, { set: setId, removed: [], members: [A.deviceId], secret: Buffer.alloc(32, 7), v: 2, extra: { region: 'x' } });
+    const next = signStatement(A, { set: setId, removed: [], members: [A.deviceId], secret: Buffer.alloc(32, 7), extra: { region: 'x' } });
     const got = parseStatement(encodeStatement(next));
-    expect(got).toMatchObject({ v: 2, extra: { region: 'x' } });
+    expect(got).toMatchObject({ extra: { region: 'x' } });
     expect(verifyStatement(got, A.signKey, setId, A.signKey)).toBe(true);
+    expect(verifyStatement({ ...got, extra: { region: 'y' } }, A.signKey, setId, A.signKey)).toBe(false);
   });
 });

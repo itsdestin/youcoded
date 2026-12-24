@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import type { CborValue } from '../crypto/cbor';
 import { asArray, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { MeshCryptoError, guard } from '../crypto/errors';
-import { verifyEntry, signEntry, encodeEntry, parseEntry, type SignedEntry, newerEnvelope } from '../crypto/roster';
+import { verifyEntry, signEntry, encodeEntry, parseEntry, type SignedEntry, understood, unknownFits } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { ControlEntry } from '../store';
 import { SETTING_FIELDS, readSettingValue, type SettingValue } from './settings';
@@ -102,8 +102,18 @@ const optVersion = (v: unknown): string | null => (v === null ? null : id32(v, '
 const MAX_PARENTS = 16;
 const MAX_RUNTIME_ID = 128;
 
-/** A value a newer build added to a known kind: the entry is kept and relayed, never acted on, and its chat says to update (isNewerEntry). */
+/** A value a newer build added to a known kind: the entry is kept and relayed, never acted on, and its chat says to update (needsUpdate). */
 class NewerValue extends MeshCryptoError { constructor(what: string) { super('unsupported-version', what); } }
+/** The body fields this build knows, per kind (unknownFits). */
+const BODY_FIELDS: Record<string, readonly string[]> = {
+  [KIND_CLAIM]: ['host', 'ranHere', 'head', 'combine'],
+  [KIND_SUMMARY]: ['title', 'projectId', 'projectName', 'projectDir', 'projectRel', 'lastLineAt', 'lines', 'replyEndLines', 'model'],
+  [KIND_RENAMED]: ['title'], [KIND_FLAG]: ['name', 'on'], [KIND_SEGMENT]: ['segment', 'previousHead'],
+  [KIND_TAKEOVER]: ['parent', 'to', 'segment', 'atLines', 'atHash', 'knowing', 'reason', 'mode'],
+  [KIND_RELATION]: ['a', 'b', 'prefix', 'basis'], [KIND_VERSION]: ['from', 'atLines', 'deliberate', 'splitBy'], [KIND_BOUND]: ['runtimeSessionId'],
+  [KIND_TALK_ONLY]: ['on', 'version'], [KIND_DELETED]: ['version'], [KIND_RESTORED]: ['deleted'], [KIND_SETTING]: ['field', 'value'], [KIND_FORMAT]: ['minAppVersion'],
+};
+
 /** Readers, one per kind: unknown fields are ignored, known ones are type-checked. A reader returns the cleaned body or throws MeshCryptoError('malformed'). */
 const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
   [KIND_CLAIM]: (b) => {
@@ -226,9 +236,10 @@ export function makeEntry(identity: DeviceIdentity, chat: string, n: NewEntry, s
   return e;
 }
 
-/** Does this chat entry hold something this build must not act on (a higher envelope version, or a new value)? A new KIND or field is simply ignored. */
+/** Does this chat entry hold something this build must not act on (an unknown `must`, or a new value)? A new KIND or field is simply ignored.
+ *  Only the entry counts, never which device wrote it (PROTOCOL.md "Versions"). */
 export function isNewerEntry(e: SignedEntry): boolean {
-  if (newerEnvelope(e)) return true;
+  if (!understood(e)) return true;
   try { readBody(e.kind, e.body); return false; } catch (err) { return err instanceof NewerValue; }
 }
 
@@ -236,7 +247,8 @@ export function isNewerEntry(e: SignedEntry): boolean {
 function checkShape(e: SignedEntry): ParsedBody | null {
   if (!e.chat) throw new ControlRefused('no-chat');
   let body: ParsedBody | null;
-  if (newerEnvelope(e)) return null;
+  if (!unknownFits(e, BODY_FIELDS[e.kind])) throw new ControlRefused('bad-body', 'too many unknown fields');
+  if (!understood(e)) return null;
   try { body = readBody(e.kind, e.body); } catch (err) { if (err instanceof NewerValue) return null; throw new ControlRefused('bad-body', err instanceof Error ? err.message : 'body'); }
   // WHY: a `claim` says "this device hosts this chat". If any member could name another device as host, one device could make another the host of every chat.
   if (body?.kind === 'claim' && body.host !== hex(e.device)) throw new ControlRefused('host-not-author');

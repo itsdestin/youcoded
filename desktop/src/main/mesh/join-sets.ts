@@ -12,9 +12,9 @@
 import path from 'path';
 import fs from 'fs';
 import { toHex, ctEqual } from './crypto/bytes';
-import { asArray, asBytes, asMap, asUint, encode, onlyKeys, type CborValue } from './crypto/cbor';
+import { asArray, asBytes, asMap, asUint, encode, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
-import { setIdFor, type DeviceIdentity } from './crypto/identity';
+import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { openSecret, sealSecretTo } from './crypto/keygen';
 import { parseStatement, secretMatches, verifyStatement } from './crypto/generation';
 import { encodeEntry, entryToValue, freeDeviceName, makeAddEntry, makeRemoveEntry, parseEntryValue, seenForNextEntry, signEntry, verifyRosterLog, MAX_ROSTER_ENTRIES, type RosterDevice, type RosterVerifier, type SignedEntry } from './crypto/roster';
@@ -55,7 +55,6 @@ export function legacySetIds(entries: readonly SignedEntry[], v: RosterVerifier 
     if (!f || f.void) continue;
     try {
       const m = asMap(e.body, 'merge body');
-      onlyKeys(m, ['from'], 'merge body');
       for (const s of asArray(m.from, 'from', MAX_LEGACY)) { const id = asBytes(s, 'set id', 32); if (out.length < MAX_LEGACY && !out.some((o) => o.equals(id))) out.push(id); }
     } catch { /* benign: a merge entry whose body does not read has no effect, like any entry of an unknown shape */ }
   }
@@ -90,7 +89,10 @@ export function carryOver(o: { me: DeviceIdentity; old: readonly SignedEntry[]; 
   const tellRelay: string[] = []; const added: RosterDevice[] = []; const adds: string[] = [];
   const seen = (): Buffer[] => seenForNextEntry(roster, o.me.deviceId);
   const push = (e: SignedEntry): string => { roster.push(e); return toHex(e.id); };
-  const add = (d: RosterDevice, name = d.name): string => { const id = push(makeAddEntry(o.me, { name, platform: d.platform, signKey: d.signKey, agreeKey: d.agreeKey }, seen(), o.now)); adds.push(id); return id; };
+  // WHY `must` is carried over: a device this build cannot use in the old set stays one in the surviving set
+  const mustOf = new Map<string, string[]>();
+  for (const e of o.old) if (e.kind === 'add' && e.must && !old.facts.get(toHex(e.id))?.void) mustOf.set(toHex(deviceIdFor(asBytes(asMap(e.body, 'add body').signKey, 'signKey', 32))), e.must);
+  const add = (d: RosterDevice, name = d.name): string => { const id = push(makeAddEntry(o.me, { name, platform: d.platform, signKey: d.signKey, agreeKey: d.agreeKey }, seen(), o.now, mustOf.get(toHex(d.deviceId)))); adds.push(id); return id; };
   for (const id of [...old.removed].sort()) {
     const d = old.devices.get(id) as RosterDevice;
     if (!x.devices.has(id)) { add(d); push(makeRemoveEntry(o.me, d.deviceId, seen(), o.now)); }
@@ -139,7 +141,6 @@ export function readNote(o: { entry: SignedEntry; me: DeviceIdentity; v: RosterV
     const signer = toHex(entry.device); const mine = toHex(me.deviceId);
     if (signer === mine || v.removed.has(signer) || !v.devices.has(signer) || v.removed.has(mine) || !v.devices.has(mine)) return null;
     const b = asMap(entry.body, 'moved body');
-    onlyKeys(b, ['to', 'roster', 'secrets', 'stmts'], 'moved body');
     const to = asBytes(b.to, 'to', 32);
     const entries = asArray(b.roster, 'roster', MAX_ROSTER_ENTRIES).map((e) => parseEntryValue(e));
     const x = verifyRosterLog(entries);

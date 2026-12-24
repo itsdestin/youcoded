@@ -55,8 +55,10 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 function parseAsk(body: unknown): { id: string; op: Op; num: string; wish: string } {
   return guard(() => {
     const m = asMap(body, KIND_ASK); 
-    const op = asText(m.op, 'op', 16) as Op;   // an op from a newer build is answered 'update-needed', not dropped
-    return { id: text(m.id, 'id', ID, 64), op, num: text(m.num, 'num', NUM, 64), wish: asText(m.wish, 'wish', 32_000) };
+    const op = asText(m.op, 'op', 64) as Op;   // an op from a newer build is answered 'update-needed', not dropped
+    const id = text(m.id, 'id', ID, 64);
+    if (!(OPS as readonly string[]).includes(op)) return { id, op, num: '', wish: '' };   // WHY: its other fields are the newer build's business
+    return { id, op, num: text(m.num, 'num', NUM, 64), wish: asText(m.wish, 'wish', 32_000) };
   });
 }
 function parseAnswer(body: unknown): Answer {
@@ -159,6 +161,7 @@ export class NewChats {
     void this.answer(from, ask, send).catch(() => { this.#o.log?.('new-chat-failed'); send({ ok: false, reason: 'cannot-start' }); });
   }
   private async answer(from: string, ask: { id: string; op: Op; num: string; wish: string }, send: (a: Omit<Answer, 'id'>) => void): Promise<void> {
+    if (!(OPS as readonly string[]).includes(ask.op)) return send({ ok: false, reason: 'update-needed' });   // WHY first: an operation a newer build added must never be taken as "start"
     if (ask.op === 'offer') {
       const offer = await this.#o.port.offer();
       return send(offer ? { ok: true, data: JSON.stringify(fit(offer)) } : { ok: false, reason: 'not-available' });

@@ -106,10 +106,10 @@ export function parseInfoBody(body: unknown): InfoBody {
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
     if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.why !== undefined ? { why: whyOf(m.why) } : {}) };
-    const stays = asArray(m.stays, 'stays', MAX_STAYS).map((e) => {
-      const s = asMap(e, 'stay'); 
-      const why = asText(s.w, 'why', 16); if (!(STAY_WHY as readonly string[]).includes(why)) throw new RangeError('why');
-      return { path: asText(s.p, 'path', 1024), why: why as StayWhy };
+    const stays = asArray(m.stays, 'stays', MAX_STAYS).flatMap((e) => {
+      const s = asMap(e, 'stay');
+      const why = asText(s.w, 'why', 16); if (!(STAY_WHY as readonly string[]).includes(why)) return [];   // a reason a newer build added: that line only
+      return [{ path: asText(s.p, 'path', 1024), why: why as StayWhy }];
     });
     return {
       id, ok: true, project: text(m.project, 'project', PROJECT, 64), name: asText(m.name, 'name', 255), folder: asText(m.folder, 'folder', 4096), home: asText(m.home, 'home', 4096), tip: text(m.tip, 'tip', SHA1, 40),
