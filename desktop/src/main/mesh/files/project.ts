@@ -2099,7 +2099,7 @@ export class MeshProject {
         let units = 1; while (units < most && u + units < all && !covered.has(u + units)) units++;
         const start = u * BUNDLE_UNIT; const bytes = Buffer.alloc(Math.min(units * BUNDLE_UNIT, t.total - start));
         await fh.read(bytes, 0, bytes.length, start);
-        const ticket = pace ? pace.take(bytes.length) : null;
+        const ticket = pace ? pace.take(bytes.length, false, `project:${this.o.projectId}`) : null;
         if (pace && !ticket) { if (t.inflight.size === 0) this.piecesLater(peer, 100); break; }
         const body = chunkBody({ project: this.o.projectId, bundle: t.id, at: start, total: t.total, sha: t.sha, newTip: t.head, baseTip: t.base, bytes });
         if (!this.o.link.sendLive({ group: this.o.group, kind: KIND_CHUNK, body, to: Buffer.from(peer, 'hex'), bulk: true })) {

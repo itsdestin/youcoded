@@ -5,8 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
-import { BulkPace, PIECE_SIZES } from '../../../src/main/mesh/bulk-pace';
-import { FETCH_CHUNK_LEGACY, KIND_FETCH_CHUNK, KIND_FETCH_GET } from '../../../src/main/mesh/files/fetch-wire';
+import { BulkPace, PIECE_SIZES, type PaceTicket } from '../../../src/main/mesh/bulk-pace';
+import { KIND_FETCH_CHUNK } from '../../../src/main/mesh/files/fetch-wire';
+import { decode } from '../../../src/main/mesh/crypto/cbor';
 import { FilesWorld } from './world';
 import { jobRig, rig, CHAT, A_HEX } from './fetch-rig';
 import type { ResumeState } from '../../../src/main/mesh/files/fetch';
@@ -41,6 +42,24 @@ describe('a fast link held back by the relay\'s message limit', () => {
   });
 });
 
+describe('two transfers from one device at once', () => {
+  it('take turns, even when one asks twenty times as often', () => {
+    let t = 0; const p = new BulkPace(() => t);
+    const got = { copy: 0, large: 0 }; let open: PaceTicket | null = null; let back = 0;
+    for (; t < 60_000; t += 10) {
+      if (open && t >= back) { open.arrived(); open = null; }
+      // `large` asks only every 250 ms; `copy` every 10 ms
+      for (const who of ['copy', 'large'] as const) {
+        if (who === 'large' && t % 250 !== 0) continue;
+        const ticket = p.take(PIECE_SIZES[0], false, who);
+        if (ticket) { got[who]++; open = ticket; back = t + 200; }
+      }
+    }
+    expect(got.large).toBeGreaterThan(got.copy / 30);
+    expect(got.large).toBeGreaterThan(40);
+  });
+});
+
 /** A pace whose pieces change size as it goes, so one transfer mixes sizes. */
 const changing = (): BulkPace => { const p = new BulkPace(); let i = 0; p.pieceBytes = () => PIECE_SIZES[[0, 0, 1, 2, 0, 4, 3][i++ % 7]]; p.take = () => ({ arrived() {}, late() {}, done() {}, resize() {} }); return p; };
 
@@ -60,11 +79,11 @@ describe('a paced copy of a project', () => {
     const big = randomBytes(3_000_000); fs.writeFileSync(path.join(r.folderA, 'big.bin'), big); r.world.write('A', 'a.txt', 'x');
     const begun = await r.client.begin(A_HEX, 'p1', CHAT); expect(begun.ok).toBe(true); if (!begun.ok) return;
     const dest = path.join(tmp('paced-'), 'part'); fs.writeFileSync(dest, '');
-    let saved = { have: new Set<number>(), chunk: FETCH_CHUNK_LEGACY };
+    let saved = { have: new Set<number>(), chunk: 256 * 1024 };
     const resume = (have: Set<number>, chunk: number): ResumeState => ({ have, chunk, save: async (h, c) => { saved = { have: new Set(h), chunk: c }; } });
     const ctl = new AbortController();
-    // a note from before: it counts in the old 256 KiB pieces
-    const first = await r.client.download(A_HEX, begun.id, begun.head, dest, (done) => { if (done >= 1_500_000) ctl.abort('suspend'); }, ctl.signal, resume(new Set(), FETCH_CHUNK_LEGACY));
+    // a note that counts in 256 KiB pieces
+    const first = await r.client.download(A_HEX, begun.id, begun.head, dest, (done) => { if (done >= 1_500_000) ctl.abort('suspend'); }, ctl.signal, resume(new Set(), 256 * 1024));
     expect(first).toMatchObject({ ok: false }); expect(saved.have.size).toBeGreaterThan(0);
     const onDisk = [...saved.have].length * saved.chunk;
     let came = 0; r.drop.push((kind, _f, _t, body) => { if (kind === KIND_FETCH_CHUNK) came += body.bytes.length; return false; });
@@ -74,37 +93,57 @@ describe('a paced copy of a project', () => {
     expect(came).toBeLessThanOrEqual(begun.head.total! - onDisk + saved.chunk);
   }, 120_000);
 
-  it('an older app that answers in whole 256 KiB pieces is met at that size', async () => {
-    const r = await jobRig({ clientOpts: { chunkBytes: undefined } }); r.pace = () => new BulkPace();
-    // what an app from before the size existed does with the question: it does not see it
-    r.drop.push((kind, _f, _t, body) => { if (kind === KIND_FETCH_GET) delete body.size; return false; });
-    const big = randomBytes(2_000_000); fs.writeFileSync(path.join(r.folderA, 'big.bin'), big); r.world.write('A', 'a.txt', 'x');
-    const sizes: number[] = []; r.drop.push((kind, _f, _t, body) => { if (kind === KIND_FETCH_CHUNK) sizes.push(body.bytes.length); return false; });
-    await r.fetcher.start(CHAT); await r.fetcher.idle();
-    expect(r.events.some((e) => e.type === 'failed')).toBe(false);
-    expect(fs.readFileSync(path.join(r.registered[0].folder, 'big.bin')).equals(big)).toBe(true);
-    expect(sizes).toContain(FETCH_CHUNK_LEGACY);
-  }, 120_000);
+  // one lost piece is only a lost piece: it is asked for again, and the sizes go on following the link
+  for (const [where, nth] of [['the first', 1], ['a middle', 6], ['the last', 0]] as const) {   // 0: the piece that would complete the file
+    it(`losing ${where} piece leaves the copy paced`, async () => {
+      const r = await rig({ clientOpts: { chunkBytes: undefined } }); r.pace = () => changing();
+      const big = randomBytes(3_000_000); fs.writeFileSync(path.join(r.folderA, 'big.bin'), big); r.world.write('A', 'a.txt', 'x');
+      const begun = await r.client.begin(A_HEX, 'p1', CHAT); expect(begun.ok).toBe(true); if (!begun.ok) return;
+      const sizes: number[] = []; let lost = false; let came = 0; let count = 0;
+      r.drop.push((kind, _f, _t, body) => {
+        if (kind !== KIND_FETCH_CHUNK) return false;
+        count++; const end = body.bytes.length + came;
+        if (!lost && (nth ? count === nth : end >= begun.head.total!)) { lost = true; return true; }
+        came = end; sizes.push(body.bytes.length); return false;
+      });
+      const dest = path.join(tmp('lost-'), 'part');
+      expect(await r.client.download(A_HEX, begun.id, begun.head, dest, () => undefined)).toEqual({ ok: true });
+      expect(lost).toBe(true);
+      expect(fs.statSync(dest).size).toBe(begun.head.total);
+      expect(new Set(sizes).size).toBeGreaterThan(3);
+      expect(sizes).not.toContain(256 * 1024);
+    }, 120_000);
+  }
 });
 
 describe('paced large files and project updates', () => {
-  const run = async (older: boolean): Promise<void> => {
+  const run = async (lose?: 'first' | 'middle' | 'last'): Promise<void> => {
     const w = new FilesWorld(['A', 'B'], { autoLarge: true, extra: { largeFileBytes: 4000 } }); await w.all(); w.write('A', 'seed.txt', 's\n'); await w.quiesce();
     for (const d of w.devs.values()) paced((d.transport as unknown as { o: { link: object } }).o.link);
     const asked: Array<{ at: number; len: number }> = [];
     const a = w.devs.get('A')!; const real = a.project.largePiece.bind(a.project);
     a.project.largePiece = (sha, at, len) => { asked.push({ at, len }); return real(sha, at, len); };
-    if (older) {   // an app from before `at` and `len`: it sends the whole piece the index names
-      const serve = a.transport.large as unknown as { onGet(s: string, b: { at?: number; len?: number }): void }; const on = serve.onGet.bind(serve);
-      serve.onGet = (s, { at: _at, len: _len, ...b }) => on(s, b);
-    }
     const v = randomBytes(5_000_000); const many = Array.from({ length: 400 }, () => randomBytes(3000));
     fs.writeFileSync(path.join(a.root, 'v.mp4'), v); many.forEach((b, i) => fs.writeFileSync(path.join(a.root, `f${i}.bin`), b));
     const got = (): boolean => { try { return fs.readFileSync(path.join(w.devs.get('B')!.root, 'v.mp4')).equals(v) && fs.readFileSync(path.join(w.devs.get('B')!.root, 'f399.bin')).equals(many[399]); } catch { return false; } };
-    await vi.waitFor(async () => { if (!got()) { await w.step(); for (let k = 0; k < 5; k++) await w.deliver(); } expect(got()).toBe(true); }, { timeout: 200_000, interval: 5 });
-    if (older) expect(asked.every((x) => x.len === 786_432)).toBe(true);
-    else expect(asked.some((x) => x.len < 786_432)).toBe(true);
+    let pieces = 0; let lost = !lose;
+    const loseOne = (): void => {
+      for (const m of w.queue) {
+        const q = m as { seen?: boolean }; if (m.kind !== 'files.large-piece' || q.seen) continue;
+        q.seen = true; const b = decode(m.body) as { at: number; bytes?: Buffer }; if (!b.bytes) continue;
+        pieces++;
+        // the big file's last bytes end at its size; the small files' pieces end far short of it
+        if (!lost && (lose === 'first' ? pieces === 1 : lose === 'middle' ? pieces === 8 : b.at + b.bytes.length === v.length)) { lost = true; w.queue.splice(w.queue.indexOf(m), 1); return; }
+      }
+    };
+    await vi.waitFor(async () => { if (!got()) { await w.step(); for (let k = 0; k < 5; k++) { loseOne(); await w.deliver(); } } expect(got()).toBe(true); }, { timeout: 200_000, interval: 5 });
+    expect(lost).toBe(true);
+    expect(asked.some((x) => x.len < 786_432)).toBe(true);
+    // still paced after a loss: pieces smaller than a whole one go on being asked to the end
+    if (lose) expect(asked.slice(-5).some((x) => x.len < 786_432)).toBe(true);
   };
-  it('both sides pace: small pieces, the files arrive whole', () => run(false), 300_000);
-  it('the other app only sends whole pieces: the file still arrives', () => run(true), 300_000);
+  it('both sides pace: small pieces, the files arrive whole', () => run(), 300_000);
+  it('a lost first piece is asked for again and the copy stays paced', () => run('first'), 300_000);
+  it('a lost middle piece is asked for again and the copy stays paced', () => run('middle'), 300_000);
+  it('a lost last piece is asked for again and the copy stays paced', () => run('last'), 300_000);
 });

@@ -5,6 +5,7 @@
 // WHY live frames and not the durable `files.bundle-chunk` lane (design 2.8, 5.7: "A first full download comes straight from a device that has the project and is on"): a durable
 // frame is HELD by the relay until the other device takes it, so a whole project would sit on the relay. A live frame is passed on to the device that is connected right now and
 // stored nowhere (link.sendLive), and the downloading device asks for each piece itself (`fetch.get`), so the flow is paced by the receiver and a lost piece is simply asked for again.
+import { PIECE_SIZES } from '../bulk-pace';
 import { CborValue, asArray, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
 
@@ -25,15 +26,13 @@ export const KIND_FETCH_LIST = 'fetch.list';
 export const KIND_FETCH_LISTED = 'fetch.listed';
 export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_WORKING, KIND_FETCH_SIDE, KIND_FETCH_LIST, KIND_FETCH_LISTED]);
 
-/** One piece. WHY 256 KiB: a sealed frame must stay well under the relay's 1 MiB, and a smaller piece means a cancel or a lost piece costs little. */
-export const FETCH_CHUNK_LEGACY = 256 * 1024;
 /** The piece size a copy asks for (768 KiB, owner-approved: three times the bytes per relay message, the relay's budget being counted in messages). */
 export const FETCH_CHUNK_BYTES = 768 * 1024;
 /** The most a holder honours: whatever size is asked is clamped to this, so a sealed frame stays under the relay's 1 MiB with headroom. */
 export const FETCH_CHUNK_MAX = 768 * 1024;
 /** The most a copy may be in bytes (the bundle). Above this the person is told `too-large` with the numbers before anything is sent. WHY a ceiling at all: the count of pieces is read from a stranger's frame. */
 export const FETCH_MAX_BYTES = 32 * 1024 * 1024 * 1024;
-export const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / FETCH_CHUNK_LEGACY);   // the most pieces an index can name
+export const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / PIECE_SIZES[0]);   // the most pieces an index can name
 
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const PROJECT = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -153,11 +152,11 @@ export function parseSideBody(body: unknown): SideBody {
 }
 
 // ---- get / chunk / end ------------------------------------------------------------------------------------------------------------
-/** `size`: the piece size the asker counts in (absent: 256 KiB, as every earlier version). The holder honours it up to FETCH_CHUNK_MAX. */
-export interface GetBody { id: string; index: number; size?: number }
-export const getBody = (b: GetBody): CborValue => ({ id: b.id, index: b.index, ...(b.size !== undefined ? { size: b.size } : {}) });
+/** `size`: the piece size the asker counts `index` in. The holder honours it up to FETCH_CHUNK_MAX. */
+export interface GetBody { id: string; index: number; size: number }
+export const getBody = (b: GetBody): CborValue => ({ id: b.id, index: b.index, size: b.size });
 export function parseGetBody(body: unknown): GetBody {
-  return guard(() => { const m = asMap(body, 'get'); return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), ...(m.size !== undefined ? { size: asUint(m.size, 'size', FETCH_CHUNK_MAX) } : {}) }; }) as GetBody;
+  return guard(() => { const m = asMap(body, 'get'); return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), size: asUint(m.size, 'size', FETCH_CHUNK_MAX) }; }) as GetBody;
 }
 export interface ChunkBody { id: string; index: number; bytes: Buffer }
 export const chunkBody = (b: ChunkBody): CborValue => ({ id: b.id, index: b.index, bytes: b.bytes });

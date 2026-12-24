@@ -88,7 +88,7 @@ describe('sweepHeld and a copy that is being served', () => {
     const begun = await r.client.begin(A_HEX, 'p1', CHAT); expect(begun.ok).toBe(true); if (!begun.ok) return;
     online = false; r.noRoom.push(() => true);                                     // the device is gone and there is no room to send to it anyway
     expect(r.holder.active()).toBeGreaterThan(0);
-    await r.holder.onFrame({ header: { kind: KIND_FETCH_GET, from: Buffer.from(B_HEX, 'hex') }, body: decode(encode(getBody({ id: begun.id, index: 0 }))) });
+    await r.holder.onFrame({ header: { kind: KIND_FETCH_GET, from: Buffer.from(B_HEX, 'hex') }, body: decode(encode(getBody({ id: begun.id, index: 0, size: 256 * 1024 }))) });
     await vi.waitFor(() => expect(r.holder.active()).toBe(0), { timeout: 10_000, interval: 50 });   // ended (kept for it to continue), not waiting up to 200 s for the piece
   }, 30_000);
 });
