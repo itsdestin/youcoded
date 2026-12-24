@@ -11,7 +11,7 @@ import { MeshCryptoError, guard } from '../crypto/errors';
 export const GROUP_WATCH = 'live';
 
 /** The version of the watching protocol this build speaks. Bumped when a change would make an older watcher draw or send wrongly. */
-export const WATCH_PROTO = 2;
+export const WATCH_PROTO = 3;
 /** The first version whose host sends the look-only terminal. */
 export const TERM_PROTO = 2;
 /** The oldest watcher this build's host will serve live. An older one is told so and shows the durable copy only (design 5.5 "Version mismatch"). */
@@ -50,10 +50,10 @@ const idText = (v: unknown, what: string): string => {
 };
 const jsonText = (v: unknown, what: string, max = MAX_EVENT_JSON): string => asText(v, what, max);
 
-type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big';
-const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big'];
+type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big' | 'closed';
+const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big', 'closed'];
 
-/** Who may start a program: `wake` = a person opened this view just now; `seen` = which open of the chat the view shows, which never starts it once that open was closed. Neither: it only looks. */
+/** `wake` = a person opened this view just now, the only kind of ask that may start a program. `seen` = which open of the chat the view shows: once that one was closed the view is told so. */
 export interface AskBody { version: string; proto: number; appVersion: string; seen?: string; wake?: boolean }
 export interface StopBody { version: string }
 export interface OkBody { version: string; hostEntry: string; proto: number; bootId: string; beat: number; beatMs: number; snapId: string; chunks: number }

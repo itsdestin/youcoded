@@ -30,20 +30,22 @@ const gate = (): Gate => { let open!: () => void; const wait = new Promise<void>
 /** The app on A: sessions by id; a Claude Code session has its own id and learns its chat's only when the program reports in. */
 function appOnA(dir: string, kind: Kind) {
   const sessions = new Map<string, { conversation: string; hooked: boolean }>();
-  const opens = createSessionOpens((s) => sessions.get(s)?.conversation ?? s);
+  const disk = new Map<string, string>();   // the record session-opens keeps: it outlives the app
+  const makeOpens = () => createSessionOpens((s) => sessions.get(s)?.conversation ?? s, { get: (c) => disk.get(c), set: (c, o) => { disk.set(c, o); }, delete: (c) => { disk.delete(c); } });
+  let opens = makeOpens();
   const gates: { preparing?: Gate; starting?: Gate } = {};
   const pass = async (g?: Gate): Promise<void> => { if (g) { g.reached = true; await g.wait; } };
   let n = 0;
   const provider = kind === 'claude-code' ? 'claude' : kind;
-  const start = (conversation: string, hooked: boolean): string => { const id = kind === 'claude-code' ? `desk-${++n}` : conversation; sessions.set(id, { conversation, hooked }); return id; };
+  const start = (conversation: string, hooked: boolean): string => { const id = kind === 'claude-code' ? `desk-${++n}` : conversation; sessions.set(id, { conversation, hooked }); opens.instanceOf(id); return id; };
   const closedStarting = new Set<string>();   // first-start.ts: closed while still starting is not a failed start
-  const destroy = async (id: string): Promise<boolean> => { closedStarting.add(sessions.get(id)?.conversation ?? id); opens.closed(id); return sessions.delete(id); };
+  const destroy = async (id: string): Promise<boolean> => { closedStarting.add(sessions.get(id)?.conversation ?? id); opens.ended(id); return sessions.delete(id); };
   const hostApp = makeMeshHostApp({
     isLive: (id) => sessions.has(id), providerOf: (id) => (sessions.has(id) ? provider : undefined),
     claudeIdOf: (id) => { const s = sessions.get(id); return s?.hooked ? s.conversation : undefined; },
     claudePairs: () => new Map([...sessions].filter(([, s]) => s.hooked).map(([id, s]) => [id, s.conversation])).entries(),
     resuming: () => [...sessions].map(([id, s]) => [id, s.conversation] as const),
-    runtime: () => undefined as never, destroySession: destroy, instanceOf: (id) => opens.instanceOf(id), forgetOpen: (t) => opens.forget(t), broadcast: () => {},
+    runtime: () => undefined as never, destroySession: destroy, instanceOf: (id) => opens.instanceOf(id), latestOpen: (c) => opens.latest(c), restarting: (c, on) => opens.restarting(c, on), forgetOpen: (c) => opens.forget(c), broadcast: () => {},
   });
   const app: MeshHostApp = { ...hostApp, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }) };
   const move = makeMoveHost({
@@ -63,9 +65,11 @@ function appOnA(dir: string, kind: Kind) {
     },
   } as unknown as MoveHostDeps);
   return {
-    sessions, opens, gates, app, move, start, destroy,
+    sessions, gates, app, move, start, destroy,
+    /** The app is quit and started again: no session is left, the record on disk is. */
+    restart(): void { sessions.clear(); opens = makeOpens(); },
     /** The program dies by itself: the session ends without anybody closing it. */
-    die(id: string): void { opens.exited(id); sessions.delete(id); },
+    die(id: string): void { opens.ended(id); sessions.delete(id); },
     running: () => [...sessions.keys()],
   };
 }
@@ -84,7 +88,7 @@ async function setup(kind: Kind) {
   const id = randomUUID(); const chat = `${kind}:${id}`;
   const folder = path.join(dev.A.dir, 'p'); fs.mkdirSync(folder, { recursive: true });
   const a = appOnA(folder, kind);
-  bindMeshHost({ ...a.app, sessionIdForChat: (c: string) => (deviceNow() === 'A' ? a.app.sessionIdForChat(c) : null), chatIdForSession: (s: string) => (deviceNow() === 'A' ? a.app.chatIdForSession(s) : null), closeChat: async (c: string, i: readonly string[]) => { if (deviceNow() === 'A') await a.app.closeChat!(c, i); }, forgetOpen: (t: string) => { if (deviceNow() === 'A') a.app.forgetOpen!(t); } } as never);
+  bindMeshHost({ ...a.app, sessionIdForChat: (c: string) => (deviceNow() === 'A' ? a.app.sessionIdForChat(c) : null), chatIdForSession: (s: string) => (deviceNow() === 'A' ? a.app.chatIdForSession(s) : null), closeChat: async (c: string, i: readonly string[]) => { if (deviceNow() === 'A') await a.app.closeChat!(c, i); }, latestOpen: (c: string) => (deviceNow() === 'A' ? a.app.latestOpen!(c) : null), restarting: (c: string, on: boolean) => { if (deviceNow() === 'A') a.app.restarting!(c, on); }, forgetOpen: (c: string) => { if (deviceNow() === 'A') a.app.forgetOpen!(c); } } as never);
   bindMoveHost(a.move);
   await onDevice('A', () => dev.A.svc.createSet()); await W.pair('A', 'B');
   await W.until(() => ['A', 'B'].every((d) => dev[d].svc.status().rosterCount >= 3), 'both know both', 60_000);
@@ -115,46 +119,59 @@ const CASES = (['claude-code', 'native', 'antigravity'] as const).flatMap((kind)
   // the running side has a tab to close only once the new session exists (before that, the dead program's tab is already gone)
   .filter((when) => !(from === 'running side' && (when === 'before' || when === 'preparing'))).map((when) => ({ kind, from, when }))));
 
-// The one gate: after a close, only the person brings the chat back.
-describe('nothing but the person starts a closed chat again', () => {
-  it.each(['claude-code', 'native', 'antigravity'] as const)('%s · a window looking again by itself starts nothing; the person opening it does', async (kind) => {
-    const x = await setup(kind);
-    const { tab } = await x.watch();
-    const open = x.rc.instanceOf(tab)!; x.rc.close(tab); await x.on('B', () => x.dev.B.svc.userClosedChat(x.chat, open));
-    await W.until(() => x.a.running().length === 0, 'closed on A', 60_000);
-    // what a re-point, or the open that follows a move, does
-    const auto = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), false);
-    await W.elapse(60_000, 1_000);
-    expect(x.a.running(), 'no program').toEqual([]);
-    expect(auto.state).not.toBe('live');
-    auto.close();
-    const by = await x.watch();
-    await W.until(() => x.a.running().length === 1, 'the person opening it starts it', 60_000);
-    expect(by.proxy.state).toBe('live');
-  }, 180_000);
+// ONE RULE, every order of things. A runs the chat, B watches it (its view shows the first open). `runs`: a program is up on A afterwards. `tab`: B still has a tab of the chat.
+type Do = 'crash' | 'restart A' | 'resume on A' | 'close on A' | 'close on B' | 'B sleeps' | 'B wakes' | 'B sends' | 'B opens from the list' | 'B looks by itself';
+const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
+  ['a crash nobody closed keeps the tab and starts nothing', ['crash'], { runs: false, tab: true }],
+  ['…and a view that slept through it starts nothing', ['B sleeps', 'crash', 'B wakes'], { runs: false, tab: true }],
+  ['…nor after the app on A was restarted', ['B sleeps', 'restart A', 'B wakes'], { runs: false, tab: true }],
+  ['…and the next message starts it', ['crash', 'B sends'], { runs: true, tab: true }],
+  ['…also after the app on A was restarted', ['restart A', 'B sends'], { runs: true, tab: true }],
+  ['closed on A: the tab goes and nothing starts', ['close on A', 'B sends'], { runs: false, tab: false }],
+  ['closed on A while B slept: the message typed on waking starts nothing', ['B sleeps', 'close on A', 'B wakes', 'B sends'], { runs: false, tab: false }],
+  ['closed on B: A ends it', ['close on B'], { runs: false, tab: false }],
+  ['closed on B while asleep: A ends it when B is back', ['B sleeps', 'close on B', 'B wakes'], { runs: false, tab: false }],
+  ['closed, then opened by a person from the list', ['close on A', 'B opens from the list'], { runs: true, tab: true }],
+  ['closed on B, then opened again on A', ['close on B', 'resume on A'], { runs: true, tab: false }],
+  ['closed, then a view looking by itself', ['close on A', 'B looks by itself'], { runs: false, tab: false }],
+  ['(review a) restarted and reopened on A while B slept, then closed: B waking starts nothing', ['B sleeps', 'restart A', 'resume on A', 'close on A', 'B wakes'], { runs: false, tab: false }],
+  ['(review a) the same after a crash, and B sends on waking', ['B sleeps', 'crash', 'resume on A', 'close on A', 'B wakes', 'B sends'], { runs: false, tab: false }],
+  ['a view that slept through a reopen follows the newer open', ['B sleeps', 'crash', 'resume on A', 'B wakes'], { runs: true, tab: true }],
+  ['(review c) a late close of the dead program never ends the chat opened since', ['B sleeps', 'crash', 'close on B', 'resume on A', 'B wakes'], { runs: true, tab: false }],
+  ['a late close of an open already closed and reopened ends nothing', ['B sleeps', 'close on A', 'resume on A', 'B wakes'], { runs: true, tab: false }],
+  ['restarted by a message, then closed on A', ['crash', 'B sends', 'close on A'], { runs: false, tab: false }],
+  ['restarted by a message, then closed on B', ['crash', 'B sends', 'close on B'], { runs: false, tab: false }],
+  ['the dead program closed from B, then a person opens it from B again', ['crash', 'close on B', 'B opens from the list'], { runs: true, tab: true }],
+  ['a message typed while B is out of reach starts nothing later by itself', ['crash', 'B sleeps', 'B sends', 'B wakes'], { runs: false, tab: true }],
+];
 
-  // two real computers: chats moved there and back, closed on the running one, came back a second later because a request from the other's view was still on its way
-  it.each(['claude-code', 'native', 'antigravity'] as const)('%s · a request already on its way when the running side closes starts nothing', async (kind) => {
-    const x = await setup(kind);
-    const { proxy } = await x.watch();
-    const [s] = x.a.running(); const open = x.a.app.instanceOf!(s)!;
-    const late = onDevice('B', () => proxy.call('session:get-meta', {})).catch(() => undefined);
-    await x.a.destroy(s); await x.on('A', () => x.dev.A.svc.userClosedChat(x.chat, open));
-    await W.elapse(60_000, 1_000); await late;
-    expect(x.a.running()).toEqual([]);
-  }, 180_000);
+describe('open, close, crash, restart, sleep: one rule', () => {
+  describe.each(['claude-code', 'native', 'antigravity'] as const)('%s', (kind) => {
+    it.each(TABLE)('%s', async (_name, steps, want) => {
+      const x = await setup(kind);
+      let view = await x.watch();
+      const carrier = x.dev.B.carrier;
+      const settle = () => W.elapse(30_000, 1_000);
+      for (const step of steps) {
+        const up = x.a.running()[0];
+        if (step === 'crash') x.a.die(up);
+        else if (step === 'restart A') x.a.restart();
+        else if (step === 'resume on A') x.a.start(x.id, true);
+        else if (step === 'close on A') { const open = x.a.app.instanceOf!(up)!; await x.a.destroy(up); await x.on('A', () => x.dev.A.svc.userClosedChat(x.chat, open)); }
+        // (ipc/session.ts closeSession on a watched tab)
+        else if (step === 'close on B') { const open = x.rc.instanceOf(view.tab)!; x.rc.close(view.tab); await onDevice('B', () => x.dev.B.svc.userClosedChat(x.chat, open)); }
+        else if (step === 'B sleeps') carrier.setOnline(false);
+        else if (step === 'B wakes') carrier.setOnline(true);
+        else if (step === 'B sends') { if (x.rc.owns(view.tab)) void onDevice('B', () => view.proxy.nativeSend('again', [], randomUUID())).catch(() => undefined); }
+        else if (step === 'B opens from the list') view = await x.watch();
+        else { const auto = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), false); await settle(); expect(auto.state).not.toBe('live'); auto.close(); }
+        await settle();
+      }
+      await settle();
+      expect({ runs: x.a.running().length > 0, tab: x.rc.owns(view.tab) }).toEqual(want);
+    }, 180_000);
+  });
 
-  // a view made by an older build says nothing about what it saw: its calls (late ones included) never start a program
-  it('a request that does not say what it saw starts nothing', async () => {
-    const x = await setup('native');
-    const { proxy } = await x.watch();
-    x.a.die(x.first); await W.elapse(5_000, 500);
-    (proxy as unknown as { forgetSeen(): void }).forgetSeen();
-    const call = (): Promise<unknown> => x.on('B', () => proxy.call('session:get-meta', {}));
-    await call();
-    await W.elapse(30_000, 1_000);
-    expect(x.a.running()).toEqual([]);
-  }, 180_000);
 });
 
 describe('a chat closed around a restart of its program is closed everywhere', () => {
@@ -175,7 +192,7 @@ describe('a chat closed around a restart of its program is closed everywhere', (
     };
     let message: Promise<unknown> = Promise.resolve();
     // anything the watcher's window asks of the chat starts the program again (the running device's own on-demand start)
-    const type = (): void => { message = onDevice('B', () => proxy.call('session:get-meta', {})).catch(() => undefined); };
+    const type = (): void => { message = onDevice('B', () => proxy.nativeSend('again', [], randomUUID())).catch(() => undefined); };
     if (when === 'before') { await close(); type(); }
     else if (when === 'after') { type(); await W.until(() => x.a.running().length === 1, 'started again', 60_000); await W.elapse(10_000, 500); await close(); }
     else {

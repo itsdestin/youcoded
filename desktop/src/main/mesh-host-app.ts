@@ -33,7 +33,10 @@ export interface MeshHostAppDeps {
   info?(line: string): void;
   /** Sessions started to resume a Claude Code conversation: [session id, conversation id]. They are that chat from the start, before the program has reported in. */
   resuming?(): Iterable<readonly [string, string]>;
-  forgetOpen?(token: string): void;
+  /** session-opens.ts, keyed by conversation id. */
+  latestOpen?(conversation: string): string | undefined;
+  restarting?(conversation: string, on: boolean): void;
+  forgetOpen?(conversation: string): void;
   /** Drop one open (by its token) from the Welcome back offer, the screen that lists chats to reopen after a restart. */
   forgetWelcomeBack?(instance: string): void;
   broadcast(channel: string, payload: unknown): void;
@@ -86,7 +89,9 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     // chat stays on disk and in the Resume list. WHY only a live session whose OPEN is named (instanceOf): a close names the open it saw, so a session started since (a resume on another device, a move) is never touched.
     // WHY Welcome back is cleared by open even with no live session: a device that was off when the chat was closed must not offer that open as still open when it comes back.
     instanceOf: (sessionId) => d.instanceOf?.(sessionId) ?? null,
-    forgetOpen: (token) => d.forgetOpen?.(token),
+    latestOpen: (chatId) => d.latestOpen?.(chatId.slice(chatId.indexOf(':') + 1)) ?? null,
+    restarting: (chatId, on) => d.restarting?.(chatId.slice(chatId.indexOf(':') + 1), on),
+    forgetOpen: (chatId) => d.forgetOpen?.(chatId.slice(chatId.indexOf(':') + 1)),
     async closeChat(chatId, instances) {
       const live = this.sessionIdForChat(chatId);
       const liveOpen = live ? d.instanceOf?.(live) ?? null : null;

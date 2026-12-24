@@ -83,13 +83,14 @@ export class WatchClient {
   constructor(o: ClientOptions) { this.#o = o; this.clock = o.clock ?? realClock; }
   get options(): ClientOptions { return this.#o; }
   /** Start (or reuse) watching `version`, hosted by `hostDevice` (hex). `byPerson`: somebody opened it just now, so the host may start a program for it even though it was closed. */
-  watch(hostDevice: string, version: string, byPerson = false): SessionProxy {
+  watch(hostDevice: string, version: string, byPerson = false, seen?: string): SessionProxy {
     const have = this.#proxies.get(version);
     if (have && have.hostDevice === hostDevice && have.state !== 'closed') { if (byPerson) { have.wake = true; have.ask(); } return have; }
     have?.close();
     const p = new SessionProxy(this, hostDevice, version);
     this.#proxies.set(version, p);
     p.wake = byPerson;
+    p.remember(seen);
     p.ask();
     return p;
   }
@@ -169,11 +170,14 @@ export class SessionProxy {
   /** Which open of the chat this view last showed. */
   #seen: string | undefined;
   #saw(): { seen?: string } { return this.#seen ? { seen: this.#seen } : {}; }
+  /** What the view this one replaces showed (a re-point). */
+  remember(seen: string | undefined): void { this.#seen = seen ?? this.#seen; }
   /** A person's opening, not yet answered. Spent by the first answer: a later ask of this view speaks only of what it saw. */
   wake = false;
+  /** The running device said what this view shows was closed by a person: the tab closes. */
+  chatClosed = false;
   #asking(): { seen?: string; wake?: true } { return { ...this.#saw(), ...(this.wake ? { wake: true as const } : {}) }; }
-  /** Tests only: a view that says nothing about what it saw. */
-  forgetSeen(): void { this.#seen = undefined; this.wake = false; }
+
   ask(): void {
     if (this.#state === 'closed') return;
     if (this.#state !== 'update-needed') this.set('connecting');
@@ -208,7 +212,7 @@ export class SessionProxy {
     this.#awaitingSnapTimer?.cancel();
     if (b.reason === 'too-old') this.set('update-needed');
     else if (b.reason === 'not-hosted') this.set('not-hosted');
-    else this.set('gone');   // 'gone', 'too-big', 'not-allowed': the live copy is not available; the durable copy still is
+    else { if (b.reason === 'closed') this.chatClosed = true; this.set('gone'); }   // 'gone', 'too-big', 'not-allowed': the live copy is not available; the durable copy still is
   }
   onSnap(b: SnapBody): void {
     const s = this.#snap;
@@ -294,7 +298,10 @@ export class SessionProxy {
   }
   onBeat(b: { n: number; bootId: string }): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;
+    // (a long silence that ends without the beat watch having noticed: a sleeping computer. What was shown may be long closed, so it asks again)
+    const slept = this.#state === 'live' && this.#c.clock.now() - this.#lastBeatAt > (this.#o.missBeats ?? 3) * this.#beatMs;
     this.#lastBeatAt = this.#c.clock.now();
+    if (slept) this.ask();
     if (this.#bootId !== null && b.bootId !== this.#bootId) { this.#bootId = b.bootId; this.ask(); return; } // the host restarted: fill again
     this.#lastBeat = b.n;
     if (this.#state === 'host-offline') this.ask();                                                          // it is back: events may have been missed, so refill

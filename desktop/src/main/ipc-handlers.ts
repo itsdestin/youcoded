@@ -1,6 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
 import { createTrustDeclined } from './trust-declined';
-import { createSessionOpens } from './session-opens';
+import { createSessionOpens, fileOpenStore } from './session-opens';
 import { TRUST_PROMPT_TITLE } from '../shared/ink-select-parser';
 import { setTravelledCopy } from './harness/image-support';
 import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
@@ -354,6 +354,7 @@ export function registerIpcHandlers(
   // Forwarded on nextTick so SESSION_CREATE can run assignSession first; otherwise a session made in window 2 lands
   // in window 1. assignSession must stay before the handler's first await (ipc-handlers-create-ownership.test.ts).
   sessionManager.on('session-created', (info) => {
+    opens.instanceOf(info.id);
     // Synchronous, so the record exists before any of the session's events.
     runtime.records.begin(info.id);
     if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
@@ -763,7 +764,8 @@ export function registerIpcHandlers(
   };
   // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one
   // device closes it everywhere; the close names the open it saw, so it can only ever end that one.
-  const opens = createSessionOpens((sessionId) => sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId);
+  const opens = createSessionOpens((sessionId) => sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId) ?? sessionManager.getSession(sessionId)?.resumeSessionId ?? sessionId,
+    fileOpenStore(() => path.join(app.getPath('userData'), 'mesh-opens.json'), (cause) => log('WARN', 'Mesh', 'the record of which opening of each chat is the latest could not be read or saved', { error: failureKind(cause) })));
   const instanceOf = opens.instanceOf;
   // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
   // SECOND process on the same conversation. The conversation is registered here, before the first await, on every path (window, phone and Mesh all come through this function), and cleared when the start ends either way.
@@ -804,7 +806,7 @@ export function registerIpcHandlers(
     // WHY: admission is keyed by CONVERSATION id; a Claude session's desktop id
     // differs. Capture it before teardown can drop the mapping.
     const conversationId = sessionIdMap.get(sessionId) ?? sessionId;
-    opens.closed(sessionId);   // the open is over: a later session with this id (a native chat keeps its id) is a new open
+    opens.ended(sessionId);   // the open is over: a later session with this id (a native chat keeps its id) is a new open
     // Idempotent + no-op for non-native ids: flushes/tears down the native
     // HarnessSession if this id is live, otherwise returns immediately.
     await nativeHost.destroy(sessionId);
@@ -905,11 +907,11 @@ export function registerIpcHandlers(
     // "No, exit" on the trust question is the person closing the chat: every device closes it (read before the ids below are forgotten)
     if (trustDeclined.ended(sessionId)) {
       const conversation = sessionIdMap.get(sessionId) ?? chosenConversationIds.get(sessionId); const open = opens.peek(sessionId);
-      opens.closed(sessionId);
+      opens.ended(sessionId);
       if (conversation && open) void activeMeshUi()?.userClosedChat(`claude-code:${conversation}`, open).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
     }
     firstStarts.ended(sessionId, exitCode);
-    opens.exited(sessionId); // (a close went through destroySession first, which already ended the open)
+    opens.ended(sessionId);
     chatOnlyModes.delete(sessionId);
     modeTrust.end(sessionId);
     startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId); chosenConversationIds.delete(sessionId);
@@ -1425,6 +1427,7 @@ export function registerIpcHandlers(
 
       writerGenerations.set(desktopId, (writerGenerations.get(desktopId) ?? 0) + 1);
       sessionIdMap.set(desktopId, claudeId);
+      opens.instanceOf(desktopId); // (the open is now known by the chat's own id)
       welcomeBackStore?.remap(desktopId, claudeId);
       topics.start(desktopId, claudeId);
       // Media chat key: the first conversation id is the chat's key, and a /clear writes an alias so spending follows
@@ -1650,7 +1653,7 @@ export function registerIpcHandlers(
     claudeIdOf: (id) => sessionIdMap.get(id) ?? chosenConversationIds.get(id),
     claudePairs: () => new Map([...chosenConversationIds, ...sessionIdMap]).entries(),
     resuming: () => sessionManager.listSessions().flatMap((i) => (i.status !== 'destroyed' && isClaudeCode(i.provider) && i.resumeSessionId ? [[i.id, i.resumeSessionId] as const] : [])),
-    forgetOpen: opens.forget,
+    latestOpen: opens.latest, restarting: opens.restarting, forgetOpen: opens.forget,
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     terminalScreen: (id) => screens.styledScreen(id),
     runtime: () => runtime,
@@ -1761,7 +1764,7 @@ export function registerIpcHandlers(
         for (const w of wins) { w.on('show', done); w.on('restore', done); w.on('closed', done); }
         signal.addEventListener('abort', done, { once: true });
       }),
-      reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
+      reopen: async (version, windowId, seen) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId, seen); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
     bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus),

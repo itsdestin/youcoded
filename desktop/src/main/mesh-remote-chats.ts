@@ -64,7 +64,7 @@ export interface RemoteChatsDeps {
   /** How long to wait for the new conversation's first fill (a test shortens it). */
   followFillMs?: number;
   /** The chat this version belongs to has moved to another device: show it again, in that window, on the device that runs it now (a fresh watched chat). Absent = the window keeps its "no longer open there" strip. */
-  reopen?(version: string, windowId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
+  reopen?(version: string, windowId: number, /** the open the old view showed */ seen?: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Did the person end this chat on some device ('complete': marked complete; 'deleted': deleted)? null = no, or not known. Ended chats close in every window (Destin, questions-4 Q-6). */
   chatEnded?(sessionId: string, version: string): Promise<'complete' | 'deleted' | null>;
   /** The chat (`runtime:id`) a watched version belongs to, or null. WHY: a watched tab is filed under the RUNNING device's session id, which is not the chat's own id for a Claude Code chat, so "which tab shows this chat" has to go through the version. */
@@ -359,6 +359,7 @@ export class RemoteChats {
    */
   private afterState(e: Entry, s: string): void {
     if (s !== 'not-hosted' && s !== 'gone') return;
+    if (e.proxy.chatClosed) { this.#d.info?.('close: closed the tab (the device running the chat says this one was closed)'); this.close(e.sessionId); return; }
     void (async () => {
       if (await this.closeIfEnded(e)) return;
       if (s === 'not-hosted') await this.repoint(e);
@@ -389,7 +390,8 @@ export class RemoteChats {
         if (i === fast) this.giveUpRepoint(e, 'tries-used-up');   // say so once; keep looking below
         // WHY the slow looks wait while the window is hidden (review E5) and do not use up their tries meanwhile: nothing is lost, the tab only comes back when it is looked at
         if (i >= fast && this.#d.untilVisible) { e.ended ??= new AbortController(); await this.#d.untilVisible([...e.windows], e.ended.signal); if (this.#by.get(e.sessionId) !== e) return; }
-        const r = await reopen(e.version, w);
+        const r = await reopen(e.version, w, e.latest?.hostInstance);
+        if (!r.ok && r.reason === 'closed') { this.#d.info?.('watch re-point: the chat was closed there, closing the tab'); this.close(e.sessionId); return; }
         if (r.ok) {
           // WHY (review fix): closing the old watch used to throw away the sends typed here that the device never confirmed, so a message in doubt just vanished. They are handed to the
           // re-opened watch as "in doubt" (shown with the existing "did not confirm" strip). Never resent: the person decides.
