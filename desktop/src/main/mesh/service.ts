@@ -1796,7 +1796,8 @@ export class MeshService {
     const chosen = async (chat: string, wish: MoveWish): Promise<void> => {
       // WHY written BEFORE the start: the start reads them, and so does any later on-demand start on this device (an assistant chat is never started on another provider)
       if (wish.model) await this.#modelChoices.set(chat, wish.model);
-      if (wish.prov) { await this.#providers.set(chat, wish.prov); this.#providerNoted.add(chat); }
+      // (never over the provider of a model that was picked for this chat here)
+      if (wish.prov && (wish.model || !(await this.#modelChoices.get(chat)))) { await this.#providers.set(chat, wish.prov); this.#providerNoted.add(chat); }
     };
     const start = async (chat: string, from: string, wish: MoveWish): Promise<PortAnswer> => {
       await chosen(chat, wish);
@@ -1859,16 +1860,17 @@ export class MeshService {
         const row = (await this.chats()).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
         if (wish.copy) { this.#copyAnswers.set(chat, await this.#copyStep(chat, wish.copy)); return 'project-missing'; }
-        if (wish.talk) { const why = await this.talkOnlyPreflight(chat); if (why) return why; }
-        else {
-          // WHY a missing project folder refuses by name: the chat would be run by a device that cannot work where it was working
-          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project))) {
-            // the model is asked about FIRST, so nothing is copied for a chat that then cannot start
-            const also = await moveHost()?.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: wish.model ?? row.model, provider: wish.prov, talkOnly: true });
-            return also === 'model-missing' ? also : 'project-missing';
-          }
+        const here = !row.project || await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project);
+        const run = { ...(await this.#wished(chat, row, wish)), cwd: await this.localProjectFolder(row.project), runtime: row.runtime, chat };
+        // WHY a missing project folder refuses by name: the chat would be run by a device that cannot work where it was working
+        if (!here) {
+          // (the model is asked about FIRST, so nothing is copied for a chat that then cannot start)
+          const also = await moveHost()?.canStart({ ...run, talkOnly: true });
+          if (wish.talk) { const why = moveHost() ? also : 'cannot-start' as const; if (why) return why; }
+          else return also === 'model-missing' ? also : 'project-missing';
+        } else {
           // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit"): sign-in and model are only known to the app
-          const refusal = await moveHost()?.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: wish.model ?? row.model, provider: wish.prov });
+          const refusal = await moveHost()?.canStart(run);
           if (refusal) return refusal;
         }
         const signIn = await moveHost()?.signInRefusal?.(row.runtime);
@@ -1954,11 +1956,11 @@ export class MeshService {
    * Everything that could refuse a talk-only start, asked BEFORE the chat is taken over (model here, signed in, scratch folder creatable): null = this device can start it; else the app's own named reason.
    * WHY before: after the takeover the chat is this device's; a refusal then would leave it running nowhere.
    */
-  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | StartRefusal | null> {
+  async talkOnlyPreflight(chat: string, pick?: { model: string; provider: string | null }): Promise<'chat-not-found' | StartRefusal | null> {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (!row || row.deleted) return 'chat-not-found';
     const app = moveHost(); if (!app) return 'cannot-start';
-    return (await app.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(chat, row)), talkOnly: true })) ?? null;
+    return (await app.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(pick ?? await this.#chatModel(chat, row)), talkOnly: true })) ?? null;
   }
   /** Does the control log say the chat's running version is talk-only right now? Read fresh. Throws when the log cannot be read. */
   /**
@@ -2003,6 +2005,16 @@ export class MeshService {
     return { model: picked ?? row.model, provider: saved };
   }
 
+  /** The model a move would start the chat on here: what the request picked, else what was picked for it on this device, else the chat's own (with the giving device's provider). */
+  async #wished(chat: string, row: Awaited<ReturnType<MeshService['chats']>>[number], wish: MoveWish): Promise<{ model: string | null; provider: string | null }> {
+    if (wish.model) return { model: wish.model, provider: wish.prov };
+    const own = await this.#chatModel(chat, row);
+    return (await this.#modelChoices.get(chat)) ? own : { model: row.model ?? own.model, provider: wish.prov ?? own.provider };
+  }
+
+  /** The model picked for this chat on this device, if any. */
+  async pickedModel(chat: string): Promise<string | null> { return (await this.#modelChoices.get(chat)) ?? null; }
+
   /** Can this device run an assistant chat on its own model (or on `pick`)? `unknown`: not an assistant chat, or its model is not known here yet. */
   async bindingHere(chat: string, pick?: { providerId: string; modelId: string }, version?: string): Promise<{ state: 'ok'; binding: { providerId: string; modelId: string } } | { state: 'missing' | 'unknown' }> {
     const row = (await this.chats()).find((r) => r.chatId === chat);
@@ -2015,9 +2027,9 @@ export class MeshService {
   }
 
   /** The person picked a model for this chat here (this device lacks the chat's own): every later start on this device uses it. */
-  async chooseModel(chat: string, pick: { providerId: string; modelId: string }): Promise<void> {
+  async chooseModel(chat: string, pick: { providerId?: string; modelId: string }): Promise<void> {
     await this.#modelChoices.set(chat, pick.modelId);
-    await this.#providers.set(chat, pick.providerId); this.#providerNoted.add(chat);
+    if (pick.providerId) { await this.#providers.set(chat, pick.providerId); this.#providerNoted.add(chat); }
   }
 
   startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }): Promise<boolean> {
