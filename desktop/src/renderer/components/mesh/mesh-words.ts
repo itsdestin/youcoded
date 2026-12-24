@@ -91,6 +91,8 @@ export const W = {
   makeFirst: ['This device reads everything in your set.', 'Messages sent while you are away from home pass through our server.', 'This device keeps a full copy.'],
   notReachableSince: (when: string) => `Not reachable since ${when}`,
   holdingBox: 'Our server is holding your chats until the super-host is back. Check that it is on and online.',
+  /** The same box with cloud caching off, when no server holds anything. */
+  holdingCheck: 'Check that it is on and online.',
   notFinished: 'Not finished joining',
   addedBy: (name: string) => `Added by ${name}`,
   addDevice: 'Add a device',
