@@ -7,8 +7,10 @@ import type { SyncStatusData } from './sync-dot-state';
 
 export function RemovedProjectsCard({ removed }: { removed: SyncStatusData['removed'] }) {
   if (!removed?.length) return null;
+  // only a project with a GitHub page ever had a backup to speak of
+  const backedUp = removed.some((r) => r.githubUrl);
   return (
-    <FoldRow title="Removed projects" description={`${removed.length} ${removed.length === 1 ? 'project' : 'projects'}, with their GitHub backups`}>
+    <FoldRow title="Removed projects" description={`${removed.length} ${removed.length === 1 ? 'project' : 'projects'}${backedUp ? ', with their GitHub backups' : ''}`}>
       <div className="space-y-2">
         <p className="text-2xs text-fg-muted leading-relaxed">
           These no longer sync and are off your project lists. Every device kept its copy of the files.
@@ -25,7 +27,7 @@ export function RemovedProjectsCard({ removed }: { removed: SyncStatusData['remo
             </div>
           ))}
         </div>
-        <GithubBackupNote url={null} />
+        {backedUp && <GithubBackupNote url={null} />}
       </div>
     </FoldRow>
   );

@@ -13,14 +13,12 @@ import { GithubBackupNote } from '../GithubBackupNote';
 
 type RemoveKind = 'folder' | 'synced' | 'missing';
 
-export function RemoveProjectDialog({ name, kind, githubUrl, devicesOnly, error, onConfirm, onCancel }: {
+export function RemoveProjectDialog({ name, kind, githubUrl, error, onConfirm, onCancel }: {
   /** What the switcher shows (a synced project's display name). */
   name: string;
   kind: RemoveKind;
-  /** A synced project's GitHub page, when this device knows it (its sync remote). */
+  /** A synced project's GitHub page (its sync remote). Null: it never had a GitHub backup, so none is mentioned. */
   githubUrl?: string | null;
-  /** Synced between the person's devices only: there is no GitHub backup to mention. */
-  devicesOnly?: boolean;
   /** Why the last try failed, in the service's own words (never a guessed cause). */
   error?: string | null;
   onConfirm: (alsoDeleteHistory: boolean) => void;
@@ -80,7 +78,7 @@ export function RemoveProjectDialog({ name, kind, githubUrl, devicesOnly, error,
               </>
             )}
           </OneJobText>
-          {kind === 'synced' && !devicesOnly && <GithubBackupNote url={githubUrl ?? null} />}
+          {kind === 'synced' && githubUrl && <GithubBackupNote url={githubUrl} />}
           {/* A tick before an action is the whole-line box. */}
           {featureWorks('forget-project-files') && <ConsentRow checked={alsoDeleteHistory} onChange={setAlsoDeleteHistory}>
             Also delete YouCoded's file history for this project
