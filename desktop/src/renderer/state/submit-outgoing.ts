@@ -213,6 +213,7 @@ function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
   o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId, ...(direct ? { sendTransport: 'direct' as const } : {}) });
   if (direct) {
     void requestClaudeControl(o.sessionId, { kind: 'send-text', text: o.ptyText, sendId }).then((result) => {
+      if (result.status === 'accepted') o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: null, accepted: true });
       if (result.status === 'unavailable') {
         // The transport has positively proved no operation was dispatched. Recheck focus after the round trip.
         if (screenInputBlock(o.sessionId)) { o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'not-sent' }); noteSendFailed(o.sessionId); return; }
@@ -265,6 +266,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };
   let result: NativeSendResult | undefined;
   let unknown = false;
+  o.dispatch({ type: 'SEND_STARTED', sessionId: o.sessionId, sendId });
   try {
     assertNativeChannel(o.provider);
     result = await sendNativeMessage(o.sessionId, o.ptyText, o.paths, sendId);
@@ -287,7 +289,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   // A 'sent' answer gets the optimistic bubble (nothing is streaming, so its position is already right); a 'queued' one draws nothing here: the
   // computer holds the queue and says so (`session:live`, kind `queue`), and every screen's strip is drawn from that.
   if (result.status !== 'queued') {
-    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId });
+    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId, accepted: true });
   }
   return { status: result.status === 'queued' ? 'queued' : 'sent', sendId };
 }
@@ -332,6 +334,7 @@ async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<Nativ
   // WHY settle, not drop: dropping on the answer left NO bubble if the recorded line had not been drawn yet (batched, or a slow remote screen).
   // If the line already took the row this is a no-op; if not, the row becomes the pending bubble and the line confirms it when it arrives.
   o.dispatch({ type: 'QUEUED_MESSAGE_SETTLED', sessionId: o.sessionId, queueId, sendId, content: o.content, timestamp: Date.now(), attachments: o.paths });
+  o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: null, accepted: true });
   return { status: 'sent', sendId };
 }
 
@@ -360,6 +363,7 @@ async function sendToNativeNow(o: OutgoingSend, sendId: string): Promise<NativeO
       }
       if (!result || result.status === 'failed') { outcome = { status: 'failed', result, sendId }; return { undo: { kind: 'refused' } }; }
       if (result.status === 'queued') { outcome = { status: 'queued', sendId }; return { undo: { kind: 'redirected' } }; }
+      o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: null, accepted: true });
       return 'answered';
     },
     undo: () => o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId }),

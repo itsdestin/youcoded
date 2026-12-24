@@ -299,6 +299,8 @@ export interface SessionChatState {
   seenUuids: Set<string>;
   /** Set by a fill's reset while a sent bubble waits: the lines this screen had already shown, so the fill's page can tell which of its lines is that message arriving. */
   shownBeforeReset?: Set<string>;
+  /** Sends whose answer is awaited before their bubble is drawn, with the user lines that arrived meanwhile and confirmed nothing: one of them may be the message itself. */
+  sendsInFlight?: Array<{ sendId: string; landed: string[] }>;
   /**
    * Messages the native host queued behind a running turn, shown in the strip, not the timeline.
    * One leaves when its transcript user message arrives (oldest content match) or the strip's
@@ -403,6 +405,8 @@ export type ChatAction =
       attachments?: string[];
       /** This screen's id for the send, so the bubble can say whether the computer got it. */
       sendId?: string;
+      /** The runner already answered that it took it. */
+      accepted?: true;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
       /** Draw the bubble without starting a turn: a past chat's first message, before the chat runs.
@@ -428,7 +432,11 @@ export type ChatAction =
       note: 'unsure' | 'not-sent' | null;
       /** With note null: Dismiss. Hide the note, keep the bubble, never re-add an "unsure" one. */
       dismissed?: true;
+      /** With note null: the runner took it, so it is never called "Not sure" again. */
+      accepted?: true;
     }
+  /** A send left whose bubble is drawn only after the answer (the recorded line can arrive first). */
+  | { type: 'SEND_STARTED'; sessionId: string; sendId: string }
   | {
       // The screen stopped waiting for these bubbles' echo.
       type: 'SENDS_STALE';
