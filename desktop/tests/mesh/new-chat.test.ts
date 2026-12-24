@@ -147,6 +147,26 @@ describe('starting a new chat on another device', () => {
     expect(noFileOn(B.claudeDir)).toBe(true);
   }, 120_000);
 
+  it.each([1, 2, 3, 4])('moved %i time(s) with nothing said, it takes messages where it runs, and the first words are one copy on both', async (moves) => {
+    const { A, B, app, a, folder } = await setup();
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
+    await W.until(async () => (await hostOf(B.svc))?.hostDevice === a, 'B knows the chat', 30_000);
+    let on = A, other = B;
+    for (let n = 1; n <= moves; n++) {
+      expect(await settled(on.svc.moveChatTo(other.svc.status().deviceId, CHAT, false)), `move ${n}`).toEqual({ ok: true });
+      await W.elapse(60_000, 1_000);
+      [on, other] = [other, on];
+      expect(on.svc.sendHeld(CHAT), `move ${n}: held where it runs`).toBeNull();
+      expect(app.ended.length).toBe(n);
+    }
+    const dir = path.join(on.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${CONVERSATION}.jsonl`), Buffer.concat([cc.user('first words', { sessionId: CONVERSATION }), cc.block('w1', 'end_turn', 'text', { sessionId: CONVERSATION })]));
+    await on.svc.chatFeedPoke();
+    const host = on.svc.status().deviceId;
+    for (const d of [on, other]) await W.until(async () => { const row = await hostOf(d.svc) as { hostDevice: string; lines: number; versions: unknown[] } | undefined; return !!row && row.lines === 2 && row.hostDevice === host && row.versions.length === 1; }, `${d.name} has the one copy`, 60_000);
+    expect(on.svc.sendHeld(CHAT)).toBeNull();
+  }, 180_000);
+
   it('the watching device can bring such a chat to itself, and it is started there', async () => {
     const { B, app, a, folder } = await setup();
     expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
