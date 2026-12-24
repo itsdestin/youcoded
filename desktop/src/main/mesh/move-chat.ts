@@ -7,7 +7,7 @@
 //
 // Before the write a failure leaves the chat where it was; after it the chat is B's, running or not. No clock of one device is compared with another's, and no timer lets a message through.
 import { WOULD_NOT_END } from './move-bridge';
-import { asMap, asText, onlyKeys, type CborValue } from './crypto/cbor';
+import { asMap, asText, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { LinkFrame } from './link';
 import type { FinalCopy } from './host-change';
@@ -19,8 +19,8 @@ const KIND_MOVE_ANSWER = 'move.answer';
 export const isMoveKind = (kind: string): boolean => kind === KIND_MOVE_ASK || kind === KIND_MOVE_ANSWER;
 
 /** The named reasons a move is refused. Letters and dashes only: they travel as words and become `MeshFailure` reasons at the asker. */
-export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-arriving' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'stale' | 'error';
-const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error'];
+export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-arriving' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'claude-missing' | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'stale' | 'error' | 'update-needed';
+const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-arriving', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'stale', 'error', 'update-needed'];
 /** `give` = asker to owner; `ready` and `yours` = owner to target; `take` = asker to target when no device runs the chat, so there is nobody to give it. */
 type MoveRole = 'give' | 'ready' | 'yours' | 'take';
 const ROLES: readonly string[] = ['give', 'ready', 'yours', 'take'];
@@ -75,7 +75,7 @@ const OFFER_MAX = 900_000;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new MeshCryptoError('malformed', what); return s; };
 const bool = (v: unknown, what: string): boolean => { if (typeof v !== 'boolean') throw new MeshCryptoError('malformed', what); return v; };
 
-function copyStep(v: unknown): string { const s = asText(v, 'copy', 8); if (!COPY_STEPS.includes(s)) throw new MeshCryptoError('malformed', 'copy'); return s; }
+function copyStep(v: unknown): string { return asText(v, 'copy', 8); }
 const FRESH_MAX = 4_000;
 function parseFresh(s: string): FreshChat {
   let v: Partial<FreshChat>;
@@ -87,16 +87,17 @@ function parseFresh(s: string): FreshChat {
 function freshText(v: unknown): string { const s = asText(v, 'fresh', FRESH_MAX); parseFresh(s); return s; }
 function parseAsk(body: unknown): AskBody {
   return guard(() => {
-    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'role', 'check', 'to', 'num', 'prov', 'mdl', 'talk', 'start', 'copy', 'fresh', 'fin', 'entry'], 'move.ask');
-    const role = asText(m.role, 'role', 16); if (!ROLES.includes(role)) throw new MeshCryptoError('malformed', 'role');
+    const m = asMap(body, 'move.ask'); 
+    const role = asText(m.role, 'role', 16);   // a role from a newer build is answered 'update-needed' (serve), not dropped
     return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), role: role as MoveRole, check: bool(m.check, 'check'), to: text(m.to, 'to', DEV, 32), num: text(m.num, 'num', NUM, 64), prov: text(m.prov, 'prov', PROV, 80), mdl: text(m.mdl, 'mdl', MODEL, 80), talk: bool(m.talk, 'talk'), start: bool(m.start, 'start'), ...(m.copy === undefined ? {} : { copy: copyStep(m.copy) }), ...(m.fresh === undefined ? {} : { fresh: freshText(m.fresh) }), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }), ...(m.entry === undefined ? {} : { entry: text(m.entry, 'entry', ENTRY, 64) }) };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
   return guard(() => {
-    const m = asMap(body, 'move.answer'); onlyKeys(m, ['id', 'ok', 'reason', 'num', 'detail'], 'move.answer');
-    const reason = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
-    if (reason !== undefined && reason !== WORKING && !REFUSALS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
+    const m = asMap(body, 'move.answer'); 
+    const said = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
+    // WHY not refused: a reason this build does not know comes from a newer one; dropping the answer would read as no answer at all
+    const reason = said === undefined || said === WORKING || REFUSALS.includes(said) ? said : 'update-needed';
     const num = m.num === undefined ? undefined : text(m.num, 'num', NUM, 64);
     const detail = m.detail === undefined ? undefined : asText(m.detail, 'detail', OFFER_MAX);
     return { id: text(m.id, 'id', ID, 64), ok: bool(m.ok, 'ok'), ...(reason === undefined ? {} : { reason }), ...(num === undefined ? {} : { num }), ...(detail === undefined ? {} : { detail }) };
@@ -398,7 +399,9 @@ export class ChatMover {
     if (!this.#o.isMember(from)) { this.#o.log?.('move-refused-non-member'); return; }
     if (f.header.kind === KIND_MOVE_ANSWER) { const a = parseAnswer(f.body); this.#waiting.get(a.id)?.(a); return; }
     if (f.header.kind !== KIND_MOVE_ASK) return;
-    await this.serve(from, parseAsk(f.body));
+    const ask = parseAsk(f.body);
+    if (!ROLES.includes(ask.role) || (ask.copy !== undefined && !COPY_STEPS.includes(ask.copy))) { this.reply(from, no(ask.id, 'update-needed')); return; }
+    await this.serve(from, ask);
   }
   private reply(to: string, a: AnswerBody): void {
     this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ANSWER, body: { id: a.id, ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), ...(a.num ? { num: a.num } : {}), ...(a.detail ? { detail: a.detail } : {}) }, to: Buffer.from(to, 'hex') });

@@ -5,7 +5,7 @@
 // WHY live frames and not the durable `files.bundle-chunk` lane (design 2.8, 5.7: "A first full download comes straight from a device that has the project and is on"): a durable
 // frame is HELD by the relay until the other device takes it, so a whole project would sit on the relay. A live frame is passed on to the device that is connected right now and
 // stored nowhere (link.sendLive), and the downloading device asks for each piece itself (`fetch.get`), so the flow is paced by the receiver and a lost piece is simply asked for again.
-import { CborValue, asArray, asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
+import { CborValue, asArray, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
 
 export const GROUP_FETCH = 'mesh.fetch';
@@ -56,14 +56,14 @@ export interface ListedProject { id: string; name: string; /** where it is on th
 const MAX_LISTED = 200;
 export const listBody = (b: { id: string }): CborValue => ({ id: b.id });
 export function parseListBody(body: unknown): { id: string } {
-  return guard(() => { const m = asMap(body, 'list'); onlyKeys(m, ['id'], 'list'); return { id: text(m.id, 'id', ID, 64) }; }) as { id: string };
+  return guard(() => { const m = asMap(body, 'list'); return { id: text(m.id, 'id', ID, 64) }; }) as { id: string };
 }
 export const listedBody = (b: { id: string; projects: ListedProject[] }): CborValue => ({ id: b.id, projects: b.projects.slice(0, MAX_LISTED).map((p) => ({ i: p.id, n: p.name, f: p.folder })) });
 export function parseListedBody(body: unknown): { id: string; projects: ListedProject[] } {
   return guard(() => {
-    const m = asMap(body, 'listed'); onlyKeys(m, ['id', 'projects'], 'listed');
+    const m = asMap(body, 'listed'); 
     const projects = asArray(m.projects, 'projects', MAX_LISTED).map((e) => {
-      const p = asMap(e, 'project'); onlyKeys(p, ['i', 'n', 'f'], 'project');
+      const p = asMap(e, 'project'); 
       return { id: text(p.i, 'id', PROJECT, 64), name: asText(p.n, 'name', 255), folder: asText(p.f, 'folder', 4096) };
     });
     return { id: text(m.id, 'id', ID, 64), projects };
@@ -74,7 +74,7 @@ export function parseListedBody(body: unknown): { id: string; projects: ListedPr
 export interface ProbeBody { id: string; chat: string }
 export const probeBody = (b: ProbeBody): CborValue => ({ id: b.id, chat: b.chat });
 export function parseProbeBody(body: unknown): ProbeBody {
-  return guard(() => { const m = asMap(body, 'probe'); onlyKeys(m, ['id', 'chat'], 'probe'); return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200) }; }) as ProbeBody;
+  return guard(() => { const m = asMap(body, 'probe'); return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200) }; }) as ProbeBody;
 }
 
 /** One thing that stays behind and why. `why`: never-sync = a secrets file, generated = a generated or huge folder, over-cap = a file over the size limit. */
@@ -102,12 +102,12 @@ export const infoBody = (b: InfoBody): CborValue => ({
 });
 export function parseInfoBody(body: unknown): InfoBody {
   return guard(() => {
-    const m = asMap(body, 'info'); onlyKeys(m, ['id', 'ok', 'reason', 'project', 'name', 'folder', 'home', 'tip', 'files', 'bytes', 'largeBytes', 'historyBytes', 'stays', 'staysTotal', 'staysCut', 'approx', 'shared', 'why'], 'info');
+    const m = asMap(body, 'info'); 
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
     if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.why !== undefined ? { why: whyOf(m.why) } : {}) };
     const stays = asArray(m.stays, 'stays', MAX_STAYS).map((e) => {
-      const s = asMap(e, 'stay'); onlyKeys(s, ['p', 'w'], 'stay');
+      const s = asMap(e, 'stay'); 
       const why = asText(s.w, 'why', 16); if (!(STAY_WHY as readonly string[]).includes(why)) throw new RangeError('why');
       return { path: asText(s.p, 'path', 1024), why: why as StayWhy };
     });
@@ -123,14 +123,14 @@ export function parseInfoBody(body: unknown): InfoBody {
 export interface BeginBody { id: string; project: string; chat: string; repo?: boolean; /** with `repo`: the tip of the project's files history the asker already holds; objects reachable from it are not sent again */ have?: string }
 export const beginBody = (b: BeginBody): CborValue => ({ id: b.id, project: b.project, chat: b.chat, ...(b.repo ? { repo: true } : {}), ...(b.repo && b.have ? { have: b.have } : {}) });
 export function parseBeginBody(body: unknown): BeginBody {
-  return guard(() => { const m = asMap(body, 'begin'); onlyKeys(m, ['id', 'project', 'chat', 'repo', 'have'], 'begin'); return { id: text(m.id, 'id', ID, 64), project: text(m.project, 'project', PROJECT, 64), chat: text(m.chat, 'chat', CHAT, 200), ...(m.repo === true ? { repo: true } : {}), ...(m.repo === true && m.have !== undefined ? { have: text(m.have, 'have', /^[0-9a-f]{40}$/, 40) } : {}) }; }) as BeginBody;
+  return guard(() => { const m = asMap(body, 'begin'); return { id: text(m.id, 'id', ID, 64), project: text(m.project, 'project', PROJECT, 64), chat: text(m.chat, 'chat', CHAT, 200), ...(m.repo === true ? { repo: true } : {}), ...(m.repo === true && m.have !== undefined ? { have: text(m.have, 'have', /^[0-9a-f]{40}$/, 40) } : {}) }; }) as BeginBody;
 }
 /** The prepared copy: how many bytes in all, its SHA-256 (the receiver checks the assembled file against it), the head it holds and how many commits. */
 export interface HeadBody { id: string; ok: boolean; reason?: HolderRefusal; why?: CannotShareWhy; /** with `no-room`: the bytes the holder needed and had free */ need?: number; free?: number; total?: number; sha?: Buffer; tip?: string; count?: number }
 export const headBody = (b: HeadBody): CborValue => ({ id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.why ? { why: b.why } : {}), ...(b.need !== undefined ? { need: b.need } : {}), ...(b.free !== undefined ? { free: b.free } : {}), ...(b.ok ? { total: b.total!, sha: b.sha!, tip: b.tip!, count: b.count! } : {}) });
 export function parseHeadBody(body: unknown): HeadBody {
   return guard(() => {
-    const m = asMap(body, 'head'); onlyKeys(m, ['id', 'ok', 'reason', 'why', 'need', 'free', 'total', 'sha', 'tip', 'count'], 'head');
+    const m = asMap(body, 'head'); 
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
     if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.why !== undefined ? { why: whyOf(m.why) } : {}), ...(m.need !== undefined ? { need: asUint(m.need, 'need', Number.MAX_SAFE_INTEGER) } : {}), ...(m.free !== undefined ? { free: asUint(m.free, 'free', Number.MAX_SAFE_INTEGER) } : {}) };
@@ -146,7 +146,7 @@ export const MAX_SIDE_WANTS = 2000;
 export const sideBody = (b: SideBody): CborValue => ({ id: b.id, chat: b.chat, ...(b.want ? { want: b.want.map((w) => [w.key, w.have, w.sha]) } : {}) });
 export function parseSideBody(body: unknown): SideBody {
   return guard(() => {
-    const m = asMap(body, 'side'); onlyKeys(m, ['id', 'chat', 'want'], 'side');
+    const m = asMap(body, 'side'); 
     const want = m.want === undefined ? undefined : asArray(m.want, 'want', MAX_SIDE_WANTS).map((e) => { const [k, h, s] = asArray(e, 'want', 3); return { key: asText(k, 'key', 1024), have: asUint(h, 'have'), sha: text(s, 'sha', /^([0-9a-f]{64})?$/, 64) }; });
     return { id: text(m.id, 'id', ID, 64), chat: text(m.chat, 'chat', CHAT, 200), ...(want ? { want } : {}) };
   }) as SideBody;
@@ -157,13 +157,13 @@ export function parseSideBody(body: unknown): SideBody {
 export interface GetBody { id: string; index: number; size?: number }
 export const getBody = (b: GetBody): CborValue => ({ id: b.id, index: b.index, ...(b.size !== undefined ? { size: b.size } : {}) });
 export function parseGetBody(body: unknown): GetBody {
-  return guard(() => { const m = asMap(body, 'get'); onlyKeys(m, ['id', 'index', 'size'], 'get'); return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), ...(m.size !== undefined ? { size: asUint(m.size, 'size', FETCH_CHUNK_MAX) } : {}) }; }) as GetBody;
+  return guard(() => { const m = asMap(body, 'get'); return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), ...(m.size !== undefined ? { size: asUint(m.size, 'size', FETCH_CHUNK_MAX) } : {}) }; }) as GetBody;
 }
 export interface ChunkBody { id: string; index: number; bytes: Buffer }
 export const chunkBody = (b: ChunkBody): CborValue => ({ id: b.id, index: b.index, bytes: b.bytes });
 export function parseChunkBody(body: unknown): ChunkBody {
   return guard(() => {
-    const m = asMap(body, 'chunk'); onlyKeys(m, ['id', 'index', 'bytes'], 'chunk');
+    const m = asMap(body, 'chunk'); 
     const bytes = asBytes(m.bytes, 'bytes'); if (bytes.length === 0 || bytes.length > FETCH_CHUNK_MAX) throw new RangeError('chunk size');
     return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), bytes };
   }) as ChunkBody;
@@ -171,10 +171,10 @@ export function parseChunkBody(body: unknown): ChunkBody {
 export interface WorkingBody { id: string }
 export const workingBody = (b: WorkingBody): CborValue => ({ id: b.id });
 export function parseWorkingBody(body: unknown): WorkingBody {
-  return guard(() => { const m = asMap(body, 'working'); onlyKeys(m, ['id'], 'working'); return { id: text(m.id, 'id', ID, 64) }; }) as WorkingBody;
+  return guard(() => { const m = asMap(body, 'working'); return { id: text(m.id, 'id', ID, 64) }; }) as WorkingBody;
 }
 export interface EndBody { id: string }
 export const endBody = (b: EndBody): CborValue => ({ id: b.id });
 export function parseEndBody(body: unknown): EndBody {
-  return guard(() => { const m = asMap(body, 'end'); onlyKeys(m, ['id'], 'end'); return { id: text(m.id, 'id', ID, 64) }; }) as EndBody;
+  return guard(() => { const m = asMap(body, 'end'); return { id: text(m.id, 'id', ID, 64) }; }) as EndBody;
 }

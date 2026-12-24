@@ -10,7 +10,7 @@
 //
 // This file is pure: it makes and reads the request/answer bodies and keeps the registers. The service sends them over the live lane (they are
 // ordinary sealed frames of kinds `reg-ask` and `reg-answer`, so a keeper-less peer cannot forge another device's request).
-import { asBytes, asMap, asText, asUint, onlyKeys, type CborValue } from '../crypto/cbor';
+import { asBytes, asMap, asText, asUint, type CborValue } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
 import { LABEL, sha256, utf8 } from '../crypto/bytes';
 
@@ -37,7 +37,7 @@ const askBody = (a: RegAsk): CborValue => ({ id: a.id, key: a.key, op: a.op, exp
 const answerBody = (a: RegAnswer): CborValue => ({ id: a.id, res: a.res, token: a.token, ...(a.value ? { value: a.value } : {}) });
 function parseAskBody(body: unknown): RegAsk {
   return guard(() => {
-    const m = asMap(body, 'reg ask'); onlyKeys(m, ['id', 'key', 'op', 'expect', 'value'], 'reg ask');
+    const m = asMap(body, 'reg ask'); 
     const op = asText(m.op, 'op', 3); if (op !== 'get' && op !== 'set') throw new RangeError('op');
     const value = m.value === undefined ? undefined : asBytes(m.value, 'value');
     if (value && value.length > MAX_REGISTER_BYTES) throw new RangeError('value');
@@ -47,7 +47,7 @@ function parseAskBody(body: unknown): RegAsk {
 }
 function parseAnswerBody(body: unknown): RegAnswer {
   return guard(() => {
-    const m = asMap(body, 'reg answer'); onlyKeys(m, ['id', 'res', 'token', 'value'], 'reg answer');
+    const m = asMap(body, 'reg answer'); 
     const res = asText(m.res, 'res', 12); if (res !== 'ok' && res !== 'conflict' && res !== 'not-arbiter') throw new RangeError('res');
     const value = m.value === undefined ? undefined : asBytes(m.value, 'value');
     if (value && value.length > MAX_REGISTER_BYTES) throw new RangeError('value');

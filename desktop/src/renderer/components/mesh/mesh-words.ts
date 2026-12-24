@@ -383,7 +383,7 @@ export function moveLines(m: MoveSituation): string[] {
 /** A named reason as words. `message` for a specific, accurate sentence; `general` for the reasons that name no cause the engine knows. */
 export function failureWords(f: MeshFailure, deviceName?: string): { message: string } | { general: true } {
   // WHY before the switch: this device failed, so none of the "That device ..." sentences below would be true (approved 2026-12-21, on the wording list)
-  if (f.here && f.reason !== 'claude-missing' && f.reason !== 'chat-not-found' && !f.reason.startsWith('agy-')) return { message: "This device couldn't start this chat." };
+  if (f.here && f.reason !== 'update-needed' && f.reason !== 'claude-missing' && f.reason !== 'chat-not-found' && !f.reason.startsWith('agy-')) return { message: "This device couldn't start this chat." };
   switch (f.reason) {
     case 'off': return { message: 'Devices is not switched on.' };
     case 'not-in-set': return { message: 'This device is not part of a set of devices yet.' };
@@ -430,6 +430,7 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     // DRAFT wording: these name no device, because they are also said on the device that cannot run the chat
     case 'agy-missing': return { message: 'Antigravity is not installed' };
     case 'agy-signed-out': return { message: 'Antigravity is not signed in' };
+    case 'update-needed': return { message: watchWords.updateNeeded };
     case 'agy-notice': return { message: `Start a new Antigravity chat ${f.here ? 'here' : 'there'} once, to accept its notice.` };
     case 'cannot-start': return { message: `${deviceName ?? 'That device'} couldn’t start this chat.` };
     case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };

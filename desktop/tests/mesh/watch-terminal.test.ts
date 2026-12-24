@@ -62,11 +62,11 @@ describe('what travels', () => {
     expect(applyScreenPatch(null, { cols: 80, drop: 0, count: 1, set: [[0, [['x', 'red', null, 0]]]], reset: true })).toBeNull();
     expect(applyScreenPatch(null, { cols: 80, drop: 0, count: 100000, set: [], reset: true })).toBeNull();
   });
-  it('the two new messages are closed shapes', () => {
+  it('the two new messages are checked shapes: a newer field is dropped', () => {
     const v = 'ab';
     expect(() => parseBody(K.term, enc({ version: v, on: true, ack: 0, full: false }))).not.toThrow();
-    expect(() => parseBody(K.term, enc({ version: v, on: true, ack: 0, full: false, keys: "\r" } as never))).toThrow();
-    expect(() => parseBody(K.screen, enc({ version: v, hostEntry: v, seq: 1, json: "{}", extra: 1 } as never))).toThrow();
+    expect(parseBody(K.term, enc({ version: v, on: true, ack: 0, full: false, keys: '\r' } as never))).not.toHaveProperty('keys');
+    expect(parseBody(K.screen, enc({ version: v, hostEntry: v, seq: 1, json: '{}', extra: 1 } as never))).not.toHaveProperty('extra');
     expect(GROUP_WATCH).toBeTruthy();
   });
 });

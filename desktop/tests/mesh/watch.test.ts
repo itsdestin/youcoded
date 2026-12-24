@@ -168,10 +168,10 @@ describe('typing and permission answers from a watcher', () => {
     ['session create', 'session:create', { cwd: '/' }, 'not-for-peers'],
     ['a settings write', 'settings:set', { k: 1 }, 'not-for-peers'],
     ['control characters in typed text', 'session:claude-control', { kind: 'send-text', text: 'a\u001b[Z', sendId: 's1' }, 'control-characters'],
-    ['an extra field on a send', 'session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's1', skipPermissions: true }, 'bad-request'],
+    ['an extra field on a send', 'session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's1', skipPermissions: true }, 'update-needed'],
     ['a string where the app\'s answer object belongs', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: 'allow-always' }, 'bad-request'],
-    ['a permission answer with an extra top-level field', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: DENY, projectWide: true }, 'bad-request'],
-    ['an answer with a field that is not one of the app\'s', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: { ...ALLOW, skipPermissions: true } }, 'bad-request'],
+    ['a permission answer with an extra top-level field', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: DENY, projectWide: true }, 'update-needed'],
+    ['an answer with a field that is not one of the app\'s', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: { ...ALLOW, skipPermissions: true } }, 'update-needed'],
     ['an answer whose behavior is not allow or deny', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: { decision: { behavior: 'bypass' } } }, 'bad-request'],
     ['a short request id', 'permission:respond', { requestId: '12', decision: DENY }, 'bad-request'],
   ])('refused at the host, called directly as a peer: %s', async (_n, channel, payload, refusal) => {

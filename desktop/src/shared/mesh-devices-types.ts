@@ -85,6 +85,7 @@ export interface MeshFailure {
     | 'claude-missing'    // Claude Code is not installed on the device that would run it
     | 'agy-missing' | 'agy-signed-out' | 'agy-notice' // Antigravity is not installed, not signed in, or its notice is not accepted on the device that would run it
     | 'cannot-start'      // the other device cannot start this kind of chat by itself
+    | 'update-needed'     // the two devices run versions that cannot do this together
     | 'already-here'      // this device already runs the chat
     | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet
     | 'phone'              // a phone cannot be the super-host
@@ -333,7 +334,7 @@ export interface MeshNewChatWish {
 interface MeshNewChatStartRequest { device: string; request: string; wish: MeshNewChatWish }
 export type MeshNewChatFailure =
   | 'off' | 'not-in-set' | 'device-offline' | 'no-answer' | 'busy' | 'bad-request' | 'project-missing' | 'model-missing' | 'signed-out' | 'claude-missing'
-  | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'unknown-result' | 'not-available';
+  | 'agy-missing' | 'agy-signed-out' | 'agy-notice' | 'cannot-start' | 'unknown-result' | 'not-available' | 'update-needed';
 export type MeshNewChatOfferResult = { ok: true; offer: MeshNewChatOffer } | { ok: false; reason: MeshNewChatFailure };
 /** `sessionId` absent: it started, and its tab appears in this window by itself in a moment. */
 export type MeshNewChatStartResult = { ok: true; sessionId?: string; chatId: string } | { ok: false; reason: MeshNewChatFailure; detail?: string };

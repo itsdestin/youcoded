@@ -4,7 +4,7 @@
 // NEVER TWO CHATS FOR ONE REQUEST: the request id is written down BEFORE anything is started, so a repeat (a lost answer, "Try again", a restart in between) is
 // answered from that record. NEVER A STRAY START: a start needs a number this device made up in the last two minutes, so a delayed or replayed frame does nothing.
 import { randomBytes } from 'node:crypto';
-import { asMap, asText, onlyKeys, type CborValue } from './crypto/cbor';
+import { asMap, asText, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { Link, LinkFrame } from './link';
 import { newChatWish } from './watch/policy';
@@ -17,7 +17,7 @@ const KIND_ANSWER = 'newchat.answer';
 export const isNewChatKind = (kind: string): boolean => kind === KIND_ASK || kind === KIND_ANSWER;
 
 const WORKING = 'working';
-const REFUSALS: readonly MeshNewChatFailure[] = ['busy', 'bad-request', 'project-missing', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'unknown-result', 'not-available'];
+const REFUSALS: readonly MeshNewChatFailure[] = ['busy', 'bad-request', 'project-missing', 'model-missing', 'signed-out', 'claude-missing', 'agy-missing', 'agy-signed-out', 'agy-notice', 'cannot-start', 'unknown-result', 'not-available', 'update-needed'];
 const NUMBER_MS = 120_000;
 const WORKING_STEP_MS = 1_000;
 const WORKING_LIMIT_MS = 100_000;
@@ -54,17 +54,17 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 
 function parseAsk(body: unknown): { id: string; op: Op; num: string; wish: string } {
   return guard(() => {
-    const m = asMap(body, KIND_ASK); onlyKeys(m, ['id', 'op', 'num', 'wish'], KIND_ASK);
-    const op = asText(m.op, 'op', 16) as Op; if (!OPS.includes(op)) throw new MeshCryptoError('malformed', 'op');
+    const m = asMap(body, KIND_ASK); 
+    const op = asText(m.op, 'op', 16) as Op;   // an op from a newer build is answered 'update-needed', not dropped
     return { id: text(m.id, 'id', ID, 64), op, num: text(m.num, 'num', NUM, 64), wish: asText(m.wish, 'wish', 32_000) };
   });
 }
 function parseAnswer(body: unknown): Answer {
   return guard(() => {
-    const m = asMap(body, KIND_ANSWER); onlyKeys(m, ['id', 'ok', 'reason', 'num', 'detail', 'data'], KIND_ANSWER);
+    const m = asMap(body, KIND_ANSWER); 
     if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
-    const reason = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
-    if (reason !== undefined && reason !== WORKING && !(REFUSALS as readonly string[]).includes(reason)) throw new MeshCryptoError('malformed', 'reason');
+    const said = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
+    const reason = said === undefined || said === WORKING || (REFUSALS as readonly string[]).includes(said) ? said : 'update-needed';   // a newer build's reason
     return {
       id: text(m.id, 'id', ID, 64), ok: m.ok, ...(reason === undefined ? {} : { reason }), ...(m.num === undefined ? {} : { num: text(m.num, 'num', NUM, 64) }),
       ...(m.detail === undefined ? {} : { detail: asText(m.detail, 'detail', 2_000) }), ...(m.data === undefined ? {} : { data: asText(m.data, 'data', DATA_MAX) }),

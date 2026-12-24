@@ -161,7 +161,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     const heldFor = (result as { heldFor?: string }).heldFor;
     if (heldFor) throw new QueueSendNotice(movingSentence(heldFor), false, true);
     const why = (result as { notSent?: { reason?: string } }).notSent?.reason;
-    const watchedSentence = why === 'too-big' ? SEND_HELD_BACK['too-big'] : why === 'attachment-refused' || why === 'mention-refused' ? SEND_HELD_BACK['not-allowed'] : undefined;
+    const watchedSentence = why === 'too-big' ? SEND_HELD_BACK['too-big'] : why === 'update-needed' ? SEND_HELD_BACK['update-needed'] : why === 'attachment-refused' || why === 'mention-refused' ? SEND_HELD_BACK['not-allowed'] : undefined;
     throw result.status === 'rejected'
       ? new QueueSendNotice(watchedSentence ?? CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);

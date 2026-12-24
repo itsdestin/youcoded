@@ -2,7 +2,7 @@
 // Pure. Every parser returns plain values or throws MeshCryptoError('malformed') (via `guard`), so hostile bytes never escape as a raw error
 // and the link counts them as a rejection by name. Every size has a ceiling BEFORE anything is allocated from it, unknown fields are refused,
 // and a claim in a body (a tip, a count) schedules work and proves nothing.
-import { CborValue, asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
+import { CborValue, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
 
 export const KIND_TIP = 'files.tip';
@@ -34,7 +34,7 @@ export interface TipBody { project: string; tip: string; count: number; ack: boo
 export const tipBody = (b: TipBody): CborValue => ({ project: b.project, tip: b.tip, count: b.count, ack: b.ack, ...(b.rejoin ? { rejoin: true } : {}) });
 export function parseTipBody(body: unknown): TipBody {
   return guard(() => {
-    const m = asMap(body, 'tip body'); onlyKeys(m, ['project', 'tip', 'count', 'ack', 'rejoin'], 'tip body');
+    const m = asMap(body, 'tip body'); 
     if (typeof m.ack !== 'boolean') throw new RangeError('ack flag');
     if (m.rejoin !== undefined && m.rejoin !== true) throw new RangeError('rejoin flag');
     const tip = asText(m.tip, 'tip', 40); if (!SHA1_HEX.test(tip)) throw new RangeError('tip id');
@@ -46,7 +46,7 @@ export interface WantBody { project: string; tip: string }
 export const wantBody = (b: WantBody): CborValue => ({ project: b.project, tip: b.tip });
 export function parseWantBody(body: unknown): WantBody {
   return guard(() => {
-    const m = asMap(body, 'want body'); onlyKeys(m, ['project', 'tip'], 'want body');
+    const m = asMap(body, 'want body'); 
     const tip = asText(m.tip, 'tip', 40); if (!SHA1_HEX.test(tip)) throw new RangeError('tip id');
     return { project: projectId(m.project), tip };
   });
@@ -58,7 +58,7 @@ export interface ChunkBody { project: string; bundle: Buffer; index: number; of:
 export const chunkBody = (b: ChunkBody): CborValue => ({ project: b.project, bundle: b.bundle, index: b.index, of: b.of, total: b.total, sha: b.sha, newTip: b.newTip, baseTip: b.baseTip, bytes: b.bytes });
 export function parseChunkBody(body: unknown, maxBundleBytes = DEFAULT_MAX_BUNDLE_BYTES): ChunkBody {
   return guard(() => {
-    const m = asMap(body, 'chunk body'); onlyKeys(m, ['project', 'bundle', 'index', 'of', 'total', 'sha', 'newTip', 'baseTip', 'bytes'], 'chunk body');
+    const m = asMap(body, 'chunk body'); 
     const maxParts = Math.ceil(maxBundleBytes / CHUNK_BYTES);
     const of = asUint(m.of, 'of', maxParts); const index = asUint(m.index, 'index', maxParts - 1);
     const total = asUint(m.total, 'total', maxBundleBytes);
@@ -86,7 +86,7 @@ export interface HaveBody { project: string; bundle: Buffer; have: Buffer; done:
 export const haveBody = (b: HaveBody): CborValue => ({ project: b.project, bundle: b.bundle, have: b.have, done: b.done });
 export function parseHaveBody(body: unknown, maxBundleBytes = DEFAULT_MAX_BUNDLE_BYTES): HaveBody {
   return guard(() => {
-    const m = asMap(body, 'have body'); onlyKeys(m, ['project', 'bundle', 'have', 'done'], 'have body');
+    const m = asMap(body, 'have body'); 
     if (typeof m.done !== 'boolean') throw new RangeError('done flag');
     const have = asBytes(m.have, 'have'); if (have.length > Math.ceil(Math.ceil(maxBundleBytes / CHUNK_BYTES) / 8)) throw new RangeError('have size');
     return { project: projectId(m.project), bundle: asBytes(m.bundle, 'bundle id', 16), have, done: m.done };
@@ -95,12 +95,12 @@ export function parseHaveBody(body: unknown, maxBundleBytes = DEFAULT_MAX_BUNDLE
 
 export interface LargeGetBody { project: string; sha: string; index: number }
 export function parseLargeGetBody(body: unknown): LargeGetBody {
-  return guard(() => { const m = asMap(body, 'large get'); onlyKeys(m, ['project', 'sha', 'index'], 'large get'); const sha = asText(m.sha, 'sha', 64); if (!/^[0-9a-f]{64}$/.test(sha)) throw new RangeError('sha'); return { project: asText(m.project, 'project', 64), sha, index: asUint(m.index, 'index', 1 << 26) }; }) as LargeGetBody;
+  return guard(() => { const m = asMap(body, 'large get'); const sha = asText(m.sha, 'sha', 64); if (!/^[0-9a-f]{64}$/.test(sha)) throw new RangeError('sha'); return { project: asText(m.project, 'project', 64), sha, index: asUint(m.index, 'index', 1 << 26) }; }) as LargeGetBody;
 }
 export interface LargePieceBody { project: string; sha: string; index: number; /** absent: this device does not have that file, or with `later` has it and cannot send it just now */ bytes?: Buffer; later?: boolean }
 export function parseLargePieceBody(body: unknown): LargePieceBody {
   return guard(() => {
-    const m = asMap(body, 'large piece'); onlyKeys(m, ['project', 'sha', 'index', 'bytes', 'later'], 'large piece'); const get = parseLargeGetBody({ project: m.project, sha: m.sha, index: m.index });
+    const m = asMap(body, 'large piece'); const get = parseLargeGetBody({ project: m.project, sha: m.sha, index: m.index });
     const bytes = m.bytes === undefined ? undefined : asBytes(m.bytes, 'bytes'); if (bytes && bytes.length > LARGE_PIECE_BYTES) throw new RangeError('piece size');
     return { ...get, ...(bytes ? { bytes } : {}), ...(m.later === true ? { later: true } : {}) };
   }) as LargePieceBody;

@@ -44,8 +44,8 @@ describe('replicator wire: round trips', () => {
 
 describe('replicator wire: hostile lines bodies are refused', () => {
   const ok = { v, from: 0, lines: [line('x')], head: { lines: 1, hash: h32(), sig } };
-  it('an unknown field, a missing field, wrong sizes and a head that is not from + count are all refused', () => {
-    refuses(() => parseLinesBody(via({ ...ok, extra: 1 })));
+  it('a newer field is ignored', () => { expect(parseLinesBody(via({ ...ok, extra: 1 }))).not.toHaveProperty('extra'); });
+  it('a missing field, wrong sizes and a head that is not from + count are all refused', () => {
     refuses(() => parseLinesBody(via({ ...ok, v: undefined } as never)));
     refuses(() => parseLinesBody(via({ ...ok, head: { ...ok.head, hash: Buffer.alloc(31) } })));
     refuses(() => parseLinesBody(via({ ...ok, head: { ...ok.head, sig: Buffer.alloc(63) } })));
@@ -69,7 +69,6 @@ describe('replicator wire: hostile lines bodies are refused', () => {
     refuses(() => parseLinesBody(part({ index: 0, of: 2, total: 10 }))); // total too small for two parts
     refuses(() => parseLinesBody(part({ index: 0, of: 2, total: 2 * PART_BYTES + 1 }))); // total too large for two parts
     refuses(() => parseLinesBody(part({ index: 0, of: 2, total: PART_BYTES + 5 }, 2))); // a part carries exactly one chunk
-    refuses(() => parseLinesBody(part({ index: 0, of: 2, total: PART_BYTES + 5, x: 1 })));
   });
 });
 
