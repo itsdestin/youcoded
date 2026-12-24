@@ -15,7 +15,7 @@
         d.addEventListener(n, function (e) { var t = (e.changedTouches && e.changedTouches[0]) || e; events.push(Math.round(performance.now()) + ' ' + n + ' ' + ((e.target && e.target.id) || (e.target && e.target.tagName)) + ' ' + Math.round(t.clientX) + ',' + Math.round(t.clientY)); if (n === 'touchstart') last = [t.clientX, t.clientY]; if (events.length > 60) events.shift(); }, { capture: true, passive: true }); }); }
       var at = [0, 0]; for (var w = f.w; w !== window; w = w.parent) { var r = w.frameElement.getBoundingClientRect(); at[0] += r.left; at[1] += r.top; }
       s.at = at; s.focus = d.activeElement && (d.activeElement.id || d.activeElement.tagName); s.text = (function () { try { return a.asc_GetSelectedText() || ''; } catch (e) { return ''; } })().slice(0, 200);
-      s.cell = !!a.wb; try { if (s.cell) { var c = a.asc_getCellInfo(); s.address = c.asc_getName(); } } catch (e) { }
+      s.cell = !!a.wb; try { if (s.cell) { s.address = a.asc_getActiveRangeStr(3); } } catch (e) { }
       var bar = d.getElementById('yc-touch-bar'); s.menu = bar && box(bar.getBoundingClientRect());
       s.items = [].map.call(d.querySelectorAll('#yc-touch-bar button'), function (b) { return [b.textContent, box(b.getBoundingClientRect())]; });
       try { var m = a.WordControl && a.WordControl.MobileTouchManager, g = m && m.delegate, b = g.GetSelectionRectsBounds(), tr = g.GetSelectionTransform && g.GetSelectionTransform();

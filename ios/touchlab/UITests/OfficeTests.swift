@@ -8,6 +8,8 @@ final class OfficeTests: XCTestCase {
     private var name_ = "", page = 0, step = 0
 
     override func setUp() { continueAfterFailure = true }
+    /// The app-style window keeps reporting under the same port while it lives.
+    override func tearDown() { XCUIApplication().terminate() }
 
     private func json(_ url: String) -> [String: Any] {
         var out = Data(); let done = expectation(description: url)
@@ -42,7 +44,7 @@ final class OfficeTests: XCTestCase {
 
     private func open(_ name: String, _ port: Int, inApp: Bool) -> Bool {
         name_ = (inApp ? "app-" : "safari-") + name; page = port
-        let more = "&open=1&officePort=\(port + 1000)"
+        let more = "&connection=remote&open=1&officePort=\(port + 1000)"
         _ = json("http://127.0.0.1:\(port + 1000)/__forget")
         if inApp { app = XCUIApplication(); app.launchEnvironment = ["PORT": "\(port)", "MORE": more]; app.launch() }
         else { app = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari"); app.terminate(); app.launch(); Thread.sleep(forTimeInterval: 6); app.open(URL(string: "http://127.0.0.1:\(port)/?mode=workbench&child=1&scenario=default&who=safari\(more)")!) }
@@ -53,19 +55,20 @@ final class OfficeTests: XCTestCase {
         if s["at"] == nil { print("LAB \(name_) stuck pages=\(s["pages"] ?? "") served=\(s["served"] ?? "") waiting=\(s["waiting"] ?? "") events=\(s["events"] ?? "")") }
         return s["at"] != nil
     }
-    /// Touches a known place in the editor and compares it with what the editor felt.
+    /// Touches a place in the editor and corrects by where the editor felt it: Safari's own bars move the page down.
     private func aim(_ x: CGFloat, _ y: CGFloat) {
-        at(x, y).tap()
-        let l = numbers(editor()["last"]), f = numbers(host()["frame"])
-        if l.count == 2, f.count == 4 { shift = CGVector(dx: x - f[0] - l[0], dy: y - f[1] - l[1]) }
+        inside(x, y).tap()
+        let l = numbers(editor()["last"])
+        if l.count == 2 { shift = CGVector(dx: shift.dx + x - l[0], dy: shift.dy + y - l[1]) }
         print("LAB \(name_) shift \(shift)")
     }
 
-    private func words(_ port: Int, _ name: String, inApp: Bool, hold: (CGFloat, CGFloat), by: CGVector) {
+    private func words(_ port: Int, _ name: String, inApp: Bool, hold: @escaping () -> (CGFloat, CGFloat), by: CGVector) {
+        func word() -> XCUICoordinate { let h = hold(); return inside(h.0, h.1) }
         guard open(name, port, inApp: inApp) else { XCTFail("the editor did not open"); return }
-        aim(hold.0, hold.1)
+        let first_ = hold(); aim(first_.0, first_.1)
         var s = snap("tapped")
-        at(hold.0, hold.1).press(forDuration: 1.0)
+        word().press(forDuration: 1.0)
         s = snap("hold")
         XCTAssertFalse((s["text"] as? String ?? "").isEmpty, "hold picked no word"); XCTAssertEqual(numbers(s["menu"]).count, 4, "no menu")
         let first = s["text"] as? String ?? "", e = numbers(s["end"])
@@ -75,28 +78,31 @@ final class OfficeTests: XCTestCase {
         }
         if let c = item(s, "Copy") { c.tap(); s = snap("copied"); XCTAssertTrue(numbers(s["menu"]).isEmpty, "the menu stayed after Copy") } else { XCTFail("no Copy") }
         if let b = button("Bold") { b.tap(); s = snap("bold"); b.tap() } else { XCTFail("no Bold button") }
-        at(hold.0, hold.1).tap()
+        word().tap()
         s = snap("tapped-to-type"); XCTAssertGreaterThan(keyboard, 100, "no keyboard")
         if keyboard > 0 { app.typeText("Zebra "); s = snap("typed") }
         Thread.sleep(forTimeInterval: 1)
-        at(hold.0, hold.1).press(forDuration: 1.0); s = snap("hold-with-keyboard")
+        word().press(forDuration: 1.0); s = snap("hold-with-keyboard")
         if let a = item(s, "Select all") { a.tap(); s = snap("select-all"); XCTAssertTrue((s["text"] as? String ?? "").contains("Zebra"), "typing did not arrive") } else { XCTFail("no Select all") }
         if let b = button("Save") { b.tap(); Thread.sleep(forTimeInterval: 2); snap("saved") }
     }
 
-    func testWordSafari() { words(5401, "word", inApp: false, hold: (240, 300), by: CGVector(dx: -60, dy: 38)) }
-    func testWordApp() { words(5401, "word", inApp: true, hold: (240, 300), by: CGVector(dx: -60, dy: 38)) }
-    func testPowerPointSafari() { words(5403, "slides", inApp: false, hold: (125, 345), by: CGVector(dx: 70, dy: 0)) }
+    func testWordSafari() { words(5401, "word", inApp: false, hold: { (272, 300) }, by: CGVector(dx: -60, dy: 30)) }
+    func testWordApp() { words(5401, "word", inApp: true, hold: { (272, 300) }, by: CGVector(dx: -60, dy: 30)) }
+    /// The slide sits in the middle of whatever height is left.
+    func testPowerPointSafari() {
+        words(5403, "slides", inApp: false, hold: { let f = self.numbers(self.host()["frame"]); return (170, f.count == 4 ? (f[3] - f[1]) / 2 - 30 : 287) }, by: CGVector(dx: 70, dy: 0))
+    }
 
     func testExcelSafari() {
         guard open("sheet", 5402, inApp: false) else { XCTFail("the editor did not open"); return }
-        aim(250, 206); var s = snap("tapped"); XCTAssertEqual(s["address"] as? String, "B4")
-        at(250, 231).press(forDuration: 1.0)
+        aim(242, 147); inside(242, 147).tap(); var s = snap("tapped"); XCTAssertEqual(s["address"] as? String, "B4")
+        inside(242, 172).press(forDuration: 1.0)
         s = snap("hold"); XCTAssertEqual(numbers(s["menu"]).count, 4, "no menu")
         if let c = item(s, "Copy") { c.tap(); s = snap("copied") } else { XCTFail("no Copy") }
-        at(250, 331).doubleTap(); s = snap("double-tapped"); XCTAssertGreaterThan(keyboard, 100, "no keyboard")
+        inside(242, 270).doubleTap(); s = snap("double-tapped"); XCTAssertGreaterThan(keyboard, 100, "no keyboard")
         if keyboard > 0 { app.typeText("42\n"); snap("typed") }
-        at(250, 500).press(forDuration: 0.02, thenDragTo: at(250, 350), withVelocity: .fast, thenHoldForDuration: 0); snap("scrolled")
+        inside(242, 270).press(forDuration: 0.02, thenDragTo: inside(242, 120), withVelocity: .fast, thenHoldForDuration: 0); snap("scrolled")
         if let b = button("Save") { b.tap(); Thread.sleep(forTimeInterval: 2); snap("saved") }
     }
 }

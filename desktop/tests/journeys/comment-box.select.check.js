@@ -19,7 +19,7 @@
   if (!v) return { ok: false, why: 'the file never finished opening' };
   // WHY click into the file and wait for the file list to close (2026-12-19): opened from the Files list (the markdown
   // journey), the list stays beside the file until the person first clicks or scrolls in it (SessionDrawer.tsx,
-  // "Collapse the list once the user actually engages"). Our own scrollIntoView below did that, so the list closed,
+  // "Collapse the list once the user actually engages"). Our own scroll below did that, so the list closed,
   // the file widened from 270 to 480 px, its text re-wrapped, and its scroll position snapped back to the top — a
   // scroll of the box holding the selected words, which (rightly) closes the menu. Under a load of 168 that late
   // re-wrap landed after the menu opened, and step 3 found no "Add comment". Reproduced 5 of 5 by delaying the
@@ -53,7 +53,12 @@
   const selectAndRelease = async () => {
     const node = pick();
     if (!node) return false;
-    node.parentElement.scrollIntoView({ block: 'center' });
+    // Not scrollIntoView: it also nudges the app's own clipped column, and the menu rightly closes when that settles back.
+    let scroller = node.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    if (!scroller) return false;
+    const line = node.parentElement.getBoundingClientRect(), seen = scroller.getBoundingClientRect();
+    scroller.scrollTop += (line.top + line.bottom - seen.top - seen.bottom) / 2;
     await wait(250);
     const r = document.createRange();
     r.selectNodeContents(node);

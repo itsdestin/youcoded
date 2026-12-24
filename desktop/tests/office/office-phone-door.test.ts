@@ -66,17 +66,22 @@ describe('the phone door', () => {
     mkdirSync(path.join(root, main), { recursive: true });
     const raw = `<head></head>${'x'.repeat(4000)}`;
     writeFileSync(path.join(root, main, 'index.html'), raw);
-    writeFileSync(path.join(root, main, 'app.js'), 'y'.repeat(4000));
+    // A later folder: once one of its files arrives as zipped ahead of time, the page before it has had its turn. An early
+    // ask keeps that one file's late answer, so every try asks for another.
+    const later = 'web-apps/apps/spreadsheeteditor/main';
+    mkdirSync(path.join(root, later), { recursive: true });
+    for (let i = 0; i < 100; i++) writeFileSync(path.join(root, later, `${i}.js`), 'y'.repeat(4000));
     vi.resetModules(); // the zipping happens once per run of the app
     const fresh = await import('../../src/main/office/office-phone-door');
-    fresh.setPhoneDoorHandler(async (req) => new Response(req.url.endsWith('.js') ? 'late' : raw, { headers: { 'content-type': req.url.endsWith('.js') ? 'text/javascript' : 'text/html' } }), root);
+    fresh.setPhoneDoorHandler(async (req) => new Response(req.url.endsWith('.js') ? 'late'.repeat(1000) : raw, { headers: { 'content-type': req.url.endsWith('.js') ? 'text/javascript' : 'text/html' } }), root);
     const own = fresh.createPhoneDoors({ bind: PEER, firstPort: await freeRange(), live: () => true });
     await own.ready();
     const { port } = (await own.open({ token: 'a', file: '/x/Plan.docx', device: 'phone', peer: PEER }))!;
     const zipped = (at: string) => new Promise<string>((done) => http.get({ host: PEER, port, path: at, headers: { 'accept-encoding': 'gzip' }, agent: false }, (res) => {
-      const parts: Buffer[] = []; res.on('data', (c) => parts.push(c)); res.on('end', () => done(gunzipSync(Buffer.concat(parts)).toString()));
+      const parts: Buffer[] = []; res.on('data', (c) => parts.push(c)); res.on('end', () => done((res.headers['content-encoding'] ? gunzipSync(Buffer.concat(parts)) : Buffer.concat(parts)).toString()));
     }));
-    await new Promise((r) => setTimeout(r, 200)); // the zipping ahead of time runs beside the opening
+    let next = 0;
+    await vi.waitFor(async () => expect(await zipped(`/${later}/${next++}.js`)).toContain('yyy'));
     expect(await zipped(`/${main}/index.html`)).toContain('<head><script src="/yc-key.js"></script>');
     own.stop();
     rmSync(root, { recursive: true, force: true });

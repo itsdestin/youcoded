@@ -22,6 +22,11 @@ const MAY_CANCEL: Array<{ file: string; site: string; why: string }> = [
   { file: 'src/renderer/components/TimelineEntryHint.tsx', site: 'el.addEventListener(type, fn)', why: 'EVENTS holds hover events, none of them wheel/touch' },
   // The sound box's audio element: a fixed list of media events (timeupdate, play, pause, ended, loadedmetadata, error); the name is a loop variable the scan cannot resolve.
   { file: 'src/renderer/components/media/MediaSound.tsx', site: 'a.addEventListener(t, f)', why: 'a fixed list of audio-element events, none of them wheel/touch' },
+  // Press-and-hold selection by finger. The end markers are 0-2 small elements of their own; the window listener
+  // cancels only while a hold is sliding, and has to be attached before the finger lands. Touch only, never a wheel.
+  { file: 'src/renderer/components/context-menu/TouchSelectionHandles.tsx', site: "el.addEventListener('touch", why: 'dragging a selection marker, not the page' },
+  { file: 'src/renderer/components/context-menu/use-touch-selection.ts', site: "window.addEventListener('touchmove', onMove", why: 'sliding a held finger extends the selection instead of scrolling' },
+  { file: 'src/renderer/components/context-menu/own-selection.ts', site: 'document.addEventListener(name, run)', why: 'a fixed list of events, none of them wheel/touch' },
 ];
 
 const ROOT = join(__dirname, '..');
