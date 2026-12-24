@@ -34,6 +34,8 @@ export interface HostSessionPort {
   hostEntryOf(version: string): string | null;
   /** The snapshot a watcher is filled from (the OpenReply of session-open.ts, as plain data). */
   open(version: string): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean }>;
+  /** The chat's terminal screen as drawn, or null when it has none here. `gen` only moves when the screen may have changed. Absent = no terminal is shown to others. */
+  terminal?(version: string): (WatchScreen & { gen: number }) | null;
   /** Do a channel call as `peer`. Only called after the router's own checks and the closed-schema check. */
   call(peer: PeerContext, version: string, channel: string, payload: unknown): Promise<unknown>;
   /** A local note naming the device, for the host's own window (S-13). */
@@ -57,6 +59,9 @@ export interface RouterOptions {
 /** A call may name a heartbeat at most this many beats old (design: "more than a few beats old"). */
 const MAX_BEAT_LAG = 3;
 /** Most permission ids kept as settled; the oldest are let go (a settled request stays settled long after anyone could answer it). */
+import { TermFeed } from './term-feed';
+import type { TermBody } from './wire';
+import type { WatchScreen } from '../../../shared/watch-screen';
 const SETTLED_MAX = 2000;
 /** The least time between two status pushes of one chat. */
 const STATUS_MIN_MS = 4000;
@@ -85,12 +90,18 @@ export class SessionRouter {
   /** Uploads being received, by `<device>/<uploadId>`. Each is held in memory only: nothing touches the disk until the whole file has arrived and matched its checksum. */
   readonly #uploads = new Map<string, Upload>();
   #snap = 0;
+  readonly #terms: TermFeed;
   constructor(o: RouterOptions) {
     this.#o = o;
     this.#clock = o.clock ?? realClock;
     this.bootId = o.bootId ?? randomBytes(8).toString('hex');
     this.beatMs = o.beatMs ?? 2000;
     this.#peers = new PeerRegistry(o.nameOf ?? ((d) => d.slice(0, 8)));
+    this.#terms = new TermFeed({
+      clock: this.#clock,
+      screen: (v) => (o.port.hostEntryOf(v) ? o.port.terminal?.(v) ?? null : null),
+      send: (d, version, seq, json) => { const hostEntry = o.port.hostEntryOf(version); return !!hostEntry && json.length <= MAX_EVENT_JSON && this.send(d, K.screen, { version, hostEntry, seq, json }); },
+    });
   }
   private log(e: string, f?: Record<string, string | number>): void { this.#o.log?.(e, f); }
 
@@ -99,7 +110,7 @@ export class SessionRouter {
     if (this.#timer) return;
     this.#timer = this.#clock.setInterval(() => this.tick(), this.beatMs);
   }
-  stop(): void { this.#timer?.cancel(); this.#timer = null; for (const k of [...this.#uploads.keys()]) this.dropUpload(k); }
+  stop(): void { this.#terms.stop(); this.#timer?.cancel(); this.#timer = null; for (const k of [...this.#uploads.keys()]) this.dropUpload(k); }
 
   /** One beat to every device watching anything. Public so a test drives time by hand. */
   tick(): void {
@@ -137,12 +148,13 @@ export class SessionRouter {
   watchedVersions(): string[] { return [...this.#watchers].filter(([, set]) => set.size > 0).map(([v]) => v); }
   watchersOf(version: string): string[] { return [...(this.#watchers.get(version) ?? [])]; }
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
-  dropDevice(deviceHex: string): void { for (const set of this.#watchers.values()) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
+  dropDevice(deviceHex: string): void { this.#terms.forgetDevice(deviceHex); for (const set of this.#watchers.values()) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
   private dropUpload(key: string): void { this.#uploads.get(key)?.timer?.cancel(); this.#uploads.delete(key); }
   chatMoved(version: string): void {
     const set = this.#watchers.get(version);
     if (!set) return;
     for (const d of set) this.send(d, K.no, { version, reason: 'not-hosted' } satisfies NoBody);
+    this.#terms.forgetChat(version);
     this.#watchers.delete(version);
     // Destin, watching deck W-13: full parity. The numbers sent for a chat belong to that chat's entry; once it moves or ends they are forgotten, so an old push can never be sent under a new entry.
     this.#status.delete(version);
@@ -167,13 +179,14 @@ export class SessionRouter {
   /** Link frames of the watching kinds come here (the service calls this from its onFrame for group "live"). Returns false for a kind that is not ours. */
   async onFrame(f: LinkFrame): Promise<boolean> {
     const kind = f.header.kind;
-    if (kind !== K.ask && kind !== K.stop && kind !== K.call && kind !== K.put) return false;
+    if (kind !== K.ask && kind !== K.stop && kind !== K.call && kind !== K.put && kind !== K.term) return false;
     const from = f.header.from.toString('hex');
     // a verified signature is not membership: a removed device's old key still verifies until the roster says otherwise
     if (!this.#o.isMember(from)) { this.log('refused-non-member', { kind }); return true; }
     const body = parseBody(kind, f.body);
     if (kind === K.ask) await this.onAsk(from, body as AskBody);
-    else if (kind === K.stop) { const set = this.#watchers.get((body as StopBody).version); set?.delete(from); if (set && set.size === 0) this.#status.delete((body as StopBody).version); }
+    else if (kind === K.term) { const t = body as TermBody; if (this.#watchers.get(t.version)?.has(from)) this.#terms.hear(from, t.version, t.on, t.ack, t.full); }
+    else if (kind === K.stop) { this.#terms.hear(from, (body as StopBody).version, false, 0, false); const set = this.#watchers.get((body as StopBody).version); set?.delete(from); if (set && set.size === 0) this.#status.delete((body as StopBody).version); }
     else if (kind === K.put) await this.onPut(from, body as PutBody);
     else await this.onCall(from, body as CallBody);
     return true;

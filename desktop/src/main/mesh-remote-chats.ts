@@ -12,6 +12,7 @@
 // that id, so nothing is rewritten. A host session id is a random id, so a clash with a local session is refused by name (`id-clash`) rather than silently mixed.
 //
 // SWITCHED OFF BY DEFAULT: nothing here runs until the mesh test-control route (or a later screen) calls `show()`. Electron-free: every outward delivery is injected.
+import type { MeshWatchTerminalResult } from '../shared/mesh-watch-types';
 import { IPC } from '../shared/backend-contract';
 import type { SessionInfo } from '../shared/types';
 import type { OpenReply, Push } from '../shared/session-open-types';
@@ -33,6 +34,8 @@ export interface WatchStateEvent {
   /** The chat's host device (hex id) and its version id (hex): what a "hosted on <device>" chip and a re-point need. */
   hostDevice: string;
   version: string;
+  /** The chat watched: what this device's copy of its files is asked for. */
+  chatId?: string;
   state: ProxyState;
   /** Destin, watching deck W-13, 2026-12-07: full parity. Send ids the host confirmed AFTER this device had given up waiting (a slow answer): the text that was put back in the box for them is already delivered. Absent on every ordinary state change. */
   lateDelivered?: string[];
@@ -503,6 +506,15 @@ if (r.state === 'sent') {
     return { ok: false, reason: r.reason, message: uploadMessage(r.reason) };
   }
 
+  /** The look-only terminal of a watched chat: asked again and again while the view is visible (the asking is what keeps it coming). */
+  terminal(sessionId: string, on: boolean, since: number | null): MeshWatchTerminalResult {
+    const e = this.#by.get(sessionId);
+    if (!e) return { ok: false, reason: 'none' };
+    const got = e.proxy.terminal(on);
+    if (got === 'old' || got === 'offline') return { ok: false, reason: got };
+    return { ok: true, rev: got.rev, ...(got.screen && got.rev !== since ? { screen: got.screen } : {}) };
+  }
+
   /** Is a watched chat waiting on this permission request? */
   hasAsk(requestId: string): boolean { for (const e of this.#by.values()) if (e.asks.has(requestId)) return true; return false; }
 
@@ -582,7 +594,7 @@ if (r.state === 'sent') {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(phoneCannotRun(process.platform, meshKindOf(e.info.provider)) ? { stays: true as const } : {}), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, ...(e.info.chatId ? { chatId: e.info.chatId } : {}), state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(phoneCannotRun(process.platform, meshKindOf(e.info.provider)) ? { stays: true as const } : {}), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
   private onStatus(e: Entry, s: unknown): void {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
     // WHY: the device running the chat bumps `metaRev` when its pin / complete / tags / note change; the window's Session details reads them again (it listens for this same event a local change sends).

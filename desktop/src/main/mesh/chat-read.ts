@@ -66,6 +66,8 @@ export interface ChatRow {
   /** Pin ("priority") and "complete" as the control log says (the same answer on every device). WHY: the Resume list on a device that does not run the chat must sort and hide it like the device that does; a flag never set is absent. */
   /** Plus `tag:<id>` for every tag the chat carries. */
   flags: { priority?: boolean; complete?: boolean; [tag: `tag:${string}`]: boolean };
+  /** A chat just started for another device with nothing said in it yet: nothing to resume, so lists add no row for it. */
+  empty?: true;
   /** The chat's main version is deleted (it stays listed so "Recently deleted" and restore can show it). */
   deleted: boolean;
   /** The chat's versions as the host-change rules see them (the main one and "Two versions"). `stableId` is what delete and restore name. */
@@ -172,6 +174,7 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
       ...(mainCopy ? { mainVersion: mainCopy.v.version } : {}),
       ...(needsContinue(mv) ? { needsContinue: needsContinue(mv) } : {}),
       state: checking ? 'checking' : 'ok',
+      ...(dec && !dec.control.summary && !(dec.control.title ?? main?.title) && list.length > 0 && !checking && (byChat.get(chatId) ?? []).every((x) => x.announced === 0) ? { empty: true as const } : {}),
       lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
       deleted: !!mv?.deleted,
       // WHY every flag, tags included (`tag:<id>`): only priority and complete were copied, so a tag set on one device never showed on another's list

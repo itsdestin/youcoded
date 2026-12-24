@@ -8,7 +8,6 @@ import { attachTranscriptFeed, attachSessionLiveFeed } from '../state/screen-fee
 import { applyHookEvent } from '../state/hook-dispatcher';
 import { type FirstPageLoader } from '../state/first-page-loader';
 import { isRemoteMode } from '../platform';
-import { getWatchState } from '../state/watch-state';
 import { handleAgySideUpdate } from '../state/agy-side-feed';
 import type { SessionRegistry } from './useSessionRegistry';
 import { NATIVE_MODES } from '../state/session-registry';
@@ -45,8 +44,6 @@ export function useChatFeeds({ registry, firstPages, statusDataRef }: {
       applyHookEvent(event, dispatch, (a) => {
         // A desktop must clear the card silently (a phone's answer can get lost), never say "Answered on the computer".
         if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && !isRemoteMode()) a.silent = true;
-        // Destin, watching deck W-12: the "Allowed from Phone" line is for the device that RUNS the chat; a window that only watches it never shows it.
-        if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && getWatchState(a.sessionId)) delete a.answeredFrom;
       });
       // First hook event = Claude is initialized.
       if (event.sessionId && !registry.get().started.has(event.sessionId)) {

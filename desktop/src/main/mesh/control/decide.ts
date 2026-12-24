@@ -70,6 +70,8 @@ export interface VersionInfo {
   atLines?: number;
   deleted: boolean;
   talkOnly: boolean;
+  /** The person has chosen to go on without the project at least once (any `talk-only` entry, on or off). */
+  talkAnswered?: true;
   /** Made by "Continue from here as a new version" (takeover `knowing`): both stay, no archive prompt (2.7). */
   deliberate: boolean;
 }
@@ -452,6 +454,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   for (const v of Object.keys(versions)) {
     const tk = latest(lab<ParsedEntry>(v, 'talk-only'));
     versions[v].talkOnly = tk ? (tk.body as TalkOnlyBody).on : false;
+    if (tk) versions[v].talkAnswered = true;
     versions[v].deleted = deletedOf(v);
     if (deliberateOf.has(v)) versions[v].deliberate = true;
   }

@@ -7,6 +7,7 @@ import { setChatStuck } from '../../state/chat-stuck';
 import { meshChatsContinue, meshChatsFacts, meshChatsVariant } from './mesh-chats';
 import { applyWatchState } from '../../state/watch-state';
 import { noteNotSent } from '../../state/watch-not-sent';
+import { RUN_BOLD, type ScreenRun, type WatchScreen } from '../../../shared/watch-screen';
 import type { MeshProjectFile, MeshFetchEvent, MeshFetchFacts, MeshFetchFailure, MeshAck, MeshBridge, MeshMoveFacts, MeshContinueResult, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
@@ -18,6 +19,22 @@ const PHONE = dev('phone', 'Phone', 'android', { online: true, addedBy: 'Desktop
 const LAPTOP = dev('laptop', 'Laptop', 'darwin', { lastSeenMs: NOW - 2 * D, addedBy: 'Phone' });
 const HOME = dev('home', 'Home server', 'linux', { online: true, alwaysOn: true, addedBy: 'Desktop', path: 'relay' });
 const TABLET = dev('tablet', 'Tablet', 'android', { lastSeenMs: NOW - 34 * D, addedBy: 'Phone' });
+
+/** A picture of the other device's terminal, 110 columns wide (wider than a phone). */
+function watchedScreen(): WatchScreen {
+  const line = (text: string, fg: number | null = null, flags = 0): ScreenRun[] => [[text, fg, null, flags]];
+  const rule = '─'.repeat(108);
+  return { cols: 110, lines: [
+    line('> Tidy up the photo import and check that the tests still pass'), [],
+    [['● ', 2, null, 0], ['I will look at the import code first, then run its tests.', null, null, 0]], [],
+    [['● ', 2, null, 0], ['Read', null, null, RUN_BOLD], ['(src/import/photos.ts)', null, null, 0]], line('  ⎿  Read 214 lines', 8), [],
+    [['● ', 2, null, 0], ['Bash', null, null, RUN_BOLD], ['(npm test -- photos)', null, null, 0]],
+    line('  ⎿  PASS  tests/photos.test.ts', 2), line('       12 passed, 0 failed', 8), [],
+    line('✻ Checking the folder names… (esc to interrupt · 41s · 2.3k tokens)', 3), [],
+    line(`╭${rule}╮`, 8), [['│ > ', 8, null, 0], [' '.repeat(105), null, null, 0], ['│', 8, null, 0]], line(`╰${rule}╯`, 8),
+    line('  ⏵⏵ accept edits on (shift+tab to cycle)', 5),
+  ] };
+}
 
 // A chat that runs on another device (watching deck / chats-3 O-2): this device is the Desktop (`?mesh=watch`) or the Phone (`?mesh=watch-phone`); the chat's state comes from `?watch=`.
 const PHONE_HERE = dev('phone', 'Phone', 'android', { isThis: true });
@@ -187,6 +204,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
   let pending = noticesFor(variant);
   return {
     state: async () => s,
+    watchedFiles: async () => ({ ok: false as const }),
+    // the look-only terminal of a watched chat (`?mesh=watch`; `&watchTerm=scroll` shows the phone's other width)
+    watchTerminal: async (req) => ({ ok: true as const, rev: 1, ...(req.on && req.since !== 1 ? { screen: watchedScreen() } : {}) }),
     projectFiles: async (req: { folder: string }) => ({ ok: true as const, root: req.folder, files: bigNow ? [bigNow] : [] }),
     // WHY a fixed picture for `get`: a screen that opens the file must still show the arrow
     getProjectFile: async () => { if (bigNow && big !== 'get') bigNow = bigRow('downloading', bigNow.done); return { ok: !!bigNow }; },

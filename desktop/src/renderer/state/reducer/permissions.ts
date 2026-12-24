@@ -333,7 +333,7 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           // card and endTurn would fail it. Close as 'complete' on any response. Keyed on toolName, not
           // the perm- prefix, which real tools also get.
           const isBudgetGate = tool.toolName === 'max_steps' || tool.toolName === 'doom_loop';
-          toolCalls.set(id, { ...tool, status: isBudgetGate ? 'complete' : 'running', requestId: undefined });
+          toolCalls.set(id, { ...tool, status: isBudgetGate ? 'complete' : 'running', requestId: undefined, answeredRequestId: action.requestId });
           break;
         }
       }
@@ -466,6 +466,13 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           // Destin, watching deck W-12: kept on the card so its opened view can say which device answered.
           ...(action.type === 'PERMISSION_RESOLVED_ELSEWHERE' && action.answeredFrom && !isBudgetGate ? { answeredFrom: action.answeredFrom } : {}),
         });
+      }
+      // The screen that answered has already moved its card on: it still says which device's answer counted.
+      if (action.type === 'PERMISSION_RESOLVED_ELSEWHERE' && action.answeredFrom) {
+        for (const [id, tool] of session.toolCalls) {
+          if (tool.status === 'awaiting-approval' || tool.answeredRequestId !== action.requestId) continue;
+          (toolCalls ??= new Map(session.toolCalls)).set(id, { ...tool, answeredFrom: action.answeredFrom });
+        }
       }
       // Nested asks too: none may keep live-looking buttons.
       if (pending) {

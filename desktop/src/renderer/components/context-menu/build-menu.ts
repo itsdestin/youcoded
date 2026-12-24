@@ -10,13 +10,13 @@ import { editorViewFor } from '../artifact-views/cm/editor-registry';
 import type { MenuIconName } from './menu-icons';
 
 import { addComment as addDocComment } from '../../state/doc-comments-store';
-import { isWatchedChat } from '../../state/watch-state';
+import { getWatchState, isWatchedChat } from '../../state/watch-state';
 import { genRefId, truncateQuote, type ComposeRef } from './compose-ref';
 // The same occurrence counting `resolveSelector` re-finds a quote with.
 import { quoteContextAt } from '../../../shared/doc-comments-anchor';
 // Must skip the same nodes as use-quote-marks.ts, or a saved quote won't re-anchor.
 import { isAnchorSkipped } from '../comments/anchor-skip';
-import { openPathFromElement, revealFromElement } from '../../utils/chat-shell';
+import { chatCopyFolder, openPathFromChat, revealFromChat, openPathFromElement, revealFromElement } from '../../utils/chat-shell';
 
 // The right-click menu for a DOM target and the current selection. The host owns position and
 // rendering. Returns null when there is nothing to offer, leaving the event alone.
@@ -263,16 +263,28 @@ function cmEditableMenu(contentEl: HTMLElement): MenuEntry[] {
   ];
 }
 
+/** A watched chat's file, in this device's copy: asked of main at the click, which knows both devices' folders. */
+async function onCopyOf(sessionId: string, filePath: string, act: (here: string) => void): Promise<void> {
+  const chatId = getWatchState(sessionId)?.chatId;
+  const r = chatId ? await window.claude.mesh?.watchedFiles?.({ chatId, paths: [filePath] }).catch(() => null) : null;
+  const file = r && r.ok ? r.files[0] : undefined;
+  if (file && !file.missing) act(file.here);
+  else announce("That file isn't on this device.", { durationMs: 5000 });
+}
+
 function filePillMenu(el: HTMLElement): MenuEntry[] {
   const abs = el.getAttribute('data-file-path') || '';
   const name = baseName(abs);
   const entries: MenuEntry[] = [];
-  // WHY only Copy for a chat another device runs: Open file / View in folder act on THIS device's copy of the path, which is a different file (or none). The main handlers refuse too (an origin that is a watched chat).
-  const watched = isWatchedChat(el.closest('[data-chat-session-id]')?.getAttribute('data-chat-session-id'));
-  if (getCapabilities().openInOs && !watched) {
+  // WHY a chat another device runs is different: its path names a file on THAT device. With a synced copy of the project here, the same file of the copy is opened; without one, only Copy.
+  const chat = el.closest('[data-chat-session-id]')?.getAttribute('data-chat-session-id');
+  const watched = isWatchedChat(chat);
+  if (getCapabilities().openInOs && (!watched || chatCopyFolder(chat!))) {
+    const open = watched ? () => onCopyOf(chat!, abs, (here) => void openPathFromChat(chat!, here)) : () => void openPathFromElement(el, abs);
+    const reveal = watched ? () => onCopyOf(chat!, abs, (here) => revealFromChat(chat!, here)) : () => revealFromElement(el, abs);
     entries.push(
-      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => void openPathFromElement(el, abs) },
-      { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => revealFromElement(el, abs) },
+      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: open },
+      { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: reveal },
       { type: 'sep' },
     );
   }

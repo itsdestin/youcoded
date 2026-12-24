@@ -5,6 +5,7 @@ import { IPC } from '../../shared/backend-contract';
 import type { BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
 import { getBrowserClient } from '../assistant-browser/browser-electron';
 import { defineChannel, type MainChannelDef } from './channel-def';
+import { forwarded } from './watched';
 
 type Sender = { id: number; isDestroyed?(): boolean; send?(channel: string, ...args: any[]): void; once?(event: string, listener: () => void): unknown };
 
@@ -155,6 +156,9 @@ export const browserChannels: MainChannelDef[] = [
     // Not desktopOnly: a phone answers this card like any approval card. Answers are a fixed list (ANSWERS)
     // and the Browser checks the prompt id is the one it is waiting on.
     name: IPC.BROWSER_ANSWER, kind: 'handle',
+    peerAllowed: true, scope: 'session',
+    // a watched chat's question is waiting in the browser of the device running it
+    watched: forwarded<{ sessionId: string; promptId: string; answer: PromptAnswer }>(({ promptId, answer }) => ({ promptId, answer }), () => false),
     handler: async (payload) => {
       const answer = payload?.answer;
       if (!ANSWERS.includes(answer)) throw new TypeError('Unknown answer');

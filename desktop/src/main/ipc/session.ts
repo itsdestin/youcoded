@@ -10,7 +10,7 @@ import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { tagFlagKey } from '../../shared/tags';
 import { listTagsForHost } from '../conversations/tag-registry-service';
-import { SESSION_FLAG_NAMES, type PastSession, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
+import { SESSION_FLAG_NAMES, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
 import { listPastSessions, SAFE_ID_RE } from '../session-browser';
 import type { Publish } from '../publish';
 import type { SessionLiveFacts } from '../session-live';
@@ -38,6 +38,7 @@ export { meshMoveHold, movingWords };
 import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
+import { withMeshChats } from '../mesh-lists';
 import { log } from '../logger';
 import { SEND_REFUSALS } from '../../shared/send-refusal';
 import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
@@ -120,28 +121,6 @@ function ops(): SessionOps {
 
 // Concurrent browses with the same exclusions share one scan.
 const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>();
-
-/**
- * The Resume list with the chats of every paired device in it (Mesh, owner decks "Chats"). WHY it returns the very same promise when the Mesh is off: with the switch off the list
- * is byte for byte today's and nothing of the Mesh is loaded. With it on, the merge module is loaded on first use; a failure there is reported and the plain list still shows
- * (a person never loses their own chats because another device's could not be read).
- */
-function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySet<string>): Promise<PastSession[]> {
-  const ui = activeMeshUi();
-  if (!ui) return rows;
-  return rows.then(async (list) => {
-    try {
-      const facts = await ui.chatFacts();
-      if (!facts) return list;
-      const merged = (await import('../mesh/browse-rows')).mergeMeshRows(list, facts, openIds);
-      // WHY here, async and cached (owner deck mesh-sync-talk-only-offer): the rows carry whether their project is on this device, so no screen ever asks per row
-      return (await import('../mesh/project-here')).markMissingProjects(merged, Date.now, (d) => ui.localFolder(d));
-    } catch (cause) {
-      reportFailure({ what: 'add the chats of the other devices to the Resume list (it shows this device\'s own)', cause, where: 'mesh.resume-list' });
-      return list;
-    }
-  });
-}
 
 /**
  * The chat's close (session:destroy), from a window, a phone or a paired device. Destin: "closing a conversation should move it out of active sessions on every device".

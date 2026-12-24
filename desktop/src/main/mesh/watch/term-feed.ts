@@ -1,0 +1,73 @@
+// The running device's side of the look-only terminal: who is looking, and sending each of them what changed.
+//
+// WHY the figures: every frame through the relay counts against its allowance. Nothing is sent while the screen is still; while it changes, at most one
+// frame per SEND_MIN_MS; and a viewer that has not confirmed the last ones gets nothing more until it does, then the NEWEST screen (never a backlog).
+import { screenPatch, type WatchScreen } from '../../../shared/watch-screen';
+import type { WatchClock, Timer } from './clock';
+
+/** The least time between two frames to one viewer. */
+export const TERM_SEND_MIN_MS = 2000;
+/** How often the screen is looked at (a change after a quiet spell is sent within this). */
+const TERM_LOOK_MS = 500;
+/** Frames a viewer may have unconfirmed before this stops sending (it confirms every second one). */
+export const TERM_WINDOW = 3;
+/** A viewer not heard from for this long is gone (it repeats itself every 20 s while the view is open). */
+export const TERM_LEASE_MS = 45_000;
+/** Unconfirmed for this long = a frame or a confirmation was lost: the whole screen again. */
+const TERM_RESEND_MS = 15_000;
+
+interface Viewer { device: string; version: string; sent: WatchScreen | null; seq: number; acked: number; at: number; heard: number; gen: number | null }
+
+export interface TermFeedDeps {
+  clock: WatchClock;
+  /** The chat's screen now, or null when it has none here. `gen` only moves when the screen may have. */
+  screen(version: string): (WatchScreen & { gen: number }) | null;
+  /** False = the chat is no longer this device's to show. */
+  send(device: string, version: string, seq: number, json: string): boolean;
+}
+
+export class TermFeed {
+  readonly #by = new Map<string, Viewer>();
+  #timer: Timer | null = null;
+  constructor(private readonly d: TermFeedDeps) {}
+  get size(): number { return this.#by.size; }
+
+  /** The viewer's word: looking (with the last frame it has), or not any more. `full` = it needs a whole screen. */
+  hear(device: string, version: string, on: boolean, ack: number, full: boolean): void {
+    const key = `${device}/${version}`;
+    if (!on) { this.drop(key); return; }
+    let v = this.#by.get(key);
+    if (!v) { v = { device, version, sent: null, seq: 0, acked: 0, at: -TERM_SEND_MIN_MS, heard: 0, gen: null }; this.#by.set(key, v); }
+    v.heard = this.d.clock.now();
+    if (ack <= v.seq) v.acked = Math.max(v.acked, ack);
+    if (full) { v.sent = null; v.gen = null; v.acked = v.seq; }
+    if (!this.#timer) this.#timer = this.d.clock.setInterval(() => this.look(), TERM_LOOK_MS);
+    this.one(v);
+  }
+  forgetDevice(device: string): void { for (const [k, v] of this.#by) if (v.device === device) this.drop(k); }
+  forgetChat(version: string): void { for (const [k, v] of this.#by) if (v.version === version) this.drop(k); }
+  stop(): void { this.#by.clear(); this.#timer?.cancel(); this.#timer = null; }
+  private drop(key: string): void { this.#by.delete(key); if (this.#by.size === 0) this.stop(); }
+
+  private look(): void {
+    const now = this.d.clock.now();
+    for (const [k, v] of this.#by) { if (now - v.heard > TERM_LEASE_MS) this.drop(k); else this.one(v); }
+  }
+
+  private one(v: Viewer): void {
+    const now = this.d.clock.now();
+    if (now - v.at < TERM_SEND_MIN_MS) return;
+    if (v.seq - v.acked >= TERM_WINDOW) {
+      if (now - v.at < TERM_RESEND_MS) return;
+      v.sent = null; v.gen = null; v.acked = v.seq;
+    }
+    const screen = this.d.screen(v.version);
+    if (!screen || screen.gen === v.gen) return;
+    const after: WatchScreen = { cols: screen.cols, lines: screen.lines };
+    const patch = screenPatch(v.sent, after);
+    v.gen = screen.gen;
+    if (!patch) return;
+    if (!this.d.send(v.device, v.version, v.seq + 1, JSON.stringify(patch))) { v.gen = null; return; }
+    v.seq += 1; v.sent = after; v.at = now;
+  }
+}

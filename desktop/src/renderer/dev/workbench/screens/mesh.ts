@@ -55,7 +55,16 @@ const moveFrom = (state: string, o: { session?: string; more?: Record<string, st
   // WHY Escape leaves the popup open while the move is running: the move cannot be taken back half way, so the popup refuses every way out until it finishes (Dialog `busy`)
   .map((e) => (state === 'busy' ? { ...e, escapeStepsBack: 'a move in progress cannot be dismissed: Escape and the close mark do nothing until it finishes' } : e));
 
+const watchedTerminal = (name: string, more: Record<string, string>): ScreenEntry[] => [
+  { name, tags: ['chat', 'view', 'mesh'], session: 'wb-1', params: { mesh: 'watch', watch: 'live', ...more }, waitMs: 1500 },
+  { name: `${name}-phone`, tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', ...more }, waitMs: 1500 },
+];
+
 export const MESH: readonly ScreenEntry[] = [
+  // the look-only terminal of a chat another device runs; on the phone both widths (`watchTerm=scroll` = full size, moved sideways)
+  ...watchedTerminal('chat/terminal-watched#live', {}),
+  ...watchedTerminal('chat/terminal-watched#offline', { watch: 'offline' }),
+  { name: 'chat/terminal-watched#sideways-phone', tags: ['chat', 'view', 'mesh', 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'live', watchTerm: 'scroll' }, waitMs: 1500 },
   // the menu of devices: a chat on another device (that device is the chosen row), and a chat on this one; the off device is greyed in both
   // (on the phone the chat runs on the Desktop, so its chip is named after that)
   ...menuScenes('chat#mesh-menu-other', { watch: 'live', steps: [chip('This chat runs on Phone. Devices')] }).map((e) => (e.name.endsWith('-phone') ? { ...e, open: [chip('This chat runs on Desktop. Devices')] } : e)),

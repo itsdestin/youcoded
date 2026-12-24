@@ -14,7 +14,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
-import type { MoveHostApp } from './move-bridge';
+import type { MoveHostApp, NewChatStart } from './move-bridge';
+import type { MeshNewChatWish } from '../../shared/mesh-devices-types';
 import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 
 export interface HandOverDeps {
@@ -256,4 +257,11 @@ export function withOnDemandStart<P extends {
       if (c && d.hosted(c) && !d.failed?.(c) && !(await d.ensure(c))) return { ok: false as const, gone: true }; return base.open(v); },
     call: async (peer: never, v: string, channel: string, payload: unknown) => { const c = d.chatOf(v); if (c && d.hosted(c)) await d.ensure(c); return base.call(peer, v, channel, payload); },
   };
+}
+
+/** A NEW chat on this device, asked by a paired device: the same gate as a resumed one (sign-in, project folder, model), then the app's own start. */
+export async function startNewHere(app: MoveHostApp, wish: MeshNewChatWish): Promise<NewChatStart> {
+  if (!app.startNewChat) return { ok: false, reason: 'not-available' };
+  const refusal = await app.canStart({ chat: `${wish.kind}:new`, cwd: wish.project, runtime: wish.kind, model: wish.model, provider: wish.provider });
+  return refusal ? { ok: false, reason: refusal } : app.startNewChat(wish);
 }

@@ -1048,7 +1048,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // WHY: a resume the start gate refused (from anywhere in the app) ends up here, on the same popup a click on the row would show (components/mesh/resume-elsewhere.ts)
   const [wantedTick, setWantedTick] = useState(0);
   useEffect(() => onWanted(() => setWantedTick((n) => n + 1)), []);
-  useEffect(() => { const row = open ? takeWanted(sessions) : null; if (row) void handleMeshResume(row); }, [open, sessions, wantedTick]);
+  useEffect(() => {
+    const row = open ? takeWanted(sessions) : null;
+    if (!row) return;
+    // (a chat this device runs whose project is not here gets the offer a press of its Resume gives)
+    if (row.mesh && row.missingProject && row.mesh.runtime !== 'antigravity' && resumeRoute(row.mesh) === 'normal') setOffer({ target: { chatId: row.mesh.chatId }, rowId: row.sessionId });
+    else void handleMeshResume(row);
+  }, [open, sessions, wantedTick]);
   // the press being waited on; closing its popup stops it
   const meshPress = useRef({ stopped: false });
   const handleMeshContinue = async () => {

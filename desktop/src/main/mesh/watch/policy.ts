@@ -7,6 +7,7 @@ import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
 import { isClaudeModelAlias } from '../../../shared/claude-models';
+import type { MeshNewChatWish } from '../../../shared/mesh-devices-types';
 
 // ---------------------------------------------------------------- 1. what a peer may call
 export type PeerVerdict = { ok: true; payload: unknown } | { ok: false; refusal: string };
@@ -165,6 +166,9 @@ const verdictOf = (v: unknown): PeerVerdict => (v ? { ok: true, payload: v } : {
 const emptyCall = (p: unknown): PeerVerdict => (plain(p) && Object.keys(p).length === 0 ? { ok: true, payload: {} } : { ok: false, refusal: 'bad-request' });
 const idCall = (key: string) => (p: unknown): PeerVerdict => (plain(p) && onlyKeys(p, [key]) && typeof p[key] === 'string' && ITEM_ID.test(p[key] as string) ? { ok: true, payload: { [key]: p[key] } } : { ok: false, refusal: 'bad-request' });
 
+/** The answers a website question's card offers without a browser ("I'm done" and "Download" are pressed at the device that has it). */
+const BROWSER_ANSWERS_FOR_PEERS: readonly unknown[] = ['allow_chat', 'allow_always', 'once', 'no', 'cant'];
+
 /** One entry per channel a peer may call. The check REBUILDS the payload from a closed schema, so an extra field a modified watcher adds never
  *  reaches the host's own handler (S-3 spirit). Adding a channel to the app's table never makes it peer-callable; only a line here does. */
 const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>> = {
@@ -239,6 +243,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     if (!plain(p) || !onlyKeys(p, ['ids', 'epoch']) || !Array.isArray(p.ids) || p.ids.length > 50 || !p.ids.every((i) => typeof i === 'string' && SEND_ID.test(i)) || (p.epoch !== undefined && (typeof p.epoch !== 'string' || p.epoch.length > 128))) return { ok: false, refusal: 'bad-request' };
     return { ok: true, payload: { ids: p.ids, ...(p.epoch === undefined ? {} : { epoch: p.epoch }) } };
   },
+  // the answer to a website question the assistant's browser (on the running device) is waiting on
+  'browser:answer': (p) => (plain(p) && onlyKeys(p, ['promptId', 'answer']) && typeof p.promptId === 'string' && ITEM_ID.test(p.promptId) && BROWSER_ANSWERS_FOR_PEERS.includes(p.answer) ? { ok: true, payload: { promptId: p.promptId, answer: p.answer } } : { ok: false, refusal: 'bad-request' }),
   'permission:respond': (p) => {
     // the app's OWN permission answer shapes only (what ToolCard sends), including "Always allow" (owner decision, design 2.1: permission requests can be approved from any device, no extra tap).
     // Anything that is not one of those shapes is refused; the host's own handler still re-derives any rule from the selector, never from text a peer wrote.
@@ -306,4 +312,26 @@ export class PeerRegistry {
     if (id === undefined) { id = PEER_AUDIENCE_BASE - this.#ids.size; this.#ids.set(deviceHex, id); }
     return { door: 'remote', peer: true, deviceId: deviceHex, name: this.nameOf(deviceHex), audienceId: id };
   }
+}
+
+// ---------------------------------------------------------------- a new chat on this device, asked by a paired device (mesh/new-chat.ts)
+// Not a call on a watched chat (there is no chat yet), so it is not in PEER_CHANNELS; it is kept here so everything a paired device may ask is read in one place.
+// The asker names choices only, never a path of its own, a command, a flag or an id: `project` must equal a folder THIS device offered, and the model, sign-in and
+// folder are judged again by the same gate a moved chat passes. `session:create` stays in NEVER_FOR_PEERS.
+const NEW_CHAT_KEYS = ['kind', 'project', 'model', 'provider', 'preset', 'effort', 'fast', 'mode'];
+const NEW_CHAT_MODES: Record<MeshNewChatWish['kind'], readonly string[]> = {
+  'claude-code': ['normal', 'auto-accept', 'plan', 'auto', 'bypass'], native: ['ask', 'auto-edit', 'full-auto'], antigravity: [],
+};
+export function newChatWish(v: unknown): MeshNewChatWish | null {
+  if (!plain(v) || !onlyKeys(v, NEW_CHAT_KEYS)) return null;
+  const { kind, project, model, provider, preset, effort, fast, mode } = v as Record<string, unknown>;
+  if (kind !== 'claude-code' && kind !== 'native' && kind !== 'antigravity') return null;
+  const optional = (x: unknown, re: RegExp): x is string | null => x === null || (typeof x === 'string' && re.test(x));
+  if (!(project === null || (typeof project === 'string' && project.length >= 1 && project.length <= 4096 && !project.includes('\0')))) return null;
+  // (no leading dash: the value goes on a program's command line)
+  if (!optional(model, /^(?!-)[A-Za-z0-9._:/[\] ()-]{1,128}$/) || !optional(provider, /^[A-Za-z0-9._:/-]{1,80}$/) || !optional(preset, /^[A-Za-z0-9_-]{1,60}$/)) return null;
+  if (!(effort === null || ['low', 'medium', 'high', 'max', 'auto'].includes(effort as string))) return null;
+  if (!(fast === null || typeof fast === 'boolean') || !(mode === null || NEW_CHAT_MODES[kind].includes(mode as string))) return null;
+  if (kind === 'native' && (!model || !provider)) return null;
+  return { kind, project, model, provider, preset: kind === 'native' ? preset : null, effort: kind === 'claude-code' ? effort as MeshNewChatWish['effort'] : null, fast: kind === 'claude-code' ? fast : null, mode: mode as MeshNewChatWish['mode'] };
 }

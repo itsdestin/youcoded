@@ -42,7 +42,7 @@ import { raiseNotice, raiseCommandNotHere } from './state/raise-notice';
 import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand } from './state/claude-control';
 import { reportFailure } from './utils/report-failure';
-import { getWatchState, modeToShow, useWatchedNotice, useWatchState } from './state/watch-state';
+import { getWatchState, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
 import { chooseAfterDestroyedHere } from './state/swap-tab';
 import { noteStarted, noteEnded, syncTabs, shareDraft, claimDraftForChat } from './state/chat-draft';
 import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
@@ -1909,9 +1909,13 @@ function AppInner() {
   const currentViewMode = isShellSession ? 'terminal' : isPastTabId(sessionId) ? 'chat' : (sessionId ? (viewModes.get(sessionId) || 'chat') : 'chat');
 
   // Mirrored onto <html> so CSS can hide the wallpaper over Android's terminal.
+  // WHY a second name: a watched chat's terminal is look-only and its words go as chat messages, so its BOTTOM of the screen is the chat's
+  // (the message box, floating, no terminal keys) while the view above it stays the terminal.
+  const watched = useIsWatchedChat(sessionId);
+  const barView = watched && !isShellSession ? 'chat' : currentViewMode;
   useEffect(() => {
-    document.documentElement.dataset.viewMode = currentViewMode;
-  }, [currentViewMode]);
+    document.documentElement.dataset.viewMode = barView;
+  }, [barView]);
   // Which chat's messages are on screen, so a red failure elsewhere gets its dot. WHY the cover test: a full-screen panel or
   // terminal view hides the strip, so the chat under it is not seen.
   const chatCovered = activeView === 'marketplace' || activeView === 'library' || settingsOpen
@@ -2177,12 +2181,12 @@ function AppInner() {
     welcomeFormOpen, openWelcomeForm, places, dispatchArtifact });
 
   // Terminal mode on touch/remote platforms — show minimal input with special keys
-  const isTerminalTouch = currentViewMode === 'terminal' && phoneTerminalLayout();   // device.ts: the one rule
+  const isTerminalTouch = barView === 'terminal' && phoneTerminalLayout();   // device.ts: the one rule
 
   // Chrome geometry observers (--bottom/top-chrome-* CSS vars + Android layout
   // report). Extracted to useChromeMeasurements in tranche 1 — logic unchanged.
   // Called here (before the early returns below) so hook order stays stable.
-  useChromeMeasurements(headerRef, bottomBarRef, sessionId, currentViewMode);
+  useChromeMeasurements(headerRef, bottomBarRef, sessionId, barView);
 
   // HeaderBar and StatusBar are memo'd, so their handlers and data must be stable; handlers read the chat store when called and
   // never depend on chat state.
@@ -2468,7 +2472,7 @@ function AppInner() {
                   }}
                 />
               )}
-              {currentViewMode === 'chat' && (
+              {barView === 'chat' && (
                 <CommandDrawer
                   open={drawerOpen}
                   searchMode={drawerSearchMode}
@@ -2491,11 +2495,11 @@ function AppInner() {
               {/* Always mounted so draft text survives chat↔terminal switches.
                  inert disables focus/keyboard/paste when hidden so keystrokes
                  reach xterm instead of the buried textarea. */}
-              <div ref={bottomBarRef} className={`chrome-wrapper chrome-wrapper--bottom bg-canvas${currentViewMode === 'chat' ? ' bottom-float' : isTerminalTouch ? ' bottom-float bottom-docked' : ''}`} {...(currentViewMode !== 'chat' && !phoneTerminalLayout() ? { inert: true, style: { position: 'absolute', width: 0, height: 0, overflow: 'hidden' } as React.CSSProperties } : {})}>
+              <div ref={bottomBarRef} className={`chrome-wrapper chrome-wrapper--bottom bg-canvas${barView === 'chat' ? ' bottom-float' : isTerminalTouch ? ' bottom-float bottom-docked' : ''}`} {...(barView !== 'chat' && !phoneTerminalLayout() ? { inert: true, style: { position: 'absolute', width: 0, height: 0, overflow: 'hidden' } as React.CSSProperties } : {})}>
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={barView} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);
@@ -2716,6 +2720,7 @@ function AppInner() {
         // Project View closes first, as it always has, so whatever the resume
         // shows (the chat, a take-over prompt) is not under it.
         onResumeConversation={(...args) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); return handleResumeSession(...args); }}
+        onResumeElsewhere={(chat, watch) => { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); void openWhereItRuns(chat, watch ? (c) => window.claude.mesh?.openChat?.(c) ?? Promise.resolve(undefined) : undefined, () => setResumeRequested(true)); }}
         defaultModel={sessionDefaults.model}
         defaultSkipPermissions={sessionDefaults.skipPermissions}
         settingsOpen={settingsOpen}
@@ -2818,6 +2823,7 @@ function AppInner() {
       {quitPrompt && (
         <QuitSessionsPrompt
           count={quitPrompt.sessions}
+          unsynced={quitPrompt.unsynced}
           reason={quitPrompt.reason}
           onCancel={() => answerClose({ close: false })}
           onConfirm={(reopen) => answerClose({ close: true, reopen })}

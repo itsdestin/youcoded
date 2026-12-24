@@ -85,6 +85,7 @@ interface ProjectViewProps {
   onNewConversation: (cwd: string) => void;
   // App's own resume entry, so the preview's model and switches reach it.
   onResumeConversation: ResumeHandler;
+  onResumeElsewhere?: (chatId: string, watch: boolean) => void;
   // Settings defaults for the preview's resume controls.
   defaultModel?: string;
   defaultSkipPermissions?: boolean;
@@ -857,6 +858,7 @@ export function ProjectView(props: ProjectViewProps) {
               <ConversationPreview
                 session={previewSession}
                 onClose={() => setPreviewSession(null)}
+                onResumeElsewhere={(chat, watch) => { setPreviewSession(null); props.onResumeElsewhere?.(chat, watch); }}
                 defaultModel={props.defaultModel}
                 defaultSkipPermissions={props.defaultSkipPermissions}
                 onResume={async (...args) => {

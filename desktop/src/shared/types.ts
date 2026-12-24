@@ -467,9 +467,11 @@ export interface ToolCallState {
   preparingChars?: number;
   /** Answered on another device unseen here: the card returns to 'running' with a neutral note. */
   answeredElsewhere?: boolean;
-  /** Destin, watching deck W-12: which of the person's OTHER devices answered this card's request, and whether it allowed it. Set only on the device that runs the chat;
+  /** Destin, watching deck W-12: which of the person's OTHER devices answered this card's request, and whether it allowed it. Every screen that hears it;
    *  ToolCard says "Allowed from Phone" / "Denied from Phone" as one line inside the OPENED card, never as a separate notice. */
   answeredFrom?: { device: string; allowed: boolean };
+  /** The ask this screen itself answered, so the closing event can still be put on its card. */
+  answeredRequestId?: string;
   /** The id resolved elsewhere, kept so a later expiry (Resolved then Expired) or this device's own late answer
    *  still finds the card. */
   resolvedRequestId?: string;

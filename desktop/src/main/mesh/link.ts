@@ -538,6 +538,8 @@ export class Link {
   }
   /** How many durable frames are waiting to be sent (memory held for them). */
   outboxSize(): number { return this.#outbox.length; }
+  /** Chat lines written here that have not left: what a quit would leave behind (history being handed to one device is not that). */
+  unsentLines(): number { return this.#outbox.filter((o) => o.line === true && !o.to).length; }
   /** What is waiting because the relay refused it: one entry per destination ('*' = everyone) with the number of frames. The service names these ("waiting for Phone"). */
   outboxBlocked(): Array<{ to: string | null; frames: number }> {
     const out = new Map<string, number>();
@@ -945,6 +947,8 @@ export class Link {
 
 /** Every frame kind and how a loss of one is repaired (the table in the header, as data). tests/mesh/link-kinds.test.ts fails when a frame kind exists that is not listed here. */
 export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
+  'newchat.ask': { durable: false, heal: 'the asker repeats the same request id; the device asked answers from its record' },
+  'newchat.answer': { durable: false, heal: 'answers again when the request is repeated' },
   roster: { durable: true, heal: 'always held by the relay; roster heads repeated and asked for' },
   removal: { durable: true, heal: 'always held by the relay; roster heads repeated and asked for' },
   heads: { durable: false, heal: 'repeated on the 30 s timer' },

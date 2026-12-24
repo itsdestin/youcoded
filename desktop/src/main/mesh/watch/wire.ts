@@ -11,7 +11,9 @@ import { MeshCryptoError, guard } from '../crypto/errors';
 export const GROUP_WATCH = 'live';
 
 /** The version of the watching protocol this build speaks. Bumped when a change would make an older watcher draw or send wrongly. */
-export const WATCH_PROTO = 1;
+export const WATCH_PROTO = 2;
+/** The first version whose host sends the look-only terminal. */
+export const TERM_PROTO = 2;
 /** The oldest watcher this build's host will serve live. An older one is told so and shows the durable copy only (design 5.5 "Version mismatch"). */
 export const MIN_WATCHER_PROTO = 1;
 
@@ -26,10 +28,12 @@ export const K = {
   call: 'watch-call',     // watcher -> host: a typed message / permission answer
   result: 'watch-result', // host -> watcher: what the host did with the call
   status: 'watch-status', // host -> watcher: the watched chat's own numbers (context %, usage windows, git branch, session stats), latest-wins, never numbered (Destin, watching deck W-13: full parity)
+  term: 'watch-term',     // watcher -> host: the terminal view is open (and the last screen it has) or closed
+  screen: 'watch-screen', // host -> watcher: what changed on the terminal screen
   put: 'watch-put',       // watcher -> host: one piece of an attachment being uploaded (Destin, watching deck W-13, 2026-12-07: full parity); each is answered with a watch-result
 } as const;
 // WHY plain names for the switch below: tests/channel-table-complete.test.ts reads every `case K.x:` as a possible phone channel; these are mesh frame kinds, not channels.
-const { ask: K_ask, stop: K_stop, ok: K_ok, no: K_no, snap: K_snap, live: K_live, beat: K_beat, call: K_call, result: K_result, put: K_put, status: K_status } = K;
+const { ask: K_ask, stop: K_stop, ok: K_ok, no: K_no, snap: K_snap, live: K_live, beat: K_beat, call: K_call, result: K_result, put: K_put, status: K_status, term: K_term, screen: K_screen } = K;
 const WATCH_KINDS: ReadonlySet<string> = new Set(Object.values(K));
 export const isWatchKind = (kind: string): boolean => WATCH_KINDS.has(kind);
 
@@ -64,7 +68,9 @@ export interface ResultBody { callId: string; ok: boolean; refusal?: string; jso
 /** One piece of an upload. `callId` of its answer is `<uploadId>:<index>`. `sha256` and `total` (bytes) describe the WHOLE file and must be the same in every piece. `data` is base64. */
 export interface PutBody { uploadId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; name: string; index: number; of: number; total: number; sha256: string; data: string }
 
-export type Body = StatusBody | AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody | PutBody;
+export interface TermBody { version: string; on: boolean; ack: number; full: boolean }
+export interface ScreenBody { version: string; hostEntry: string; seq: number; json: string }
+export type Body = TermBody | ScreenBody | StatusBody | AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody | PutBody;
 /** Encoders return CborValue (no undefined keys are written: the canonical encoder skips them, but we omit them anyway). */
 export const enc = (b: Body): CborValue => {
   const o: Record<string, CborValue> = {};
@@ -98,6 +104,11 @@ export function parseBody(kind: string, body: unknown): Body {
         return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json', 300_000) }) };
       case K_status: onlyKeys(m, ['version', 'hostEntry', 'json'], kind);
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), json: jsonText(m.json, 'json', MAX_STATUS_JSON) };
+      case K_term: onlyKeys(m, ['version', 'on', 'ack', 'full'], kind);
+        if (typeof m.on !== 'boolean' || typeof m.full !== 'boolean') throw new MeshCryptoError('malformed', kind);
+        return { version: idText(m.version, 'version'), on: m.on, ack: asUint(m.ack, 'ack'), full: m.full };
+      case K_screen: onlyKeys(m, ['version', 'hostEntry', 'seq', 'json'], kind);
+        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), seq: asUint(m.seq, 'seq'), json: jsonText(m.json, 'json') };
       case K_put: onlyKeys(m, ['uploadId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'name', 'index', 'of', 'total', 'sha256', 'data'], kind);
         {
           const sha256 = asText(m.sha256, 'sha256', 64);

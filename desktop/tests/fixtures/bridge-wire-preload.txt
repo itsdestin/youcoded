@@ -553,6 +553,9 @@ mesh.moveChat#2 | invoke mesh:move-chat {"sessionId":"s","id":"i","toEnd":true,"
 mesh.moveFacts#0 | invoke mesh:move-facts  | = | = | =
 mesh.moveFacts#1 | invoke mesh:move-facts "s0" | = | = | =
 mesh.moveFacts#2 | invoke mesh:move-facts {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.newChatOffer#0 | invoke mesh:new-chat-offer {"device":"<undefined>"} | = | = | =
+mesh.newChatOffer#1 | invoke mesh:new-chat-offer {"device":"s0"} | = | = | =
+mesh.newChatOffer#2 | invoke mesh:new-chat-offer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.noteSwitched | invoke mesh:note-switched {} | = | = | =
 mesh.notices | invoke mesh:notices  | = | = | =
 mesh.onFetchProjectEvent |  | fn | fn | fn
@@ -599,6 +602,9 @@ mesh.setKeepOldChats#2 | invoke mesh:set-keep-old-chats {"on":{"sessionId":"s","
 mesh.staleAnswer#0 | invoke mesh:stale-answer {"device":"<undefined>","remove":"<undefined>"} | = | = | =
 mesh.staleAnswer#1 | invoke mesh:stale-answer {"device":"s0","remove":"s1"} | = | = | =
 mesh.staleAnswer#2 | invoke mesh:stale-answer {"device":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"remove":{"raw":true}} | = | = | =
+mesh.startChatOn#0 | invoke mesh:new-chat-start  | = | = | =
+mesh.startChatOn#1 | invoke mesh:new-chat-start "s0" | = | = | =
+mesh.startChatOn#2 | invoke mesh:new-chat-start {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 mesh.state | invoke mesh:state  | = | = | =
 mesh.stopProjectFile#0 | invoke mesh:project-file-stop  | = | = | =
 mesh.stopProjectFile#1 | invoke mesh:project-file-stop "s0" | = | = | =
@@ -618,6 +624,12 @@ mesh.uploadAttachment#2 | invoke mesh:upload-attachment {"sessionId":"s","id":"i
 mesh.watchCall#0 | invoke mesh:watch-call {"sessionId":"<undefined>","name":"<undefined>","payload":"<undefined>"} | = | = | =
 mesh.watchCall#1 | invoke mesh:watch-call {"sessionId":"s0","name":"s1","payload":"s2"} | = | = | =
 mesh.watchCall#2 | invoke mesh:watch-call {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true},"payload":3} | = | = | =
+mesh.watchTerminal#0 | invoke mesh:watch-terminal  | = | = | =
+mesh.watchTerminal#1 | invoke mesh:watch-terminal "s0" | = | = | =
+mesh.watchTerminal#2 | invoke mesh:watch-terminal {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.watchedFiles#0 | invoke mesh:watched-files  | = | = | =
+mesh.watchedFiles#1 | invoke mesh:watched-files "s0" | = | = | =
+mesh.watchedFiles#2 | invoke mesh:watched-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 model.getPreference | invoke model:get-preference  | = | = | =
 model.readLastModel#0 | invoke model:read-last {"transcriptPath":"<undefined>"} | = | = | =
 model.readLastModel#1 | invoke model:read-last {"transcriptPath":"s0"} | = | = | =

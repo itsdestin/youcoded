@@ -60,3 +60,13 @@ describe('the card line', () => {
     expect(c.querySelector('[data-testid="tool-card-answered-from"]')).toBeNull();
   });
 });
+
+describe('the screen that did the answering', () => {
+  it('its card, already moved on, still gets the line when the request closes', () => {
+    for (const answer of [{ type: 'PERMISSION_RESPONDED', sessionId: 's1', requestId: 'r1' }, { type: 'PERMISSION_ANSWER', sessionId: 's1', requestId: 'r1', step: 'pending' }] as const) {
+      const answered = chatReducer(withAsk(), answer);
+      const after = chatReducer(answered, closed({ answeredFrom: { device: 'Phone', allowed: true } }));
+      expect(after.get('s1')!.toolCalls.get('t1')!.answeredFrom).toEqual({ device: 'Phone', allowed: true });
+    }
+  });
+});

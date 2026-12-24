@@ -16,10 +16,9 @@ import { answerPrompt } from '../state/prompt-input';
 import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
-import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
+import { ChatBrowserAsk } from './browser/BrowserAskCard';
 import { MediaAskCard } from './media/MediaAskCard';
 import { PendingAskBubble } from './PendingAskBubble';
-import { browserSupported } from '../state/browser-store';
 import AttentionBanner from './AttentionBanner';
 import ModelLoadingBar from './ModelLoadingBar';
 import { useObservedRef } from '../hooks/use-observed-ref';
@@ -39,7 +38,8 @@ import ChatEdgeFade from './ChatEdgeFade';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useSwitchFirstFrame } from '../hooks/use-switch-first-frame';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import { isWatchedChat } from '../state/watch-state';
+import { isWatchedChat, useIsWatchedChat } from '../state/watch-state';
+import { useCopyFolder } from './mesh/WatchedFiles';
 import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { assistantName } from '../utils/assistant-name';
@@ -238,6 +238,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const queuedStripRef = useRef<HTMLDivElement>(null);
   const modelStatusRef = useRef<HTMLDivElement>(null);
   // Coming back after the model went to sleep: load it and re-read this chat in the background.
+  // a watched chat's file menu offers this device's copy, so it is asked for while the chat is on screen
+  useCopyFolder(sessionId, useIsWatchedChat(sessionId) && visible);
   useReturnWarm({ rootRef: chatRootRef, sessionId, visible, modelId: state.modelInfo?.modelId, modelState: state.modelState,
     everResident: state.modelEverResident, isThinking: state.isThinking, load: (modelId, sid) => { void window.claude.models.load(modelId, sid); } });
   // Ctrl+F find-over-chat-history. Searches the message timeline (contentRef)
@@ -1014,9 +1016,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
             })()}
             {/* The Browser's ask card: the assistant is waiting on the person (site permission, final step,
                 "needs you", download). Reads only this conversation's slice. */}
-            {browserSupported() ? <BrowserAskCard sessionId={sessionId} />
-              // A phone: the card the computer published.
-              : state.browserAsk && <PhoneBrowserAskCard sessionId={sessionId} prompt={state.browserAsk} />}
+            <ChatBrowserAsk sessionId={sessionId} browserAsk={state.browserAsk} />
             {/* The media money card: the host's `media-ask` fact, so every window and a phone draw it and it clears
                 for all once one answers. key = the ask's id, so a new card starts with its own picks. */}
             {state.mediaAsk && <MediaAskCard key={state.mediaAsk.id} sessionId={sessionId} ask={state.mediaAsk} />}

@@ -395,9 +395,13 @@ function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
         });
         return { close: result.response === 0, reopen: true };
       }
+      // WHY only the last window: closing one of several leaves the app running, and it goes on syncing
+      const unsynced = windowRegistry.getMainWindowIds().every((id) => id === wid) && !holdOnAllWindowsClosed() && await (await import('./mesh/boot-hook')).sentBeforeQuit(true);
+      // a menu quit during that moment asks nothing, as if the question had been open
+      if (shuttingDown) return { close: true, reopen: true };
       return closeRequests.request(wid, count, (push) => {
         sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]);
-      });
+      }, { unsynced });
     },
     // Only sessions owned at confirmation AND still owned: one dragged away meanwhile is never ended.
     apply: (answer, ids) => applyCloseAnswer(answer, ids, endSessions),

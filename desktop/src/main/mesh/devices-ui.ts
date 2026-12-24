@@ -6,6 +6,8 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import { newChatWish } from './watch/policy';
+import { openWatchRetrying } from './open-watch';
 import { erasedUpTo } from './version-erase';
 import { stillListed } from './version-done';
 import { toHex } from './crypto/bytes';
@@ -17,7 +19,8 @@ import type { SessionProxy } from './watch/proxy';
 import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import { markMissing, placeInCopy } from './files/chat-copy';
+import type { MeshChatFact, MeshContinueRequest, MeshUnsentRequest, MeshUnsentRow, MeshContinueResult, MeshOpenChatResult, MeshNewChatOfferResult, MeshNewChatStartResult, MeshAck, MeshDeviceRef, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshModelOffer, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshResetupResult, MeshProjectFilesResult, MeshWatchedFilesResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -353,7 +356,7 @@ export class MeshDevicesUi {
     const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
     for (const f of facts) {
       const failed = f.isThisDevice ? await svc.startFailedOf(f.chatId) : null;
-      if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
+      if (failed) f.startFailed = { version: failed.version, detail: failed.detail, ...(failed.signedOut ? { signedOut: true as const } : {}), ...(failed.missing ? { missing: failed.missing } : {}), ...(failed.from && names.has(failed.from) ? { from: { id: failed.from, name: names.get(failed.from)! } } : {}) };
     }
     // the list's own versions are already only copies with something no other listed copy has (chat-read.ts)
     for (const f of facts) {
@@ -420,6 +423,35 @@ export class MeshDevicesUi {
     // WHY: the person opened the chat themselves (the list, or the old tab's button) while its automatic open was still waiting: that one stops, and the old tab gives way to this one
     if (r.ok && !replacesTab) svc.shownHere?.(chatId, r.sessionId);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
+  }
+  // ---- a new chat that runs on another device (new-chat.ts). The form's choices come from the offer of the device picked.
+  async newChatOffer(device: string): Promise<MeshNewChatOfferResult> {
+    const engine = this.#svc.newChats;
+    if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    if (!(await this.#svc.devicesOnline()).includes(device)) return { ok: false, reason: 'device-offline' };
+    const r = await engine.offer(device);
+    return r.ok ? { ok: true, offer: r.offer } : { ok: false, reason: r.reason };
+  }
+  /** Start it there, then show it here as a watched chat. Safe to repeat with the same `request`. */
+  async startChatOn(device: string, request: string, wish: unknown, windowId?: number): Promise<MeshNewChatStartResult> {
+    const engine = this.#svc.newChats; const app = meshWatcher();
+    if (!engine || !this.#svc.isMember(device)) return { ok: false, reason: 'not-in-set' };
+    const checked = newChatWish(wish);
+    if (!checked) return { ok: false, reason: 'bad-request' };
+    if (!app) return { ok: false, reason: 'not-available' };
+    if (!(await this.#svc.devicesOnline()).includes(device)) return { ok: false, reason: 'device-offline' };
+    const r = await engine.start(device, request, checked);
+    if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail ? { detail: r.detail } : {}) };
+    const name = checked.project ? path.basename(checked.project.replace(/\\/g, '/')) : 'No folder';
+    const o = { windowId, name, cwd: checked.project ?? undefined, provider: providerOfKind(checked.kind) };
+    // WHY asked a few times: the other device's claim and version can reach this one a moment after its answer
+    let shown: string | undefined;
+    await openWatchRetrying(async () => {
+      const w = await app.show(this.#svc.watchChat(device, r.version), o);
+      if (w.ok) shown = w.sessionId;
+      return w.ok ? { ok: true, sessionId: w.sessionId } : { ok: false, reason: w.reason };
+    }, () => new Promise<void>((res) => { setTimeout(res, 800); }), 8);
+    return shown ? { ok: true, sessionId: shown, chatId: r.chatId } : { ok: false, reason: 'not-shown' };
   }
   /** The person closed a tab: no new tab is wanted for a moved chat whose old tab that was. */
   tabClosed(sessionId: string): void { this.#svc.tabClosed?.(sessionId); }
@@ -513,11 +545,14 @@ export class MeshDevicesUi {
     if (pick && builtIn) await svc.chooseModel(chatId, pick);
     // WHY before anything moves: a built-in chat whose model this device lacks is asked about while the chat still runs where it was, so Cancel leaves it there; asked before the project, so nothing is copied for a chat that then cannot start
     if (builtIn && before && !before.isThisDevice && (await svc.bindingHere(chatId, pick)).state === 'missing') return fail('model-missing');
-    if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
+    if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) {
+      if (!(await svc.projectAnswered(chatId))) return fail('project-missing');
+      req = { ...req, talkOnly: true };   // WHY: answered once; the chat goes on the same way without asking
+    }
     // WHY a folder that is here but not synced asks the same way: the chat's files would stay apart from the device it comes from
     if (!projectMissing && req.talkOnly !== true && before && !before.isThisDevice && before.talkOnly !== true) {
       const listed = (await svc.chats()).find((r) => r.chatId === chatId);
-      if (listed && await svc.projectNeedsSync(listed)) return fail('project-missing');
+      if (listed && await svc.projectNeedsSync(listed) && !(await svc.projectAnswered(chatId))) return fail('project-missing');
     }
     if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
     // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
@@ -567,6 +602,7 @@ export class MeshDevicesUi {
       }
       return { ok: true, sessionId, started: true };
     }
+    if (req.talkOnly === true) await svc.noteProjectAnswered(chatId);
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     // WHY the local folder: a project that was copied here is resumed at this device's own place for it
@@ -627,6 +663,16 @@ export class MeshDevicesUi {
       if (withProblem.length > 0) { try { for (const c of await svc.projectChats()) chats.set(c.id, c.chatIds); } catch (cause) { reportFailure({ what: 'read which chats belong to the projects with sync problems', cause, where: 'mesh.syncProblems' }); } }
       return { ok: true, canResetup: true, projects: withProblem.map((r) => ({ project: r.id, name: path.basename(r.folder) || r.folder, folder: r.folder, items: r.attention, chatIds: chats.get(r.id) ?? [] })) };
     } catch (cause) { reportFailure({ what: 'read which projects have sync problems', cause, where: 'mesh.syncProblems' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
+  async watchedFiles(chatId: string, paths: string[]): Promise<MeshWatchedFilesResult> {
+    try {
+      const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+      if (!f?.cwd || !(await this.#svc.projectIsHereFor(f.cwd))) return { ok: false };
+      const folder = await this.#svc.localProjectFolder(f.cwd);
+      // WHY only a synced project: a folder of this device that merely has the same place is not this chat's files
+      if (!(await this.#svc.missingAt(folder))) return { ok: false };
+      return { ok: true, folder, files: await markMissing(await placeInCopy(folder, f.cwd, paths)) };
+    } catch (cause) { reportFailure({ what: "find this device's copy of a watched chat's files", cause, where: 'mesh.watchedFiles' }); return { ok: false }; }
   }
   async projectFiles(folder: string): Promise<MeshProjectFilesResult> {
     try {
@@ -704,7 +750,9 @@ export class MeshDevicesUi {
     // WHY bringing a chat HERE asks only the device it runs on ("is a reply running?"): the engine's own take-over checks the rest
     let asked: { ok: boolean; reason?: string };
     const pick = req.binding?.providerId && req.binding.modelId ? req.binding : undefined;
-    const r = pick ? await this.#svc.moveChatTo(t.target.id, t.chat, true, pick.modelId, { provider: pick.providerId }) : await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    const answered = await this.#svc.projectAnswered(t.chat);
+    const wish = { ...(pick ? { provider: pick.providerId } : {}), ...(answered ? { talk: true } : {}) };
+    const r = pick || answered ? await this.#svc.moveChatTo(t.target.id, t.chat, true, pick?.modelId, wish) : await this.#svc.moveChatTo(t.target.id, t.chat, true);
     // WHY only what the running device says when the chat would come HERE: this device's own project and model cases have their own screens
     asked = t.target.isThis && !r.ok && !['reply-running', 'message-waiting', 'chat-checking', 'busy', 'error'].includes(r.reason) ? { ok: true } : r;
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
@@ -719,7 +767,7 @@ export class MeshDevicesUi {
     }
     if (!refuses && projectMissingHere && t.target.isThis && row?.runtime === 'native' && row.hostDevice !== this.#svc.status().deviceId && (await this.#svc.bindingHere(t.chat)).state === 'missing') refuses = 'model-missing';
     const targetModels = refuses === 'model-missing' && !t.target.isThis && !r.ok ? modelOffer(r.detail) : undefined;
-    return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row && await this.#svc.projectNeedsSync(row), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
+    return { ok: true, facts: { ...(targetModels ? { targetModels } : {}), chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row && !answered && await this.#svc.projectNeedsSync(row), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
@@ -730,7 +778,9 @@ export class MeshDevicesUi {
     const plain = (s: string | undefined): s is string => !!s && /^[A-Za-z0-9._:/[\]-]{1,80}$/.test(s);
     const pick = plain(req.binding?.providerId) && plain(req.binding?.modelId) ? req.binding : undefined;
     const model = pick ? pick.modelId : plain(req.model) ? req.model : undefined;
-    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(req.talk ? { talk: true } : {}) });
+    if (req.talk) await this.#svc.noteProjectAnswered(t.chat);
+    const talk = req.talk || await this.#svc.projectAnswered(t.chat);
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model, { ...(pick ? { provider: pick.providerId } : {}), ...(talk ? { talk: true } : {}) });
     return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason, r.detail) };
   }
 

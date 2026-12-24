@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import '@testing-library/jest-dom/vitest';
-import { SessionTerminal } from '../src/renderer/components/SessionTerminal';
 import StatusBar from '../src/renderer/components/StatusBar';
 import { MeshWatchStripGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-state';
@@ -282,13 +281,5 @@ describe('with the Mesh off nothing new is loaded eagerly', () => {
     expect(gate).toMatch(/lazy\(\(\) => import\('\.\/WatchChat'\)/);
     expect(gate).not.toMatch(/^import .*WatchChat/m);
     for (const f of ['components/StatusBar.tsx', 'components/InputBar.tsx', 'App.tsx']) expect(src(f), f).not.toMatch(/mesh\/WatchChat|MonitorIcon|DevicesViews/);
-  });
-});
-
-describe('the terminal view of a watched chat whose device is off', () => {
-  it('a computer hides the message box there, so the bar and Continue here are drawn in the view itself', async () => {
-    act(() => { applyWatchState({ sessionId: SID, hostDevice: 'laptop', version: 'ab12', state: 'host-offline' }); });
-    render(<SessionTerminal sessionId={SID} provider="claude" visible />);
-    expect(await screen.findByRole('button', { name: 'Continue here' })).toBeInTheDocument();
   });
 });

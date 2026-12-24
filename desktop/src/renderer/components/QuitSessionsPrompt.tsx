@@ -5,8 +5,9 @@
 import { useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, Toggle } from './ui';
 
-export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason }: {
+export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason, unsynced }: {
   count: number;
+  unsynced?: boolean;
   /** 'update': raised by Restart to update, so it says restart, not close. */
   reason?: 'update';
   onCancel: () => void;
@@ -35,6 +36,7 @@ export default function QuitSessionsPrompt({ count, onCancel, onConfirm, reason 
         <p className="text-2xs text-fg-muted leading-snug">
           {reason === 'update' ? 'Restarting' : 'Closing this window'} will end your active sessions. Would you like an offer to resume these sessions the next time you launch YouCoded?
         </p>
+        {unsynced && <p className="text-2xs text-fg leading-snug">Offline - some chats may not have synced.</p>}
       </div>
     </Dialog>
   );
