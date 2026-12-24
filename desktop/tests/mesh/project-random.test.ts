@@ -426,6 +426,7 @@ const KEPT: Record<string, Step[]> = {
   'outside Projects: stopped for every computer, then moved into Projects by hand and switched on': [
     { k: 'outside', d: 'A', n: 0 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'offline', d: 'B', n: 0 }, { k: 'stop', d: 'A', n: 0 }, { k: 'edit', d: 'B', n: 1 }, { k: 'online', d: 'B', n: 0 }, { k: 'move-into', d: 'B', n: 1 }, { k: 'turn-on', d: 'B', n: 0 }, { k: 'restart', d: 'B', n: 0 },
   ],
+  "stopped by name, then that computer's stop record is damaged: it stays stopped": [{ k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'stop', d: 'B', n: 0 }, { k: 'damage', d: 'B', n: 1 }, { k: 'edit', d: 'A', n: 2 }],
   'a big file, the folder copied to a new place while the app was closed, then restarts': [{ k: 'big', d: 'A', n: 1 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'restart', d: 'B', n: 0 }, { k: 'edit', d: 'B', n: 1 }, { k: 'copy-folder', d: 'B', n: 1 }, { k: 'edit', d: 'B', n: 1 }, { k: 'edit', d: 'A', n: 2 }],
 };
 
