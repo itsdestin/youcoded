@@ -26,7 +26,7 @@ const KEEP_MAX = 200;
 /** A paired device may start this many chats here in ten minutes, one at a time: enough for a person, not for a loop. */
 const STARTS_PER_WINDOW = 20;
 const WINDOW_MS = 600_000;
-const DATA_MAX = 600_000;
+const DATA_MAX = 900_000;
 
 /** One request as this device remembers it. No `result` = started, outcome never written (a quit in the middle). */
 export interface NewChatRecord { key: string; at: number; result?: { ok: true; chat: string; version: string } | { ok: false; reason: MeshNewChatFailure; detail?: string } }
@@ -221,9 +221,7 @@ export class NewChats {
 function reply(r: NonNullable<NewChatRecord['result']>): Omit<Answer, 'id'> {
   return r.ok ? { ok: true, data: JSON.stringify({ chat: r.chat, version: r.version }) } : { ok: false, reason: r.reason, ...(r.detail ? { detail: r.detail.slice(0, 500) } : {}) };
 }
-/** An offer is one message: a very long model list loses its tail, never the whole offer. */
+/** An offer is one message. WHY the model list goes whole or not at all: a shortened one silently loses whole providers. */
 function fit(offer: MeshNewChatOffer): MeshNewChatOffer {
-  const catalog = [...offer.nativeModels.catalog];
-  while (catalog.length && JSON.stringify({ ...offer, nativeModels: { ...offer.nativeModels, catalog } }).length > DATA_MAX) catalog.length = Math.floor(catalog.length * 0.8);
-  return { ...offer, nativeModels: { ...offer.nativeModels, catalog } };
+  return Buffer.byteLength(JSON.stringify(offer)) <= DATA_MAX ? offer : { ...offer, nativeModels: { ...offer.nativeModels, catalog: [] } };
 }

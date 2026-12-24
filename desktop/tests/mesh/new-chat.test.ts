@@ -28,7 +28,7 @@ const REQUEST = 'request0000000001';
 const wish = (more: Partial<MeshNewChatWish> = {}): MeshNewChatWish => ({ kind: 'claude-code', project: null, model: 'sonnet', provider: null, preset: null, effort: 'high', fast: false, mode: 'plan', ...more });
 
 /** The app on A: every start is recorded; the new session reports its conversation id at once (unless `silent`). */
-function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
+function appOnA(folder: string, o: { silent?: boolean; signIn?: string; modelsFor?: MoveHostDeps['modelsFor'] } = {}) {
   const records = new SessionRecords();
   const publish = createPublish({ records, toWindows: () => undefined, toSockets: () => undefined, toMesh: (sid, seq, push) => notifyPublish(sid, seq, push) });
   const started: Array<{ opts: Record<string, unknown>; own: NewChatOwn }> = []; const ended: string[] = [];
@@ -59,6 +59,7 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
     newChatWaitMs: 300,
     busy: () => ({ reply: false, waiting: false }),
   };
+  if (o.modelsFor) Object.assign(deps, { modelsFor: o.modelsFor });
   const asAntigravity = (open: Set<string>): void => {
     Object.assign(deps, {
       providerOf: () => 'antigravity', antigravityRefusal: async () => null, modelsFor: async () => ({ provider: 'antigravity', claudeAliases: [], native: [], providerLabels: {}, binding: null }),
@@ -72,6 +73,7 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
   return { asAntigravity, publish, started, ended, resumed, open: (cwd: string | null = folder) => { cwdNow = cwd; live.add('app-1'); records.open('app-1'); }, end: (id: string) => { live.delete(id); } };
 }
 
+const manyModels = () => Array.from({ length: 600 }, (_, i) => ({ providerId: `provider-${i % 4}`, modelId: `vendor-${i % 4}/a-rather-long-model-name-${i}-instruct`, label: `Vendor ${i % 4}: A Rather Long Model Name ${i} (Instruct)` }));
 async function setup(o: Parameters<typeof appOnA>[1] = {}) {
   W = serviceWorld(['A', 'B']);
   const A = await W.boot('A'); const B = await W.boot('B');
@@ -94,6 +96,15 @@ describe('starting a new chat on another device', () => {
     const r = await settled(B.svc.newChats!.offer(a));
     expect(r).toMatchObject({ ok: true, offer: { projects: [{ path: folder, name: 'Notes' }], claudeModels: ['sonnet', 'haiku'], defaults: { effort: 'medium', fast: true } } });
     expect((r as { offer: { kinds: unknown[] } }).offer.kinds[0]).toEqual({ kind: 'claude-code', refusal: null });
+  }, 120_000);
+
+  it('offers that device\'s whole model list: 600 models over 4 providers, none cut', async () => {
+    const native = manyModels();
+    const { B, a } = await setup({ modelsFor: async () => ({ provider: 'claude', claudeAliases: ['sonnet'], native, providerLabels: {}, binding: null }) });
+    const r = await settled(B.svc.newChats!.offer(a));
+    const catalog = (r as { offer: { nativeModels: { catalog: Array<{ providerId: string }> } } }).offer.nativeModels.catalog;
+    expect(catalog).toHaveLength(600);
+    expect(new Set(catalog.map((c) => c.providerId)).size).toBe(4);
   }, 120_000);
 
   it('starts it there with the choices made, takes it as that device\'s chat, and it can be watched before the first message', async () => {

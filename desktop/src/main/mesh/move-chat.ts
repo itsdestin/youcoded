@@ -70,8 +70,8 @@ const PROV = /^([A-Za-z0-9._:/-]{1,80}|-)$/;
 const MODEL = /^([A-Za-z0-9._:/[\]-]{1,80}|-)$/;
 const ENTRY = /^[0-9a-f]{16,64}$/;
 const DETAIL_MAX = 600;
-/** A `model-missing` refusal carries the refusing device's model list as its detail, which is far longer than a program's words. */
-const OFFER_MAX = 24_000;
+/** A `model-missing` refusal carries the refusing device's WHOLE model list as its detail: one message, with room for thousands of models under the 1 MiB frame limit. */
+const OFFER_MAX = 900_000;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new MeshCryptoError('malformed', what); return s; };
 const bool = (v: unknown, what: string): boolean => { if (typeof v !== 'boolean') throw new MeshCryptoError('malformed', what); return v; };
 
@@ -98,7 +98,7 @@ function parseAnswer(body: unknown): AnswerBody {
     const reason = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
     if (reason !== undefined && reason !== WORKING && !REFUSALS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
     const num = m.num === undefined ? undefined : text(m.num, 'num', NUM, 64);
-    const detail = m.detail === undefined ? undefined : asText(m.detail, 'detail', OFFER_MAX * 4);
+    const detail = m.detail === undefined ? undefined : asText(m.detail, 'detail', OFFER_MAX);
     return { id: text(m.id, 'id', ID, 64), ok: bool(m.ok, 'ok'), ...(reason === undefined ? {} : { reason }), ...(num === undefined ? {} : { num }), ...(detail === undefined ? {} : { detail }) };
   }) as AnswerBody;
 }
@@ -163,7 +163,9 @@ export interface MoverOptions {
 
 const REMEMBER = 200;
 const bounded = <K, V>(m: Map<K, V>, k: K, v: V): void => { m.set(k, v); if (m.size > REMEMBER) m.delete(m.keys().next().value as K); };
-const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => ({ id, ok: false, reason, ...(detail ? { detail: detail.slice(0, reason === 'model-missing' || reason === 'project-missing' ? OFFER_MAX : DETAIL_MAX) } : {}) });
+// WHY a list is never cut (it is sent whole or not at all): a shortened one silently loses whole providers
+const fitted = (reason: MoveRefusal, detail: string): string | undefined => (reason === 'model-missing' || reason === 'project-missing' ? (Buffer.byteLength(detail) <= OFFER_MAX ? detail : undefined) : detail.slice(0, DETAIL_MAX));
+const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => { const d = detail ? fitted(reason, detail) : undefined; return { id, ok: false, reason, ...(d ? { detail: d } : {}) }; };
 
 export class ChatMover {
   readonly #o: MoverOptions;

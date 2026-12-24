@@ -57,6 +57,20 @@ async function setup() {
 }
 
 describe('the device a chat leaves, whoever started the move', () => {
+  it('a device that lacks the model sends its WHOLE list: 600 models over 4 providers arrive, and the Move window gets them all', async () => {
+    const { A, B } = await setup();
+    const catalog = Array.from({ length: 600 }, (_, i) => ({ id: `vendor-${i % 4}/a-rather-long-model-name-${i}-instruct`, providerId: `provider-${i % 4}`, label: `Vendor ${i % 4}: A Rather Long Model Name ${i} (Instruct)` }));
+    const providers = [0, 1, 2, 3].map((n) => ({ id: `provider-${n}`, label: `Vendor ${n}`, type: 'openrouter', ready: true as const }));
+    bindMoveHost({ hasSession: () => false, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, endSession: async () => ({ windowId: null }), startSession: async () => true, canStart: async () => 'model-missing', offer: async () => ({ providers, catalog: [...catalog] }) });
+    // a list is offered for an assistant chat only, so B is told this one is
+    const rows = B.svc.chats.bind(B.svc); B.svc.chats = async () => (await rows()).map((r) => (r.chatId === CHAT ? { ...r, runtime: 'native' as const } : r));
+    const facts = await new MeshDevicesUi(A.svc).moveFacts({ chatId: CHAT, to: B.svc.status().deviceId });
+    const got = (facts as { facts: { targetRefuses: string; targetModels: { providers: unknown[]; catalog: unknown[] } } }).facts;
+    expect(got.targetRefuses).toBe('model-missing');
+    expect(got.targetModels.providers).toHaveLength(4);
+    expect(got.targetModels.catalog).toEqual(catalog);
+  }, 180_000);
+
   it('PULL: B takes the chat ("Continue here" on B): A\'s own session ends, and A\'s tab becomes a live watch of the chat on B', async () => {
     const { A, B, ended, shown, proxies, bRuns } = await setup();
     await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
