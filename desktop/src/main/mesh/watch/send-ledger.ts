@@ -10,9 +10,15 @@ export class SendLedger {
   readonly #rows = new Map<string, Row>();
   /** A send being taken right now: a repeat of it waits for the answer instead of racing it. */
   readonly #taking = new Map<string, Promise<unknown>>();
-  constructor(private readonly file?: string) {
-    if (!file) return;
-    try { for (const r of JSON.parse(fs.readFileSync(file, 'utf8')) as Row[]) this.#rows.set(r[0], r); } catch { /* benign: no file yet, or unreadable: start empty */ }
+  #loaded: Promise<void> | null = null;
+  #saving: Promise<void> = Promise.resolve();
+  constructor(private readonly file?: string) {}
+  /** Awaited before anything is looked up or taken: what was taken before a restart must be known first. */
+  ready(): Promise<void> {
+    return (this.#loaded ??= (async () => {
+      if (!this.file) return;
+      try { for (const r of JSON.parse(await fs.promises.readFile(this.file, 'utf8')) as Row[]) this.#rows.set(r[0], r); } catch { /* benign: no file yet, or unreadable: start empty */ }
+    })());
   }
   has(chat: string, id: string): boolean { return this.#rows.has(`${chat}\0${id}`); }
   epochOf(chat: string, id: string): string | undefined { return this.#rows.get(`${chat}\0${id}`)?.[2]; }
@@ -20,6 +26,7 @@ export class SendLedger {
   async once<T>(chat: string, send: { id: string; words: unknown; sendEpoch?: string }, take: () => Promise<T>, took: (answer: T) => boolean, repeat: () => T): Promise<T> {
     const key = `${chat}\0${send.id}`;
     const digest = createHash('sha256').update(JSON.stringify(send.words)).digest('hex');
+    await this.ready();
     while (this.#taking.has(key)) await this.#taking.get(key)!.catch(() => undefined); // benign: its own caller is told of the failure; this only orders the two
     // (different words under a used id go on to the app's own handlers, which refuse that by name)
     if (this.#rows.get(key)?.[1] === digest) return repeat();
@@ -27,16 +34,20 @@ export class SendLedger {
     this.#taking.set(key, run);
     try {
       const answer = await run;
-      if (took(answer)) this.add([key, digest, ...(send.sendEpoch ? [send.sendEpoch] as const : [])] as Row);
+      if (took(answer)) await this.add([key, digest, ...(send.sendEpoch ? [send.sendEpoch] as const : [])] as Row);
       return answer;
     } finally { this.#taking.delete(key); }
   }
-  private add(row: Row): void {
+  private add(row: Row): Promise<void> {
     this.#rows.set(row[0], row);
     while (this.#rows.size > MAX) this.#rows.delete(this.#rows.keys().next().value as string);
-    if (!this.file) return;
-    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify([...this.#rows.values()]), { mode: 0o600 });
-    fs.renameSync(`${this.file}.tmp`, this.file);
+    const file = this.file;
+    if (!file) return Promise.resolve();
+    this.#saving = this.#saving.then(async () => {
+      await fs.promises.writeFile(`${file}.tmp`, JSON.stringify([...this.#rows.values()]), { mode: 0o600 });
+      await fs.promises.rename(`${file}.tmp`, file);
+    }).catch(() => undefined); // benign: the message was taken, so the answer must say so; the list in memory still stops a repeat until a restart
+    return this.#saving;
   }
 }
 
@@ -48,6 +59,7 @@ export function withSendLedger<P extends { call(peer: never, version: string, ch
       const chat = chatOf(version);
       const perform = (): Promise<unknown> => base.call(peer, version, channel, payload);
       if (!chat) return perform();
+      await sends.ready();
       const p = payload as Record<string, any>;
       const status = (r: unknown): unknown => (r as { status?: unknown } | null)?.status;
       if (channel === 'session:queue-action' && p.action?.kind === 'enqueue') {
