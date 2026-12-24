@@ -37,6 +37,9 @@ export interface MeshHostAppDeps {
   latestOpen?(conversation: string): Promise<string | undefined>;
   restarting?(conversation: string, on: boolean): void;
   forgetOpen?(conversation: string): void;
+  noteSaid?(sessionId: string, by: string): void;
+  saidOf?(sessionId: string): number;
+  usedSince?(conversation: string, open: string, seen: number, closer: string): Promise<boolean>;
   /** Drop one open (by its token) from the Welcome back offer, the screen that lists chats to reopen after a restart. */
   forgetWelcomeBack?(instance: string): void;
   broadcast(channel: string, payload: unknown): void;
@@ -90,6 +93,9 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     // WHY Welcome back is cleared by open even with no live session: a device that was off when the chat was closed must not offer that open as still open when it comes back.
     instanceOf: (sessionId) => d.instanceOf?.(sessionId) ?? null,
     latestOpen: async (chatId) => (await d.latestOpen?.(chatId.slice(chatId.indexOf(':') + 1))) ?? null,
+    noteSaid: (sessionId, by) => d.noteSaid?.(sessionId, by),
+    saidOf: (sessionId) => d.saidOf?.(sessionId) ?? 0,
+    usedSince: async (chatId, open, seen, closer) => (await d.usedSince?.(chatId.slice(chatId.indexOf(':') + 1), open, seen, closer)) ?? false,
     restarting: (chatId, on) => d.restarting?.(chatId.slice(chatId.indexOf(':') + 1), on),
     forgetOpen: (chatId) => d.forgetOpen?.(chatId.slice(chatId.indexOf(':') + 1)),
     async closeChat(chatId, instances) {

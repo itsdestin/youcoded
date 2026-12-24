@@ -59,7 +59,7 @@ export interface StopBody { version: string }
 export interface OkBody { version: string; hostEntry: string; proto: number; bootId: string; beat: number; beatMs: number; snapId: string; chunks: number }
 export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number }
 export interface SnapBody { version: string; snapId: string; index: number; of: number; json: string }
-export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string }
+export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string; said?: number }
 interface BeatBody { n: number; bootId: string }
 export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string; seen?: string }
 /** The chat's own numbers as the RUNNING device reads them: one bounded JSON text (what the status bar draws). `hostEntry` says whose they are, so a superseded host's numbers are ignored. */
@@ -95,7 +95,7 @@ export function parseBody(kind: string, body: unknown): Body {
       case K_snap: 
         return { version: idText(m.version, 'version'), snapId: idText(m.snapId, 'snapId'), index: asUint(m.index, 'index', MAX_SNAP_CHUNKS), of: asUint(m.of, 'of', MAX_SNAP_CHUNKS), json: jsonText(m.json, 'json', SNAP_CHUNK_CHARS) };
       case K_live: 
-        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json') };
+        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json'), ...(m.said === undefined ? {} : { said: asUint(m.said, 'said') }) };
       case K_beat: return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
       case K_call: 
         return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000), ...(m.seen === undefined ? {} : { seen: asText(m.seen, 'seen', 128) }) };

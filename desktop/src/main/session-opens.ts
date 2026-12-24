@@ -3,18 +3,20 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
-/** Conversation id -> its latest open. `ready` resolves once what was saved before has been read. */
-export interface OpenStore { get(conversation: string): string | undefined; set(conversation: string, open: string): void; delete(conversation: string): void; ready?(): Promise<void> }
+/** A chat's latest open, how many messages a person has sent in it, and the number of the last one each sender sent. */
+export interface OpenRecord { open: string; said: number; by: Record<string, number> }
+/** Conversation id -> its record. `ready` resolves once what was saved before has been read. */
+export interface OpenStore { get(conversation: string): OpenRecord | undefined; set(conversation: string, record: OpenRecord): void; delete(conversation: string): void; ready?(): Promise<void> }
 
 /** Read once, written whole after a change, never blocking the app. `failed` is told: an unwritten record costs a view its "this was closed" answer after a restart, never a chat. */
 export function fileOpenStore(file: () => string, failed: (cause: unknown) => void): OpenStore {
-  const all = new Map<string, string>();
+  const all = new Map<string, OpenRecord>();
   /** Forgotten before the file was read: not to be brought back by it. */
   const gone = new Set<string>();
   const read = (async (): Promise<void> => {
     try {
       // (what was recorded while this was being read is newer than the file)
-      for (const [c, o] of Object.entries(JSON.parse(await fs.promises.readFile(file(), 'utf8')) as Record<string, string>)) if (!all.has(c) && !gone.has(c)) all.set(c, o);
+      for (const [c, o] of Object.entries(JSON.parse(await fs.promises.readFile(file(), 'utf8')) as Record<string, OpenRecord>)) if (!all.has(c) && !gone.has(c)) all.set(c, o);
     } catch (cause) { if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') failed(cause); }
   })();
   /** One write at a time, each of everything known when it starts. */
@@ -26,7 +28,7 @@ export function fileOpenStore(file: () => string, failed: (cause: unknown) => vo
   };
   return {
     get: (c) => all.get(c),
-    set(c, o) { gone.delete(c); if (all.get(c) === o) return; all.set(c, o); save(); },
+    set(c, r) { gone.delete(c); all.set(c, r); save(); },
     delete(c) { gone.add(c); if (all.delete(c)) save(); },
     ready: () => read,
   };
@@ -43,16 +45,28 @@ export function createSessionOpens(conversationOf: (sessionId: string) => string
       const conversation = conversationOf(sessionId);
       let open = live.get(sessionId);
       if (!open) {
-        open = (restarting.has(conversation) ? store.get(conversation) : undefined) ?? randomUUID();
+        open = (restarting.has(conversation) ? store.get(conversation)?.open : undefined) ?? randomUUID();
         live.set(sessionId, open);
       }
-      store.set(conversation, open);
+      if (store.get(conversation)?.open !== open) store.set(conversation, { open, said: 0, by: {} });
       return open;
     },
     peek: (sessionId: string): string | undefined => live.get(sessionId),
     /** The session ended, however it did. The record stays: it is what a later close or message is judged against. */
     ended(sessionId: string): void { live.delete(sessionId); },
-    latest: async (conversation: string): Promise<string | undefined> => { await store.ready?.(); return store.get(conversation); },
+    latest: async (conversation: string): Promise<string | undefined> => { await store.ready?.(); return store.get(conversation)?.open; },
+    /** A person sent this session a message (`by`: the paired device it came from, or this one). Counted in the same step as the send. */
+    said(sessionId: string, by: string): void {
+      const conversation = conversationOf(sessionId); const r = store.get(conversation);
+      if (r && r.open === live.get(sessionId)) store.set(conversation, { open: r.open, said: r.said + 1, by: { ...r.by, [by.slice(0, 16)]: r.said + 1 } });
+    },
+    saidIn(sessionId: string): number { return store.get(conversationOf(sessionId))?.said ?? 0; },
+    /** Did somebody other than `closer` send a message in this open after the `seen`-th? Then a close made without knowing of it does not end the chat. */
+    usedSince: async (conversation: string, open: string, seen: number, closer: string): Promise<boolean> => {
+      await store.ready?.();
+      const r = store.get(conversation);
+      return r?.open === open && Object.entries(r.by).some(([by, n]) => by !== closer && n > seen);
+    },
     restarting(conversation: string, on: boolean): void { if (on) restarting.add(conversation); else restarting.delete(conversation); },
     /** The chat moved to another device: that one keeps its record now. */
     forget(conversation: string): void { store.delete(conversation); },

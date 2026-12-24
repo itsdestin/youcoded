@@ -86,6 +86,10 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       const s = sessionOf(version);
       return s ? `${s.sessionId}|${s.app.instanceOf?.(s.sessionId) ?? ''}` : null;
     },
+    saidOf(version) {
+      const s = sessionOf(version);
+      return s?.app.saidOf?.(s.sessionId);
+    },
     terminal(version) {
       const s = sessionOf(version);
       return s?.app.terminalScreen?.(s.sessionId) ?? null;
@@ -98,7 +102,7 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       // the peer is not known to `open` (the snapshot is the same for every watcher); the app serves it as a remote reader that holds no socket audience
       const reply = (await s.app.open(s.sessionId, { door: 'remote', peer: true, deviceId: '', name: '', audienceId: 0 })) as { ok?: boolean; gone?: boolean };
       // WHY hostSessionId rides along: the events in the snapshot and the live stream name the host's session id; the watching window needs that id to file them under (see OpenReply)
-      return reply && reply.ok === false ? { ok: false, gone: reply.gone === true } : { ok: true, reply: { ...(reply as object), hostSessionId: s.sessionId, ...(s.app.instanceOf?.(s.sessionId) ? { hostInstance: s.app.instanceOf(s.sessionId) } : {}) } };
+      return reply && reply.ok === false ? { ok: false, gone: reply.gone === true } : { ok: true, reply: { ...(reply as object), hostSessionId: s.sessionId, ...(s.app.instanceOf?.(s.sessionId) ? { hostInstance: s.app.instanceOf(s.sessionId), hostSaid: s.app.saidOf?.(s.sessionId) ?? 0 } : {}) } };
     },
     async call(peer, version, channel, payload) {
       const s = sessionOf(version);

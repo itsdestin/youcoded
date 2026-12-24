@@ -979,7 +979,7 @@ export class MeshDevicesUi {
   /** The chat a watched version belongs to (or null): the window knows only the version. */
   chatOfVersion(version: string): string | null { return this.#svc.chatOfVersion(version); }
   /** The person closed this chat: every device closes it (service.userClosedChat). */
-  userClosedChat(chatId: string, open: string): Promise<void> { return this.#svc.userClosedChat(chatId, open); }
+  userClosedChat(chatId: string, open: string, said?: number): Promise<void> { return this.#svc.userClosedChat(chatId, open, said); }
   watchChat(hostDevice: string, version: string, byPerson?: boolean, seen?: string): SessionProxy { return this.#svc.watchChat(hostDevice, version, byPerson, seen); }
   deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {

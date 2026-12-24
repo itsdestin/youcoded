@@ -8,11 +8,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
 import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
-import { bindMeshHost, bindMeshWatcher, type MeshHostApp } from '../../src/main/mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, notifyPublish, type MeshHostApp } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { makeMeshHostApp } from '../../src/main/mesh-host-app';
 import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
-import { createSessionOpens, fileOpenStore } from '../../src/main/session-opens';
+import { createSessionOpens, fileOpenStore, type OpenRecord } from '../../src/main/session-opens';
 import { ccProjectSlug, nativeStoreSlug } from '../../src/main/slug-encoding';
 import { deviceNow, onDevice, tagDevices } from './random-moves-sim';
 import { serviceWorld, type SDev } from './service-world';
@@ -31,7 +31,7 @@ const gate = (): Gate => { let open!: () => void; const wait = new Promise<void>
 /** The app on A: sessions by id; a Claude Code session has its own id and learns its chat's only when the program reports in. */
 function appOnA(dir: string, kind: Kind) {
   const sessions = new Map<string, { conversation: string; hooked: boolean }>();
-  const disk = new Map<string, string>();   // the record session-opens keeps: it outlives the app
+  const disk = new Map<string, OpenRecord>();   // the record session-opens keeps: it outlives the app
   const makeOpens = () => createSessionOpens((s) => sessions.get(s)?.conversation ?? s, { get: (c) => disk.get(c), set: (c, o) => { disk.set(c, o); }, delete: (c) => { disk.delete(c); } });
   let opens = makeOpens();
   const gates: { preparing?: Gate; starting?: Gate } = {};
@@ -46,9 +46,10 @@ function appOnA(dir: string, kind: Kind) {
     claudeIdOf: (id) => { const s = sessions.get(id); return s?.hooked ? s.conversation : undefined; },
     claudePairs: () => new Map([...sessions].filter(([, s]) => s.hooked).map(([id, s]) => [id, s.conversation])).entries(),
     resuming: () => [...sessions].map(([id, s]) => [id, s.conversation] as const),
-    runtime: () => undefined as never, destroySession: destroy, instanceOf: (id) => opens.instanceOf(id), latestOpen: (c) => opens.latest(c), restarting: (c, on) => opens.restarting(c, on), forgetOpen: (c) => opens.forget(c), broadcast: () => {},
+    runtime: () => undefined as never, destroySession: destroy, instanceOf: (id) => opens.instanceOf(id), noteSaid: (id, by) => opens.said(id, by), saidOf: (id) => opens.saidIn(id), usedSince: (c, o, n, by) => opens.usedSince(c, o, n, by), latestOpen: (c) => opens.latest(c), restarting: (c, on) => opens.restarting(c, on), forgetOpen: (c) => opens.forget(c), broadcast: () => {},
   });
-  const app: MeshHostApp = { ...hostApp, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }) };
+  const app: MeshHostApp = { ...hostApp, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async (peer, channel) => { if (channel === 'native:send') hostApp.noteSaid!(current(), peer.deviceId); return { status: 'accepted' }; } };
+  const current = (): string => [...sessions.keys()][0];
   const move = makeMoveHost({
     claudeSignIn: async () => 'signed-in', antigravityRefusal: async () => null,
     modelsFor: async () => ({ provider: kind === 'claude-code' ? 'claude' : kind, claudeAliases: ['sonnet'], providerLabels: {}, binding: null, native: [{ providerId: 'p', modelId: 'm-1', label: 'One' }] }),
@@ -67,6 +68,8 @@ function appOnA(dir: string, kind: Kind) {
   } as unknown as MoveHostDeps);
   return {
     sessions, gates, app, move, start, destroy,
+    /** The person on A types a message there. */
+    say(): void { hostApp.noteSaid!(current(), 'here'); },
     /** The app is quit and started again: no session is left, the record on disk is. */
     restart(): void { sessions.clear(); opens = makeOpens(); },
     /** The program dies by itself: the session ends without anybody closing it. */
@@ -89,7 +92,7 @@ async function setup(kind: Kind) {
   const id = randomUUID(); const chat = `${kind}:${id}`;
   const folder = path.join(dev.A.dir, 'p'); fs.mkdirSync(folder, { recursive: true });
   const a = appOnA(folder, kind);
-  bindMeshHost({ ...a.app, sessionIdForChat: (c: string) => (deviceNow() === 'A' ? a.app.sessionIdForChat(c) : null), chatIdForSession: (s: string) => (deviceNow() === 'A' ? a.app.chatIdForSession(s) : null), closeChat: async (c: string, i: readonly string[]) => { if (deviceNow() === 'A') await a.app.closeChat!(c, i); }, latestOpen: async (c: string) => (deviceNow() === 'A' ? a.app.latestOpen!(c) : null), restarting: (c: string, on: boolean) => { if (deviceNow() === 'A') a.app.restarting!(c, on); }, forgetOpen: (c: string) => { if (deviceNow() === 'A') a.app.forgetOpen!(c); } } as never);
+  bindMeshHost({ ...a.app, sessionIdForChat: (c: string) => (deviceNow() === 'A' ? a.app.sessionIdForChat(c) : null), chatIdForSession: (s: string) => (deviceNow() === 'A' ? a.app.chatIdForSession(s) : null), closeChat: async (c: string, i: readonly string[]) => { if (deviceNow() === 'A') await a.app.closeChat!(c, i); }, latestOpen: async (c: string) => (deviceNow() === 'A' ? a.app.latestOpen!(c) : null), usedSince: async (c: string, o: string, n: number, by: string) => deviceNow() === 'A' && a.app.usedSince!(c, o, n, by), saidOf: (s: string) => a.app.saidOf!(s), noteSaid: (s: string, by: string) => a.app.noteSaid!(s, by), restarting: (c: string, on: boolean) => { if (deviceNow() === 'A') a.app.restarting!(c, on); }, forgetOpen: (c: string) => { if (deviceNow() === 'A') a.app.forgetOpen!(c); } } as never);
   bindMoveHost(a.move);
   await onDevice('A', () => dev.A.svc.createSet()); await W.pair('A', 'B');
   await W.until(() => ['A', 'B'].every((d) => dev[d].svc.status().rosterCount >= 3), 'both know both', 60_000);
@@ -113,7 +116,10 @@ async function setup(kind: Kind) {
     expect(shown.ok).toBe(true);
     return { proxy, tab: shown.ok ? shown.sessionId : '' };
   };
-  return { dev, a, chat, id, first, rc, on, watch, version: () => version };
+  let seq = 0;
+  /** A numbered event of the running chat reaches whoever watches it (its reply streaming). */
+  const hear = async (): Promise<void> => { await onDevice('A', async () => { notifyPublish(a.running()[0], ++seq, { type: 'transcript:event', payload: { type: 'assistant-text', seq } }); }); };
+  return { dev, a, chat, id, first, rc, on, watch, hear, version: () => version };
 }
 
 const CASES = (['claude-code', 'native', 'antigravity'] as const).flatMap((kind) => (['watcher', 'running side'] as const).flatMap((from) => (['before', 'preparing', 'starting', 'after'] as const)
@@ -121,13 +127,22 @@ const CASES = (['claude-code', 'native', 'antigravity'] as const).flatMap((kind)
   .filter((when) => !(from === 'running side' && (when === 'before' || when === 'preparing'))).map((when) => ({ kind, from, when }))));
 
 // ONE RULE, every order of things. A runs the chat, B watches it (its view shows the first open). `runs`: a program is up on A afterwards. `tab`: B still has a tab of the chat.
-type Do = 'crash' | 'restart A' | 'resume on A' | 'close on A' | 'close on B' | 'B sleeps' | 'B wakes' | 'B sends' | 'B opens from the list' | 'B looks by itself';
+type Do = 'A sends' | 'B closes as A sends' | 'B sees A reply' | 'crash' | 'restart A' | 'resume on A' | 'close on A' | 'close on B' | 'B sleeps' | 'B wakes' | 'B sends' | 'B opens from the list' | 'B looks by itself';
 const TABLE: Array<[string, Do[], { runs: boolean; tab: boolean }]> = [
   ['a crash nobody closed keeps the tab and starts nothing', ['crash'], { runs: false, tab: true }],
   ['…and a view that slept through it starts nothing', ['B sleeps', 'crash', 'B wakes'], { runs: false, tab: true }],
   ['…nor after the app on A was restarted', ['B sleeps', 'restart A', 'B wakes'], { runs: false, tab: true }],
   ['…and the next message starts it', ['crash', 'B sends'], { runs: true, tab: true }],
   ['…also after the app on A was restarted', ['restart A', 'B sends'], { runs: true, tab: true }],
+  // a chat somebody is using never disappears by itself: a close made without knowing of their message ends nothing
+  ['closed on B while out of reach, used on A meanwhile: A keeps it, B\'s tab stays closed', ['B sleeps', 'close on B', 'A sends', 'B wakes'], { runs: true, tab: false }],
+  ['…used on A before B\'s close was pressed, unseen by B', ['B sleeps', 'A sends', 'close on B', 'B wakes'], { runs: true, tab: false }],
+  ['…used after a crash and a restart there', ['B sleeps', 'close on B', 'crash', 'resume on A', 'A sends', 'B wakes'], { runs: true, tab: false }],
+  ['…used after the app on A restarted and a message there started it', ['B sleeps', 'close on B', 'restart A', 'resume on A', 'A sends', 'B wakes'], { runs: true, tab: false }],
+  ['a message typed on A just as B closes wins', ['B closes as A sends'], { runs: true, tab: false }],
+  ['what B saw before closing does not hold it open', ['A sends', 'B sees A reply', 'close on B'], { runs: false, tab: false }],
+  ['B\'s own message never holds it open', ['B sends', 'close on B'], { runs: false, tab: false }],
+  ['closed on A while B slept, then used again after a reopen: B\'s view of the closed open goes', ['B sleeps', 'close on A', 'resume on A', 'A sends', 'B wakes'], { runs: true, tab: false }],
   ['closed on A: the tab goes and nothing starts', ['close on A', 'B sends'], { runs: false, tab: false }],
   ['closed on A while B slept: the message typed on waking starts nothing', ['B sleeps', 'close on A', 'B wakes', 'B sends'], { runs: false, tab: false }],
   ['closed on B: A ends it', ['close on B'], { runs: false, tab: false }],
@@ -153,7 +168,7 @@ it('the latest open of a chat is kept across a restart of the app', async () => 
   const failed: unknown[] = [];
   const one = createSessionOpens((s) => s, fileOpenStore(file, (e) => failed.push(e)));
   const open = one.instanceOf('chat-1'); one.instanceOf('chat-2'); one.forget('chat-2');
-  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': open }));
+  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': { open, said: 0, by: {} } }));
   const two = createSessionOpens((s) => s, fileOpenStore(file, (e) => failed.push(e)));
   expect(await two.latest('chat-1')).toBe(open);
   two.restarting('chat-1', true); expect(two.instanceOf('chat-1')).toBe(open);   // a restart by a message
@@ -175,8 +190,14 @@ describe('open, close, crash, restart, sleep: one rule', () => {
         else if (step === 'restart A') x.a.restart();
         else if (step === 'resume on A') x.a.start(x.id, true);
         else if (step === 'close on A') { const open = x.a.app.instanceOf!(up)!; await x.a.destroy(up); await x.on('A', () => x.dev.A.svc.userClosedChat(x.chat, open)); }
+        else if (step === 'A sends') { if (x.a.running().length) x.a.say(); }
+        else if (step === 'B sees A reply') await x.hear();
         // (ipc/session.ts closeSession on a watched tab)
-        else if (step === 'close on B') { const open = x.rc.instanceOf(view.tab)!; x.rc.close(view.tab); await onDevice('B', () => x.dev.B.svc.userClosedChat(x.chat, open)); }
+        else if (step === 'close on B' || step === 'B closes as A sends') {
+          const open = x.rc.instanceOf(view.tab)!; const said = x.rc.saidOf(view.tab); x.rc.close(view.tab);
+          if (step === 'B closes as A sends') x.a.say();
+          await onDevice('B', () => x.dev.B.svc.userClosedChat(x.chat, open, said));
+        }
         else if (step === 'B sleeps') carrier.setOnline(false);
         else if (step === 'B wakes') carrier.setOnline(true);
         else if (step === 'B sends') { if (x.rc.owns(view.tab)) void onDevice('B', () => view.proxy.nativeSend('again', [], randomUUID())).catch(() => undefined); }

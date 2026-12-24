@@ -174,6 +174,9 @@ export class SessionProxy {
   remember(seen: string | undefined): void { this.#seen = seen ?? this.#seen; }
   /** A person's opening, not yet answered. Spent by the first answer: a later ask of this view speaks only of what it saw. */
   wake = false;
+  /** How many messages a person had sent in the open this view shows, as far as it has seen. A close from this view carries it. */
+  #said = 0;
+  get said(): number { return this.#said; }
   /** The running device said what this view shows was closed by a person: the tab closes. */
   chatClosed = false;
   #asking(): { seen?: string; wake?: true } { return { ...this.#saw(), ...(this.wake ? { wake: true as const } : {}) }; }
@@ -228,7 +231,10 @@ export class SessionProxy {
     if (!reply.ok) { this.set('gone'); return; }
     this.#n = reply.headSeq;
     this.#hostSessionId = reply.hostSessionId ?? this.#hostSessionId;
-    this.#seen = (reply as { hostInstance?: string }).hostInstance ?? this.#seen;
+    const shows = reply as { hostInstance?: string; hostSaid?: number };
+    if (shows.hostInstance !== undefined && shows.hostInstance !== this.#seen) this.#said = 0;
+    this.#seen = shows.hostInstance ?? this.#seen;
+    this.#said = Math.max(this.#said, shows.hostSaid ?? 0);
     this.wake = false;
     this.set('live');
     // a fresh fill (the host came back): it has forgotten who was looking
@@ -244,6 +250,7 @@ export class SessionProxy {
     let payload: unknown;
     try { payload = JSON.parse(b.json); } catch { this.#o.log?.('live-bad-json'); this.ask(); return; }
     this.#n = b.n;
+    this.#said = Math.max(this.#said, b.said ?? 0);
     for (const l of [...this.#listeners]) l.onPush?.({ type: b.type, payload });
   }
   onStatus(b: StatusBody): void {
@@ -298,10 +305,7 @@ export class SessionProxy {
   }
   onBeat(b: { n: number; bootId: string }): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;
-    // (a long silence that ends without the beat watch having noticed: a sleeping computer. What was shown may be long closed, so it asks again)
-    const slept = this.#state === 'live' && this.#c.clock.now() - this.#lastBeatAt > (this.#o.missBeats ?? 3) * this.#beatMs;
     this.#lastBeatAt = this.#c.clock.now();
-    if (slept) this.ask();
     if (this.#bootId !== null && b.bootId !== this.#bootId) { this.#bootId = b.bootId; this.ask(); return; } // the host restarted: fill again
     this.#lastBeat = b.n;
     if (this.#state === 'host-offline') this.ask();                                                          // it is back: events may have been missed, so refill

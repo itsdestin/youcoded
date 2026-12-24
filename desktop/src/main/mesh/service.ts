@@ -289,6 +289,12 @@ const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 /** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
 const SIDE_CATCH_UP_MS = 10_000;
 const CLOSED_PREFIX = 'closed:';
+/** `closed:<open>`, or from a view `closed:<open>:<messages it had seen>:<its device>`. */
+interface CloseMark { open: string; said?: number; by?: string }
+function closeMark(name: string): CloseMark {
+  const [open, said, by] = name.slice(CLOSED_PREFIX.length).split(':');
+  return said === undefined ? { open } : { open, said: Number(said), by };
+}
 const UNTOUCHED_LOOK_MS = 5_000;
 export interface DeviceNotice {
   key: string; kind: 'added' | 'removed' | 'removed-here' | 'followed'; device: string; name: string; by: string; byName: string;
@@ -1374,15 +1380,21 @@ export class MeshService {
     // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
     // that was closed, so a chat started again since (a resume, a move, "Continue here"), or a close that arrives late, can never end a newer session. It is checked on every change and on start, so a device that was off
     // applies it when it is back, with the same rule. A mark that matches nothing running does nothing.
-    const opens = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n.slice(CLOSED_PREFIX.length));
+    const marks = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n);
     // WHY once per mark (live review: every control change logged and acted again): a mark already handled in this run is skipped; a restart handles it once more, which is the rule above
-    const fresh = opens.filter((o) => !this.#marksHandled.has(`${chat}|${o}`));
+    const fresh = marks.filter((n) => !this.#marksHandled.has(`${chat}|${n}`));
     if (fresh.length > 0) {
-      for (const o of fresh) this.#marksHandled.add(`${chat}|${o}`);
+      for (const n of fresh) this.#marksHandled.add(`${chat}|${n}`);
       this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: fresh.length });
-      await meshHost()?.closeChat?.(chat, fresh);
-      meshWatcher()?.closeChat?.(chat, fresh);
+      const opens: string[] = [];
+      for (const n of fresh) { const m = closeMark(n); if (await this.usedSince(chat, m)) this.o.log('close-mark-void', { chat: chat.slice(-8), open: m.open.slice(0, 8) }); else opens.push(m.open); }
+      if (opens.length === 0) return;
+      await meshHost()?.closeChat?.(chat, opens);
+      meshWatcher()?.closeChat?.(chat, opens);
       this.closedByPerson(chat);
+      // the running computer is the judge, so it tells the views of the chat (one that slept through it asks on waking and is told then)
+      const latest = await meshHost()?.latestOpen?.(chat);
+      if (meshHost()?.sessionIdForChat(chat) == null && latest && opens.includes(latest)) this.#watching?.router.sayClosed((v) => this.chatOfVersion(v) === chat);
     }
   }
   /** May a session of this chat that is open here still take messages? A chat has ONE device: once the copies are compared, every other one asks first.
@@ -1398,7 +1410,7 @@ export class MeshService {
     if (elsewhere || (moved && needsContinue(mv))) this.#shut.add(chat); else this.#shut.delete(chat);
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
-  async userClosedChat(chat: string, open: string): Promise<void> { this.#closedHere.add(`${chat}|${open}`); this.closedByPerson(chat); await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
+  async userClosedChat(chat: string, open: string, /** closed from a view: how far it had seen (mesh/watch/proxy.ts `said`) */ said?: number): Promise<void> { if (said === undefined) this.#closedHere.add(`${chat}|${open}`); this.closedByPerson(chat); await this.flagChat(chat, said === undefined ? `${CLOSED_PREFIX}${open}` : `${CLOSED_PREFIX}${open}:${said}:${toHex(this.id.deviceId).slice(0, 16)}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
   /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
    *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
   async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
@@ -2132,14 +2144,19 @@ export class MeshService {
   }
 
   /**
-   * Did a person close this open? True from the moment they press, and from the control log on disk (so it holds right after a restart, before the marks are read again).
+   * Did a person close this open? True from the moment they press here, and from the control log on disk (so it holds right after a restart, before the marks are read again).
    * With meshHost().latestOpen this is all there is to know about a chat: see session-opens.ts.
    */
   async isOpenClosed(chat: string, open: string | null | undefined): Promise<boolean> {
     if (!open) return false;
-    if (this.#closedHere.has(`${chat}|${open}`) || this.#marksHandled.has(`${chat}|${open}`)) return true;
-    return !!(await this.#hostChange?.decision(chat))?.control.flags[`${CLOSED_PREFIX}${open}`];
+    if (this.#closedHere.has(`${chat}|${open}`)) return true;
+    for (const [name, on] of Object.entries((await this.#hostChange?.decision(chat))?.control.flags ?? {})) {
+      if (on && name.startsWith(CLOSED_PREFIX) && closeMark(name).open === open && !(await this.usedSince(chat, closeMark(name)))) return true;
+    }
+    return false;
   }
+  /** Was this close made without knowing of a message somebody else has since sent here? Then it ends nothing: a chat in use never disappears by itself. */
+  private async usedSince(chat: string, m: CloseMark): Promise<boolean> { return m.said !== undefined && !!(await meshHost()?.usedSince?.(chat, m.open, m.said, m.by ?? '')); }
   readonly #closedHere = new Set<string>();
   /** A person closed this chat, here or on any device (told on every device that learns of it). */
   private closedByPerson(_chat: string): void {}

@@ -34,6 +34,8 @@ export interface HostSessionPort {
   hostEntryOf(version: string): string | null;
   /** Which running session serves this chat now (a new one after any restart, same id or not), or null when none runs. Absent = never changes. */
   openKeyOf?(version: string): string | null;
+  /** How many messages a person has sent in the open that is running. */
+  saidOf?(version: string): number | undefined;
   /** The snapshot a watcher is filled from (the OpenReply of session-open.ts, as plain data). */
   open(version: string, seen?: string, wake?: boolean, old?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
   /** The chat's terminal screen as drawn, or null when it has none here. `gen` only moves when the screen may have changed. Absent = no terminal is shown to others. */
@@ -157,6 +159,14 @@ export class SessionRouter {
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
   dropDevice(deviceHex: string): void { this.#terms.forgetDevice(deviceHex); for (const set of [...this.#watchers.values(), ...this.#waiting.values()]) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
   private dropUpload(key: string): void { this.#uploads.get(key)?.timer?.cancel(); this.#uploads.delete(key); }
+  /** A person closed this chat and no program of it is left: every view of it is told, so its tab closes. */
+  sayClosed(isThisChat: (version: string) => boolean): void {
+    for (const version of new Set([...this.#watchers.keys(), ...this.#waiting.keys()])) {
+      if (!isThisChat(version)) continue;
+      for (const d of new Set([...(this.#watchers.get(version) ?? []), ...(this.#waiting.get(version) ?? [])])) this.send(d, K.no, { version, reason: 'closed' } satisfies NoBody);
+      this.#watchers.delete(version); this.#waiting.delete(version); this.#served.delete(version);
+    }
+  }
   chatMoved(version: string): void {
     this.#served.delete(version); this.#waiting.delete(version);
     const set = this.#watchers.get(version);
@@ -183,7 +193,8 @@ export class SessionRouter {
     if (!set || set.size === 0 || !hostEntry) return;
     const json = JSON.stringify(push.payload ?? null);
     if (json.length > MAX_EVENT_JSON) { this.log('live-event-too-big', { n: seq }); return; }
-    for (const d of set) this.send(d, K.live, { version, hostEntry, n: seq, type: push.type, json });
+    const said = this.#o.port.saidOf?.(version);
+    for (const d of set) this.send(d, K.live, { version, hostEntry, n: seq, type: push.type, json, ...(said === undefined ? {} : { said }) });
   }
 
   /** Link frames of the watching kinds come here (the service calls this from its onFrame for group "live"). Returns false for a kind that is not ours. */

@@ -1653,7 +1653,7 @@ export function registerIpcHandlers(
     claudeIdOf: (id) => sessionIdMap.get(id) ?? chosenConversationIds.get(id),
     claudePairs: () => new Map([...chosenConversationIds, ...sessionIdMap]).entries(),
     resuming: () => sessionManager.listSessions().flatMap((i) => (i.status !== 'destroyed' && isClaudeCode(i.provider) && i.resumeSessionId ? [[i.id, i.resumeSessionId] as const] : [])),
-    latestOpen: opens.latest, restarting: opens.restarting, forgetOpen: opens.forget,
+    latestOpen: opens.latest, restarting: opens.restarting, forgetOpen: opens.forget, noteSaid: opens.said, saidOf: opens.saidIn, usedSince: opens.usedSince,
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     terminalScreen: (id) => screens.styledScreen(id),
     runtime: () => runtime,

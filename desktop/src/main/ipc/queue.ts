@@ -17,6 +17,7 @@ const request = z.object({ sessionId: id, action: z.discriminatedUnion('kind', [
 // The actions that change what a moving chat does next: a new message, and clear, send-now and remove (send-now would start a reply while the move is deciding).
 const HELD_WHILE_MOVING = new Set(['enqueue', 'clear', 'send-now', 'remove']);
 export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, kind: 'handle', peerAllowed: true, scope: 'session',
+  personSaid: (p) => p?.action?.kind === 'enqueue',
  // A watched chat: the whole action goes to the device running it. This device has no session of that id, so the local queue would answer "unavailable" and the screen would type into a terminal that does not exist.
  watched: (value) => { const p = request.safeParse(value); return p.success ? ifWatched(p.data.sessionId, (w, id) => w.queueAction(id, p.data.action as ConversationQueueAction)) : undefined; },
  // retryable: the text stays in the box

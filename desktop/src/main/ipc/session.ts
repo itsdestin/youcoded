@@ -34,6 +34,9 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { remoteChats, PHONE_VIEW } from '../mesh-remote-chats';
 import { forwarded, ifWatched, meshMoveHold, movingWords, watchFailureText } from './watched';
+
+/** A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not. */
+const isSubmittedLine = (text: unknown): boolean => typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text);
 export { meshMoveHold, movingWords };
 import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
@@ -140,6 +143,7 @@ async function closeSession(sessionId: string, userClose: boolean, only?: 'view'
   const watchedVersion = watched ? w!.versionOf(sessionId) : null;
   const chat = !ui ? null : watchedVersion ? ui.chatOfVersion(watchedVersion) : meshHost()?.chatIdForSession(sessionId) ?? null;
   const instance = !ui ? null : watched ? w!.instanceOf(sessionId) : meshHost()?.instanceOf?.(sessionId) ?? null;
+  const said = watched ? w!.saidOf?.(sessionId) : undefined;   // (read before the view is closed)
   let closed: boolean;
   // WHY (review): a watch tab whose open is not known would close without telling anyone, and the chat would stay open on the device running it. The running device is asked to close its current open itself.
   if (watched && ui && chat && !instance) {
@@ -152,7 +156,7 @@ async function closeSession(sessionId: string, userClose: boolean, only?: 'view'
   if (watched) { w!.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
   // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
   log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);
-  if (closed && ui && chat && instance) await ui.userClosedChat(chat, instance).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
+  if (closed && ui && chat && instance) await ui.userClosedChat(chat, instance, said).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
   return closed;
 }
 
@@ -354,6 +358,7 @@ const sessionEntries: MainChannelDef[] = [
   // WHY a separate channel: terminal keys and plan/menu answers must never be inferred as chat controls.
   defineChannel({
     name: IPC.SESSION_CLAUDE_CONTROL, kind: 'handle', peerAllowed: true, scope: 'session',
+    personSaid: (p) => p?.request?.kind === 'send-text' || p?.request?.kind === 'command',
     // typed text and stop go to the device running a watched chat (an unsupported request falls through to the refusal below)
     watched: (p) => (isControl(p) ? ifWatched(p.sessionId, (w, id) => w.control(id, p.request)) : undefined),
     // A moving chat takes no NEW message (mesh/move-chat.ts hold): every kind, so /compact, /clear and a model change are held too; Stop is never held.
@@ -399,6 +404,7 @@ const sessionEntries: MainChannelDef[] = [
   // Older screens still send `notice`; it is ignored.
   defineChannel({
     name: IPC.SESSION_INPUT, kind: 'on',
+    personSaid: (p) => isSubmittedLine(p.text),
     // M7: typing into the terminal of a chat that is being moved away is held too (it would feed the session that is about to end). A lone Escape or Ctrl-C still goes through; there is nowhere to show a message, so the keys are simply not sent.
     holdWhileMoving: { when: (p) => typeof p.text === 'string' && /[^\x00-\x1f]|\r|\n/.test(p.text), answer: () => undefined },
     handler: ({ sessionId, text, sendId }, ctx) => {
@@ -412,8 +418,7 @@ const sessionEntries: MainChannelDef[] = [
           const screens = o.screens;
           o.liveFacts?.noteModeStepped(sessionId, () => (!screens || screens.queueInputBlock(sessionId) !== null ? { covered: true, screen: null } : { covered: false, screen: screens.visibleScreen(sessionId) }));
         }
-        // A submitted line counts as a message; a bare prompt answer (Enter, a number, y/n) does not.
-        if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) { noteMilestone('first_message'); ctx.runtime?.records?.noteInputTaken?.(sessionId); /* WHY (run 19): taken but not yet a user line: a move must wait for it */ }
+        if (isSubmittedLine(text)) { noteMilestone('first_message'); ctx.runtime?.records?.noteInputTaken?.(sessionId); /* WHY (run 19): taken but not yet a user line: a move must wait for it */ }
         o.screens?.noteInput(sessionId, text);
         // Recorded so a phone that lost its connection can learn the send arrived.
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);
