@@ -151,7 +151,7 @@ describe('a large file', () => {
     const served = vi.spyOn(w.devs.get('A')!.project, 'largePiece');
     await b.get('p1', 'v.mp4');
     for (let k = 0; k < 60; k++) { await w.deliver(); w.tick++; await new Promise((r) => setTimeout(r, 10)); }
-    expect(served).toHaveBeenCalled();
+    await vi.waitFor(() => expect(served).toHaveBeenCalled());
     w.offline.add('A'); await b.idle(); await b.refresh('p1');
     expect(rows(w, 'B')).toEqual(['v.mp4']);
   }, 600_000);

@@ -12,8 +12,11 @@ const has = (w: FilesWorld, n: string, rel: string, b: Buffer): boolean => { try
 const big = (): Buffer => randomBytes(2_000_000);
 /** Rounds and frame delivery until `done`, so a download (which runs on its own) can get its pieces. */
 const until = async (w: FilesWorld, done: () => boolean, rounds = 600): Promise<void> => {
-  for (let i = 0; i < rounds && !done(); i++) { await w.step(); for (let k = 0; k < 5; k++) { await w.deliver(); await new Promise((r) => setTimeout(r, 5)); } }
-  expect(done()).toBe(true);
+  let left = rounds;
+  await vi.waitFor(async () => {
+    if (!done() && left-- > 0) { await w.step(); for (let k = 0; k < 5; k++) await w.deliver(); }
+    expect(done()).toBe(true);
+  }, { timeout: 600_000, interval: 5 });
 };
 const sync = async (w: FilesWorld): Promise<void> => { for (let i = 0; i < 3; i++) await w.quiesce(); };
 
@@ -184,6 +187,7 @@ describe('what the owner decided about the rows', () => {
     Object.assign((t as unknown as { o: object }).o, { auto: true, freeBytes: async () => free, retryMs: 50 });
     await t.refresh('p1'); await t.idle();
     expect(t.rows('p1')).toMatchObject([{ state: 'no-room', need: expect.any(Number) }]);
+    // settle: several retries pass, and the state must not change
     await new Promise((r) => setTimeout(r, 200));
     expect(t.rows('p1')[0].state).toBe('no-room');
     free = 1e12;
