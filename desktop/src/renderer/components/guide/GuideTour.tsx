@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import GuideBubble, { type GuideBubbleButton } from './GuideBubble';
 import GuideRing, { findGuideAnchor } from './GuideRing';
 import { useGuideAdvance } from './guide-events';
+import { useTourHeld, useGuideAtTop } from './guide-hold';
 import { GUIDE_STOPS, type GuideAction, type GuideScreen, type GuideStop } from './guide-stops';
 import { ScreenMark } from '../../shoot-mode';
 import { takeTourStart } from './guide-state';
@@ -23,11 +24,13 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
   const [index, setIndex] = useState(() => { const at = takeTourStart(); return Math.max(0, at ? stops.findIndex((s) => s.id === at) : 0); });
   const stop = stops[index];
   const narrow = useNarrowViewport();
+  const held = useTourHeld();
+  const dockTop = useGuideAtTop();
   const last = index === stops.length - 1;
 
   // `escKey` re-registers Escape in the same update that opens the screen (see TourEscape).
   const [escKey, setEscKey] = useState(0);
-  useEffect(() => { if (stop) { onOpenScreen(stop.screen); setEscKey((k) => k + 1); } }, [stop, onOpenScreen]);
+  useEffect(() => { if (stop && !held) { onOpenScreen(stop.screen); setEscKey((k) => k + 1); } }, [stop, held, onOpenScreen]);
 
   // "Do it now" only while its control is on screen. Polled: it arrives with the screen's
   // transition. The same poll picks `text` or `textWhenMissing`.
@@ -44,6 +47,17 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
     return () => clearInterval(t);
   }, [actionAnchor, stop]);
 
+  // Asked on arriving at a stop that words it differently, so a download that has since finished says so.
+  const [download, setDownload] = useState<string | null>(null);
+  useEffect(() => {
+    if (!stop?.textWhileDownloading) return;
+    let alive = true;
+    void Promise.resolve(window.claude?.firstRun?.localDownload?.())
+      .then((s) => { if (alive) setDownload(s?.state ?? null); })
+      .catch(() => { /* benign: keeps the usual sentence */ });
+    return () => { alive = false; };
+  }, [stop]);
+
   useGuideAdvance(useCallback(() => {
     if (stop?.screen === 'welcome-form' && index < stops.length - 1) setIndex(index + 1);
   }, [stop, index, stops.length]));
@@ -54,7 +68,8 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
     findGuideAnchor(action.anchor)?.click();
   }, [onMarketplace]);
 
-  if (!stop) return null;
+  // Held, not closed: the tour keeps its place and carries on.
+  if (!stop || held) return null;
 
   const buttons: GuideBubbleButton[] = [];
   if (index > 0) buttons.push({ label: 'Back', onClick: () => setIndex(index - 1) });
@@ -68,8 +83,10 @@ export default function GuideTour({ stops = GUIDE_STOPS, onOpenScreen, onExit, o
     <>
       <TourEscape key={escKey} onSkip={onExit} />
       {stop.anchor && <GuideRing anchor={stop.anchor} />}
-      <GuideBubble eyebrow={`${index + 1} of ${stops.length}`} buttons={buttons} pose={stop.pose} label="Tour" atTop={narrow && stop.screen === 'welcome-form'} onClose={() => onExit(false, true)}>
-        {!anchorPresent && stop.textWhenMissing ? stop.textWhenMissing : stop.text}
+      <GuideBubble eyebrow={`${index + 1} of ${stops.length}`} buttons={buttons} pose={stop.pose} label="Tour" atTop={(narrow && stop.screen === 'welcome-form') || (dockTop && (stop.screen === 'welcome' || stop.screen === 'welcome-form'))} onClose={() => onExit(false, true)}>
+        {(download === 'downloading' || download === 'finishing') && stop.textWhileDownloading ? stop.textWhileDownloading
+          : download === 'stopped' && stop.textWhenDownloadStopped ? stop.textWhenDownloadStopped
+          : !anchorPresent && stop.textWhenMissing ? stop.textWhenMissing : stop.text}
         <ScreenMark name={`tour/${stop.id}`} />
       </GuideBubble>
     </>

@@ -11,7 +11,7 @@ import { isClaudeCode } from '../../shared/session-capabilities';
 import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft, recoveryDraftIds, writeRecoveryDraft } from './draft-recovery';
 
 // lastUsedModel is shown on the status bar before the chat is continued.
-export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider' | 'lastUsedModel'>;
+export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider' | 'lastUsedModel' | 'missingProject' | 'notSyncedYet'>;
 
 const PAST_PREFIX = 'past:';
 /** The renderer-only tab a past chat is read in. */

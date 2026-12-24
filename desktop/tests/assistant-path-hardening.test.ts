@@ -70,6 +70,8 @@ describe('the assistant refuses the same app secret files the phone door refuses
     '.config/youcoded/marketplace-auth.json', '.config/youcoded/github-token.json', '.config/youcoded/page-connections.json',
     '.config/youcoded/search-providers.json', '.claude/youcoded-remote.json', '.claude/youcoded-remote.dev.json',
     '.claude/.remote-devices.json', '.config/youcoded/.remote-tokens.json',
+    // Either one hands out saved connection keys while the app runs.
+    '.config/youcoded/connection-keys/youcoded-key-handout.json', '.config/youcoded/connection-keys/youcoded-key-helper.cjs',
   ])('denies ~/%s', (rel) => { expect(isCredentialPath(at(rel), home)).toBe(true); });
 
   it('every app secret file the phone list names is also on the assistant list (one shared list)', () => {

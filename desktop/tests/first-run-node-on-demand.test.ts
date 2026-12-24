@@ -26,7 +26,7 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 }));
 
 import * as prereq from '../src/main/prerequisite-installer';
-import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS } from '../src/main/first-run';
+import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS, flushFirstRunWrites } from '../src/main/first-run';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-node-test-home-${process.pid}`);
 const m = vi.mocked(prereq);
@@ -83,7 +83,7 @@ describe('"Log in with Claude" installs Node.js first', () => {
     const order: string[] = [];
     m.ensureNode.mockImplementation(async () => { order.push('node'); return { success: true }; });
     m.installClaude.mockImplementation(async () => { order.push('claude'); return { success: true }; });
-    m.startOAuthLogin.mockReturnValue({ url: null, kill: vi.fn(), waitForUrl: async () => null } as never);
+    m.startOAuthLogin.mockReturnValue({ url: null, kill: vi.fn(), onExit: vi.fn(), waitForUrl: async () => null } as never);
 
     const fr = new FirstRunManager();
     fr.forceStep('AUTHENTICATE');
@@ -108,6 +108,23 @@ describe('"Log in with Claude" installs Node.js first', () => {
   });
 });
 
+describe('"Log in with Claude" Cancel while Node.js installs', () => {
+  it('does not go on to install Claude Code', async () => {
+    let finish: (r: { success: boolean }) => void = () => {};
+    m.ensureNode.mockReturnValue(new Promise((r) => { finish = r; }) as never);
+    const fr = new FirstRunManager();
+    fr.forceStep('AUTHENTICATE');
+    const p = fr.handleOAuthLogin();
+    await vi.waitFor(() => expect(m.ensureNode).toHaveBeenCalled());
+    await fr.cancelAuth();
+    finish({ success: true });
+    await expect(p).resolves.toEqual({ url: null });
+    expect(m.installClaude).not.toHaveBeenCalled();
+    expect(row(fr, 'claude').status).not.toBe('installing');
+    expect(row(fr, 'node').status).not.toBe('installing');
+  });
+});
+
 describe('"Log in with Claude" waits long enough to make an account', () => {
   it('watches for the finished sign-in for 5 minutes, not 2', async () => {
     m.detectNode.mockResolvedValue({ installed: true, version: 'v22' });
@@ -118,7 +135,7 @@ describe('"Log in with Claude" waits long enough to make an account', () => {
     fr.forceStep('AUTHENTICATE');
     await expect(fr.handleOAuthLogin()).resolves.toEqual({ url: 'https://claude.ai/oauth' });
     expect(CLAUDE_FIRST_RUN_TIMEOUT_MS).toBe(300_000);
-    expect(m.pollAuthStatus).toHaveBeenCalledWith(300_000, 2000);
+    expect(m.pollAuthStatus).toHaveBeenCalledWith(300_000, 2000, expect.any(Function));
   });
 });
 
@@ -141,5 +158,39 @@ describe('"Log in with Claude" Cancel during the link wait', () => {
     expect(kill).toHaveBeenCalled(); // no link arrived yet
     await expect(p).resolves.toEqual({ url: null });
     expect(fr.getState().lastError).toBeUndefined(); // a cancel is not an error
+  });
+});
+
+describe('a Git that will not install does not end setup', () => {
+  beforeEach(() => { m.installGit.mockReset(); m.installGit.mockResolvedValue({ success: false, error: 'password window closed' }); });
+
+  it('Continue without Git reaches sign-in, and a later launch does not try Git again', async () => {
+    const fr = new FirstRunManager();
+    await fr.run();
+    expect(row(fr, 'git').status).toBe('failed');
+    expect(fr.getState().currentStep).toBe('INSTALL_PREREQUISITES');
+
+    await fr.continueWithoutGit();
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+    expect(row(fr, 'git').status).toBe('skipped');
+    expect(fr.getState().lastError).toBeUndefined();
+
+    await flushFirstRunWrites();
+    const next = new FirstRunManager();
+    await next.run();
+    expect(next.getState().currentStep).toBe('AUTHENTICATE');
+    expect(m.installGit).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('too little room to download Git', () => {
+  it('still offers to go on without it', async () => {
+    m.checkDiskSpace.mockReturnValue({ sufficient: false, availableMB: 100 });
+    const fr = new FirstRunManager();
+    await fr.run();
+    expect(m.installGit).not.toHaveBeenCalled();
+    expect(row(fr, 'git').status).toBe('failed'); // the row the "Continue without Git" button hangs on
+    expect(fr.getState().stopReason).toBe('disk');
   });
 });

@@ -22,13 +22,18 @@ function pictureRatio(): number {
   } catch { return 2; }
 }
 
+/** '' when the system names none: downloads then stay in the app's folder. */
+function downloadsDir(): string {
+  try { return app.getPath('downloads'); } catch { return ''; }
+}
+
 export function getBrowserClient(): BrowserClient {
   if (client) return client;
   client = new BrowserClient({
     modeOf: browserModeOf,
     log: (level, msg, data) => log(level, 'Browser', msg, data),
     fork: (): WorkerHandle => {
-      const child = utilityProcess.fork(path.join(__dirname, 'browser-host.js'), [browserRootDir(), String(pictureRatio())], {
+      const child = utilityProcess.fork(path.join(__dirname, 'browser-host.js'), [browserRootDir(), String(pictureRatio()), downloadsDir()], {
         serviceName: 'youcoded-browser',
         // 'pipe': the worker's last words are the only explanation of a crash (logged).
         stdio: 'pipe',

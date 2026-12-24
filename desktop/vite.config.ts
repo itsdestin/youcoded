@@ -3,7 +3,11 @@ import react from '@vitejs/plugin-react';
 import pkg from './package.json';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { buildAppCsp } from './src/shared/app-csp';
+
+// WHY also here: a hardlinked worktree never runs postinstall, so a build would ship the slow libraries.
+createRequire(import.meta.url)('./scripts/patch-markdown-speed.js').applyMarkdownSpeedPatch();
 
 // Keep Vite's port in sync with the main process via YOUCODED_PORT_OFFSET.
 // Duplicated (not imported from src/shared/ports.ts) because vite.config runs
@@ -57,6 +61,16 @@ const shareMascotPictures = {
   },
 };
 
+// WHY: KaTeX's stylesheet names every formula font three times (woff2, woff, ttf). Every browser we run in reads woff2,
+// so the other two only made the installer and the Android app ~900 KB bigger.
+const katexWoff2Only = {
+  name: 'youcoded-katex-woff2-only',
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    return /katex[\\/]dist[\\/]katex(\.min)?\.css/.test(id) ? code.replace(/,\s*url\([^)]*\)\s*format\(["'](?:woff|truetype)["']\)/g, '') : null;
+  },
+};
+
 // WHY one startup file (2026-10-22 phone speed): once the big screens loaded on demand (App.tsx deferredScreen), the
 // bundler split the code they share with startup into ~20 small files, all fetched before anything shows. A browser asks
 // a computer for about six files at a time, and every round of asking costs a phone a round trip (~470 ms); the connection
@@ -92,12 +106,12 @@ const appContentSecurityPolicy = {
   // must come before the first script and style it governs). The policy only uses single quotes, so a double-quoted attribute is safe.
   transformIndexHtml: {
     order: 'pre' as const,
-    handler: (html: string) => html.replace(/(<meta charset="[^"]*"\s*\/?>)/i, `$1\n  <meta http-equiv="Content-Security-Policy" content="${buildAppCsp({ workbench: process.env.VITE_WORKBENCH === '1' })}" />`),
+    handler: (html: string) => html.replace(/(<meta charset="[^"]*"\s*\/?>)/i, `$1\n  <meta http-equiv="Content-Security-Policy" content="${buildAppCsp({ workbench: process.env.VITE_WORKBENCH === '1', candidate: process.env.YC_CSP_CANDIDATE === '1', androidWall: process.env.YC_CSP_ANDROID === '1' })}" />`),
   },
 };
 
 export default defineConfig({
-  plugins: [shareMascotPictures, react(), preloadConnectionCode, appContentSecurityPolicy],
+  plugins: [shareMascotPictures, katexWoff2Only, react(), preloadConnectionCode, appContentSecurityPolicy],
   // WHY: Vite resolves --outDir from this root, not the shell directory. build:site
   // therefore needs ../../../docs/site; ../docs/site silently left the public embed stale.
   root: 'src/renderer',
@@ -121,6 +135,9 @@ export default defineConfig({
   base: './',
   build: {
     outDir: '../../dist/renderer',
+    // WHY: the screen's libraries are devDependencies (compiled in here, not packed as raw packages), so their licence texts
+    // travel as this file. It lists what the build actually bundled.
+    license: { fileName: 'third-party-licenses.md' },
     rolldownOptions: {
       output: {
         codeSplitting: {

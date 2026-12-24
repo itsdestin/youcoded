@@ -2,12 +2,13 @@ import React from 'react';
 import { Tooltip } from './Tooltip';
 
 /**
- * A pick-ANY filter pill (SegmentedTabs is pick-one). The lit chip has no border; pinned by
+ * A pick-ANY filter pill (SegmentedTabs is pick-one). The lit chip's border is see-through; pinned by
  * tests/filter-chip.test.tsx.
  */
 
 export const FILTER_CHIP_BASE = 'px-3 py-1 rounded-control text-sm transition-colors';
-export const FILTER_CHIP_ACTIVE = 'bg-accent text-on-accent';
+// A see-through border keeps a lit chip the same height as an idle one.
+export const FILTER_CHIP_ACTIVE = 'bg-accent text-on-accent border border-transparent';
 export const FILTER_CHIP_INACTIVE = 'bg-inset text-fg-2 hover:text-fg border border-edge hover:border-edge-dim';
 
 export type FilterChipProps = {

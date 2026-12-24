@@ -1,5 +1,5 @@
 import type { AskRequest, AskDecision, PermissionBroker } from '../permission-broker';
-import { rememberedRulesFor, type HarnessSessionOpts } from '../harness-session';
+import { rememberedRulesFor, shellGrants, type HarnessSessionOpts } from '../harness-session';
 import type { PermissionRule } from '../../../shared/permission-types';
 import { adminRuleFor } from '../../../shared/admin-approval';
 import { getShell } from '../tools/bash';
@@ -50,6 +50,8 @@ export function childAskRouter(deps: ChildAskRouterDeps): NonNullable<HarnessSes
     // No timeout: resolves only when the card is answered or the ask canceled.
     const decision = await deps.broker.ask({
       ...req,
+      // PowerShell only: a helper's card takes the website choice away there, as the main one does.
+      ...(getShell().label === 'PowerShell' ? { chainsHonoured: false } : {}),
       sessionId: deps.parentId,
       raisedBy: deps.childId,
       // The parent's live mode explains a Full Auto safety stop on the card.
@@ -66,7 +68,7 @@ export function childAskRouter(deps: ChildAskRouterDeps): NonNullable<HarnessSes
       if (rule) deps.remember?.({ ...rule, specialist: deps.agentType });
     }
     if (decision.behavior === 'allow' && decision.always && !decision.adminApprovalScope && !req.floorStop && !BUDGET_ASK_TOOL_NAMES.has(req.toolName)) {
-      for (const rule of rememberedRulesFor(req.toolName, req.subject, decision.grantScope, undefined, { chains: getShell().label !== 'PowerShell' })) deps.remember?.({ ...rule, specialist: deps.agentType });
+      for (const rule of rememberedRulesFor(req.toolName, req.subject, decision.grantScope, undefined, shellGrants(getShell().label))) deps.remember?.({ ...rule, specialist: deps.agentType });
     }
     return decision;
   };

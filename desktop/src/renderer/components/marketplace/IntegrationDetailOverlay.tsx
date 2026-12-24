@@ -1,12 +1,13 @@
 // The integration detail page, on the same shell as the others (DetailPage.tsx). Only what an
-// integration DOES differs: Install / Connect / Uninstall and the "finish setup" command.
+// integration DOES differs: Install / Finish setup / Connect / Uninstall.
 import { isRemoteMode } from '../../platform';
 import React, { useState } from "react";
 import type { IntegrationEntry, IntegrationState } from "../../../shared/types";
 import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
 import type { PillTone } from "../ui/Pill";
-import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
+import { DetailActions, DetailIdentity, DetailPage, InstallFailed, RemoveConfirm, type DetailSection } from "./DetailPage";
+import { useOfflineInstall } from './InstallFavoriteCorner';
 
 export type IntegrationCardItem = IntegrationEntry & { state: IntegrationState };
 
@@ -20,7 +21,6 @@ const PILL_TONE: Record<IntegrationStatus['tone'], PillTone> = {
 export function IntegrationDetailOverlay({
   item, onClose, onInstall, onConnect, onUninstall,
   statusBadge, iconUrl, platformBlocked, platformBlockedName,
-  setupHint, onDismissSetupHint, onOpenSetupSession,
 }: {
   item: IntegrationCardItem;
   onClose(): void;
@@ -31,30 +31,35 @@ export function IntegrationDetailOverlay({
   iconUrl?: string;
   platformBlocked: boolean;
   platformBlockedName: string | null;  // e.g. "macOS"; null = not blocked
-  // Shown when the integration has a postInstallCommand.
-  setupHint: { displayName: string; command: string } | null;
-  onDismissSetupHint(): void;
-  onOpenSetupSession(): void;
 }) {
   // Precedence: platform-blocked > planned > deprecated > install-error > install state. The
   // first three get no button: the status pill says it.
   const s = item.state;
+  const offlineInstall = useOfflineInstall();
   const blocked = platformBlocked && !!platformBlockedName;
   const unavailable = blocked || item.status !== 'available';
   let actions: React.ReactNode = null;
-  if (!unavailable) {
+  // A setup command is run by the assistant in a chat; without one, Connect is the whole step.
+  const finishes = !!item.setup.postInstallCommand;
+  // No "one step left": nothing records that setup finished, so this stays after it has.
+  const finishNote = finishes && s.installed && !s.connected && !unavailable;
+  const [confirming, setConfirming] = useState(false);
+  const uninstall = <Button variant="secondary" size="lg" onClick={() => setConfirming(true)}>Uninstall</Button>;
+  // While asking, the question replaces the buttons. It sits below: beside the name it squeezes the name.
+  const asking = confirming && s.installed && !unavailable;
+  if (!unavailable && !asking) {
     if (!s.installed) {
       // While failed, the notice below carries Try again.
-      if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }}>Install</Button></DetailActions>;
+      if (!s.error) actions = <DetailActions><Button size="lg" onClick={() => { void onInstall(); }} {...offlineInstall}>Install</Button></DetailActions>;
     } else if (!s.connected) {
       actions = (
         <DetailActions>
-          <Button variant="secondary" size="lg" onClick={() => { void onUninstall(); }}>Uninstall</Button>
-          <Button size="lg" onClick={() => { void onConnect(); }}>Connect</Button>
+          {uninstall}
+          <Button size="lg" onClick={() => { void onConnect(); }}>{finishes ? 'Finish setup' : 'Connect'}</Button>
         </DetailActions>
       );
     } else {
-      actions = <DetailActions><Button variant="secondary" size="lg" onClick={() => { void onUninstall(); }}>Uninstall</Button></DetailActions>;
+      actions = <DetailActions>{uninstall}</DetailActions>;
     }
   }
 
@@ -81,8 +86,19 @@ export function IntegrationDetailOverlay({
       {/* The installer only records errors from install(), so the action is install again. */}
       {s.error && !s.installed && !unavailable && <InstallFailed name={item.displayName} message={s.error} onRetry={() => { void onInstall(); }} />}
       {s.error && (s.installed || unavailable) && <Callout tone="danger">{s.error}</Callout>}
-      {setupHint && (
-        <SetupHint command={setupHint.command} onDismiss={onDismissSetupHint} onOpenSetupSession={onOpenSetupSession} />
+      {finishNote && (
+        <Callout tone="info">
+          Finish setup opens a chat where your assistant does the rest with you.
+          {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
+        </Callout>
+      )}
+      {asking && (
+        <RemoveConfirm
+          message={`Uninstall "${item.displayName}"? You can install it again from the Marketplace.`}
+          label="Uninstall"
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => { setConfirming(false); void onUninstall(); }}
+        />
       )}
     </DetailIdentity>
   );
@@ -107,7 +123,7 @@ export function IntegrationDetailOverlay({
       ),
     });
   }
-  const setup = setupFacts(item);
+  const setup = setupFacts(item, finishNote);
   if (setup.length) {
     sections.push({
       id: 'setup',
@@ -132,48 +148,14 @@ export function IntegrationDetailOverlay({
   );
 }
 
-function setupFacts(entry: IntegrationCardItem): Array<{ title: string; detail?: string }> {
+function setupFacts(entry: IntegrationCardItem, finishNote: boolean): Array<{ title: string; detail?: string }> {
   const out: Array<{ title: string; detail?: string }> = [];
   if (entry.setup.type === 'api-key' && entry.setup.keyName) out.push({ title: 'Needs an API key', detail: entry.setup.keyName });
-  if (entry.setup.requiresOAuth) out.push({ title: `Signs in with ${entry.setup.oauthProvider || 'your account'}` });
+  const provider = entry.setup.oauthProvider;
+  // The registry writes the company in lower case.
+  if (entry.setup.requiresOAuth) out.push({ title: `Signs in with ${provider ? provider[0].toUpperCase() + provider.slice(1) : 'your account'}` });
   if (entry.platforms && entry.platforms.length > 0) out.push({ title: `Works on ${platformListDisplay(entry.platforms)}` });
-  if (entry.setup.postInstallCommand) out.push({ title: 'Finishes setup in a chat', detail: `Runs ${entry.setup.postInstallCommand}` });
+  // Not while the note beside the button already says it.
+  if (entry.setup.postInstallCommand && !finishNote) out.push({ title: 'Your assistant finishes setup in a chat' });
   return out;
-}
-
-// The command the user must run, with Copy and a shortcut to an empty "Set up <X>" session
-// (typing it for them raced the CLI's boot).
-function SetupHint({ command, onDismiss, onOpenSetupSession }: {
-  command: string;
-  onDismiss(): void;
-  onOpenSetupSession(): void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    try {
-      if (navigator?.clipboard?.writeText) {
-        void navigator.clipboard.writeText(command).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
-        });
-      }
-    } catch { /* the command stays readable */ }
-  };
-  return (
-    <Callout
-      tone="info"
-      title="Installed — one step left"
-      actionsPlacement="below"
-      actions={
-        <>
-          <Button variant="secondary" size="sm" onClick={onDismiss}>Dismiss</Button>
-          <Button variant="secondary" size="sm" onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>
-          <Button size="sm" onClick={onOpenSetupSession}>Open new setup session</Button>
-        </>
-      }
-    >
-      To finish setup, run <code className="px-1 py-0.5 rounded bg-inset text-fg font-mono">{command}</code> in any chat.
-      {isRemoteMode() && ' If it asks you to sign in, that page opens on your computer.'}
-    </Callout>
-  );
 }

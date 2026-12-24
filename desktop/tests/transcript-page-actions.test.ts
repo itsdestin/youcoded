@@ -39,9 +39,11 @@ describe('pageEventToActions', () => {
   });
 
   it('does not replay a saved note for a problem that fixes itself (no internet, rate limit, expired sign-in)', () => {
-    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary' }))).toEqual([]);
-    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary', errorCode: 'no-internet' }))).toEqual([]);
-    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'account', errorCode: 'chatgpt-signin-expired' }))).toEqual([]);
+    // No error note again: only the quiet row saying the reply never finished.
+    const quiet = [{ type: 'NATIVE_REPLY_UNFINISHED', sessionId: 's', kind: 'failed' }];
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary' }))).toEqual(quiet);
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary', errorCode: 'no-internet' }))).toEqual(quiet);
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'account', errorCode: 'chatgpt-signin-expired' }))).toEqual(quiet);
     // Live is never filtered; and what still needs the user's action does replay.
     expect(eventToAction(ev('session-error', { text: 'x', errorKind: 'temporary' }), { live: true })).toHaveLength(1);
     for (const [errorKind, errorCode] of [['account', 'openrouter-key-rejected'], ['account', 'out-of-credits'], ['blocked', 'policy'], ['too-long', 'context-too-long'], ['unknown', undefined]] as const) {

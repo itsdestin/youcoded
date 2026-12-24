@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import com.youcoded.app.runtime.ShareOut
+import com.youcoded.app.runtime.RuntimeInstaller
 import com.youcoded.app.runtime.PairedDeviceStore
 import com.youcoded.app.ui.CleartextPolicy
 import com.youcoded.app.runtime.PhoneVoice
@@ -33,6 +35,8 @@ class HostJsBridge(
         fun ensureMicPermission(done: (Boolean?) -> Unit)
         /** Show the system file picker (several files, any type); call [done] with the chosen content URIs (empty: cancelled). */
         fun pickFiles(done: (List<android.net.Uri>) -> Unit)
+        /** Show the system "save as" box and write [text] there; [done] gets whether it was saved, or why it could not be. */
+        fun saveTextFile(name: String, text: String, done: (saved: Boolean, error: String?) -> Unit)
         /** Whether the page has an overlay open (the back button closes it) or not (back leaves the app). */
         fun setBackStackEmpty(empty: Boolean)
     }
@@ -43,15 +47,16 @@ class HostJsBridge(
     private val main = Handler(Looper.getMainLooper())
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var voice: VoiceRecognizer? = null
-    private var micDenied = false
     // Android's TextToSpeech, made on first use.
     private var phoneVoice: PhoneVoice? = null
     private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("speech:event", event) }.also { phoneVoice = it }
 
     @JavascriptInterface
     fun invoke(id: String, type: String, payloadJson: String, token: String) {
-        val want = expectedToken
-        if (want.isEmpty() || !java.security.MessageDigest.isEqual(want.toByteArray(), token.toByteArray())) return
+        // WHY a named gate (pages sharing task 20): Android hands this object to EVERY frame, including a walled Page or HTML document
+        // on the wall's own loopback port. Such a frame has no way to learn the token (it is in the app page's own address, and the
+        // frame is sandboxed with an opaque origin), so this check IS the guard that keeps a walled document away from the phone's calls.
+        if (!tokenAccepted(expectedToken, token)) return
         val payload = runCatching { JSONObject(payloadJson) }.getOrElse { JSONObject() }
         io.launch {
             try {
@@ -98,16 +103,36 @@ class HostJsBridge(
                 val opened = listOfNotNull(app, store).any { intent -> runCatching { context.startActivity(intent) }.isSuccess }
                 reply(id, JSONObject().put("opened", opened))
             }
+            // "Share" on one of the phone's own files: Android's share sheet, with a one-off copy of a checked file.
+            "android:share-file" -> when (val decision = RuntimeInstaller(context).let { ShareOut.decide(p.optString("path"), it.home, it.userData) }) {
+                is ShareOut.Decision.Refused -> reply(id, JSONObject().put("ok", false).put("reason", decision.message))
+                is ShareOut.Decision.Allowed -> io.launch {
+                    try {
+                        val copy = ShareOut.copy(decision.file, context.cacheDir, java.util.UUID.randomUUID().toString())
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.mediafiles", copy)
+                        val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(copy.extension.lowercase()) ?: "application/octet-stream"
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(type)
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri(copy.name, uri)
+                        context.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        reply(id, JSONObject().put("ok", true))
+                    } catch (e: Exception) {
+                        android.util.Log.w("HostJsBridge", "could not share a file", e)
+                        reply(id, JSONObject().put("ok", false))
+                    }
+                }
+            }
             "android:scan-qr" -> main.post { ui.scanQr { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
             // The headless backend has no file dialog, so the app picks and copies files where it can read them.
             "android:pick-files" -> main.post {
                 ui.pickFiles { uris ->
                     io.launch {
                         // Clear old copies first; then each file succeeds or fails alone, and every one left out is named.
-                        AttachmentStore.sweep(java.io.File(context.filesDir, "tmp/attachments"))
+                        AttachmentStore.sweep(attachmentRoot(context))
                         // WHY: copyAll turns any provider failure into a refusal, so the app never crashes
                         // here and the reply below is always sent.
-                        val result = AttachmentStore.copyAll(uris) { copyForBackend(it) }
+                        val result = AttachmentStore.copyAll(uris) { copyContentToAttachment(context, it).path }
                         val paths = JSONArray(result.paths)
                         val refused = result.refused
                         if (refused.isNotEmpty()) main.post {
@@ -116,6 +141,21 @@ class HostJsBridge(
                         reply(id, JSONObject().put("paths", paths))
                     }
                 }
+            }
+            // "Save as document": the page builds the words; only the app can put a file where the person chooses.
+            "android:save-text-file" -> main.post {
+                ui.saveTextFile(p.optString("name", "Chat.md"), p.optString("text")) { saved, error ->
+                    if (error != null) reply(id, null, error) else reply(id, JSONObject().put("saved", saved))
+                }
+            }
+            // What another app shared (ShareActivity), once. `url` lets a page connected to a computer read the bytes.
+            "android:take-shared" -> {
+                val taken = ShareInbox.take()
+                if (taken == null) { reply(id, null); return }
+                val (item, ids) = taken
+                val files = JSONArray()
+                item.files.forEachIndexed { i, f -> files.put(JSONObject().put("path", f.path).put("name", f.name).put("url", "/shared/${ids[i]}")) }
+                reply(id, JSONObject().put("text", item.text).put("files", files).put("refused", JSONArray(item.refused)))
             }
             // A tapped "needs you" alert: the page asks once for the session to open (and the phone forgets it).
             "android:take-pending-session" -> {
@@ -130,15 +170,13 @@ class HostJsBridge(
                 ui.ensureMicPermission { granted ->
                     when (granted) {
                         true -> {
-                            micDenied = false
                             (voice ?: VoiceRecognizer.create(context) { event -> push("voice:event", event) }.also { voice = it }).start()
                             reply(id, JSONObject().put("ok", true))
                         }
                         // The composer reads a pushed error to return to idle (a reply alone looks like success).
                         false -> {
-                            micDenied = true
-                            val msg = "Microphone permission was not granted."
-                            push("voice:event", JSONObject().put("type", "readiness").put("readiness", voiceReadiness()))
+                            // Android may no longer ask after two refusals, so name the other way in.
+                            val msg = "Microphone permission was not granted. You can allow it in Android's settings for YouCoded."
                             push("voice:event", JSONObject().put("type", "error").put("message", msg))
                             reply(id, JSONObject().put("ok", false).put("error", msg))
                         }
@@ -175,6 +213,9 @@ class HostJsBridge(
         push("system:open-session", JSONObject())
     }
 
+    /** Something was shared into the app while the page is up; it asks for it. A page not loaded yet asks by itself. */
+    fun shareArrived() = push("system:share", JSONObject())
+
     /** A hardware back press, for the page's overlay stack. */
     fun pressBack() = push("system:back", JSONObject())
 
@@ -182,38 +223,8 @@ class HostJsBridge(
 
     private fun voiceReadiness(): JSONObject = when {
         !android.speech.SpeechRecognizer.isRecognitionAvailable(context) ->
-            JSONObject().put("state", "unavailable").put("reason", "This phone has no speech recognition service installed.")
-        micDenied && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
-            JSONObject().put("state", "unavailable").put("reason", "Microphone permission was not granted.")
+            JSONObject().put("state", "unavailable").put("reason", "This phone has no voice typing app installed.")
         else -> JSONObject().put("state", "ready").put("engine", "your phone's speech recognition")
-    }
-
-    /**
-     * Copies a content:// pick to a file the backend can open. Throws with a sentence to show: returning
-     * nothing would look like a cancel.
-     */
-    private fun copyForBackend(uri: android.net.Uri): String {
-        val resolver = context.contentResolver
-        // WHY runCatching: the lookup throws when the file's app withdrew access; falling back to the link's own name
-        // lets the existing "could not open/copy <name>" sentences below name the file instead of crashing.
-        val displayName = runCatching {
-            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
-        }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
-        // AttachmentStore.safeName keeps non-Latin letters and drops unsafe characters.
-        val name = AttachmentStore.safeName(displayName)
-        val root = java.io.File(context.filesDir, "tmp/attachments")
-        val input = runCatching { resolver.openInputStream(uri) }.getOrNull()
-            ?: throw AttachmentStore.Refused("The phone could not open $name, so it was not attached.")
-        return try {
-            AttachmentStore.save(root, name, input).path
-        } catch (e: AttachmentStore.Refused) {
-            throw e
-        } catch (e: Exception) {
-            // The cause is unknown here (storage full, the file's app withdrew access…), so the sentence does not guess.
-            throw AttachmentStore.Refused("The phone could not copy $name, so it was not attached.")
-        }
     }
 
     private fun readDevices(): JSONArray =
@@ -241,13 +252,17 @@ class HostJsBridge(
     }
 
     companion object {
+        /** True only when [given] is exactly this run's non-empty token. Pure, so a unit test can pin the rule a walled frame meets. */
+        fun tokenAccepted(want: String, given: String?): Boolean =
+            want.isNotEmpty() && given != null && java.security.MessageDigest.isEqual(want.toByteArray(), given.toByteArray())
+
         private const val DEVICES = "paired_devices"
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
             "android:get-about", "android:get-paired-devices",
-            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
-            "android:tailscale-status", "android:open-tailscale",
-            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
+            "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
+            "android:tailscale-status", "android:open-tailscale", "android:share-file",
+            "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "speech:status", "speech:speak", "speech:stop",
         )
     }

@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { SpecialistDefinitionView, DelegatedModelsView, SpecialistsListResult } from '../../shared/types';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { SpecialistDefinitionView, DelegatedModelsView, SpecialistDraft, SpecialistsListResult } from '../../shared/types';
+import SpecialistEditor, { NEW_DRAFT, type EditorTarget } from './SpecialistEditor';
+import { deviceNoun } from '../platform';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
-import { Button, Callout, CARD_LEVEL_1, EmptyState, ErrorState, FieldError, LoadingState, Pill, SectionLabel } from './ui';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
+import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, EmptyState, ErrorState, FieldError, LoadingState, Pill, SectionLabel } from './ui';
 import type { ExplainerSection } from './SettingsExplainer';
-import { refreshSpecialistRoster, useSpecialistRoster, provenanceWithinGroup, NOT_IMPLEMENTED_ON_MOBILE } from '../hooks/useSpecialists';
+import { refreshSpecialistRoster, reloadSpecialistRosters, useSpecialistRoster, provenanceWithinGroup, NOT_IMPLEMENTED_ON_MOBILE } from '../hooks/useSpecialists';
 import { AUTOMATIC_SPECIALIST_MODEL_COPY, SPECIALIST_DEFAULTS_CHANGED_EVENT } from './SpecialistModelUnavailable';
+import { AUTOMATIC_DELEGATED_MODELS } from '../../shared/delegated-model-defaults';
+import { useAvailabilityData } from './model/availability';
 import { getCapabilities } from '../platform';
 
 // Settings → Specialists: the model tiers the assistant may hire onto (an explicit choice
 // overrides globally; else a reviewed model matching the chat's provider) and the roster, with
-// any narrowing the loader applied shown as a warning, never a silent edit. No editor.
-
+// any narrowing the loader applied shown as a warning, never a silent edit. The computer's own window
+// also creates, edits and deletes your own specialists (SpecialistEditor).
 
 // A project's .claude/agents and ~/.claude/agents share source 'claude-code' (`path` differs).
 const SOURCE_LABEL: Record<SpecialistDefinitionView['source'], string> = {
@@ -26,21 +31,21 @@ function basename(p: string): string {
 }
 
 export const SPECIALISTS_EXPLAINER_INTRO =
-  'Specialists are helpers your assistant can hire for a piece of work — a search, a review, an edit — while it keeps talking to you. Each one runs on its own with only the tools its job needs.';
+  'Specialists are other workers your assistant can hire for a piece of work — a search, a review, an edit — while it keeps talking to you. Each one runs on its own with only the tools its job needs.';
 
 export const SPECIALISTS_EXPLAINER_SECTIONS: ExplainerSection[] = [
   {
-    heading: 'The two model tiers',
+    heading: 'The two model choices',
     paragraphs: [
-      'When your assistant hires a helper it can ask for the Budget model (fast and efficient for searching and reading) or the Frontier model (stronger for code reviews and judgment calls). If a tier is not set, YouCoded chooses a reviewed model that matches the conversation’s provider.',
-      'A model you choose here overrides the automatic choice for every provider. If the reviewed model is unavailable, the helper does not start and its card brings you back here. The assistant may name a specific model only when you ask it to.',
+      'When your assistant hires a specialist it can ask for the Budget model (fast and efficient for searching and reading) or the Frontier model (stronger for code reviews and judgment calls). If one is not set, YouCoded chooses a reviewed model in ChatGPT and OpenRouter chats. With any other provider, the specialist will not start until you choose one here.',
+      'A model you choose here overrides the automatic choice for every provider. If the reviewed model is unavailable, the specialist does not start and its card brings you back here. The assistant may name a specific model only when you ask it to.',
     ],
   },
   {
     heading: 'Where specialists come from',
     bullets: [
       { term: 'Built in', text: 'Explorer, Researcher, Reviewer and Worker ship with the app.' },
-      { term: 'Your specialists', text: 'Files in your specialists folder. Add one there and it appears here the moment it is saved.' },
+      { term: 'Your specialists', text: 'The ones you create here. Each is a file in your specialists folder, and a file you add there appears here too.' },
       { term: 'Claude Code agents', text: 'Files in a project’s own .claude/agents folder, or in your ~/.claude/agents folder. Those use Claude Code’s tool names, which are translated; anything that does not translate is removed and listed as a warning.' },
     ],
   },
@@ -48,10 +53,19 @@ export const SPECIALISTS_EXPLAINER_SECTIONS: ExplainerSection[] = [
     heading: 'Read-only vs can edit',
     paragraphs: [
       // Deleting is separate because a read-only helper cannot delete.
-      "A read-only helper can look at files and search the web, but can't change anything or run commands. A helper that can edit is limited to the folder it was hired for. Either way, secrets and anything outside that folder still ask you — and for helpers that can edit, so does deleting things. Approving a hire is what grants this; the card in the chat says exactly what before you say yes.",
+      "A read-only specialist can look at files and search the web, but can't change anything or run commands. A specialist that can edit is limited to the folder it was hired for. Either way, secrets and anything outside that folder still ask you — and for specialists that can edit, so does deleting things. Approving a hire is what grants this; the card in the chat says exactly what before you say yes.",
     ],
   },
 ];
+
+type OpenForm = { target: EditorTarget; draft: SpecialistDraft | null; start: SpecialistDraft | null };
+const isDirty = (f: OpenForm) => !!f.draft && JSON.stringify(f.draft) !== JSON.stringify(f.start);
+// An unsaved form outlives the page: clicking outside the window, switching pages or reading the (i) page must not
+// throw away what was typed. Memory only.
+let keptForm: OpenForm | null = null;
+
+/** "Discard" from outside the form (a link that leaves this page) means discard. */
+export function forgetSpecialistForm(): void { keptForm = null; }
 
 export default function SpecialistsSection({ cwd }: {
   /** Active chat's working folder; without it the roster omits project .claude/agents. */
@@ -61,6 +75,9 @@ export default function SpecialistsSection({ cwd }: {
   // and so only one specialists:list call runs.
   const roster = useSpecialistRoster(cwd, { ensurePersonalFolder: true });
   const [tiers, setTiers] = useState<DelegatedModelsView | null>(null);
+  // No connected provider has a default: an unset tier will not start anywhere.
+  const ready = useAvailabilityData().providers.filter((p) => p.ready && p.enabled !== false);
+  const needsModel = ready.length > 0 && !ready.some((p) => AUTOMATIC_DELEGATED_MODELS[p.id]);
   // Separate states: a load failure replaces the rows; a write failure keeps and reverts them.
   const [tierLoadError, setTierLoadError] = useState<string | null>(null);
   const [tierWriteError, setTierWriteError] = useState<string | null>(null);
@@ -68,6 +85,52 @@ export default function SpecialistsSection({ cwd }: {
   const [tiersUnavailable, setTiersUnavailable] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const folders = roster.status === 'ready' ? roster.result.folders : undefined;
+  // Held here, not in the form, so a Refresh that redraws the list cannot lose what was typed.
+  const [editor, setEditor] = useState<OpenForm | null>(() => keptForm);
+  useUnsavedText(!!editor && isDirty(editor));
+  useEffect(() => { keptForm = editor && isDirty(editor) ? editor : null; }, [editor]);
+  // The one just created: scrolled to and marked, so saving visibly did something.
+  const [added, setAdded] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
+  // The same test as Open folder: only the computer's own window writes these files.
+  const canEdit = !!getCapabilities().openInOs;
+
+  const open = (target: EditorTarget) => {
+    setRemoving(null);
+    setAdded(null);
+    const draft = target.kind === 'new' ? NEW_DRAFT : null;
+    setEditor({ target, draft, start: draft });
+  };
+  const remove = async (id: string) => {
+    setRemoving({ id, busy: true, error: null });
+    try {
+      const res = await window.claude.specialists.delete(id, cwd);
+      if (!res.ok) { setRemoving({ id, busy: false, error: res.error }); return; }
+      await reloadSpecialistRosters();
+      setRemoving(null);
+    } catch (e) {
+      setRemoving({ id, busy: false, error: (e as Error).message });
+    }
+  };
+  const editorCard = editor && (
+    <SpecialistEditor
+      // A different target is a different form.
+      key={`${editor.target.kind}-${editor.target.source?.id ?? ''}`}
+      target={editor.target}
+      draft={editor.draft}
+      dirty={isDirty(editor)}
+      cwd={cwd}
+      // A read or save that lands after its form was closed must not touch the one open now.
+      onDraft={(draft) => setEditor((e) => e && e.target === editor.target ? { ...e, draft, start: e.start ?? draft } : e)}
+      onSaved={(id) => {
+        // Directly too: the window can be closed while Saving, and a saved form must not come back as unsaved.
+        keptForm = null;
+        if (editor.target.kind !== 'edit') setAdded(id);
+        setEditor((e) => e?.target === editor.target ? null : e);
+      }}
+      onClose={() => setEditor((e) => e?.target === editor.target ? null : e)}
+    />
+  );
 
   // shell.openPath resolves with an error STRING on failure; show it.
   const openFolder = useCallback(() => {
@@ -144,6 +207,10 @@ export default function SpecialistsSection({ cwd }: {
   const skippedFor = (src: SpecialistDefinitionView['source']) =>
     src === 'builtin' ? [] : (skippedBySource.get(src) ?? []);
   const warningCount = definitions.reduce((n, d) => n + d.warnings.length, 0);
+  // New and copy open under the list; an edit opens in its row, or under the list if a Refresh no longer
+  // finds that file, so the form (and the typed text) can never be open but invisible.
+  const editorBelow = !!editor && (editor.target.kind !== 'edit'
+    || (roster.status === 'ready' && !definitions.some(d => d.source === 'personal' && d.id === editor.target.source?.id)));
 
   return (
     // 16px between groups.
@@ -151,11 +218,11 @@ export default function SpecialistsSection({ cwd }: {
       {/* ── 1. Models for specialists ─────────────────────────────────────── */}
       {/* -mt-2: the heading's own intro sits 8px under it. */}
       <p className="-mt-2 text-2xs text-fg-dim leading-relaxed">
-        Your assistant may utilize “specialists” to help it accomplish some tasks. This menu allows you to configure which specialists your assistant has access to. Click the (i) above for additional information.
+        Your assistant can use “specialists” to help with some tasks. Choose here which ones it can use. Press the (i) above to learn more. They work in chats with the built-in assistant, not Claude Code. Assistants you chat with yourself are under Your assistants.
       </p>
 
       <div>
-        <SectionLabel className="mb-2">Specialist intelligence tiers</SectionLabel>
+        <SectionLabel className="mb-2">Specialist models</SectionLabel>
         <div className={CARD_LEVEL_1}>
           {tierLoadError ? (
             <div className="p-2.5">
@@ -171,6 +238,7 @@ export default function SpecialistsSection({ cwd }: {
                   hint="(best for searching, reading, and summarizing)"
                   value={tiers?.budget ?? null}
                   loaded={tiers !== null}
+                  needsModel={needsModel}
                   onPick={(c) => setTier('budget', c)}
                   onClear={() => setTier('budget', null)}
                 />
@@ -180,6 +248,7 @@ export default function SpecialistsSection({ cwd }: {
                   hint="(best for nuanced tasks, code reviews, and judgment calls)"
                   value={tiers?.frontier ?? null}
                   loaded={tiers !== null}
+                  needsModel={needsModel}
                   onPick={(c) => setTier('frontier', c)}
                   onClear={() => setTier('frontier', null)}
                 />
@@ -228,7 +297,36 @@ export default function SpecialistsSection({ cwd }: {
                     <SectionLabel>{SOURCE_LABEL[src]}</SectionLabel>
                   </div>
                   <ul className="pb-1">
-                    {(bySource.get(src) ?? []).map(d => <RosterRow key={`${d.source}-${d.id}`} d={d} folders={folders} />)}
+                    {(bySource.get(src) ?? []).map(d => {
+                      const key = `${d.source}-${d.id}`;
+                      if (editor?.target.kind === 'edit' && editor.target.source?.id === d.id && d.source === 'personal') {
+                        return <li key={key} className="px-2 py-1">{editorCard}</li>;
+                      }
+                      // One form at a time: a second would throw away what is typed in the first.
+                      const idle = !editor;
+                      const confirming = d.source === 'personal' && removing?.id === d.id ? removing : null;
+                      const actions = !canEdit ? null : d.source === 'builtin' ? (
+                        <Button size="sm" variant="ghost" disabled={!idle} onClick={() => open({ kind: 'copy', source: d })}>Make a copy</Button>
+                      ) : d.source === 'personal' && !confirming ? (
+                        <>
+                          <Button size="sm" variant="secondary" disabled={!idle} onClick={() => open({ kind: 'edit', source: d })}>Edit</Button>
+                          <Button size="sm" variant="danger-outline" disabled={!idle} onClick={() => setRemoving({ id: d.id, busy: false, error: null })}>Delete</Button>
+                        </>
+                      ) : null;
+                      return (
+                        <RosterRow key={key} d={d} folders={folders} actions={actions} added={d.source === 'personal' && d.id === added}>
+                          {confirming && (
+                            <ConfirmDelete
+                              name={d.displayName}
+                              busy={confirming.busy}
+                              error={confirming.error}
+                              onCancel={() => setRemoving(null)}
+                              onConfirm={() => void remove(d.id)}
+                            />
+                          )}
+                        </RosterRow>
+                      );
+                    })}
                     {skippedFor(src).map(s => <SkippedRow key={s.path} s={s} />)}
                   </ul>
                 </div>
@@ -258,17 +356,44 @@ export default function SpecialistsSection({ cwd }: {
             </div>
           )}
         </div>
+        <div className="mt-2">
+          {!canEdit ? (
+            <p className="px-1 text-2xs text-fg-muted">Add or edit specialists on the desktop app.</p>
+          ) : editorBelow ? editorCard : (
+            <Button variant="secondary" className="w-full" disabled={!!editor || roster.status !== 'ready'} onClick={() => open({ kind: 'new' })}>
+              New specialist
+            </Button>
+          )}
+        </div>
       </div>
     </section>
   );
 }
 
-function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
+function ConfirmDelete({ name, busy, error, onCancel, onConfirm }: {
+  name: string; busy: boolean; error: string | null; onCancel: () => void; onConfirm: () => void;
+}) {
+  return (
+    <div className={`${CARD_LEVEL_2} mt-1.5 space-y-2 rounded-lg p-3`}>
+      <p className="text-2xs text-fg-dim leading-relaxed">Delete {name}? Its file moves to this {deviceNoun()}’s trash.</p>
+      {error && <ErrorState mode="recoverable" message={error} onRetry={onConfirm} variant="inline" />}
+      <div className="flex gap-2">
+        <Button variant="secondary" onClick={onCancel} disabled={busy} className="flex-1">Cancel</Button>
+        <Button variant="danger" onClick={onConfirm} disabled={busy} className="flex-1">
+          {busy ? 'Deleting…' : 'Delete specialist'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TierRow({ tier, title, hint, value, loaded, needsModel, onPick, onClear }: {
   tier: 'budget' | 'frontier';
   title: string;
   hint: string;
   value: DelegatedModelsView['budget'];
   loaded: boolean;
+  needsModel: boolean;
   onPick: (c: ModelChoice) => void;
   onClear: () => void;
 }) {
@@ -287,7 +412,7 @@ function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
           onSelect={onPick}
           includeClaude={false}
         runsOn="host" // the tier model is run by the computer
-          emptyLabel={loaded ? AUTOMATIC_SPECIALIST_MODEL_COPY : 'Loading models…'}
+          emptyLabel={!loaded ? 'Loading models…' : needsModel ? 'No Selection – A model is needed' : AUTOMATIC_SPECIALIST_MODEL_COPY}
           // Nested-control default trigger.
           triggerClassName=""
           // "No selection" (the picker's first row) clears the tier.
@@ -301,15 +426,26 @@ function TierRow({ tier, title, hint, value, loaded, onPick, onClear }: {
   );
 }
 
-function RosterRow({ d, folders }: { d: SpecialistDefinitionView; folders?: SpecialistsListResult['folders'] }) {
+function RosterRow({ d, folders, actions, added, children }: {
+  d: SpecialistDefinitionView;
+  added?: boolean;
+  folders?: SpecialistsListResult['folders'];
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const canShell = d.allowedTools.includes('Bash');
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (added) ref.current?.scrollIntoView?.({ block: 'center' }); }, [added]);
   return (
     <li
-      className={`px-3 py-1.5 ${d.offered ? '' : 'opacity-50'}`}
+      ref={ref}
+      className={`px-3 py-1.5 ${d.offered ? '' : 'opacity-50'} ${added ? 'bg-accent/10' : ''}`}
       data-testid={`specialist-row-${d.id}`}
     >
-      <button type="button" onClick={() => setOpen(v => !v)} className="w-full text-left rounded-md px-1 -mx-1 state-layer" aria-expanded={open}>
+      {/* Narrow screens put the buttons on their own line rather than squeezing the description. */}
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+      <button type="button" onClick={() => setOpen(v => !v)} className="flex-1 min-w-48 text-left rounded-md px-1 -mx-1 state-layer" aria-expanded={open}>
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-medium text-fg-2">{d.displayName}</span>
           {/* Both capabilities share one tint; only real warnings are amber. */}
@@ -330,6 +466,10 @@ function RosterRow({ d, folders }: { d: SpecialistDefinitionView; folders?: Spec
         {/* The author's full text, not the clamped one the assistant gets. */}
         <div className="text-2xs text-fg-dim leading-relaxed">{d.fullDescription ?? d.description}</div>
       </button>
+      {actions && <div className="ml-auto shrink-0 flex items-center gap-1.5">{actions}</div>}
+      </div>
+      {added && d.offered && <p className="mt-1 text-2xs text-fg-2" role="status">Added. Ask your assistant to use {d.displayName}.</p>}
+      {children}
       {open && (
         <div className="mt-1 pl-2 border-l-2 border-edge-dim space-y-1 text-2xs">
           <div className="text-fg-muted">Tools: <span className="text-fg-dim">{d.allowedTools.join(', ')}</span></div>

@@ -8,6 +8,7 @@ import { chatReducer } from '../state/chat-reducer';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import type { ChatAction, ChatState } from '../state/chat-types';
 import { COPY, previewSessionKey, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { useJumpToMatch } from './resume-browser/use-jump-to-match';
 import type { TranscriptPageResult } from '../../shared/types';
 
 // `title` comes from the host; '' falls back to COPY.untitled.
@@ -18,7 +19,7 @@ function previewReducer(state: ChatState, action: ChatAction | typeof RESET): Ch
   return action.type === RESET.type ? new Map() : chatReducer(state, action as ChatAction);
 }
 
-export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, onTopReserved, active = true }: {
+export default function SessionPreviewPane({ provider, id, title, onSettled, projectSlug, backdrop = true, topInset = 0, bottomInset = 0, onTopReserved, active = true, readPage, subtitle, matchAnchor, matchWords }: {
   provider: ChatsearchProvider;
   id: string;
   title: string;
@@ -30,10 +31,19 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
   backdrop?: boolean;
   /** Height of whatever the host floats over the top of this pane. */
   topInset?: number;
+  /** Height of a band floating over the foot: the list can scroll clear of it. */
+  bottomInset?: number;
   /** Told when that room is reserved or released. */
   onTopReserved?: (reserved: boolean) => void;
   /** False while mounted but hidden: no resize observer, no layout reads. */
   active?: boolean;
+  /** For a conversation that is not a chat (an automation's run): read it from here instead. Keep it stable. */
+  readPage?: (before?: number) => Promise<{ ok: boolean; error?: string } & Partial<TranscriptPageResult>>;
+  /** Replaces the "<assistant> · read-only" line. */
+  subtitle?: string;
+  /** A search hit: open at the message holding this text, with these words highlighted. */
+  matchAnchor?: string;
+  matchWords?: string;
 }) {
   const key = previewSessionKey(id);
   const [chat, dispatch] = useReducer(previewReducer, undefined, () => new Map() as ChatState);
@@ -61,12 +71,12 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       ...(before === undefined ? {} : { before }),
       ...(projectSlug ? { projectSlug } : {}),
     };
-    const res = await window.claude.chatsearch.read(req);
+    const res = readPage ? await readPage(before) : await window.claude.chatsearch.read(req);
     // Never invent a cause: an empty message gives the general Report-bug card.
     if (!res?.ok) throw new Error(res?.error);
     if (!Array.isArray(res.events)) throw new Error();
     return res as TranscriptPageResult;
-  }, [provider, id, projectSlug]);
+  }, [provider, id, projectSlug, readPage]);
 
   // A ref, so an inline callback does not rebuild loadNewest and re-read.
   const onSettledRef = useRef(onSettled);
@@ -81,7 +91,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     return read().then((page) => {
       if (genRef.current !== myGen) return;
       dispatch({ type: 'SESSION_INIT', sessionId: key });
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
       jumpToEnd.current = true;
       setPhase({ kind: 'ready' });
       onSettledRef.current?.(id);
@@ -111,7 +121,7 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
       if (genRef.current !== myGen) return;
       const el = scrollRef.current;
       keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
-      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: key, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds });
     } catch (e) {
       if (genRef.current !== myGen) return;
       dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId: key });
@@ -184,12 +194,25 @@ export default function SessionPreviewPane({ provider, id, title, onSettled, pro
     }
   }, [chat, phase, topInset, active, fitTopInset]);
 
+  // Room under a floating band; a reader at the newest message stays there.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    // No layout reads when nothing floats or ever did.
+    if (!el || (!bottomInset && !el.style.paddingBottom)) return;
+    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+    el.style.paddingBottom = bottomInset ? `calc(0.75rem + ${bottomInset}px)` : '';
+    if (atEnd) el.scrollTop = el.scrollHeight;
+  }, [bottomInset]);
+
+  // After the effect above, so it wins over the jump to the newest message.
+  useJumpToMatch({ anchor: matchAnchor, words: matchWords, active: active && phase.kind === 'ready', session, scrollRef, hasMore: hasMore && !olderError, loadingOlder, loadOlder });
+
   return (
     <div className={`relative flex h-full min-h-0 w-full min-w-0 flex-col${backdrop ? ' preview-backdrop' : ''}`}>
       {/* NO .scroll-mask: a mask would stop the frosted bubbles blurring what is behind them. */}
       <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto py-3" style={{ overflowAnchor: 'none' }}>
         {/* No header or close here: each host's top bar has them. */}
-        <div className="mb-2 px-4 text-xs text-fg-muted">{COPY.paneSubtitle(provider)}</div>
+        <div className="mb-2 px-4 text-xs text-fg-muted">{subtitle ?? COPY.paneSubtitle(provider)}</div>
         {phase.kind === 'loading' && <p className="px-4 text-sm text-fg-muted">{COPY.loading}</p>}
         {phase.kind === 'error' && (
           <div className="px-4">

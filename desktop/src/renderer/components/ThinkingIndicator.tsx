@@ -51,25 +51,22 @@ export function monotonic(): (v: number | undefined) => number | undefined {
   };
 }
 
-/** Label while the model reads: size, then percentage and ETA as progress arrives. */
+/** Label while the model reads: percentage and ETA as progress arrives. No token counts: they mean nothing here. */
 export function prefillLabel(p: {
   promptTokens: number; source?: 'prompt' | 'tool-output';
   processed?: number; cached?: number; etaMs?: number | null;
 }): string {
   const what = p.source === 'tool-output' ? 'Reading tool output' : 'Reading your prompt';
   const parts: string[] = [];
-  // Percentage once there is progress, else the token count.
   if (p.processed != null && p.promptTokens > 0) {
     // 100% only when truly done: rounding reaches it at 99.5% while prefill still runs.
     const done = p.processed >= p.promptTokens;
     const pct = done ? 100 : Math.min(99, Math.floor((p.processed / p.promptTokens) * 100));
-    parts.push(`${pct}% of ${p.promptTokens.toLocaleString()} tokens`);
-  } else {
-    parts.push(`${p.promptTokens.toLocaleString()} tokens`);
+    parts.push(`${pct}%`);
   }
   const eta = formatEta(p.etaMs);
   if (eta) parts.push(eta);
-  return `${what} — ${parts.join(', ')}…`;
+  return parts.length > 0 ? `${what} — ${parts.join(', ')}…` : `${what}…`;
 }
 
 const THINKING_LINES = [
@@ -107,9 +104,11 @@ interface ThinkingIndicatorProps {
   lastOutputAt?: number | null;
   /** So a provider-error retry can name the provider. */
   providerType?: string | null;
+  /** A sent picture is still being shrunk: nothing else is happening yet. */
+  preparingPicture?: boolean;
 }
 
-export default function ThinkingIndicator({ stallWarning, promptProcessing, lastOutputAt, providerType }: ThinkingIndicatorProps = {}) {
+export default function ThinkingIndicator({ stallWarning, promptProcessing, lastOutputAt, providerType, preparingPicture }: ThinkingIndicatorProps = {}) {
   // EVERY hook runs before any early return, or React throws "Rendered fewer hooks".
   const [lineIndex, setLineIndex] = useState(() =>
     Math.floor(Math.random() * THINKING_LINES.length),
@@ -189,7 +188,7 @@ export default function ThinkingIndicator({ stallWarning, promptProcessing, last
   // ── Hooks done; conditional rendering from here ───────────────────────────
   //
   // Hide while output arrives (it is the proof of life), unless stalled.
-  if (streamingNow && !stallWarning) return null;
+  if (streamingNow && !stallWarning && !preparingPicture) return null;
 
   // Elapsed time for THIS reading. Compare the key: effects run after render, so the ref may
   // still hold the previous reading's stamp, which would project a full batch ahead.
@@ -215,7 +214,7 @@ export default function ThinkingIndicator({ stallWarning, promptProcessing, last
       }`
     : smoothedPrefill
       ? prefillLabel(smoothedPrefill)
-      : THINKING_LINES[lineIndex]);
+      : preparingPicture ? 'Preparing your picture…' : THINKING_LINES[lineIndex]);
 
   return (
     // data-testid: the visible words are random. theme-engine glass targets `.in-view .bg-inset`.

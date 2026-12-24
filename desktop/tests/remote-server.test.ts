@@ -613,7 +613,8 @@ describe('RemoteServer runtime start/stop', () => {
     server.stop();
     await server.start();
     expect(server.isRunning()).toBe(true);
-    expect(listenBehavior.calls).toBe(2);
+    // WHY 4: each start binds the main listener AND the wall listener beside it (pages sharing task 20); both go through the mocked http.
+    expect(listenBehavior.calls).toBe(4);
     server.stop();
   });
 
@@ -836,6 +837,7 @@ describe('RemoteServer session meta + browse', () => {
         listAsync: async () => opts.nativeEntries ?? [],
       },
       canWriteStoreRecord: () => opts.canWrite ?? true,
+      storeIdOf: (id: string) => opts.map?.[id] ?? id,
       // A real publish over the two spies, so the assertions pin delivery, not call shape.
       publish: createPublish({
         records: new SessionRecords(),
@@ -1181,7 +1183,8 @@ describe('RemoteServer session meta + browse', () => {
 
       const [activeIdsArg] = mockSessionBrowser.listPastSessions.mock.calls[0];
       expect(activeIdsArg).toBeUndefined(); // nothing is left out of the scan
-      expect(sent[0].payload).toEqual([{ sessionId: 'claude-1', name: 'open one', open: true }, { sessionId: 'past-1', name: 'past one' }]);
+      // The open tab's own id comes with it, so the list can switch to that chat.
+      expect(sent[0].payload).toEqual([{ sessionId: 'claude-1', name: 'open one', open: true, openSessionId: 'desktop-1' }, { sessionId: 'past-1', name: 'past one' }]);
       expect(rows[0]).not.toHaveProperty('open');
     });
 

@@ -18,6 +18,29 @@ interface Entry {
   watchers: fs.FSWatcher[];
   refs: Map<number, number>; // subscriberId -> refcount
   timer: ReturnType<typeof setTimeout> | null;
+  seen: string | null; // stateOf() at the last emit
+}
+
+// Name, size and write time of what git wrote. A watch event is only a hint: Windows also raises one when a file is
+// merely READ (its last-access time moves), and the app answers git:changed by reading, so only a real write counts.
+async function stateOf(dirs: string[]): Promise<string | null> {
+  try {
+    const parts: string[] = [];
+    for (const dir of dirs) {
+      // benign: refs/heads is absent before the first commit
+      const names = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+      for (const d of names) {
+        if (d.name.endsWith('.lock')) continue;
+        const file = path.join(dir, d.name);
+        if (d.isDirectory()) { parts.push(file); continue; }
+        const st = await fs.promises.stat(file);
+        parts.push(`${file}:${st.size}:${st.mtimeMs}:${st.ino}`);
+      }
+    }
+    return parts.sort().join('\n');
+  } catch {
+    return null; // benign: a file vanished mid-read; unknown always emits
+  }
 }
 
 let emit: Emit | null = null;
@@ -59,12 +82,15 @@ export function watchGit(repoRoot: string, subscriberId: number): { ok: boolean 
     const dirs = resolveGitDirs(repoRoot);
     if (!dirs) return { ok: false };
     const { gitDir, refsHeadsDir } = dirs;
-    const created: Entry = { watchers: [], refs: new Map(), timer: null };
+    const created: Entry = { watchers: [], refs: new Map(), timer: null, seen: null };
     const fire = () => {
       // Debounce: one commit touches index, HEAD and a ref within milliseconds.
       if (created.timer) clearTimeout(created.timer);
-      created.timer = setTimeout(() => {
+      created.timer = setTimeout(async () => {
         created.timer = null;
+        const state = await stateOf([gitDir, refsHeadsDir]);
+        if (entries.get(repoRoot) !== created || (state !== null && state === created.seen)) return;
+        created.seen = state;
         emit?.({ repoRoot });
       }, DEBOUNCE_MS);
     };

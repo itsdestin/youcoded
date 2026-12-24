@@ -22,15 +22,18 @@ export interface ConnectionStripProps {
   onUsePhoneOnly?: () => void;
   /** The phone's own assistant dropped (not a computer): same band, wording without "your computer". */
   ownBackend?: boolean;
+  /** Drawn where there is no message box (the no-chat screen): no word about a draft. */
+  noDraft?: boolean;
 }
 
 /** After ~20 s of silence, say the computer may be off. "Slow" starts at 5 s, so
  *  15 s more; a reconnect's silence is of unknown length, so it waits the full 20 s. */
-const UNREACHABLE_MESSAGE = "Can't reach your computer. It may be asleep or off. YouCoded will keep trying.";
-const UNREACHABLE_AFTER_SLOW_MS = 15_000;
-const UNREACHABLE_AFTER_RECONNECTING_MS = 20_000;
+export const CANT_REACH_COMPUTER = "Can't reach your computer. It may be asleep or off.";
+const UNREACHABLE_MESSAGE = `${CANT_REACH_COMPUTER} YouCoded will keep trying.`;
+export const UNREACHABLE_AFTER_SLOW_MS = 15_000;
+export const UNREACHABLE_AFTER_RECONNECTING_MS = 20_000;
 
-export function ConnectionStrip({ sessionId, conversationStatus, waitingForComputer, filling, onRefresh, onUsePhoneOnly, ownBackend }: ConnectionStripProps) {
+export function ConnectionStrip({ sessionId, conversationStatus, waitingForComputer, filling, onRefresh, onUsePhoneOnly, ownBackend, noDraft }: ConnectionStripProps) {
   // "Up to date" only after a transition out of restoring/incomplete, never an initial `complete`.
   const [status, setStatus] = useState<'reconnecting' | 'restoring' | 'incomplete' | 'up-to-date' | null>(null);
   const prevRef = useRef<ConversationStatus | undefined>(undefined);
@@ -87,7 +90,7 @@ export function ConnectionStrip({ sessionId, conversationStatus, waitingForCompu
         // Nothing sends on its own after a drop.
         <StatusStrip
           tone="busy"
-          detail="Your draft is kept. Press Send again once you’re reconnected."
+          detail={noDraft ? undefined : 'Your draft is kept. Press Send again once you’re reconnected.'}
           // Beside the words the button squeezes them at phone width.
           actionBelow
           action={onUsePhoneOnly && isAndroid() ? <Button size="sm" variant="secondary" className="w-full justify-center" onClick={onUsePhoneOnly}>Use this phone only</Button> : undefined}

@@ -43,6 +43,9 @@ function loadIcon(url: unknown): Electron.NativeImage | null {
 // The last bundle, so the Mac Dock can be re-chosen when the user changes their icon look.
 let currentIcons: ThemeIconSet | null = null;
 let watching = false;
+/** Windows showing a theme's icon. A window is built with the app's own (app-window.ts), so setting that one again
+ *  only re-reads and re-decodes the 1024 px file, which every launch did. */
+const themed = new WeakSet<BrowserWindow>();
 function applyMacDock(): void {
   if (process.platform !== 'darwin' || !app.dock) return;
   // Before macOS 26 there is no icon look, so the theme's icon always shows.
@@ -63,7 +66,8 @@ export function applyThemeIcons(mainWindow: BrowserWindow | null, icons: ThemeIc
   currentIcons = icons && typeof icons === 'object' && typeof icons.app === 'string' ? icons : null;
   // Windows gets the .ico: it has a sharp drawing per small size.
   const winIcon = (process.platform === 'win32' ? loadIcon(currentIcons?.windows) : null) ?? loadIcon(currentIcons?.app);
-  mainWindow.setIcon(winIcon ?? loadDefaultAppIcon(ASSETS_DIR));
+  if (winIcon) { themed.add(mainWindow); mainWindow.setIcon(winIcon); }
+  else if (themed.delete(mainWindow)) mainWindow.setIcon(loadDefaultAppIcon(ASSETS_DIR));
   // The taskbar BUTTON follows the shortcut, not the window (windows-taskbar-icon.ts). Only a
   // loaded .ico is handed over; anything else puts the shortcuts back on the app's own icon.
   const winIco = process.platform === 'win32' && winIcon ? themeAssetFile(currentIcons?.windows) : null;

@@ -22,7 +22,7 @@ type ResizeFormat = 'png' | 'jpeg';
 // Each failure reason has its own wording; do not blame the decoder for a crash or timeout.
 export type ResizeResult =
   | { ok: true; bytes: Buffer }
-  | { ok: false; reason: 'undecodable' | 'failed' }
+  | { ok: false; reason: 'undecodable' | 'memory' | 'failed' }
   | { ok: false; reason: 'timeout'; afterMs: number };
 export type ResizeFn = (req: { bytes: Buffer; width: number; height: number; format: ResizeFormat }) => Promise<ResizeResult>;
 
@@ -182,6 +182,9 @@ export class ImagePreparer implements ImagePreparerLike {
         }
         if (res.reason === 'timeout') {
           return { kind: 'refused', ...dims, reason: `${size} could not be downscaled for the model (shrinking it took longer than ${Math.round(res.afterMs / 1000)} s on this computer). Crop it or save a smaller copy with Bash and Read that.` };
+        }
+        if (res.reason === 'memory') {
+          return { kind: 'refused', ...dims, reason: `${size} could not be downscaled for the model (opening a photo this large takes more memory than YouCoded allows for pictures on this device). Ask for a smaller copy, or make one with Bash if an image tool is installed.` };
         }
         return { kind: 'refused', ...dims, reason: `${size} could not be downscaled for the model (the shrinking step failed). Crop it or save a smaller copy with Bash and Read that.` };
       }

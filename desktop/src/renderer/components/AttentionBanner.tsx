@@ -7,9 +7,11 @@ import { isAgyLimitMessage } from '../../shared/agy-usage';
 import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL, isChatGptAppLimitMessage, isChatGptLimitMessage } from '../../shared/chatgpt-types';
 import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
-import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-copy';
+import { deviceNoun } from '../platform';
+import { errorCardCopy, billingUrl, providerName, type ErrorCardAction } from './error-card-copy';
 import { BugReportPopup } from './development/BugReportPopup';
-import { ChatNoticeBubble } from './ChatNoticeBubble';
+import { EndedReport } from './MovedGate';
+import { ChatNoticeBubble, ChatNoticeShell, NOTICE_RING } from './ChatNoticeBubble';
 import { NoInternetNotice, ProviderSignInCard } from './SignInNotices';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
 import { requestOpenRouterKeyBox } from '../openrouter-key-request';
@@ -36,7 +38,7 @@ interface Props {
   /** Opens Settings → Model Providers. When the provider error is a
    *  configuration problem (missing/disabled key), the bubble shows an
    *  "Open settings" button that calls this so the user can fix it in one hop. */
-  onOpenProviderSettings?: () => void;
+  onOpenProviderSettings?: (page?: 'local') => void;
   /** When the turn parked, on this client's clock. Drives the count-up. */
   stalledSince?: number | null;
   /** Stalled card only: end the turn, keeping everything written so far.
@@ -53,12 +55,21 @@ interface Props {
   errorKind?: string | null;
   /** The session's provider type, for the provider's name and billing page. */
   providerType?: string | null;
+  /** The chat's model is no longer the one that failed, so trying again can help. */
+  modelChanged?: boolean;
   /** Too-long card: summarise older messages, then try the reply again. */
   onSummarise?: () => void;
+  /** A summary is running: Try again, Summarise and Restart engine would be refused, so they are not offered. */
+  summarising?: boolean;
+  /** Local engine card: restart it, then try the reply again. */
+  /** Returns when the engine is up (or was refused): the button shows the wait. */
+  onRestartEngine?: () => void | Promise<unknown>;
   /** Which runtime the session runs. Only 'native' changes anything: the
    *  'stuck' line drops its "check Terminal view" pointer, because a native
    *  session has no Terminal view. Anything else keeps the pointer. */
   provider?: SessionProvider;
+  /** A chat whose program is gone: its two ways out, on the 'session-died' notice. */
+  ended?: { talked: boolean; said?: string; onClose: () => void; onAgain: () => void };
 }
 
 // Which failures get which button: read from the session-error event's `errorCode`. The field is optional,
@@ -74,23 +85,25 @@ const OPEN_SETTINGS_CODES = new Set([
 // older main process must still get its button. Runtime/stream failures
 // ("502…", "The model request failed.") name no screen, so they never match.
 function isProviderConfigError(message: string | null | undefined): boolean {
-  return !!message && /Settings → (Providers|Model Providers)|Assistant settings → Cloud providers/.test(message);
+  return !!message && /Settings → (Providers|Model Providers)|Assistant settings → (Cloud providers|Local models)/.test(message);
 }
 
 const openPage = (url: string) => () => { void window.claude.shell.openExternal(url); };
 
-const COPY: Record<Props['state'], string> = {
+const COPY: Record<Exclude<Props['state'], 'stalled'>, string> = {
   'stuck': 'Still waiting on your assistant — check Terminal view if this persists.',
   'session-died': 'Session ended unexpectedly.',
   // 'error' is native-runtime only; the provider's detailed message rides the 'session-error' event, so this
   // copy stays generic.
-  'error': 'The model provider returned an error — this turn has ended.',
-  // Deliberately non-committal: a hung upstream and a dead socket are
-  // indistinguishable from inside the app and always will be, so the copy
-  // states the observation and pairs it with two actions rather than guessing
-  // a cause (docs/error-message-standards.md).
-  'stalled': 'Provider may have stalled',
+  'error': 'The model provider returned an error, so this reply stopped.',
 };
+
+// Deliberately non-committal: a hung upstream and a dead socket are indistinguishable from inside the app, so the
+// copy states the observation and pairs it with two actions rather than guessing a cause
+// (docs/error-message-standards.md).
+function stalledLine(providerType: string | null | undefined): string {
+  return `${providerName(providerType)} may have stopped responding`;
+}
 
 // A native session has no Terminal view, so the Claude Code pointer above would be wrong. No button: a
 // native 'stuck' always moves on by itself within ~15s (harness-session.ts armWatchdog).
@@ -111,7 +124,12 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, provider }: Props) {
+/** A used-up plan window on any route that has its own card here. */
+export function isPlanLimitMessage(message: string | null | undefined): boolean {
+  return isChatGptLimitMessage(message) || isChatGptAppLimitMessage(message) || isAgyLimitMessage(message);
+}
+
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, onRestartEngine, summarising, provider, modelChanged, ended }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
@@ -135,15 +153,17 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // The app's own connection check failed twice (main sets this code).
   if (state === 'error' && errorCode === 'no-internet') return <NoInternetNotice onRetry={onRetry} />;
 
-  const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType) : null;
+  const sorted = state === 'error' ? errorCardCopy(errorKind, errorCode, errorMessage ?? '', providerType, modelChanged, deviceNoun() === 'phone') : null;
   if (sorted) return <SortedErrorCard copy={sorted} providerType={providerType ?? null} anthropicRequestId={anthropicRequestId}
-    rawError={errorMessage ?? ''} handlers={{ onRetry, onOpenProviderSettings, onSwitchProviders, onSummarise }} />;
+    rawError={errorMessage ?? ''} handlers={{ onOpenProviderSettings, onSwitchProviders, ...(summarising ? {} : { onRetry, onSummarise, onRestartEngine }) }} />;
+
+  if (state === 'session-died' && ended) return <EndedNotice ended={ended} anthropicRequestId={anthropicRequestId} />;
 
   const destructive = DESTRUCTIVE.includes(state);
   // attention-bubble: a hook for the buddy's small window, which wraps the buttons under the sentence (buddy.css).
-  const bubbleBase = 'attention-bubble flex items-center gap-2 bg-inset rounded-2xl rounded-bl-sm px-4 py-2.5';
+  const bubbleBase = 'attention-bubble flex flex-wrap items-center gap-2';
   const bubbleClasses = destructive
-    ? `${bubbleBase} ring-1 ring-[var(--destructive)]`
+    ? `${bubbleBase} ${NOTICE_RING.danger}`
     : bubbleBase;
   const textClasses = destructive
     ? 'text-sm text-fg-2'
@@ -162,8 +182,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // field comment above for the serialization/skew note.
   const line = state === 'error' && errorMessage
     ? errorMessage
-    : state === 'stalled' && stalledSince != null
-      ? `${COPY.stalled} — no response for ${elapsedLabel(now - stalledSince)}`
+    : state === 'stalled'
+      ? stalledLine(providerType) + (stalledSince != null ? ` — no response for ${elapsedLabel(now - stalledSince)}` : '')
       : state === 'stuck' && provider === 'native'
         ? NATIVE_STUCK_COPY
         : COPY[state];
@@ -189,94 +209,106 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // cap may be YouCoded's share, which the user can raise there.
   const appLimit = state === 'error' && isChatGptAppLimitMessage(errorMessage);
   // Antigravity's used-up plan: same card, minus the plan links (we know of no upgrade page to send anyone to).
-  const planLimit = codexLimit || appLimit || (state === 'error' && isAgyLimitMessage(errorMessage));
+  const planLimit = state === 'error' && isPlanLimitMessage(errorMessage);
   const showSwitch = planLimit && !!onSwitchProviders;
   const showUpgrade = codexLimit && !!accountLinks;
   const showManageUsage = appLimit && !!accountLinks;
 
   return (
-    // in-view: opts the bubble into wallpaper-driven bubble glassmorphism
-    // (theme-engine targets `.in-view .bg-inset`), matching ThinkingIndicator.
-    // Column layout lets the Request ID stack beneath the bubble while staying
-    // inside the same banner container (consistent padding + glass treatment).
-    <div className="flex flex-col items-start gap-1 px-4 py-1.5 in-view">
-      <div className={bubbleClasses}>
-        {showSpinner && <BrailleSpinner size="base" />}
-        <span className={textClasses}>{line}</span>
-        {showRetry && !planLimit && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="text-xs underline text-fg-dim hover:text-fg"
-          >
-            Try again
-          </button>
-        )}
-        {showStalledRetry && (
-          <Button
-            size="sm"
-            onClick={onRetry}
-            className="ml-auto shrink-0"
-          >
-            Try again
-          </Button>
-        )}
-        {showStop && (
-          // Stop is ESC in visible form. Secondary, because "wait for it" and
-          // "retry" are the hopeful answers and this is the one that gives up —
-          // but it is a real button, because against a dead provider Retry as
-          // the only option costs a full conversation re-send per press.
-          <Button size="sm" variant="secondary" onClick={onStop} className="shrink-0">
-            Stop
-          </Button>
-        )}
-        {showUpgrade && (
-          // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
-          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
-            Upgrade plan
-          </Button>
-        )}
-        {showManageUsage && (
-          // Same place and style as Upgrade plan on the other route's card.
-          <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_MANAGE_USAGE_LINK)} className="ml-auto shrink-0">
-            Manage usage
-          </Button>
-        )}
-        {showSwitch && (
-          // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
-          <Button size="sm" onClick={onSwitchProviders} className="shrink-0">
-            Switch providers
-          </Button>
-        )}
-        {showAddCredit && (
-          <Button size="sm" onClick={openPage(OPENROUTER_CREDITS_URL)} className="ml-auto shrink-0">
-            Add credit
-          </Button>
-        )}
-        {showOpenSettings && (
-          // ml-auto pushes the CTA to the right edge of the bubble, past the
-          // message text. Plain-words label (no glyph) per standing preference.
-          <Button
-            size="sm"
-            onClick={onOpenProviderSettings}
-            className="ml-auto shrink-0"
-          >
-            Open settings
-          </Button>
-        )}
+    // The request id stacks under the bubble, inside the same row.
+    <ChatNoticeShell className={bubbleClasses} footer={showRequestId && (
+      <div className="text-3xs text-fg-muted font-mono mt-1 select-text">
+        Request ID: {anthropicRequestId}
       </div>
-      {showRequestId && (
-        <div className="text-3xs text-fg-muted font-mono mt-1 select-text">
-          Request ID: {anthropicRequestId}
-        </div>
+    )}>
+      {showSpinner && <BrailleSpinner size="base" />}
+      {/* beside the spinner the sentence shrinks; without this it drops under it on a narrow screen */}
+      <span className={showSpinner ? `${textClasses} flex-1 min-w-40` : textClasses}>{line}</span>
+      {showRetry && !planLimit && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="text-xs underline text-fg-dim hover:text-fg"
+        >
+          Try again
+        </button>
       )}
-    </div>
+      {showStalledRetry && (
+        <Button
+          size="sm"
+          onClick={onRetry}
+          className="ml-auto shrink-0"
+        >
+          Try again
+        </Button>
+      )}
+      {showStop && (
+        // Stop is ESC in visible form. Secondary, because "wait for it" and
+        // "retry" are the hopeful answers and this is the one that gives up —
+        // but it is a real button, because against a dead provider Retry as
+        // the only option costs a full conversation re-send per press.
+        <Button size="sm" variant="secondary" onClick={onStop} className={showStalledRetry ? 'shrink-0' : 'ml-auto shrink-0'}>
+          Stop
+        </Button>
+      )}
+      {showUpgrade && (
+        // OpenAI's own upgrade page (the URL the Codex CLI's limit error names). Secondary style, left of Switch providers.
+        <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_UPGRADE_URL)} className="ml-auto shrink-0">
+          Upgrade plan
+        </Button>
+      )}
+      {showManageUsage && (
+        // Same place and style as Upgrade plan on the other route's card.
+        <Button size="sm" variant="secondary" onClick={openPage(CHATGPT_MANAGE_USAGE_LINK)} className="ml-auto shrink-0">
+          Manage usage
+        </Button>
+      )}
+      {showSwitch && (
+        // Opens the model picker so the choice is the user's. Stays the primary action, right of Upgrade plan.
+        <Button size="sm" onClick={onSwitchProviders} className={showUpgrade || showManageUsage ? 'shrink-0' : 'ml-auto shrink-0'}>
+          Switch providers
+        </Button>
+      )}
+      {showAddCredit && (
+        <Button size="sm" onClick={openPage(OPENROUTER_CREDITS_URL)} className="ml-auto shrink-0">
+          Add credit
+        </Button>
+      )}
+      {showOpenSettings && (
+        // ml-auto pushes the CTA to the right edge of the bubble, past the
+        // message text. Plain-words label (no glyph) per standing preference.
+        <Button
+          size="sm"
+          onClick={() => onOpenProviderSettings?.()}
+          className="ml-auto shrink-0"
+        >
+          Open settings
+        </Button>
+      )}
+    </ChatNoticeShell>
+  );
+}
+
+/** A chat whose program is gone: what it printed, and the ways on. */
+function EndedNotice({ ended, anthropicRequestId }: { ended: NonNullable<Props['ended']>; anthropicRequestId?: string | null }) {
+  const [reporting, setReporting] = React.useState(false);
+  return (
+    <>
+      <ChatNoticeBubble tone="danger" line={COPY['session-died']} details={ended.said}
+        footer={anthropicRequestId ? <div className="text-3xs text-fg-muted font-mono mt-1 select-text">Request ID: {anthropicRequestId}</div> : undefined}
+        buttons={<>
+          <Button size="sm" variant="secondary" onClick={() => setReporting(true)}>Report bug</Button>
+          <Button size="sm" variant="secondary" onClick={ended.onClose}>Close</Button>
+          <Button size="sm" onClick={ended.onAgain}>{ended.talked ? 'Resume' : 'Try again'}</Button>
+        </>} />
+      <EndedReport open={reporting} onClose={() => setReporting(false)} talked={ended.talked} said={ended.said} />
+    </>
   );
 }
 
 const ACTION_LABEL: Record<ErrorCardAction, string> = {
   'open-settings': 'Open settings', 'add-credit': 'Add credit', 'billing': 'Open billing',
-  'switch-model': 'Switch model', 'summarise': 'Summarise and continue', 'report-bug': 'Report bug', 'try-again': 'Try again',
+  'switch-model': 'Switch model', 'summarise': 'Summarise and continue', 'report-bug': 'Report bug', 'restart-engine': 'Restart engine', 'try-again': 'Try again',
 };
 
 /** The red card for a native error with a known kind. Same bubble and ring as the
@@ -284,15 +316,21 @@ const ACTION_LABEL: Record<ErrorCardAction, string> = {
  *  the last one filled — the card's main action (guide: Status and notices). */
 function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, handlers }: {
   copy: ReturnType<typeof errorCardCopy> & object; providerType: string | null; anthropicRequestId?: string | null; rawError: string;
-  handlers: { onRetry?: () => void; onOpenProviderSettings?: () => void; onSwitchProviders?: () => void; onSummarise?: () => void };
+  handlers: { onRetry?: () => void; onOpenProviderSettings?: (page?: 'local') => void; onSwitchProviders?: () => void; onSummarise?: () => void; onRestartEngine?: () => void | Promise<unknown> };
 }) {
   const billing = billingUrl(providerType);
   // The card opens its own bug report, carrying the provider's exact words (as
   // EngineCard does), so App wires nothing.
   const [reporting, setReporting] = React.useState(false);
+  // A booting engine takes up to half a minute and ignores further presses, so say it is under way.
+  const [restarting, setRestarting] = React.useState(false);
+  const restart = handlers.onRestartEngine;
   const press: Partial<Record<ErrorCardAction, (() => void) | undefined>> = {
-    'try-again': handlers.onRetry, 'open-settings': handlers.onOpenProviderSettings, 'switch-model': handlers.onSwitchProviders,
-    'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true),
+    'try-again': handlers.onRetry, 'switch-model': handlers.onSwitchProviders,
+    // The tab the card's own sentence names; every other card means Cloud providers.
+    'open-settings': handlers.onOpenProviderSettings && (() => handlers.onOpenProviderSettings?.(copy.line.includes('Assistant settings → Local models') ? 'local' : undefined)),
+    'summarise': handlers.onSummarise, 'report-bug': () => setReporting(true), 
+    'restart-engine': restart ? () => { setRestarting(true); void Promise.resolve(restart()).finally(() => setRestarting(false)); } : undefined,
     'billing': billing ? openPage(billing) : undefined,
   };
   // An action whose handler this screen lacks (a phone without the picker, say) is left out, never a dead button.
@@ -300,8 +338,9 @@ function SortedErrorCard({ copy, providerType, anthropicRequestId, rawError, han
   const buttons = actions.length > 0 ? (
     <>
       {actions.map((a, i) => (
-        <Button key={a} size="sm" variant={i === actions.length - 1 ? 'primary' : 'secondary'} onClick={press[a]}>
-          {ACTION_LABEL[a]}
+        <Button key={a} size="sm" variant={i === actions.length - 1 ? 'primary' : 'secondary'} onClick={press[a]}
+          disabled={restarting && (a === 'restart-engine' || a === 'try-again')}>
+          {restarting && a === 'restart-engine' ? 'Restarting…' : ACTION_LABEL[a]}
         </Button>
       ))}
     </>

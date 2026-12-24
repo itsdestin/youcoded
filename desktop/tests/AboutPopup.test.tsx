@@ -123,3 +123,14 @@ describe('rereading the Antigravity notice', () => {
     for (const call of status.mock.calls as unknown[][]) expect((call[0] as { refresh?: boolean } | undefined)?.refresh).not.toBe(true);
   });
 });
+
+// The Android app stopped shipping Termux's terminal and the Kotlin libraries with it; the licence list must name
+// what is actually inside (the Alpine programs, build.gradle.kts's libraries).
+it.each(['desktop', 'android'] as const)('the licences on %s no longer name the retired Termux terminal', (platformForTest) => {
+  (window as any).claude = { analytics: { getOptIn: vi.fn().mockResolvedValue(false) } };
+  render(<AboutPopup open onClose={() => {}} platform={platformForTest} version="1.3.1" />);
+  const licences = () => screen.getByRole('button', { name: 'Open-source libraries' }).closest('section')!;
+  fireEvent.click(screen.getByRole('button', { name: 'Open-source libraries' }));
+  expect(licences().textContent).not.toContain('Termux');
+  expect(licences().textContent).toContain(platformForTest === 'android' ? 'alpinelinux.org' : 'some of them GPL');
+});

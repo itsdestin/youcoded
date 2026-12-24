@@ -18,7 +18,7 @@ const hostAdminRefusal = { kind: 'reply' as const, payload: { ok: false, error: 
 interface RemoteAdminDeps {
   config: RemoteConfig | undefined;
   server: RemoteServer | undefined;
-  applyKeepAwake(hours: number): void;
+  applyKeepAwake(hours: number, until?: number): void;
 }
 let deps: RemoteAdminDeps | null = null;
 export function bindRemoteAdmin(next: RemoteAdminDeps): void { deps = next; }
@@ -60,6 +60,7 @@ export const remoteAdminChannels: MainChannelDef[] = [
       const remoteServer = deps?.server;
       const wasEnabled = remoteConfig.enabled;
       const wasKeepAwake = remoteConfig.keepAwakeHours;
+      const wasUntil = remoteConfig.keepAwakeUntil;
       // applyKeepAwake stays inside the try: anything that throws while applying or saving must restore
       // the previous values, and the original error reaches the screen.
       let touchedKeepAwake = false;
@@ -76,21 +77,25 @@ export const remoteAdminChannels: MainChannelDef[] = [
         remoteConfig.enabled = wasEnabled;
         if (touchedKeepAwake) {
           remoteConfig.keepAwakeHours = wasKeepAwake;
-          try { deps?.applyKeepAwake(wasKeepAwake); } catch { /* the original error is the one to report */ }
+          try {
+            if (wasUntil) deps?.applyKeepAwake(wasKeepAwake, wasUntil); // the old end time, not a fresh count
+            else deps?.applyKeepAwake(wasKeepAwake);
+          } catch { /* the original error is the one to report */ }
         }
         try { console.error('[remote] saving the remote access settings failed:', err instanceof Error ? err.message : err); } catch { /* same */ }
         throw err;
       }
 
-      // main.ts starts the server only at boot, so the toggle must start or stop it here.
-      const toggled = typeof updates.enabled === 'boolean' && updates.enabled !== wasEnabled;
-      if (toggled && remoteServer) {
+      // main.ts starts the server only at boot, so the toggle must start or stop it here. Asking for "on" again also
+      // starts it: one switched on before Tailscale was ready may not be listening (start() is a no-op if it is).
+      const apply = typeof updates.enabled === 'boolean' && (updates.enabled || updates.enabled !== wasEnabled);
+      if (apply && remoteServer) {
         if (remoteConfig.enabled) {
           try {
             await remoteServer.start();
           } catch (err: any) {
-            // Roll back, or the toggle reads "on" against a dead server.
-            remoteConfig.enabled = false;
+            // Roll back, or the toggle reads "on" against a dead server. One already on stays on.
+            remoteConfig.enabled = wasEnabled;
             remoteConfig.save();
             // The real OS error, never a guessed cause.
             const detail = err?.message ? String(err.message) : String(err);

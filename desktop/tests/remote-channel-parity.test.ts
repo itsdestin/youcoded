@@ -89,6 +89,8 @@ describe('remote channels — every channel is answered', () => {
     'artifacts:include-external',
     'artifacts:exclude',
     'artifacts:delete-project',
+    'artifacts:restore-version',
+    'artifacts:versions',
   ];
 
   // The artifacts: and project: channels are channel-table entries, so "answered" means an entry without

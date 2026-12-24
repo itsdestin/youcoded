@@ -26,13 +26,17 @@ export function useSaveNotice(open: boolean) {
     return () => { generation.current += 1; };
   }, [open]);
 
-  /** One save of `key`. `retry` must read the control's CURRENT value, not capture the failed one. */
+  /**
+   * One save of `key`. `retry` must read the control's CURRENT value, not capture the failed one.
+   * `message` replaces "Couldn't save <label>" for an action that is not a setting.
+   */
   const run = useCallback(async (
     key: string,
     label: string,
     save: () => Promise<unknown>,
     snapBack: () => void,
     retry: () => void,
+    message = `Couldn't save ${label}`,
   ) => {
     const gen = generation.current;
     const mine = (seq.current[key] = (seq.current[key] ?? 0) + 1);
@@ -65,7 +69,7 @@ export function useSaveNotice(open: boolean) {
     }
     snapBack();
     if (outcome.unsupported) return;
-    setFailures((f) => ({ ...f, [key]: { message: `Couldn't save ${label}`, details: outcome.details || undefined, retry } }));
+    setFailures((f) => ({ ...f, [key]: { message, details: outcome.details || undefined, retry } }));
   }, []);
 
   /** The notice for one control, or null. */

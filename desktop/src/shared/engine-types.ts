@@ -57,6 +57,9 @@ export interface EngineStatus {
   deviceName?: string | null;
   /** Σ `sizeBytes` of **`loaded`** rows only: a `sleeping` model's memory is freed. `undefined` = not asked yet. */
   loadedModelsBytes?: number;
+  /** An install, update or build switch is running, whoever started it, and how far it has got. */
+  installing?: boolean;
+  installProgress?: EngineInstallProgress | null;
   /** Speed of the latest reply. Absent until measured, never a zero for "unknown". */
   lastReply?: ReplyTimings | null;
   /** Faster builds this machine could switch to. Empty = nothing to offer. */
@@ -79,6 +82,10 @@ export type EngineInstallProgress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
   | { kind: 'verify' }
   | { kind: 'unpack' }
+  /** Downloaded; the swap waits for the reply now streaming, which stopping the engine would cut off. */
+  | { kind: 'waiting' }
+  /** The new engine is starting (and, on a switch, loading a model). Can take minutes. */
+  | { kind: 'checking' }
   | { kind: 'done'; version: string; backend: EngineBackend }
   | { kind: 'error'; message: string };
 
@@ -96,6 +103,8 @@ export interface EngineModel {
   loadedBytes?: number;
   /** While loading with no byte measure: how long past loads took, so the bar fills by time and says "about". */
   loadExpectedMs?: number;
+  /** Why an unloaded model is not in memory, when nobody asked: the engine died or a load failed. A sentence. */
+  unloadReason?: string;
   /** Input kinds from GET /models `architecture.input_modalities`; 'image' once an `mmproj-*.gguf` is paired. `undefined` =
    *  nobody asked the router (engine-off scan): treat as "don't know", never `false`. */
   inputModalities?: string[];

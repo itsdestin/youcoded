@@ -2,6 +2,7 @@ import React from 'react';
 import { useArtifactBytes } from './useArtifactBytes';
 import { getCapabilities, isRemoteMode } from '../../platform';
 import { Button, ErrorState, LoadingState } from '../ui';
+import { openFile } from '../../utils/open-file';
 import { RemoteFileCard } from './RemoteFileCard';
 
 // Shared loading/error shell for every binary viewer, so the inner viewer only ever mounts
@@ -69,7 +70,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
           <ErrorState
             message={describeBytesError(code, noun)}
             onRetry={reload}
-            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => window.claude.shell?.openPath?.(absolutePath) }] : undefined}
+            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => openFile(absolutePath) }] : undefined}
           />
         </div>
       );
@@ -79,7 +80,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
         <div className="flex flex-col items-center gap-3">
           <span>{describeBytesError(code, noun)}</span>
           {canOpenInOs && (
-            <Button size="sm" onClick={() => window.claude.shell?.openPath?.(absolutePath)}>
+            <Button size="sm" onClick={() => openFile(absolutePath)}>
               Open in default app
             </Button>
           )}

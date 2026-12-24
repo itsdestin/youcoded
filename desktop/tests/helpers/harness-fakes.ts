@@ -143,6 +143,7 @@ export interface MakeSessionOver {
   extraTools?: NativeTool[];
   decide?: (tool: string, subject: string | undefined) => Promise<PermissionDecision>;
   systemPrompt?: string;
+  onToolRuns?: (toolCallId: string) => Promise<void>;
   // Subscribe to the session's transcript-event stream (each emitted event is
   // forwarded here) — lets a test assert on the frozen emit surface directly.
   onEvent?: (e: any) => void;
@@ -188,6 +189,7 @@ export function makeSession(over: MakeSessionOver = {}): HarnessSession {
     skillCatalog: EMPTY_SKILL_CATALOG,
     decide: over.decide ?? (async () => ({ action: 'allow', denyListed: false })),
     ...(over.askUser ? { askUser: over.askUser } : {}),
+    ...(over.onToolRuns ? { onToolRuns: over.onToolRuns } : {}),
     profile,
     ...(over.contextLength !== undefined ? { contextLength: over.contextLength } : {}),
     ...(over.systemPrompt ? { systemPrompt: over.systemPrompt } : {}),

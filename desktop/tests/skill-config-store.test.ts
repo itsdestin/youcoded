@@ -133,7 +133,7 @@ describe('SkillConfigStore load failures', () => {
     }) as any);
     const { SkillConfigStore } = await import('../src/main/skill-config-store');
     const store = new SkillConfigStore();
-    store.setFavorite('x', true);
+    expect(() => store.setFavorite('x', true)).toThrow(/was not saved/);
     spy.mockRestore();
     expect(JSON.parse(fs.readFileSync(configPath(), 'utf8'))).toEqual(mine);
     expect(store.getFavorites()).toEqual(['mine']); // retried and recovered
@@ -150,5 +150,45 @@ describe('SkillConfigStore load failures', () => {
     const baks = fs.readdirSync(path.dirname(configPath())).filter(f => f.includes('.damaged-'));
     expect(baks.length).toBe(2);
     expect(baks.map(f => fs.readFileSync(path.join(path.dirname(configPath()), f), 'utf8')).sort()).toEqual(['{broken one', '{broken two']);
+  });
+});
+
+describe('saving quick chips over a settings file that cannot be read', () => {
+  it('a list of your own fails the same way', async () => {
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(p, { recursive: true });
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    expect(() => new SkillConfigStore().setList('Mine', ['a'])).toThrow(/could not be read/);
+    fs.rmdirSync(p);
+  });
+  it('fails instead of looking saved', async () => {
+    // A folder where the file should be: reading it fails, and nothing may be written over it.
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(p, { recursive: true });
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    const store = new SkillConfigStore();
+    expect(() => store.setChips([{ label: 'Mine', prompt: 'do it' }])).toThrow(/could not be read/);
+    // Once it can be read again, the same store saves.
+    fs.rmdirSync(p);
+    store.setChips([{ label: 'Mine', prompt: 'do it' }]);
+    expect(JSON.parse(fs.readFileSync(p, 'utf8')).chips).toEqual([{ label: 'Mine', prompt: 'do it' }]);
+  });
+});
+
+describe('SkillConfigStore stars while the settings file cannot be read', () => {
+  it.each(['setFavorite', 'setThemeFavorite'] as const)('%s refuses instead of looking saved', async (method) => {
+    const p = path.join(tmpHome, '.claude', 'youcoded-skills.json');
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ version: 2, favorites: ['a'] }));
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((f: any, ...a: any[]) => {
+      if (String(f) === p) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return (realRead as any)(f, ...a);
+    }) as any);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    expect(() => new SkillConfigStore()[method]('b', true)).toThrow(/was not saved/);
+    spy.mockRestore(); quiet.mockRestore();
+    expect(JSON.parse(fs.readFileSync(p, 'utf8')).favorites).toEqual(['a']);
   });
 });

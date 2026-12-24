@@ -12,11 +12,12 @@ import { trackedArtifacts } from './visible-artifacts';
 import { isAbsoluteRecorded } from './write-authorization';
 import { discoverProjectFiles, discoveredFileRecord } from './project-file-discovery';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
-import { readFolders, homeIsAppPrivate, withoutPrivateHome, type SavedFolder } from '../saved-folders';
+import { readSavedList, homeIsAppPrivate, withoutPrivateHome, type SavedFolder } from '../saved-folders';
 import { isRemovedFromLists } from '../folders-service';
 import { getManagedRoots } from '../sync-spaces/service';
 import { listPastSessions } from '../session-browser';
 import { projectChatSlugs } from '../project-conversations';
+import { importedChatCount } from '../chat-import/run-import';
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 
@@ -38,9 +39,9 @@ export async function countArtifacts(projectRoot: string): Promise<number> {
 }
 
 // Discovery UNION tracked files it missed, so "all files" is always a superset of artifacts.
-export async function projectAllFiles(projectRoot: string): Promise<{ files: any[]; truncated: boolean }> {
+export async function projectAllFiles(projectRoot: string, opts?: { countOnly?: boolean }): Promise<{ files: any[]; truncated: boolean }> {
   let scan: { files: any[]; truncated: boolean };
-  try { scan = await discoverProjectFiles(projectRoot); }
+  try { scan = await discoverProjectFiles(projectRoot, opts); }
   catch { scan = { files: [], truncated: false }; }
   const seen = new Set(scan.files.map((f: any) => f.path));
   const sidecar = await readSidecarShared(projectRoot);
@@ -72,14 +73,16 @@ export function isGatedRoot(projectRoot: string): boolean {
 async function countAllFiles(projectRoot: string): Promise<{ count: number; truncated: boolean } | null> {
   if (isGatedRoot(projectRoot)) return null; // gated — no scan, no fake number
   try {
-    const r = await projectAllFiles(projectRoot);
+    const r = await projectAllFiles(projectRoot, { countOnly: true });
     return { count: r.files.length, truncated: r.truncated };
   } catch { return { count: 0, truncated: false }; }
 }
 
 export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promise<{ ok: true; projects: any[] }> {
-  let saved: SavedFolder[] = readFolders();
-  if (saved.length === 0 && !homeIsAppPrivate()) {
+  let stored: SavedFolder[] | undefined;
+  try { stored = readSavedList(); } catch { /* benign: unreadable right now, so shown as on first use; nothing is written */ }
+  let saved: SavedFolder[] = stored ?? [];
+  if (!stored && !homeIsAppPrivate()) {
     // Same first-use seed as the folder picker.
     saved = [{ path: os.homedir(), nickname: 'Home', addedAt: Date.now() }];
   }
@@ -108,13 +111,16 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
     let fileCount: number | undefined;
     let fileCountTruncated: boolean | undefined;
     let conversationCount: number | undefined;
+    let filesUncounted: boolean | undefined;
+    let imported: number | undefined;
     if (opts?.withCounts) {
+      imported = await importedChatCount(p.path);
       artifactCount = await countArtifacts(p.path);
       const allFiles = await countAllFiles(p.path);
       if (allFiles !== null) {
         fileCount = allFiles.count;
         fileCountTruncated = allFiles.truncated || undefined;
-      }
+      } else filesUncounted = true;
       conversationCount = 0;
       for (const slug of await projectChatSlugs(p.path)) conversationCount += convBySlug!.get(slug) ?? 0;
     } else {
@@ -137,6 +143,8 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
       ...(fileCount !== undefined ? { fileCount } : {}),
       ...(fileCountTruncated ? { fileCountTruncated } : {}),
       ...(conversationCount !== undefined ? { conversationCount } : {}),
+      ...(filesUncounted ? { filesUncounted } : {}),
+      ...(imported ? { importedChatCount: imported } : {}),
     };
   }));
   return { ok: true, projects: computed };

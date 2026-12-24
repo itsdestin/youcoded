@@ -6,14 +6,21 @@
 // and "no browser" are not permission asks and keep their own buttons in the same bubble.
 import { memo, useCallback, useMemo, useState } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
-import { openBrowserPane, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
-import { Button, ProgressBar } from '../ui';
+import { openBrowserPane, useBrowserExpanded, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
+import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
+import { Button, ErrorState, ProgressBar } from '../ui';
 import { GlobeIcon } from '../Icons';
+import { announceFailed } from '../../utils/announce';
 import ToolCard from '../ToolCard';
 import { PendingAskBubble } from '../PendingAskBubble';
 import type { ToolCallState } from '../../../shared/types';
 
 function bridge() { return window.claude.browser; }
+
+/** A press on these buttons that never arrives must be said: the assistant goes on waiting. The four
+ *  permission asks are left alone, ToolCard puts its own line under them. */
+const sayFailed = (what: string) => (err: unknown) => announceFailed(what, err);
+const cancelDownload = () => { void bridge().cancelDownload().catch(sayFailed('cancel the download')); };
 
 interface Copy { title: string; body: string }
 
@@ -120,7 +127,7 @@ export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2 mt-3">
-          <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer(p.kind === 'handoff' ? 'cant' : 'no')}>
+          <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer(p.kind === 'handoff' ? 'cant' : 'no').catch(sayFailed('send your answer'))}>
             {p.kind === 'handoff' ? "I can't do this" : 'Not now'}
           </Button>
         </div>
@@ -129,9 +136,34 @@ export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId
   );
 });
 
-const BrowserAskCard = memo(function BrowserAskCard({ sessionId }: { sessionId: string }) {
+/** The browser download under way, wherever it was started. */
+export function BrowserDownloadProgress({ percent }: { percent: number }) {
+  return (
+    <div role="status">
+      <div className="flex items-center gap-2 text-sm text-fg">
+        <GlobeIcon className="w-4 h-4 text-fg-muted" />
+        <span>Downloading a browser for the assistant… {percent}%</span>
+      </div>
+      <ProgressBar className="mt-2" percent={percent} />
+      <div className="flex justify-end mt-2">
+        <Button variant="secondary" size="sm" onClick={cancelDownload}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
+export function BrowserDownloadFailed({ error, onDismiss }: { error: string; onDismiss?: () => void }) {
+  return (
+    <ErrorState message="The download didn't finish." details={error} onRetry={() => void bridge().download().catch(sayFailed('start the download'))}
+      moreActions={onDismiss ? [{ label: 'Not now', onClick: onDismiss }] : undefined} />
+  );
+}
+
+const BrowserAskCard = memo(function BrowserAskCard({ sessionId, inPanel }: { sessionId: string; inPanel?: boolean }) {
   const state = useBrowserState(sessionId);
   const paneOpen = useBrowserPaneOpen(sessionId);
+  const narrow = useNarrowViewport();
+  const expanded = useBrowserExpanded(sessionId);
   const [sending, setSending] = useState(false);
   const prompt = state?.prompt ?? null;
 
@@ -143,25 +175,25 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId }: { sessionId: 
 
   const openWindow = useCallback(async () => {
     setSending(true);
-    try { await bridge().openWindowForHandoff(sessionId); } finally { setSending(false); }
+    try { await bridge().openWindowForHandoff(sessionId); } catch (err) { sayFailed('show the window')(err); } finally { setSending(false); }
   }, [sessionId]);
 
   const downloading = state?.downloadPercent != null;
-  if (!prompt && !downloading) return null;
+  // Only a card that showed this download's progress reports its failure; a chat opened later stays quiet.
+  const [sawDownload, setSawDownload] = useState(false);
+  if (downloading && !sawDownload) setSawDownload(true);
+  const failed = !downloading && sawDownload ? state?.installError ?? null : null;
+  if (!prompt && !downloading && !failed) return null;
+  // An expanded panel, or any panel on a narrow screen, hides the chat: the panel's copy is then the only one. Two
+  // live copies would also share Enter and the arrows, so the hidden one could answer for the visible one.
+  if (!inPanel && (expanded || (narrow && paneOpen))) return null;
 
-  if (!prompt && downloading) {
+  if (!prompt) {
     return (
       <PendingAskBubble>
-      <div role="status">
-        <div className="flex items-center gap-2 text-sm text-fg">
-          <GlobeIcon className="w-4 h-4 text-fg-muted" />
-          <span>Downloading a browser for the assistant… {state!.downloadPercent}%</span>
-        </div>
-        <ProgressBar className="mt-2" percent={state!.downloadPercent ?? 0} />
-        <div className="flex justify-end mt-2">
-          <Button variant="secondary" size="sm" onClick={() => void bridge().cancelDownload()}>Cancel</Button>
-        </div>
-      </div>
+        {failed
+          ? <BrowserDownloadFailed error={failed} onDismiss={() => setSawDownload(false)} />
+          : <BrowserDownloadProgress percent={state!.downloadPercent ?? 0} />}
       </PendingAskBubble>
     );
   }
@@ -177,24 +209,24 @@ const BrowserAskCard = memo(function BrowserAskCard({ sessionId }: { sessionId: 
       actions = (
         <>
           {/* Outlined, never bare text. */}
-          <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer('cant')}>I can't do this</Button>
+          <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer('cant').catch(sayFailed('send your answer'))}>I can't do this</Button>
           {!state?.windowShown && !state?.myChrome && (
             <Button variant="secondary" size="sm" disabled={sending} onClick={() => void openWindow()}>Show window</Button>
           )}
           {!paneOpen && (
             <Button variant="secondary" size="sm" disabled={sending} onClick={() => openBrowserPane(sessionId)}>Show the browser</Button>
           )}
-          <Button variant="primary" size="sm" disabled={sending} onClick={() => void answer('done')}>I'm done</Button>
+          <Button variant="primary" size="sm" disabled={sending} onClick={() => void answer('done').catch(sayFailed('send your answer'))}>I'm done</Button>
         </>
       );
       break;
     case 'no-browser':
       actions = downloading ? (
-        <Button variant="secondary" size="sm" onClick={() => void bridge().cancelDownload()}>Cancel</Button>
+        <Button variant="secondary" size="sm" onClick={cancelDownload}>Cancel</Button>
       ) : (
         <>
-          <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer('no')}>Not now</Button>
-          <Button variant="primary" size="sm" disabled={sending} onClick={() => void answer('download')}>Download</Button>
+          <Button variant="secondary" size="sm" disabled={sending} onClick={() => void answer('no').catch(sayFailed('send your answer'))}>Not now</Button>
+          <Button variant="primary" size="sm" disabled={sending} onClick={() => void answer('download').catch(sayFailed('start the download'))}>Download</Button>
         </>
       );
       break;

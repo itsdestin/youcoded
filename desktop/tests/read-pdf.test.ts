@@ -253,3 +253,14 @@ describe('pdfjsAssetDirs — pdf.js factory-url contract', () => {
   // On Linux and macOS `path.sep` IS '/', so this passes either way; the ast-grep rule
   // pdfjs-asset-dirs-no-path-sep is the other half.
 });
+
+describe('a small context window', () => {
+  it('stops at a page boundary and says which pages come next, instead of cutting the middle out', async () => {
+    writePdf('long.pdf', Array.from({ length: 10 }, (_, i) => `Page ${i + 1} heading`));
+    const r = await ReadTool.execute({ file_path: 'long.pdf' }, { ...ctx, outputScale: 0.015 });
+    expect(r.text).toContain('--- page 1 ---');
+    expect(r.text).not.toContain('--- page 10 ---');
+    expect(r.text).not.toContain('[...]');
+    expect(r.text).toMatch(/of 10 pages — pass pages="\d+-10" for the next range/);
+  });
+});

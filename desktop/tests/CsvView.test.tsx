@@ -60,3 +60,15 @@ describe('CsvView — column cap', () => {
     expect(queryByText(/showing the first/)).toBeNull();
   });
 });
+
+// The parser stops one row past the cap, which is what tells the note there is more.
+describe('CsvView — row cap', () => {
+  const tall = (n: number) => Array.from({ length: n }, (_, r) => `${r},x`).join('\n') + '\n';
+  it('says rows were cut at 2,001 rows and not at 2,000', () => {
+    const over = render(<CsvView {...baseProps(tall(2001))} />);
+    expect(over.getByText(/Large sheet/).textContent).toContain(largeSheetNote(true, false, 2000, 100));
+    over.unmount();
+    const exact = render(<CsvView {...baseProps(tall(2000))} />);
+    expect(exact.queryByText(/Large sheet/)).toBeNull();
+  });
+});

@@ -1,5 +1,5 @@
-import { Workbook } from 'exceljs';
 import { extractSheets, type PlainSheetData } from './xlsx-extract';
+import { readWorkbook } from './xlsx-read';
 
 export type XlsxParseReply = { ok: true; sheets: PlainSheetData[] } | { ok: false; error: string };
 
@@ -10,9 +10,7 @@ const scope = globalThis as unknown as {
 };
 scope.onmessage = async ({ data }) => {
   try {
-    const wb = new Workbook();
-    await wb.xlsx.load(data.bytes as any);
-    scope.postMessage({ ok: true, sheets: extractSheets(wb) });
+    scope.postMessage({ ok: true, sheets: extractSheets(await readWorkbook(data.bytes)) });
   } catch (e: any) {
     scope.postMessage({ ok: false, error: String(e?.message ?? e) });
   }

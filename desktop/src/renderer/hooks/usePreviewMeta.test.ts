@@ -99,4 +99,30 @@ describe('usePreviewMeta', () => {
     await act(async () => { await result.current.saveNote('new'); });
     expect(result.current.note).toBe('old');
   });
+
+  // Found-chat details, the drawer and the project preview all use this hook: a refused write must say so.
+  it('says a refused change was not saved, and keeps a refused note behind Try again', async () => {
+    const setNote = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValue({ ok: true });
+    (window as any).claude = {
+      session: {
+        getMeta: vi.fn().mockResolvedValue({ tags: [], note: 'old', supported: true, flags: {} }),
+        setNote, setTag: vi.fn().mockResolvedValue({ ok: false }), setFlag: vi.fn().mockRejectedValue(new Error('disk')),
+      },
+    };
+    const notices: any[] = [];
+    const hear = (e: Event) => notices.push((e as CustomEvent).detail);
+    window.addEventListener('youcoded:notice', hear);
+    const { result } = renderHook(() => usePreviewMeta('conv-1'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => { await result.current.toggleTag('tag_a', true); });
+    await act(async () => { await result.current.toggleFlag('complete', true); });
+    await act(async () => { await result.current.saveNote('call them back'); });
+    expect(notices.map((n) => n.message)).toEqual(["Couldn't save this tag change.", "Couldn't save this change.", "Couldn't save the note."]);
+    expect(notices[2]).toMatchObject({ untilClosed: true, action: { label: 'Try again' } });
+    await act(async () => { notices[2].action.onClick(); });
+    await waitFor(() => expect(result.current.note).toBe('call them back'));
+    expect(setNote).toHaveBeenLastCalledWith('conv-1', 'call them back');
+    window.removeEventListener('youcoded:notice', hear);
+  });
 });

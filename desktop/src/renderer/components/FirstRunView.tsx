@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { guideOffHere } from './guide/guide-state';
 import type { FirstRunState } from '../../shared/first-run-types';
 import BrailleSpinner from './BrailleSpinner';
 import { describeStep, isStopped, stoppedSentence } from './first-run/describe-step';
 import { rememberSetupChoice, setupEndedOn } from './first-run/remember-setup-choice';
-import { Button, FieldError } from './ui';
+import { Button, ErrorState, FieldError } from './ui';
 import { BrandWordmark } from './brand/BrandLockup';
 import { SignInChoices, type WayIn } from './first-run/SignInChoices';
 import { StatusStrip } from './ui/StatusStrip';
@@ -17,6 +18,7 @@ import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/us
 import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import { useEasedProgress } from '../hooks/use-eased-progress';
+import { WindowStrip } from './WindowStrip';
 
 // Hidden when main reports ChatGPT unsupported (YOUCODED_CHATGPT=0; missing = unsupported).
 // openExternal: only the host's own screen can finish the browser callback.
@@ -56,7 +58,7 @@ function ProgressBar({ percent, eased = false }: { percent: number; eased?: bool
 }
 
 /** Its own component because the bar's easing is a hook. */
-function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['claudeInstall']> }) {
+function ClaudeInstallCard({ install, onCancel }: { install: NonNullable<FirstRunState['claudeInstall']>; onCancel: () => void }) {
   const { stage, ratio, mb, toolsDone, toolsTotal } = install;
   const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
   const reported = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
@@ -72,6 +74,8 @@ function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['cl
       <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
       <ProgressBar percent={pct} eased />
       <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
+      {/* A stalled download must not hold the person here: the other ways in are behind this. */}
+      <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
     </div>
   );
 }
@@ -96,7 +100,7 @@ function AuthScreen({
   onChatGpt: () => void;
   onOpenRouter: () => void;
   onAntigravity: () => void;
-  onApiKey: (key: string, service: KeyService) => void;
+  onApiKey: (key: string, service: KeyService) => void | Promise<void>;
   // Claude Code installs after "Log in with Claude", not before this screen.
   claudeInstalling: boolean;
   /** iPhone only: first-start stage and download share. */
@@ -111,12 +115,17 @@ function AuthScreen({
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
   // The way last pressed, so the offline notice's Try again repeats that sign-in.
   const [lastWay, setLastWay] = useState<WayIn | null>(null);
+  // Cancel on the Antigravity download only leaves the wait: it keeps downloading, and a later finish must
+  // not open Google's sign-in on someone who has moved on.
+  const [agyWaitLeft, setAgyWaitLeft] = useState(false);
+  const agyCancelled = useRef(false);
+  const leaveAgyWait = (left: boolean) => { agyCancelled.current = left; setAgyWaitLeft(left); };
   // The tool install fills the first 30% of the bar, the download the rest; nothing ticks on a
   // timer, so a frozen install looks frozen. The waiting line keeps the card around it.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
 
   if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
-    return <ClaudeInstallCard install={claudeInstall} />;
+    return <ClaudeInstallCard install={claudeInstall} onCancel={onCancel} />;
   }
   if (authMode === 'oauth' && claudeInstalling) {
     return (
@@ -124,16 +133,18 @@ function AuthScreen({
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
           Installing Claude Code…
         </StatusStrip>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     );
   }
 
-  if (agyInstall.installing) {
+  if (agyInstall.installing && !agyWaitLeft) {
     return (
       <div className={card}>
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
           Installing Antigravity…
         </StatusStrip>
+        <Button variant="ghost" onClick={() => leaveAgyWait(true)}>Cancel</Button>
       </div>
     );
   }
@@ -149,7 +160,7 @@ function AuthScreen({
   if (keyOpen) {
     return (
       <div className={card}>
-        <ApiKeySetup onBack={() => setKeyOpen(false)} onSubmit={onApiKey} />
+        <ApiKeySetup onBack={() => { setKeyOpen(false); onCancel(); }} onSubmit={onApiKey} />
       </div>
     );
   }
@@ -169,6 +180,7 @@ function AuthScreen({
 
   const pick = (w: WayIn) => {
     setLastWay(w);
+    if (w === 'antigravity') leaveAgyWait(false);
     if (w === 'claude') onOAuth();
     else if (w === 'chatgpt') onChatGpt();
     else if (w === 'openrouter') onOpenRouter();
@@ -176,16 +188,20 @@ function AuthScreen({
       // The Antigravity notice comes before handing Google an account (useAgyInstall asks it before
       // installing). Where YouCoded cannot install it, Google's page opens.
       if (antigravity === 'not-installed' && !offer.installHere) void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
-      else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); gateAgyNotice(onAntigravity); } });
+      // Still downloading after a Cancel: back to that wait, not a second install.
+      else if (agyInstall.installing) return;
+      else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); if (!agyCancelled.current) gateAgyNotice(onAntigravity); } });
       else gateAgyNotice(onAntigravity);
     }
-    else if (w === 'local') setLocalOpen(true);
-    else setKeyOpen(true);
+    // Neither opens a sign-in, so an earlier one's failure notice is cleared here.
+    else if (w === 'local') { onCancel(); setLocalOpen(true); }
+    else { onCancel(); setKeyOpen(true); }
   };
   return (
     <div className="w-full flex flex-col gap-3">
-      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} />
-      {agyInstall.error !== null && <FieldError as="p" size="2xs" className="text-center">{`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()}</FieldError>}
+      {/* Above the choices: under them the reason is off the window, and the press looks like it did nothing. */}
+      {agyInstall.error !== null && !agyWaitLeft && <ErrorState mode="recoverable" variant="inline" message={`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()} onRetry={() => pick('antigravity')} />}
+      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} onBack={() => { setLastWay(null); onCancel(); }} />
       <p className="text-sm text-fg-muted text-center">You can change this at any time.</p>
     </div>
   );
@@ -194,7 +210,7 @@ function AuthScreen({
 
 /** A failed step: a plain sentence and Retry; the raw message (URLs, tool names) is folded
  *  under "Show details", never the headline. */
-function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; detail: string; busy: boolean; onRetry: () => void }) {
+function SetupStopped({ sentence, detail, plain, busy, onRetry, onWithoutGit }: { sentence: string; detail: string; /** `detail` is a sentence written for the person: shown, not folded. */ plain?: boolean; busy: boolean; onRetry: () => void; onWithoutGit?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="brand-card w-full p-6 flex flex-col gap-5" role="alert">
@@ -205,25 +221,28 @@ function SetupStopped({ sentence, detail, busy, onRetry }: { sentence: string; d
         <div className="min-w-0">
           <h2 className="brand-heading text-xl text-fg">Setup stopped</h2>
           <p className="text-sm text-fg-dim">{sentence}</p>
+          {plain && <p className="text-sm text-fg select-text break-words">{detail}</p>}
         </div>
       </div>
       <Button variant="primary" size="lg" className="brand-primary w-full" onClick={onRetry} disabled={busy}>
         {busy ? 'Trying again…' : 'Try again'}
       </Button>
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
+      {onWithoutGit && <Button variant="secondary" size="lg" className="w-full -mt-2" onClick={onWithoutGit} disabled={busy}>Continue without Git</Button>}
+      {!plain && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="self-center text-sm text-fg-muted hover:text-fg transition-colors">
         {open ? 'Hide details' : 'Show details'}
-      </button>
-      {open && <p className="w-full text-left text-xs text-fg-dim leading-relaxed select-text break-words bg-well rounded-lg p-3">{detail}</p>}
+      </button>}
+      {!plain && open && <p className="w-full text-left text-xs text-fg-dim leading-relaxed select-text break-words bg-well rounded-lg p-3">{detail}</p>}
     </section>
   );
 }
 
 
-function CompletionCard() {
+function CompletionCard({ reopened }: { reopened: boolean }) {
   return (
     <div className="flex flex-col items-center gap-2 text-center">
       <h2 className="brand-heading text-2xl text-fg">You're all set</h2>
-      <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>
+      {/* The tour is armed for a new install only, and never in the phone app (App.tsx, guide-state.ts). */}
+      {!reopened && !guideOffHere() && <p className="text-sm text-fg-dim">Your assistant will show you around once the app opens.</p>}
       <div className="flex items-center justify-center gap-2 text-xs text-fg-muted pt-1">
         <BrailleSpinner size="sm" />
         <span>Opening YouCoded…</span>
@@ -234,7 +253,8 @@ function CompletionCard() {
 
 
 interface FirstRunViewProps {
-  onComplete: () => void;
+  /** `reopened`: an existing install signing in again, not a new one. */
+  onComplete: (reopened?: boolean) => void;
 }
 
 export default function FirstRunView({ onComplete }: FirstRunViewProps) {
@@ -270,7 +290,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   useEffect(() => {
     if (!state) return;
     if (state.currentStep === 'LAUNCH_WIZARD' || state.currentStep === 'COMPLETE') {
-      const timer = setTimeout(onComplete, 1500);
+      const timer = setTimeout(() => onComplete(!!state.reopened), 1500);
       return () => clearTimeout(timer);
     }
   }, [state?.currentStep]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -285,9 +305,11 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     rememberSetupChoice(ended);
   }, [state?.currentStep, state?.authMode, state?.setupProvider]);
 
-  // Disable retry while anything installs: two installers would collide on one download.
+  // Disable retry while anything installs: two installers would collide on one download. Not for a
+  // cancelled sign-in's install still finishing on the sign-in step: retry there only repeats a sign-in.
+  const leftover = (name: string) => state?.currentStep === 'AUTHENTICATE' && state.authMode === 'none' && (name === 'claude' || name === 'node');
   const busy = !!state?.prerequisites.some(
-    (p) => p.status === 'installing' || p.status === 'checking',
+    (p) => (p.status === 'installing' || p.status === 'checking') && !leftover(p.name),
   );
 
   const handleRetry = useCallback(() => {
@@ -315,9 +337,8 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
     window.claude.firstRun.startAuth('antigravity');
   }, []);
 
-  const handleApiKey = useCallback((key: string, service: KeyService) => {
-    window.claude.firstRun.submitApiKey(key, service);
-  }, []);
+  // Returned so the key page can show it is checking.
+  const handleApiKey = useCallback((key: string, service: KeyService) => window.claude.firstRun.submitApiKey(key, service), []);
 
   const launching =
     state?.currentStep === 'LAUNCH_WIZARD' || state?.currentStep === 'COMPLETE';
@@ -339,7 +360,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
         <BrandWordmark size="clamp(44px, min(9.5vh, 17vw), 88px)" tagline="stack" />
 
         {launching ? (
-          <CompletionCard />
+          <CompletionCard reopened={!!state?.reopened} />
         ) : (
           <div className="flex flex-col items-center gap-4 w-full max-w-md">
             {state && (
@@ -357,6 +378,25 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
             {/* No bar while setup is stopped, so nothing looks busy. */}
             {state && installing && !stopped && <ProgressBar percent={state.overallProgress} />}
 
+            {/* Above the sign-in choices, or the reason lands below the fold. Retry only when re-running the install
+                can help (canRetry), not for a refused key. */}
+            {stopped && state?.lastError && <SetupStopped
+              sentence={stoppedSentence(state)}
+              detail={state.lastError}
+              // A failed sign-in's reason is a sentence for the person, except a status read that threw.
+              plain={state.prerequisites.some((p) => p.name === 'auth' && p.status === 'failed') && !state.lastError.startsWith('Couldn’t check the sign-in')}
+              busy={busy}
+              onRetry={handleRetry}
+              onWithoutGit={state.prerequisites.some((p) => p.name === 'git' && p.status === 'failed')
+                ? () => { void window.claude.firstRun.continueWithoutGit(); } : undefined}
+            />}
+            {/* An offline sign-in shows its notice in SignInChoices instead. */}
+            {state?.lastError && !stopped && !state.lastErrorOffline && (
+              <FieldError as="p" size="2xs" className="text-center max-w-md">
+                {state.lastError}
+              </FieldError>
+            )}
+
             {state?.currentStep === 'AUTHENTICATE' && (
               <AuthScreen
                 authMode={state.authMode}
@@ -371,20 +411,6 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 claudeInstall={state.claudeInstall}
               />
             )}
-
-            {/* Retry only when re-running the install can help (canRetry), not for a refused key. */}
-            {stopped && state?.lastError && <SetupStopped
-              sentence={stoppedSentence(state)}
-              detail={state.lastError}
-              busy={busy}
-              onRetry={handleRetry}
-            />}
-            {/* An offline sign-in shows its notice in SignInChoices instead. */}
-            {state?.lastError && !stopped && !state.lastErrorOffline && (
-              <FieldError as="p" size="2xs" className="text-center max-w-md">
-                {state.lastError}
-              </FieldError>
-            )}
           </div>
         )}
       </div>
@@ -393,6 +419,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
       <AgyNoticeDialog className="brand-tokens" />
 
     </div>
+    <WindowStrip />
     </div>
   );
 }

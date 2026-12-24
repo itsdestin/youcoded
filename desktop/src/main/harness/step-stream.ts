@@ -6,6 +6,7 @@ import { toReport, type PrefillProgress } from '../providers/prefill-progress';
 import { reasoningMetadataIsSigned } from './truncation-recovery';
 import { APPROX_CHARS_PER_TOKEN, messagesTokens } from './message-size';
 import type { ParallelToolCallMetadata, ToolCall } from './harness-session';
+import type { CallIds } from './unique-call-ids';
 
 // One accessor for the chunk field.
 function deltaText(part: any): string { return part.text ?? part.delta ?? ''; }
@@ -26,10 +27,9 @@ export class StreamStallError extends Error {
     super(
       phase === 'prefill'
         ? `The model didn't begin responding within ${secs} seconds while reading a `
-          + `${promptTokens.toLocaleString()}-token prompt. Local models process long prompts slowly; `
-          + `a shorter prompt (read less of the file, or use Grep) will start faster.`
-        : `The model stopped responding — no data received for ${secs} seconds. `
-          + `The provider may be stalled; send your message again to retry.`,
+          + `${promptTokens.toLocaleString()}-token request. Long requests take longer to start, `
+          + `so a shorter one may work.`
+        : `The model stopped responding — no data received for ${secs} seconds.`,
     );
     this.name = 'StreamStallError';
   }
@@ -75,11 +75,19 @@ export interface StreamRequest {
   systemText: string;
   abortSignal: AbortSignal;
   isFirstAttempt: boolean;
+  /** Gives each call an id no earlier call in this chat has. */
+  callIds: CallIds;
   /** The route signs its thinking. */
   signed: boolean;
   reportPartial: (text: string) => void;
   registerRetraction: (retract: () => void) => void;
   onOutput: () => void;
+  /** A retried attempt's words stay up until this one writes some; true while they are waiting. */
+  holdsWords: () => boolean;
+  /** This attempt replaces the failed one: erases it, if it is still up. */
+  replace: () => void;
+  /** `drop` erases a retried attempt, whose words were `text`. */
+  displace: (drop: () => void, text: string) => void;
   onInterrupted: () => void;
   onSpend: (spend: () => { inputTokens: number; outputTokens: number } | null) => void;
   recordEvent: (uuid: string, kind: 'text' | 'reasoning') => void;
@@ -206,8 +214,10 @@ export class StepStreams {
     // Separate from abort: Retry must not end the turn.
     let signalRetry!: () => void;
     const retryPromise = new Promise<'retry'>((resolve) => { signalRetry = () => resolve('retry'); });
+    let quietSince = Date.now();
     const armWatchdog = () => {
       clearTimeout(stageTimer);
+      quietSince = Date.now();
       stageTimer = setTimeout(() => {
         warned = true;
         // Silent re-run only on the first attempt with nothing countable streamed (argument fragments do not count).
@@ -221,7 +231,7 @@ export class StepStreams {
             parked = true;
             this.turnEverParked = true;
             this.resolveRetry = signalRetry;
-            this.deps.emit('assistant-thinking', { stalled: true });
+            this.deps.emit('assistant-thinking', { stalled: true, silentMs: Date.now() - quietSince });
             return;
           }
           resolveStall('stall');
@@ -242,16 +252,36 @@ export class StepStreams {
     // A manual Retry removes these.
     const emittedPartIds = new Set<string>();
     const textPartIds = new Set<string>();
+    // Behind a failed attempt's words nothing shows until this one has words or calls: the screen can only drop
+    // parts from the end, so anything shown after the old words would pin or take them.
+    let holding = req.holdsWords();
+    const held: Array<() => void> = [];
+    const show = (emit: () => void) => { if (holding) held.push(emit); else emit(); };
+    const release = () => {
+      holding = false;
+      req.replace();
+      for (const emit of held.splice(0)) emit();
+    };
+    // A card shown ahead of the old words would block their removal, so it waits with the rest.
+    const showPreparing = (toolPreparing: NonNullable<DataOf<'assistant-thinking'>['toolPreparing']>) => {
+      const emit = () => { this.deps.emit('assistant-thinking', { toolPreparing }); };
+      if (!holding) { req.replace(); emit(); return; }
+      this.deps.emit('assistant-thinking', {});   // still alive
+      if (!toolPreparing.chars) held.push(emit);   // a held progress count is stale by release
+    };
     // Only a retry erases an attempt, on every surface.
     const retractAttempt = () => {
-      req.reportPartial('');
       for (const [prepId, entry] of preparing) {
         this.deps.emit('assistant-thinking', {
           toolPreparing: { toolCallId: prepId, toolName: entry.toolName, chars: entry.chars, cleared: true },
         });
       }
+      // Before abandonAttempt: the session reads this attempt's events in case it has to keep them.
       if (emittedPartIds.size > 0) {
-        this.deps.emit('assistant-thinking', { dropPart: { partIds: [...emittedPartIds] } });
+        req.displace(() => {
+          req.reportPartial('');
+          this.deps.emit('assistant-thinking', { dropPart: { partIds: [...emittedPartIds] } });
+        }, assistantText);
       }
       req.abandonAttempt();
     };
@@ -319,10 +349,17 @@ export class StepStreams {
             emittedAny = true;
             req.onOutput();
             assistantText += t; outputChars += t.length;
-            req.reportPartial(assistantText);
-            emittedPartIds.add(part.id ?? 'text-0');
-            textPartIds.add(part.id ?? 'text-0');
-            req.recordEvent(this.deps.emit('assistant-text', { text: t, partId: part.id ?? 'text-0' }), 'text');
+            const id = part.id ?? 'text-0';
+            const soFar = assistantText;
+            if (!holding) req.replace();
+            show(() => {
+              req.reportPartial(soFar);
+              emittedPartIds.add(id);
+              textPartIds.add(id);
+              req.recordEvent(this.deps.emit('assistant-text', { text: t, partId: id }), 'text');
+            });
+            // Blank space is not an answer.
+            if (holding && assistantText.trim()) release();
             break;
           }
           case 'reasoning-delta': {
@@ -333,10 +370,15 @@ export class StepStreams {
             emittedAny = true;
             req.onOutput();
             outputChars += t.length;
+            const id = part.id ?? 'reasoning-0';
+            if (holding) this.deps.emit('assistant-thinking', {});   // still alive
+            else req.replace();
             // Reasoning path; without text it is only a heartbeat.
-            emittedPartIds.add(part.id ?? 'reasoning-0');
-            // Heartbeats are never persisted.
-            req.recordEvent(this.deps.emit('assistant-thinking', { text: t, partId: part.id ?? 'reasoning-0' }), 'reasoning');
+            show(() => {
+              emittedPartIds.add(id);
+              // Heartbeats are never persisted.
+              req.recordEvent(this.deps.emit('assistant-thinking', { text: t, partId: id }), 'reasoning');
+            });
             break;
           }
           case 'tool-input-start': {
@@ -345,24 +387,21 @@ export class StepStreams {
             const prepId = typeof part.id === 'string' ? part.id : '';
             const prepName = typeof part.toolName === 'string' ? part.toolName : '';
             if (!prepId || !prepName) break;
-            preparing.set(prepId, { toolName: prepName, chars: 0, lastEmitAt: Date.now() });
-            this.deps.emit('assistant-thinking', {
-              toolPreparing: { toolCallId: prepId, toolName: prepName, chars: 0 },
-            });
+            const shownId = req.callIds.preparing(prepId);
+            preparing.set(shownId, { toolName: prepName, chars: 0, lastEmitAt: Date.now() });
+            showPreparing({ toolCallId: shownId, toolName: prepName, chars: 0 });
             break;
           }
           case 'tool-input-delta': {
             // Fragments are only counted. Not emittedAny: a stall mid-arguments must stay retryable.
-            const deltaId = typeof part.id === 'string' ? part.id : '';
+            const deltaId = typeof part.id === 'string' ? req.callIds.preparing(part.id) : '';
             const entry = preparing.get(deltaId);
             if (!entry) break;
             entry.chars += typeof part.delta === 'string' ? part.delta.length : 0;
             const nowMs = Date.now();
             if (nowMs - entry.lastEmitAt < TOOL_PREPARING_EMIT_MS) break;
             entry.lastEmitAt = nowMs;
-            this.deps.emit('assistant-thinking', {
-              toolPreparing: { toolCallId: deltaId, toolName: entry.toolName, chars: entry.chars },
-            });
+            showPreparing({ toolCallId: deltaId, toolName: entry.toolName, chars: entry.chars });
             break;
           }
           case 'tool-call': {
@@ -372,7 +411,7 @@ export class StepStreams {
             const rawParallel = (part.providerMetadata ?? part.providerOptions)?.openai?.parallelToolCall;
             const parallelToolCall = validParallelToolCall(rawParallel);
             toolCalls.push({
-              toolCallId: part.toolCallId, toolName: part.toolName, input: part.input,
+              toolCallId: req.callIds.claim(part.toolCallId), toolName: part.toolName, input: part.input,
               ...(parallelToolCall ? { parallelToolCall } : {}),
             });
             break;
@@ -401,6 +440,9 @@ export class StepStreams {
       // `done` breaks before the clear above, so clear a parked card here on every exit.
       if (parked) this.deps.emit('assistant-thinking', {});
     }
+
+    // A call is an answer too, once the reply that made it has arrived whole.
+    if (!interrupted && toolCalls.length > 0) release();
 
     return {
       assistantText, reasoningText, reasoningSigned, outputChars, toolCalls, interrupted, firstChunkAt,

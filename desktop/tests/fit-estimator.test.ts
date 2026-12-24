@@ -249,13 +249,33 @@ describe('estimateFit — the four tiers', () => {
     // the rest on the CPU. Blocking this would stop a model that answers fine.
     const r = estimateFit(inputs({ modelBytes: 12 * GB, kvBytes: GB }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/splits across your GPU/i);
+    expect(r.label).toMatch(/too big for your graphics card/i);
   });
 
   it('too-large: past the pool AND the memory available right now', () => {
     const r = estimateFit(inputs({ modelBytes: 60 * GB, kvBytes: 0 }));
     expect(r.fit).toBe('too-large');
     expect(r.label).toBe('Too large for this machine');
+  });
+
+  it('a model the machine can hold, but not while other apps are using it, is not called too large', () => {
+    // 8 GB card, 64 GB of memory in all, only 4 GB free this minute: the same model read "fits after closing
+    // things" an hour ago and must not read "Too large for this machine" now.
+    const busy = estimateFit(inputs({
+      modelBytes: 20 * GB, poolIsDedicatedVram: true, totalMemBytes: 64 * GB, availableBytes: 4 * GB,
+    }));
+    expect(busy.fit).toBe('tight');
+    expect(busy.label).toBe('Will be tight — close other apps first');
+    expect(busy.breakdown!.memory!.why).toMatch(/free right now\. Closing other apps frees more/);
+    // The same machine with no graphics chip.
+    const ramOnly = estimateFit(inputs({
+      modelBytes: 20 * GB, poolBytes: 32 * GB, poolIsGpu: false, totalMemBytes: 32 * GB, availableBytes: 4 * GB, loadedBytes: 20 * GB,
+    }));
+    expect(ramOnly.label).toBe('Will be tight — close other apps first');
+    // More than the card and all the memory together is still too large.
+    expect(estimateFit(inputs({
+      modelBytes: 80 * GB, poolIsDedicatedVram: true, totalMemBytes: 64 * GB, availableBytes: 60 * GB,
+    })).fit).toBe('too-large');
   });
 
   it('resident models come off the pool, and never take it below zero', () => {
@@ -297,7 +317,7 @@ describe('estimateFit — the four tiers', () => {
       modelBytes: 30 * GB, kvBytes: 100 * GB, poolBytes: 40 * GB, availableBytes: 32 * GB,
     }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toBe('Will be tight — lower its context length');
+    expect(r.label).toBe('Will be tight — slow or forgetful');
     expect(r.label).not.toMatch(/splits/i);
   });
 
@@ -323,7 +343,7 @@ describe('estimateFit — the breakdown the size bubble reads', () => {
   });
 
   it("advice appears on tight and too-large, never on fits", () => {
-    const advice = "Lower this model's context length in its Settings to shrink this.";
+    const advice = "To use less memory, lower Context length (how much of a chat it remembers) in this model's Settings.";
     expect(estimateFit(inputs({ modelBytes: 6 * GB, kvBytes: 0.5 * GB })).breakdown?.advice).toBeUndefined();
     expect(estimateFit(inputs({ modelBytes: 7 * GB })).breakdown?.advice).toBe(advice);
     expect(estimateFit(inputs({ modelBytes: 60 * GB })).breakdown?.advice).toBe(advice);
@@ -484,11 +504,18 @@ describe('checkMemoryForLoad (create-time guard)', () => {
     expect(v.headline).not.toMatch(/vision/);
   });
 
+  it('says nothing when the model fits on a separate graphics chip, however little system memory is free', () => {
+    const v = checkMemoryForLoad(inputs({
+      modelBytes: 9 * GB, kvBytes: 4 * GB, availableBytes: 5 * GB, poolBytes: 24 * GB, poolIsGpu: true, poolIsDedicatedVram: true,
+    }));
+    expect(v.verdict).toBe('ok');
+  });
+
   it('BLOCKS a model past the pool AND the memory available', () => {
     const v = checkMemoryForLoad(inputs({ modelBytes: 200 * GB, availableBytes: 32 * GB, poolBytes: 80 * GB }));
     expect(v.verdict).toBe('too-large');
     expect(v.detail).toMatch(/smaller model|quant/i);
-    expect(v.detail).toContain("Lower this model's context length");
+    expect(v.detail).toContain("lower Context length");
   });
 
   it('warns when it needs more than is free right now — and does NOT subtract loaded twice', () => {
@@ -591,7 +618,7 @@ describe('the real models on this machine keep their verdicts', () => {
     const kv = kvCacheBytes(h, 32768, Q8K, 103.69 * GB);
     const r = estimateFit({ modelBytes: 103.69 * GB, kvBytes: kv.bytes, contextLength: 32768, ...z13 });
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/splits/i);
+    expect(r.label).toMatch(/too big for your graphics card/i);
   });
 });
 
@@ -641,7 +668,7 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
     const at = (gb: number) => estimateFit(inputs({
       modelBytes: gb * GB, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 106 * GB,
     }));
-    expect(at(100).label).toBe('Runs, but splits across your GPU and memory');
+    expect(at(100).label).toBe('Runs slower — too big for your graphics card alone');
     expect(at(125).fit).toBe('too-large');
   });
 

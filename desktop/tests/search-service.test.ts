@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+vi.mock('../src/main/network-check', () => ({ checkInternet: async () => true }));
 import { SearchService } from '../src/main/harness/search/search-service';
 import { SearchBackendError, type SearchBackend } from '../src/main/harness/search/backends/types';
 
@@ -40,6 +42,20 @@ describe('SearchService', () => {
     expect(error).toContain('tavily: Secure key storage is currently unavailable. Retry.');
     expect(error).not.toContain('no API key configured');
     expect(error).not.toContain('Could not reach the service');
+  });
+
+  it('says only that you are offline when nothing could be reached and there is no internet', async () => {
+    const down = async () => { throw new SearchBackendError('Could not reach mcp.exa.ai'); };
+    const s = new SearchService(chain([{ backend: 'exa', requiresKey: false }]) as any, keys({}) as any,
+      { exa: backend('exa', down), ddg: backend('ddg', down), tavily: backend('tavily', down) }, async () => false);
+    await expect(s.search('q', sig())).rejects.toThrow(/^Couldn't search the web\. You're offline\.$/);
+  });
+
+  it('online with no key, points to the page where keys are added', async () => {
+    const down = async () => { throw new SearchBackendError('per-IP limit reached'); };
+    const s = new SearchService(chain([{ backend: 'exa', requiresKey: false }]) as any, keys({}) as any,
+      { exa: backend('exa', down), ddg: backend('ddg', down), tavily: backend('tavily', down) }, async () => true);
+    await expect(s.search('q', sig())).rejects.toThrow('in Assistant settings → Cloud providers');
   });
 
   it('falls through on backend failure and reports the winning source', async () => {

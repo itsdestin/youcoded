@@ -41,7 +41,7 @@ export function createResizeService(opts: { spawn?: (job: ResizeJob) => WorkerLi
     // the worker's `undecodable` may blame the picture's format.
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout', afterMs: jobTimeoutMs }), jobTimeoutMs);
     worker.on('message', (reply) => finish(reply?.ok ? { ok: true, bytes: Buffer.from(reply.bytes.buffer, reply.bytes.byteOffset, reply.bytes.byteLength) }
-      : { ok: false, reason: reply?.reason === 'undecodable' ? 'undecodable' : 'failed' }));
+      : { ok: false, reason: reply?.reason ?? 'failed' }));
     worker.on('error', () => finish({ ok: false, reason: 'failed' }));
     worker.on('exit', () => finish({ ok: false, reason: 'failed' }));
   });

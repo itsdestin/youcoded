@@ -50,7 +50,7 @@ function RenameForm({ id, name, onClose }: Props) {
   // for the loaded name.
   return <Dialog open screen={loaded ? 'chat/rename-session' : undefined} title="Rename session" size="panel" layer={3} onClose={() => { if (!saving) onClose(); }}>
     {error && <ErrorState message={error} onRetry={retry} variant="inline" />}
-    {!loaded ? <LoadingState what="the session name" /> : <form className="space-y-3" onSubmit={(e) => {
+    {!loaded ? (!error && <LoadingState what="the session name" />) : <form className="space-y-3" onSubmit={(e) => {
       e.preventDefault(); if (draft.trim()) void save();
     }}>
       <OneJobCard actions={<>
@@ -59,7 +59,7 @@ function RenameForm({ id, name, onClose }: Props) {
       </>}>
         <div>
           <OneJobLabel htmlFor="session-name">Session name</OneJobLabel>
-          <TextInput id="session-name" value={draft} disabled={saving} onChange={(e) => setDraft(e.target.value)} autoFocus maxLength={160} className="w-full" />
+          <TextInput id="session-name" value={draft} disabled={saving} onChange={(e) => setDraft(e.target.value)} autoFocus onFocus={(e) => e.target.select()} maxLength={160} className="w-full" />
           <OneJobHint>{manual ? 'You named this session. Automatic naming won’t replace it.' : 'Automatic naming won’t change this name.'}</OneJobHint>
         </div>
       </OneJobCard>

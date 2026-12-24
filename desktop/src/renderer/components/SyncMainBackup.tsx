@@ -9,7 +9,7 @@ import { summarizeSpaceSyncError } from './sync-space-error-summary';
 import { DevicesTab, type DeviceRow } from './SyncDevicesTab';
 import type { SyncStatus } from './sync-backup-types';
 import type { FailAction } from './use-sync-action-failure';
-import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, SectionLabel, Toggle } from './ui';
+import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, SectionLabel, Toggle } from './ui';
 
 // Survives popup openings so the Conversations count does not flash 0.
 let conversationsCache: PastSession[] | null = null;
@@ -21,13 +21,16 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   const [countTab, setCountTab] = useState<'dev' | 'proj' | 'conv'>('dev');
   // null = not loaded; the count tab and its list share one fetch.
   const [devices, setDevices] = useState<DeviceRow[] | null>(null);
+  const [devicesFailed, setDevicesFailed] = useState(false);
   // For the Conversations count and list (there is no count call). Seeded from the module cache; null means never
   // loaded.
   const [conversations, setConversations] = useState<PastSession[] | null>(conversationsCache);
   // spacesStatus has no live in-progress signal, so track our own syncNow().
   const [spacesSyncing, setSpacesSyncing] = useState(false);
   // Cross-device sync spaces, separate from the backups. Refetched on every engine event.
+  // null = not read yet: the card says it is checking, never "off".
   const [spacesStatus, setSpacesStatus] = useState<any>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   // Error from the enable toggle itself; shown where engine errors are.
   const [spacesError, setSpacesError] = useState<string | null>(null);
   // The first enable creates GitHub repos and takes seconds. The direction is kept so "Setting up…" shows only for an
@@ -45,9 +48,10 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   useEffect(() => { spacesEnabledRef.current = !!spacesStatus?.enabled; }, [spacesStatus]);
 
   const [showSyncDetails, setShowSyncDetails] = useState(false);
-  // Load sync-spaces status now and on every engine event. A rejected call just leaves the section empty.
+  // Load sync-spaces status now and on every engine event. A later failure keeps the last answer on screen.
   const refreshSpacesStatus = useCallback(async () => {
-    try { setSpacesStatus(await (window as any).claude.syncSpaces.status()); } catch {}
+    try { setSpacesStatus(await (window as any).claude.syncSpaces.status()); setStatusError(null); }
+    catch (e) { setStatusError(plainMessage(e)); }
   }, []);
   useEffect(() => {
     void refreshSpacesStatus();
@@ -120,7 +124,7 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
   useEffect(() => { handleSpacesEnableRef.current = handleSpacesEnable; }, [handleSpacesEnable]);
 
   // A screen without the handler gets an empty list. Returns the list too: handleRemoveDevice checks the fresh one.
-  const loadDevices = useCallback(async (): Promise<DeviceRow[]> => {
+  const loadDevices = useCallback(async (): Promise<DeviceRow[] | null> => {
     const fn = (window as any).claude?.syncSpaces?.listDevices;
     if (typeof fn !== 'function') { setDevices([]); return []; }
     try {
@@ -128,8 +132,14 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
       // A handler can exist and still answer { ok:false } rather than a list, which would crash .map().
       const rows = Array.isArray(list) ? list : [];
       setDevices(rows);
+      setDevicesFailed(false);
       return rows;
-    } catch { setDevices([]); return []; }
+    } catch (e) {
+      // Keep what is on screen: a failed refresh is not an empty list.
+      console.warn('[sync] device list could not be read:', e);
+      setDevicesFailed(true);
+      return null;
+    }
   }, []);
   const handleRenameDevice = useCallback(async (id: string, name: string) => {
     const fn = (window as any).claude?.syncSpaces?.renameDevice;
@@ -158,6 +168,8 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     // The handler's own reason if any; never guess one.
     if (!res?.ok) return res?.error || 'Could not remove this device.';
     // ok:true is not proof: a peer's sync can bring the row back. Trust the refetched list, and claim no cause.
+    // A list that could not be re-read proves nothing either way.
+    if (after === null) return 'Couldn\u2019t refresh the list to check that this device is gone.';
     if (after.some(d => d.id === id)) return 'This device is still listed. The remove did not take.';
     return null;
   }, [loadDevices]);
@@ -195,16 +207,16 @@ export function useMainBackup(failAction: FailAction, clearFailure: () => void) 
     .filter(e => e.type !== 'hub-status' && e.type !== 'projects-changed');
 
   return {
-    spacesStatus, spacesError, githubStatus, enabling, spacesSyncing, showConnectGithub, setShowConnectGithub,
-    showSyncDetails, setShowSyncDetails, countTab, setCountTab, devices, conversations, visibleSpaceEvents,
+    spacesStatus, statusError, refreshSpacesStatus, spacesError, githubStatus, enabling, spacesSyncing, showConnectGithub, setShowConnectGithub,
+    showSyncDetails, setShowSyncDetails, countTab, setCountTab, devices, devicesFailed, loadDevices, conversations, visibleSpaceEvents,
     handleGithubConnected, handleSpacesEnable, handleRenameDevice, handleRemoveDevice, runSpacesSyncNow,
   };
 }
 
 export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMainBackup>; status: SyncStatus | null }) {
   const {
-    spacesStatus, spacesError, githubStatus, enabling, spacesSyncing, setShowConnectGithub, showSyncDetails,
-    setShowSyncDetails, countTab, setCountTab, devices, conversations, visibleSpaceEvents,
+    spacesStatus, statusError, refreshSpacesStatus, spacesError, githubStatus, enabling, spacesSyncing, setShowConnectGithub, showSyncDetails,
+    setShowSyncDetails, countTab, setCountTab, devices, devicesFailed, loadDevices, conversations, visibleSpaceEvents,
     handleSpacesEnable, handleRenameDevice, handleRemoveDevice, runSpacesSyncNow,
   } = main;
   // An error counts only until a later 'synced' for the same space (sync-dot-state.ts).
@@ -228,7 +240,10 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     syncing: spacesSyncing,
   });
 
+  const unread = !spacesStatus && !enabling;
+
   const dot =
+    unread ? 'bg-fg-muted/40' :
     hk === 'setup' ? 'bg-blue-400 animate-pulse' :
     hk === 'off' ? 'bg-fg-muted/40' :
     hk === 'waiting-github' ? 'bg-amber-700' :
@@ -238,6 +253,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     'bg-green-400';
 
   const title =
+    unread ? 'Checking…' :
     hk === 'setup' ? 'Setting up…' :
     hk === 'off' ? 'Backup & sync is off' :
     hk === 'waiting-github' ? 'Waiting on GitHub' :
@@ -258,6 +274,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
   // message-standards.md).
   const errorSummary = errorMsg ? summarizeSpaceSyncError(errorMsg as string, engineError?.errorCode) : null;
   const sub =
+    unread ? '' :
     hk === 'setup' ? 'Creating your private repositories — a few seconds.' :
     hk === 'off' ? 'Turn on to back up and sync across your devices' :
     hk === 'waiting-github' ? 'Connect your account to start syncing' :
@@ -280,7 +297,8 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
 
   // Count tabs only when enabled & healthy (not off/setup/error/waiting).
   const showTabs = hk === 'synced' || hk === 'syncing';
-  const devCount = devices?.length ?? 0;
+  // No number over a list that could not be read: "0 Devices" would claim it is empty.
+  const devCount = devicesFailed && !devices ? null : devices?.length ?? 0;
   const projCount = ((spacesStatus?.spaces ?? []) as any[]).filter(s => s.kind === 'project').length;
   const convCount = conversations?.length ?? 0;
   const tabDefs = [
@@ -325,6 +343,13 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
   ) : null;
 
   const conflict = enabled && visibleSpaceEvents.some((e: any) => e.type === 'conflict');
+  // The copies this run made: a warning that names no file cannot be acted on. A chat's copy goes by its title.
+  const conflictNames = [...new Set(visibleSpaceEvents.flatMap((e: any) => (e.type === 'conflict' ? (e.copies ?? []) as string[] : [])))]
+    .map(rel => {
+      const chat = (rel.replace(/\\/g, '/').split('/').pop() ?? '').match(/^(.*?)( \(from .*\))\.jsonl?$/);
+      const title = chat && conversations?.find(c => c.sessionId === chat[1])?.name;
+      return title ? `${title}${chat[2]}` : rel;
+    });
   const notice = enabled ? [...visibleSpaceEvents].reverse().find((e: any) => e.type === 'notice') : null;
   // Named by conversation title when the file is a known transcript, else by path.
   const oversizeLine = enabled ? oversizeNotice(spacesStatus as unknown as SyncStatusData | null) : null;
@@ -340,6 +365,9 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
     <SectionLabel className="mb-2">Main backup</SectionLabel>{/* A label, never a card, first under the title. */}
     <div className={`${CARD_LEVEL_1} overflow-hidden`}>
       <div className="p-3 space-y-2.5">
+        {unread && statusError ? (
+          <ErrorState mode="recoverable" message="Couldn't check whether sync is on." details={statusError} onRetry={() => void refreshSpacesStatus()} />
+        ) : (
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex items-start gap-2.5">
             <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${dot}`} />
@@ -352,11 +380,12 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
           <Toggle
             checked={toggleOn}
             onChange={(next) => void handleSpacesEnable(next)}
-            disabled={!!enabling}
+            disabled={!!enabling || unread}
             className="mt-0.5"
-            title={enabled ? 'Cross-device sync on — click to turn off' : 'Cross-device sync off — click to turn on'}
+            title={unread ? 'Checking cross-device sync' : enabled ? 'Cross-device sync on — click to turn off' : 'Cross-device sync off — click to turn on'}
           />
         </div>
+        )}
         {/* Same box, no divider. */}
         {cta && (
           <div className="flex items-center justify-end gap-2">{cta}</div>
@@ -401,13 +430,13 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
                     onClick={() => setCountTab(t.key)}
                     className={`inline-flex items-baseline gap-1.5 rounded-full px-3 py-1 text-2xs transition-colors ${active ? 'bg-accent text-on-accent border border-accent' : 'bg-inset border border-edge-dim text-fg-dim hover:text-fg-2'}`}
                   >
-                    <span className="font-bold text-xs">{t.count}</span> {t.word}
+                    {t.count !== null && <span className="font-bold text-xs">{t.count}</span>}{t.count !== null && ' '}{t.word}
                   </button>
                 );
               })}
             </div>
             <div role="tabpanel">
-              {countTab === 'dev' && <DevicesTab devices={devices} onRename={handleRenameDevice} onRemove={handleRemoveDevice} syncInProgress={status?.syncInProgress ?? false} lastSyncByDevice={status?.lastSyncByDevice} lastSyncEpoch={status?.lastSyncEpoch ?? null} />}
+              {countTab === 'dev' && <DevicesTab devices={devices} loadFailed={devicesFailed} onReload={() => void loadDevices()} onRename={handleRenameDevice} onRemove={handleRemoveDevice} syncInProgress={status?.syncInProgress ?? false} lastSyncByDevice={status?.lastSyncByDevice} lastSyncEpoch={status?.lastSyncEpoch ?? null} />}
               {countTab === 'proj' && (() => {
                 const projects = ((spacesStatus?.spaces ?? []) as any[]).filter(s => s.kind === 'project');
                 if (projects.length === 0) return <p className="text-2xs text-fg-muted">Turn on sync for a project folder to add it here.</p>;
@@ -417,7 +446,7 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
                     {projects.map((s: any) => (
                       <li key={s.id} className="flex items-center justify-between gap-2 px-1 py-1">
                         <span className="text-xs text-fg-2 truncate">{s.displayName || s.id.replace('project:', '')}</span>
-                        <span className="text-3xs text-fg-muted shrink-0">{s.remote ? 'connected' : 'local only'}</span>
+                        <span className="text-3xs text-fg-muted shrink-0">{s.remote ? 'connected' : 'only on this computer'}</span>
                       </li>
                     ))}
                   </ul>
@@ -454,6 +483,12 @@ export function SyncMainBackup({ main, status }: { main: ReturnType<typeof useMa
             {conflict && (
               <Callout tone="warning">
                 Conflicting changes were saved in separate files. Look for “(from …)” in their names.
+                {conflictNames.length > 0 && (
+                  <div className="mt-1.5 space-y-0.5">
+                    {conflictNames.slice(0, 5).map(n => <div key={n} className="text-xs break-words">{n}</div>)}
+                    {conflictNames.length > 5 && <div className="text-xs">+ {conflictNames.length - 5} more</div>}
+                  </div>
+                )}
               </Callout>
             )}
             {notice && <p className="text-xs text-fg-muted">{notice.message}</p>}

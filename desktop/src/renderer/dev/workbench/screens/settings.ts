@@ -48,6 +48,8 @@ const TICKET_STATES: readonly ScreenEntry[] = [
 ];
 
 // The wizard's ✕ and Escape return to Backup & sync's main view; the popup stays open.
+const PHONE_BACK = 'on a phone each settings page is its own step; Escape goes back one, as ‹ does';
+const DISCARD = { top: 'dialog "Discard your changes?"', why: 'something was typed, so Escape asks before throwing it away' };
 const WIZARD_ESCAPE = 'the add-a-backup wizard returns to Backup & sync';
 
 export const SETTINGS: readonly ScreenEntry[] = [
@@ -61,6 +63,18 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/account#sign-out-everywhere', 'dialog'), params: { signedIn: '1' }, open: ['Edit account', { do: 'scroll', dir: 'down', times: 4 }, 'Sign out everywhere'] },
   { ...settings('settings/account#delete-account', 'dialog'), params: { signedIn: '1' }, open: ['Edit account', { do: 'scroll', dir: 'down', times: 4 }, 'Delete account'] },
   settings('settings/account/connections', 'dialog'),
+  settings('settings/assistant/connections', 'dialog'),
+  { ...settings('settings/assistant/connections#empty', 'dialog'), params: { connections: 'empty' } },
+  { ...settings('settings/assistant/connections#loading', 'dialog'), params: { stall: 'mcp.list' } },
+  { ...settings('settings/assistant/connections#error', 'dialog', 'error-state'), params: { fail: 'mcp.list' } },
+  { ...settings('settings/assistant/connections#tools', 'dialog'), open: [{ do: 'click', target: { role: 'button', label: 'Test' } }] },
+  { ...settings('settings/assistant/connections#remove', 'dialog'), open: [{ do: 'click', target: { role: 'button', label: 'Remove' } }] },
+  { ...settings('settings/assistant/connections#bottom', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/connections#computer-only', 'dialog'), params: { connections: 'remote' }, open: [{ do: 'scroll', dir: 'down', times: 6 }] },
+  settings('settings/assistant/connections/add', 'dialog'),
+  settings('settings/assistant/connections/add-program', 'dialog'),
+  { ...settings('settings/assistant/connections#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, escapeStepsBack: PHONE_BACK },
+  { ...settings('settings/assistant/connections/add#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, escapeStepsBack: PHONE_BACK },
   { ...settings('settings/assistant', 'dialog'), sameAs: { name: 'settings/assistant/general', why: 'the panel opens on its General page' } },
   settings('settings/assistant/general', 'dialog'),
   { ...settings('settings/assistant/general#read-aloud-voice', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
@@ -78,6 +92,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-voice-android', 'dialog'), params: { readAloudDemo: 'phone', platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   ...(['', '-device', '-cloud', '-android', '-windows', '-basic-offer'] as const).map((k) => ({
     ...settings(`settings/assistant/general#read-aloud-voice${k}-phone`, 'dialog', 'narrow'),
+    escapeStepsBack: PHONE_BACK,
     params: (k === '-device' ? { readAloudDemo: 'device' } : k === '-cloud' ? { readAloudDemo: 'cloud' } : k === '-android' ? { readAloudDemo: 'phone', platform: 'android' } : k === '-windows' ? { readAloudOs: 'windows' } : k === '-basic-offer' ? { readAloudDemo: 'basic-offer' } : {}) as Record<string, string>,
     viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }],
     // On a phone the device voice IS the phone's voice, so the two demos match.
@@ -95,11 +110,14 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-speed', 'dialog'), open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], sameAs: { name: 'settings/assistant/general#read-aloud-voice', why: 'the Talking speed slider sits in the closed voice card' } },
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),
+  { ...settings('settings/assistant/cloud/usage', 'dialog'), params: { openrouter: 'verified' } },
+  { ...settings('settings/assistant/cloud/usage#empty', 'dialog'), mark: 'settings/assistant/cloud/usage', scenario: 'empty' },
+  { ...settings('settings/assistant/cloud/usage#failed', 'dialog', 'error-state'), mark: 'settings/assistant/cloud/usage', params: { fail: 'usage.history' } },
   // Scroll first: shoot scrolls to the page's mark, and the plan bars push the form below the first screenful.
   { ...settings('settings/assistant/cloud/add-provider', 'dialog') },
   { ...settings('settings/assistant/cloud/add-provider#search', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }] },
   { ...settings('settings/assistant/cloud/add-provider#picked', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }] },
-  { ...settings('settings/assistant/cloud/add-provider#models', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'click', target: { role: 'button', labelStarts: '4 supported models' } }] },
+  { ...settings('settings/assistant/cloud/add-provider#models', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, { do: 'click', target: { role: 'button', labelStarts: '4 supported models' } }] },
   { ...settings('settings/assistant/cloud/add-provider#other', 'dialog'), open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'other' }, { do: 'key', key: 'Enter' }] },
   { ...settings('settings/assistant/cloud/add-provider#added', 'dialog'), mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-inception-123' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
   { ...settings('settings/assistant/cloud/add-provider#refused', 'dialog', 'error-state'), mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-fake-key' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
@@ -115,25 +133,49 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/cloud/antigravity/sign-out', 'dialog'),
   { ...settings('settings/assistant/cloud/antigravity/remove-plugin', 'dialog') },
   settings('settings/assistant/cloud/openrouter/key', 'dialog'),
+  settings('settings/assistant/assistants', 'dialog'),
+  { ...settings('settings/assistant/assistants#load-failed', 'dialog', 'error-state'), params: { fail: 'assistants.list' } },
+  settings('settings/assistant/assistants/edit', 'dialog'),
+  settings('settings/assistant/assistants/delete', 'dialog'),
   settings('settings/assistant/permissions', 'dialog'),
   // Scrolls first: the backup warning pushes the folder rows below the fold at 1440×900.
   { ...settings('settings/assistant/permissions#folder-open-hover', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 3 }, 'youcoded /home/destin/youcoded-dev/youcoded 7 ▸', { do: 'hover', target: { role: 'button', label: 'youcoded /home/destin/youcoded-dev/youcoded 7 ▾' } }] },
   { ...settings('settings/assistant/permissions#never-ask-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 2 }, 'Look-only commands Used in Ask first and Auto edit. Checking things ne'] },
+  // Full auto's automatic check switch, under the modes card.
+  { ...settings('settings/assistant/permissions#auto-check', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }] },
+  { ...settings('settings/assistant/permissions#auto-check-on', 'dialog', 'fold'), params: { autoCheck: '1' }, open: [{ do: 'scroll', dir: 'down', times: 1 }] },
   settings('settings/assistant/permissions/skip-confirm', 'dialog'),
   settings('settings/assistant/specialists', 'dialog'),
+  // Other agents sit under the specialists, so each of these scrolls down to them. It opens by itself once an agent is found.
+  { ...settings('settings/assistant/specialists#other-agents', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-add', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }, 'Add a command', { do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#other-agents-none', 'dialog'), params: { linked: 'none' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-failed', 'dialog', 'error-state'), params: { fail: 'linkedAgents.list' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'Other agents…', { do: 'scroll', dir: 'down', times: 6 }] },
+  { ...settings('settings/assistant/specialists#other-agents-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll', dir: 'down', times: 6 }, { do: 'scroll', dir: 'down', times: 6 }], escapeStepsBack: PHONE_BACK },
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
+  // The editor. The buttons sit under the tier rows, so scroll to them first.
+  { ...settings('settings/assistant/specialists#list', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }] },
+  { ...settings('settings/assistant/specialists#new', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist'], escapeStepsBack: 'Escape closes the new-specialist form; the window stays' },
+  { ...settings('settings/assistant/specialists#edit', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Edit'], escapeStepsBack: 'Escape closes the specialist form; the window stays' },
+  { ...settings('settings/assistant/specialists#delete-confirm', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Delete'] },
+  { ...settings('settings/assistant/specialists#name-taken', 'dialog', 'error-state'), open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Worker' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }], escapeShows: DISCARD },
+  { ...settings('settings/assistant/specialists#save-failed', 'dialog', 'error-state'), params: { fail: 'specialists.save' }, open: [{ do: 'scroll', dir: 'down', times: 6 }, 'New specialist', { do: 'type', target: { role: 'textbox', label: 'Name' }, text: 'Editor' }, { do: 'scroll', dir: 'down', times: 6 }, { do: 'click', target: { role: 'button', label: 'Add specialist' } }], escapeShows: DISCARD },
   { ...settings('settings/assistant/permissions#load-failed', 'dialog', 'error-state'), params: { fail: 'permissions.list' }, open: [{ do: 'scroll', dir: 'down', times: 3 }] },
   { ...settings('settings/assistant/general#step-guard-failed', 'dialog', 'error-state'), params: { fail: 'native.getStepGuard' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
+  { ...settings('settings/assistant/general#spending-pause', 'dialog', 'fold'), params: { spendPause: '2' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
   settings('settings/appearance', 'dialog'),
   { ...settings('settings/appearance#custom-open', 'dialog', 'fold'), open: ['Additional customizations Message bubbles, corners, glass, particles', { do: 'scroll', dir: 'down', times: 2 }] },
   { ...settings('settings/appearance#finetune-open', 'dialog', 'fold'), open: ['Additional customizations Message bubbles, corners, glass, particles', { do: 'scroll', dir: 'down', times: 8 }, 'Fine-tune glass Set each blur and see-through level', { do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/appearance/about', 'dialog'),
   settings('settings/buddy', 'dialog'),
   settings('settings/sound', 'dialog'),
+  { ...settings('settings/sound#test-sent', 'dialog'), open: ['Send a test'] },
+  { ...settings('settings/sound#test-failed', 'dialog', 'error-state'), params: { alerts: 'failed' }, open: ['Send a test'] },
+  { ...settings('settings/sound#alerts-unsupported', 'dialog', 'error-state'), params: { alerts: 'unsupported' } },
   // `gpus=2`: the row only shows with two graphics chips.
   { ...settings('settings/performance', 'dialog'), params: { gpus: '2' } },
-  { ...settings('settings/performance#fold-open', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the discrete GPU'] },
-  { ...settings('settings/performance#fold-open-hover', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the discrete GPU', { do: 'hover', target: { role: 'button', label: 'Why YouCoded uses the discrete GPU' } }], sameAs: { name: 'settings/performance#fold-open', why: 'only the pointer highlight differs, a faint tint the look-alike check may not count' } },
+  { ...settings('settings/performance#fold-open', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the faster graphics chip'] },
+  { ...settings('settings/performance#fold-open-hover', 'dialog', 'fold'), params: { gpus: '2' }, open: ['Why YouCoded uses the faster graphics chip', { do: 'hover', target: { role: 'button', label: 'Why YouCoded uses the faster graphics chip' } }], sameAs: { name: 'settings/performance#fold-open', why: 'only the pointer highlight differs, a faint tint the look-alike check may not count' } },
   { ...settings('settings/assistant/browser', 'dialog', 'browser'), params: { browser: 'working' } },
   { ...settings('settings/assistant/browser#no-browser', 'dialog', 'browser'), params: { browser: 'no-browser' } },
   { ...settings('settings/assistant/browser#downloading', 'dialog', 'browser'), params: { browser: 'downloading' } },
@@ -168,9 +210,19 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sync#add-picker', 'dialog'), escapeStepsBack: WIZARD_ESCAPE, open: [{ do: 'scroll', dir: 'down', times: 8 }, '＋ Add a backup'] },
   settings('settings/sync/remove-backend', 'dialog'),
   settings('settings/remote', 'dialog'),
-  { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access server enabled' } }], mark: 'settings/remote' },
+  { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access on' } }], mark: 'settings/remote' },
+  { ...settings('settings/remote#off', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' } },
+  { ...settings('settings/remote#turned-on', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' }, open: [{ do: 'click', target: { role: 'button', label: 'Turn on and show QR code' } }] },
   { ...settings('settings/remote#devices', 'dialog'), params: { remoteDevices: 'paired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#devices-expired', 'dialog'), params: { remoteDevices: 'expired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
+  { ...settings('settings/remote#password-mismatch', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired' }, open: [
+    { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }, { do: 'type', target: { role: 'textbox', label: 'Confirm remote access password' }, text: 'correct-mouse' }, { do: 'click', target: { role: 'button', label: 'Show password' } }] },
+  { ...settings('settings/remote#password-failed', 'dialog', 'error-state'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired', fail: 'remote.setPassword' }, open: [
+    { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }, { do: 'type', target: { role: 'textbox', label: 'Confirm remote access password' }, text: 'correct-horse-9' }, { do: 'click', target: { role: 'button', label: 'Set' } }] },
+  { ...settings('settings/remote#device-removed', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired' }, open: [
+    { do: 'scroll', dir: 'down', times: 8 }, { do: 'click', target: { role: 'button', labelStarts: 'Unpair ' } }, { do: 'click', target: { role: 'button', label: 'Confirm unpair' } }] },
+  { ...settings('settings/remote#remove-failed', 'dialog', 'error-state'), newIn: 'after' as const, mark: 'settings/remote', params: { remoteDevices: 'paired', fail: 'remote.devices.unpair' }, open: [
+    { do: 'scroll', dir: 'down', times: 8 }, { do: 'click', target: { role: 'button', labelStarts: 'Unpair ' } }, { do: 'click', target: { role: 'button', label: 'Confirm unpair' } }, { do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/help', 'dialog'),
   { ...settings('settings/help#updates', 'dialog'), open: [{ do: 'scroll', target: { role: 'button', labelStarts: 'Contribute to YouCoded' }, dir: 'down', times: 3 }] },
   settings('settings/development/bug-report', 'dialog'),
@@ -196,6 +248,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Phone-app-only rows (SettingsBody draws Connect to Desktop where isAndroid()).
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
+  { ...settings('settings/android/connect-desktop#manual', 'dialog'), newIn: 'after' as const, mark: 'settings/android/connect-desktop', params: { platform: 'android' }, open: ['Enter manually', { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }] },
   // Page-level marks, so a before side without the card can still be captured.
   { ...settings('settings/assistant/cloud#android-chatgpt', 'dialog', 'sign-in'), params: { platform: 'android', chatgpt: 'signed-out' } },
   { ...settings('settings/assistant/cloud#remote-chatgpt', 'dialog', 'sign-in'), params: { connection: 'remote', chatgpt: 'signed-out' } },

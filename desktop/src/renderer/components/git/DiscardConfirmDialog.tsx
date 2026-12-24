@@ -28,7 +28,7 @@ export function DiscardConfirmDialog({ fileName, willTrash, onConfirm, onCancel 
         <p>
           {willTrash
             ? 'Git has no committed copy of this file. It goes to the trash, not permanent deletion.'
-            : 'Your uncommitted edits to this file will be lost. Staged and unstaged changes are both restored from HEAD.'}
+            : 'Your uncommitted edits to this file will be lost. That includes changes already ticked for the next commit; the file goes back to the last commit.'}
         </p>
       </div>
       <div className="flex flex-col gap-2">

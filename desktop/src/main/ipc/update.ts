@@ -9,8 +9,8 @@ import { getUpdateService } from '../update-service';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 // Restart to update needs main.ts's windows and close-request queue, so main binds it at startup.
-let restartToUpdate: (() => Promise<UpdateRestartResult>) | null = null;
-export function bindUpdateRestart(fn: () => Promise<UpdateRestartResult>): void { restartToUpdate = fn; }
+let restartToUpdate: ((from?: number) => Promise<UpdateRestartResult>) | null = null;
+export function bindUpdateRestart(fn: (from?: number) => Promise<UpdateRestartResult>): void { restartToUpdate = fn; }
 
 export const updateChannels: MainChannelDef[] = [
   defineChannel({
@@ -30,7 +30,7 @@ export const updateChannels: MainChannelDef[] = [
     remoteOnError: (error) => ({ ok: false, error: String((error as Error)?.message ?? error) }),
   }),
   // Installs and reopens THIS computer: never from a phone.
-  defineChannel({ name: IPC.UPDATE_RESTART_TO_UPDATE, kind: 'handle', desktopOnly: true, handler: () => (restartToUpdate ? restartToUpdate() : Promise.resolve({ restarting: false })) }),
+  defineChannel({ name: IPC.UPDATE_RESTART_TO_UPDATE, kind: 'handle', desktopOnly: true, handler: (_payload, ctx) => (restartToUpdate ? restartToUpdate(ctx.sender?.id) : Promise.resolve({ restarting: false })) }),
   // Open to a phone like the beta channel. {supported:false} where there is no in-app updater.
   defineChannel({ name: IPC.UPDATE_GET_AUTO_INSTALL, kind: 'handle', handler: () => getUpdateService().getAutoInstall() }),
   defineChannel({

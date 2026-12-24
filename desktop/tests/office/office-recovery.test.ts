@@ -59,6 +59,18 @@ async function journalWritten(): Promise<void> {
 }
 
 describe('the recovery journal', () => {
+  // 'Close and keep changes for later' must not promise a copy that lost its newest edits (a full disk).
+  it('says so when a write of it failed', async () => {
+    const a = await editor();
+    await a.run(a.s.token, 'save_changes', { changes: ['c1'], deleteIndex: null, count: 1 });
+    await journalWritten();
+    expect(await a.run(a.s.token, 'recovery_candidates', {})).toEqual([expect.not.objectContaining({ partial: true })]);
+    const append = vi.spyOn(fsp, 'appendFile').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+    await a.run(a.s.token, 'save_changes', { changes: ['c2'], deleteIndex: null, count: 1 });
+    expect(await a.run(a.s.token, 'recovery_candidates', {})).toEqual([expect.objectContaining({ partial: true })]);
+    append.mockRestore();
+  });
+
   it('a window closed before its save: the next open gets the opened document and every edit back', async () => {
     const a = await editor();
     await a.run(a.s.token, 'save_changes', { changes: ['c1', 'c2'], deleteIndex: null, count: 2 });

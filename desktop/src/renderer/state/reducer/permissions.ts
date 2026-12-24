@@ -62,6 +62,7 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
             denyListed: action.denyListed,
             external: action.external,
             floorStop: action.floorStop,
+            checkNote: action.checkNote,
             permissionMode: action.permissionMode,
             chainsHonoured: action.chainsHonoured,
             askedBy: { childId: action.specialist.childId, agentType: action.specialist.agentType, title: action.specialist.title },
@@ -155,8 +156,11 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           denyListed: action.denyListed,
           external: action.external,
           floorStop: action.floorStop,
+          checkNote: action.checkNote,
           permissionMode: action.permissionMode,
           chainsHonoured: action.chainsHonoured,
+          automaticModels: action.automaticModels,
+          blockedTools: action.blockedTools,
           ...(action.specialist ? { specialist: action.specialist } : {}),
         });
         found = true;
@@ -176,8 +180,11 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           denyListed: action.denyListed,
           external: action.external,
           floorStop: action.floorStop,
+          checkNote: action.checkNote,
           permissionMode: action.permissionMode,
           chainsHonoured: action.chainsHonoured,
+          automaticModels: action.automaticModels,
+          blockedTools: action.blockedTools,
           ...(action.specialist ? { specialist: action.specialist } : {}),
         });
 

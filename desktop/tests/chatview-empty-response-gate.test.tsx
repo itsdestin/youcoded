@@ -107,6 +107,27 @@ describe('ChatView Keep going row (native chats)', () => {
     };
     return render(<ChatView sessionId="s1" visible={true} sessionActive={true} provider="native" />);
   };
+  it('names the estimated amount under a reply that hit the spending pause, with Keep going', () => {
+    cleanup();
+    mocks.state = {
+      ...emptySessionState(),
+      timeline: [{ kind: 'assistant-turn', turnId: 'turn_1' }],
+      assistantTurns: new Map([['turn_1', { ...segmentlessTurn('spend_limit'), usage: { spendPausedUsd: 0.524 } }]]),
+    };
+    const { container } = render(<ChatView sessionId="s1" visible={true} sessionActive={true} provider="native" />);
+    expect(container.textContent).toContain('Paused after spending about $0.52 on this reply.');
+    expect(container.textContent).toContain('Keep going');
+  });
+  it.each([
+    ['max_steps', 'Stopped after reaching the step limit for one reply.'],
+    ['spend_limit', 'Paused at your spending pause.'],
+  ])('says why it stopped once, on the line with Keep going (%s)', (reason, line) => {
+    cleanup();
+    const { container, getByRole } = renderNative(reason);
+    expect(container.textContent!.split(line)).toHaveLength(2);
+    expect(container.textContent).not.toContain("The task isn't finished.");
+    expect(getByRole('button', { name: 'Keep going' }).parentElement!.textContent).toContain(line);
+  });
   it.each(['max_steps', 'max_tokens', 'thinking_exhausted', 'empty_response'])('shows Keep going after %s', (reason) => {
     cleanup();
     const { container } = renderNative(reason);

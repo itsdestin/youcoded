@@ -1,8 +1,10 @@
 // The New session form and the Resume / New session row under the All sessions menu.
+import { openModelSettings } from '../model/ChooseHowPowered';
 import { Button, CloseButton, Toggle } from '../ui';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useArtifactDispatch } from '../../state/ArtifactContext';
 import { NewSessionFields, useNewSessionForm } from '../NewSessionForm';
+import { takeDroppedFocus } from '../ui/use-dialog-focus';
 
 /** The foot of the All sessions menu: the New session form, or the Resume and New session buttons. */
 export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, closeMenu, phone, viewer, detachAvailable,
@@ -26,6 +28,9 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
       // On the phone: not flex-1 (sharing height with the list leaves the form floating mid-screen), and its own
       // first-level card with a "New session" heading and a ✕ back to the list, so it reads as one menu.
       <div
+        ref={takeDroppedFocus}
+        role="group"
+        aria-label="New session"
         className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? `flex-none ${CARD_LEVEL_1} mx-3 mb-2` : 'flex-1 rounded-b-lg'} flex flex-col gap-2`}
         // WHY paddingBottom: while the phone's tab bar is raised it covers the form's foot; --tab-raise (set by PhoneTabBar)
         // pads the scroll end by that much so Create session can still be scrolled clear of the bar.
@@ -42,12 +47,13 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
             Model, permissions, and Create controls reach the bottom edge. */}
         <NewSessionFields
           form={form}
+          includeTerminal={!viewer}
           // "Manage projects…" opens Project View and closes the menu behind it. The buddy (`viewer`) has no
           // Projects screen, so its picker shows no such row.
           onManageProjects={viewer ? undefined : () => { closeMenu(); artifactDispatch({ type: 'PROJECT_VIEW_OPENED' }); }}
-          onManageModels={() => {
+          onManageModels={(page) => {
             closeMenu();
-            window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
+            openModelSettings(page);
           }}
         />
         {/* Launch in new window — hidden on platforms without multi-window support, and in the buddy (`viewer`), which
@@ -72,7 +78,7 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
           variant={willSkip ? 'danger' : 'primary'}
           size="lg"
           onClick={onCreate}
-          disabled={form.nb.nativeCreateBlocked}
+          disabled={form.createBlocked}
           className="w-full py-1.5"
         >
           {willSkip ? 'Create (dangerous)' : 'Create session'}

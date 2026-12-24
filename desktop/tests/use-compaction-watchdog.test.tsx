@@ -61,7 +61,7 @@ describe('useCompactionWatchdog', () => {
     act(() => { vi.advanceTimersByTime(1500); });
     const s = st.getState().get(S)!;
     expect(s.compactionPending).toBeNull();
-    expect(s.timeline.some((e: any) => e.kind === 'system-marker' && e.marker.label === 'Compaction may have failed')).toBe(true);
+    expect(s.timeline.some((e: any) => e.kind === 'system-marker' && e.marker.label === 'Summarizing may have failed')).toBe(true);
   });
   it('is bumped by activity: events keep a long compaction alive', () => {
     const st = store();

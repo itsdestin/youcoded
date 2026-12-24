@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { scanSource, scanDir, compare, BASELINE_PATH } from '../scripts/silent-catch-check.mjs';
 
 // A new catch that says nothing needs "// benign: <reason>" beside it; the frozen list only shrinks.
@@ -28,7 +29,11 @@ describe('silent-catch detector', () => {
   });
 });
 
-describe('frozen list', () => {
+// WHY a CPU budget, not wall time: scanning all of src is pure CPU and sync file reads. At machine load 57-69 (verify.sh --full, 2026-12-11) it
+// passed the 30 s wall limit alone but timed out in the suite with nothing regressed (tests/helpers/cpu-budget.ts); the CPU budget still catches a
+// real slowdown and the wall limit is only a hang guard.
+describe('frozen list', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  budgetCpuPerTest();
   it('a new swallow fails, and a fixed one forces the list to shrink', () => {
     const base = { 'a.ts': { save: 1 } };
     expect(compare({ 'a.ts': { save: 2 } }, base)[0]).toMatch(/NEW silent catch in a\.ts \(save\)/);

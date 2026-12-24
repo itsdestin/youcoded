@@ -12,6 +12,7 @@ import { CuratedCatalog } from './curated-catalog';
 import { HfClient, hfResolveUrl } from './hf-client';
 import { ModelDownloader } from './model-downloader';
 import { addVisionToModel, type AddVisionTiming } from './add-vision';
+import { quantDescription } from './quant-parser';
 import {
   estimateFit, checkDiskSpace, checkMemoryForLoad, kvCacheBytes, contextLengthFor,
   poolFromDevices, availableMemoryBytes, isResident, type MemoryVerdict, type KvCacheTypes, type MemoryPool,
@@ -25,7 +26,7 @@ import { scanLocalDownloads } from '../engine/cache-scan';
 import { isDirectory, isLeftoverMountPoint } from '../engine/model-folders';
 import type { EngineModel } from '../../shared/engine-types';
 import type {
-  CuratedModel, DownloadProgress, FitEstimate, HFSearchHit, QuantOption, ModelFolderInfo,
+  CuratedModel, DownloadManifest, DownloadProgress, FitEstimate, HFSearchHit, InstalledLocalModel, QuantOption, ModelFolderInfo,
 } from '../../shared/model-manager-types';
 
 /** The warning this model's user dismissed, if any. Uses config.json's own reader
@@ -259,7 +260,9 @@ export class ModelManager extends EventEmitter {
     const models = await this.engine.liveModels();
     const chosen = models.find((m) => m.id === modelId);
     const chosenBytes = chosen?.sizeBytes ?? 0;
-    if (chosenBytes <= 0) return { verdict: 'ok', headline: '', detail: '' };
+    // Already in memory: what is free is free AFTER it, so counting it again warns about a model that is running.
+    // A settings change unloads it first.
+    if (chosenBytes <= 0 || isResident(chosen!.state)) return { verdict: 'ok', headline: '', detail: '' };
     const settings = this.modelSettings();
     // One scan, shared with loadedBytes.
     const vision = this.visionBytesByModel();
@@ -305,7 +308,8 @@ export class ModelManager extends EventEmitter {
   }
 
   // In-flight remaining bytes, so two downloads can't both claim the same space.
-  private inflight = new Map<string, { total: number; received: number; dir: string }>();
+  private inflight = new Map<string, { total: number; received: number; dir: string; modelId: string; latest: DownloadProgress }>();
+  private jobs = new Map<string, { modelId: string; done: Promise<void> }>();
   /** Device of the nearest existing ancestor. */
   private async deviceOf(dir: string): Promise<number | null> {
     let d = dir;
@@ -383,17 +387,42 @@ export class ModelManager extends EventEmitter {
     const dl = this.getDownloader(target);
     // `start` is async; progress events carry their own id.
     const downloadId = await dl.start(repo, quant, (p: DownloadProgress) => {
-      this.inflight.set(p.downloadId, { total: p.totalBytes, received: p.receivedBytes, dir: target });
+      this.inflight.set(p.downloadId, { total: p.totalBytes, received: p.receivedBytes, dir: target, modelId: firstId, latest: p });
       this.emit('download-progress', p);
     });
     this.downloadDirs.set(downloadId, target);
     // Errors reach the UI as progress events; swallow here to avoid an unhandled
     // rejection.
-    void dl.wait(downloadId).catch(() => {}).finally(() => { this.inflight.delete(downloadId); this.downloadDirs.delete(downloadId); });
+    const done = dl.wait(downloadId).catch(() => {}).finally(() => { this.inflight.delete(downloadId); this.downloadDirs.delete(downloadId); this.jobs.delete(downloadId); });
+    // Known from the start: a delete can arrive before the first progress event.
+    this.jobs.set(downloadId, { modelId: firstId, done });
     return { downloadId };
   }
 
   cancel(downloadId: string): void { for (const dl of this.downloaders.values()) dl.cancel(downloadId); }
+
+  /** Stop a model's running download and wait for it to let go of its files, before a delete. */
+  async cancelFor(modelId: string): Promise<void> {
+    const mine = [...this.jobs].filter(([, j]) => j.modelId === modelId);
+    for (const [id] of mine) this.cancel(id);
+    await Promise.all(mine.map(([, j]) => j.done));
+  }
+
+  /** The engine's list, each row carrying the download running for it now. */
+  async installedModels(): Promise<InstalledLocalModel[]> {
+    const rows = await this.engine.installedModels();
+    for (const { modelId, latest: p } of this.inflight.values()) {
+      if (p.state !== 'downloading' && p.state !== 'verifying') continue;
+      const row = rows.find((m) => m.id === modelId);
+      if (row) row.download = p;
+      // Nothing on disk yet: the download still has a row, with its Pause.
+      else rows.push({
+        id: modelId, sizeBytes: p.receivedBytes, quant: p.quant, quantDescription: p.quant ? quantDescription(p.quant) : null, parts: p.parts,
+        status: 'unfinished', partsPresent: 0, totalSizeBytes: p.totalBytes, repo: p.repo, download: p,
+      });
+    }
+    return rows;
+  }
 
   // ---- model folders: rules live in EngineManager / model-folders.ts
 
@@ -426,13 +455,65 @@ export class ModelManager extends EventEmitter {
     );
   }
 
-  /** Resume from the manifest, without network (which may be what failed). */
-  async resume(modelId: string): Promise<{ downloadId: string }> {
+  /** The manifest's checksums go stale when the publisher replaces a file: the resumed download would fetch
+   *  everything, fail the check and delete it, every time. Asks once, briefly; null (no answer, nothing changed,
+   *  or every file already here) means carry on from the record. Stale pieces are removed first. */
+  private async republished(manifest: DownloadManifest, dir: string): Promise<QuantOption | null> {
+    let option: QuantOption | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const listing = new HfClient(this.opts.fetchImpl as any, { maxAttempts: 1 }).quantOptions(manifest.repo!);
+      const options = await Promise.race([listing, new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(new Error('slow')), 5_000); })]);
+      option = options.find((o) => o.files[0] === manifest.files[0]);
+    } catch { return null; } // benign: offline is often why it stopped; the record still resumes
+    finally { if (timer) clearTimeout(timer); }
+    if (!option) return null;
+    const differs = (a?: string | null, b?: string | null) => !!a && !!b && a !== b;
+    const weights = option.totalSizeBytes !== manifest.totalSizeBytes
+      || option.files.some((f) => differs(manifest.sha256ByFile[f], option!.sha256ByFile[f]));
+    const old = manifest.visionFile;
+    const next = old && option.visionFile?.path === old.path ? option.visionFile : old;
+    const vision = !!old && !!next && (next.size !== old.size || differs(old.sha256, next.sha256));
+    if (!weights && !vision) return null;
+    const onDisk = (f: string) => path.join(dir, path.basename(f));
+    const here = (f: string) => fs.promises.stat(onDisk(f)).then(() => true, () => false);
+    // Only what is still being fetched is replaced: a finished model or vision file is never removed.
+    const newWeights = weights && !(await Promise.all(manifest.files.map(here))).every(Boolean);
+    const newVision = vision && !(await here(old!.path));
+    if (!newWeights && !newVision) return null;
+    // Split parts belong together, so finished parts go with the half-fetched one.
+    for (const f of [...(newWeights ? manifest.files : []), ...(newVision ? [old!.path] : [])]) {
+      await fs.promises.rm(onDisk(f), { force: true });
+      await fs.promises.rm(`${onDisk(f)}.partial`, { force: true });
+    }
+    const eyes = newVision ? next! : old;
+    return {
+      quant: manifest.quant, description: '', files: manifest.files,
+      totalSizeBytes: newWeights ? option.totalSizeBytes : manifest.totalSizeBytes,
+      sha256ByFile: newWeights ? option.sha256ByFile : manifest.sha256ByFile,
+      ...(eyes ? { visionFile: eyes, visionBytes: eyes.size } : {}),
+    };
+  }
+
+  private resuming = new Map<string, Promise<{ downloadId: string }>>();
+  /** Resume from the manifest; works with no listing (the network may be what failed). */
+  resume(modelId: string): Promise<{ downloadId: string }> {
+    // One at a time: a second press would remove stale pieces under the download the first one started.
+    let pending = this.resuming.get(modelId);
+    if (!pending) {
+      pending = this.resumeOnce(modelId).finally(() => this.resuming.delete(modelId));
+      this.resuming.set(modelId, pending);
+    }
+    return pending;
+  }
+
+  private async resumeOnce(modelId: string): Promise<{ downloadId: string }> {
     // The partial's folder, not necessarily the chosen one.
     const ext = this.engine.modelDirOf(modelId);
-    const manifest = ext
-      ? await readManifestAsync(ext.dir, `${modelId}.gguf`)
+    const readRecord = async () => ext
+      ? readManifestAsync(ext.dir, `${modelId}.gguf`)
       : readManifest(installedDirFor(this.cacheDir(), modelId), `${modelId}.gguf`);
+    const manifest = await readRecord();
     // `repo: null` is the same as no manifest.
     if (!manifest || manifest.repo === null) {
       // The UI never offers Resume here; this guards IPC and remote.
@@ -445,7 +526,12 @@ export class ModelManager extends EventEmitter {
       // A finished download keeps its manifest, so this needs its own message.
       throw new Error('This download already finished, so there is nothing to resume.');
     }
-    return this.download(manifest.repo, {
+    // Never while this model is already downloading: its part-file is in use.
+    const running = [...this.jobs.values()].some((j) => j.modelId === modelId);
+    const fresh = running ? null : await this.republished(manifest, ext ? ext.dir : installedDirFor(this.cacheDir(), modelId));
+    // Asking takes seconds and there is no job yet for a Delete to cancel, so look again.
+    if (!running && !await readRecord()) throw new Error('This model was deleted, so there is nothing to resume.');
+    return this.download(manifest.repo, fresh ?? {
       quant: manifest.quant,
       description: '',
       files: manifest.files,

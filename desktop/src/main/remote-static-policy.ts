@@ -8,13 +8,14 @@ const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css',
   '.json': 'application/json',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 };
 
-// Only text-ish payloads benefit. png/ico/woff/woff2 are already compressed —
+// Only text-ish payloads benefit. png/webp/ico/woff/woff2 are already compressed —
 // re-compressing them burns CPU to make the bytes marginally larger.
 const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
 

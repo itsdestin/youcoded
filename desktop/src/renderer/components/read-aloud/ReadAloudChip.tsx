@@ -40,10 +40,14 @@ function ReadAloudChipBody() {
   const r = useReadAloud(readAloud());
   const store = readAloud();
   return (
-    <div style={{ top: `-${Math.round(CHIP_H / 3)}px`, height: `${CHIP_H}px` }} className="absolute right-10 flex items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
-      <span className="inline-flex items-center gap-1.5 pr-1.5"><span className="inline-flex text-accent"><SpeakGlyph size={12} /></span>Reading</span>
-      <ChipButton size={BTN} title={r.playing ? 'Pause' : 'Play'} onClick={() => store.toggle()}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
-      <ChipButton size={BTN} title="Stop" onClick={() => { void store.stop(); }}><StopGlyph size={12} /></ChipButton>
+    // A track the height of the reply, so the chip can stay at the top of the chat while a long reply scrolls:
+    // at the reply's own top edge its Pause and Stop left the screen.
+    <div style={{ top: `-${Math.round(CHIP_H / 3)}px` }} className="absolute bottom-0 right-10 pointer-events-none">
+      <div data-reading-chip style={{ height: `${CHIP_H}px` }} className="sticky top-1 pointer-events-auto flex items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
+        <span className="inline-flex items-center gap-1.5 pr-1.5"><span className="inline-flex text-accent"><SpeakGlyph size={12} /></span>Reading</span>
+        <ChipButton size={BTN} title={r.playing ? 'Pause' : 'Play'} onClick={() => store.toggle()}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
+        <ChipButton size={BTN} title="Stop" onClick={() => { void store.stop(); }}><StopGlyph size={12} /></ChipButton>
+      </div>
     </div>
   );
 }

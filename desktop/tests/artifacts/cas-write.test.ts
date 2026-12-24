@@ -1,8 +1,9 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync, promises as fsp } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync, mkdirSync, symlinkSync, lstatSync, statSync, promises as fsp } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { casWrite, CAS_REPLACE_ANY, renameReplacing, mutateFileUnderLock } from '../../src/main/artifacts/cas-write';
+import { appendVersionsDirect } from '../../src/main/artifacts/artifact-store';
 
 describe('casWrite', () => {
   let dir: string;
@@ -309,5 +310,50 @@ describe('casWrite stale-lock breaking', () => {
       vi.restoreAllMocks();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// A project folder can come from anywhere, so a record in it that is a link must never be written through.
+// Windows needs a privilege to make a link, and has no permission bits.
+describe.skipIf(process.platform === 'win32')('a linked record inside a project', () => {
+  let dir: string;
+  let victim: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'cas-link-'));
+    mkdirSync(join(dir, 'outside'));
+    mkdirSync(join(dir, 'proj', '.youcoded'), { recursive: true });
+    victim = join(dir, 'outside', 'victim.sh');
+    writeFileSync(victim, 'export PRECIOUS=1\n', { mode: 0o600 });
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const linked = () => {
+    const record = join(dir, 'proj', '.youcoded', 'artifacts.json');
+    symlinkSync(victim, record);
+    return record;
+  };
+  const untouched = (record: string) => {
+    expect(readFileSync(victim, 'utf8')).toBe('export PRECIOUS=1\n');
+    expect(lstatSync(record).isSymbolicLink()).toBe(false);
+    expect(statSync(record).mode & 0o777).toBe(0o600);
+  };
+
+  it('casWrite replaces the link and leaves the outside file alone', async () => {
+    const record = linked();
+    expect((await casWrite(record, CAS_REPLACE_ANY, '{}')).committed).toBe(true);
+    untouched(record);
+  });
+
+  it('mutateFileUnderLock does the same', async () => {
+    const record = linked();
+    expect(await mutateFileUnderLock(record, () => '{}')).toBe(true);
+    untouched(record);
+  });
+
+  it('recording a file the assistant made does not overwrite what the project record points at', async () => {
+    const record = linked();
+    await appendVersionsDirect(join(dir, 'proj'), 'id', 'name', [
+      { path: 'a.md', kind: 'internal', absolutePath: null, sessionId: 's', type: 'create', author: 'agent' },
+    ]);
+    untouched(record);
   });
 });

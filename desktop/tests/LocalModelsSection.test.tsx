@@ -57,6 +57,12 @@ describe('LocalModelRow', () => {
     expect(window.claude.models.resume).toHaveBeenCalledWith('Half-UD-Q4_K_XL-00001-of-00004');
   });
 
+  it('a download the person paused says Paused, not interrupted', () => {
+    render(<LocalModelRow model={{ ...unfinished, paused: true }} onRefresh={async () => {}} />);
+    expect(screen.getByText('Paused')).toBeTruthy();
+    expect(screen.queryByText('Download interrupted')).toBeNull();
+  });
+
   it('a REFUSED resume says why instead of doing nothing visible', async () => {
     const models = setupModelsMock();
     // Electron's wrapper is how a rejected invoke arrives; an already-clean mock could not tell whether it
@@ -192,7 +198,7 @@ describe('LocalModelRow', () => {
 // The exact sentence the contract signs off (R8). It is written ONCE, in
 // fit-estimator.ts; the renderer only passes it through. Hard-coded here so a
 // reworded estimator has to come past this test.
-const ADVICE = "Lower this model's context length in its Settings to shrink this.";
+const ADVICE = "To use less memory, lower Context length (how much of a chat it remembers) in this model's Settings.";
 
 // A 4B-class model at the engine's 32k default: 2.4 GB of weights, 1.6 GB of
 // context memory.
@@ -412,10 +418,10 @@ describe('fields main computes', () => {
       // the flags as the cause — an unreadable file and a machine out of memory
       // arrive in exactly the same field.
       await openSettings({ ...SETTINGS, lastLoadError: "error: option '--tempp' not recognized in preset 'x'" });
-      expect(screen.getByLabelText('Extra engine flags')).toBeTruthy();
+      expect(screen.getByLabelText('Extra engine settings')).toBeTruthy();
       cleanup();
       await openSettings(SETTINGS);
-      expect(screen.queryByLabelText('Extra engine flags')).toBeNull();
+      expect(screen.queryByLabelText('Extra engine settings')).toBeNull();
     });
 
     it('R26: shows no load-error card when the model has not failed', async () => {
@@ -570,7 +576,7 @@ describe('fields main computes', () => {
       // The slow save first: a flag, which main validates by running the binary.
       // The flags box lives behind Advanced.
       await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
+      const flags = screen.getByLabelText('Extra engine settings');
       await act(async () => { fireEvent.change(flags, { target: { value: '--temp 0.6' } }); fireEvent.blur(flags); });
       // Then the fast one, which answers straight away.
       await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
@@ -588,7 +594,7 @@ describe('fields main computes', () => {
       const { saves } = deferredModels({ ...SETTINGS, extraFlags: '' });
       await openDialog();
       await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
+      const flags = screen.getByLabelText('Extra engine settings');
       await act(async () => { fireEvent.change(flags, { target: { value: '--tempp 0.6' } }); fireEvent.blur(flags); });
       const box = screen.getByLabelText('Context length for this model');
       await act(async () => { fireEvent.change(box, { target: { value: '999999' } }); fireEvent.blur(box); });
@@ -606,7 +612,7 @@ describe('fields main computes', () => {
       const { saves } = deferredModels({ ...SETTINGS, extraFlags: '' });
       await openDialog();
       await act(async () => { fireEvent.click(screen.getByText('Advanced')); });
-      const flags = screen.getByLabelText('Extra engine flags');
+      const flags = screen.getByLabelText('Extra engine settings');
       await act(async () => { fireEvent.change(flags, { target: { value: '--a' } }); fireEvent.blur(flags); });
       await act(async () => { fireEvent.click(screen.getByLabelText('Keep loaded')); });
       await act(async () => { saves[0].reject(new Error('Disk is full.')); await Promise.resolve(); });

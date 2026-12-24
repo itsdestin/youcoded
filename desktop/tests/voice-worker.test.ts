@@ -456,6 +456,19 @@ describe('stopping and cancelling', () => {
     expect(h.finals()).toEqual([{ text: 'First sentence. and the rest' }]);
   });
 
+  it('a long recording sent all at once is finished in pieces, never one huge pass', async () => {
+    const h = makeHarness((_seconds, call) => `part ${call}.`);
+    await ready(h);
+    h.core.audio(sound(1, LOUD)); // a small first pass is in flight, as when slices arrive
+    h.core.audio(sound(59, LOUD));
+    h.core.stop();
+    for (let i = 0; i < 30; i++) await flush();
+    expect(Math.max(...h.decodeLengths)).toBeLessThanOrEqual(HARD_CUT_SECONDS);
+    expect(h.passBegins().length).toBe(h.decodeLengths.length);
+    expect(h.finals()).toEqual([{ text: h.decodeLengths.map((_, i) => `part ${i}.`).slice(1).join(' ') }]);
+    expect(h.decodeLengths.slice(1).reduce((a, b) => a + b, 0)).toBeCloseTo(60, 5); // every sample heard once
+  });
+
   it('stop still answers once when nothing at all was heard', async () => {
     const h = makeHarness(() => '');
     await ready(h);

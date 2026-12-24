@@ -154,6 +154,17 @@ describe('name cleaning', () => {
     expect(basicNameFrom("let's rename these sessions")).toBe('Rename these sessions');
   });
 
+  it('names a chat started from a document chip by the chip\'s words, not its hidden text', () => {
+    expect(basicNameFrom('Please work through ⦃1_open_comments_/home/a/plan.docx_use_ReadFileComments_to_read_them⦄'))
+      .toBe('Work through 1 comment · plan.docx');
+  });
+
+  it('keeps underscores inside words, and drops the ones that only format', () => {
+    expect(basicNameFrom('rename frost_date in my_garden_plan')).toBe('Rename frost_date in my_garden_plan');
+    expect(basicNameFrom('rename café_menu')).toBe('Rename café_menu');
+    expect(basicNameFrom('make the _second_ part __shorter__')).toBe('Make the second part shorter');
+  });
+
   it('does not mistake a real word for an opener', () => {
     // "so" is an opener; "software" is not. Word boundaries, not prefixes.
     expect(basicNameFrom('software licences need checking')).toBe('Software licences need checking');
@@ -248,5 +259,30 @@ describe('attachment paths do not become the title', () => {
   it('skips several attachments, and keeps an attachment-only message nameable', () => {
     expect(basicNameFrom('/tmp/a/one.png /tmp/b/two.png Describe these')).toBe('Describe these');
     expect(basicNameFrom('/tmp/a/one.png')).toBe('One.png');
+  });
+});
+
+// Titles are made on the app's main thread from the WHOLE first message. The patterns behind them take quadratic
+// time on a long run with no spaces (30,000 characters froze the app for 10 s), so only the opening is read.
+describe('titles from a huge pasted message', () => {
+  const run = 'a1'.repeat(15_000);
+
+  it('reads only the opening of the message', () => {
+    expect(shortenPathTokens(run).length).toBeLessThanOrEqual(2000);
+  });
+
+  it('still finds the words when a long blank stretch comes first', () => {
+    expect(basicNameFrom(`${'\n'.repeat(5000)}fix the login page`)).toBe('Fix the login page');
+  });
+
+  // Generous bound: the old code needed several seconds for each of these, the fixed one milliseconds.
+  it.each([
+    ['letters and digits', run],
+    ['a long slash-led run', `/${run}`],
+    ['a row of commas', `x${','.repeat(10_000)}x`],
+  ])('titles %s without stalling', (_name, text) => {
+    const started = performance.now();
+    basicNameFrom(text);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 });

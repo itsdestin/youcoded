@@ -81,6 +81,21 @@ export function useRefSourceHighlight(contentRef: RefObject<HTMLElement | null>,
       if (flashTimer) window.clearTimeout(flashTimer);
       flashTimer = window.setTimeout(() => paint(FLASH_NAME, null), FLASH_MS);
     };
+    // Looks again until the text is there. A long document is drawn in slices, so the waits it
+    // spends still drawing do not count against the tries.
+    const retryJump = (ref: ComposeRef) => {
+      let tries = 0;
+      const attempt = () => {
+        const root = contentRef.current;
+        const range = root ? rangeFor(root, ref, projectRoot) : null;
+        if (range) { flash(range); pendingTimer = null; return; }
+        if (root?.hasAttribute('data-doc-loading') || ++tries < PENDING_TRIES) {
+          pendingTimer = window.setTimeout(attempt, PENDING_RETRY_MS);
+        }
+      };
+      if (pendingTimer) window.clearTimeout(pendingTimer);
+      attempt();
+    };
     const onHover = (e: Event) => {
       const ref = (e as CustomEvent<{ ref: ComposeRef | null }>).detail?.ref;
       // Chat chips are chat-ref-highlight.ts's; clearing here would wipe its highlight
@@ -100,6 +115,7 @@ export function useRefSourceHighlight(contentRef: RefObject<HTMLElement | null>,
       const ref = detail.ref;
       const range = rangeFor(root, ref, projectRoot);
       if (range) { flash(range); return; }
+      if (root.hasAttribute('data-doc-loading')) { retryJump(ref); return; }
       // A cell on a sheet tab that isn't showing: switch to it, then look again.
       if (ref.cell && ref.sheet) {
         revealSheet(path, ref.sheet);
@@ -113,16 +129,7 @@ export function useRefSourceHighlight(contentRef: RefObject<HTMLElement | null>,
     window.addEventListener('youcoded:jump-to-ref', onJump);
 
     const pending = takePendingJump(path);
-    if (pending) {
-      let tries = 0;
-      const attempt = () => {
-        const root = contentRef.current;
-        const range = root ? rangeFor(root, pending, projectRoot) : null;
-        if (range) { flash(range); pendingTimer = null; return; }
-        if (++tries < PENDING_TRIES) pendingTimer = window.setTimeout(attempt, PENDING_RETRY_MS);
-      };
-      attempt();
-    }
+    if (pending) retryJump(pending);
 
     return () => {
       window.removeEventListener('youcoded:ref-hover', onHover);

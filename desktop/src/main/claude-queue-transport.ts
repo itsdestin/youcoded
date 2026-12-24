@@ -95,6 +95,12 @@ export class ClaudeQueueTransport {
     if (s.poll) { clearTimeout(s.poll.timer); const p = s.poll; delete s.poll; p.resolve(op); }
     else { if (s.commands.length >= 4) throw Error('Queue native command lane full'); s.commands.push(op); }
   }
+  /** Can a terminal change move anything here? False for a chat with nothing queued, the normal case. */
+  wakeMatters(sessionId: string): boolean {
+    const s = this.bindings.get(sessionId); if (!s) return false;
+    // composerBusy: only a fresh offer clears it, and a stale one would list the next send as blocked.
+    return !!s.flow || s.workerBlocked.size > 0 || !!s.composerBusy || this.options.queue.hasItems(s.binding.queueId);
+  }
   requestIdle(sessionId: string): void {
     const s = this.bindings.get(sessionId); if (!s) return;
     // Latch a wake that arrives mid-attempt: if the attempt fails, an idle Claude Code draws nothing to wake us again.

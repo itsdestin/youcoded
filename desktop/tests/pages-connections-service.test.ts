@@ -9,6 +9,8 @@ import { SecretsStore } from '../src/main/providers/secrets-store';
 import { getSecretStorage } from '../src/main/providers/secret-storage';
 import { PageConnectionsStore, CONNECTIONS_FILE } from '../src/main/pages/connections-store';
 import { initPagesService } from '../src/main/pages/pages-service';
+import { baseDirFor } from '../src/main/pages/sharing/page-install';
+import { keepChangesDirFor } from '../src/main/pages/sharing/page-update-chat';
 import type { PageSummary } from '../src/shared/pages-types';
 
 const WEATHER = {
@@ -134,13 +136,37 @@ describe('the time on the band', () => {
     expect((await service.listAndWatch())[0].refresh).toEqual({ at: fresh.at, failed: true });
   });
 
+  it('keeps the last good time across a restart, so an offline page still says how old it is', async () => {
+    await writePage('weather', [WEATHER]);
+    await service.approve('personal:weather', { weather: KEY }, { remote: false });
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    const at = (await service.listAndWatch())[0].refresh!.at;
+    service.stop();
+    await vi.waitFor(() => expect(readFileSync(path.join(root, 'local', 'page-refresh-times.json'), 'utf8')).toContain(at!));
+    start();
+    expect((await service.listAndWatch())[0].refresh).toEqual({ at, failed: false });
+  });
+
+  it('marks a saved key the service turned away, until it takes one', async () => {
+    await writePage('weather', [WEATHER]);
+    await service.approve('personal:weather', { weather: KEY }, { remote: false });
+    const line = async () => (await service.listAndWatch())[0].connections![0];
+    fetchMock.mockResolvedValue(new Response('nope', { status: 401 }));
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    expect(await line()).toMatchObject({ savedKey: true, keyRefused: true });
+    await service.approve('personal:weather', {}, { remote: false });
+    fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+    await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
+    expect((await line()).keyRefused).toBeUndefined();
+  });
+
   it('is not written to disk, because a fetch may happen sixty times a minute', async () => {
     await writePage('weather', [WEATHER]);
     await service.approve('personal:weather', { weather: KEY }, { remote: false });
     await service.fetch('personal:weather', { url: 'https://api.openweathermap.org/data' });
     const saved = JSON.parse(readFileSync(path.join(userData, CONNECTIONS_FILE), 'utf8'));
     expect(JSON.stringify(saved)).not.toContain('failed');
-    expect(Object.keys(saved)).toEqual(['version', 'pages', 'keys']);
+    expect(Object.keys(saved)).toEqual(['version', 'pages', 'keys', 'openSites', 'folders', 'remembered']);
   });
 });
 
@@ -301,10 +327,24 @@ describe('a page that runs a program', () => {
     await writeProgram('board', 'work-items.mjs', ECHO);
     await service.approve('personal:board', {}, { remote: false });
     await writeProgram('board', 'work-items.mjs', ECHO + '// edited');
-    expect(await connection()).toMatchObject({ approved: false });
+    expect(await connection()).toMatchObject({ approved: false, changed: true });
     expect((await service.listAndWatch())[0].refresh).toBeUndefined();
     expect((await service.approve('personal:board', {}, { remote: false })).ok).toBe(true);
     expect(await connection()).toMatchObject({ approved: true });
+  });
+
+  it('never says the program changed when only the page of someone else was rewritten', async () => {
+    await writePage('board', [PROGRAM]);
+    await writeProgram('board', 'work-items.mjs', ECHO);
+    await fs.mkdir(path.join(dirOf('board'), '.share'));
+    await fs.writeFile(path.join(dirOf('board'), '.share', 'record.json'), JSON.stringify({ v: 1, packageId: 'p', origin: 'file', source: { kind: 'file' }, contentId: 'c' }));
+    expect((await service.approve('personal:board', {}, { remote: false, acknowledgedPrograms: ['work'] })).ok).toBe(true);
+    await fs.writeFile(path.join(dirOf('board'), 'page.html'), '<!doctype html><html><body>rebuilt</body></html>');
+    const asked = await connection();
+    expect(asked.approved).toBe(false);
+    expect(asked).not.toHaveProperty('changed');
+    await writeProgram('board', 'work-items.mjs', ECHO + '// edited');
+    expect(await connection()).toMatchObject({ approved: false, changed: true });
   });
 
   it('does not ask again, or show "code changed", when only the page is rewritten', async () => {
@@ -441,5 +481,103 @@ describe('a page that runs a program', () => {
     await started();
     await service.removeConnection('personal:board', 'work');
     expect(await b).toMatchObject({ ok: false, reason: expect.stringContaining('stopped') });
+  });
+});
+
+describe('opening a website for a page', () => {
+  it('opens through the injected opener and remembers the site only when asked', async () => {
+    const opened: string[] = [];
+    service.stop();
+    start({ openExternal: (url) => { opened.push(url); } });
+    await writePage('news', [{ id: 'feed', kind: 'public', address: 'hnrss.org' }]);
+    await service.listAndWatch();
+    const r = await service.openWebsite('personal:news', 'https://news.example.com/a?b=1', true, true);
+    expect(r.ok).toBe(true);
+    expect(opened).toEqual(['https://news.example.com/a?b=1']);
+    expect(r.pages[0].openSites).toEqual(['news.example.com']);
+    // A phone opens it itself: main only records.
+    await service.openWebsite('personal:news', 'https://other.example.com/', false, false);
+    expect(opened).toHaveLength(1);
+    expect((await service.forgetOpenSite('personal:news', 'news.example.com'))[0].openSites).toBeUndefined();
+  });
+
+  it('refuses anything that is not a web or mail address, and never remembers mail', async () => {
+    const opened: string[] = [];
+    service.stop();
+    start({ openExternal: (url) => { opened.push(url); } });
+    await writePage('news', [{ id: 'feed', kind: 'public', address: 'hnrss.org' }]);
+    await service.listAndWatch();
+    expect(await service.openWebsite('personal:news', 'javascript:alert(1)', true, true)).toMatchObject({ ok: false });
+    const mail = await service.openWebsite('personal:news', 'mailto:a@example.com', true, true);
+    expect(mail.ok).toBe(true);
+    expect(mail.pages[0].openSites).toBeUndefined();
+    expect(opened).toEqual(['mailto:a@example.com']);
+  });
+});
+
+describe('a page that uses a folder of files', () => {
+  const FOLDER = { id: 'photos', kind: 'files', level: 'folder', access: 'read' };
+  const PICK = { id: 'one', kind: 'files', level: 'pick', access: 'readwrite' };
+
+  it('is allowed only with a folder chosen in this window, and the card then shows it', async () => {
+    const chosen = path.join(root, 'home', 'Pictures');
+    await fs.mkdir(chosen, { recursive: true });
+    start({ filesHome: path.join(root, 'home'), fileDialogs: { showFolder: async () => chosen } });
+    await writePage('board', [FOLDER]);
+    expect(await service.approve('personal:board', {}, { remote: false, ownerKey: 'window:1' })).toMatchObject({ ok: false });
+    const pick = await service.files.chooseFolder({ ownerKey: 'window:1', remote: false });
+    if (!pick.ok) throw new Error('no folder');
+    // Another window cannot spend this window's choice.
+    expect(await service.approve('personal:board', {}, { remote: false, folders: { photos: pick.token }, ownerKey: 'window:2' })).toMatchObject({ ok: false });
+    const again = await service.files.chooseFolder({ ownerKey: 'window:1', remote: false });
+    if (!again.ok) throw new Error('no folder');
+    expect(await service.approve('personal:board', {}, { remote: false, folders: { photos: again.token }, ownerKey: 'window:1' })).toMatchObject({ ok: true });
+    const listed = (await service.listAndWatch())[0];
+    expect(listed.connections?.[0]).toMatchObject({ approved: true });
+    expect(listed.connections?.[0]).toHaveProperty('folder');
+    // A files-only page fetches nothing, so it has no "last updated" band.
+    expect(listed.refresh).toBeUndefined();
+  });
+
+  it('shows remembered files by name and forgets them', async () => {
+    await writePage('notes', [{ ...PICK, level: 'remember' }]);
+    await service.approve('personal:notes', {}, { remote: false });
+    const store = new PageConnectionsStore(userData, new SecretsStore(userData, getSecretStorage()));
+    // The app stores paths with forward slashes on every system.
+    const file = path.join(root, 'list.txt').split(path.sep).join('/');
+    const id = await store.rememberFile('personal:notes', 'one', 'list.txt', file);
+    const listed = (await service.listAndWatch())[0];
+    expect(listed.connections?.[0]).toMatchObject({ remembered: [{ id, name: 'list.txt' }] });
+    expect(JSON.stringify(listed)).not.toContain(file);
+    const after = await service.forgetFile('personal:notes', 'one', id!);
+    expect(after[0].connections?.[0]).not.toHaveProperty('remembered');
+  });
+
+  it('deleting a page removes its folder, tells automations which to delete, and leaves other pages alone', async () => {
+    await writePage('weather', []);
+    await writePage('notes', []);
+    const told: [string, string[]][] = [];
+    start({ automationsForDeletedPage: async (id, del) => { told.push([id, del]); } });
+    const before = await service.listAndWatch();
+    const id = before.find((p) => p.name === 'weather')!.id;
+    const after = await service.deletePage(id, ['job-1']);
+    expect(after.map((p) => p.name)).toEqual(['notes']);
+    await expect(fs.stat(path.join(personal, 'Pages', 'weather'))).rejects.toThrow();
+    await fs.stat(path.join(personal, 'Pages', 'notes'));
+    expect(told).toEqual([[id, ['job-1']]]);
+    expect(broadcasts.at(-1)!.map((p) => p.name)).toEqual(['notes']);
+    // Deleting it again (a second window) changes nothing and does not throw.
+    expect((await service.deletePage(id, [])).map((p) => p.name)).toEqual(['notes']);
+  });
+
+  it('deleting a page also removes its received-copy and its keep-my-changes folders, so a new page on the same id starts clean', async () => {
+    await writePage('weather', []);
+    start();
+    const id = (await service.listAndWatch())[0].id;
+    const base = baseDirFor(userData, id); const work = keepChangesDirFor({ userDataDir: () => userData }, id);
+    for (const d of [base, work]) { await fs.mkdir(d, { recursive: true }); await fs.writeFile(path.join(d, 'x'), 'x'); }
+    await service.deletePage(id, []);
+    await expect(fs.stat(base)).rejects.toThrow();
+    await expect(fs.stat(work)).rejects.toThrow();
   });
 });

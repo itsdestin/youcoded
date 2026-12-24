@@ -154,7 +154,7 @@ export function UnifiedDiff({
                   {lineNum}
                 </span>
                 <span className={`w-4 select-none shrink-0 ${glyphClass}`}>{glyph}</span>
-                <span className={`py-0.5 pr-2 whitespace-pre-wrap break-all flex-1 ${textClass}`}>{row.text || ' '}</span>
+                <span className={`py-0.5 pr-2 whitespace-pre-wrap [overflow-wrap:anywhere] min-w-0 flex-1 ${textClass}`}>{row.text || ' '}</span>
               </div>
             </React.Fragment>
           );
@@ -165,7 +165,7 @@ export function UnifiedDiff({
       {overflow && (
         <button
           onClick={() => setOpen(o => !o)}
-          className="mt-1 text-xs text-fg-muted hover:text-fg-2"
+          className="coarse-hit mt-1 text-xs text-fg-muted hover:text-fg-2"
         >
           {/* Same wording as CollapsibleBlock (ToolBody.tsx). */}
           {open ? 'Show less' : `Show ${total - DIFF_PREVIEW_LINES} more lines`}

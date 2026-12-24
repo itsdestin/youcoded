@@ -33,6 +33,10 @@ export interface PhoneCardModel {
   tags: TagRecord[];
   note: boolean;
   complete: boolean;
+  /** Previous chats: why it cannot be continued on this device. */
+  blocked?: string;
+  /** Nothing to show yet, so a tap does nothing. */
+  unopenable?: boolean;
   /** The chat on screen right now. */
   current?: boolean;
 }
@@ -121,7 +125,7 @@ function CloseButtonFor({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
 function CardA({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   return (
     <div className={`${SESSION_CARD_SURFACE} relative ${m.current ? '!border-accent/60' : ''}`}>
-      <button type="button" onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-3 flex flex-col gap-1 transition-colors active:bg-edge rounded-lg">
+      <button type="button" disabled={m.unopenable} onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-3 flex flex-col gap-1 transition-colors active:bg-edge disabled:opacity-55 rounded-lg">
         {/* Only the name's line makes room for the corner buttons; the lines under it use the full width. */}
         <span className={`flex items-start gap-1.5 min-w-0 ${a.close ? 'mr-16' : 'mr-8'}`}>
           {m.pinned && <PinIcon className="w-3.5 h-3.5 mt-1 shrink-0 text-fg-2" />}
@@ -131,6 +135,7 @@ function CardA({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
           <span className="flex-1 min-w-0"><Meta m={m} /></span>
           {m.status?.pill}
         </span>
+        {m.blocked && <span className="text-sm-tight text-fg-muted truncate">{m.blocked}</span>}
       </button>
       {/* The buttons own the card's top-right corner, as on the Resume card; the name never runs under them.
           -ml-1.5 on ✕ closes the air between the two marks. */}
@@ -171,6 +176,7 @@ export function PhoneSessionDetails({ id, name, onClose }: { id: string; name: s
       <Dialog noScreen="phone menu design option; the same popup as chat/tags" open onClose={onClose} title="Session details" size="panel">
         <SessionDetails
           name={shownName}
+          chat={{ sessionId: id }}
           onRename={() => setRenaming(true)}
           appliedIds={meta.tags}
           onToggleTag={meta.setTag}

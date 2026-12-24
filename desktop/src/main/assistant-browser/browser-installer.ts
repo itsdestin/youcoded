@@ -47,7 +47,8 @@ export class BrowserInstaller {
     this.cancelled = false;
     this.set({ phase: 'downloading', percent: 0 });
     let output = '';
-    const child = spawn(this.opts.execPath ?? process.execPath, [this.opts.cliPath, 'install', 'chromium'], {
+    // --no-shell: playwright otherwise fetches a second, headless-only browser that nothing here launches.
+    const child = spawn(this.opts.execPath ?? process.execPath, [this.opts.cliPath, 'install', 'chromium', '--no-shell'], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PLAYWRIGHT_BROWSERS_PATH: this.opts.browsersDir },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

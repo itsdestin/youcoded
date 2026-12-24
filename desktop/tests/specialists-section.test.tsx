@@ -38,6 +38,8 @@ describe('SpecialistsSection mount', () => {
 
     render(<SpecialistsSection cwd="cwd-settings-mount-once" />);
 
+    // Someone looking for an assistant of their own is pointed to the other page.
+    expect(document.body.textContent).toContain('Assistants you chat with yourself are under Your assistants.');
     await waitFor(() => expect(list).toHaveBeenCalled());
     // Give a second, racing call a chance to land before asserting the count.
     // settle (negative assertion): a racing second call must not land.
@@ -185,7 +187,7 @@ describe('model tiers: load and write failures are shown, never swallowed into "
     // how a pick is cleared.
     const budgetRow = await screen.findByTestId('tier-row-budget');
     await within(budgetRow).findByText('x/y');
-    fireEvent.click(within(budgetRow).getByRole('button', { name: 'Model' }));
+    fireEvent.click(within(budgetRow).getByRole('button', { name: /^Model:/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'No selection' }));
 
     // Reverts: the previous value is still shown, not cleared.
@@ -208,7 +210,7 @@ describe('model tiers: load and write failures are shown, never swallowed into "
 
     const budgetRow = await screen.findByTestId('tier-row-budget');
     await within(budgetRow).findByText('x/y');
-    fireEvent.click(within(budgetRow).getByRole('button', { name: 'Model' }));
+    fireEvent.click(within(budgetRow).getByRole('button', { name: /^Model:/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'No selection' }));
 
     // role="alert" does not compute its accessible NAME from content (ARIA:
@@ -389,7 +391,7 @@ describe('SpecialistsSection on a phone', () => {
     (window as any).claude.models = { onDownloadProgress: () => () => {} };
     render(<SpecialistsSection cwd="cwd-phone-tiers" />);
     const row = await screen.findByTestId('tier-row-budget');
-    fireEvent.click(await within(row).findByRole('button', { name: 'Model' }));
+    fireEvent.click(await within(row).findByRole('button', { name: /^Model:/ }));
     fireEvent.change(await screen.findByLabelText('Search all models'), { target: { value: 'Nimbus' } });
     expect(await screen.findByText('Nimbus Native One')).toBeInTheDocument();
   });

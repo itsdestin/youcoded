@@ -10,8 +10,10 @@ import { READ_HEAD_DEFAULT_BYTES, type ReadHeadResult } from '../../shared/read-
 import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
-import { attachmentPreviewFor, rememberAttachmentPreview } from '../utils/remote-attachment-previews';
+import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
 import { isRemoteMode } from '../platform';
+import { fileUrlFromPath } from '../utils/sounds';
+import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
 import { originalFileName } from '../../shared/upload-name';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
@@ -64,20 +66,25 @@ function useFileHead(path: string, enabled: boolean): HeadState {
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
-export const fileNameOf = originalFileName;
-
-function fileUrl(path: string): string {
-  return `file://${path.replace(/\\/g, '/')}`;
+export function fileNameOf(path: string): string {
+  if (isPastedTextPath(path)) return PASTED_TEXT_LABEL;
+  return originalFileName(path);
 }
 
-/** Keeps the computer's picture where attachmentPreviewFor finds it; false = not available. */
-async function pictureFromComputer(path: string): Promise<boolean> {
-  const res = await window.claude.artifacts.readBinary(path, { raw: true }).catch(() => null); // benign: the card shows the file-type picture instead
-  // An older computer sends text instead of bytes; its card keeps the file-type picture.
-  if (!res?.ok || !('bytes' in res) || !res.bytes) return false;
-  const ext = fileExtension(path).toLowerCase();
-  rememberAttachmentPreview(path, new Blob([res.bytes as BlobPart], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext}` }));
-  return attachmentPreviewFor(path) !== undefined;
+/** The bytes of an attached picture as an address an <img> can show; null when the computer will not give them. */
+async function readAttachedPicture(path: string): Promise<string | null> {
+  const ext = fileExtension(path);
+  const type = `image/${ext === 'jpg' ? 'jpeg' : ext === 'svg' ? 'svg+xml' : ext}`;
+  try {
+    // A paired screen may attach any file on the computer, so its card asks as for any file (private ones stay refused);
+    // the app's own pages ask through the narrow attached-pictures door.
+    const res = await window.claude?.artifacts?.readBinary?.(path, isRemoteMode() ? { raw: true } : { raw: true, attachment: true });
+    if (!res?.ok) return null;
+    if (res.bytes instanceof Uint8Array) return URL.createObjectURL(new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type }));
+    return typeof res.base64 === 'string' ? `data:${type};base64,${res.base64}` : null;
+  } catch {
+    return null; // benign: the card falls back to the file's icon
+  }
 }
 
 /** Fallback preview: type glyph and extension. */
@@ -95,23 +102,27 @@ function GlyphPreview({ path }: { path: string }) {
 function Preview({ path, imageSrc }: { path: string; imageSrc?: string }) {
   const kind = previewKind(path);
   const [imgFailed, setImgFailed] = useState(false);
-  const [fetched, setFetched] = useState(false); // the draw after it finds the picture in attachmentPreviewFor
+  const [fetched, setFetched] = useState<string | null>(null);
+  const asked = useRef(false);
+  useEffect(() => () => { if (fetched?.startsWith('blob:')) URL.revokeObjectURL(fetched); }, [fetched]);
+  // The page could not open the picture (a paired screen, the Android app, a dev copy): ask for it, once.
+  const onPictureError = () => {
+    if (asked.current) { setImgFailed(true); return; }
+    asked.current = true;
+    readAttachedPicture(path).then((url) => { if (url) setFetched(url); else setImgFailed(true); });
+  };
   const head = useFileHead(path, kind === 'markdown' || kind === 'text');
 
   if (kind === 'image' && !imgFailed) {
     return (
       <img
         // A phone-picked picture shows from the browser's own copy.
-        src={imageSrc ?? attachmentPreviewFor(path) ?? fileUrl(path)}
+        src={fetched ?? imageSrc ?? attachmentPreviewFor(path) ?? fileUrlFromPath(path)}
         alt=""
         loading="lazy"
         className="w-full h-full object-cover"
         // Never show a broken-image icon.
-        onError={() => {
-          // A paired screen cannot open the computer's file by address, so it asks for the picture itself, once.
-          if (fetched || !isRemoteMode()) { setImgFailed(true); return; }
-          void pictureFromComputer(path).then((got) => { if (got) setFetched(true); else setImgFailed(true); });
-        }}
+        onError={onPictureError}
       />
     );
   }
@@ -129,24 +140,34 @@ interface Props {
   onRemove: () => void;
   /** Image source override (tests, mock-up page). */
   imageSrc?: string;
+  /** Makes the card itself a button. */
+  onOpen?: () => void;
 }
 
-export function AttachmentChip({ path, name, onRemove, imageSrc }: Props) {
-  const label = name ?? fileNameOf(path);
+export function AttachmentChip({ path, name, onRemove, imageSrc, onOpen }: Props) {
+  // A saved paste's file name is the app's bookkeeping, never shown.
+  const label = isPastedTextPath(path) ? PASTED_TEXT_LABEL : name ?? fileNameOf(path);
   const kind = fileKind(path);
+  const face = (
+    <>
+      <div className="flex-1 min-h-0 bg-inset overflow-hidden">
+        <Preview path={path} imageSrc={imageSrc} />
+      </div>
+      <div className="flex items-center gap-1 px-1.5 h-5 border-t border-edge bg-panel text-fg text-xs shrink-0">
+        <span className="text-fg-dim shrink-0"><FileKindIcon kind={kind} size={12} /></span>
+        <span className="truncate min-w-0">{label}</span>
+      </div>
+    </>
+  );
   return (
     <Tooltip text={label}>
       <div
         data-file-kind={kind}
         className="relative shrink-0 w-32 h-24 rounded-md border border-edge bg-panel overflow-hidden flex flex-col"
       >
-        <div className="flex-1 min-h-0 bg-inset overflow-hidden">
-          <Preview path={path} imageSrc={imageSrc} />
-        </div>
-        <div className="flex items-center gap-1 px-1.5 h-5 border-t border-edge bg-panel text-fg text-xs shrink-0">
-          <span className="text-fg-dim shrink-0"><FileKindIcon kind={kind} size={12} /></span>
-          <span className="truncate min-w-0">{label}</span>
-        </div>
+        {onOpen
+          ? <button type="button" onClick={onOpen} aria-label={`Open ${label}`} className="flex-1 min-h-0 flex flex-col text-left">{face}</button>
+          : face}
         {/* In-card remover (CloseButton's 28px would cover too much), always visible with a fill so
             it reads over a photo. Shared raised + icon-xs variants keep the touch hit area. */}
         <Button

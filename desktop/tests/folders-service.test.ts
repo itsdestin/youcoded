@@ -24,7 +24,7 @@ afterEach(() => { vi.useRealTimers(); fs.rmSync(dir, { recursive: true, force: t
 describe('listPickerFolders — what the new-session picker shows, on every transport', () => {
   it('seeds Home on first use', () => {
     const list = listPickerFolders(file);
-    expect(list).toEqual([expect.objectContaining({ path: os.homedir(), nickname: 'Home', exists: true })]);
+    expect(list).toEqual([expect.objectContaining({ path: os.homedir(), nickname: 'Home', exists: true, home: true })]);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toHaveLength(1);
   });
 
@@ -308,5 +308,22 @@ describe('folder order: synced projects', () => {
     expect(() => noteFolderUsed(b, file)).not.toThrow();
     await expect(flushFolderUsage(file)).resolves.toBeUndefined();
     fail.mockRestore();
+  });
+});
+
+// An emptied list is the person's choice, not a first use.
+describe('removing Home when it is the only saved folder', () => {
+  it('stays removed, whether or not the list was ever written', () => {
+    expect(removeFolder(os.homedir(), file)).toBe(true);
+    expect(listPickerFolders(file)).toEqual([]);
+    fs.rmSync(file);
+    listPickerFolders(file);
+    expect(removeFolder(os.homedir(), file)).toBe(true);
+    expect(listPickerFolders(file)).toEqual([]);
+  });
+
+  it('still offers Home after a damaged list was set aside', () => {
+    fs.writeFileSync(file, '[{"path":');
+    expect(listPickerFolders(file).map((f) => f.nickname)).toEqual(['Home']);
   });
 });

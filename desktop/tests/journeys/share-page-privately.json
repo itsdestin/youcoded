@@ -1,0 +1,22 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": "pages/library/settings",
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "pagesSettings=page-money&shareState=none"
+  },
+  "steps": [
+    { "do": "expect", "text": "Not shared" },
+    { "do": "click", "target": { "role": "button", "labelStarts": "Not shared", "nth": 1 } },
+    { "do": "expect", "control": { "role": "button", "label": "Continue" } },
+    { "do": "click", "target": { "role": "button", "label": "Continue", "nth": 1 } },
+    { "do": "click", "target": { "role": "button", "labelStarts": "Only people I send it to", "nth": 1 } },
+    { "do": "expect", "control": { "role": "button", "label": "Done" } },
+    { "do": "expect", "text": "Anyone with the link can open it. It shows your GitHub name." },
+    { "do": "click", "target": { "role": "button", "label": "Done", "nth": 1 } },
+    { "do": "expect", "text": "Shared with a link" }
+  ]
+}

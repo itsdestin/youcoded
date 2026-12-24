@@ -18,9 +18,9 @@ it('omits the project-file metadata row but retains its plain edit explanation',
   (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '# Instructions' }) } };
   render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
   const dialog = screen.getByRole('dialog');
-  expect(dialog.textContent).toContain('Project instructions.');
+  expect(dialog.textContent).toContain('Project instructions');
   expect(dialog.textContent).not.toContain('4.1 KB');
-  const explanation = screen.getByText(/Editing this changes how Claude behaves/).closest('div')!;
+  const explanation = screen.getByText(/Editing this changes how your assistant behaves/).closest('div')!;
   expect(explanation.className).not.toContain('bg-inset');
 });
 it('keeps the global-file metadata and warning untouched', () => {
@@ -29,6 +29,15 @@ it('keeps the global-file metadata and warning untouched', () => {
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('4.1 KB');
   expect(dialog.textContent).toContain('Global file — affects every project.');
+});
+
+it('is titled in plain words, with the file name kept small beside them', () => {
+  (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '' }) } };
+  render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+  expect(screen.getByText('CLAUDE.md').parentElement!.textContent).toBe('Project instructions CLAUDE.md');
+  cleanup();
+  render(<ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, scope: 'global', blastRadius: 'global' }} onClose={() => {}} />);
+  expect(screen.getByText('CLAUDE.md').parentElement!.textContent).toBe('Global instructions CLAUDE.md');
 });
 
 // Copy path says so when the copy fails, and ticks "Copied" when it works.
@@ -149,4 +158,65 @@ it('is drawn over the whole window, not inside the screen that opened it', () =>
   const { container } = render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
   expect(container.querySelector('[role="dialog"]')).toBeNull();
   expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+describe('ContextEditorOverlay — a file that is gone or closed to us', () => {
+  it.each([
+    ['moved or deleted', 'not-a-context-file', 'This file was moved or deleted.'],
+    ['not allowed', "EACCES: permission denied, open '/tmp/CLAUDE.md'", 'This computer didn’t allow YouCoded to read this file.'],
+  ])('says so in words when it is %s', async (_name, error, words) => {
+    (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: false, error }) } };
+    render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it('tells you to copy your text when it disappears before Save', async () => {
+    const read = vi.fn().mockResolvedValueOnce({ ok: true, content: 'a' }).mockResolvedValue({ ok: false, error: 'not-a-context-file' });
+    (window as any).claude = { project: { readContextFile: read, writeContextFile: vi.fn() } };
+    render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+    await startEditing();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Edit CLAUDE.md' }), { target: { value: 'b' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Save/ })); });
+    expect(await screen.findByText('This file was moved or deleted. Copy your text before closing.')).toBeInTheDocument();
+  });
+});
+
+import { discardUnsaved, unsavedEditsNow, resetUnsavedEditorsForTests } from '../src/renderer/state/unsaved-editors';
+describe('ContextEditorOverlay — quit, close and line endings', () => {
+  afterEach(() => resetUnsavedEditorsForTests());
+  async function open(onDisk: string) {
+    const read = vi.fn().mockResolvedValue({ ok: true, content: onDisk });
+    const write = vi.fn().mockResolvedValue({ ok: true });
+    (window as any).claude = { project: { readContextFile: read, writeContextFile: write } };
+    render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
+    await startEditing();
+    const box = screen.getByRole('textbox', { name: 'Edit CLAUDE.md' }) as HTMLTextAreaElement;
+    const type = (value: string) => fireEvent.change(box, { target: { value } });
+    return { write, type };
+  }
+  const leaving = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+
+  it('holds a quit, a window close and a reload while text is unsaved', async () => {
+    const { type } = await open('as opened');
+    expect(leaving()).toBe(false);
+    type('typed');
+    expect(leaving()).toBe(true);
+    expect(unsavedEditsNow().map((e) => e.name)).toEqual(['CLAUDE.md']);
+    await act(() => discardUnsaved(unsavedEditsNow()));
+    // Discarded: back to reading what is on disk.
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('dialog').textContent).toContain('as opened');
+    expect(leaving()).toBe(false);
+    expect(unsavedEditsNow()).toEqual([]);
+  });
+
+  it('keeps Windows line endings, and typing then undoing is not a change', async () => {
+    const { write, type } = await open('one\r\ntwo\r\n');
+    type('one\ntwo\nx');
+    type('one\ntwo\n');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    type('one\n2\n');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    expect(write).toHaveBeenCalledWith('/tmp', '/tmp/CLAUDE.md', 'one\r\n2\r\n');
+  });
 });

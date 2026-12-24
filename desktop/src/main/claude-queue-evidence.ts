@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { QueueAttempt } from '../shared/conversation-queue-types';
+import { isAutomationSlug } from './slug-encoding';
 
 /** Read-only confirmation of a native receipt in its ORIGINAL conversation, never by message text. */
 export async function verifyClaudeQueueEvidence(attempt: QueueAttempt, uuid: string): Promise<boolean> {
@@ -11,7 +12,8 @@ export async function verifyClaudeQueueEvidence(attempt: QueueAttempt, uuid: str
   try {
     const dirs = await fs.promises.readdir(projects, { withFileTypes: true });
     for (const dir of dirs) {
-      if (!dir.isDirectory()) continue;
+      // WHY the automation skip: those folders hold no chat, only a Claude automation's saved run.
+      if (!dir.isDirectory() || isAutomationSlug(dir.name)) continue;
       const file = path.join(projects, dir.name, conversation + '.jsonl');
       try {
         // WHY: old conversations can be huge. Bound both scan work and a malformed single row;

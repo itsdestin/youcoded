@@ -99,11 +99,11 @@ function quietBuiltinFetchLoad(): void {
  *  Call once, from the iPhone entry only. */
 export function installInProcessGuards(): void {
   process.on('uncaughtException', (e) => console.error('[ios] uncaught exception:', e));
-  // Refuse SIGTERM/SIGINT handlers: the signal is meant for the app, and a handler would hit
+  // Refuse SIGTERM/SIGINT/SIGHUP handlers: the signal is meant for the app, and a handler would hit
   // the exit guard and leave a half-alive app that ignores being closed.
   if (process.env.YOUCODED_IN_PROCESS === '1' || (process.platform as string) === 'ios') {
     const on = process.on.bind(process);
-    process.on = ((event: string, listener: (...a: unknown[]) => void) => (event === 'SIGTERM' || event === 'SIGINT' ? process : on(event as never, listener as never))) as typeof process.on;
+    process.on = ((event: string, listener: (...a: unknown[]) => void) => (event === 'SIGTERM' || event === 'SIGINT' || event === 'SIGHUP' ? process : on(event as never, listener as never))) as typeof process.on;
   }
   // A laptop run of this entry exits normally.
   if (process.env.YOUCODED_IN_PROCESS !== '1' && (process.platform as string) !== 'ios') return;

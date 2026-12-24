@@ -4,7 +4,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { DownloadManifest, InstalledLocalModel } from '../../shared/model-manager-types';
-import { MANIFEST_SUFFIX, readManifestAsync } from '../models/download-manifest';
+import { MANIFEST_SUFFIX, readManifestAsync, downloadTotalBytes } from '../models/download-manifest';
 import { isHelperGgufFile, isVisionProjectorFile, parseGgufName, quantDescription } from '../models/quant-parser';
 import { isWritablePresetPath } from './model-presets';
 import { PART_RE, foldOneDir, ggufIdFromFileName, isCacheFile, type SizedFile } from './cache-scan';
@@ -419,7 +419,8 @@ export function toInstalledRow(m: ExternalModel, folder: { path: string; name: s
     parts: m.parts,
     status: m.complete ? 'complete' : inFlight ? 'unfinished' : 'untraceable',
     partsPresent: m.partsPresent,
-    totalSizeBytes: inFlight ? m.manifest!.totalSizeBytes : null,
+    totalSizeBytes: inFlight ? downloadTotalBytes(m.manifest!) : null,
+    ...(inFlight && m.manifest!.pausedAt ? { paused: true } : {}),
     repo: m.manifest?.repo ?? null,
     vision: m.projectorPath ? 'ready' : 'none',
     visionBytes: m.projectorPath ? m.visionBytes : null,

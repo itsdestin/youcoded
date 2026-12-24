@@ -22,6 +22,7 @@ import { linuxInstallKind, primeLinuxInstallKind } from './linux-install-kind';
 import { UpdateSettings } from './update-settings';
 import { UPDATE_SIGNING_PUBLIC_KEY_PEM } from './update-signing-key';
 import { NativeHome } from './native-home';
+import { createUpdateLog } from './update-log';
 
 function createUpdateService() {
   // --- Release check ---
@@ -40,6 +41,11 @@ function createUpdateService() {
 
   // A second NativeHome is safe: mutateJson serialises through a file lock.
   const updateSettings = new UpdateSettings(new NativeHome());
+  const updateLog = createUpdateLog();
+  const channelName = (listing: boolean) => (listing ? 'beta' : 'stable');
+  function checkFailed(listing: boolean, reason: string): void {
+    updateLog.check('WARN', 'release check failed', { current: app.getVersion(), channel: channelName(listing), reason });
+  }
 
   /** The listing to ask for, and how to read it, for this install's channel. */
   function releaseEndpoint(): { url: string; listing: boolean } {
@@ -64,20 +70,20 @@ function createUpdateService() {
             rRes.on('error', () => { resolve(); });
             let body = '';
             rRes.on('data', (chunk: Buffer) => { body += chunk.toString(); });
-            rRes.on('end', () => { void primeLinuxInstallKind().finally(() => { if (parseReleaseResponse(body, listing)) afterCheck = onCheckSucceeded().catch(() => {}); resolve(); }); });
+            rRes.on('end', () => { void primeLinuxInstallKind().finally(() => { if (parseReleaseResponse(body, listing, rRes.statusCode)) afterCheck = onCheckSucceeded().catch(() => {}); resolve(); }); });
           });
-          rReq.on('error', () => { resolve(); });
+          rReq.on('error', (e: NodeJS.ErrnoException) => { checkFailed(listing, e.code ?? 'no answer'); resolve(); });
           // The timeout option alone neither resolves nor closes.
-          rReq.on('timeout', () => { rReq.destroy(); resolve(); });
+          rReq.on('timeout', () => { rReq.destroy(); checkFailed(listing, 'timed out'); resolve(); });
           return;
         }
         let body = '';
         res.on('data', (chunk: Buffer) => { body += chunk.toString(); });
         // Prime first so linuxInstallKind() does not block on spawnSync.
-        res.on('end', () => { void primeLinuxInstallKind().finally(() => { if (parseReleaseResponse(body, listing)) afterCheck = onCheckSucceeded().catch(() => {}); resolve(); }); });
+        res.on('end', () => { void primeLinuxInstallKind().finally(() => { if (parseReleaseResponse(body, listing, res.statusCode)) afterCheck = onCheckSucceeded().catch(() => {}); resolve(); }); });
       });
-      req.on('error', () => { resolve(); });
-      req.on('timeout', () => { req.destroy(); resolve(); });
+      req.on('error', (e: NodeJS.ErrnoException) => { checkFailed(listing, e.code ?? 'no answer'); resolve(); });
+      req.on('timeout', () => { req.destroy(); checkFailed(listing, 'timed out'); resolve(); });
     });
   }
 
@@ -86,7 +92,7 @@ function createUpdateService() {
   }
 
   /** Returns true when the body was a real release (a successful check), false for a rate-limit reply or garbage. */
-  function parseReleaseResponse(body: string, listing: boolean): boolean {
+  function parseReleaseResponse(body: string, listing: boolean, httpStatus?: number): boolean {
     try {
       const parsed: unknown = JSON.parse(body);
       // On the beta channel the body is an array of releases.
@@ -94,13 +100,19 @@ function createUpdateService() {
         ? selectRelease(parsed, { includePrereleases: true, platform: process.platform, arch: process.arch, linuxKind: linuxInstallKind(), translated: app.runningUnderARM64Translation })
         : (parsed as Parameters<typeof readReleaseStatus>[0]);
       const next = readReleaseStatus(release, app.getVersion(), process.platform, process.arch, linuxInstallKind(), app.runningUnderARM64Translation);
-      if (next) cachedUpdateStatus = next;
-      else if (!cachedUpdateStatus) cachedUpdateStatus = currentOnlyStatus();
+      if (next) {
+        cachedUpdateStatus = next;
+        updateLog.check('INFO', 'release check', { current: app.getVersion(), channel: channelName(listing), latest: next.latest, available: next.update_available });
+      } else {
+        checkFailed(listing, `HTTP ${httpStatus}`);
+        if (!cachedUpdateStatus) cachedUpdateStatus = currentOnlyStatus();
+      }
       // Stamped even for a rate-limit reply, so status polls do not re-ask.
       lastReleaseCheck = Date.now();
       return !!next;
     } catch {
       // Parse failed — keep previous cache or set current version only
+      checkFailed(listing, `HTTP ${httpStatus}`);
       if (!cachedUpdateStatus) cachedUpdateStatus = currentOnlyStatus();
       return false;
     }
@@ -265,7 +277,7 @@ function createUpdateService() {
     }
     // The quit-time re-hash reuses the brake's bytes, and a staged copy's name differs from the asset's.
     const signed = opts.signed ?? await fetchSigned(target);
-    if (!signed.ok) return { code: 'verify-failed', transient: true, pulled: signed.pulled }; // a transient fetch failure is retriable
+    if (!signed.ok) return { code: 'unconfirmed', transient: true, pulled: signed.pulled }; // a transient fetch failure is retriable
     const { manifestBytes, signatureBytes } = signed;
     const fileName = opts.fileName ?? path.basename(filePath);
     try {
@@ -287,10 +299,10 @@ function createUpdateService() {
       return { code: 'verify-failed' };
     }
   }
-  async function verifyBeforeLaunch(filePath: string): Promise<{ code: UpdateInstallErrorCode | null; transient?: boolean }> {
+  async function verifyBeforeLaunch(filePath: string): Promise<{ code: UpdateInstallErrorCode | null; transient?: boolean; sha256?: string }> {
     const status = cachedUpdateStatus;
     const result = await verifyAgainstRelease(filePath, { tag: status?.tag, manifestUrl: status?.manifest_url, signatureUrl: status?.signature_url });
-    return { code: result.code, transient: (result as { transient?: boolean }).transient };
+    return { code: result.code, transient: result.transient, sha256: result.sha256 };
   }
 
   // --- "Install updates automatically" ---
@@ -374,7 +386,10 @@ function createUpdateService() {
     if (launchActive) return { success: false as const, error: 'busy' as const };
     launchActive = true;
     try {
+      const version = pending?.version ?? cachedUpdateStatus?.latest;
       const result = await launchVerified(payload, scheduleTheQuit);
+      if (result.success) updateLog.note('install started', { version, restarting: result.quitPending });
+      else updateLog.warn('install did not start', { version, code: result.error });
       if (!(result.success ? result.quitPending : result.error === 'install-timeout')) launchActive = false;
       return result;
     } catch (error) {
@@ -396,13 +411,15 @@ function createUpdateService() {
       return { success: true as const, quitPending: false as const, fallback: 'browser' as const };
     }
     // Never run an unverified installer. A failed file is deleted so Retry re-downloads.
-    const { code: verifyError, transient } = await verifyBeforeLaunch(payload.filePath);
+    const { code: verifyError, transient, sha256 } = await verifyBeforeLaunch(payload.filePath);
     if (verifyError) {
       // A network blip must not delete a good download.
       if (!transient && (verifyError === 'verify-failed' || verifyError === 'older-than-installed')) { try { await fs.promises.unlink(payload.filePath); } catch { /* ignore */ } }
       return { success: false as const, error: verifyError };
     }
-    const result = await launchInstaller({ jobId: payload.jobId, filePath: payload.filePath });
+    const result = await launchInstaller({ jobId: payload.jobId, filePath: payload.filePath, sha256 });
+    // The administrator's copy did not match: drop the file, as a failed check above does, so Retry re-downloads.
+    if (!result.success && result.error === 'verify-failed') await fs.promises.rm(payload.filePath, { force: true }).catch(() => {}); // benign: the next launch re-checks it
     if (result.success && result.quitPending && scheduleTheQuit) {
       scheduleQuit();
     }
@@ -685,7 +702,7 @@ function createUpdateService() {
     if (cached) {
       const res = await verifyAgainstRelease(cached.filePath, target);
       if (res.code === null) { filePath = cached.filePath; verified = res; }
-      else if (res.transient) throw new UpdateInstallError('verify-failed', 'could not fetch the signed release file'); // keep the file; retry at the next check
+      else if (res.transient) throw new UpdateInstallError('unconfirmed', 'could not fetch the signed release file'); // keep the file; retry at the next check
       else await fs.promises.rm(cached.filePath, { force: true }).catch(() => {});
     }
 
@@ -747,7 +764,9 @@ function createUpdateService() {
     inFlightKey = key;
     const clear = () => { if (inFlight === run) inFlight = null; void sweepIfDue(); };
     run.then(clear, clear);
-    run.catch(broadcastFailure);
+    const version = cachedUpdateStatus?.latest;
+    run.then((r) => { if (r.jobId !== 'cached') updateLog.note('download ready', { version }); }, () => {}); // benign: the next line reports the failure
+    run.catch((e) => { updateLog.warn('download failed', { version, code: e instanceof UpdateInstallError ? e.code : 'network-failed' }); broadcastFailure(e); });
     return fresh(run, key);
   }
 
@@ -874,6 +893,7 @@ function createUpdateService() {
     const failures = a.seen ? a.failures : a.failures + 1;
     if (!a.seen) {
       console.warn(`[update] install of ${a.version} did not complete (failure ${failures})`);
+      updateLog.warn('last install did not complete', { version: a.version, current: app.getVersion(), failures });
       await fs.promises.writeFile(attemptPath, JSON.stringify({ version: a.version, at: a.at, failures, seen: true })).catch(() => {});
     }
     attempt = { version: a.version, failures };
@@ -1016,6 +1036,7 @@ function createUpdateService() {
     if (systemShutdown) return; // the OS is shutting down: install nothing and reopen nothing
     // Restart with no plan still relaunches: better the old version than vanishing.
     if (!plan) { if (relaunch) appRelaunch(); return; }
+    updateLog.note('installing on quit', { version: plan.version });
     runExitPlan(plan, relaunch, { attemptPath, failures: failuresFor(plan.version), relaunch: appRelaunch, warn: (m, d) => console.warn('[update]', m, d) });
   }
 
@@ -1030,7 +1051,7 @@ function createUpdateService() {
     if (!kind) return; // the interactive installer verifies for itself
     const verdict = await runBrake(p);
     if (verdict === 'pulled') throw new UpdateInstallError('signature-invalid', 'this release was withdrawn');
-    if (verdict !== 'ok') throw new UpdateInstallError('network-failed', 'could not confirm this release is still current');
+    if (verdict !== 'ok') throw new UpdateInstallError('unconfirmed', 'could not confirm this release is still current');
     if (!(await buildPlan(p, kind, false))) throw new UpdateInstallError('spawn-failed', 'the update could not be prepared for installing');
   }
 
@@ -1074,7 +1095,7 @@ function createUpdateService() {
     if (pending !== p) return { kind: 'none' };
     const verdict = await runBrake(p);
     if (verdict === 'pulled') return { kind: 'none' };
-    if (verdict === 'unconfirmed') throw new UpdateInstallError('network-failed', 'could not confirm this release is still current');
+    if (verdict === 'unconfirmed') throw new UpdateInstallError('unconfirmed', 'could not confirm this release is still current');
     if (facts?.installRefused) return { kind: 'interactive' };
     if (process.platform === 'linux' && facts?.needsPassword) return { kind: 'linux-package' };
     const exitKind = exitInstallKind(p);
@@ -1096,11 +1117,12 @@ function createUpdateService() {
     if (rootHelperFor === p.stagedName) return 'started'; // a held Restart already did this
     const staged = stagedPathOf(p)!;
     const bundle = macBundleOf(process.execPath);
-    const req = await runCommand('codesign', ['-d', '-r-', bundle]);
+    // Full path: what this prints is the rule the administrator's helper accepts the new app by.
+    const req = await runCommand('/usr/bin/codesign', ['-d', '-r-', bundle]);
     const requirement = parseDesignatedRequirement(req.stdout + '\n' + req.stderr);
     if (!requirement) return 'failed';
     // Ten minutes: this waits on a person typing a password.
-    const res = await runWithTimeout('osascript', macRootStartArgs({ pid: process.pid, oldBundle: bundle, staged, mode: 'root', requirement, uid: process.getuid?.() ?? 0 }), 10 * 60_000);
+    const res = await runWithTimeout('/usr/bin/osascript', macRootStartArgs({ pid: process.pid, oldBundle: bundle, staged, mode: 'root', requirement, uid: process.getuid?.() ?? 0 }), 10 * 60_000);
     if (res.code === 0) { rootHelperFor = p.stagedName; return 'started'; }
     return /-128|cancel/i.test(res.stderr) ? 'cancelled' : 'failed';
   }

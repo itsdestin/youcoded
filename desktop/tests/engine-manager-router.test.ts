@@ -964,6 +964,36 @@ describe('per-model settings', () => {
     });
   });
 
+  // Quit runs chat teardown beside the engine stop: a late request (a title, a summary) must not start a new engine that
+  // the closing app then leaves behind.
+  it('after stopAll() no request starts the engine again', async () => {
+    plantInstall();
+    await plantConfig();
+    mgr = makeManager(makeFetch());
+    const hook = mgr.registryHook();
+    await hook.ensureRunning();
+    await mgr.stopAll();
+    const spawns = mockSpawn.mock.calls.length;
+    await expect(hook.ensureRunning()).rejects.toThrow(/closing/);
+    expect(mockSpawn.mock.calls.length).toBe(spawns);
+  });
+
+  // A real engine was seen to hang on the polite stop and be left running after the window closed.
+  it('an engine still running when the app process exits is killed with it, and only while it runs', async () => {
+    plantInstall();
+    await plantConfig();
+    const child = makeFakeChild();
+    mockSpawn.mockReturnValue(child);
+    mgr = makeManager(makeFetch());
+    const before = new Set(process.listeners('exit'));
+    const added = () => process.listeners('exit').filter((l) => !before.has(l));
+    await mgr.registryHook().ensureRunning();
+    for (const atExit of added()) atExit(0);
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    await mgr.stopAll();
+    expect(added()).toEqual([]);
+  });
+
   describe('refreshModels() merges pending changes only for IDLE models', () => {
     it('lands the quiet model\'s change and leaves the busy model\'s alone', async () => {
       plantInstall();
@@ -998,6 +1028,62 @@ describe('per-model settings', () => {
 
       await alphaReply.finish();
       expect(alphaReply.received()).toBe('the first half and the second.');
+    });
+  });
+
+  // Two engines on one port: the old one used to be started again while it was being replaced.
+  describe('replacing the engine with another build', () => {
+    const spawned = () => mockSpawn.mock.calls.map((c) => path.basename(path.dirname(c[0] as string)));
+    const running = async () => {
+      plantInstall('cpu');
+      plantInstall('vulkan');
+      await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir, backend: 'cpu', models: {} } }));
+      mgr = makeManager(makeFetch());
+      const hook = mgr.registryHook();
+      await hook.ensureRunning();
+      const next = (mgr as any).acquisition.installed('vulkan');
+      (mgr as any).trying = true; // as during an update or a switch
+      return { hook, next, old: (mgr as any).supervisor };
+    };
+    const names = [`${ENGINE_VERSION}-cpu`, `${ENGINE_VERSION}-vulkan`];
+
+    it('a request made while the old engine is stopping waits for the new one', async () => {
+      const { hook, next } = await running();
+      const swap = (mgr as any).verifyBoot(next);
+      await Promise.resolve(); // the swap is now stopping the old engine
+      await Promise.all([swap, hook.ensureRunning()]);
+      expect(spawned()).toEqual(names);
+    });
+
+    it('a request already queued on the old engine is sent on to the new one', async () => {
+      const { next, old } = await running();
+      const stopping = old.stop(); // an idle shutdown under way
+      const queued = old.ensureRunning();
+      await Promise.all([stopping, (mgr as any).verifyBoot(next), queued]);
+      expect(spawned()).toEqual(names);
+    });
+  });
+
+  describe('deleting a model that is only loading', () => {
+    // Opening a local chat warms its model: nothing is being answered, so Delete must work.
+    it('is allowed, while a reply for it still refuses', async () => {
+      plantInstall();
+      await plantConfig();
+      const fetchImpl = makeFetch();
+      fetchImpl.streamFor = (url: string) => (url.includes('/chat/completions') ? new Promise(() => {}) : undefined);
+      mgr = makeManager(fetchImpl);
+      await mgr.loadModel('alpha');
+      await mgr.deleteModel('alpha');
+      expect(fs.existsSync(path.join(cacheDir, 'alpha.gguf'))).toBe(false);
+    });
+
+    it('a reply streaming beside the warm-up still refuses', async () => {
+      const { mgr: m, fetchImpl, reply } = await bootWithStream('alpha');
+      const prior = fetchImpl.streamFor;
+      fetchImpl.streamFor = (url: string, init: any) => (String(init?.body ?? '').includes('max_tokens') ? new Promise(() => {}) : prior(url, init));
+      await m.loadModel('alpha');
+      await expect(m.deleteModel('alpha')).rejects.toThrow(/answering a message/);
+      await reply.finish();
     });
   });
 
@@ -1825,7 +1911,7 @@ describe('the vision catalog', () => {
       // The rest of the row is unchanged — this task adds a field, it does not
       // rebuild the mapping.
       expect(byId['SmolVLM-256M-Instruct-Q8_0']).toMatchObject({
-        providerId: 'local', label: 'SmolVLM-256M-Instruct-Q8_0', contextLength: 8192,
+        providerId: 'local', label: 'SmolVLM 256M Instruct', contextLength: 8192,
       });
     });
 

@@ -19,6 +19,7 @@ iPhone app (one .app)
 │   HostJsBridge        window.YouCodedHost: the page's phone-only calls (voice, saved computers, QR, attach, version)
 │   HostSocketServer    the backend's calls to the phone (open a link, keep awake, notify, status)
 │   UrlPolicy           which links load / download / leave the app; the Tailscale-only rule for plain http
+│   PhoneVoice          Read aloud with the iPhone's own voice (AVSpeechSynthesizer)
 │   VoiceRecognizer, QrScannerViewController, Notifier, AttachmentStore, SecretKeyStore, SignInLinks
 ├─ WKWebView: the shared React page, remote-shim in "android-local" mode → ws://localhost:<port>, token sign-in
 └─ Node 18 (nodejs-mobile, a library): backend/dist/main/headless/ios-main.js — the desktop backend as ONE bundle

@@ -30,9 +30,10 @@ function motionWindowMs(el: Element | null): number {
 /** The "+N" overflow chip's room: ~24px (two digits) plus ml-1. Reserved only when something overflows. */
 export const OVERFLOW_CHIP_PX = 28;
 
-/** Whether two packs describe the same row, so a repack that changed nothing can keep the old object. */
+/** Whether two packs show the same tabs the same way, so a repack that changed nothing can keep the old object.
+ *  The room (`pillBudget`) is judged apart, by the caller. */
 function samePack(a: PackResult, b: PackResult): boolean {
-  if (a.pillBudget !== b.pillBudget || a.expanded.size !== b.expanded.size) return false;
+  if (a.expanded.size !== b.expanded.size) return false;
   for (const id of a.expanded) if (!b.expanded.has(id)) return false;
   return a.collapsed.length === b.collapsed.length && a.collapsed.every((id, i) => id === b.collapsed[i])
     && a.overflow.length === b.overflow.length && a.overflow.every((id, i) => id === b.overflow[i]);
@@ -94,7 +95,7 @@ export function usePillMetrics(sessions: SessionEntry[], pillBarRef: React.RefOb
 }
 
 /** Which pills fit: the packed row, what a hover peek may open into, and the label-motion window. */
-export function usePackedRow({ sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold }: {
+export function usePackedRow({ sessions, activeSessionId, metrics, measurementsOf, pillBarRef, packRef, frozenPackRef, dragId, dragLeft, postDropHold, hoveredId }: {
   sessions: SessionEntry[];
   activeSessionId: string | null;
   metrics: Map<string, PillMetrics>;
@@ -105,6 +106,7 @@ export function usePackedRow({ sessions, activeSessionId, metrics, measurementsO
   dragId: string | null;
   dragLeft: number | null;
   postDropHold: boolean;
+  hoveredId: string | null;
 }) {
   const { themeApplied } = useTheme();
   const hasPills = sessions.length > 0;
@@ -136,13 +138,15 @@ export function usePackedRow({ sessions, activeSessionId, metrics, measurementsO
   const budgetRef = useRef<number | null>(null);
   // Refs for the inputs so the callback stays stable: otherwise the ResizeObserver effect re-observes on every
   // switch, and a fresh observe() always delivers one more repack.
-  const repackInputs = useRef({ activeSessionId, measurementsOf });
-  repackInputs.current = { activeSessionId, measurementsOf };
+  const repackInputs = useRef({ activeSessionId, measurementsOf, hoveredId });
+  repackInputs.current = { activeSessionId, measurementsOf, hoveredId };
+  // The newest pill room, which `pack.pillBudget` may lag (see repack).
+  const roomRef = useRef(0);
   const repack = useCallback(() => {
     const bar = pillBarRef.current;
     if (!bar) return;
     if (budgetRef.current === null) budgetRef.current = stripBudget(bar);   // see stripBudget
-    const { activeSessionId: activeId, measurementsOf: measurements } = repackInputs.current;
+    const { activeSessionId: activeId, measurementsOf: measurements, hoveredId: hovered } = repackInputs.current;
     const result = packSessions({
       sessions: measurements(),
       activeId,
@@ -151,8 +155,12 @@ export function usePackedRow({ sessions, activeSessionId, metrics, measurementsO
       triggerWidth: 24, // ▾ button is w-5 + ml-1
       overflowChipWidth: OVERFLOW_CHIP_PX,
     });
-    // Skip an equal result, or a repack that changed nothing costs another render.
-    setPack((prev) => (samePack(prev, result) ? prev : result));
+    // Skip an equal result, or a repack that changed nothing costs another render. A new room alone counts only while
+    // a hover peek is open (the one thing sized by it): the header's controls animate their width on a chat switch,
+    // and the room changing each frame redrew the whole strip per frame.
+    roomRef.current = result.pillBudget;
+    const peeking = hovered !== null && hovered !== activeId && !result.expanded.has(hovered);
+    setPack((prev) => (samePack(prev, result) && (!peeking || prev.pillBudget === result.pillBudget) ? prev : result));
   }, []);
 
   // Pack on mount, on session-list change, and on any container resize.
@@ -180,13 +188,15 @@ export function usePackedRow({ sessions, activeSessionId, metrics, measurementsO
   // What a hover peek may open into: the strip's pill room minus the packed
   // row (each visible pill at its packed width, with the gaps). See
   // LabelStyleInput.room for why the peek is capped at all.
-  const peekRoom = useMemo(() => {
+  const rowWidth = useMemo(() => {
     const visibleIds = sessions.filter(s => displayPack.expanded.has(s.id) || displayPack.collapsed.includes(s.id));
     const row = visibleIds.reduce((sum, s) =>
       sum + (displayPack.expanded.has(s.id) ? (metrics.get(s.id)?.expandedWidth ?? 120) : COLLAPSED_PILL_PX), 0)
       + Math.max(0, visibleIds.length - 1) * PILL_GAP;
-    return Math.max(0, displayPack.pillBudget - row);
+    return row;
   }, [sessions, displayPack, metrics]);
+  // A drag's frozen pack keeps the room it was made with; otherwise the newest.
+  const peekRoom = Math.max(0, (displayPack === pack ? roomRef.current : displayPack.pillBudget) - rowWidth);
 
   return { expandArmed, displayPack, peekRoom, pack };
 }

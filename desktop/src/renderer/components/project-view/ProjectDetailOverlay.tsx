@@ -4,10 +4,11 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import './ProjectDetailOverlay.css';
-import { Scrim, OverlayPanel } from '../overlays/Overlay';
+import { Scrim, OverlayPanel, CONTENT_Z, stackLift, useOverlayDepth } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useScrollFade } from '../../hooks/useScrollFade';
 import { CloseButton } from '../ui';
+import { useDialogFocus } from '../ui/use-dialog-focus';
 
 interface ProjectDetailOverlayProps {
   title: React.ReactNode;
@@ -21,17 +22,24 @@ interface ProjectDetailOverlayProps {
 
 export function ProjectDetailOverlay({ title, onClose, tools, meta, children }: ProjectDetailOverlayProps) {
   // Mounted only while dismissible, so always on.
-  useEscClose(true, onClose);
+  const isTop = useEscClose(true, onClose);
+  const panelRef = useDialogFocus(true, isTop);
+  // Over another popup (the chat's context pop-up) the panel must rise with its scrim, or it sits under it.
+  const depth = useOverlayDepth(true);
   // The body's content mask disappears at either end of the scroll.
   const scrollRef = useScrollFade<HTMLDivElement>();
 
   // Portalled: Projects' scrolling body is masked, which traps a popup inside it under the phone's "Projects" head.
   return createPortal(
     <>
-      <Scrim layer={2} onClick={onClose} />
+      <Scrim layer={2} depth={depth} onClick={onClose} />
       <OverlayPanel
+        ref={panelRef}
+        // Focusable so the keyboard can be moved into it.
+        tabIndex={-1}
         layer={2}
-        className="fixed inset-2 sm:inset-8 md:inset-16 flex flex-col"
+        style={{ zIndex: CONTENT_Z[2] + stackLift(depth) }}
+        className="fixed inset-2 sm:inset-8 md:inset-16 flex flex-col focus:outline-none"
         role="dialog"
         aria-modal
       >

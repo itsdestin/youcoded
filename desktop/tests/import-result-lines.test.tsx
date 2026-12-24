@@ -57,6 +57,64 @@ async function runImport() {
   fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
 }
 
+describe('dragging files onto the Files view', () => {
+  it('asks Move or Copy for the dropped files, then imports them', async () => {
+    setup([], async () => ({ ok: true }));
+    (window as any).claude.dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    render(<Harness />);
+    const add = await screen.findByRole('button', { name: '+ Add file' });
+    const area = document.querySelector('[data-file-drop]')!;
+    const data = { types: ['Files'], files: [new File(['x'], 'a.pdf')] };
+    expect(fireEvent.dragOver(area, { dataTransfer: data })).toBe(false); // accepted
+    fireEvent.drop(area, { dataTransfer: data });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    await vi.waitFor(() => expect((window as any).claude.artifacts.importFile).toHaveBeenCalledWith('/proj', '/home/u/a.pdf', '/proj', expect.anything()));
+    expect(add).toBeTruthy();
+  });
+});
+
+describe('a folder dragged onto the Files view', () => {
+  it('is turned down in plain words, not with an error code', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setup([], async () => ({ ok: false, error: 'ENOTFILE', detail: '/home/u/photos' }));
+    (window as any).claude.dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    render(<Harness />);
+    await screen.findByRole('button', { name: '+ Add file' });
+    fireEvent.drop(document.querySelector('[data-file-drop]')!, { dataTransfer: { types: ['Files'], files: [new File([], 'photos')] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+    expect(await screen.findByText('photos wasn’t added. Only files can be added here, not folders.')).toBeTruthy();
+    expect(screen.queryByText(/ENOTFILE/)).toBeNull();
+  });
+});
+
+describe('drops the Files view leaves alone', () => {
+  const data = () => ({ types: ['Files'], files: [new File(['x'], 'a.png')] });
+  const area = async () => { render(<Harness />); await screen.findByRole('button', { name: '+ Add file' }); return document.querySelector('[data-file-drop]')!; };
+
+  // Not cancelled, a browser opens the dropped file in place of the app. "none" shows the no-drop cursor.
+  it('a browser page, which has no paths, turns the drop down', async () => {
+    setup([], async () => ({ ok: true }));
+    delete (window as any).claude.dialog.pathForFile;
+    const el = await area();
+    for (const on of [el, screen.getByRole('button', { name: 'Conversations' })]) {
+      const drag = { ...data(), dropEffect: 'copy' };
+      expect(fireEvent.dragOver(on, { dataTransfer: drag })).toBe(false);
+      expect(drag.dropEffect).toBe('none');
+      expect(fireEvent.drop(on, { dataTransfer: drag })).toBe(false);
+    }
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+  });
+
+  it('a picture dragged from the view itself is not an import', async () => {
+    setup([], async () => ({ ok: true }));
+    (window as any).claude.dialog.pathForFile = () => '';
+    const el = await area();
+    fireEvent.dragStart(el.firstElementChild ?? el, { dataTransfer: data() });
+    expect(fireEvent.dragOver(el, { dataTransfer: data() })).toBe(true);
+    expect(fireEvent.drop(el, { dataTransfer: data() })).toBe(true);
+  });
+});
+
 describe('Add file: result dialog', () => {
   it('a rejected file is its own line, and the other files still show their outcome', async () => {
     setup(['/home/u/a.txt', '/home/u/b.txt', '/home/u/c.txt'], async (_root, src) => {

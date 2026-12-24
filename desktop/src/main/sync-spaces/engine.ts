@@ -2,7 +2,7 @@
 // Watch → debounce → sync (pull-then-push) per space, plus a poll loop as the fallback for
 // SyncHub signals. Single-flight per space: a change mid-sync queues one follow-up.
 import chokidar, { FSWatcher } from 'chokidar';
-import type { Stats } from 'fs';
+import fs, { type Stats } from 'fs';
 import path from 'path';
 import type { SpaceSyncEvent, SyncSpace, SyncTransport } from './types';
 import { DEFAULT_IGNORED_DIR_NAMES } from './guards';
@@ -111,11 +111,21 @@ export class SpaceSyncEngine {
     this.onEvent = opts.onEvent;
     if (this.pollMs > 0) {
       this.pollTimer = setInterval(() => {
-        for (const st of this.states.values()) void this.syncSpace(st.space);
+        this.syncStaggered([...this.states.values()].map(st => st.space), this.pollMs / this.states.size);
       }, this.pollMs);
       // Don't keep the process alive for polling alone.
       (this.pollTimer as any).unref?.();
     }
+  }
+
+  /** Sync several spaces, starting them `gapMs` apart. WHY not together: each cycle starts many git processes and every
+   *  start holds the main thread, so all spaces in one instant froze the app. A space removed meanwhile is skipped. */
+  syncStaggered(spaces: SyncSpace[], gapMs: number): void {
+    spaces.forEach((space, i) => {
+      if (i === 0) { void this.syncSpace(space); return; }
+      const t = setTimeout(() => void this.syncSpace(space), i * gapMs);
+      (t as any).unref?.();
+    });
   }
 
   async addSpace(space: SyncSpace): Promise<void> {
@@ -205,15 +215,20 @@ export class SpaceSyncEngine {
     this.onEvent({ type: 'notice', spaceId: space.id, message: `${path.basename(space.root)} is very large, so its changes sync every couple of minutes instead of right away.` });
   }
 
-  /** Re-ask which folders never sync and rebuild the watcher if that changed. Runs after a
-   *  sync, only when a folder or .gitignore change was seen. */
+  /** Re-ask which folders never sync and bring the watcher in line. Runs after a sync, only when a folder or
+   *  .gitignore change was seen. The project is re-read (a full rebuild) only when a folder must be watched again. */
   private async refreshIgnoredDirs(st: SpaceState): Promise<void> {
     st.ignoredDirty = false;
     const next = await this.readIgnoredDirs(st.space);
     if (!next) return; // can't tell — keep the current scope rather than widen it
     const nextSet = new Set(next);
-    if (nextSet.size === st.ignoredDirs.size && next.every(d => st.ignoredDirs.has(d))) return;
+    const added = next.filter(d => !st.ignoredDirs.has(d));
+    const removed = [...st.ignoredDirs].filter(d => !nextSet.has(d));
+    if (!added.length && !removed.length) return;
+    const widens = await this.watchesMore(st.space.root, nextSet, removed);
     st.ignoredDirs = nextSet;
+    // WHY no rebuild: the watcher reads ignoredDirs live, and re-reading a large project takes about a second of CPU.
+    if (st.watcher && !widens) { this.dropWatches(st, st.watcher, added); return; }
     const old = st.watcher;
     if (this.stopped || this.states.get(st.space.id) !== st) return; // detached: nothing to rebuild
     // Rebuild: chokidar's unwatch(dir) leaves the handles beneath it open and keeps the path
@@ -227,6 +242,37 @@ export class SpaceSyncEngine {
     if (this.stopped || this.states.get(st.space.id) !== st) { await rebuilt?.close(); st.watcher = null; return; }
     // A change between close and 'ready' was swallowed by the initial scan: sync once.
     this.schedule(st);
+  }
+
+  /** True when a folder that stopped being ignored is still there and the watcher would now take it. */
+  private async watchesMore(root: string, ignored: ReadonlySet<string>, removed: string[]): Promise<boolean> {
+    const asFolder = { isDirectory: () => true } as Stats;
+    for (const rel of removed) {
+      const abs = path.join(root, rel);
+      if (isOutOfWatchScope(root, ignored, abs, asFolder)) continue;
+      try { await fs.promises.stat(abs); return true; } catch { /* benign: gone, so nothing to watch */ }
+    }
+    return false;
+  }
+
+  /** Release the watches already taken inside folders that have just become ignored: otherwise they keep their OS
+   *  watches and keep reporting changes. WHY chokidar's private methods: its public unwatch() leaves the watches
+   *  open (the lockfile holds the version, and tests/sync-spaces-engine.test.ts fails if they change). */
+  private dropWatches(st: SpaceState, watcher: FSWatcher, rels: string[]): void {
+    if (!rels.length) return;
+    const watched = watcher.getWatched();
+    for (const rel of rels) {
+      const abs = path.join(st.space.root, rel);
+      const parent = path.dirname(abs), name = path.basename(abs);
+      if (!watched[parent]?.includes(name)) continue;
+      let entries = 1;
+      for (const [dir, names] of Object.entries(watched)) if (dir === abs || dir.startsWith(abs + path.sep)) entries += names.length;
+      const inner = watcher as unknown as { _remove(dir: string, item: string): void; _closeFile(p: string): void; _closers: Map<string, unknown> };
+      inner._remove(parent, name);
+      // _remove stops early on a file still being written (awaitWriteFinish), which would leave its watch open.
+      for (const p of [...inner._closers.keys()]) if (p.startsWith(abs + path.sep)) inner._closeFile(p);
+      st.watchCount = Math.max(0, st.watchCount - entries);
+    }
   }
 
   private schedule(st: SpaceState): void {

@@ -26,6 +26,8 @@ export interface DelegationRecord {
   description: string;
   background: boolean;
   status: 'running' | 'completed' | 'failed' | 'interrupted';
+  /** Interrupted by a close, quit or crash, not by a Stop: only these are reported to the assistant on reopen. */
+  cutOff?: boolean;
   startedAt: number;
   endedAt?: number;
   steps?: number;
@@ -363,7 +365,7 @@ export class DelegationLedger {
       let next = record;
       // WHY: another process may have resumed/reclaimed between the read and this lock.
       if (snapshot.status === 'running' && record.status === 'running' && record.owner.instanceId === snapshot.owner.instanceId
-        && record.startedAt === snapshot.startedAt && !isOwnerAlive(record.owner)) next = { ...next, status: 'interrupted', endedAt: Date.now() };
+        && record.startedAt === snapshot.startedAt && !isOwnerAlive(record.owner)) next = { ...next, status: 'interrupted', endedAt: Date.now(), cutOff: true };
       if (snapshot.claimedBy && record.claimedBy?.instanceId === snapshot.claimedBy.instanceId
         && record.deliveryClaimId === snapshot.deliveryClaimId && !isOwnerAlive(record.claimedBy)) {
         next = { ...next, claimedBy: undefined, claimedAt: undefined, deliveryClaimId: undefined };

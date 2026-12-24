@@ -59,7 +59,12 @@ export function SegmentedTabs({
     if (i === -1) return;
     for (let step = 1; step < tabs.length; step++) {
       const next = tabs[(i + delta * step + tabs.length * step) % tabs.length];
-      if (!next.disabled) { onChange(next.id); return; }
+      if (!next.disabled) {
+        onChange(next.id);
+        // Focus follows the choice, so its ring is not left on the old tab (scrolling is the row's own job).
+        (e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]')[tabs.indexOf(next)]?.focus({ preventScroll: true });
+        return;
+      }
     }
   };
 
@@ -122,7 +127,7 @@ export function SegmentedTabs({
 }
 
 // Icon + label + count for the pill switcher; count styling mirrors ProjectView's.
-export function SegmentedTabLabel({ icon, text, count, active }: { icon: React.ReactNode; text: string; count: number; active: boolean }) {
+export function SegmentedTabLabel({ icon, text, count, active }: { icon: React.ReactNode; text: string; count: number | null; active: boolean }) {
   return (
     <>
       <span className="shrink-0 inline-flex" aria-hidden>{icon}</span>

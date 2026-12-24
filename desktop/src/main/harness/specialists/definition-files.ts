@@ -1,7 +1,7 @@
 // Pure loaders: specialist definition text -> SpecialistDefinition plus warnings,
 // for YouCoded's own format and Claude Code's `.claude/agents/*.md`.
 import * as path from 'path';
-import { parseFrontmatter, type FrontmatterValue } from './frontmatter';
+import { parseFrontmatter, splitFrontmatter, type FrontmatterBlock, type FrontmatterValue } from './frontmatter';
 import { wrapSpecialistPrompt } from './builtins';
 import { createHash } from 'crypto';
 import { type SpecialistDefinition } from './registry';
@@ -239,6 +239,63 @@ export function loadPersonalDefinition(filePath: string, raw: string): Definitio
   return { ok: true, value: { definition, warnings, fullDescription } };
 }
 
+// --- Writing a personal file (the editor in Settings) ---
+
+export interface DefinitionEdit {
+  name: string;
+  description: string;
+  instructions: string;
+  tools: string[];
+  model: 'budget' | 'frontier' | 'parent';
+  reportBudgetTokens?: number;
+}
+
+export const oneLine = (value: string): string => value.replace(/\s+/g, ' ').trim();
+
+// The parser reads a leading quote, bracket or block marker as syntax; quoting keeps the text as typed.
+function scalar(value: string): string {
+  return /^["'[]|^[>|]-?$/.test(value) ? `"${value}"` : value;
+}
+
+/** The file's text for `edit`. With `existing`, only what differs is rewritten: comments, unknown keys, order
+ *  and the author's own formatting of unchanged fields all survive. */
+export function composePersonalDefinition(edit: DefinitionEdit, existing?: { filePath: string; raw: string }): string {
+  const split = existing ? splitFrontmatter(existing.raw) : null;
+  const parsed = existing ? parseFrontmatter(existing.raw) : null;
+  const data = parsed && !('error' in parsed) ? parsed.data : {};
+  const loaded = existing ? loadPersonalDefinition(existing.filePath, existing.raw) : null;
+  const current = loaded?.ok ? loaded.value.definition : null;
+
+  const blocks: FrontmatterBlock[] = split?.blocks ?? [];
+  const set = (key: string, value: string) => {
+    const line = `${key}: ${value}`;
+    // The parser takes the LAST of a repeated key, so drop the earlier ones.
+    const found = blocks.filter((b) => b.key === key);
+    const target = found.pop();
+    for (const extra of found) blocks.splice(blocks.indexOf(extra), 1);
+    if (!target) { blocks.push({ key, lines: [line] }); return; }
+    const trailingBlank: string[] = [];
+    while (target.lines.length > 1 && target.lines[target.lines.length - 1].trim() === '') trailingBlank.push(target.lines.pop()!);
+    target.lines = [line, ...trailingBlank];
+  };
+
+  const name = asString(data.name) ?? (existing ? filenameStem(existing.filePath) : undefined);
+  if (name === undefined || oneLine(name) !== edit.name) set('name', scalar(edit.name));
+  if (oneLine(asString(data.description) ?? '') !== edit.description) set('description', scalar(edit.description));
+  const sameTools = current && current.allowedTools.join() === edit.tools.join();
+  if (!sameTools) set('tools', `[${edit.tools.join(', ')}]`);
+  // No `model:` line and `budget` mean the same thing.
+  if ((current?.modelPreference ?? 'budget') !== edit.model) set('model', edit.model);
+  if (!existing && edit.reportBudgetTokens !== undefined && edit.reportBudgetTokens !== DEFAULT_REPORT_BUDGET_TOKENS) {
+    set('reportBudgetTokens', String(edit.reportBudgetTokens));
+  }
+
+  const instructions = edit.instructions.replace(/\r\n?/g, '\n').trim();
+  const body = split && split.body.trim() === instructions ? split.body : `${instructions}\n`;
+  const out = ['---', ...blocks.flatMap((b) => b.lines), '---', body].join('\n');
+  return existing?.raw.includes('\r\n') ? out.replace(/\n/g, '\r\n') : out;
+}
+
 // --- Claude Code format (.claude/agents/*.md) ---
 
 // `grantScope` is required with no default: this loader reads both the user's folder
@@ -294,7 +351,7 @@ export function loadClaudeCodeDefinition(
     if (hadMultiEdit) warnings.push('MultiEdit was removed — Edit covers it');
     if (unavailable.length > 0) {
       warnings.push(
-        `${unavailable.length} ${toolWord(unavailable.length)} this file asked for ${agree(unavailable.length, 'isn’t', 'aren’t')} available to helpers here and ${agree(unavailable.length, 'was', 'were')} removed: ${unavailable.join(', ')}`,
+        `${unavailable.length} ${toolWord(unavailable.length)} this file asked for ${agree(unavailable.length, 'isn’t', 'aren’t')} available to specialists here and ${agree(unavailable.length, 'was', 'were')} removed: ${unavailable.join(', ')}`,
       );
     }
 
@@ -320,11 +377,11 @@ export function loadClaudeCodeDefinition(
   // --- ignored/warned-about fields ---
   // Warn on permissionMode, so `bypassPermissions` does not look respected.
   if (data.permissionMode !== undefined) {
-    warnings.push('permissionMode is ignored — helpers ask through the assistant, and approving the hire is the grant');
+    warnings.push('permissionMode is ignored — specialists ask through the assistant, and approving the hire is the permission');
   }
   // color/memory are cosmetic: ignored silently.
   if (data.hooks !== undefined || data.skills !== undefined) {
-    warnings.push('hooks/skills in this file don’t run for helpers');
+    warnings.push('hooks/skills in this file don’t run for specialists');
   }
 
   // --- description cap ---
@@ -348,6 +405,12 @@ export function loadClaudeCodeDefinition(
   return { ok: true, value: { definition, warnings, fullDescription } };
 }
 
+/** The starter file as shipped (with or without the retired `stepCap` line) is documentation, not a helper the
+ *  person made: the roster neither lists nor offers it until it is edited. */
+export function isUntouchedStarter(raw: string): boolean {
+  return raw.replace(/\r\n?/g, '\n').replace(/^stepCap: 25\n/m, '') === STARTER_FILE_CONTENTS;
+}
+
 // --- Starter file ---
 // Written when the personal folder is first created. A working example with no
 // warnings, and the docs for every field (frontmatter has no comment syntax).
@@ -356,7 +419,7 @@ export const STARTER_FILE_NAME = 'example.md';
 
 export const STARTER_FILE_CONTENTS = `---
 name: Example Specialist
-description: A short, one-line summary of what this helper is for. The assistant reads this to decide when to hire it — keep it under 300 characters.
+description: A short, one-line summary of what this specialist is for. The assistant reads this to decide when to hire it — keep it under 300 characters.
 tools: [Read, Glob, Grep]
 model: parent
 reportBudgetTokens: 2000
@@ -367,10 +430,10 @@ author: you
 This is an example specialist file. Edit it to make your own, or delete it — it's just a starting point.
 
 What each field above does:
-- name: the display name shown when this helper is hired.
+- name: the display name shown when this specialist is hired.
 - description: the one-line summary the assistant reads to decide when to hire this helper.
 - tools: what this helper is allowed to use. Options are Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, TodoWrite. Leave this out entirely and the helper gets read-only access (Read, Glob, Grep) — no editing files, no running commands.
-- model: which model tier runs this helper. "parent" uses the same model as your main assistant, "budget" uses your configured cheaper model, "frontier" uses your configured stronger model.
+- model: which model tier runs this specialist. "parent" uses the same model as your main assistant, "budget" uses your configured cheaper model, "frontier" uses your configured stronger model.
 - reportBudgetTokens: roughly how long this helper's final report is allowed to be.
 - id, version, author: optional bookkeeping fields, safe to leave as-is or remove.
 

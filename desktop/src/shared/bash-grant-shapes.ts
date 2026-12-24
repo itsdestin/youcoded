@@ -7,7 +7,7 @@ import { DESTRUCTIVE_DENY_LIST, sameRule } from './permission-types';
 import type { PermissionRule } from './permission-types';
 import { grantAdmitsHostile, ruleMatches } from './subject-glob';
 import { spend, withinLimit } from './work-limit';
-import { EXACT_ONLY_REASON, riskyVariant, safeFamilyOf, type SafeFamily } from './bash-risky-variants';
+import { EXACT_ONLY_REASON, rawWords, riskyVariant, safeFamilyOf, type SafeFamily } from './bash-risky-variants';
 import { splitChain, plainCdTarget } from './bash-chain';
 import { downloadHostPattern, downloadHostVerdict } from './download-host';
 import { readOnlyVerdict } from './safe-readonly-commands';
@@ -148,11 +148,6 @@ const COMMAND_SHAPES: CommandShape[] = [
     },
   },
 ];
-
-/** Whitespace split that keeps quoted runs together. */
-function tokenize(command: string): string[] {
-  return command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? [];
-}
 
 /** Plausibly a subcommand, not a flag, path or quoted argument (`echo "hi there"` must not derive a rung for it). */
 function isSubcommand(token: string | undefined): boolean {
@@ -318,7 +313,7 @@ function scriptRunScope(tokens: string[]): { pattern: string; label: string; lim
  *  or null if it can be. The card shows this in place of the missing button, so
  *  a vanished "Always allow" reads as a decision rather than a bug. */
 export function bashNoGrantNote(command: string): string | null {
-  const tokens = tokenize(command);
+  const tokens = rawWords(command);
   if (tokens.length === 0) return null;
   if (runsWhatComesIn(command)) return 'Nothing to remember here — this runs any text it is given, so next time it could do something else.';
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
@@ -329,11 +324,14 @@ export function bashNoGrantNote(command: string): string | null {
  *
  *  An EMPTY array means no "Always allow" may be offered at all — the caller must
  *  suppress the button, not fall back to something. */
-export const bashGrantOptions = (command: string, opts: { chains?: boolean } = {}): GrantOption[] => withinLimit(() => grantOptions(command, opts), () => []);
+export const bashGrantOptions = (command: string, opts: { chains?: boolean; sites?: boolean } = {}): GrantOption[] =>
+  // `sites` false = the shell is PowerShell, where a saved "this website only" never applies
+  // (subject-glob.ts), so offering it would only bring the same card back (card #66).
+  withinLimit(() => grantOptions(command, opts).filter((o) => opts.sites !== false || o.rule.match !== 'download-host'), () => []);
 
 function grantOptions(command: string, opts: { chains?: boolean }): GrantOption[] {
   spend(command.length);
-  const tokens = tokenize(command);
+  const tokens = rawWords(command);
   if (tokens.length === 0) return [];
 
   // A joined-up command is offered word for word, or each part on its own. `chains: false`: where the engine will

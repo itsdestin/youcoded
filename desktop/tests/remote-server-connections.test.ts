@@ -14,13 +14,13 @@ describe('ChatGPT account capabilities', () => {
 
   it.each([true, false])('advertises ChatGPT status to local and remote clients (local=%s)', (local) => {
     vi.stubEnv('YOUCODED_CHATGPT', '1');
-    expect(authOkMessage({ deviceId: 'phone' }, null, local).capabilities)
+    expect(authOkMessage({ deviceId: 'phone' }, { local }).capabilities)
       .toMatchObject({ chatgptAccount: true, openExternal: local });
   });
 
   it.each([true, false])('honors the ChatGPT kill switch in the handshake (local=%s)', (local) => {
     vi.stubEnv('YOUCODED_CHATGPT', '0');
-    expect(authOkMessage({ deviceId: 'phone' }, null, local).capabilities)
+    expect(authOkMessage({ deviceId: 'phone' }, { local }).capabilities)
       .toMatchObject({ chatgptAccount: false });
   });
 });
@@ -523,6 +523,22 @@ describe('RemoteServer — readiness', () => {
   const tick = () => new Promise((r) => setImmediate(r));
   afterEach(() => { vi.resetModules(); });
 
+  // A big file from a phone on a slow link is one message that takes minutes to arrive, and the phone's answer to
+  // the liveness check waits behind it: bytes coming in are the sign of life.
+  it('keeps a phone whose bytes are still arriving, and drops one that has gone silent', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const server = await makeServer();
+      const sending = Object.assign(new FakeSocket(), { _socket: { bytesRead: 0 }, terminate: vi.fn() });
+      const gone = Object.assign(new FakeSocket(), { _socket: { bytesRead: 500 }, terminate: vi.fn() });
+      server.addClient(sending, 'dev-1', '100.64.0.2');
+      server.addClient(gone, 'dev-2', '100.64.0.3');
+      for (let i = 0; i < 12; i++) { sending._socket.bytesRead += 400_000; vi.advanceTimersByTime(20_000); }
+      expect(sending.terminate).not.toHaveBeenCalled();
+      expect(gone.terminate).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   // A phone counts only a whole frame as a sign of life, so a multi-MB conversation load over a slow relay read as a dead
   // computer and was asked for again, forever. A page that says it can is sent a large answer in pieces it puts back together.
   it('sends a large answer in pieces to a page that can put them back together, and whole to one that cannot', async () => {
@@ -695,12 +711,14 @@ describe('RemoteServer — reliability', () => {
       }
       try {
         bindUi({ getCommands: async () => [{ name: '/compact' }], emitUiAction: () => {} });
-        bindAppearance({ getThemeFavorites: () => ['meadow-mist'], setThemeFavorite: () => {} });
+        bindAppearance({ getThemeFavorites: () => ['meadow-mist'], setThemeFavorite: () => {}, offeredThemes: () => new Set<string>(), starThemesOnce: () => false });
         const ws = await signIn(server, {});
         await send(ws, { type: 'theme:list', id: 't1' });
         await send(ws, { type: 'commands:list', id: 'c1' });
         await send(ws, { type: 'appearance:get-favorite-themes', id: 'f1' });
         await send(ws, { type: 'platform:get', id: 'g1' });
+        // The first listing of a theme reads its manifest (to star a locally built one), so wait for the reply.
+        await vi.waitFor(() => expect(ws.ofType('theme:list:response')).toHaveLength(1));
         expect([...ws.ofType('theme:list:response')[0].payload].sort()).toEqual(expect.arrayContaining(['golden-sunbreak', 'meadow-mist']));
         expect(ws.ofType('commands:list:response')[0].payload).toEqual([{ name: '/compact' }]);
         expect(ws.ofType('appearance:get-favorite-themes:response')[0].payload).toEqual(['meadow-mist']);
@@ -758,6 +776,19 @@ describe('RemoteServer — session focus', () => {
     server.clients.add(client);
     return { server, frames, client, getFocusSessionId };
   }
+
+  describe('a crashed chat', () => {
+    it('carries the ids a phone needs to resume it, once', async () => {
+      const { server, frames } = await makeServer(null);
+      const resume = { claudeSessionId: 'c1', projectSlug: '-p', projectPath: '/p' };
+      server.noteCrashResume('s1', resume);
+      server.onSessionExit('s1', 1);
+      server.announceClosed('s1');
+      expect(frames[0].payload.resume).toEqual(resume);
+      expect(frames[1].payload).toMatchObject({ sessionId: 's1', exitCode: 0 });
+      expect(frames[1].payload.resume).toBeUndefined();
+    });
+  });
 
   describe('session:destroyed carries the desktop\'s focus', () => {
     it('reports the cache as it is, even when it still names the session going away — the phone falls back', async () => {

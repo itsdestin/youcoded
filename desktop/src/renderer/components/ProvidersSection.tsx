@@ -8,7 +8,7 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 
 
 // The same rule main's catalog uses, so form and picker agree.
-import { sameEndpoint } from '../../shared/endpoint-address';
+import { sameEndpoint, completeAddress } from '../../shared/endpoint-address';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 
 function afterWrite<T>(value: T): T {
@@ -17,6 +17,7 @@ function afterWrite<T>(value: T): T {
 }
 
 import { plainMessage } from '../utils/ipc-error';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // Settings → Providers. IPC rejects on a throw, but the remote WS resolves { ok:false, error }:
 // the safe* helpers turn both into a throw. testConnection's { ok:false } is a result to show.
@@ -72,7 +73,7 @@ function stateWord(p: ProviderStatus): string {
 }
 
 // 'cloud' = API-key providers and remote custom endpoints; 'local' = endpoints on this computer.
-export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'local' }) {
+export default function ProvidersSection({ embedded, reloadKey, recheck }: { embedded: 'cloud' | 'local'; reloadKey?: number; /** Counts presses of Check again. */ recheck?: number }) {
   const supported = window.claude?.native?.supported === true;
 
   const [rows, setRows] = useState<ProviderStatus[] | null>(null);
@@ -97,7 +98,7 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
   useEffect(() => {
     if (!supported) return;
     void refresh();
-  }, [supported, refresh]);
+  }, [supported, refresh, reloadKey]);
 
   if (!supported) return null;
 
@@ -127,7 +128,7 @@ export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'lo
           )}
 
           {visibleRows.map((p) => (
-            <ProviderRow key={p.id} provider={p} onChanged={refresh}
+            <ProviderRow key={p.id} provider={p} onChanged={refresh} recheck={recheck}
               // Only a failed check carries over; a passing one repeats "Connected".
               initialNote={justAdded?.id === p.id && justAdded.result?.tone === 'bad' ? justAdded.result : null} />
           ))}
@@ -167,6 +168,15 @@ function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }
 
+/** Main's rule (provider-registry `upsert`): a saved key follows only the same service at the same host. */
+function keepsSavedKey(saved: ProviderStatus | undefined, choice: Choice, typedAddress: string): boolean {
+  if (!saved?.hasKey) return false;
+  if (choice.kind === 'direct') return saved.type === choice.type;
+  const origin = (u: string) => { try { return new URL(u).origin.toLowerCase(); } catch { return u.trim().toLowerCase(); } };
+  const address = choice.kind === 'service' ? choice.service.baseUrl : typedAddress;
+  return saved.type === 'openai-compatible' && origin(address) === origin(saved.baseUrl ?? '');
+}
+
 function ProviderCard({ title, status, actions, children, screen }: {
   title: React.ReactNode;
   status?: React.ReactNode;
@@ -189,7 +199,8 @@ function ProviderCard({ title, status, actions, children, screen }: {
   );
 }
 
-function ProviderRow({ provider, onChanged, initialNote }: {
+function ProviderRow({ provider, onChanged, initialNote, recheck = 0 }: {
+  recheck?: number;
   provider: ProviderStatus;
   onChanged: () => Promise<void>;
   initialNote?: { tone: 'ok' | 'bad'; text: string } | null;
@@ -200,6 +211,23 @@ function ProviderRow({ provider, onChanged, initialNote }: {
   const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   useEffect(() => { if (initialNote) setNote(initialNote); }, [initialNote]);
+
+  // A server with no key reads "ready" whether or not it is running, and nothing else records it: ask once.
+  const unproven = provider.enabled && provider.type === 'openai-compatible' && !provider.hasKey;
+  const [checking, setChecking] = useState(unproven);
+  // Check again asks a keyed app too: it may have been closed since.
+  const askAgain = recheck > 0 && provider.enabled && provider.type === 'openai-compatible';
+  useEffect(() => {
+    if (!unproven && !askAgain) return;
+    let live = true;
+    setChecking(true);
+    void safeProviders.test(provider.id).then((res) => {
+      if (!live) return;
+      setNote(res.ok ? null : { tone: 'bad', text: res.message });
+      setChecking(false);
+    });
+    return () => { live = false; };
+  }, [unproven, askAgain, recheck, provider.id, provider.baseUrl]);
 
   const isLocal = provider.type === 'local-engine';
 
@@ -256,8 +284,9 @@ function ProviderRow({ provider, onChanged, initialNote }: {
   const shown = note ?? savedRefusal;
   const failed = shown?.tone === 'bad';
   // A failed check outranks the saved state.
-  const models = provider.ready && !failed ? modelsWord(provider) : null;
-  const status = failed && provider.enabled ? 'Not connected' : stateWord(provider);
+  const pending = checking && (unproven || askAgain);
+  const models = provider.ready && !failed && !pending ? modelsWord(provider) : null;
+  const status = failed && provider.enabled ? 'Not connected' : pending ? 'Checking…' : stateWord(provider);
   const title = provider.baseUrl && provider.type === 'openai-compatible'
     ? <>{provider.label} <span className="text-fg-muted font-normal">({hostOf(provider.baseUrl)})</span></>
     : provider.label;
@@ -268,6 +297,7 @@ function ProviderRow({ provider, onChanged, initialNote }: {
       status={<>{status}{models ? ` · ${models}` : ''}</>}
       actions={isLocal ? null : (
         <>
+          {/* A failed check moves Edit and Test into the red box; Remove stays put. */}
           {!confirmingRemove && !failed && (
             <>
               <Button variant="secondary" size="sm" onClick={() => { setEditing(true); setNote(null); }}>
@@ -276,12 +306,12 @@ function ProviderRow({ provider, onChanged, initialNote }: {
               <Button variant="secondary" size="sm" onClick={() => void runTest()} disabled={busy}>
                 {busy ? 'Testing…' : 'Test'}
               </Button>
-              {!provider.builtIn && (
-                <Button variant="danger-outline" size="sm" onClick={() => { setConfirmingRemove(true); setNote(null); }}>
-                  Remove
-                </Button>
-              )}
             </>
+          )}
+          {!confirmingRemove && !provider.builtIn && (
+            <Button variant="danger-outline" size="sm" onClick={() => { setConfirmingRemove(true); setNote(null); }}>
+              Remove
+            </Button>
           )}
           <Toggle
             checked={provider.enabled}
@@ -363,7 +393,7 @@ function ServiceModels({ service }: { service: ServiceEntry }) {
             <p className="text-xs text-fg">{m.label}</p>
             <div className="mt-1 flex gap-1 overflow-x-auto scroll-mask-x">
               {m.contextLength ? <Chip>{contextWord(m.contextLength)} context</Chip> : null}
-              {m.priceIn != null && m.priceOut != null ? <Chip>{usd(m.priceIn)} in · {usd(m.priceOut)} out per 1M</Chip> : null}
+              {m.priceIn != null && m.priceOut != null ? <Chip>{usd(m.priceIn)} in · {usd(m.priceOut)} out per million tokens</Chip> : null}
               {m.tools === false ? <Chip>No tools</Chip> : null}
             </div>
           </div>
@@ -415,11 +445,13 @@ function ProviderForm({ initial, onDone, onCancel }: {
   const [labelTouched, setLabelTouched] = useState(editing);
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? '');
   const [apiKey, setApiKey] = useState('');
+  useUnsavedText(!!apiKey || baseUrl !== (initial?.baseUrl ?? ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // A typed address needs no key; an empty box keeps a saved one.
-  const keyRequired = choice !== null && choice.kind !== 'other' && !(editing && initial?.hasKey);
+  const keepsKey = choice !== null && keepsSavedKey(initial, choice, completeAddress(baseUrl) ?? baseUrl);
+  const keyRequired = choice !== null && choice.kind !== 'other' && !keepsKey;
 
   // Scroll to the button only after a pick; opening a saved provider moves nothing.
   const lastRowRef = useRef<HTMLDivElement>(null);
@@ -440,8 +472,9 @@ function ProviderForm({ initial, onDone, onCancel }: {
 
   const submit = async () => {
     if (!choice) { setError('Choose a provider.'); return; }
-    const address = choice.kind === 'service' ? choice.service.baseUrl : choice.kind === 'other' ? baseUrl.trim() : undefined;
-    if (choice.kind === 'other' && !address) { setError('Type the service’s address.'); return; }
+    if (choice.kind === 'other' && !baseUrl.trim()) { setError('Type the service’s address.'); return; }
+    const address = choice.kind === 'service' ? choice.service.baseUrl : choice.kind === 'other' ? completeAddress(baseUrl) : undefined;
+    if (address === null) { setError('That is not a web address. It looks like https://api.example.com/v1.'); return; }
     const name = label.trim() || (choice.kind === 'other' && address ? hostOf(address) : '');
     if (!name) { setError('Give the provider a name.'); return; }
     const key = apiKey.trim();
@@ -449,17 +482,42 @@ function ProviderForm({ initial, onDone, onCancel }: {
     setBusy(true);
     setError(null);
     try {
-      const id = await safeProviders.upsert({
-        ...(initial ? { id: initial.id } : {}),
-        type: choice.kind === 'direct' ? choice.type : 'openai-compatible',
+      // Editing a direct service: try the new key BEFORE saving, so one that was not accepted can't overwrite a
+      // working key. 'unchecked' (offline, or the service busy or down) says nothing about the key, so it saves.
+      if (key && choice.kind === 'direct' && initial?.type === choice.type) {
+        const checked: any = await window.claude.providers.test(initial.id, key);
+        if (checked && !checked.ok && checked.verdict !== 'unchecked') {
+          setError(checked.message);
+          setBusy(false);
+          return;
+        }
+      }
+      const config = {
+        type: choice.kind === 'direct' ? choice.type : 'openai-compatible' as const,
         label: name,
         ...(address ? { baseUrl: address } : {}),
         enabled: initial?.enabled ?? true,
-      });
-      if (key) await safeProviders.setKey(id, key);
+      };
+      const id = await safeProviders.upsert({ ...(initial ? { id: initial.id } : {}), ...config });
+      try {
+        if (key) await safeProviders.setKey(id, key);
+      } catch (e) {
+        // A new row without its key is half-made, and pressing Add again would make a second one.
+        if (!initial) await safeProviders.remove(id).catch(() => { /* benign: the key error below is the one to show */ });
+        throw e;
+      }
       // A failed check never unsaves what was typed.
-      const res = await safeProviders.test(id);
-      await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: address });
+      let res = await safeProviders.test(id);
+      let savedUrl = address;
+      // Ollama, LM Studio and most servers answer under /v1, which people leave off: keep that form only if it works.
+      if (!res.ok && choice.kind === 'other' && address && new URL(address).pathname === '/') {
+        const withV1 = `${address.replace(/\/+$/, '')}/v1`;
+        await safeProviders.upsert({ ...config, id, baseUrl: withV1 });
+        const again = await safeProviders.test(id);
+        if (again.ok) { res = again; savedUrl = withV1; }
+        else await safeProviders.upsert({ ...config, id, baseUrl: address });
+      }
+      await onDone({ tone: res.ok ? 'ok' : 'bad', text: res.message }, { id, label: name, baseUrl: savedUrl });
     } catch (e) {
       setError(plainMessage(e, editing ? 'Could not save the provider.' : 'Could not add the provider.'));
       setBusy(false);
@@ -470,7 +528,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
     <ProviderCard
       screen={editing ? undefined : 'settings/assistant/cloud/add-provider'}
       title={editing ? `Edit ${initial!.label}` : 'Add provider'}
-      actions={<CloseButton size="icon-sm" label={editing ? 'Stop editing' : 'Close Add provider'} onClick={onCancel} />}
+      actions={<CloseButton size="icon-sm" label={editing ? 'Stop editing' : 'Close Add provider'} onClick={onCancel} disabled={busy} />}
     >
       <div className="space-y-1">
         <p className="text-2xs text-fg-muted">Provider</p>
@@ -479,7 +537,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
           value={value}
           onCommit={pick}
           filter={(o, q) => o.value === OTHER_VALUE || o.label.toLowerCase().includes(q)}
-          placeholder="Search, for example DeepSeek or Inception"
+          placeholder="Search, for example DeepSeek"
           aria-label="Provider"
           disabled={busy}
         />
@@ -523,7 +581,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
-              placeholder={editing && initial?.hasKey ? 'Leave empty to keep the saved key' : 'Paste API key'}
+              placeholder={keepsKey ? 'Leave empty to keep the saved key' : 'Paste API key'}
               className="w-full"
             />
           </div>
@@ -531,7 +589,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
           {error && <FieldError as="p">{error}</FieldError>}
 
           <div ref={lastRowRef} className="flex justify-end gap-2 pt-1 scroll-mb-6">
-            <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
+            <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>Cancel</Button>
             <Button size="sm" onClick={() => void submit()} disabled={busy}>
               {busy ? 'Checking…' : editing ? 'Save' : 'Add provider'}
             </Button>

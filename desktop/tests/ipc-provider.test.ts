@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { providerListWithCounts, resetCountWarmingForTests } from '../src/main/ipc/provider';
+import { IPC } from '../src/shared/backend-contract';
+import { providerChannels, providerListWithCounts, resetCountWarmingForTests } from '../src/main/ipc/provider';
 
 const row = (id: string, type: string) => ({ id, type, label: id, enabled: true, builtIn: false, hasKey: true, ready: true });
 
@@ -48,5 +49,23 @@ describe('the Providers screen list carries model counts from cached data', () =
       modelCatalog: { cachedCounts: () => { throw new Error('boom'); }, get: vi.fn(async () => []) },
     };
     expect(await providerListWithCounts(rt as any)).toEqual([row('a', 'openai')]);
+  });
+});
+
+describe('testing or saving a provider lets its model list be asked for again at once', () => {
+  const run = (name: string, payload: any, runtime: any) =>
+    (providerChannels.find((c) => c.name === name) as any).handler(payload, { runtime });
+  const rig = (ok: boolean) => ({
+    providerRegistry: { upsert: async () => 'c1', testConnection: async () => ({ ok, message: '' }) },
+    modelCatalog: { retryEndpoint: vi.fn() },
+  });
+  it('after a save, and after a Test that passed, but not after one that failed', async () => {
+    const good = rig(true);
+    expect(await run(IPC.PROVIDER_UPSERT, { label: 'x' }, good)).toBe('c1');
+    expect(await run(IPC.PROVIDER_TEST, { id: 'c2' }, good)).toEqual({ ok: true, message: '' });
+    expect(good.modelCatalog.retryEndpoint.mock.calls).toEqual([['c1'], ['c2']]);
+    const bad = rig(false);
+    await run(IPC.PROVIDER_TEST, { id: 'c1' }, bad);
+    expect(bad.modelCatalog.retryEndpoint).not.toHaveBeenCalled();
   });
 });

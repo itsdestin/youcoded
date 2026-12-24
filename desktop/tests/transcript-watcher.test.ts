@@ -1120,6 +1120,51 @@ describe('parseTranscriptLine — a turn is summed across all its requests', () 
     const events = parseTranscriptLine(assistantLine('e1', 'end_turn', req(7, 1, 900, 93)), 's1', tally);
     expect(usageOf(events)!.inputTokens).toBe(1_000);
   });
+
+  // Claude Code writes one line per content block of a reply, each repeating that request's whole usage.
+  const block = (uuid: string, id: string, type: string, stopReason: string, usage = req(10, 100, 1_000)) => JSON.stringify({
+    type: 'assistant', uuid, timestamp: '2026-09-03T00:00:00.000Z',
+    message: { id, role: 'assistant', model: 'claude-opus-5', stop_reason: stopReason, usage,
+      content: [type === 'text' ? { type, text: 'hi' } : type === 'thinking' ? { type, thinking: 'hm' } : type === 'redacted_thinking' ? { type, data: 'x' } : { type: 'tool_use', id: uuid, name: 'Bash', input: {} }] },
+  });
+
+  it('counts a request once however many lines it spans', () => {
+    const tally = emptyTurnUsageTally();
+    parseTranscriptLine(block('f1', 'msg_1', 'thinking', 'tool_use'), 's1', tally);
+    parseTranscriptLine(block('f2', 'msg_1', 'text', 'tool_use'), 's1', tally);
+    parseTranscriptLine(block('f3', 'msg_1', 'tool_use', 'tool_use'), 's1', tally);
+    const events = parseTranscriptLine(block('f4', 'msg_2', 'text', 'end_turn', req(1, 2, 30, 4)), 's1', tally);
+    expect(usageOf(events)).toEqual({ inputTokens: 1_045, outputTokens: 102, cacheReadTokens: 1_030, cacheCreationTokens: 4 });
+  });
+
+  it.each(['thinking', 'redacted_thinking'])('a reply whose %s line ends the turn is finished once, by its text line', (kind) => {
+    const tally = emptyTurnUsageTally();
+    const first = parseTranscriptLine(block('g1', 'msg_1', kind, 'end_turn'), 's1', tally);
+    const second = parseTranscriptLine(block('g2', 'msg_1', 'text', 'end_turn'), 's1', tally);
+    expect(first.filter((e) => e.type === 'turn-complete')).toEqual([]);
+    expect(second.filter((e) => e.type === 'turn-complete').map((e) => [e.uuid, e.data.usage!.outputTokens])).toEqual([['g2', 100]]);
+  });
+
+  // With nothing to say, Claude Code follows the thinking line with its '<synthetic>' placeholder, not a text line.
+  it('a thinking-only reply closed by the placeholder is a finished turn, not an interrupted one', () => {
+    const tally = emptyTurnUsageTally();
+    parseTranscriptLine(block('i1', 'msg_1', 'thinking', 'end_turn', req(10, 50, 0)), 's1', tally);
+    const placeholder = JSON.stringify({
+      type: 'assistant', uuid: 'i2', isSidechain: false,
+      message: { id: 'synth', role: 'assistant', model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'No response requested.' }] },
+    });
+    const events = parseTranscriptLine(placeholder, 's1', tally);
+    expect(events.map((e) => e.type)).toEqual(['turn-complete']);
+    expect(events[0].data).toMatchObject({ stopReason: 'end_turn', model: 'claude-opus-5', usage: { inputTokens: 10, outputTokens: 50 } });
+    expect(tally.outputTokens).toBe(0);
+    // Nothing is left waiting: the same words on a resume, later, still mean the turn was cut off.
+    expect(parseTranscriptLine(placeholder, 's1', tally).map((e) => e.type)).toEqual(['user-interrupt']);
+  });
+
+  it.each(['refusal', 'max_tokens'])('a thinking-only line that stopped on %s still finishes the turn', (stopReason) => {
+    const events = parseTranscriptLine(block('h1', 'msg_1', 'thinking', stopReason), 's1', emptyTurnUsageTally());
+    expect(events.map((e) => e.type)).toContain('turn-complete');
+  });
 });
 
 // Queued messages and task notices are recorded outside an ordinary user line; dropping them

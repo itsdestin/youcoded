@@ -26,6 +26,7 @@ function mockAuth(signedIn: boolean) {
     signInPending: false,
     signInError: null,
     startSignIn: vi.fn().mockResolvedValue(undefined),
+    cancelSignIn: vi.fn(),
     refresh: vi.fn().mockResolvedValue(undefined),
     signOut: vi.fn().mockResolvedValue(undefined),
     updateProfile: vi.fn().mockResolvedValue(undefined),

@@ -21,6 +21,7 @@ vi.mock('../src/renderer/components/buddy/BuddyChat', () => ({
   },
 }));
 import { BuddyChatApp } from '../src/renderer/components/buddy/BuddyChatApp';
+import { announce } from '../src/renderer/utils/announce';
 
 let respond: ReturnType<typeof vi.fn>;
 let chatState: ((s: { visible: boolean; mascot?: 'above' | 'below' }) => void) | null;
@@ -112,6 +113,15 @@ describe('opening the buddy chat', () => {
     act(() => { chatState!({ visible: false }); });
     act(() => { chatState!({ visible: true, mascot: 'below' }); });
     expect(mounts.opened.at(-1)).toBe(afterOpen + 1);
+  });
+});
+
+describe('notices in the buddy', () => {
+  // announce() is only heard where <FloatingNotices> is mounted, and this window never mounts App's.
+  it('shows what the app announces', () => {
+    render(<BuddyChatApp />);
+    act(() => { announce('That file could not be attached.'); });
+    expect(screen.getByText('That file could not be attached.')).toBeTruthy();
   });
 });
 

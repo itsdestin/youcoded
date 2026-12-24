@@ -3,9 +3,9 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 
 import { validateTheme } from '../themes/theme-validator';
 import { applyThemeToDom, applyThemeFont, buildBackgroundStyle, buildPatternStyle } from '../themes/theme-engine';
-import { getCapabilities } from '../platform';
+import { getCapabilities, isRemoteMode } from '../platform';
 import type { ThemeDefinition, LoadedTheme } from '../themes/theme-types';
-import { resolveAllAssetPaths } from '../themes/theme-asset-resolver';
+import { bumpAssetVersion, resolveAllAssetPaths } from '../themes/theme-asset-resolver';
 import { defaultCycleFor, defaultThemeFor, guessThemeDefault, parseThemeDefault, THEME_DEFAULT_MIRROR_KEY, type ThemeDefaultKind } from '../../shared/theme-default';
 import { applyLookOverrides, parseLookOverrides, PAGES_SOLID_ATTR, type LookOverrides } from '../themes/look-overrides';
 import { clampDrawerWidth, applyDrawerWidthVar, DRAWER_WIDTH_KEY, DEFAULT_DRAWER_WIDTH,
@@ -17,9 +17,9 @@ import midnightJson from '../themes/builtin/midnight.json';
 import cremeJson from '../themes/builtin/creme.json';
 import youcodedJson from '../themes/builtin/youcoded.json';
 import youcodedNightJson from '../themes/builtin/youcoded-night.json';
-import youcodedWall from '../themes/builtin/assets/youcoded-wallpaper.jpg';
+import youcodedWall from '../themes/builtin/assets/youcoded-wallpaper.webp';
 import youcodedWallTerminal from '../themes/builtin/assets/youcoded-wallpaper-terminal.webp';
-import youcodedNightWall from '../themes/builtin/assets/youcoded-night-wallpaper.jpg';
+import youcodedNightWall from '../themes/builtin/assets/youcoded-night-wallpaper.webp';
 import youcodedNightWallTerminal from '../themes/builtin/assets/youcoded-night-wallpaper-terminal.webp';
 
 import ycRig from '../themes/builtin/assets/youcoded-mascot-rig.svg?raw';
@@ -61,6 +61,7 @@ function lazyMascot(buddy: [string, string, string, string, string]): NonNullabl
 }
 import { themeIconSet, type ThemeIconSet } from '../../shared/theme-icons';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
+import { plainMessage } from '../utils/ipc-error';
 
 const BUILTIN_THEMES: LoadedTheme[] = [
   { ...(lightJson as unknown as ThemeDefinition), source: 'youcoded-core' },
@@ -108,11 +109,32 @@ export function parseContextDisplay(raw: string | null | undefined): ContextDisp
 
 /** Live preview slug for /theme-builder: switches on write, reverts on delete. */
 const PREVIEW_SLUG = '_preview';
+// Set when another theme is picked while a preview folder exists, so an abandoned build stops taking over each
+// launch. The preview's next change clears it.
+const PREVIEW_DISMISSED_KEY = 'youcoded-preview-dismissed';
+
+// A preview shows only where its theme is being built: the computer's own window, or a phone or browser
+// that sent the build from here. The preview folder lives on the computer and every screen hears of it.
+const BUILDING_HERE_KEY = 'youcoded-theme-build-here';
+/** Call with any command or message this screen sends. */
+export function noteThemeBuild(sent: string): void {
+  // The command drawer and chips send the plugin-qualified name.
+  if (!/^\s*\/(?:[\w-]+:)?theme-builder(?![\w-])/i.test(sent)) return;
+  try { sessionStorage.setItem(BUILDING_HERE_KEY, '1'); } catch { /* benign: this screen just keeps its own theme */ }
+}
+function previewShowsHere(): boolean {
+  if (!isRemoteMode()) return true;
+  try { return sessionStorage.getItem(BUILDING_HERE_KEY) === '1'; } catch { return false; }
+}
 
 interface ThemeContextValue {
   theme: string;
   setTheme: (slug: string) => void;
   cycleTheme: () => void;
+  /** A theme preview is on screen and has not been answered with Keep. */
+  previewing: boolean;
+  keepPreview: () => void;
+  undoPreview: () => void;
   cycleList: string[];
   setCycleList: (list: string[]) => void;
   font: string;
@@ -153,10 +175,15 @@ interface ThemeContextValue {
   setLookOverrides: (next: LookOverrides) => void;
   /** Re-read user themes from disk after install/uninstall. */
   reloadUserThemes: () => Promise<void>;
+  /** Installed themes whose file could not be read or checked, so no picker can show them. */
+  unreadableThemes: UnreadableTheme[];
 }
+
+export interface UnreadableTheme { slug: string; name: string; reason: string }
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: DEFAULT_THEME, setTheme: () => {}, cycleTheme: () => {},
+  previewing: false, keepPreview: () => {}, undoPreview: () => {},
   cycleList: DEFAULT_CYCLE, setCycleList: () => {},
   font: DEFAULT_FONT_FAMILY,
   reducedEffects: false, setReducedEffects: () => {},
@@ -172,7 +199,18 @@ const ThemeContext = createContext<ThemeContextValue>({
   allThemes: BUILTIN_THEMES, activeTheme: BUILTIN_THEMES[0], bgStyle: null, patternStyle: null,
   lookOverrides: {}, setLookOverrides: () => {},
   reloadUserThemes: async () => {},
+  unreadableThemes: [],
 });
+
+/** The theme's own name, when its file at least parses. */
+function manifestName(raw: string | undefined): string | null {
+  try {
+    const name = (JSON.parse(raw ?? '') as { name?: unknown }).name;
+    return typeof name === 'string' && name ? name : null;
+  } catch {
+    return null; // benign: the caller falls back to the folder name
+  }
+}
 
 function getStored(key: string, fallback: string): string {
   try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
@@ -361,6 +399,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
   useEffect(() => () => { selectionGeneration.current++; }, []);
+  // Installed themes whose file could not be read or checked: still installed, so not a reason to change the choice.
+  const unreadable = useRef(new Set<string>());
+  const [unreadableThemes, setUnreadableThemes] = useState<UnreadableTheme[]>([]);
   // While a reconnect refresh runs, nothing it does is saved as the user's choice.
   const reconnectRefreshing = useRef(false);
 
@@ -375,7 +416,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!userThemesLoaded) return;
     // allThemesInternal, or a _preview activation would count as uninstalled.
-    if (!allThemesInternal.find(t => t.slug === activeSlug)) {
+    // A broken file draws the built-in look (activeThemeRaw) without overwriting the choice.
+    if (!allThemesInternal.find(t => t.slug === activeSlug) && !unreadable.current.has(activeSlug)) {
       // An existing install falls back to Midnight.
       setActiveSlug(installDefault);
       try { localStorage.setItem(STORAGE_KEY, installDefault); } catch {}
@@ -393,18 +435,24 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const slugs: string[] = await claude.theme.list();
       const loaded: LoadedTheme[] = [];
       const failed: string[] = [];
+      const problems: UnreadableTheme[] = [];
       for (const slug of slugs) {
+        let raw: string | undefined;
         try {
-          const raw = await claude.theme.readFile(slug);
-          const theme = validateTheme(JSON.parse(raw));
+          raw = await claude.theme.readFile(slug);
+          const theme = validateTheme(JSON.parse(raw!));
           const source = (theme as any).source === 'community' ? 'community' as const : 'user' as const;
           loaded.push(resolveAllAssetPaths({ ...theme, source }));
         } catch (e) {
           console.warn(`[ThemeProvider] Failed to load user theme "${slug}":`, e);
           failed.push(slug);
+          // A builder preview is half-written for moments at a time; it is not one of the user's themes.
+          if (slug !== '_preview') problems.push({ slug, name: manifestName(raw) ?? slug, reason: plainMessage(e) });
         }
       }
       if (!alive.current) return;
+      unreadable.current = new Set(failed);
+      setUnreadableThemes(problems);
       // On a reconnect refresh, a theme whose read failed keeps its old definition (and a builder
       // preview stays), or the uninstall fallback would fire.
       if (opts?.keepOnFailure) {
@@ -546,12 +594,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const [prePreviewSlug, setPrePreviewSlug] = useState<string | null>(null);
 
+  // Keep lasts until the preview changes again.
+  const [previewKept, setPreviewKept] = useState(false);
+
   // A _preview folder that existed before launch gets no add event, so switch to it once.
   // Never persisted.
   useEffect(() => {
     if (!userThemesLoaded) return;
     if (activeSlug === PREVIEW_SLUG) return; // shouldn't be stored, but guard
-    if (!userThemes.some(t => t.slug === PREVIEW_SLUG)) return;
+    if (!userThemes.some(t => t.slug === PREVIEW_SLUG) || getStored(PREVIEW_DISMISSED_KEY, '') === '1' || !previewShowsHere()) return;
     setPrePreviewSlug(p => p ?? activeSlug);
     setActiveSlug(PREVIEW_SLUG);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -562,10 +613,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const claude = (window as any).claude;
     if (!claude?.theme?.onReload) return;
     const cleanup = claude.theme.onReload((slug: string) => {
-      claude.theme.readFile(slug).then((raw: string) => {
+      claude.theme.readFile(slug).then((raw: string | null) => {
+        // A phone gets null when the computer never answered (nothing learned, keep everything) and an
+        // { ok: false } object when the computer says it cannot read the theme.
+        if (raw === null) return;
+        if (typeof raw !== 'string') throw new Error('theme file could not be read');
         try {
           const theme = validateTheme(JSON.parse(raw));
           const source = (theme as any).source === 'community' ? 'community' as const : 'user' as const;
+          bumpAssetVersion(slug);
           const loaded: LoadedTheme = resolveAllAssetPaths({ ...theme, source });
           // Dir name and manifest slug must match, or the default theme shows silently.
           if (theme.slug !== slug) {
@@ -574,6 +630,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
               `The app keys activeSlug on the directory name — this theme will silently fall back to the default.`
             );
           }
+          setUnreadableThemes(prev => prev.filter(t => t.slug !== slug));
           setUserThemes(prev => {
             const idx = prev.findIndex(t => t.slug === slug);
             if (idx >= 0) { const next = [...prev]; next[idx] = loaded; return next; }
@@ -581,9 +638,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           });
 
           if (slug === PREVIEW_SLUG) {
+            try { localStorage.removeItem(PREVIEW_DISMISSED_KEY); } catch {}
+            setPreviewKept(false);
+            if (!previewShowsHere()) return;
             // Auto-switch to preview theme, remembering previous
             setActiveSlug(prev => {
-              setPrePreviewSlug(p => p ?? prev); // only if not already previewing
+              // Each takeover: a theme picked since the last preview is the one to return to.
+              if (prev !== PREVIEW_SLUG) setPrePreviewSlug(prev);
               return slug;
             });
           } else {
@@ -597,7 +658,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           console.warn(`[ThemeProvider] Hot-reload failed for "${slug}":`, e);
         }
-      }).catch(() => {
+      }).catch(async () => {
         // Read failed: the theme was likely deleted.
         if (slug === PREVIEW_SLUG) {
           // Preview removed: revert.
@@ -610,17 +671,31 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
             persistAppearance({ theme: revert });
             return revert;
           });
+          return;
         }
+        // Only when the folder is really gone: a half-written file stays listed and is kept. The fallback
+        // above then runs if it was the active theme. Every window hears this, not just the one that removed it.
+        const slugs: string[] | null = await Promise.resolve(claude.theme.list?.()).catch((e: unknown) => {
+          console.warn(`[ThemeProvider] Could not check whether "${slug}" was removed:`, e);
+          return null;
+        });
+        if (!slugs || slugs.includes(slug)) return;
+        unreadable.current.delete(slug);
+        setUserThemes(prev => prev.filter(t => t.slug !== slug));
       });
     });
     return cleanup;
   }, [prePreviewSlug]);
 
+  // A downloaded theme is not read yet at mount, so activeTheme is the built-in Light standing in. Applying it flashed a
+  // dark theme light, over the colours index.html had painted, and saved Light's for the next launch.
+  const standingIn = !userThemesLoaded && !allThemesInternal.some(t => t.slug === activeSlug);
+
   // Apply the theme to the DOM.
   useEffect(() => {
     // A screen that cannot load the theme's pictures (an older computer) gets colours and
     // shape but no background. Dropping `background` also turns glass off.
-    applyThemeToDom(
+    if (!standingIn) applyThemeToDom(
       !getCapabilities().themePictures ? { ...activeTheme, background: undefined } : activeTheme,
       reducedEffects,
     );
@@ -646,13 +721,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     // Layout effects in this commit run before this passive effect, so DOM readers key on
     // this counter, not on `theme`.
     setThemeApplied((n) => n + 1);
-  }, [activeTheme, reducedEffects]);
+  }, [activeTheme, reducedEffects, standingIn]);
 
   const setTheme = useCallback((slug: string) => {
     selectionGeneration.current++;
     setActiveSlug(slug);
     try { localStorage.setItem(STORAGE_KEY, slug); } catch {}
-    if (slug !== PREVIEW_SLUG) persistAppearance({ theme: slug });
+    if (slug !== PREVIEW_SLUG) {
+      if (themesRef.current.some(t => t.slug === PREVIEW_SLUG)) {
+        try { localStorage.setItem(PREVIEW_DISMISSED_KEY, '1'); } catch {}
+      }
+      persistAppearance({ theme: slug });
+    }
   }, []);
 
   const setCycleList = useCallback((list: string[]) => {
@@ -737,6 +817,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [flushLookWrite]);
 
+  const keepPreview = useCallback(() => setPreviewKept(true), []);
+  const undoPreview = useCallback(() => {
+    const back = prePreviewSlug ?? installDefaultRef.current;
+    setPrePreviewSlug(null);
+    if (!isRemoteMode()) { setTheme(back); return; }
+    // A preview is never saved, so leaving it on a phone must not rewrite the computer's choice.
+    selectionGeneration.current++;
+    setActiveSlug(back);
+    try { localStorage.setItem(PREVIEW_DISMISSED_KEY, '1'); } catch {}
+  }, [prePreviewSlug, setTheme]);
+  const previewing = activeSlug === PREVIEW_SLUG && !previewKept;
+
   const cycleTheme = useCallback(() => {
     // Cycling is a newer choice than an in-flight peer read.
     selectionGeneration.current++;
@@ -769,6 +861,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo(() => ({
     theme: activeSlug, setTheme, cycleTheme,
+    previewing, keepPreview, undoPreview,
     cycleList, setCycleList, font,
     reducedEffects, setReducedEffects, pagesSeeThrough, setPagesSeeThrough, themeApplied,
     showTimestamps, setShowTimestamps,
@@ -778,15 +871,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     drawerWidth, setDrawerWidth, resetDrawerWidth,
     gamePaneWidth, setGamePaneWidth, resetGamePaneWidth, applyGameDefaultWidth,
     allThemes, activeTheme, bgStyle, patternStyle,
-    lookOverrides, setLookOverrides, reloadUserThemes,
-  }), [activeSlug, setTheme, cycleTheme, cycleList, setCycleList, font,
+    lookOverrides, setLookOverrides, reloadUserThemes, unreadableThemes,
+  }), [activeSlug, setTheme, cycleTheme, previewing, keepPreview, undoPreview, cycleList, setCycleList, font,
        reducedEffects, setReducedEffects, pagesSeeThrough, setPagesSeeThrough, themeApplied, showTimestamps, setShowTimestamps,
        showTurnMetadata, setShowTurnMetadata,
        showDeletedArtifacts, setShowDeletedArtifacts,
        contextDisplay, setContextDisplay,
        // Width setters are left out on purpose: nothing stale in them.
        drawerWidth, gamePaneWidth,
-       allThemes, activeTheme, bgStyle, patternStyle, lookOverrides, setLookOverrides, reloadUserThemes]);
+       allThemes, activeTheme, bgStyle, patternStyle, lookOverrides, setLookOverrides, reloadUserThemes, unreadableThemes]);
 
   return (
     <ThemeContext.Provider value={value}>

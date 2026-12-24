@@ -6,6 +6,7 @@ import path from "path";
 import os from "os";
 import type { IntegrationEntry, IntegrationIndex, IntegrationState, SkillEntry } from "../shared/types";
 import { installPlugin, uninstallPlugin } from "./plugin-installer";
+import { withGitInstalled } from "./git-on-demand";
 import { platformListDisplay } from "../shared/platform-display";
 import { atomicWriteSync } from "./atomic-write";
 import { readStoreFile } from "./store-file";
@@ -45,7 +46,9 @@ export class IntegrationInstaller {
 
   constructor(deps: IntegrationInstallerDeps = {}) {
     this.deps = deps;
-    if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+    // Built before the app's channels register: a full disk must not leave a window with nothing behind it.
+    try { if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true }); }
+    catch (err) { console.warn('[integrations] could not create the cache folder:', err); }
   }
 
   async listCatalog(): Promise<IntegrationIndex> {
@@ -84,7 +87,7 @@ export class IntegrationInstaller {
     return manifest[slug] ?? { slug, installed: false, connected: false };
   }
 
-  async install(slug: string): Promise<IntegrationInstallResult> {
+  async install(slug: string, opts: { fetchGit?: boolean } = {}): Promise<IntegrationInstallResult> {
     const catalog = await this.listCatalog();
     const entry = (catalog.integrations || []).find((e) => e.slug === slug);
     if (!entry) return this.recordFailure(slug, `Integration not found: ${slug}`);
@@ -92,7 +95,7 @@ export class IntegrationInstaller {
     // Refuse to install a planned ("Coming soon") entry even if the UI is
     // out of sync — avoids a corrupted manifest that claims it's installed.
     if (entry.status !== "available") {
-      return this.recordFailure(slug, `Integration is not available: status=${entry.status}`);
+      return this.recordFailure(slug, `This integration is not available (${entry.status}).`);
     }
 
     // Display names: this message can reach the screen.
@@ -104,14 +107,14 @@ export class IntegrationInstaller {
     }
 
     if (entry.setup.type === "plugin") {
-      return this.installPluginBacked(entry);
+      return this.installPluginBacked(entry, opts.fetchGit !== false);
     }
 
     // An error, not a success that does nothing.
     return this.recordFailure(slug, `This integration's setup method isn't supported in this version.`);
   }
 
-  private async installPluginBacked(entry: IntegrationEntry): Promise<IntegrationInstallResult> {
+  private async installPluginBacked(entry: IntegrationEntry, fetchGit: boolean): Promise<IntegrationInstallResult> {
     const pluginId = entry.setup.pluginId;
     if (!pluginId) return this.recordFailure(entry.slug, "setup.pluginId missing");
     if (!this.deps.getPluginEntryById) {
@@ -123,7 +126,8 @@ export class IntegrationInstaller {
 
     // Hand off to the real plugin installer. It wires up all four Claude Code
     // registries so /reload-plugins picks the plugin up.
-    const result = await installPlugin({
+    // Pressed by the person at this computer, so Git is fetched if it is all that is missing (git-on-demand.ts).
+    const run = () => installPlugin({
       id: plugin.id,
       sourceType: plugin.sourceType || "local",
       sourceRef: plugin.sourceRef || plugin.id,
@@ -133,6 +137,7 @@ export class IntegrationInstaller {
       author: plugin.author,
       version: plugin.version,
     });
+    const result = fetchGit ? await withGitInstalled(run, () => { /* the built-ins are fetched again at the next launch */ }) : await run();
 
     if (result.status === "failed") {
       return this.recordFailure(entry.slug, result.error || "Plugin install failed");
@@ -194,7 +199,7 @@ export class IntegrationInstaller {
 
     const cmd = entry.setup.postInstallCommand;
     if (!cmd) {
-      return { ...current, error: `${slug} has no connect flow` };
+      return { ...current, error: `${slug} has no sign-in step` };
     }
 
     // Clears the old error; whether the setup command succeeds is not visible here.

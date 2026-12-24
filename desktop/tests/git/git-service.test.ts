@@ -467,6 +467,125 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     }
   });
 
+  /** Leaves the repo mid-merge: `side` and `main` changed the same lines. */
+  async function midMerge(side: () => Promise<void>, main: () => Promise<void>) {
+    sh(root, ['config', 'user.name', 'Test']);
+    sh(root, ['config', 'user.email', 't@t.t']);
+    sh(root, ['checkout', '-b', 'side']);
+    await side();
+    sh(root, ['add', '-A']);
+    sh(root, ['commit', '-m', 'side change']);
+    sh(root, ['checkout', 'main']);
+    await main();
+    sh(root, ['add', '-A']);
+    sh(root, ['commit', '-m', 'main change']);
+    try { sh(root, ['merge', 'side']); } catch { /* expected: conflict */ }
+  }
+  const put = (name: string, text: string | Buffer) => fs.promises.writeFile(path.join(root, name), text);
+
+  it('a conflict fixed by hand can be included and committed', async () => {
+    await put('b.txt', 'b\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'add b']);
+    await midMerge(
+      async () => { await put('a.txt', 'side\ntwo\n'); await put('b.txt', 'b side\n'); },
+      async () => { await put('a.txt', 'main\ntwo\n'); await put('b.txt', 'b main\n'); },
+    );
+    // Markers still in both files.
+    let r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.unmerged).toEqual(['a.txt', 'b.txt']);
+
+    await put('a.txt', 'main and side\ntwo\n');
+    r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(false);
+    // Resolved by hand but not yet included: git still refuses the commit.
+    expect(r.unmerged).toEqual(['a.txt', 'b.txt']);
+
+    expect((await gitStage(root, 'a.txt')).ok).toBe(true);
+    await put('b.txt', 'b both\n');
+    expect((await gitStage(root, 'b.txt')).ok).toBe(true);
+    r = await gitFileReview(root, 'a.txt');
+    expect(r.unmerged).toEqual([]);
+    expect(r.stagedCount).toBe(2);
+    expect((await gitCommit(root, 'merge side')).ok).toBe(true);
+  });
+
+  it('a merge resolved back to what was there before can still be committed', async () => {
+    await midMerge(() => put('a.txt', 'side\ntwo\n'), () => put('a.txt', 'main\ntwo\n'));
+    await put('a.txt', 'main\ntwo\n');
+    expect((await gitStage(root, 'a.txt')).ok).toBe(true);
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r).toMatchObject({ uncommitted: null, stagedCount: 0, unmerged: [], mergeReady: true });
+    expect((await gitCommit(root, 'merge side')).ok).toBe(true);
+    expect((await gitFileReview(root, 'a.txt')).mergeReady).toBe(false);
+  });
+
+  it.each([
+    ['deleted on one side', () => fs.promises.rm(path.join(root, 'a.txt')), () => put('a.txt', 'main\ntwo\n')],
+    ['a binary file', () => put('a.txt', Buffer.from([0, 1, 2])), () => put('a.txt', Buffer.from([0, 3, 4]))],
+  ])('a conflict with no markers to check (%s) stays conflicted', async (_n, side, main) => {
+    await midMerge(side as () => Promise<void>, main as () => Promise<void>);
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.mergeReady).toBe(false);
+  });
+
+  it('fileReview: the next page of history carries on where the first ended, among other files\' commits', async () => {
+    for (let i = 1; i <= LOG_PAGE + 4; i++) {
+      await fs.promises.writeFile(path.join(root, 'a.txt'), `v${i}\n`);
+      sh(root, ['commit', '-am', `a${i}`]);
+      await fs.promises.writeFile(path.join(root, 'other.txt'), `o${i}\n`);
+      sh(root, ['add', 'other.txt']);
+      sh(root, ['commit', '-m', `other${i}`]);
+    }
+    const first = await gitFileReview(root, 'a.txt');
+    const second = await gitFileReview(root, 'a.txt', { logSkip: first.log.length });
+    expect(first.log.map((e) => e.subject)).toEqual(Array.from({ length: LOG_PAGE }, (_, i) => `a${LOG_PAGE + 4 - i}`));
+    expect(second.log.map((e) => e.subject)).toEqual(['a4', 'a3', 'a2', 'a1', 'initial']);
+    expect(second.hasMore).toBe(false);
+  });
+
+  // Either setting left the review with no lines changed while Revert was still offered.
+  it.each([['color.ui', 'always'], ['diff.external', 'true']])('shows the diff with %s=%s configured', async (key, value) => {
+    sh(root, ['config', key, value]);
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\nTWO\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.counts).toEqual({ added: 1, removed: 1 });
+    const past = await gitCommitFileDiff(root, r.log[0].sha, 'a.txt');
+    expect(past.hunks[0]?.lines).toEqual(['+one', '+two']);
+  });
+
+  it('fileReview: counts every staged file in the repo, a rename once', async () => {
+    await fs.promises.writeFile(path.join(root, 'b.txt'), 'bee\nbee\nbee\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'add b']);
+    sh(root, ['mv', 'b.txt', 'c.txt']);
+    await fs.promises.writeFile(path.join(root, 'new file.txt'), 'n\n');
+    sh(root, ['add', 'new file.txt']);
+    await fs.promises.writeFile(path.join(root, 'untracked.txt'), 'u\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r).toMatchObject({ ok: true, branch: 'main', uncommitted: null, stagedCount: 2, unmerged: [] });
+  });
+
+  // Git leaves your own version, unmarked, in all of these: 'no markers' there does not mean anyone resolved it.
+  it.each([
+    ['marked -merge', 'a.txt -merge\n', 'side\n'],
+    ['marked binary', 'a.txt binary\n', 'side\n'],
+    ['whose merge driver failed', 'a.txt merge=boom\n', 'side\n'],
+    ['binary on the other side only', '', Buffer.from([0, 1, 2])],
+  ])('a conflict git never wrote markers for (a file %s) stays conflicted', async (_n, attributes, theirs) => {
+    sh(root, ['config', 'merge.boom.driver', 'false']);
+    await put('.gitattributes', attributes);
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '--allow-empty', '-m', 'attributes']);
+    await midMerge(() => put('a.txt', theirs), () => put('a.txt', 'main\ntwo\n'));
+    expect(await fs.promises.readFile(path.join(root, 'a.txt'), 'utf8')).toBe('main\ntwo\n');
+    const r = await gitFileReview(root, 'a.txt');
+    expect(r.uncommitted?.conflicted).toBe(true);
+    expect(r.unmerged).toEqual(['a.txt']);
+  });
+
   // Unmerged (`u`) porcelain lines must report as conflicted, never clean.
   it('fileStatus + fileReview: a mid-merge conflicted file reports conflicted, never clean', async () => {
     sh(root, ['checkout', '-b', 'side']);
@@ -569,5 +688,58 @@ describe('file names Git has to quote', () => {
       const diff = await gitCommitFileDiff(root, review.log[1].sha, review.log[1].pathAtCommit!);
       expect(diff.hunks[0].lines).toContain('+THREE');
     });
+  });
+});
+
+// A new picture or document has no lines: read as text it is a page of symbols with meaningless counts.
+describe.skipIf(!hasGit())('git-service: binary and oversized changes', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-git-bin-')));
+    invalidateRepoRootCache();
+    sh(root, ['init', '-b', 'main']);
+    sh(root, ['config', 'core.autocrlf', 'false']); // Windows runners would write restored files back with CRLF
+    await fs.promises.writeFile(path.join(root, 'big.csv'), 'a\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'initial']);
+  });
+  afterEach(async () => {
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+  });
+
+  it('a new binary file is binary, with no counts and no lines', async () => {
+    await fs.promises.writeFile(path.join(root, 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0a, 0x00, 0x01, 0x0a, 0xff]));
+    expect((await gitFileStatus(root, 'pic.png')).counts).toEqual({ added: 0, removed: 0 });
+    const r = await gitFileReview(root, 'pic.png');
+    expect(r.uncommitted).toMatchObject({ binary: true, hunks: [], counts: { added: 0, removed: 0 } });
+  });
+
+  it('a change too large to diff still answers, with the history', async () => {
+    await fs.promises.writeFile(path.join(root, 'big.csv'), `${'x'.repeat(100)}\n`.repeat(180_000));
+    const r = await gitFileReview(root, 'big.csv');
+    expect(r.ok).toBe(true);
+    expect(r.uncommitted).toMatchObject({ binary: true, hunks: [], inHead: true });
+    expect(r.log.map((e) => e.subject)).toEqual(['initial']);
+  });
+
+  it('offers review for a file whose folder was deleted', async () => {
+    await fs.promises.mkdir(path.join(root, 'docs', 'old'), { recursive: true });
+    await fs.promises.writeFile(path.join(root, 'docs', 'old', 'note.md'), 'one\n');
+    sh(root, ['add', '.']);
+    sh(root, ['commit', '-m', 'note']);
+    await fs.promises.rm(path.join(root, 'docs'), { recursive: true });
+    invalidateRepoRootCache();
+    expect(await gitFileStatus(root, 'docs/old/note.md')).toMatchObject({ isRepo: true, counts: { added: 0, removed: 1 }, hasHistory: true });
+    const r = await gitFileReview(root, 'docs/old/note.md');
+    expect(r.uncommitted).toMatchObject({ inHead: true, counts: { added: 0, removed: 1 } });
+    expect(await gitDiscard(root, 'docs/old/note.md')).toEqual({ ok: true });
+    expect(await fs.promises.readFile(path.join(root, 'docs', 'old', 'note.md'), 'utf8')).toBe('one\n');
+  });
+
+  it('unstaging a renamed file also unstages the old name’s deletion', async () => {
+    sh(root, ['mv', 'big.csv', 'small.csv']);
+    expect(await gitUnstage(root, 'small.csv')).toEqual({ ok: true });
+    expect(sh(root, ['diff', '--cached', '--name-status'])).toBe('');
+    expect(await fs.promises.readFile(path.join(root, 'small.csv'), 'utf8')).toBe('a\n');
   });
 });

@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, webContents, dialog, net } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, session, webContents, dialog, net } from 'electron';
 import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
+import { documentPrintService } from './office/html-to-pdf';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
 // A write to a closed stdout/stderr throws EPIPE, which with no listener kills the main process over a log line.
@@ -21,8 +22,9 @@ import { hookWindowTargets } from './hook-window-route';
 import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
+import { startDesktopAlerts } from './system-notifications-desktop';
 import { bindWindow } from './ipc/window';
-import { pickLiveWindow } from './live-window';
+import { bringForward, pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
 import { registerIpcHandlers } from './ipc-handlers';
 import { RemoteServer } from './remote-server';
@@ -33,7 +35,7 @@ import { RemoteConfig } from './remote-config';
 import { LocalSkillProvider } from './skill-provider';
 import { shouldAutoApprove, shouldAutoApproveDocComment } from './permission-auto-approve';
 import { trackOutsideComments, judgeCommentAsk } from './cc-outside-comments';
-import { getPermissionOverrides, setForgetSessionAttention } from './app-signals';
+import { getPermissionOverrides, setForgetSessionAttention, untrackClosedChat } from './app-signals';
 import { IPC, type SessionOwnershipAcquired } from '../shared/types';
 import { log, rotateLog } from './logger';
 import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
@@ -47,19 +49,27 @@ import { setSyncService } from './sync-state';
 import {
   startCoreServices, runLaunchChores, startAnnouncements, startAccountServices,
   createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
+  installBuiltInsWhenSetupEnds,
 } from './launch-chores';
 import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal } from './window-hardening';
 // the table's Office channels reach the modules below through this (ipc/office.ts)
 import { startOffice } from './office/office-boot';
+import { WALL_SCHEME_PRIVILEGES, registerWallProtocol } from './wall/wall-protocol';
+import { getWallRegistry } from './wall/wall-registry';
 import { getOfficeSessions, quitOfficeSessions } from './office/office-session-registry';
+import { flushOfficeComments } from './office/office-comments';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
-import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown } from './app-restart';
+import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown, reopenAfterExit, requestRestart } from './app-restart';
+import { liftGpuCrashLimit, gateKeepingGpuLimit } from './quit-gpu-limit';
+import { installSignalQuit } from './signal-quit';
+import { builtAppUserData, handleSecondLaunch } from './single-instance';
 import { relaunchApp } from './linux-relaunch';
-import { createRestartToUpdate } from './update-restart';
+import { createRestartNow, createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
+import { reportLaunchFailure } from './launch-failure';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
 import { bindFirstRunManager } from './ipc/first-run';
 // The ChatGPT account object is built in createWindow and shared with the IPC layer and both first-run paths.
@@ -71,6 +81,8 @@ import { stopSyncSpaces, setSyncSpacesWindowBroadcaster } from './sync-spaces/se
 import type { LeaseClient } from './conversations/lease-client';
 // Imported statically so the non-async quit path can call stopConversationStore() directly.
 import { stopConversationStore } from './conversations/service';
+import { getPagesService } from './pages/pages-service';
+import { getAutomationsService } from './automations/automations-service';
 import { stopChatsearchIndex } from './chatsearch-index/index-service';
 import { stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
@@ -167,6 +179,8 @@ const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
 const updatePromptTracker = createUpdatePromptTracker(closeRequests);
+// The window showing the Restart-to-update question, so a quit can withdraw it from that one.
+let updateAskedIn: number | null = null;
 // Built inside createWindow; the quit path and the post-window services read them.
 let conversationLeases: ReturnType<typeof createConversationLeases> | null = null;
 let leaseClient: LeaseClient | null = null;
@@ -232,16 +246,12 @@ remoteServer.onStatusChange((status) => {
 
 setSyncSpacesWindowBroadcaster(sendSyncEventToWindows); // module load: no sync event can precede it
 
-// A set YOUCODED_PROFILE (any value, so a typo cannot install hooks) marks a dev instance with its own userData.
-// Must run before app.whenReady().
-const DEV_PROFILE = process.env.YOUCODED_PROFILE;
-// Read BEFORE the override below: the built app's folder holds the machine identity, which a dev profile reads
-// rather than minting its own (device-identity.ts).
-const BUILT_APP_USER_DATA = app.getPath('userData');
-if (DEV_PROFILE) {
-  app.setPath('userData', path.join(app.getPath('appData'), `youcoded-${DEV_PROFILE}`));
-  app.setName(DEV_PROFILE === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${DEV_PROFILE})`);
-}
+// Opening the app again reaches this copy (single-instance.ts); a dev profile's own folder is already set there.
+app.on('second-instance', () => handleSecondLaunch({
+  closing: () => !!shuttingDown,
+  reopenAfterExit,
+  window: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId),
+}));
 
 // Match the installer's AppUserModelID so the running app shares the pinned taskbar button; that button then wears
 // the shortcut's icon, so theme icons reach it through windows-taskbar-icon.ts. Before any window.
@@ -257,6 +267,8 @@ protocol.registerSchemesAsPrivileged([
   // Office: a standard secure origin per document. No bypassCSP, service workers, CORS or stream: the editor only
   // fetches its own origin.
   { scheme: 'office', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // The walled-off address for pages and HTML previews (pages sharing task 18): the same standard+secure shape as office:, its own origin per document (wall/wall-protocol.ts).
+  { ...WALL_SCHEME_PRIVILEGES },
 ]);
 
 
@@ -285,6 +297,7 @@ function registerFirstRunIpc(
     } catch {}
   });
 
+  installBuiltInsWhenSetupEnds(firstRunManager, skillProvider);
   // Only signals completion; creating a session here would race the first-run screen's transition.
   firstRunManager.on('launch-wizard', () => {
     log('INFO', 'FirstRun', 'First-run complete, transitioning to normal app');
@@ -310,7 +323,7 @@ setForgetSessionAttention(attention.forgetSession); // ipc-handlers reaches it t
 function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
   // Ends the chats a closing window's person agreed to end.
   const endSessions = {
-    untrack: (sid: string) => welcomeBackStore?.untrack(sid),
+    untrack: (sid: string) => untrackClosedChat(sid),
     destroySession: (sid: string) => sessionManager.destroySession(sid),
     releaseSession: (sid: string) => windowRegistry.releaseSession(sid),
   };
@@ -415,7 +428,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   // Installer launch check: did the main window render?
   if (isSmokeTest()) reportWhenRendered(mainWindow.webContents);
 
-  conversationLeases = createConversationLeases(app.getPath('userData'), BUILT_APP_USER_DATA);
+  conversationLeases = createConversationLeases(app.getPath('userData'), builtAppUserData());
   leaseClient = conversationLeases.leaseClient;
 
   // Built here, after the dev-profile userData override, never beside remoteServer: a dev instance would otherwise
@@ -428,7 +441,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   const { chatgptEnabled } = chatgpt;
 
   // The one runtime both the computer's windows and phones use.
-  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
+  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(), documents: documentPrintService(),
     agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
@@ -449,11 +462,14 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
       chatgptAuth,
       hasUsableProvider,
       antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      claudeAccount: nativeRuntime.claudeAccount,
+      askNow: true,
       onReopened: (manager) => {
         wireSetupDownloadHandoff(() => manager, ipcWiring.firstRunDeps);
         manager.on('state-changed', (state) => {
           try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.FIRST_RUN_STATE, state); } catch { /* benign: the window is closing */ }
         });
+        installBuiltInsWhenSetupEnds(manager, skillProvider);
         manager.on('launch-wizard', () => {
           log('INFO', 'FirstRun', 'Late first-run complete, transitioning to normal app');
         });
@@ -537,17 +553,25 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
 function bindWindowPlumbing() {
   // The renderer's answer to a window:close-request push. closeRequests routes by requestId, so one hand-over serves every window.
   bindWindow({ answerClose: (answer) => closeRequests.answer(answer.requestId, { close: answer.close, reopen: answer.reopen }) });
-  // The restart question has its own request key, never sharing a slot with a window's close prompt.
+  // The restart questions have their own request key, never sharing a slot with a window's close prompt.
+  const allSessionIds = () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id));
+  const askToRestart = (reason: 'update' | 'restart') => async (count: number, from?: number) => {
+    // The window whose button was pressed, or the question waits behind it. WHY pickLiveWindow: window 1 may be
+    // closed while another stays open; the dead reference hid the prompt.
+    const win = pickLiveWindow(from === undefined ? null : webContents.fromId(from), mainWindow);
+    if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
+    bringForward(win);
+    updateAskedIn = win.webContents.id;
+    updatePromptTracker.shownIn(win.webContents.id);
+    return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason });
+  };
+  bindApp({ restartNow: createRestartNow({
+    allSessionIds, ask: askToRestart('restart'), shuttingDown: () => !!shuttingDown,
+    restart: (untrack) => requestRestart(() => app.quit(), untrack),
+  }) });
   bindUpdateRestart(createRestartToUpdate({
     service: () => getUpdateService(),
-    allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
-    ask: async (count) => {
-      // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
-      const win = pickLiveWindow(null, mainWindow);
-      if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
-      updatePromptTracker.shownIn(win.webContents.id);
-      return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
-    },
+    allSessionIds, ask: askToRestart('update'),
     shuttingDown: () => !!shuttingDown,
     quitForUpdate: (untrack, installsAtExit) => requestInstallRestart(() => app.quit(), untrack, installsAtExit),
   }));
@@ -579,7 +603,7 @@ if (!app.isPackaged && process.env.YOUCODED_SOFTWARE_DRAWING === '1') {
 // Do NOT add --disable-features=EvictionThrottlesDraw for a transparent window: on native Wayland it freezes the
 // window on its first blank frame. A probe silently on XWayland shows the opposite.
 
-// The unhandledRejection listener above logs a bootstrap failure and keeps the app alive.
+let windowReady = false;
 void app.whenReady().then(async () => {
   perfMark('main:when-ready');
   // Drawing can fall back to the processor mid-run; every window is told so it can offer to reduce effects.
@@ -700,6 +724,7 @@ void app.whenReady().then(async () => {
 
   await startOffice(app); // sealed office:// origins, the office:* handlers and live comments (office/office-boot.ts)
   perfMark('main:chore:office-protocol:done');
+  registerWallProtocol(getWallRegistry()); // ycwall:// documents for pages and HTML previews (wall/wall-protocol.ts)
 
   const marketplaceAuthStore = startAccountServices(app.getPath('userData'), skillProvider, windowRegistry, remoteServer);
   // Without this the voice:* channels have no handler and the microphone hangs.
@@ -714,6 +739,7 @@ void app.whenReady().then(async () => {
   perfMark('main:create-window:start');
   const outboxBroadcast = createWindow(isFirstRun ? firstRunManager : undefined);
   perfMark('main:create-window:done');
+  windowReady = true;
   bindWindowPlumbing();
 
   const buddyManager = await startBuddy({
@@ -725,6 +751,12 @@ void app.whenReady().then(async () => {
   });
   buddyManagerRef = buddyManager; // for createAppWindow's 'closed' handler
   if (nativeRuntime) nativeRuntime.replyScreens.buddySession = () => buddyManager.watchedSession();
+  if (nativeRuntime) {
+    startDesktopAlerts({
+      userData: app.getPath('userData'), runtime: nativeRuntime, sessionManager, windows: windowRegistry,
+      buddySession: () => buddyManager.watchedSession(), mainWindow: () => mainWindow,
+    });
+  }
 
   // attention:report / attention:get-summary are table entries (ipc/app.ts).
   bindApp({ reportAttention: attention.report, attentionSummary: attention.summary });
@@ -744,6 +776,9 @@ void app.whenReady().then(async () => {
   });
 
   perfMark('main:post-window:done');
+}).catch((err) => {
+  log('ERROR', 'main', 'launch failed', { error: err instanceof Error ? (err.stack ?? err.message) : String(err) });
+  return reportLaunchFailure(err, windowReady);
 });
 
 // The Browser: a conversation that ends closes its tabs (assistant-browser/browser-main.ts).
@@ -754,7 +789,8 @@ wireBrowserSessionCleanup(sessionManager);
 // A quit beats any close prompt still waiting: settle them as "keep tracked" synchronously, before any await.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
-    const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
+    const win = windowId !== UPDATE_REQUEST_KEY ? windowFromWcId(windowId)
+      : pickLiveWindow(updateAskedIn === null ? null : webContents.fromId(updateAskedIn), mainWindow);
     if (win && !win.isDestroyed()) sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST_CANCELLED, [{ requestId }]);
   });
 }
@@ -770,6 +806,14 @@ function shutdownApp(): Promise<void> {
 }
 
 async function runShutdown(): Promise<void> {
+  // Recovery copies of typing live in the window's storage: ask for them on disk now.
+  try { session?.defaultSession.flushStorageData(); } catch { /* benign: Chromium also writes them on its own */ }
+  // WHY first: from here on, an automation run whose program ends was cut off by the app closing, not failed,
+  // so it stays resumable and is not recorded as failed (AutomationRunner.beginQuit).
+  try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet, so there is no run to protect */ }
+  // A page's helper programs run in their own process groups with their time limit held here: left alone they
+  // would outlive the app and have no limit.
+  try { getPagesService()?.stop(); } catch { /* benign: quitting */ }
   // Untrack only once the unsaved-files gate has passed, and before the flush below writes it.
   for (const sid of takeUntrackForTeardown()) welcomeBackStore?.untrack(sid);
   // The install's prepare step runs alongside the rest of teardown.
@@ -785,7 +829,7 @@ async function runShutdown(): Promise<void> {
     new Promise<void>((r) => setTimeout(r, 1_000)),
   ]).catch(() => {});
   // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals. Awaited last.
-  const officeQuit = shutdownStep('Office', quitOfficeSessions);
+  const officeQuit = shutdownStep('Office', () => quitOfficeSessions().then(() => flushOfficeComments()));
   const browserStopped = shutdownStep('browser', stopBrowserSupport);
   // Awaited before app.quit(), or the model engine outlives the app and holds its port.
   const engineStopped = shutdownStep('runtime', () => cleanupIpcHandlers?.());
@@ -816,6 +860,9 @@ async function runShutdown(): Promise<void> {
     Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped]),
     new Promise<void>((r) => setTimeout(r, 6_000)),
   ]);
+  // Office's own caps (saves 5 s, recovery 1 s, then waiting comments 3 s) add up past that race, which would cut
+  // the comments off after a slow save. Each step is capped, so this wait is bounded.
+  await officeQuit;
 }
 
 // One teardown path: route through before-quit.
@@ -825,6 +872,7 @@ app.on('window-all-closed', () => {
 
 // before-quit is cancellable, so the async teardown can finish first; will-quit and quit cannot be awaited.
 app.on('before-quit', (e) => {
+  liftGpuCrashLimit(app); // first: at a logout the helpers are already dying (quit-gpu-limit.ts)
   // Second pass: shutdownApp() already ran (or is running) and re-issued the quit below. Let it
   // proceed (watchdog armed), unless a window has unsaved text edits (app-restart.ts).
   if (shuttingDown) {
@@ -834,7 +882,7 @@ app.on('before-quit', (e) => {
   peekUpdateService()?.refreshBrake(); // a quit begins: have a fresh "release not pulled" answer ready
   e.preventDefault(); // Unsaved files first: their list shows before any teardown (unsaved-quit.ts).
   void gatedQuit({ // app-restart.ts: also carries a pending restart through the gate
-    gate: () => !refuseQuitForUnsaved(),
+    gate: gateKeepingGpuLimit(app, (goOn?: () => void) => !refuseQuitForUnsaved(undefined, undefined, { act: goOn })),
     shutdown: () => shutdownApp(),
     quitInstallAllowed: () => !systemShutdown && !!peekUpdateService()?.quitInstallEligible(),
   }).catch(() => {});
@@ -842,9 +890,4 @@ app.on('before-quit', (e) => {
 registerInstallExit((relaunch, appRelaunch) => peekUpdateService()?.runExitInstall(relaunch, appRelaunch, systemShutdown));
 app.on('will-quit', () => onWillQuit(() => relaunchApp())); // a restart relaunches only now (app-restart.ts)
 
-// OS shutdown, logout, kill and Ctrl+C never reach Electron's quit events. app.exit(): teardown already ran.
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.on(signal, () => {
-    void shutdownApp().finally(() => app.exit(0));
-  });
-}
+installSignalQuit({ app, shutdown: shutdownApp }); // a stop signal saves and exits (signal-quit.ts)

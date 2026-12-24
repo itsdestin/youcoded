@@ -1,11 +1,15 @@
 import { getCapabilities } from '../../platform';
+import { composeInsert } from './compose-insert';
+import { openFile } from '../../utils/open-file';
+import { LONG_PASTE_CHARS } from '../../../shared/pasted-text';
+import { PASTE_TEXT_EVENT } from '../composer/use-long-paste';
 import { readAloud } from '../read-aloud/instance';
 import { speakableFromElement } from '../read-aloud/speakable';
 import { getSheetSelectionText } from '../artifact-views/artifact-find-bridge';
 import { copyText, readText, canCopyImageHere, copyImageFromPage } from './clipboard';
-import { canCopyMadePicture, canOpenMedia, canRevealMedia, copyMadePicture, openMedia, revealMedia, saveMadePicture } from '../media/media-actions';
+import { canCopyMadePicture, canOpenMedia, canRevealMedia, canSaveMadeCopy, copyMadePicture, openMedia, revealMedia, saveMadePicture } from '../media/media-actions';
 import { announce } from '../../utils/announce';
-import { chipPathOf, selectionTextWithChipPaths } from './chip-copy';
+import { chipPathOf, selectionTextWithChipPaths, FORMULA_SELECTOR } from './chip-copy';
 import { editorViewFor } from '../artifact-views/cm/editor-registry';
 import type { MenuIconName } from './menu-icons';
 
@@ -28,6 +32,8 @@ export type MenuEntry =
       kbd?: string;
       primary?: boolean;
       disabled?: boolean;
+      /** The row a list opens at (a web page's drop-down). */
+      current?: boolean;
       run: () => void | Promise<void>;
     }
   | { type: 'sep' };
@@ -42,7 +48,12 @@ function selectionText(): string {
 }
 
 // Copy gives a file chip its full path, like Ctrl+C. Comments and "Ask about this" match their
-// quote against on-screen words, so they use selectionText.
+// quote against on-screen words, so they use selectionText. A typeset formula has no words on
+// screen (its glyphs read as gibberish), so "Ask about this" quotes it as written.
+function selectionQuoteText(): string {
+  return selectionTextWithChipPaths(window.getSelection(), FORMULA_SELECTOR) ?? selectionText();
+}
+
 function selectionCopyText(): string {
   const sel = window.getSelection();
   return selectionTextWithChipPaths(sel) ?? sel?.toString() ?? '';
@@ -66,7 +77,9 @@ function readableText(root: Element, chipPaths = false): string {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let lastChip: Element | null = null;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const chip = chipPaths ? chipPathOf(node) : null;
+    const found = chipPathOf(node);
+    // A formula is always its source; a file chip only when copying.
+    const chip = found && (chipPaths || found.chip.matches(FORMULA_SELECTOR)) ? found : null;
     if (chip) {
       if (chip.chip !== lastChip) text += chip.path;
       lastChip = chip.chip;
@@ -110,8 +123,8 @@ function selectElementContents(el: Element): void {
 }
 
 // "Ask about this" puts a reference pill in the composer's sentence (InputBar handles it).
-function addReference(ref: ComposeRef): void {
-  window.dispatchEvent(new CustomEvent('youcoded:compose-insert', { detail: { ref } }));
+function addReference(ref: ComposeRef, from: Element): void {
+  composeInsert({ ref }, from);
 }
 
 /** "line N" / "lines N-M" from describeArtifactSelection's own strings, or
@@ -217,10 +230,13 @@ function editableMenu(el: HTMLTextAreaElement | HTMLInputElement, canAttachClipb
       if (t) {
         // The read is async; focus may have moved again.
         restore();
-        document.execCommand('insertText', false, t);
+        // The message box turns a very long paste into a card (composer/use-long-paste.ts).
+        const taken = canAttachClipboardImage && t.length > LONG_PASTE_CHARS
+          && !el.dispatchEvent(new CustomEvent(PASTE_TEXT_EVENT, { detail: { text: t }, bubbles: true, cancelable: true }));
+        if (!taken) document.execCommand('insertText', false, t);
       } else if (t === '' && canAttachClipboardImage) {
         // InputBar owns attachment state and the save route.
-        window.dispatchEvent(new CustomEvent('youcoded:composer-paste-image'));
+        el.dispatchEvent(new CustomEvent('youcoded:composer-paste-image', { bubbles: true }));
       }
     } },
     { type: 'sep' },
@@ -267,7 +283,7 @@ function filePillMenu(el: HTMLElement): MenuEntry[] {
   const entries: MenuEntry[] = [];
   if (getCapabilities().openInOs) {
     entries.push(
-      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => shell()?.openPath(abs) },
+      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => openFile(abs) },
       { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => shell()?.showItemInFolder(abs) },
       { type: 'sep' },
     );
@@ -306,9 +322,10 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
     const name = img.getAttribute('data-media-name') || 'picture.png';
     const done = (ok: boolean, what: string) => { if (!ok) announce(`Couldn't ${what} that picture.`); };
     if (canCopyMadePicture()) entries.push({ type: 'item', id: 'copy-image', label: 'Copy image', icon: 'copy', disabled: !src, run: async () => done(await copyMadePicture(src), 'copy') });
-    entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: async () => done(await saveMadePicture(madeSession, madeId, src, name), 'save') });
+    // Open file's viewer can save it in the Android app, where a Save row would do nothing.
+    if (canSaveMadeCopy()) entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: async () => done(await saveMadePicture(madeSession, madeId, src, name), 'save') });
+    if (canOpenMedia()) entries.push({ type: 'item', id: 'open-file', label: 'Open file', icon: 'open', run: async () => done(await openMedia(madeSession, madeId), 'open') });
     // Computer only: a phone has no folder to open.
-    if (getCapabilities().openInOs && canOpenMedia()) entries.push({ type: 'item', id: 'open-file', label: 'Open file', icon: 'open', run: async () => done(await openMedia(madeSession, madeId), 'open') });
     if (getCapabilities().openInOs && canRevealMedia()) entries.push({ type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: async () => done(await revealMedia(madeSession, madeId), 'show') });
   }
   if (onWeb && (desktop || canCopyImageHere())) {
@@ -325,7 +342,7 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
     quote: `Picture${alt ? `: ${alt}` : ''}${madeId ? ` (media id ${madeId})` : src ? ` (${src})` : ''}`.slice(0, 2000),
     entryKey: entryKeyOf(target),
   };
-  entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref) });
+  entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref, target) });
   return entries;
 }
 
@@ -350,7 +367,7 @@ function codeMenu(pre: HTMLElement, target: HTMLElement): MenuEntry[] {
     quote: code.slice(0, 2000), entryKey: entryKeyOf(target),
   };
   return [
-    { type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, disabled: !code, run: () => addReference(ref) },
+    { type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, disabled: !code, run: () => addReference(ref, target) },
     { type: 'item', id: 'copy-code', label: 'Copy code block', icon: 'code', disabled: !code, run: () => void copyText(code) },
     { type: 'sep' },
     ...textBasics(closestBubble(target)),
@@ -398,7 +415,7 @@ function cellEntries(td: HTMLElement, path: string, projectRoot: string | undefi
   return [
     {
       type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true,
-      run: () => addReference({ id: genRefId(), kind: 'doc', path, fileName: baseName(path), label, cell, sheet, quote: value }),
+      run: () => addReference({ id: genRefId(), kind: 'doc', path, fileName: baseName(path), label, cell, sheet, quote: value }, td),
     },
     {
       type: 'item', id: 'comment', label: 'Add comment', icon: 'comment',
@@ -467,14 +484,19 @@ function artifactMenu(container: HTMLElement, target?: HTMLElement): MenuEntry[]
     const ref = describeArtifactSelection(sel, container);
     const sourceLabel = sourceLabelFor(ref, path);
     const lineOpts = parseLineRef(ref) ?? undefined;
-    const quoteCtx = quoteContextFor(container, sel);
+    const asked = selectionQuoteText().trim();
+    // A comment is re-found by the page's text with formulas left out (anchor-skip), so save that.
+    const offsets = window.getSelection() && selectionTextWithChipPaths(window.getSelection(), FORMULA_SELECTOR) !== null
+      ? selectionOffsets(container) : null;
+    const anchored = offsets?.fullText.slice(offsets.start, offsets.end).trim() || sel;
+    const quoteCtx = quoteContextFor(container, anchored);
     entries.push({
       type: 'item',
       id: 'ask',
       label: 'Ask about this',
       icon: 'ask',
       primary: true,
-      run: () => addReference(buildDocRef(sel, ref, path)),
+      run: () => addReference(buildDocRef(asked, ref, path), container),
     });
     // "Add comment" opens an empty card to batch later; it sends nothing.
     entries.push({
@@ -482,7 +504,7 @@ function artifactMenu(container: HTMLElement, target?: HTMLElement): MenuEntry[]
       id: 'comment',
       label: 'Add comment',
       icon: 'comment',
-      run: () => { addDocComment(path, sel, sourceLabel, { ...lineOpts, ...quoteCtx, projectRoot }); },
+      run: () => { addDocComment(path, anchored, sourceLabel, { ...lineOpts, ...quoteCtx, projectRoot }); },
     });
   }
   const basics = textBasics(container);
@@ -496,7 +518,7 @@ function artifactMenu(container: HTMLElement, target?: HTMLElement): MenuEntry[]
 function textMenu(target: HTMLElement): MenuEntry[] {
   const bubble = closestBubble(target);
   // readableText: quote the message without tool card titles or other chrome.
-  const quote = (selectionText().trim() || (bubble ? readableText(bubble).trim() : '')) ?? '';
+  const quote = (selectionQuoteText().trim() || (bubble ? readableText(bubble).trim() : '')) ?? '';
   const entries: MenuEntry[] = [];
   if (quote) {
     // Name the past conversation in a preview.
@@ -506,7 +528,7 @@ function textMenu(target: HTMLElement): MenuEntry[] {
       : `“${truncateQuote(quote, 28)}”`;
     // quote + entryKey let the chip light up this message again (chat-ref-highlight.ts).
     const ref: ComposeRef = { id: genRefId(), kind: 'chat', label, quote: quote.slice(0, 2000), entryKey: entryKeyOf(target) };
-    entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref) });
+    entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref, target) });
   }
   // Read aloud; on the message already reading it becomes Stop reading.
   const readEl = target.closest<HTMLElement>('[data-read-key]');

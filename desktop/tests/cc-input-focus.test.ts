@@ -2,7 +2,7 @@
 // line counts into the box edges ("─── ↑ 5 more ───"); read as no edge, the screen looks like a pop-up and
 // the queue never presses Enter. Screens trimmed from real captures.
 import { describe, it, expect } from 'vitest';
-import { readInputFocus } from '../src/shared/cc-input-focus';
+import { readInputFocus, messageBoxText } from '../src/shared/cc-input-focus';
 
 const RULE = '─'.repeat(80);
 const labelled = (label: string) => `─── ${label} ${'─'.repeat(80 - 5 - label.length)}`;
@@ -49,6 +49,24 @@ describe('a draft taller than the message box', () => {
 
   it('both counts in one edge ("↑ N more · ↓ M more")', () => {
     expect(readInputFocus(screen(labelled('↑ 2 more · ↓ 3 more'), '  middle of the draft', RULE)).kind).toBe('message-box');
+  });
+});
+
+// Claude Code writes a chat's name into the box's top edge once it has one (approving a plan names it).
+describe('a named chat', () => {
+  const named = (name: string) => `${'─'.repeat(70)} ${name} ─`;
+
+  it('is still the message box', () => {
+    expect(readInputFocus(screen(named('create-plan-txt-file'), '❯ ', RULE)).kind).toBe('message-box');
+    expect(readInputFocus(screen(named('My tax notes'), '❯ half a draft', RULE)).kind).toBe('message-box');
+  });
+
+  it('gives up its draft to the reader of the box', () => {
+    expect(messageBoxText(screen(named('create-plan-txt-file'), '❯ half a draft', RULE))).toBe('half a draft');
+  });
+
+  it('does not turn a titled rule with no input row under it into a box', () => {
+    expect(readInputFocus(screen(named('Pick one'), '   1. Yes', RULE)).kind).toBe('popup');
   });
 });
 

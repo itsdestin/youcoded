@@ -2,7 +2,9 @@
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
 import { announce, announceFailed } from '../../utils/announce';
-import React, { useEffect, useState } from 'react';
+import { openFile } from '../../utils/open-file';
+import React, { useEffect, useRef, useState } from 'react';
+import { useEscClose } from '../../hooks/use-esc-close';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
 import { type SyncDot } from '../sync-dot-state';
@@ -11,6 +13,7 @@ import { type SyncDot } from '../sync-dot-state';
 interface HeroStats {
   // null = gated root (home/drive root: no scan).
   files: number | null;
+  importedChats?: number;
   // Discovery hit a cap — render "N+".
   filesTruncated?: boolean;
   // null = the read failed: show "—", never "0".
@@ -96,7 +99,7 @@ function ChevronDown({ size = 18 }: { size?: number }) {
 
 import { createPortal } from 'react-dom';
 import { FolderIcon, GitHubIcon, CogIcon } from './icons';
-import { Button, SectionLabel, TextInput, Textarea } from '../ui';
+import { Button, Pill, SectionLabel, TextInput, Textarea } from '../ui';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { OverlayPanel } from '../overlays/Overlay';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
@@ -146,7 +149,13 @@ export function ProjectHero({
   const [renaming, setRenaming] = useState(false);
   const [nickname, setNickname] = useState(shownName);
   useEffect(() => { setNickname(shownName); setRenaming(false); }, [project.path, shownName]);
+  // Escape goes to the app's listener before the field: register each edit above the Projects screen's own
+  // entry, or Escape closes the whole screen. The ref stops the closing field's blur saving what was dropped.
+  const dropped = useRef(false);
+  useEscClose(renaming, () => { dropped.current = true; setNickname(shownName); setRenaming(false); });
+  const startRename = () => { dropped.current = false; setRenaming(true); };
   const commitRename = async () => {
+    if (dropped.current) return;
     const n = nickname.trim();
     setRenaming(false);
     if (!n || n === shownName) return;
@@ -171,7 +180,10 @@ export function ProjectHero({
     el.style.height = `${el.scrollHeight}px`;
   };
 
+  useEscClose(editingDesc, () => { dropped.current = true; setDescDraft(description ?? ''); setEditingDesc(false); });
+  const startDescription = () => { dropped.current = false; setEditingDesc(true); };
   const commitDescription = async () => {
+    if (dropped.current) return;
     const d = descDraft.trim();
     setEditingDesc(false);
     if (d === (description ?? '').trim()) return;
@@ -209,7 +221,7 @@ export function ProjectHero({
 
   // Path and repo are click targets on the card itself, so not repeated here.
   const menuItems: MenuItem[] = [
-    { key: 'rename', label: 'Rename', onClick: () => setRenaming(true) },
+    { key: 'rename', label: 'Rename', onClick: startRename },
     ...(destructiveAction ? [destructiveAction] : []),
   ];
 
@@ -218,7 +230,8 @@ export function ProjectHero({
   const syncPill: {
     short: string; tone: string;
     detail: string; action: { label: string; onClick: () => void } | null;
-  } | null = !sync ? null
+  // A missing folder outranks sync state, as in the project switcher.
+  } | null = !sync || project.missing ? null
     : sync.dot.color === 'green'
       ? {
           short: sync.lastSynced ? `Synced ${sync.lastSynced}` : 'Synced',
@@ -279,7 +292,7 @@ export function ProjectHero({
             aria-label="Project nickname"
             className="text-2xl font-semibold w-full"
             onChange={(e) => setNickname(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitRename(); if (e.key === 'Escape') { setNickname(shownName); setRenaming(false); } }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitRename(); }}
             onBlur={() => void commitRename()}
           />
         ) : (
@@ -301,10 +314,10 @@ export function ProjectHero({
 
         {/* Path and owner/name are both click targets. */}
         <div className="flex items-center gap-2 mt-1.5 min-w-0">
-          <Tooltip text={canOpenInOs ? 'Open in File Explorer' : project.path}>
+          <Tooltip text={canOpenInOs ? 'Show in folder' : project.path}>
             <button
               type="button"
-              onClick={canOpenInOs ? () => void Promise.resolve(window.claude.shell.openPath(project.path)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the folder', err); }, (e) => announceFailed('open the folder', e)) : undefined}
+              onClick={canOpenInOs ? () => openFile(project.path, 'open the folder') : undefined}
               disabled={!canOpenInOs}
               className="inline-flex items-center gap-1 min-w-0 text-fg-muted hover:text-fg-2 transition-colors disabled:cursor-default"
             >
@@ -316,6 +329,13 @@ export function ProjectHero({
               </span>
             </button>
           </Tooltip>
+          {project.missing && (
+            <Tooltip text="This folder isn't where it was — it was moved or deleted outside YouCoded.">
+              <span className="shrink-0 flex">
+                <Pill tone="warning" dot>Folder missing</Pill>
+              </span>
+            </Tooltip>
+          )}
           {showRepoSlug && (
             <>
               <span className="text-fg-faint shrink-0">·</span>
@@ -354,7 +374,6 @@ export function ProjectHero({
             onKeyDown={(e) => {
               // Commit instead of inserting a newline.
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commitDescription(); }
-              if (e.key === 'Escape') { setDescDraft(description ?? ''); setEditingDesc(false); }
             }}
             onBlur={() => void commitDescription()}
           />
@@ -362,7 +381,7 @@ export function ProjectHero({
           <Tooltip text="Edit description">
             <button
               type="button"
-              onClick={() => setEditingDesc(true)}
+              onClick={startDescription}
               // Hangs into the margin so the words line up with the name.
               className="mt-1.5 block text-left rounded-lg border border-transparent -ml-2.5 px-2.5 py-1.5 hover:bg-inset transition-colors max-w-[46rem]"
             >
@@ -373,7 +392,7 @@ export function ProjectHero({
           // Dashed outline so it reads as a control, not a label.
           <button
             type="button"
-            onClick={() => setEditingDesc(true)}
+            onClick={startDescription}
             className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-dashed border-edge-dim px-2 py-1 text-xs text-fg-muted hover:text-fg hover:border-edge hover:bg-inset transition-colors"
           >
             <span aria-hidden="true" className="text-sm leading-none">+</span>
@@ -399,8 +418,13 @@ export function ProjectHero({
         {/* Counts. */}
         <div className="flex flex-wrap gap-4 mt-3 text-xs text-fg-muted">
           <span><b className="text-fg-2 font-semibold">{formatFileCount(stats.files, stats.filesTruncated)}</b> files</span>
-          <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
-          <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> context files</span>
+          {!(stats.importedChats && !stats.conversations) && (
+            <span><b className="text-fg-2 font-semibold">{formatCount(stats.conversations)}</b> conversations</span>
+          )}
+          {!!stats.importedChats && (
+            <span><b className="text-fg-2 font-semibold">{stats.importedChats.toLocaleString()}</b> imported chat{stats.importedChats === 1 ? '' : 's'}</span>
+          )}
+          <span><b className="text-fg-2 font-semibold">{formatCount(stats.contextFiles)}</b> instructions &amp; memories</span>
           <span>active <b className="text-fg-2 font-semibold">{stats.activeLabel}</b></span>
         </div>
 
@@ -459,7 +483,7 @@ export function ProjectHero({
               </button>
             )}
             {!narrow && !renaming && (
-              <Button variant="secondary" size="sm" onClick={() => setRenaming(true)}>
+              <Button variant="secondary" size="sm" onClick={startRename}>
                 Rename
               </Button>
             )}
@@ -482,6 +506,8 @@ export function ProjectHero({
         <Button
           size="lg"
           className="w-full sm:w-auto sm:shrink-0 sm:ml-auto"
+          // Started there, the chat would silently open in the home folder instead.
+          disabled={project.missing}
           onClick={() => onNewConversation(project.path)}
         >
           New conversation

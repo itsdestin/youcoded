@@ -14,5 +14,5 @@ export async function runGuardedDiscard(
     r = { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   if (attempt !== gen.current) return; // stale
-  setError(r?.ok ? null : (r?.error ?? 'git discard failed'));
+  setError(r?.ok ? null : (r?.error ?? 'The changes couldn’t be reverted.'));
 }

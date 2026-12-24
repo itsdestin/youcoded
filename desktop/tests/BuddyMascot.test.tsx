@@ -236,3 +236,22 @@ describe('only his drawn body catches the pointer', () => {
     expect(hits).toEqual([false, true, false]);
   });
 });
+
+describe('only the main button presses him', () => {
+  it('opens the chat on a left click, and not on a right or middle click', () => {
+    state.platform = 'linux'; // the whole window counts as him, so no layout is needed
+    const toggleChat = vi.fn();
+    (win.claude as { buddy: Record<string, unknown> }).buddy.toggleChat = toggleChat;
+    const view = render(<BuddyMascot />);
+    const him = view.container.querySelector('.mascot-wrap')!;
+    for (const button of [2, 1]) {
+      fireEvent.pointerDown(him, { button, pointerId: 1 });
+      fireEvent.pointerUp(him, { button, pointerId: 1 });
+    }
+    expect(toggleChat).not.toHaveBeenCalled();
+    fireEvent.pointerDown(him, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(him, { button: 0, pointerId: 1 });
+    expect(toggleChat).toHaveBeenCalledTimes(1);
+    delete (win.claude as { buddy: Record<string, unknown> }).buddy.toggleChat;
+  });
+});

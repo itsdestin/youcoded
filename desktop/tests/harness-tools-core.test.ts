@@ -228,6 +228,27 @@ describe('Read: image delivery', () => {
     expect(r.text).toContain('cannot view images');
   });
 
+  it('for a local model says vision is not set up and where to look', async () => {
+    const p = path.join(dir, 'shot3.png');
+    fs.writeFileSync(p, Buffer.from([1]));
+    const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: false, localEngine: true });
+    expect(r.text).toContain('vision is not set up for this local model');
+    expect(r.text).toContain('Assistant settings → Local models');
+  });
+
+  // Card #368: the person is told the one button that fixes it, when there is one.
+  it.each([
+    [{ state: 'available', bytes: 931_000_000 }, '"Add vision (0.9 GB)"'],
+    [{ state: 'ready', bytes: 1 }, 'was started without vision'],
+    [{ state: 'none', bytes: null }, 'no vision file was found'],
+  ] as const)('says what a local model with vision %o can do about a picture', async (vision, words) => {
+    const p = path.join(dir, 'shot4.png');
+    fs.writeFileSync(p, Buffer.from([1]));
+    const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: false, localEngine: true, localVision: async () => vision });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(words);
+  });
+
   it('refuses an undeliverable image format by name, never promising it', async () => {
     const p = path.join(dir, 'vector.svg');
     fs.writeFileSync(p, '<svg/>');
@@ -388,6 +409,13 @@ describe('Edit', () => {
     const r = await EditTool.execute({ file_path: 'a.txt', old_string: 'x', new_string: 'y', replace_all: true }, ctx);
     expect(r.isError).toBeFalsy();
     expect(fs.readFileSync(p, 'utf8')).toBe('y\ny\ny\n');
+  });
+
+  // One stray Windows ending turned every line of a Unix file into CRLF on a one-line edit.
+  it('a single stray CRLF does not rewrite every line: the majority ending wins', async () => {
+    const { preserveFormat } = await import('../src/main/harness/tools/edit');
+    expect(preserveFormat('#!/bin/sh\r\necho one\necho two\n', '#!/bin/sh\necho 1\necho two\n')).toBe('#!/bin/sh\necho 1\necho two\n');
+    expect(preserveFormat('a\r\nb\r\nc\n', 'a\nB\nc\n')).toBe('a\r\nB\r\nc\r\n');
   });
 
   it('preserves CRLF line endings after an edit', async () => {
@@ -1339,6 +1367,32 @@ describe('Bash cwd vocabulary', () => {
 });
 
 describe('Glob', () => {
+  // Looked up one at a time, the date checks were 90% of a large search's time.
+  it('looks up file dates together, and keeps walk order for files of the same date', async () => {
+    const same = new Date(2020, 0, 1);
+    for (let i = 0; i < 100; i++) {
+      const p = path.join(dir, `f${String(i).padStart(3, '0')}.ts`);
+      fs.writeFileSync(p, '');
+      fs.utimesSync(p, same, same);
+    }
+    const real = fs.promises.stat.bind(fs.promises);
+    let open = 0;
+    let most = 0;
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: fs.PathLike) => {
+      most = Math.max(most, ++open);
+      // Earlier files answer last, so order by arrival would be backwards.
+      await new Promise((done) => setTimeout(done, String(p).endsWith('0.ts') ? 5 : 0));
+      try { return await real(p); } finally { open--; }
+    }) as typeof fs.promises.stat);
+    try {
+      const r = await GlobTool.execute({ pattern: '*.ts' }, ctx);
+      const names = (r.text as string).split('\n');
+      expect(names).toEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.ts')));
+      expect(most).toBeGreaterThan(1);
+      expect(most).toBeLessThanOrEqual(64);
+    } finally { spy.mockRestore(); }
+  });
+
   it('matches **/*.ts at top level AND in nested dirs, skipping node_modules', async () => {
     fs.writeFileSync(path.join(dir, 'top.ts'), '');
     fs.mkdirSync(path.join(dir, 'a/b'), { recursive: true });

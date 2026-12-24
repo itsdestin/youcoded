@@ -2,6 +2,8 @@
 // permission sequencing (validate → doom → guards → decide → ask → execute),
 // step budgets, doom-loop detection, step retry and interrupt. max_steps and
 // doom_loop surface as permission asks, never as new event types.
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createOpenAI } from '@ai-sdk/openai';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { z } from 'zod';
 import * as fs from 'fs';
@@ -10,6 +12,7 @@ import * as path from 'path';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { deliverToolImages } from '../src/main/harness/tool-images';
 import { BashTool } from '../src/main/harness/tools/bash';
+import { createTaskTool } from '../src/main/harness/tools/task';
 import { settleAdminCapability, resetAdminCapabilityForTests } from '../src/main/harness/admin-capability';
 import { isContextOverflow } from '../src/main/providers/context-overflow';
 import { MAX_IMAGES_PER_TURN, MAX_IMAGE_BYTES_PER_TURN, MAX_ATTACHMENT_BYTES, imageNote, imageDimensions, readImageFromDisk } from '../src/main/harness/image-support';
@@ -24,6 +27,7 @@ import { PermissionBroker, type AskRequest, type AskDecision } from '../src/main
 // Scripted-mock builders live in a shared helper — the history-rebuild test
 // (Task 10) drives the same mock model so its deep-equal contract exercises the
 // exact grouping this suite pins.
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { textChunks, toolCallChunk, toolInputChunks, finishChunk, stream, scriptedModel, reasoningChunks } from './helpers/scripted-model';
 // Used directly only where a test needs a side effect from inside doStream.
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
@@ -41,6 +45,22 @@ function collect(session: HarnessSession): TranscriptEvent[] {
 function types(events: TranscriptEvent[]) { return events.map((e) => e.type); }
 
 const ALLOW: PermissionDecision = { action: 'allow', denyListed: false };
+
+describe('HarnessSession — what is cleared to run', () => {
+  // WHY: an automation picked up after a restart asks about a half-done step only if that step had begun.
+  it('reports each step just before it runs, and not one that was refused', async () => {
+    const order: string[] = [];
+    const tool = fakeTool('Read', { onExecute: () => { order.push('ran'); return { text: 'ok' }; } });
+    const session = makeSession({
+      model: scriptModel([{ toolCalls: [{ name: 'Read', input: { file_path: 'a' } }, { name: 'Read', input: { file_path: 'b' } }] }, { text: 'done' }]),
+      tools: [tool],
+      decide: (() => { let n = 0; return async () => (n++ === 0 ? ALLOW : { action: 'deny' as const, denyListed: false }); })(),
+      onToolRuns: async (id: string) => { order.push(`cleared ${id}`); },
+    });
+    await drainTurn(session, 'go');
+    expect(order).toEqual(['cleared c0-0', 'ran']);
+  });
+});
 
 describe('HarnessSession — multi-step turn driver', () => {
   it.each([
@@ -703,6 +723,49 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect((read as any).calls).toHaveLength(2);
   });
 
+  const fetchStep = () => scriptedModel([
+    stream(
+      toolCallChunk('c1', 'WebFetch', { file_path: 'https://a.example/1' }),
+      toolCallChunk('c2', 'WebFetch', { file_path: 'https://a.example/2' }),
+      finishChunk('tool-calls'),
+    ),
+    stream(...textChunks('b', 'done'), finishChunk('stop')),
+  ]);
+  const heldFetch = (held: Array<() => void>) => fakeTool('WebFetch', {
+    permissionSubject: () => 'a.example',
+    onExecute: () => new Promise((resolve) => { held.push(() => resolve({ text: 'page' })); }),
+  });
+
+  it('fetches already-allowed web pages at the same time', async () => {
+    const held: Array<() => void> = [];
+    const session = new HarnessSession(makeOpts({ tools: [heldFetch(held)], decide: async () => ALLOW }), async () => fetchStep() as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    held.forEach((release) => release());
+    await turn;
+  });
+
+  it('asks about a new website once, one fetch at a time', async () => {
+    const held: Array<() => void> = [];
+    const asked: string[] = [];
+    let answer!: (d: AskDecision) => void;
+    const session = new HarnessSession(makeOpts({ tools: [heldFetch(held)],
+      decide: async () => ({ action: 'ask', denyListed: false }),
+      askUser: (req: AskRequest) => { asked.push(req.toolName); return new Promise<AskDecision>((r) => { answer = r; }); },
+    }), async () => fetchStep() as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(held).toHaveLength(0);
+    answer({ behavior: 'allow' });
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held[0]();
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    held[1]();
+    await turn;
+    expect(asked).toEqual(['WebFetch']);
+  });
+
   it('starts at most eight lookups at once', async () => {
     const held: Array<() => void> = [];
     let holdNew = true;
@@ -1049,6 +1112,25 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(events.some((e) => e.type === 'turn-complete')).toBe(true);           // the turn continued, no crash
   });
 
+  // WHY: the person was asked to approve a hire that then failed at once.
+  it.each([
+    ['a brief under the minimum', { agent: 'explorer', prompt: 'do it' }, /too short/],
+    ['a placeholder brief', { agent: 'explorer', prompt: `task ${'1'.repeat(40)}` }, /placeholder/],
+    ['an unknown specialist', { agent: 'wizard', prompt: 'a'.repeat(50) }, /Unknown specialist/],
+    ['a missing work folder', { agent: 'explorer', prompt: 'a'.repeat(50), work_dir: undefined }, /needs "agent"/],
+  ])('a hire with %s goes back to the model without an approval card', async (_name, bad, words) => {
+    const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
+    const model = scriptedModel([
+      stream(toolCallChunk('t', 'Task', { description: 'Look around', work_dir: '.', ...bad }), finishChunk('tool-calls')),
+      stream(...textChunks('z', 'ok'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [createTaskTool()], decide: async () => ({ action: 'ask', denyListed: false }), askUser }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.find((e) => e.type === 'tool-result')!.data.toolResult).toMatch(words);
+    expect(askUser).not.toHaveBeenCalled();
+  });
+
   it('doom loop: the 3rd identical call is answered with a steering note and the turn goes on; the question card is only the backstop at twice the threshold', async () => {
     const dup = () => stream(toolCallChunk('c', 'Read', { file_path: 'same.ts' }), finishChunk('tool-calls'));
     // 3rd identical call: steered, NOT run, no ask, turn completes.
@@ -1245,6 +1327,41 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(events.some((e) => e.type === 'session-error')).toBe(false);
   });
 
+  // OpenRouter and OpenAI-compatible services put a mid-reply failure on the stream as a bare object; the AI
+  // library wraps it with a status code. This fails if that wrapping ever goes away.
+  it.each([
+    ['a numbered code', { code: 502, message: 'Upstream error' }],
+    ['a named type', { type: 'overloaded_error', message: 'Overloaded' }],
+  ])('retry: an error sent partway through a reply as a bare object with %s is retried', async (_name, error) => {
+    const model = scriptedModel([
+      stream(...textChunks('old', 'ABANDONED'), { type: 'error', error }),
+      stream(...textChunks('a', 'Hello!'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1], tools: [] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.some((e) => e.type === 'session-error')).toBe(false);
+    expect(events.some((e) => e.type === 'turn-complete')).toBe(true);
+  });
+
+  // The real library against a server whose first reply is cut off: the words come from its flush().
+  it('retry: a reply whose connection closes before the finish signal is asked for again', async () => {
+    const chunk = (delta: object, finish: string | null) =>
+      `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const replies = [chunk({ role: 'assistant', content: 'Hel' }, null), chunk({ role: 'assistant', content: 'Hello!' }, 'stop') + 'data: [DONE]\n\n'];
+    let calls = 0;
+    const model = createOpenAICompatible({
+      name: 'custom', baseURL: 'http://127.0.0.1:9/v1',
+      fetch: (async () => new Response(replies[calls++], { headers: { 'content-type': 'text/event-stream' } })) as typeof fetch,
+    })('m');
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1], tools: [] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.filter((e) => e.type === 'session-error')).toEqual([]);
+    expect(events.some((e) => e.type === 'turn-complete')).toBe(true);
+    expect(calls).toBe(2);
+  });
+
   it.each([503, 429, 'ECONNRESET'] as const)('retracts abandoned text and reasoning before transient retry %s', async (failureKind) => {
     const failure = Object.assign(new Error('transient failure'), typeof failureKind === 'number'
       ? { statusCode: failureKind } : { code: failureKind });
@@ -1269,19 +1386,111 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(seen).toHaveLength(2);
   });
 
-  it('does not restore abandoned retry text if its replacement fails before text', async () => {
+  it('keeps the half-written answer, on screen and in history, when every retry fails before writing', async () => {
     const failure = Object.assign(new Error('temporary'), { statusCode: 503 });
     const model = scriptedModel([
-      stream(...textChunks('old', 'ABANDONED_ATTEMPT'), { type: 'error', error: failure }),
+      stream(...textChunks('old', 'HALF_ANSWER'), { type: 'error', error: failure }),
+      stream({ type: 'error', error: failure }),
       stream({ type: 'error', error: new Error('replacement failed') }),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.filter(e => looseData(e).dropPart)).toHaveLength(0);
+    expect(events.some(e => e.type === 'session-error')).toBe(true);
+    expect(JSON.stringify((session as any).history)).toContain('HALF_ANSWER');
+    expect(JSON.stringify(session.acceptedHistory())).toContain('HALF_ANSWER');
+  });
+
+  const halfThenFail = () => stream(...textChunks('t', 'HALF_ANSWER'),
+    { type: 'error', error: Object.assign(new Error('temporary'), { statusCode: 503 }) });
+  const expectHalfKept = (session: HarnessSession, events: any[]) => {
+    expect(events.filter(e => looseData(e).dropPart?.partIds.includes('t'))).toHaveLength(0);
+    expect(JSON.stringify((session as any).history).split('HALF_ANSWER')).toHaveLength(2);
+    expect(JSON.stringify(session.acceptedHistory())).toContain('HALF_ANSWER');
+  };
+
+  it('keeps the half-written answer when the retry only thinks and then fails', async () => {
+    const model = scriptedModel([
+      halfThenFail(),
+      stream(...reasoningChunks('r', 'hmm'), { type: 'error', error: new Error('replacement failed') }),
     ]);
     const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
     const events = collect(session);
     await session.send('go');
-    expect(events.some(e => looseData(e).dropPart?.partIds.includes('old'))).toBe(true);
     expect(events.some(e => e.type === 'session-error')).toBe(true);
-    expect(JSON.stringify((session as any).history)).not.toContain('ABANDONED_ATTEMPT');
-    expect(JSON.stringify(session.acceptedHistory())).not.toContain('ABANDONED_ATTEMPT');
+    expectHalfKept(session, events);
+  });
+
+  it.each([
+    ['only thinks', [...reasoningChunks('r', 'hmm')]],
+    ['writes nothing', []],
+    ['writes only blank space', [...textChunks('t', '  \n')]],
+  ])('keeps the half-written answer when the retry %s and ends, twice', async (_name, chunks) => {
+    const empty = () => stream(...chunks, finishChunk('stop'));
+    const model = scriptedModel([halfThenFail(), empty(), empty()]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.find(e => e.type === 'turn-complete')!.data.stopReason).toBe('empty_response');
+    expectHalfKept(session, events);
+  });
+
+  it('keeps the half-written answer ahead of a background report that arrives after an empty retry', async () => {
+    const model = scriptedModel([
+      halfThenFail(), stream(finishChunk('stop')), stream(...textChunks('t', 'AFTER_REPORT'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    let spliced = false;
+    session.setDeliveryBoundary(async () => { if (!spliced) { spliced = true; await session.spliceNotice('REPORT_TOKEN'); } });
+    const events = collect(session);
+    await session.send('go');
+    expectHalfKept(session, events);
+    const history = JSON.stringify((session as any).history);
+    expect(history.indexOf('HALF_ANSWER')).toBeLessThan(history.indexOf('REPORT_TOKEN'));
+    expect(history).toContain('AFTER_REPORT');
+  });
+
+  it('replaces the half-written answer once a retry thinks and then writes, thinking first', async () => {
+    const model = scriptedModel([
+      halfThenFail(),
+      stream(...reasoningChunks('r', 'NEW_THOUGHT'), ...textChunks('t', 'WHOLE_ANSWER'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    const at = (f: (e: any) => boolean) => events.findIndex(f);
+    const drop = at(e => !!looseData(e).dropPart);
+    const thought = at(e => looseData(e).text === 'NEW_THOUGHT');
+    const answer = at(e => e.type === 'assistant-text' && e.data.text === 'WHOLE_ANSWER');
+    expect(drop).toBeGreaterThanOrEqual(0);
+    expect(thought).toBeGreaterThan(drop);
+    expect(answer).toBeGreaterThan(thought);
+    expect(JSON.stringify((session as any).history)).not.toContain('HALF_ANSWER');
+  });
+
+  it('replaces the half-written answer when the retry goes straight to a tool call', async () => {
+    const model = scriptedModel([
+      halfThenFail(),
+      stream(toolCallChunk('c1', 'Read', { file_path: 'a' }), finishChunk('tool-calls')),
+      stream(...textChunks('done', 'DONE'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ retryDelays: [1], tools: [fakeTool('Read')] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(events.filter(e => looseData(e).dropPart)).toHaveLength(1);
+    expect(JSON.stringify((session as any).history)).not.toContain('HALF_ANSWER');
+  });
+
+  it("a closed service's card names it as the person added it", async () => {
+    const refused = Object.assign(new Error('fetch failed'), { url: 'http://192.168.1.5:1234/v1', cause: { code: 'ECONNREFUSED' } });
+    const model = scriptedModel([stream({ type: 'error', error: refused })]);
+    Object.defineProperty(model, 'provider', { value: 'Test Cloud.chat' });
+    const session = new HarnessSession(makeOpts({ retryDelays: [], checkInternet: async () => true, profile: resolveProfile({ providerType: 'openai-compatible', modelId: 'm', contextLength: null }) }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    const err = events.find((e) => e.type === 'session-error')!;
+    expect(err.data.text).toBe("Couldn't reach Test Cloud. Check that it is running, then Try again.");
   });
 
   // The local engine's verdict on a failed LOAD decides whether the step is asked again.
@@ -1348,6 +1557,22 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(askUser.mock.calls[0][0].toolName).toBe('Write');
     expect(decide).not.toHaveBeenCalled();               // external short-circuits configured decision
     expect((write as any).calls).toHaveLength(1);        // ask allowed → executed
+  });
+
+  it("an automation's run lets its own decide judge a file outside the work folder instead of forcing a question", async () => {
+    const write = fakeTool('Write', { permissionSubject: (a: any) => a.file_path });
+    const decide = vi.fn(async () => ALLOW);
+    const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
+    const model = scriptedModel([
+      stream(toolCallChunk('c1', 'Write', { file_path: 'C:/other/report.md' }), finishChunk('tool-calls')),
+      stream(...textChunks('b', 'ok'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [write], decide, askUser, decideJudgesOutsidePaths: true }), async () => model as any);
+    collect(session);
+    await session.send('go');
+    expect(decide).toHaveBeenCalledWith('Write', 'C:/other/report.md', expect.anything());
+    expect(askUser).not.toHaveBeenCalled();
+    expect((write as any).calls).toHaveLength(1);
   });
 
   // Small models invent absolute paths from the project name ("/myproj/X.md").
@@ -3971,6 +4196,36 @@ describe('HarnessSession recovers from a reply cut off at the output limit', () 
     expect(JSON.stringify(rebuilt[1].content)).toContain('First half second half.');
   });
 
+  it('a complete answer ending with an odd finish value is a normal end; an error flag is kept', async () => {
+    for (const [finish, expected] of [['other', 'end_turn'], ['unknown', 'end_turn'], ['error', 'error']] as const) {
+      const model = playing([], stream(...textChunks('a', 'All done.'), finishChunk(finish as any)));
+      const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, contextLength: 128_000 }), async () => model as any);
+      const events = collect(session);
+      await session.send('go');
+      expect((events.filter(e => e.type === 'turn-complete').at(-1) as any).data.stopReason, finish).toBe(expected);
+    }
+  });
+
+  it.each(['openai', 'anthropic'] as const)('%s: a stream that closes before the provider says it finished reads as stopped partway', async (kind) => {
+    // The real providers: neither raises an error for this, and both report 'other' with no finish word.
+    const sse = kind === 'openai'
+      ? [{ type: 'response.created', response: { id: 'r', created_at: 0, model: 'gpt-5' } },
+        { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'm' } },
+        { type: 'response.output_text.delta', item_id: 'm', delta: 'Half an ans' }]
+      : [{ type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', content: [], model: 'claude', usage: { input_tokens: 1, output_tokens: 1 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half an ans' } }];
+    const fetch = (async () => new Response(sse.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof globalThis.fetch;
+    const model = kind === 'openai'
+      ? createOpenAI({ apiKey: 'x', fetch }).responses('gpt-5')
+      : createAnthropic({ apiKey: 'x', fetch })('claude-sonnet-4-5');
+    const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, contextLength: 128_000 }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    expect((events.filter(e => e.type === 'turn-complete').at(-1) as any).data.stopReason).toBe('error');
+  });
+
   it('stops recovering after two attempts — the turn ends with the truncation footer as before', async () => {
     const prompts: any[] = [];
     const cut = () => stream(...textChunks(`t${prompts.length}`, 'more'), finishChunk('length'));
@@ -4055,6 +4310,17 @@ describe('HarnessSession sorts a provider failure before deciding to retry', () 
     }
   });
 
+  it('a connection that drops during the retries ends as no-internet, not as the provider being unreachable', async () => {
+    const prompts: any[] = [];
+    let online = true;
+    const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, retryDelays: [1, 1], checkInternet: async () => { const was = online; online = false; return was; } }),
+      async () => failing(prompts, [networkDown(), networkDown(), networkDown()]) as any);
+    const events = collect(session);
+    await session.send('hi');
+    expect(prompts).toHaveLength(3);
+    expect((events.find(e => e.type === 'session-error') as any)?.data).toMatchObject({ errorCode: 'no-internet' });
+  });
+
   it('a network failure while online keeps today\'s retry ladder and the turn completes', async () => {
     const prompts: any[] = [];
     const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, retryDelays: [1, 1, 1], checkInternet: async () => true }),
@@ -4092,7 +4358,10 @@ describe('HarnessSession.continueTurn — Try again / Keep going without a new m
     await session.send('write the plan');
     expect(events.some(e => e.type === 'session-error')).toBe(true);
     const before = events.filter(e => e.type === 'user-message').length;
+    const from = events.length;
     await session.continueTurn();
+    // Said before the model answers, so the screen shows a running turn at once.
+    expect(events[from]).toMatchObject({ type: 'assistant-thinking', data: { turnStarted: true } });
     expect(events.filter(e => e.type === 'user-message')).toHaveLength(before);
     expect(prompts).toHaveLength(2);
     // The second request is the same conversation: it still ends on the person's message.

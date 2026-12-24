@@ -75,6 +75,20 @@ describe('name ownership, end to end', () => {
     expect(await storedTitle('c1')).toBe('Fix chat scroll');
   });
 
+  // A write that fails for a passing reason must not be reported as this computer having no storage.
+  it('says why a name or note could not be written', async () => {
+    // A file where the folder should be: every write under it fails.
+    for (const dir of ['ConversationNames', 'Conversations']) {
+      fs.rmSync(path.join(tmpRoot, 'Personal', dir, 'claude'), { recursive: true, force: true });
+      fs.mkdirSync(path.join(tmpRoot, 'Personal', dir), { recursive: true });
+      fs.writeFileSync(path.join(tmpRoot, 'Personal', dir, 'claude'), '');
+    }
+    const named = await svc.setManualSessionName('claude', 'c1', 'Mine');
+    expect(named).toMatchObject({ ok: false, error: expect.stringMatching(/^Could not save: .*(ENOTDIR|EEXIST|ENOENT|not a directory)/) });
+    const noted = await svc.noteSessionNote('c1', 'n', false);
+    expect(noted).toMatchObject({ ok: false, error: expect.stringMatching(/ENOTDIR|EEXIST|ENOENT|not a directory/) });
+  });
+
   it('refuses a blank name instead of quietly handing the session back', async () => {
     await svc.setManualSessionName('claude', 'c1', 'Mine');
     expect(await svc.setManualSessionName('claude', 'c1', '   ')).toEqual({ ok: false, error: 'Enter a name.' });

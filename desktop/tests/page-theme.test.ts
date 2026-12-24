@@ -2,7 +2,7 @@
 // OUR shell must always win over the page's author: the policy, theme and bootstrap cannot be moved,
 // commented out or faked, and the bootstrap only believes the host.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
+import { PAGE_COPY_KEY, prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 
 const THEME = ':root { --canvas: #fff; }';
 const KIT = 'body { margin: 0; }';
@@ -543,5 +543,158 @@ describe('running a program from a page', () => {
     // Input is optional.
     void run(r)('a.mjs');
     expect(r.posted[1]).toMatchObject({ file: 'a.mjs', input: '' });
+  });
+});
+
+describe("a page's files", () => {
+  const files = (level: string, access: string, approved = true) => [{ kind: 'files', id: 'f', level, access, approved } as never];
+  const F = (r: ReturnType<typeof runBootstrap>) => r.yc.files as unknown as Record<string, ((...a: unknown[]) => Promise<Record<string, unknown>>) | undefined>;
+
+  it('gets only the calls its allowed line gives it', () => {
+    expect(runBootstrap().yc.files).toBeUndefined();
+    expect(runBootstrap('<p>hi</p>', files('pick', 'read', false)).yc.files).toBeUndefined();
+    const pickRead = F(runBootstrap('<p>hi</p>', files('pick', 'read')));
+    expect(Object.keys(pickRead).sort()).toEqual(['pick', 'read']);
+    const remember = F(runBootstrap('<p>hi</p>', files('remember', 'readwrite')));
+    expect(Object.keys(remember).sort()).toEqual(['pick', 'read', 'recent', 'save', 'saveAs']);
+    const folder = F(runBootstrap('<p>hi</p>', files('folder', 'readwrite')));
+    expect(Object.keys(folder).sort()).toEqual(['list', 'makeFolder', 'pick', 'read', 'readPath', 'remove', 'save', 'saveAs', 'writePath']);
+    expect(Object.keys(F(runBootstrap('<p>hi</p>', files('all', 'read')))).sort()).toEqual(['list', 'pick', 'read', 'readPath']);
+  });
+
+  it('opens a file window only on a real press', async () => {
+    const r = runBootstrap('<p>hi</p>', files('pick', 'read'));
+    (r.win.navigator as { userActivation: { isActive: boolean } }).userActivation.isActive = false;
+    await expect(F(r).pick!()).resolves.toMatchObject({ ok: false });
+    expect(r.posted).toHaveLength(0);
+  });
+
+  it('sends bytes as base64 and hands bytes back as a Uint8Array', async () => {
+    const r = runBootstrap('<p>hi</p>', files('folder', 'readwrite'));
+    void F(r).writePath!('a.bin', new Uint8Array([104, 105]));
+    expect(r.posted[0]).toMatchObject({ type: 'youcoded:files', request: { op: 'writePath', path: 'a.bin', data: 'aGk=', encoding: 'base64', replace: false } });
+    const p = F(r).readPath!('a.bin', { as: 'bytes' });
+    const id = r.posted[1].id;
+    // Another kind's answer with the same id settles nothing.
+    r.deliver({ type: 'youcoded:program:result', id, result: { ok: true } });
+    r.deliver({ type: 'youcoded:files:result', id, result: { ok: true, op: 'readPath', data: 'aGk=', encoding: 'base64' } });
+    const got = await p;
+    expect(Array.from(got.data as Uint8Array)).toEqual([104, 105]);
+  });
+});
+
+describe("a page's automation button", () => {
+  /** The bootstrap with a fake page holding one marked button. */
+  function run(withButton = true) {
+    const src = /<script>([\s\S]*?)<\/script>/.exec(prepareHostedDocument('<p>hi</p>', THEME, KIT))?.[1] ?? '';
+    const winListeners: ((e: unknown) => void)[] = [];
+    const docListeners: Record<string, ((e: unknown) => void)[]> = {};
+    const attrs: Record<string, string> = { 'data-yc-automation': 'Shopping list' };
+    const button = {
+      disabled: false, title: '' as string | undefined,
+      getAttribute: (n: string) => attrs[n] ?? null,
+      setAttribute: (n: string, v: string) => { attrs[n] = v; },
+      removeAttribute: (n: string) => { if (n === 'title') button.title = undefined; else delete attrs[n]; },
+      closest: () => button,
+    };
+    const documentStub = {
+      getElementById: () => null, createElement: () => ({}), head: { appendChild: () => {} }, readyState: 'complete',
+      querySelector: () => (withButton ? button : null),
+      querySelectorAll: () => (withButton ? [button] : []),
+      addEventListener: (t: string, fn: (e: unknown) => void) => { (docListeners[t] ??= []).push(fn); },
+    };
+    const posted: Record<string, unknown>[] = [];
+    const parent = { postMessage: (m: Record<string, unknown>) => { posted.push(m); } };
+    const win = { addEventListener: (_t: string, fn: (e: unknown) => void) => winListeners.push(fn) } as Record<string, any>;
+    new Function('window', 'document', 'parent', src)(win, documentStub, parent);
+    return {
+      win, button, attrs, posted,
+      deliver: (data: unknown, source: unknown = parent) => winListeners.forEach((fn) => fn({ data, source })),
+      click: () => (docListeners.click ?? []).forEach((fn) => fn({ target: button })),
+    };
+  }
+
+  it('asks the app about its automations only when the page has a marked button', () => {
+    expect(run(true).posted).toEqual([{ type: 'youcoded:automation', id: 'a1', op: 'list' }]);
+    expect(run(false).posted).toEqual([]);
+  });
+
+  it('a press starts the automation by the name on the button', () => {
+    const { posted, click } = run();
+    click();
+    expect(posted[1]).toEqual({ type: 'youcoded:automation', id: 'a2', op: 'run', job: 'Shopping list' });
+  });
+
+  it('shows running, waiting and the daily limit as the app reports them, and cannot be pressed while greyed', () => {
+    const { button, attrs, posted, deliver, click } = run();
+    deliver({ type: 'youcoded:automations', jobs: [{ id: 'j1', name: 'Shopping list', state: 'running' }] });
+    expect(attrs['data-yc-run']).toBe('running');
+    expect(button.disabled).toBe(true);
+    deliver({ type: 'youcoded:automations', jobs: [{ id: 'j1', name: 'Shopping list', state: 'waiting', message: 'Waiting for your OK' }] });
+    expect(attrs['data-yc-run']).toBe('waiting');
+    expect(button.disabled).toBe(false);
+    expect(button.title).toBe('Waiting for your OK');
+    deliver({ type: 'youcoded:automations', jobs: [{ id: 'j1', name: 'Shopping list', state: 'limit', message: 'Daily limit reached. 20 of 20 runs today. It can run again tomorrow.' }] });
+    expect(button.disabled).toBe(true);
+    expect(button.title).toMatch(/Daily limit reached/);
+    click();
+    expect(posted).toHaveLength(1); // only the opening question: the greyed press sent nothing
+    // Not from the app: ignored.
+    deliver({ type: 'youcoded:automations', jobs: [] }, { name: 'popup' });
+    expect(attrs['data-yc-run']).toBe('limit');
+  });
+
+  it("gives the page's own code the result of a start, from the app only", async () => {
+    const { win, posted, deliver } = run(false);
+    const started = win.youcoded.automations.run('Shopping list');
+    const id = posted.at(-1)!.id;
+    deliver({ type: 'youcoded:automation:result', id, result: { ok: true } }, { name: 'popup' }); // ignored
+    deliver({ type: 'youcoded:automation:result', id, result: { ok: false, message: 'Its last run is still going.' } });
+    expect(await started).toEqual({ ok: false, message: 'Its last run is still going.' });
+    win.youcoded.automations.event('list-changed', { n: 3 });
+    expect(posted.at(-1)).toMatchObject({ op: 'event', event: 'list-changed', data: '{"n":3}' });
+  });
+});
+
+// A personal page's own Copy, Print and errors: each was dropped by the sandbox with nothing said.
+describe('what the sandbox would drop in silence', () => {
+  it('copies through the app on a press, and tells the page when it did not', async () => {
+    const { win, posted, deliver } = runBootstrap();
+    const clip = (win.navigator as { clipboard: { writeText(t: string): Promise<void> } }).clipboard;
+    const done = clip.writeText('hello');
+    expect(posted[0]).toMatchObject({ type: 'youcoded:copy', text: 'hello' });
+    deliver({ type: 'youcoded:copy:result', id: posted[0].id, result: { ok: true } });
+    await expect(done).resolves.toBeUndefined();
+    const refused = clip.writeText('again');
+    deliver({ type: 'youcoded:copy:result', id: posted[1].id, result: { ok: false } });
+    await expect(refused).rejects.toThrow('could not be copied');
+    (win.navigator as { userActivation: { isActive: boolean } }).userActivation.isActive = false;
+    await expect(clip.writeText('on a timer')).rejects.toThrow('presses something');
+    expect(posted).toHaveLength(2);
+  });
+
+  it('reports print, and only the first script error', () => {
+    const src = /<script>([\s\S]*?)<\/script>/.exec(prepareHostedDocument('<p>hi</p>', THEME, KIT))![1];
+    const listeners: Record<string, ((e: unknown) => void)[]> = {};
+    const win = { addEventListener: (t: string, fn: (e: unknown) => void) => { (listeners[t] ??= []).push(fn); }, navigator: {} } as Record<string, unknown>;
+    const posted: Record<string, unknown>[] = [];
+    new Function('window', 'document', 'parent', src)(win, { getElementById: () => null }, { postMessage: (m: Record<string, unknown>) => { posted.push(m); } });
+    (win.print as () => void)();
+    for (const fn of listeners.error) fn({ message: 'ResizeObserver loop limit exceeded' });
+    for (const fn of listeners.error) fn({ message: 'Uncaught ReferenceError: draw is not defined' });
+    for (const fn of listeners.unhandledrejection) fn({ reason: new Error('later') });
+    expect(posted.map((m) => [m.type, m.kind, m.text])).toEqual([
+      ['youcoded:blocked', 'print', ''],
+      ['youcoded:blocked', 'error', 'Uncaught ReferenceError: draw is not defined'],
+    ]);
+  });
+});
+
+describe('the copy request', () => {
+  it('carries the app’s key, and its script takes itself out of the page before the page’s own code runs', () => {
+    const doc = prepareHostedDocument('<p>x</p>', '', '');
+    expect(doc).toContain(JSON.stringify(PAGE_COPY_KEY));
+    expect(doc.indexOf('document.currentScript.remove()')).toBeGreaterThan(-1);
+    expect(doc.indexOf('document.currentScript.remove()')).toBeLessThan(doc.indexOf('<p>x</p>'));
   });
 });

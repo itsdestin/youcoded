@@ -6,27 +6,30 @@ import { DEVICE_EXPIRY_DAYS } from '../../shared/remote-close-codes';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import type { ReportContext } from './development/BugReportPopup';
 import { useScreenOpen } from '../shoot-mode';
-import { Button, CARD_LEVEL_1, CloseButton, InputGroup, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip } from './ui';
+import { Button, CARD_LEVEL_1, CloseButton, LoadingState, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, FieldError, SectionLabel, FieldRow, Tooltip, ErrorState } from './ui';
 import { Toggle } from './settings-toggle';
+import { RemotePasswordFields } from './remote/RemotePasswordFields';
 import { renderPrerequisite, renderSetupProgress, plainReason } from './remote-access-setup';
 import { useRemoteAccess, MIN_REMOTE_PASSWORD_LENGTH } from './use-remote-access';
 
-// Explainer behind the popup's (i) button.
-const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } = {
+const TAILSCALE_DOWNLOAD = 'https://tailscale.com/download';
+
+// Explainer behind the popup's (i) button. `canInstall` false: the app has no installer on this computer.
+const remoteAccessExplainer = (canInstall: boolean): { intro: string; sections: ExplainerSection[] } => ({
   intro:
     "Remote access lets you use YouCoded from any phone, tablet, or other computer — even when you're across the world. Your main computer keeps doing all the actual work; the other device just shows you what's happening and lets you type.",
   sections: [
     {
       heading: 'What is Tailscale?',
       paragraphs: [
-        "Tailscale is a free, secure tunnel that connects your devices like they're on the same WiFi, even when they're far apart. We use it because it's much safer than opening your computer to the open internet.",
-        'You install it once on your main computer (that\'s what the "Set up remote access" button does), then sign in with Google or GitHub. After that, you can scan a QR code on your phone to connect.',
+        "Tailscale is a free app that makes a private, secure link between your devices, like they're on the same WiFi, even when they're far apart. We use it because it's much safer than opening your computer to the open internet.",
+        `${canInstall ? 'You install it once on your main computer (that\'s what the "Set up" button does)' : 'You install it once on your main computer, from Tailscale\'s website'}, then sign in with Google or GitHub. After that, you can scan a QR code on your phone to connect.`,
       ],
     },
     {
       heading: 'What the settings do',
       bullets: [
-        { term: 'Enabled', text: 'Turns the remote server on or off. When off, no other device can connect to this computer.' },
+        { term: 'Enabled', text: 'Turns remote access on or off. When off, no other device can connect to this computer.' },
         { term: 'Password', text: "A short word or phrase you'll type on your phone or tablet to prove it's really you. Required by default." },
         { term: 'Keep awake', text: "Stops your computer from going to sleep so it stays ready to respond. Set to a few hours during a session, or 'Off' to let it sleep normally." },
       ],
@@ -34,16 +37,16 @@ const REMOTE_ACCESS_EXPLAINER: { intro: string; sections: ExplainerSection[] } =
     {
       heading: 'Common issues',
       bullets: [
-        { term: '"Tailscale not installed"', text: 'Click "Set up remote access" and follow the prompts. It downloads about 50MB and asks you to sign in through a browser.' },
+        { term: '"Tailscale not installed"', text: canInstall ? 'Click "Set up" and follow the prompts. It downloads about 50MB and asks you to sign in through a browser.' : "Install it from Tailscale's website, then press Check again. It asks you to sign in through a browser." },
         { term: '"Switched off" or "Not signed in"', text: 'Tailscale is installed but not running. The Remote access panel has a button that fixes whichever one it is.' },
         { term: "Phone can't connect", text: 'Make sure Tailscale is also installed on your phone and signed in to the same account. Both devices need it running at the same time.' },
         { term: "QR code won't scan", text: 'Tap "Copy link" instead, send the link to your phone (text it to yourself), and open it in your phone\'s browser.' },
-        { term: 'Forgot the password', text: 'Just type a new one into the password box and hit "Set". The old one is replaced — there\'s nothing to recover.' },
-        { term: 'Connected device should be removed', text: 'Use the Disconnect button next to a device under "Connected devices". They\'ll need the password again to reconnect.' },
+        { term: 'Forgot the password', text: 'Just type a new one into both password boxes and hit "Set". The old one is replaced — there\'s nothing to recover.' },
+        { term: 'Connected device should be removed', text: 'Use the Unpair button next to a device under "Devices". They\'ll need the password again to reconnect.' },
       ],
     },
   ],
-};
+});
 
 const KEEP_AWAKE_OPTIONS = [
   { label: 'Off', value: 0 },
@@ -53,7 +56,12 @@ const KEEP_AWAKE_OPTIONS = [
   { label: '24h', value: 24 },
 ];
 
-export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue }: {
+export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue, autoOpen, onAutoOpenHandled, onLeave }: {
+  /** Opens the popup at once: a page asked for it. */
+  autoOpen?: boolean;
+  onAutoOpenHandled?: () => void;
+  /** Closing a popup that was asked for from a page goes straight back there, not to the Settings list. */
+  onLeave?: () => void;
   /** The Settings panel is open (the row stays mounted while it is closed). */
   open: boolean;
   /** Both actions of a general error open the app's bug report, which also collects the logs. */
@@ -73,15 +81,19 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
     return () => { live = false; unsub?.(); };
   }, []);
   const {
-    config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword, passwordStatus, copied,
+    config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword,
+    confirmPassword, setConfirmPassword: onSetConfirmPassword, passwordStatus, copied,
     showSetupQR, setShowSetupQR: onSetShowSetupQR, showAddDevice, setShowAddDevice: onSetShowAddDevice,
-    enableError, setupStatus, setupError, setupCheck, saveNotices,
-    toggleEnabled: onToggleEnabled, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
+    enableError, setupStatus, setupError, setupDetails, setupCheck, saveNotices,
+    toggleEnabled: onToggleEnabled, turnOn: onTurnOn, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
     runSetup: onRunSetup, cancelSetup: onCancelSetup, confirmSetup: onConfirmSetup,
-    unpairDevice: onUnpairDevice, copyLink: onCopyLink,
+    unpairDevice: onUnpairDevice, copyLink: onCopyLink, unread, retryRead, refresh,
   } = useRemoteAccess(settingsOpen);
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/remote', () => setOpen(true)); // photo-only build: `shoot` opens it by name
+  const askedFor = useRef(false);
+  useEffect(() => { if (autoOpen) { askedFor.current = true; setOpen(true); onAutoOpenHandled?.(); } }, [autoOpen, onAutoOpenHandled]);
+  const close = () => { setOpen(false); if (askedFor.current) { askedFor.current = false; onLeave?.(); } };
   const [revoking, setRevoking] = useState<string | null>(null);
   // Swaps the popup body to the explainer; reset on each open.
   const [showInfo, setShowInfo] = useState(false);
@@ -105,13 +117,30 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   useEffect(() => {
     if (!open) setShowInfo(false);
   }, [open]);
+  // Reopened while Settings stayed open: read again (opening Settings already did the first read).
+  const openedBefore = useRef(false);
+  useEffect(() => { if (!settingsOpen) openedBefore.current = false; }, [settingsOpen]);
+  useEffect(() => {
+    if (!open) return;
+    if (openedBefore.current) refresh();
+    openedBefore.current = true;
+  }, [open, refresh]);
+
+  // The question, progress and result are drawn at the top; the button that asks may be far below.
+  const setupRef = useRef<HTMLElement>(null);
+  const setupRunning = setupStatus !== 'idle';
+  useEffect(() => {
+    if (setupRunning) setupRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [setupRunning]);
 
   const hasClients = clients.length > 0;
-  // Read `status`, not `config.enabled`: a switched-on server whose port never bound is not connected.
-  const listening = status?.state === 'listening';
+  // Both: a switched-on server whose port never bound is not listening, and a switched-off one has nothing to scan.
+  const listening = !!config?.enabled && status?.state === 'listening';
+  const canPair = !!(tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword);
   const isFullyConnected = listening && tailscale?.installed && tailscale?.connected;
   const statusText = loading
     ? 'Loading...'
+    : unread ? 'Couldn’t load'
     : status?.state === 'failed'
       ? 'Not running'
       : !config?.enabled || status?.state === 'stopped'
@@ -122,7 +151,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
             : 'Connected'
           : tailscale?.installed
             ? 'Tailscale not connected'
-            : 'Enabled · No Tailscale';
+            : 'On · Tailscale not installed';
 
   // Tailscale is named in the subtitle only when fully connected, to avoid "Tailscale not connected · Tailscale".
   const subtitle = isFullyConnected ? `${statusText} · Tailscale` : statusText;
@@ -152,7 +181,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
       {/* Both views use the Dialog's own header and scroll body. */}
       <Dialog screen="settings/remote"
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title={showInfo ? 'About Remote access' : 'Remote access'}
         onBack={showInfo ? () => setShowInfo(false) : undefined}
         headerActions={showInfo ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
@@ -161,19 +190,18 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
         panelRef={popupRef}
       >
             {showInfo ? (
-              <SettingsExplainer
-                intro={REMOTE_ACCESS_EXPLAINER.intro}
-                sections={REMOTE_ACCESS_EXPLAINER.sections}
-              />
+              <SettingsExplainer {...remoteAccessExplainer(tailscale?.canInstall !== false)} />
             ) : (
             <div className="space-y-4">
                 {loading ? (
                   <LoadingState what="remote access" />
+                ) : unread ? (
+                  <ErrorState mode="recoverable" variant="inline" message="Couldn’t read the remote access settings." onRetry={retryRead} />
                 ) : (
                   <>
-                    {/* Setup banner while no device is connected. */}
-                    {!hasClients && (
-                      <section>
+                    {/* Setup banner while no device is connected, or while setup is under way. */}
+                    {(!hasClients || setupRunning) && (
+                      <section ref={setupRef}>
                         <SectionLabel className="mb-2">Status</SectionLabel>
                         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
                         <p className="text-xs text-fg-2">
@@ -181,9 +209,9 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         </p>
 
                         {/* Setup-in-motion is tested BEFORE ready, or the ready branch hides the end-of-setup result. */}
-                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup)
+                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup, { tailscale, details: setupDetails })
                           : tailscale?.installed && tailscale.url && config?.hasPassword ? (
-                          showSetupQR ? (
+                          showSetupQR && listening ? (
                             <div className="mt-2">
                               <ConnectQr url={tailscale.url} prompt="Then scan to connect:" copied={copied} onCopyLink={onCopyLink} small />
                             </div>
@@ -193,9 +221,17 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               <Callout tone="warning" title="Other device setup required:">
                                 Download Tailscale on your other device, sign in to the same account, and make sure it&apos;s running before scanning. The page won&apos;t load without it.
                               </Callout>
-                              <Button onClick={() => onSetShowSetupQR(true)} className="w-full">
-                                Set up remote access
+                              <Button
+                                onClick={async () => { onSetShowSetupQR(true); if (!listening) await onTurnOn(); }}
+                                disabled={hostOnly && !listening}
+                                className="w-full"
+                              >
+                                {/* By the switch, not by `listening`: "Turn on" beside a switch reading On makes no sense. */}
+                                {config?.enabled ? 'Show QR code' : 'Turn on and show QR code'}
                               </Button>
+                              {/* No QR means the server did not start: say why, beside the button that was pressed. */}
+                              {/* Why it did not start is said once, under the Enabled switch just below. */}
+                              {saveNotices.turnOn}
                             </div>
                           )
                         ) : renderPrerequisite(tailscale, !!config?.hasPassword, onRunSetup, onConfirmSetup)}
@@ -213,7 +249,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                           variant="item"
                           title="Enabled"
                           onClick={hostOnly ? undefined : onToggleEnabled}
-                          control={<Toggle enabled={!!config?.enabled} onToggle={onToggleEnabled} disabled={hostOnly} label="Remote access server enabled" />}
+                          control={<Toggle enabled={!!config?.enabled} onToggle={onToggleEnabled} disabled={hostOnly} label="Remote access on" />}
                         />
                         {hostOnly && (
                           <p className="text-2xs text-fg-muted">Change these on the computer itself.</p>
@@ -231,25 +267,16 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         )}
 
                         <FieldRow title="Password" hint={`At least ${MIN_REMOTE_PASSWORD_LENGTH} characters.`}>
-                          <InputGroup size="sm">
-                            <InputGroup.Field
-                              type="password"
-                              placeholder={config?.hasPassword ? 'Change password...' : 'Set password...'}
-                              value={newPassword}
-                              onChange={(e) => onSetNewPassword(e.target.value)}
-                              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onSetPassword() /* not while an IME word is being confirmed */}
-                              aria-label="Remote access password"
-                              disabled={hostOnly}
-                            />
-                            {/* A text box's own action is a small filled button inside it. */}
-                            <Button
-                              size="sm"
-                              onClick={onSetPassword}
-                              disabled={hostOnly || !newPassword.trim() || passwordStatus === 'saving'}
-                            >
-                              {passwordStatus === 'saved' ? '✓' : passwordStatus === 'saving' ? '...' : 'Set'}
-                            </Button>
-                          </InputGroup>
+                          <RemotePasswordFields
+                            value={newPassword}
+                            confirm={confirmPassword}
+                            onValue={onSetNewPassword}
+                            onConfirm={onSetConfirmPassword}
+                            onSave={onSetPassword}
+                            status={passwordStatus}
+                            hasPassword={!!config?.hasPassword}
+                            hostOnly={hostOnly}
+                          />
                           {/* "Saved", not "Set": the button already says Set. */}
                           {config?.hasPassword && (
                             <p className="text-3xs text-fg-muted">Saved</p>
@@ -285,22 +312,30 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                               label: opt.label,
                             }))}
                           />
+                          {/* Otherwise first learned when the phone cannot reach the computer. */}
+                          <p className="text-3xs text-fg-muted mt-1">Your phone can&apos;t reach a sleeping computer.</p>
                           {saveNotices.keepAwake}
                         </div>
                       </div>
                     </section>
 
                     {/* Add device needs Tailscale running, else there is no url. */}
-                    {tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword && (
+                    {/* With no device yet, the Status card's button above already turns it on. */}
+                    {canPair && (listening || hasClients) && (
                       <Button
-                        onClick={() => { onSetShowAddDevice(!showAddDevice); setJustOpenedAddDevice(!showAddDevice); }}
+                        onClick={async () => {
+                          const next = !listening || !showAddDevice;
+                          onSetShowAddDevice(next);
+                          if (!listening) await onTurnOn();
+                          setJustOpenedAddDevice(next);
+                        }}
                         variant="secondary"
                         className="w-full py-2"
                       >
                         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                           <path strokeLinecap="round" strokeLinejoin="round" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
                         </svg>
-                        Add device
+                        {config?.enabled ? 'Add device' : 'Turn on and add device'}
                       </Button>
                     )}
 
@@ -336,10 +371,11 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             />
                           ))}
                         </div>
+                        {saveNotices.unpair}
                       </section>
                     )}
 
-                    {showAddDevice && tailscale?.url && (
+                    {showAddDevice && listening && tailscale?.url && (
                       <section ref={addDeviceRef} className={`${CARD_LEVEL_1} p-3`}>
                         <div className="flex items-center justify-between mb-2">
                           <h3 className="text-xs font-medium text-fg-2">Add device</h3>
@@ -398,7 +434,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             onClick={onRunSetup}
                             disabled={setupStatus === 'installing' || setupStatus === 'authenticating'}
                           >
-                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : 'Install Tailscale'}
+                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : tailscale?.canInstall === false ? 'How to install Tailscale' : 'Install Tailscale'}
                           </Button>
                         </div>
                       )}
@@ -414,12 +450,27 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
 
 // The connect instructions, the QR code and Copy link: the same block after setup and under Add device.
 function ConnectQr({ url, prompt, copied, onCopyLink, small }: { url: string; prompt: string; copied: boolean; onCopyLink: () => void; small?: boolean }) {
+  // One code on screen at a time, so the camera cannot pick up the wrong one.
+  const [getting, setGetting] = useState(false);
   return (
     <>
       {/* Tailscale must also be installed and running on the receiving device. */}
-      <Callout tone="warning" title="Before scanning:" className="mb-2">
+      <Callout tone="warning" title="Before scanning:" className="mb-2" actions={
+        <Button variant="secondary" size="sm" onClick={() => setGetting((g) => !g)}>
+          {getting ? 'Back to the connect code' : 'Get Tailscale on your phone'}
+        </Button>
+      }>
         Download Tailscale on your other device, sign in to the same account, and make sure it&apos;s running. The page won&apos;t load without it.
       </Callout>
+      {getting ? (
+        <>
+          <p className="text-3xs text-fg-muted mb-2">Scan with your phone&apos;s camera to get Tailscale:</p>
+          <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto">
+            <QRCodeSVG value={TAILSCALE_DOWNLOAD} size={140} />
+          </div>
+          <p className="text-3xs text-fg-muted mt-2 text-center font-mono">{TAILSCALE_DOWNLOAD}</p>
+        </>
+      ) : (<>
       <p className="text-3xs text-fg-muted mb-2">{prompt}</p>
       <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto">
         <QRCodeSVG value={url} size={140} />
@@ -428,6 +479,7 @@ function ConnectQr({ url, prompt, copied, onCopyLink, small }: { url: string; pr
       <Button variant="secondary" size={small ? 'sm' : undefined} onClick={onCopyLink} className="w-full mt-2">
         {copied ? 'Copied!' : 'Copy link'}
       </Button>
+      </>)}
     </>
   );
 }

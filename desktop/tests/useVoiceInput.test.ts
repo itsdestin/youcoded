@@ -98,6 +98,23 @@ describe('useVoiceInput — readiness composition (desktop only)', () => {
     expect(result.current.readiness).toEqual({ state: 'unavailable', reason: NO_DEVICE });
   });
 
+  it('plugging a microphone in wakes the mic by itself', async () => {
+    let kinds = ['audiooutput'];
+    let changed: (() => void) | undefined;
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      enumerateDevices: async () => kinds.map((kind, i) => ({ kind, deviceId: `d${i}`, label: '', groupId: 'g' })),
+      addEventListener: (_type: string, cb: () => void) => { changed = cb; }, removeEventListener: () => {},
+    } });
+    installBridge({ desktop: true, status: READY });
+    const { result } = mount();
+    await settle();
+    expect(result.current.readiness?.state).toBe('unavailable');
+    kinds = ['audiooutput', 'audioinput'];
+    await act(async () => { changed!(); });
+    await settle();
+    expect(result.current.readiness).toEqual(READY);
+  });
+
   it('a working microphone lets the host answer stand', async () => {
     installBridge({ desktop: true, status: { state: 'needs-download', engine: 'Parakeet', sizeMb: 639 }, access: 'granted' });
     const { result } = mount();
@@ -221,6 +238,8 @@ describe('useVoiceInput — who opens the microphone', () => {
     const weird = new Error('Could not start audio source');
     weird.name = 'NotReadableError';
     cap.open.mockRejectedValueOnce(weird);
+    // Each press that could not open the mic is counted, so the button shows the card again.
+    expect(result.current.refused).toBe(1);
     await act(async () => { await result.current.start(); });
     const r = result.current.readiness as { state: string; reason: string };
     expect(r.state).toBe('unavailable');

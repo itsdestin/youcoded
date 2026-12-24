@@ -68,6 +68,19 @@ describe('TtsService as the YouCoded basic voice', () => {
   });
 });
 
+describe('TtsService download cancel', () => {
+  it('stops the download and offers it again', async () => {
+    const t = build({ installed: false });
+    let signal: AbortSignal | undefined;
+    (t.svc as any).d.assets.installFileSet = (_x: any, _on: any, s: AbortSignal) => new Promise<void>((_res, rej) => { signal = s; s.addEventListener('abort', () => rej(s.reason)); });
+    const running = t.svc.download(1);
+    t.svc.cancelDownload('en');
+    expect(await running).toEqual({ ok: true });
+    expect(signal!.aborted).toBe(true);
+    expect(t.svc.voiceState()).toEqual({ state: 'needs-download', sizeMb: 64 });
+  });
+});
+
 describe('TtsService in other languages', () => {
   it('sends the language and that voice\'s own speaker number', async () => {
     const t = build();
@@ -220,6 +233,15 @@ describe('TtsService', () => {
     expect(t.pushed).toContainEqual([1, { type: 'done', readId: 'r1' }]);
   });
 
+  it('a window that asks for the status during a download gets its progress too', async () => {
+    const t = build({ installed: false });
+    const done = t.svc.download(1);
+    t.svc.watch(2);
+    t.progress()({ phase: 'downloading', receivedBytes: 1, totalBytes: 2, percent: 50 });
+    expect(t.pushed.filter(([id]) => id === 2).map(([, e]) => e)).toContainEqual({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 50 } });
+    t.finish();
+    await done;
+  });
   it('download progress goes to every window that is waiting for it', async () => {
     const t = build({ installed: false });
     const a = t.svc.download(1);

@@ -228,8 +228,10 @@ export class OpenRouterSignIn {
     this.lastOutcome = outcome;
     this.clearTimer(round.timer);
     try { round.listener.close(); } catch { /* already closed */ }
+    // Cancelled is said apart, or a window that did not press Cancel reads idle as success.
     this.status_ =
-      outcome === 'signed-in' || outcome === 'cancelled' ? { state: 'idle' }
+      outcome === 'signed-in' ? { state: 'idle' }
+      : outcome === 'cancelled' ? { state: 'idle', cancelled: true }
       : outcome === 'timed-out' ? { state: 'failed', message: 'Sign-in timed out. Try again when you are ready.' }
       : { state: 'failed', message: outcome.error };
     for (const w of round.waiters) w(outcome);

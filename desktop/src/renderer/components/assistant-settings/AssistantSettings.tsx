@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGuideReset } from '../guide/guide-events';
 import { useScrollFade } from '../../hooks/useScrollFade';
 import SettingsExplainer, { InfoIconButton } from '../SettingsExplainer';
-import { AnchorTip, Dialog, SettingRow } from '../ui';
+import { AnchorTip, Button, Dialog, SettingRow } from '../ui';
+import { UnsavedTextContext } from './unsaved-text';
+import { forgetSpecialistForm } from '../SpecialistsSection';
 import { PAGES, type AssistantDefaults, type DefaultsUpdate, type PageDef, type PageId } from './pages';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useEscClose } from '../../hooks/use-esc-close';
 import { browserSupported } from '../../state/browser-store';
 import { deviceNoun } from '../../platform';
 import { Tooltip } from '../ui';
@@ -106,6 +109,12 @@ export default function AssistantSettingsRow({
   const [narrowPage, setNarrowPage] = useState<PageId | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const narrow = usePanelFold();
+  // Forms holding unsaved typing, and where someone asked to go while one did ('list' is the phone's page list).
+  const unsaved = useRef(new Set<string>());
+  const reportUnsaved = useCallback((id: string, on: boolean) => {
+    if (on) unsaved.current.add(id); else unsaved.current.delete(id);
+  }, []);
+  const [held, setHeld] = useState<PageId | 'list' | null>(null);
   // Photo-only: `shoot` opens the panel or a page by id; a hidden page never shows its mark, so
   // the shot fails rather than photographing General.
   useScreenOpen('settings/assistant', (sub) => {
@@ -121,23 +130,33 @@ export default function AssistantSettingsRow({
     [nativeSupported, hasBrowser],
   );
 
-  useEffect(() => {
-    if (autoOpen && !open) {
-      const target = autoOpenPage && pages.some((p) => p.id === autoOpenPage) ? autoOpenPage : 'general';
-      setPage(target);
-      setNarrowPage(target);
-      setOpen(true);
-      onAutoOpenHandled?.();
-    }
-  }, [autoOpen, autoOpenPage, open, pages, onAutoOpenHandled]);
-
-  useEffect(() => { if (!open) { setShowInfo(false); setNarrowPage(null); } }, [open]);
+  useEffect(() => { if (!open) { setShowInfo(false); setNarrowPage(null); setHeld(null); } }, [open]);
 
   const attention = useAttention(open);
   const current: PageDef = pages.find((p) => p.id === (narrow ? narrowPage : page)) ?? pages[0];
   const showingList = narrow && narrowPage === null;
 
-  const goTo = (id: PageId) => { setPage(id); setNarrowPage(id); setShowInfo(false); };
+  const move = (to: PageId | 'list') => {
+    if (to === 'list') { setNarrowPage(null); return; }
+    setPage(to); setNarrowPage(to); setShowInfo(false);
+  };
+  // Leaving a page unmounts its half-typed form, so ask first.
+  const goTo = (to: PageId | 'list') => {
+    if (unsaved.current.size > 0 && to !== current.id) setHeld(to);
+    else move(to);
+  };
+
+  // Also while open: this window's own model lists ask by the same flag ("Add an API key"), and a flag left
+  // pending would reopen the window after it is closed.
+  useEffect(() => {
+    if (!autoOpen) return;
+    const target = autoOpenPage && pages.some((p) => p.id === autoOpenPage) ? autoOpenPage : 'general';
+    onAutoOpenHandled?.();
+    const asks = unsaved.current.size > 0 && target !== current.id;
+    goTo(target);
+    if (!asks) setOpen(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- goTo only calls state setters
+  }, [autoOpen, autoOpenPage, pages, onAutoOpenHandled, current.id]);
   const ctx = {
     defaults,
     onDefaultsChange,
@@ -149,7 +168,9 @@ export default function AssistantSettingsRow({
 
   // The back arrow appears only after navigating within the dialog.
   const title = showInfo ? `About ${current.label}` : narrow && !showingList ? current.label : 'Assistant settings';
-  const onBack = showInfo ? () => setShowInfo(false) : narrow && !showingList ? () => setNarrowPage(null) : undefined;
+  const onBack = showInfo ? () => setShowInfo(false) : narrow && !showingList ? () => goTo('list') : undefined;
+  // Escape and Android Back step back one level too; only at the top level do they close the window.
+  useEscClose(open && !!onBack, () => onBack?.());
 
   return (
     <>
@@ -162,7 +183,7 @@ export default function AssistantSettingsRow({
         }
         title="Assistant settings"
         // A fixed line: the row describes the panel, not the current model.
-        description="Models, permissions, defaults"
+        description="Models, permissions, connections"
         accessory={attention.size > 0 ? <AttentionDot label="A provider needs attention" /> : undefined}
         onClick={() => setOpen(true)}
       />
@@ -181,6 +202,7 @@ export default function AssistantSettingsRow({
         // same fade.
         scrollBody={false}
       >
+        <UnsavedTextContext.Provider value={reportUnsaved}>
         {showInfo ? (
           <ExplainerBody intro={current.explainer!.intro} sections={current.explainer!.sections} />
         ) : narrow ? (
@@ -199,7 +221,21 @@ export default function AssistantSettingsRow({
             <PageBody page={current} ctx={ctx} attention={attention} onInfo={current.explainer ? () => setShowInfo(true) : undefined} />
           </div>
         )}
+        </UnsavedTextContext.Provider>
       </Dialog>
+
+      {held && (
+        <Dialog noScreen="opens over a half-typed form when a link would leave its page" open layer={3} size="prompt"
+          title="Discard your changes?" onClose={() => setHeld(null)}
+          footer={(
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" size="md" onClick={() => setHeld(null)}>Keep editing</Button>
+              <Button variant="danger" size="md" onClick={() => { if (current.id === 'specialists') forgetSpecialistForm(); move(held); setHeld(null); }}>Discard</Button>
+            </div>
+          )}>
+          <p className="text-xs text-fg-2">What you typed here has not been saved.</p>
+        </Dialog>
+      )}
     </>
   );
 }

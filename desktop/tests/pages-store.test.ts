@@ -1,13 +1,14 @@
 // The store behind window.claude.pages: ids match across devices, conflict copies fold (data by
 // savedAt, html remote-wins), main enforces the pin and data caps, a folder without a document is
 // not a page.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PagesStore, isUnderPagesDir, slugFromId } from '../src/main/pages/pages-store';
 import { MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID } from '../src/shared/pages-types';
+import { AUTOMATIONS_PAGE_ID } from '../src/shared/automation-types';
 
 let root: string;
 let personal: string;
@@ -35,7 +36,82 @@ beforeEach(() => {
 });
 afterEach(() => { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
 
+// Opening a page used to list the whole library (every page's files) to build one summary.
+describe('the cost of a page', () => {
+  it('opening one page reads no other page', async () => {
+    await writePage(personal, 'one');
+    await writePage(personal, 'two');
+    await writePage(project, 'three');
+    await store.list();
+    const read = vi.spyOn(fs, 'readFile');
+    const loaded = await store.get('personal:one');
+    const touched = read.mock.calls.map((c) => String(c[0])).filter((f) => /[\\/]Pages[\\/](two|three)[\\/]/.test(f));
+    read.mockRestore();
+    expect(loaded.ok && loaded.page.name).toBe('one');
+    expect(touched).toEqual([]);
+  });
+
+  it('reading only the saved data does not read the page itself', async () => {
+    await writePage(personal, 'one', { html: '<p>a large page</p>' });
+    await store.list();
+    await store.setData('personal:one', { n: 1 });
+    const read = vi.spyOn(fs, 'readFile');
+    const answer = await store.getData('personal:one');
+    const touched = read.mock.calls.map((c) => String(c[0])).filter((f) => f.endsWith('page.html') || f.endsWith('page.json'));
+    read.mockRestore();
+    expect(answer).toEqual({ ok: true, page: { data: { n: 1 } } });
+    expect(touched).toEqual([]);
+    expect(await store.getData('personal:gone')).toMatchObject({ ok: false, failure: { kind: 'missing' } });
+  });
+});
+
 describe('listing', () => {
+  // A half-swapped page (an update cut short) must not be listed while its repair is still running, by anyone.
+  it('a second listing waits for a page’s repair instead of reading it half-done', async () => {
+    await writePage(personal, 'mid', { name: 'Half swapped' });
+    let finish!: () => void;
+    const repaired = new Promise<void>((resolve) => { finish = resolve; });
+    const started = vi.fn();
+    const slow = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+      recoverSwap: async (_id, dir) => {
+        started();
+        await repaired;
+        await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Repaired' }));
+      },
+    });
+    const first = slow.list();
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    const second = slow.list();
+    setTimeout(finish, 100);
+    expect((await second).map((p) => p.name)).toEqual(['Repaired']);
+    expect((await first).map((p) => p.name)).toEqual(['Repaired']);
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
+  it('opening a page during its repair gets the repaired page, not the half-swapped one', async () => {
+    await writePage(personal, 'mid', { html: '<p>half</p>' });
+    let finish!: () => void;
+    const repaired = new Promise<void>((resolve) => { finish = resolve; });
+    let repairing = false;
+    const slow: PagesStore = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [], deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+      recoverSwap: async (id, dir) => {
+        repairing = true;
+        expect(await slow.pageDir(id)).toBe(dir); // the repair finds its own page without waiting on itself
+        await repaired;
+        await fs.writeFile(path.join(dir, 'page.html'), '<p>repaired</p>');
+      },
+    });
+    const listing = slow.list();
+    await vi.waitFor(() => expect(repairing).toBe(true));
+    const opening = slow.get('personal:mid');
+    setTimeout(finish, 100);
+    const opened = await opening;
+    expect(opened.ok && opened.page.html).toBe('<p>repaired</p>');
+    await listing;
+  });
+
   it('carries only validated custom icon geometry through summaries and documents', async () => {
     const customIcon = { version: 1, paths: ['M2 2 L10 10 Z'], color: 'red', title: 'authored' };
     await writePage(personal, 'custom', { icon: 'timer', customIcon });
@@ -229,6 +305,54 @@ describe('data', () => {
   });
 });
 
+describe('pages that cannot be read, or would be read twice', () => {
+  it('lists a personal page once when the Personal folder is also indexed as a project', async () => {
+    await writePage(personal, 'mood');
+    const both = new PagesStore({
+      personalRoot: () => personal, listProjects: async () => [{ name: 'Personal', path: personal + path.sep }],
+      deviceId: () => 'dev-1', localFallbackDir: () => path.join(root, 'local'),
+    });
+    expect((await both.list()).map((p) => p.id)).toEqual(['personal:mood']);
+  });
+
+  it('does not open a page on damaged saved data, leaves the file, and opens it empty only after a save says so', async () => {
+    const dir = await writePage(personal, 'habits');
+    await fs.writeFile(path.join(dir, 'data.json'), '{"savedAt":"2026-01-01","data":{"days":41}');
+    expect(await store.get('personal:habits')).toMatchObject({ ok: false, failure: { kind: 'damaged-data' } });
+    expect(await store.getData('personal:habits')).toMatchObject({ ok: false, failure: { kind: 'damaged-data' } });
+    expect(await fs.readFile(path.join(dir, 'data.json'), 'utf8')).toContain('"days":41');
+    expect(await store.setData('personal:habits', null)).toMatchObject({ ok: true });
+    const opened = await store.get('personal:habits');
+    expect(opened.ok && opened.page.data).toBeNull();
+    const kept = (await fs.readdir(path.join(root, 'local'), { recursive: true })).find((n) => n.includes('data.json.damaged-'))!;
+    expect(await fs.readFile(path.join(root, 'local', kept), 'utf8')).toContain('"days":41');
+  });
+
+  it('keeps a page with a damaged page.json in the list, under its name, and will not open it', async () => {
+    const dir = await writePage(personal, 'recipes');
+    await fs.writeFile(path.join(dir, 'page.json'), '{"name":"Recipe box",,"icon":"list"}');
+    const listed = await store.list();
+    expect(listed).toMatchObject([{ id: 'personal:recipes', name: 'Recipe box', broken: true }]);
+    expect(listed[0].connections).toBeUndefined();
+    expect(store.lastListPossiblyIncomplete).toBe(true);
+    expect(await store.get('personal:recipes')).toMatchObject({ ok: false, failure: { kind: 'broken' } });
+  });
+
+  it('counts the connection lines it could not read', async () => {
+    const dir = await writePage(personal, 'typo');
+    await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Typo', connections: [{ id: 'a', kind: 'new-session' }] }));
+    expect((await store.list())[0]).toMatchObject({ unreadLines: 1 });
+  });
+
+  it('does not call lines unreadable when they were read and refused together', async () => {
+    const dir = await writePage(personal, 'combo');
+    await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({ name: 'Combo', connections: [{ id: 'g', kind: 'open' }, { id: 'y', kind: 'youcoded' }] }));
+    const page = (await store.list())[0];
+    expect(page.connections).toBeUndefined();
+    expect(page.unreadLines).toBeUndefined();
+  });
+});
+
 describe('helpers', () => {
   it('slugFromId and isUnderPagesDir', () => {
     expect(slugFromId('project:my-app:week-planner')).toBe('week-planner');
@@ -267,5 +391,23 @@ describe('the built-in Office page', () => {
   it('cannot be pinned where the add-on is missing', async () => {
     await withOffice(false).setPinned(OFFICE_PAGE_ID, true);
     expect((await withOffice(true).list()).find((p) => p.id === OFFICE_PAGE_ID)!.pinned).toBe(false);
+  });
+});
+
+// The Automations screen is only reachable through this list: the app's own page, on every computer, with no folder.
+describe('the built-in Automations page', () => {
+  it('is listed and pins like any page', async () => {
+    // As the app wires it (ipc-handlers.ts): the store is given the automations to tell about a deleted page.
+    const store = new PagesStore({
+      personalRoot: () => personal,
+      listProjects: async () => [],
+      deviceId: () => 'dev-1',
+      localFallbackDir: () => path.join(root, 'local'),
+      automationsListed: true,
+    });
+    expect((await store.list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)).toMatchObject({ name: 'Automations', home: { kind: 'builtin' }, pinned: false });
+    expect((await store.setPinned(AUTOMATIONS_PAGE_ID, true)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);
+    expect((await store.list()).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(true);
+    expect((await store.setPinned(AUTOMATIONS_PAGE_ID, false)).find((p) => p.id === AUTOMATIONS_PAGE_ID)!.pinned).toBe(false);
   });
 });

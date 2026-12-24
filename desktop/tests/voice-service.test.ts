@@ -153,6 +153,27 @@ describe('desktop speech worker host wiring', () => {
   });
 });
 
+describe('a second window while the engine downloads', () => {
+  it('sees the same progress and the ready at the end, whether it pressed Download or only asked', async () => {
+    const h = harness({ installed: false, alive: [1, 2, 3] });
+    let report!: (p: { phase: 'downloading'; percent: number; receivedBytes: number; totalBytes: number } | { phase: 'ready' }) => void;
+    let finish!: () => void;
+    (h.service as any).deps.assets.install = (on: typeof report) => new Promise<void>((res) => { report = on; finish = res; });
+    const first = h.service.download(1);
+    const second = h.service.download(2);
+    h.service.status(3);
+    report({ phase: 'downloading', percent: 40, receivedBytes: 4, totalBytes: 10 });
+    report({ phase: 'ready' });
+    finish();
+    await Promise.all([first, second]);
+    for (const win of [1, 2, 3]) {
+      const states = h.events.filter((e) => e.to === win && e.event.type === 'readiness').map((e) => (e.event as any).readiness);
+      expect(states.map((r) => r.percent), `window ${win}`).toContain(40);
+      expect(states.at(-1).state, `window ${win}`).toBe('ready');
+    }
+  });
+});
+
 describe('voice-service: exactly one ending per start', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
@@ -427,6 +448,45 @@ describe('voice-service: exactly one ending per start', () => {
     const ends = h.endings();
     expect(ends).toHaveLength(1);
     expect((ends[0] as { message: string }).message).toContain('did not return your words');
+  });
+
+  it('7f. each pass of a long finish gets the words clock afresh', async () => {
+    const h = harness();
+    await h.service.start(1);
+    h.worker.say({ type: 'ready' });
+    h.service.stop();
+    for (let i = 0; i < 10; i++) { // 30 s in all, past one words clock
+      h.worker.say({ type: 'pass-begin', segmentSeconds: 15 });
+      vi.advanceTimersByTime(3_000);
+      h.worker.say({ type: 'pass-end', segmentSeconds: 15, ms: 3_000 });
+    }
+    expect(h.endings()).toEqual([]);
+    h.worker.say({ type: 'final', text: 'all of it' });
+    expect(h.endings()).toEqual([{ type: 'final', text: 'all of it' }]);
+  });
+
+  it('7g. a load failure on damaged files sends the download card back', async () => {
+    const h = harness();
+    const assets = (h.service as any).deps.assets;
+    const removeIfDamaged = vi.fn(async () => { assets.installed = () => null; return true; });
+    assets.removeIfDamaged = removeIfDamaged;
+    await h.service.start(1);
+    h.worker.say({ type: 'error', stage: 'load', message: 'bad model' });
+    await vi.waitFor(() => expect(h.events.some((e: any) => e.event.type === 'readiness' && e.event.readiness.state === 'needs-download')).toBe(true));
+    expect(removeIfDamaged).toHaveBeenCalledTimes(1);
+  });
+
+  it('7h. Cancel stops the download and puts the download card back, without an error', async () => {
+    const h = harness({ installed: false });
+    const assets = (h.service as any).deps.assets;
+    let report!: (p: any) => void;
+    assets.install = vi.fn((on: any, signal: AbortSignal) => new Promise((_res, rej) => { report = on; signal.addEventListener('abort', () => rej(signal.reason)); }));
+    const running = h.service.download(1);
+    report({ phase: 'downloading', receivedBytes: 1, totalBytes: 10, percent: 10 });
+    h.service.cancelDownload();
+    await expect(running).resolves.toBeUndefined();
+    report({ phase: 'downloading', receivedBytes: 2, totalBytes: 10, percent: 20 }); // a late slice must not bring the bar back
+    expect(h.service.status().state).toBe('needs-download');
   });
 
   it('8. a second window is refused, with a reason a person can act on', async () => {

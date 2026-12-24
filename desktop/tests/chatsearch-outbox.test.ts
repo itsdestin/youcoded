@@ -379,6 +379,22 @@ describe('liveOpts / drainSerialized (dev-instance gate, as actually wired)', ()
   });
 });
 
+describe('drainSerialized after a failed pass', () => {
+  const sandboxOutbox = outboxDir(os.homedir());
+  afterEach(() => { vi.restoreAllMocks(); fs.rmSync(sandboxOutbox, { recursive: true, force: true }); });
+
+  it('still takes a request that arrived while the failing pass ran', async () => {
+    delete process.env.YOUCODED_PROFILE; // not a dev instance — the request must actually drain
+    fs.mkdirSync(sandboxOutbox, { recursive: true });
+    vi.spyOn(fs, 'readdirSync').mockImplementationOnce(() => { throw new Error('EIO'); });
+    const first = drainSerialized();
+    fs.writeFileSync(path.join(sandboxOutbox, 'ffffffff-2222-3333-4444-555555555555.json'),
+      JSON.stringify(req([{ op: 'flag', targets: [{ provider: 'claude', id: 'c1' }], flag: 'complete', value: true }])));
+    await Promise.all([first, drainSerialized()]);
+    expect(flagCalls).toEqual([['c1', 'complete', true]]);
+  });
+});
+
 // The sweeps run at start and hourly; the 5 s poll exists only where the watch cannot be trusted
 // (Windows) or could not be attached.
 describe('startOutboxDrain timers', () => {

@@ -1,15 +1,21 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { useUpdates } from '../state/updates-store';
+import UpdateCount from './marketplace/UpdateCount';
 import { announceFailed } from '../utils/announce';
 import { memoWhileClosed } from './memo-while-closed';
 import type { SkillEntry, CommandEntry } from '../../shared/types';
 import SkillCard from './SkillCard';
+import { withStoreNames } from './marketplace/store-names';
+import { askToMakeSkill } from './marketplace/ask-assistant';
 import { useSkills } from '../state/skill-context';
+import { useSessionSelector } from '../state/chat-context';
+import type { SessionChatState, SessionContextSkill } from '../state/chat-types';
 import { useMarketplace } from '../state/marketplace-context';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useDrawerResize } from '../hooks/useDrawerResize';
 import { useEscClose } from '../hooks/use-esc-close';
 import { CARD_LEVEL_1, EmptyState, ErrorState, FilterChip, SectionLabel } from './ui';
-import { useDrawerFilter, type DrawerFilterStore } from '../state/drawer-filter-store';
+import { useDrawerFilter, type DrawerFilterStore, type DrawerKey } from '../state/drawer-filter-store';
 import { ScreenMark } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
@@ -40,11 +46,42 @@ interface Props {
   onOpenMarketplaceDetail?: (pluginId: string) => void;
 }
 
+const NO_MATCH = 3;
+/** How well what was typed after "/" matches one of an entry's names: 0 the whole name, 1 its start, 2 inside it. */
+function nameRank(query: string, names: string[]): number {
+  const q = query.toLowerCase();
+  return Math.min(NO_MATCH, ...names.map((raw) => {
+    const n = raw.toLowerCase().replace(/^\//, '');
+    return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : NO_MATCH;
+  }));
+}
+/** A skill's shown name, its "/" name (after "plugin:"), and the command its prompt starts with. */
+function skillNames(s: SkillEntry): string[] {
+  const slash = s.prompt?.startsWith('/') ? [s.prompt.split(/\s/)[0]] : [];
+  return [s.displayName, s.id.slice(s.id.lastIndexOf(':') + 1), ...slash];
+}
+
 const categoryChips = ['personal', 'work', 'development', 'admin', 'other'] as const;
 type CategoryChip = typeof categoryChips[number];
 
+const contextOf = (s: SessionChatState) => s.sessionContext;
+
+/** Installed skills plus this chat's `.claude/skills`, which run as /name. */
+function withProjectSkills(installed: SkillEntry[], inChat: SessionContextSkill[] | null | undefined): SkillEntry[] {
+  const own = (inChat ?? []).filter((s) => s.scope === 'project').map((s): SkillEntry => ({
+    id: s.id, displayName: s.label.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '), description: s.description ?? '',
+    category: 'other', prompt: `/${s.id}`, source: 'project', type: 'plugin', visibility: 'private',
+  }));
+  // A project skill replaces an installed one of the same name: it is what /name runs here.
+  return own.length ? [...own, ...installed.filter((s) => !own.some((o) => o.id === s.id))] : installed;
+}
+
 function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectCommand, provider, sessionId, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
-  const { drawerSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
+  const updates = useUpdates();
+  const { drawerSkills: installedSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
+  // The open chat's project skills come with what the chat was given at start: the installed list is global.
+  const context = useSessionSelector(sessionId ?? null, contextOf, null);
+  const listed = useMemo(() => withProjectSkills(installedSkills, context?.skills), [installedSkills, context]);
   // WHY the agent's own list replaces ours for Antigravity: Claude Code's and YouCoded's commands do not exist in an agy chat, and the agent
   // advertises exactly which ones it runs (available_commands_update). Skills stay (they are plain prompts the chat can send).
   const agySide = useAgySide(provider === 'antigravity' ? sessionId ?? null : null);
@@ -62,6 +99,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   // it asks the marketplace to load (audit W16); the plugin-name badges fill
   // in a beat after the first open.
   const mp = useMarketplace(open);
+  const drawerSkills = useMemo(() => withStoreNames(listed, mp.skillEntries), [listed, mp.skillEntries]);
   const externalFilter = useDrawerFilter(filterStore); // InputBar's text after "/"
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryChip | null>(null);
@@ -133,6 +171,48 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [drawerCommands, effectiveQuery, isSearching, provider]);
 
+  // "/" alone: the person's commands (their own and their plugins'), not the long built-in list.
+  const bareCommands = useMemo(() => (!searchMode || isSearching || categoryFilter || favoritesOnly ? [] : drawerCommands
+    .filter((c) => c.source === 'filesystem' && commandOfferedIn(c, provider))
+    .sort((a, b) => a.name.localeCompare(b.name))), [drawerCommands, searchMode, isSearching, categoryFilter, favoritesOnly, provider]);
+
+  // Arrows, Enter and Tab typed in the message box work this list (InputBar hands them over through filterStore).
+  // The best NAME match is outlined and Tab takes it; typing arguments (a space) is not choosing. Enter takes a match
+  // only after the arrows moved the outline: Claude Code has commands this list does not know (/plan), so anything
+  // typed may be a command of its own and must be sent as typed.
+  const [moved, setMoved] = useState<{ query: string; index: number } | null>(null);
+  const choosing = searchMode && isSearching && !/\s/.test(effectiveQuery);
+  const pickable = choosing ? [
+    ...searchFiltered.filter((s) => !skillUnavailableReason(s, provider)).map((s) => ({ id: s.id, pick: () => onSelect(s), rank: nameRank(effectiveQuery, skillNames(s)) })),
+    ...commandSearchFiltered.filter((c) => c.clickable).map((c) => ({ id: `cmd:${c.name}`, pick: () => onSelectCommand(c), rank: nameRank(effectiveQuery, [c.name]) })),
+  ] : [];
+  const bestRank = Math.min(...pickable.map((p) => p.rank), NO_MATCH);
+  const chosen = moved && moved.query === effectiveQuery ? moved.index
+    : bestRank === NO_MATCH ? -1 : pickable.findIndex((p) => p.rank === bestRank);
+  const highlightedId = pickable[chosen]?.id;
+
+  const onKeyRef = useRef<(k: DrawerKey) => boolean>(() => false);
+  onKeyRef.current = (k) => {
+    const n = pickable.length;
+    if (n === 0) return false;
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      const index = k === 'ArrowDown' ? (chosen + 1) % n : chosen <= 0 ? n - 1 : chosen - 1;
+      setMoved({ query: effectiveQuery, index });
+      return true;
+    }
+    if (chosen < 0 || (k === 'Enter' && moved?.query !== effectiveQuery)) return false;
+    pickable[chosen].pick();
+    return true;
+  };
+  useEffect(() => {
+    if (!open || !searchMode || !filterStore) return;
+    return filterStore.onKey((k) => onKeyRef.current(k));
+  }, [open, searchMode, filterStore]);
+  useEffect(() => { if (!open) setMoved(null); }, [open]);
+  useEffect(() => {
+    if (highlightedId) scrollRef.current?.querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlightedId, scrollRef]);
+
   // Browse mode: apply category chip filter, then split into favorites / others.
   const categoryFiltered = useMemo(() => {
     if (!categoryFilter) return drawerSkills;
@@ -159,6 +239,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   const showFavs = favsSorted.length > 0;
   const addSkillsIn: 'others' | 'favorites' | null = showOthers ? 'others' : showFavs ? 'favorites' : null;
   const openMarketplace = () => { onClose(); onOpenMarketplace(); };
+  const makeOwn = () => { onClose(); askToMakeSkill(); };
+  const addCards = <><MakeOwnCard onClick={makeOwn} /><AddSkillsCard onClick={openMarketplace} /></>;
 
   // Render a slash-command card in search results. Unclickable CC built-ins
   // show greyed-out with a "run in terminal view" style disabledReason.
@@ -170,9 +252,10 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           type="button"
           onClick={clickable ? () => onSelectCommand(entry) : undefined}
           disabled={!clickable}
+          aria-current={highlightedId === `cmd:${entry.name}` || undefined}
           // Command cards share the grid with SkillCard, so keep the same surface (CARD_LEVEL_1) or the grid splits
           // into two card species.
-          className={`${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          className={`${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${highlightedId === `cmd:${entry.name}` ? 'ring-2 ring-accent ' : ''}${
             clickable
               ? 'card-interactive cursor-pointer'
               : 'opacity-50 cursor-not-allowed'
@@ -217,6 +300,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
         favorite={{ filled: isFav, onToggle: () => { void setFavorite(favId, !isFav).catch((e) => announceFailed('change your favorites', e)); } }}
         pluginBadge={pluginBadge}
         unavailable={skillUnavailableReason(skill, provider)}
+        highlighted={highlightedId === skill.id}
       />
     );
   };
@@ -250,6 +334,8 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           tests/drawer-card-glass.test.ts. */}
       <div
         ref={resize.drawerRef}
+        // Closed, it is only slid off screen: inert keeps its buttons out of the Tab order.
+        inert={!open}
         className={`command-drawer fixed bottom-0 left-0 right-0 z-50 flex flex-col bg-panel border-t border-edge-dim rounded-t-xl overflow-hidden transition-transform duration-300 ease-out`}
         // A set height, not a 45vh cap: it opens at 70%, the handle moves it, and the box keeps its height when
         // few skills are listed. Laid out at FULL height and slid down (useDrawerResize.ts).
@@ -321,8 +407,9 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
             <Tooltip text="Open marketplace">
               <button
                 onClick={() => { onClose(); onOpenMarketplace(); }}
-                className="shrink-0 p-1 rounded-sm hover:bg-inset text-fg-muted hover:text-fg transition-colors"
+                className="relative shrink-0 p-1 rounded-sm hover:bg-inset text-fg-muted hover:text-fg transition-colors"
               >
+                <UpdateCount count={updates.length} />
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
                 </svg>
@@ -345,7 +432,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
           // WHY: the drawer's bottom `hiddenPx` is below the screen (it slides rather than resizing), so the list is
           // padded by that much to end on screen, and its fade ends at the screen's edge. While a drag reveals more,
           // the fade's strip is dropped so the cards coming into view are not hidden under it until the finger lifts.
-          style={{ paddingBottom: resize.hiddenPx, ['--scroll-mask-under' as string]: `${resize.dragging ? 0 : resize.hiddenPx}px` }}
+          style={{ paddingBottom: resize.hiddenPx, scrollPaddingBottom: resize.hiddenPx, ['--scroll-mask-under' as string]: `${resize.dragging ? 0 : resize.hiddenPx}px` }}
         >
           <div className="pb-4">
           {isSearching ? (
@@ -353,7 +440,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
             <div className="px-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
               {searchFiltered.map(renderSkillCard)}
               {commandSearchFiltered.map(renderCommandCard)}
-              <AddSkillsCard onClick={openMarketplace} />
+              {addCards}
             </div>
           ) : (
             // Browse mode: sticky category chip row + two flat sections
@@ -380,6 +467,20 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                 </FilterChip>
               </div>
 
+              {/* Skills from elsewhere (this project's) can be listed while the installed ones failed to load. */}
+              {loadError && drawerSkills.length > 0 && (
+                <ErrorState className="mx-2 mt-3" message={`Couldn't load your skills: ${loadError}`} onRetry={retryLoad} />
+              )}
+
+              {bareCommands.length > 0 && (
+                <section className="px-2 pt-2">
+                  <SectionLabel className="mb-1">Your commands</SectionLabel>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+                    {bareCommands.map(renderCommandCard)}
+                  </div>
+                </section>
+              )}
+
               {/* Favorites section. Hosts "Add skills" only when it is the last
                   section on screen (favorites-only on, or nothing else installed). */}
               {showFavs && (
@@ -390,7 +491,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                   <SectionLabel className="mb-1">Favorites</SectionLabel>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
                     {favsSorted.map(renderSkillCard)}
-                    {addSkillsIn === 'favorites' && <AddSkillsCard onClick={openMarketplace} />}
+                    {addSkillsIn === 'favorites' && addCards}
                   </div>
                 </section>
               )}
@@ -403,7 +504,7 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
                   <SectionLabel className="mb-1">All installed</SectionLabel>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
                     {othersSorted.map(renderSkillCard)}
-                    <AddSkillsCard onClick={openMarketplace} />
+                    {addCards}
                   </div>
                 </section>
               )}
@@ -411,18 +512,18 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
               {/* Nothing to list. Three reasons, told apart in plain words —
                   before P-9 #3 all three showed one dashed "Add skills" card
                   hugging the left edge, which read as a broken grid. */}
-              {addSkillsIn === null && (
+              {addSkillsIn === null && !(loadError && drawerSkills.length > 0) && (
                 drawerSkills.length === 0 && loadError ? (
                   // Before the empty case: drawerSkills is [] on a failed load too, which must offer Retry, never
                   // "No skills installed yet." mx-2 mt-3 matches the skill sections' px-2 pt-3.
                   <ErrorState className="mx-2 mt-3" message={`Couldn't load your skills: ${loadError}`} onRetry={retryLoad} />
                 ) : drawerSkills.length === 0 ? (
-                  // Truly nothing installed: the standard empty state with the
-                  // marketplace as the way out (same action Add skills has).
+                  // Truly nothing installed: the standard empty state, with the same two ways out as the grid's tiles.
                   <EmptyState
                     className="px-4"
                     message="No skills installed yet."
-                    action={{ label: 'Browse the Marketplace', onClick: openMarketplace }}
+                    action={{ label: 'Make your own', onClick: makeOwn }}
+                    secondAction={{ label: 'Browse the Marketplace', onClick: openMarketplace }}
                   />
                 ) : favoritesOnly ? (
                   // Favorites-only is on but nothing is starred (in this
@@ -450,10 +551,9 @@ function CommandDrawer({ open, searchMode, filterStore, onSelect, onSelectComman
   );
 }
 
-// Persistent "Add skills +" tile — matches SkillCard's drawer dimensions so it
-// sits naturally at the end of the grid. Uses dashed border + accent color to
-// read as an action, not a skill.
-function AddSkillsCard({ onClick }: { onClick: () => void }) {
+// Persistent "Add skills +" and "Make your own" tiles — SkillCard's drawer dimensions, so they sit naturally at the
+// end of the grid. Dashed border + accent color read as an action, not a skill.
+function ActionCard({ title, hint, onClick }: { title: string; hint: string; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
@@ -461,11 +561,13 @@ function AddSkillsCard({ onClick }: { onClick: () => void }) {
       className={`${CARD_LEVEL_1} !border-dashed !border-edge card-interactive p-3 text-left hover:!border-accent transition-colors flex flex-col items-center justify-center text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent`}
     >
       <span className="text-lg font-medium leading-none">+</span>
-      <span className="text-sm font-medium mt-1">Add skills</span>
-      <span className="text-2xs text-fg-muted mt-1">Browse marketplace</span>
+      <span className="text-sm font-medium mt-1">{title}</span>
+      <span className="text-2xs text-fg-muted mt-1">{hint}</span>
     </button>
   );
 }
+const AddSkillsCard = ({ onClick }: { onClick: () => void }) => <ActionCard title="Add skills" hint="Browse marketplace" onClick={onClick} />;
+const MakeOwnCard = ({ onClick }: { onClick: () => void }) => <ActionCard title="Make your own" hint="With your assistant" onClick={onClick} />;
 
 // Mounted under every session, so a switch must not rebuild every SkillCard of a closed drawer (memo-while-closed.ts).
 export default memoWhileClosed(CommandDrawer);

@@ -225,3 +225,17 @@ describe('commands offered in a built-in chat match what the dispatcher does the
     }
   });
 });
+
+describe('dispatchSlashCommand — a command word ended by a new line', () => {
+  it('is a message, not a built-in command: running /clear would throw the rest of the message away', () => {
+    for (const raw of ['/clear\nkeep these words', '/compact\nkeep these words']) {
+      const dispatch = vi.fn();
+      expect(dispatchModelCommand(raw, {}, dispatch)).toEqual({ handled: false });
+      expect(dispatch).not.toHaveBeenCalled();
+    }
+  });
+
+  it('still names a skill, with the following lines as its arguments', () => {
+    expect(dispatchModelCommand('/summarize\nthe notes')).toEqual({ handled: false, nativeAction: { kind: 'invoke-skill', skill: 'summarize', args: 'the notes' } });
+  });
+});

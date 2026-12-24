@@ -6,6 +6,7 @@ import { requestHostPick } from './state/host-file-picker';
 import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
 import { decodeBinaryFrame } from '../shared/binary-frame';
 import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
+import { PASTED_TEXT_PREFIX } from '../shared/pasted-text';
 import type { VoiceReadiness } from '../shared/voice-types';
 import { isAndroidAppPage } from './android-page';
 import { isConnectionAllowed, TAILSCALE_ONLY_MESSAGE } from '../shared/cleartext-hosts';
@@ -25,20 +26,26 @@ import { firstFrameProtocols, TOOK_FRAMES_PROTOCOL } from '../shared/first-frame
 import { markPage, startConnection, markConnection, markWake, takeReport } from './remote-timings';
 import { readRemotePlace, remotePlaceStorages, remotePlaceHost } from './state/remote-place';
 import { markScreensReady } from './state/screens-ready';
+import { unsavedEditsNow } from './state/unsaved-editors';
 import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
-import { announce } from './utils/announce';
+import { announce, announceFailed } from './utils/announce';
+import { NOT_CONNECTED } from './utils/notice-words';
+import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { setThemeFilesBase } from './themes/theme-file-address';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
+import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
+import type { SharedFile, SharedIn } from './hooks/use-shared-into-app';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
 import { createRemoteTtsBridge } from './remote-tts-bridge';
 import { wavToText } from './recording/wav-text';
+import { createRemotePageShareBridge } from './remote-page-share-bridge';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
 
@@ -90,11 +97,12 @@ const MAX_RECONNECT_ATTEMPTS = 10;
 /** Why a sign-in failed, on the error connect() rejects with. Only `refused` is the computer's answer about
  * the saved key; the others say nothing, so the key must not be deleted for them. */
 export type SignInFailure =
-  | { kind: 'refused'; reason: string }
-  | { kind: 'unreachable' | 'closed' };
+  // busy: refused without the password being looked at.
+  | { kind: 'refused'; reason: string; busy?: boolean }
+  | { kind: 'unreachable' | 'closed' | 'no-answer' };
 export type SavedKeySignInEvent =
   | { type: 'refused'; reason: string }
-  | { type: 'failed'; kind: 'unreachable' | 'closed' };
+  | { type: 'failed'; kind: 'unreachable' | 'closed' | 'no-answer' };
 
 /** Refusals after which the saved key can never work. Not `no-password-configured`: the key works again once
  * remote access is switched back on. */
@@ -407,11 +415,13 @@ function isAndroidLocal(): boolean {
 // Messages sent before auth completes are queued and flushed on auth:ok, or first-mount fetches vanish
 // (empty plugin drawer on Android). Bounded.
 const MAX_QUEUE = 256;
+/** From opening the socket to the sign-in answer. Longer than the longest freeze of a busy computer (50 s). */
+const SIGN_IN_TIMEOUT_MS = 60_000;
 /** How long a request waits, and so how long a queued message has someone waiting. Keep them equal. */
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
-let pendingSendQueue: { data: string; at: number }[] = [];
+let pendingSendQueue: { data: string; at: number; id?: string }[] = [];
 
 function setConnectionState(state: RemoteConnectionState) {
   const was = connectionState;
@@ -460,6 +470,11 @@ function isTouchFirstDevice(): boolean {
 /** Paired to a computer: the phone's own runtime is only on a side connection. */
 function isAndroidPaired(): boolean {
   return isAndroidAppPage() && !!targetUrl;
+}
+
+/** Where this screen is, for remote-wall.ts: which kind of screen, and the host name it was served from. */
+function wallHostEnv(): WallHostEnv {
+  return { androidLocal: isAndroidLocal(), androidApp: isAndroidAppPage(), protocol: location.protocol, hostname: location.hostname };
 }
 
 function getWsUrl(): string {
@@ -518,7 +533,7 @@ function send(msg: any): boolean {
     console.warn('[remote-shim] send queue overflow — dropping oldest');
     pendingSendQueue.shift();
   }
-  pendingSendQueue.push({ data, at: Date.now() });
+  pendingSendQueue.push({ data, at: Date.now(), id: msg.id });
   return true;
 }
 
@@ -676,7 +691,7 @@ async function unwrapRemote(p: Promise<any>): Promise<void> {
   if (!r || r.ok !== true) throw new Error(r?.error || 'That could not be saved.');
 }
 
-function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Promise<any> {
+function invoke(type: string, payload?: any, opts?: { timeoutMs?: number; sendWithinMs?: number }): Promise<any> {
   const timeoutMs = opts?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const id = makeRequestId(connectionGeneration);
@@ -685,9 +700,22 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Pro
       if (!entry) return;
       // The entry stays: it was SENT, so it may have run. Marked and asked about on reconnect, never retried.
       entry.outcomeUnknown = true;
-      reject(unknownOutcomeError(`Request ${type} timed out`));
+      // Screens show this message as it is, so the channel name goes to the console only.
+      console.warn(`[remote-shim] ${type} got no answer in ${timeoutMs} ms`);
+      reject(unknownOutcomeError(`${isAndroidLocal() ? 'This phone' : 'Your computer'} didn't answer in time, so this may or may not have happened.`));
     }, timeoutMs);
     pending.set(id, { resolve, reject, timeout, type, ...(typeof payload?.sendId === 'string' ? { sendId: payload.sendId } : {}) });
+    // A long wait is for the transfer, not for the connection: not sent within the ordinary wait, it never will be.
+    if (opts?.sendWithinMs) {
+      setTimeout(() => {
+        const queued = pendingSendQueue.findIndex((q) => q.id === id);
+        if (queued < 0 || !pending.has(id)) return;
+        pendingSendQueue.splice(queued, 1);
+        clearTimeout(timeout);
+        pending.delete(id);
+        reject(new Error('The connection is unavailable. Try again when connected.'));
+      }, opts.sendWithinMs);
+    }
     // User actions are never queued: reject now and clear the timeout.
     if (!send({ type, id, payload }) && (type.startsWith('handoff:') || type === 'session:queue-action' || type === 'pages:set-data')) {
       clearTimeout(timeout);
@@ -748,6 +776,8 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   // Folder writes answer {ok:false} on a phone.
   'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
   'native:get-step-guard', 'native:set-step-guard',
+  'native:get-spend-pause', 'native:set-spend-pause',
+  'native:get-auto-check', 'native:set-auto-check',
   'native:get-context-preferences', 'native:set-context-preferences',
   // A failed comments watch must not read as subscribed.
   'docComments:watch', 'docComments:unwatch',
@@ -813,7 +843,15 @@ function fire(type: string, payload: any): boolean {
   return send({ type, payload });
 }
 
+/** For a press whose caller cannot keep anything: say it did not go. */
+function fireOrSay(type: string, payload: any): boolean {
+  const sent = fire(type, payload);
+  if (!sent) announce(NOT_CONNECTED);
+  return sent;
+}
+
 const remotePages = createRemotePagesBridge(invoke, addListener, removeListener);
+const remotePageShare = createRemotePageShareBridge(invoke, addListener, removeListener);
 
 function addListener(channel: string, cb: Callback): Callback {
   let set = listeners.get(channel);
@@ -909,7 +947,7 @@ const PLAIN_PUSHES: ReadonlySet<string> = new Set([
   'engine:install-progress', 'engine:status-changed', 'models:download-progress',
   'native:model-state', 'native:permission-mode', 'native:shell-event', 'native:session-context',
   // Android's hardware back.
-  'system:back', 'pages:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
+  'system:back', 'pages:changed', 'pageshare:update-changed', 'automations:proposed', 'automations:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
   'specialists:event', 'agy:side-update', 'voice:event', 'social:presence-event',
   // The phone's own backend runs this device's setup.
   'first-run:state',
@@ -966,6 +1004,8 @@ function routePush(type: string, payload: any): void {
         typeof payload?.exitCode === 'number' ? payload.exitCode : 0,
         // What the desktop is showing, for a phone whose conversation went away.
         typeof payload?.focus?.sessionId === 'string' ? payload.focus.sessionId : null,
+        // A crashed chat's ids, so Resume reopens it.
+        ...(payload?.resume ? [payload.resume] : []),
       );
       break;
     case 'session:renamed':
@@ -1005,6 +1045,10 @@ function routePush(type: string, payload: any): void {
       break;
     case 'pages:socket-event':
       remotePages.push(payload);
+      break;
+    case 'wall:state':
+      // The host's wall listener came up after this phone signed in; screens read capabilities on every call.
+      applyWallState((window as any).claude, (payload as any)?.wall, wallHostEnv());
       break;
     default:
       if (PLAIN_PUSHES.has(type)) dispatchEvent(type, payload);
@@ -1065,15 +1109,26 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         retireSocket(socket);
         ws = null;
         setConnectionState('disconnected');
-        reject(signInError('Connection timed out', { kind: 'unreachable' }));
+        reject(signInError('Your computer took too long to answer.', { kind: 'unreachable' }));
       }
     }, 15_000);
+    // An opened connection with no answer to the sign-in would otherwise say "Connecting" for good: nothing
+    // else watches a connection in that state.
+    let signInTimeout: ReturnType<typeof setTimeout> | undefined;
 
     socket.onopen = () => {
       if (!isCurrent()) return;
       didOpen = true;
       markConnection('open');
       clearTimeout(connectTimeout);
+      signInTimeout = setTimeout(() => {
+        if (!isCurrent()) return;
+        console.error('[remote-shim] no answer to the sign-in from', getWsUrl());
+        retireSocket(socket);
+        ws = null;
+        setConnectionState('disconnected');
+        reject(signInError('Your computer didn’t answer the sign-in.', { kind: 'no-answer' }));
+      }, SIGN_IN_TIMEOUT_MS);
       setConnectionState('authenticating');
       if (socket.protocol === TOOK_FRAMES_PROTOCOL) return;   // the computer took them from the opening request
       if (firstFrames) { for (const frame of firstFrames) socket.send(frame); return; }
@@ -1096,6 +1151,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           myDeviceId = msg.deviceId ?? myDeviceId;
           if (typeof msg.deviceId === 'string' && msg.deviceId) rememberDeviceRow(getWsUrl(), msg.deviceId);
           authResolved = true;
+          clearTimeout(signInTimeout);
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
           hostBinaryFrames = msg.binaryFrames === true;
@@ -1104,7 +1160,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // host gets conservative defaults.
           const bridge = window.claude;
           if (bridge) {
-            bridge.capabilities = normalizeCapabilities(msg.capabilities);
+            bridge.capabilities = withWallForThisScreen(normalizeCapabilities(msg.capabilities), wallHostEnv());
             if (themeFiles) {
               bridge.capabilities.themePictures = true;
               // The Android app's page is on another address than the computer, where a mascot's drawing cannot be fetched.
@@ -1133,6 +1189,9 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           flushSendQueue();
           // A different host's positions mean nothing: forget them BEFORE anything asks for a fill.
           readyReconnect = hasConnectedBefore && lastReadyHost === getWsUrl();
+          // index.html: reload if the computer updated. Never over unsaved edits (a parked draft would be lost);
+          // the next reconnect asks again.
+          if (readyReconnect && !unsavedEditsNow().length) (window as any).__ycCheckPageVersion?.();
           pieceParts.clear(); // a half-arrived answer from the last connection never completes
           openedHere.clear(); // every conversation is opened again on this connection
           ptyEarly.clear();
@@ -1171,13 +1230,14 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         } else if (msg.type === 'auth:failed') {
           if (!isCurrent()) return;
           authResolved = true;
+          clearTimeout(signInTimeout);
           refused = true;
           const reason = String(msg.reason || 'refused');
           console.error('[remote-shim] auth:failed', reason);
           // Forget the saved key only if it was the one tried and can never work.
           if (isToken && KEY_IS_DEAD.has(reason)) localStorage.removeItem('youcoded-remote-token');
           setConnectionState('disconnected');
-          reject(signInError(msg.reason || 'Authentication failed', { kind: 'refused', reason }));
+          reject(signInError(msg.reason || 'Sign-in failed', { kind: 'refused', reason, ...(msg.busy === true ? { busy: true } : {}) }));
           socket.close();
         }
         return;
@@ -1188,6 +1248,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
 
     socket.onclose = (event) => {
       clearTimeout(connectTimeout);
+      clearTimeout(signInTimeout);
       // A replaced socket must not change the current one's state.
       if (!isCurrent()) return;
       if (!authResolved) {
@@ -1204,13 +1265,13 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           void computerAnswers(url).then((a) => reject(signInError(a ? PHONE_COMPUTER_TOO_OLD : PHONE_COMPUTER_UNREACHABLE, { kind: 'unreachable' }))); return;
         }
         if (!didOpen) {
-          message = `Cannot reach host at ${url}. Check the host, port, and network (VPN/firewall).`;
+          message = `Can’t reach your computer at ${url}. Check the address, the port number, and your network (VPN or firewall).`;
         } else if (code === 4029) {
           message = 'Too many failed attempts. Wait a minute and try again.';
         } else if (code === 4000) {
-          message = reason || 'Server closed the connection during auth.';
+          message = reason || 'Your computer closed the connection during sign-in.';
         } else {
-          message = `Connection closed before auth (code ${code}${reason ? `: ${reason}` : ''}).`;
+          message = `The connection closed before sign-in finished (code ${code}${reason ? `: ${reason}` : ''}).`;
         }
         reject(signInError(message, { kind: didOpen ? 'closed' : 'unreachable' }));
         return;
@@ -1237,7 +1298,10 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
         // Unpaired or retired: forget the key and ask once.
         localStorage.removeItem('youcoded-remote-token');
         console.warn('[remote-shim] host refused this device permanently:', event.code, event.reason);
-        noteRefusedAfterConnecting(event.code === 4003 ? 'revoked' : event.code === CLOSE_DEVICE_EXPIRED ? 'expired' : event.code === 4004 ? 'retired' : 'unsupported-version');
+        const why = event.code === 4003 ? 'revoked' : event.code === CLOSE_DEVICE_EXPIRED ? 'expired' : event.code === 4004 ? 'retired' : 'unsupported-version';
+        noteRefusedAfterConnecting(why);
+        // The phone app has no password screen to move to: without this it sits on the computer's dead screens.
+        if (isAndroidAppPage() && targetUrl) fallBackToLocalRuntime(why);
       } else {
         const storedToken = localStorage.getItem('youcoded-remote-token');
         if (storedToken) {
@@ -1278,7 +1342,9 @@ function scheduleReconnect(token: string): void {
   }, reconnectDelay);
 }
 
-function fallBackToLocalRuntime(): void {
+function fallBackToLocalRuntime(reason: string): void {
+  // Falling back is a settled decision (2026-10-22); doing it without a word is not.
+  announce(droppedByComputerNotice(reason), { durationMs: 8000, untilClosed: true });
   // Queued messages were for the computer, and disconnect() is not on this path.
   if (pendingSendQueue.length > 0) {
     console.warn('[remote-shim] discarding', pendingSendQueue.length, 'queued messages on fallback to the local runtime');
@@ -1293,7 +1359,8 @@ function fallBackToLocalRuntime(): void {
   forgetLastComputer();
   forgetConversationPhase();
   // Mode changes with capabilities, on the local runtime's auth:ok.
-  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => {});
+  // A slow sign-in is tried again (retryLocalBridge sets the mode too), or the phone sits on a dead screen.
+  connect('android-local', false).then(() => import('./platform')).then(({ setConnectionMode }) => setConnectionMode('local')).catch(() => retryLocalBridge());
 }
 
 function onSavedKeyAttemptFailed(err: unknown, token: string): void {
@@ -1303,7 +1370,7 @@ function onSavedKeyAttemptFailed(err: unknown, token: string): void {
     if (hasConnectedBefore) noteRefusedAfterConnecting(failure.reason);
     if (isAndroidAppPage() && targetUrl) {
       // Only a key that can never work sends the app home; other refusals (remote access off) keep the pairing.
-      if (KEY_IS_DEAD.has(failure.reason)) fallBackToLocalRuntime();
+      if (KEY_IS_DEAD.has(failure.reason)) fallBackToLocalRuntime(failure.reason);
       else scheduleReconnect(token);
     }
     return;
@@ -1401,16 +1468,20 @@ function probeConnection(timeoutMs: number, why: string): void {
   wakeCheckInFlight = true;
   const generation = connectionGeneration;
   const framesAtSend = framesReceived;
+  // Bytes still waiting to leave (a file): the question queues behind them, so silence proves nothing while they move.
+  const backlog = socket.bufferedAmount || 0;
   const id = makeRequestId(generation);
   const settle = () => { clearTimeout(timeout); clearTimeout(slowTimer); pending.delete(id); wakeCheckInFlight = false; };
   // Say we are waiting without touching the connection.
   const slowTimer = setTimeout(() => {
-    if (generation === connectionGeneration && ws === socket && framesReceived === framesAtSend) setComputerSlow(true);
+    if (generation === connectionGeneration && ws === socket && framesReceived === framesAtSend && !socket.bufferedAmount) setComputerSlow(true);
   }, SLOW_AFTER_MS);
   const timeout = setTimeout(() => {
     settle();
     if (generation !== connectionGeneration || ws !== socket || connectionState !== 'connected') return;
     if (framesReceived > framesAtSend) return;   // the computer is talking: the connection is alive
+    if (backlog > 0 && (socket.bufferedAmount || 0) < backlog) uploadMovingAt = Date.now();
+    if (Date.now() - uploadMovingAt < UPLOAD_TAIL_MS) return;   // a file is still going out
     console.warn(`[remote-shim] no answer ${why}; replacing the connection`);
     abandonSocket(socket);
     if (token) reconnectNow(token);
@@ -1487,10 +1558,14 @@ export function retryLocalBridge(): void {
   const delay = Math.min(500 * Math.pow(2, localRetryCount), MAX_LOCAL_RETRY_DELAY_MS);
   localRetryTimer = setTimeout(async () => {
     localRetryTimer = null;
+    // Pointed at a computer since this was scheduled: the phone's own token must not be sent there.
+    if (targetUrl) return;
     localRetryCount = Math.min(localRetryCount + 1, 10);
     try {
       await connect('android-local', false);
       localRetryCount = 0; // Reset on success
+      // A retry after leaving a computer: the screen is still in that computer's mode.
+      if (isAndroidAppPage()) setConnectionMode('local');
     } catch {
       retryLocalBridge(); // Schedule next attempt
     }
@@ -1554,7 +1629,7 @@ export async function connectToHost(host: string, port: number, password: string
     targetUrl = null;
     preservePlatform = false;
     localStorage.removeItem('youcoded-remote-target');
-    connect('android-local', false).catch(() => {});
+    connect('android-local', false).catch(() => retryLocalBridge());
     throw err;
   }
 }
@@ -1578,7 +1653,12 @@ export async function disconnectFromHost(): Promise<void> {
   forgetLastComputer();
   preservePlatform = false;
 
-  await connect('android-local', false);
+  try {
+    await connect('android-local', false);
+  } catch (err) {
+    retryLocalBridge();
+    throw err;
+  }
 
   setConnectionMode('local');
 }
@@ -1586,7 +1666,7 @@ export async function disconnectFromHost(): Promise<void> {
 /** Browser file picker; uploads each file to the desktop and returns the desktop paths. */
 const canPickHostFiles = (): boolean => normalizeCapabilities(window.claude?.capabilities).pickHostFiles;
 
-async function pickAndUploadFiles(): Promise<string[]> {
+async function pickAndUploadFiles(onUploading?: () => void): Promise<string[]> {
   const paths: string[] = [];
   const files = await new Promise<FileList | null>((resolve) => {
     const input = document.createElement('input');
@@ -1599,9 +1679,8 @@ async function pickAndUploadFiles(): Promise<string[]> {
       resolve(input.files);
       document.body.removeChild(input);
     });
-    // WHY the browser's own 'cancel' event (2026-12-22): the old code guessed "cancelled" 300 ms after the page got focus
-    // back, but a browser may report the chosen file later than that (a big photo, a slow system picker), and the file was
-    // then dropped without a word.
+    // WHY the browser's own 'cancel' event and not a focus timer: a browser may report the chosen file well after the
+    // page has focus again (a big photo, a slow system picker), and a guess drops it without a word.
     input.addEventListener('cancel', () => {
       resolve(null);
       input.remove();
@@ -1610,6 +1689,7 @@ async function pickAndUploadFiles(): Promise<string[]> {
   });
 
   if (!files || files.length === 0) return [];
+  onUploading?.();
 
   for (const file of Array.from(files)) {
     const uploaded = await uploadFileToDesktop(file);
@@ -1630,6 +1710,13 @@ function fileToBase64(file: Blob): Promise<string> {
   });
 }
 
+/** A file goes up as one frame, at whatever speed the link has: a minute, plus room for 25 kB a second. */
+const uploadTimeoutMs = (chars: number) => 60_000 + Math.ceil(chars / 25);
+/** After the last file byte left the page, how long the network's own buffer may still be emptying ahead of
+ *  the heartbeat's question. */
+const UPLOAD_TAIL_MS = 60_000;
+let uploadMovingAt = 0;
+
 /** Upload one File over 'file:upload'; returns the desktop path or null (a refusal is announced). Shared by
  * Attach and paste so both honour the size cap and remember the preview copy. */
 async function uploadFileToDesktop(file: File): Promise<string | null> {
@@ -1638,23 +1725,25 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     if (file.size > MAX_UPLOAD_BYTES) { announce(UPLOAD_TOO_LARGE_SENTENCE, { durationMs: 5000 }); return null; }
     // FileReader encodes off the script thread; the data: prefix is cut off.
     const base64 = await fileToBase64(file);
+    // Longer for a bigger file: an ordinary request's 30 s is not enough to send 25 MB over weak mobile data.
+    uploadMovingAt = Date.now();
     const result = await invoke('file:upload', {
       name: file.name,
       data: base64,
       size: file.size,
-    });
+    }, { timeoutMs: uploadTimeoutMs(base64.length), sendWithinMs: REQUEST_TIMEOUT_MS });
     // A refusal comes back as a sentence; show it rather than drop the file silently.
     if (result?.path) { rememberAttachmentPreview(result.path, file); /* the browser's own copy, for the card's picture */ return result.path; }
     if (typeof result?.error === 'string') announce(result.error, { durationMs: 5000 });
   } catch (err) {
-    console.error('Failed to upload file:', file.name, err);
+    announceFailed(`attach ${file.name}`, err);
   }
   return null;
 }
 
 /** A picture pasted on a phone (the desktop clipboard is unreachable): from the paste event or the browser
  * clipboard. Undefined = nothing to attach. */
-async function uploadPastedImage(pasted?: File): Promise<string | undefined> {
+async function uploadPastedImage(pasted?: File, onUploading?: () => void): Promise<string | undefined> {
   let file: File | undefined = pasted;
   if (!file) {
     try {
@@ -1671,6 +1760,7 @@ async function uploadPastedImage(pasted?: File): Promise<string | undefined> {
   if (!file) return undefined;
   // Some browsers give a pasted File a generic name.
   const named = file.name && /\.[a-z0-9]+$/i.test(file.name) ? file : new File([file], `pasted-image.${(file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '')}`, { type: file.type });
+  onUploading?.();
   return (await uploadFileToDesktop(named)) ?? undefined;
 }
 
@@ -1880,16 +1970,18 @@ export function installShim(): void {
       },
     },
     dialog: {
-      // WHY `|| !isAndroidAppPage()` (2026-12-22): a browser opened straight on the computer's address never has a targetUrl,
-      // so Attach asked the COMPUTER to open its own picker, was refused, and the button did nothing.
-      openFile: (anchor?: Element | null) => (targetUrl || !isAndroidAppPage())
+      // WHY `|| !isAndroidAppPage()`: a browser opened straight on the computer's address never has a targetUrl,
+      // and must not ask the computer to open its own picker (refused).
+      openFile: (anchor?: Element | null, onUploading?: () => void) => (targetUrl || !isAndroidAppPage())
         // Remote: this device's files (uploaded) or the computer's own. An older computer cannot list its files.
-        ? (canPickHostFiles() ? requestHostPick({ kind: 'files', anchor, fromDevice: pickAndUploadFiles }) : pickAndUploadFiles())
+        ? (canPickHostFiles() ? requestHostPick({ kind: 'files', anchor, fromDevice: () => pickAndUploadFiles(onUploading) }) : pickAndUploadFiles(onUploading))
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
-        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? []).catch(() => [] as string[])
+        // A failure rejects, so the caller says Attach did not work; cancelling answers with nothing.
+        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? [])
         : invoke('dialog:open-file')             // Local Android — native file picker
-            .then((r: any) => r?.paths ?? r ?? [])
-            .catch(() => [] as string[]),
+            .then((r: any) => r?.paths ?? r ?? []),
+      // A file dropped on the box: a browser File has no path to hand over, so it is uploaded like an attached one.
+      uploadFile: uploadFileToDesktop,
       // Only ever the computer's folders: a project lives there.
       openFolder: () => canPickHostFiles()
         ? requestHostPick({ kind: 'folder' }).then((picked) => picked[0] ?? null)
@@ -1899,7 +1991,7 @@ export function installShim(): void {
       // 
       //  !isAndroidAppPage()`: a phone browser with no saved target is
       // remote too. Local Android has no upload route.
-      saveClipboardImage: async (file?: File): Promise<string | null | undefined> => (targetUrl || !isAndroidAppPage()) ? uploadPastedImage(file) : undefined,
+      saveClipboardImage: async (file?: File, onUploading?: () => void): Promise<string | null | undefined> => (targetUrl || !isAndroidAppPage()) ? uploadPastedImage(file, onUploading) : undefined,
     },
     shell: {
       // Same URL as desktop's OPEN_CHANGELOG. Through the bridge: the iPhone shell drops window.open.
@@ -2002,8 +2094,9 @@ export function installShim(): void {
         invoke('artifacts:list-projects-index', opts ?? {}),
       // Over the phone's preview ceiling the host answers too-large. `opts.raw`: a host that said `binaryFrames`
       // returns bytes; others are not asked and return base64.
-      readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
-        invoke('artifacts:read-binary', opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
+      readBinary: (absolutePath: string, opts?: { raw?: boolean; attachment?: boolean }) =>
+        invoke('artifacts:read-binary', opts?.attachment === true ? { absolutePath, raw: opts.raw === true && hostBinaryFrames, attachment: true }
+          : opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
       // The host mints a link bound to this socket; <a download> saves it without displaying. A refusal is data,
       // so not in REJECT_ON_NOT_OK.
       download: async (absolutePath: string, opts?: { projectRoot?: string; artifactId?: string }) => {
@@ -2016,6 +2109,32 @@ export function installShim(): void {
       onChanged: subscribe('artifacts:changed'),
     },
     pages: remotePages.bridge,
+    pageShare: remotePageShare,
+        // Task 20: a phone's browser and the Android app's own backend frame the host's second-port listener (remote-wall.ts).
+    wall: makeRemoteWallBridge(invoke, wallHostEnv),
+    // Automations (pages-finish step 4) — the same shape as preload.ts's `automations`.
+    automations: {
+      // WHY the array check: a host that refuses these (a paired phone, for now) answers with a small
+      // object, and the screens read a list. An empty list is the honest "nothing to show here".
+      list: () => invoke('automations:list').then((r) => (Array.isArray(r) ? r : [])),
+      runs: (id: string) => invoke('automations:runs', { id }).then((r) => (Array.isArray(r) ? r : [])),
+      save: (job: any) => invoke('automations:save', { job }),
+      setEnabled: (id: string, enabled: boolean) => invoke('automations:set-enabled', { id, enabled }),
+      runNow: (id: string) => invoke('automations:run-now', { id }),
+      stop: (id: string) => invoke('automations:stop', { id }),
+      answer: (id: string, allow: boolean, note?: string, fromNowOn?: boolean) => invoke('automations:answer', { id, allow, note, fromNowOn }),
+      remove: (id: string) => invoke('automations:remove', { id }),
+      transcript: (id: string, runId: string, before?: number) => invoke('automations:transcript', { id, runId, before }),
+      pageStart: (pageId: string, how: { job?: string; event?: string; data?: string }) => invoke('automations:page-start', { pageId, ...how }),
+      onChanged: (cb: (jobs: any[]) => void) => {
+        const handler = addListener('automations:changed', (jobs: any) => cb(jobs));
+        return () => removeListener('automations:changed', handler);
+      },
+      onProposed: (cb: (draft: any) => void) => {
+        const handler = addListener('automations:proposed', (draft: any) => cb(draft));
+        return () => removeListener('automations:proposed', handler);
+      },
+    },
     // Same shape as preload's docComments.
     docComments: {
       ...shared.docComments,
@@ -2032,6 +2151,8 @@ export function installShim(): void {
     },
     // Literal 'project:*' strings are required by the IPC parity test.
     project: shared.project,
+    // Refused on a phone: the file and the folder are the computer's.
+    chatImport: shared.chatImport,
     // The server reads named fields, never positional arguments.
     chatsearch: shared.chatsearch,
     // Voice typing, the PHONE's half. Written unconditionally at this indentation because the contract scan
@@ -2043,8 +2164,8 @@ export function installShim(): void {
       save: (_phrases: string[]): Promise<void> => Promise.reject(new Error('Custom voice vocabulary is only available on the desktop.')),
     },
     voice: {
-      // Every method refuses once pointed at a desktop: pairing mid-session only sets `targetUrl`, and the
-      // composer already holds this bridge, so a live mic would send to a host with no handlers and hang.
+      // Listening is refused once pointed at a desktop (pairing mid-session only sets `targetUrl`). Turning the mic
+      // OFF never is: a box still listening as the phone connects cancels on its way out, after `targetUrl` is set.
       status: (): Promise<VoiceReadiness> =>
         targetUrl
           // Resolve, don't reject: the composer shows the sentence on its card.
@@ -2052,12 +2173,12 @@ export function installShim(): void {
           : invokeAndroidHost('voice:status'),
       download: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download'),
+      cancelDownload: (): Promise<void> =>
+        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:download', { cancel: true }),
       start: (): Promise<void> =>
         targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:start'),
-      stop: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:stop'),
-      cancel: (): Promise<void> =>
-        targetUrl ? Promise.reject(new Error(VOICE_REMOTE_REASON)) : invokeAndroidHost('voice:cancel'),
+      stop: (): Promise<void> => invokeAndroidHost('voice:stop'),
+      cancel: (): Promise<void> => invokeAndroidHost('voice:cancel'),
       onEvent: (cb: (e: unknown) => void) => {
         if (targetUrl) return () => {};
         const handler: Callback = (payload: any) => cb(payload);
@@ -2090,6 +2211,7 @@ export function installShim(): void {
       submitApiKey: (key: string, service?: string) => isAndroidLocal() ? invoke('first-run:submit-api-key', { key, service }) : Promise.resolve(),
       cancelAuth: () => isAndroidLocal() ? invoke('first-run:cancel-auth') : Promise.resolve(),
       skip: () => isAndroidLocal() ? invoke('first-run:skip') : Promise.resolve(),
+      continueWithoutGit: () => isAndroidLocal() ? invoke('first-run:continue-without-git') : Promise.resolve(),
       // The band describes the host's first download, which a phone cannot read.
       localSetup: () => Promise.resolve(null),
       connectLocalApp: (_baseUrl: string, _name: string) => Promise.resolve({ ok: false, message: 'Setup runs on the computer itself.' }),
@@ -2111,6 +2233,29 @@ export function installShim(): void {
       removePairedDevice: (host: string, port: number) =>
         hasAndroidHost() ? invokeAndroidHost('android:remove-paired-device', { host, port }) : Promise.resolve(),
       scanQr: () => hasAndroidHost() ? invokeAndroidHost('android:scan-qr') : Promise.resolve(null),
+      // Android's share sheet for one of the phone's own files (components/artifact-views/download-file.ts).
+      shareFile: (path: string): Promise<{ ok: boolean; reason?: string }> => hasAndroidHost() ? invokeAndroidHost('android:share-file', { path }) : Promise.resolve({ ok: false }),
+      // What another app shared into this one, once (hooks/use-shared-into-app.ts).
+      takeShared: (): Promise<SharedIn | null> => hasAndroidHost() ? invokeAndroidHost('android:take-shared') : Promise.resolve(null),
+      // Paths the message box can send. Connected to a computer, the phone's own paths mean nothing there, so the
+      // bytes go up the same way Attach's do.
+      sharedPaths: async (files: SharedFile[]): Promise<string[]> => {
+        const list = Array.isArray(files) ? files : [];
+        if (!targetUrl) return list.map((f) => f.path);
+        const paths: string[] = [];
+        for (const f of list) {
+          try {
+            const res = await fetch(f.url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            const uploaded = await uploadFileToDesktop(new File([blob], f.name, { type: blob.type }));
+            if (uploaded) paths.push(uploaded);
+          } catch (err) {
+            announceFailed(`attach ${f.name}`, err);
+          }
+        }
+        return paths;
+      },
       // Ask the app: the backend looks for a `tailscale` program the phone lacks. `on: null` = unknown.
       tailscaleStatus: (): Promise<{ on: boolean | null }> => hasAndroidHost() ? invokeAndroidHost('android:tailscale-status') : Promise.resolve({ on: null }),
       openTailscale: (): Promise<{ opened: boolean }> => hasAndroidHost() ? invokeAndroidHost('android:open-tailscale') : Promise.resolve({ opened: false }),
@@ -2239,7 +2384,6 @@ export function installShim(): void {
       get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
     },
     tts: createRemoteTtsBridge({ invoke, addListener, removeListener }),
-    // multiGpuDetected:false hides the section.
     performance: {
       ...shared.performance,
       // Fixed, not invoke: the host's answer is about its own screen.
@@ -2248,15 +2392,20 @@ export function installShim(): void {
     },
     // 'app:restart', so any restart-required setting can reuse it.
     app: shared.app,
+    alerts: shared.alerts,
     native: {
       ...shared.native,
       get supported(): boolean { return window.claude?.capabilities?.nativeSessions === true; },
       // invoke, so remote UI gets {status,reason}.
       send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => (noteSendEpoch(sessionId, sendId), invoke('native:send', { sessionId, text, attachments, sendId })),
-      interrupt: (sessionId: string) => fire('native:interrupt', { sessionId }),
+      interrupt: (sessionId: string) => fireOrSay('native:interrupt', { sessionId }),
       // Fire-and-forget.
-      retry: (sessionId: string) => fire('native:retry', { sessionId }),
-      continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
+      retry: (sessionId: string) => fireOrSay('native:retry', { sessionId }),
+      continueTurn: (sessionId: string) => {
+        // Said here and never sent: an ordinary request would sit until it timed out.
+        if (ws?.readyState !== WebSocket.OPEN || connectionState !== 'connected') { announce(NOT_CONNECTED); return Promise.resolve(undefined); }
+        return invoke('native:continue-turn', { sessionId });
+      },
       onSessionContext: subscribe('native:session-context'),
       onModelState: subscribe('native:model-state'),
       onPermissionMode: subscribe('native:permission-mode'),
@@ -2283,6 +2432,12 @@ export function installShim(): void {
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
     },
+    // Computer only: supported:false keeps the phone's usage chips as they are. Invokes exist for parity.
+    usage: {
+      supported: false,
+      history: () => invoke('usage:history'),
+      accounts: () => invoke('usage:accounts'),
+    },
     // A visiting phone may read status; the verbs answer false, as the page opens on the computer.
     antigravity: {
       ...shared.antigravity,
@@ -2299,13 +2454,21 @@ export function installShim(): void {
     },
     // Refused to a visiting phone (main/ipc/network.ts).
     network: shared.network,
+    mcp: shared.mcp,
     search: shared.search,
     // Object payloads (payload.slug / payload.rule). Not gated on native.supported.
     // The read-head below takes payload.filePath / maxBytes, with desktop's clamp and deny list.
-    fs: shared.fs,
+    fs: {
+      ...shared.fs,
+      // A phone or browser cannot write the computer's paste folder: the text goes up as an attachment.
+      savePastedText: async (text: string): Promise<string | null> =>
+        uploadFileToDesktop(new File([text], `${PASTED_TEXT_PREFIX}.txt`, { type: 'text/plain' })),
+    },
     arcade: shared.arcade,
     permissions: shared.permissions,
+    assistants: shared.assistants,
     // Object payloads; preload is positional.
+    linkedAgents: shared.linkedAgents,
     specialists: {
       ...shared.specialists,
       list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => invoke('specialists:list', opts ?? {}),

@@ -28,6 +28,10 @@ const withoutLiveClearMarker = (type: string, action: any) => {
 const withToolResultTime = (event: TranscriptEvent, action: any) =>
   action?.type === 'TRANSCRIPT_TOOL_RESULT' ? { ...action, timestamp: event.timestamp } : action;
 
+// The tool-preparing departure: it can be a reply's first content, so it carries the event's time.
+const withPreparingTime = (event: TranscriptEvent, action: any) =>
+  action?.type === 'NATIVE_TOOL_PREPARING' ? { ...action, timestamp: event.timestamp } : action;
+
 // Deliberate summary departure: restore native boundaries on every screen,
 // retain CC resume-summary suppression, and preserve the recorded event time.
 function expectedSummary(event: TranscriptEvent, fallback: number | null = null) {
@@ -59,7 +63,7 @@ describe('eventToAction reproduces the old main-window switch', () => {
       const old = (golden as any)[c.name].app as { via: string; action: unknown }[];
       expect(plain(actions)).toEqual(c.event.type === 'compact-summary'
         ? plain(expectedSummary(c.event, c.ctx?.statuslineContextTokens ?? null))
-        : old.map((o) => plain(withToolResultTime(c.event, withoutLiveClearMarker(c.event.type, o.action)))));
+        : old.map((o) => plain(withPreparingTime(c.event, withToolResultTime(c.event, withoutLiveClearMarker(c.event.type, o.action))))));
       // The golden's `via` (direct vs batched) is not compared: every action is batched
       // (tests/transcript-routing.test.ts).
     });
@@ -106,7 +110,7 @@ describe('eventToAction with buddy options reproduces the old buddy switch', () 
         if (x.type === 'NATIVE_SESSION_ERROR') { delete x.uuid; delete x.usage; }
         return x;
       };
-      expect(plain(actions.map(stripInvisible))).toEqual(old.map((o) => plain(stripInvisible(withToolResultTime(c.event, o.action)))));
+      expect(plain(actions.map(stripInvisible))).toEqual(old.map((o) => plain(stripInvisible(withPreparingTime(c.event, withToolResultTime(c.event, o.action))))));
     });
   }
 });

@@ -57,6 +57,8 @@ export interface ProviderHealth {
 export interface OpenRouterSignInStatus {
   state: 'idle' | 'waiting' | 'failed';
   message?: string;
+  /** Idle because the last round was cancelled, not because it signed in. */
+  cancelled?: boolean;
 }
 
 export interface ProviderConfig {

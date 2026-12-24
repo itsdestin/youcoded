@@ -34,7 +34,8 @@ export function setJsonPath(root: Record<string, unknown>, field: string, value:
   let cursor: Record<string, unknown> = root;
   for (let i = 0; i < keys.length - 1; i++) {
     const k = keys[i];
-    const next = cursor[k];
+    // Own properties only, as in getJsonPath: never walk into something inherited.
+    const next = Object.prototype.hasOwnProperty.call(cursor, k) ? cursor[k] : undefined;
     if (!isObject(next)) cursor[k] = {};
     cursor = cursor[k] as Record<string, unknown>;
   }

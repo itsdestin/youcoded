@@ -15,10 +15,12 @@ export interface ProviderRow {
   /** Absent in older fixtures. */
   enabled?: boolean;
   hasKey?: boolean;
+  /** Custom endpoints only. */
+  baseUrl?: string;
 }
 
 /** `agy` is on Antigravity's own rows only: what main observed, never a guess. */
-export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }
+export interface CatalogRow { id: string; providerId: string; label: string; pricing?: unknown; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }
 
 /** Only a definite observation greys anything; `unknown` never does. */
 function agyUnavailableReason(status: string | undefined): string | null {
@@ -108,12 +110,20 @@ function normalize(raw: unknown): ClaudeAccountStatus {
   return { state: 'unknown' };
 }
 
+/** One read, for code that is not a component. null = this window cannot say, which counts as available. */
+export async function claudeStatusNow(): Promise<ClaudeAccountStatus | null> {
+  const api = window.claude?.claudeCode;
+  if (!api?.status) return null;
+  try { return normalize(await api.status()); }
+  catch { return { state: 'unknown' }; }
+}
+
 /**
  * Claude Code's live sign-in, and a way to ask again. null (not asked yet) and `unknown` count as available
  * everywhere: greying models because a status call has not answered would invent a problem. Only a definite
  * `signed-out` / `not-installed` greys anything.
  */
-export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh: () => void } {
+export function useClaudeStatus(reloadKey?: unknown): { status: ClaudeAccountStatus | null; refresh: () => void } {
   const [status, setStatus] = useState<ClaudeAccountStatus | null>(null);
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
@@ -126,7 +136,7 @@ export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh
       .then((raw: unknown) => { if (alive) setStatus(normalize(raw)); })
       .catch(() => { if (alive) setStatus({ state: 'unknown' }); });
     return () => { alive = false; };
-  }, [nonce]);
+  }, [nonce, reloadKey]);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   return { status, refresh };
 }

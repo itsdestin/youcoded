@@ -2,7 +2,7 @@
 // usePreset re-arms on the form-open false→true edge. Keying on a cwd change left the last
 // manual pick stuck, since the folder is already the default.
 import { describe, it, expect } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { renderHook, act, waitFor } from '@testing-library/react';
 import { usePreset } from '../src/renderer/components/RuntimeBinding';
 
 describe('usePreset', () => {
@@ -71,5 +71,12 @@ describe('usePreset', () => {
     expect(result.current.preset).toBe('assistant');
     rerender({ active: true, cwd: '/proj2' });
     expect(result.current.preset).toBe('coder');
+  });
+
+  it('(home) the home folder is not a project, so it gets Assistant once the folder list says which it is', async () => {
+    (window as any).claude = { folders: { list: async () => [{ path: '/home/me', home: true }] } };
+    const { result } = renderHook(() => usePreset({ active: true, cwd: '/home/me' }));
+    await waitFor(() => expect(result.current.preset).toBe('assistant'));
+    delete (window as any).claude;
   });
 });

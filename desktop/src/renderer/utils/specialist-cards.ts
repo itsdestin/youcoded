@@ -13,10 +13,10 @@ export function needsUserAnswer(row: AskShaped): boolean {
   return row.status === 'awaiting-approval' && (!!row.requestId || !!row.passwordAsk);
 }
 
-/** Does a helper card (`Task` = native, `Agent` = Claude Code and Antigravity) hold a
+/** Does a helper card (`Task` = native, `Agent` = Claude Code and Antigravity, `AskAgent` = an outside agent) hold a
 *  helper's ask? The card opens itself then. */
 export function hasNestedAsk(tool: ToolCallState): boolean {
-  if ((tool.toolName !== 'Task' && tool.toolName !== 'Agent') || !tool.subagentSegments) return false;
+  if ((tool.toolName !== 'Task' && tool.toolName !== 'Agent' && tool.toolName !== 'AskAgent') || !tool.subagentSegments) return false;
   return tool.subagentSegments.some(s => s.type === 'tool' && needsUserAnswer(s));
 }
 
@@ -40,6 +40,7 @@ export function segmentToToolState(segment: ToolSegment): ToolCallState {
     denyListed: segment.denyListed,
     external: segment.external,
     floorStop: segment.floorStop,
+    checkNote: segment.checkNote,
     permissionMode: segment.permissionMode,
     // Carry a nested password ask through, or the card has nothing to render.
     passwordAsk: segment.passwordAsk,

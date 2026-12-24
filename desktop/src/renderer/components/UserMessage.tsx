@@ -112,7 +112,7 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
   );
 
   const bubble = (
-    <div className="relative flex min-w-0 max-w-[80%]">
+    <div className="user-bubble-wrap relative flex min-w-0 max-w-[80%]">
     <div className={`user-bubble max-w-full break-words rounded-2xl rounded-br-sm bg-accent px-5 py-3 text-sm text-on-accent whitespace-pre-wrap${reading ? ' ring-2 ring-on-accent' : ''}`} data-read-key={readKey} data-read-session={sessionId}>
       {/* Find indexes authored text, not the timestamp. */}
       <span data-message-find-body="0" data-message-find-plain>{body}</span>

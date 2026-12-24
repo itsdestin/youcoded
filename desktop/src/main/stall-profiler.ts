@@ -1,8 +1,8 @@
-// stall-profiler.ts — a cheap, always-on CPU profile of the main thread, kept only when a stall happens.
+// stall-profiler.ts — a cheap CPU profile of the main thread, running from a launch's first stall on and kept only when a stall happens.
 //
 // node:inspector profiles in rolling windows (readable only once stopped); when hitch-recorder reports a
 // stall of 2 s+, the covering window is written as a .cpuprofile named to match its hitches.jsonl line.
-// Sampling every 20 ms, capped disk use, async writes; YOUCODED_STALL_PROFILER=0 turns it off.
+// Sampling every 50 ms, capped disk use, async writes; YOUCODED_STALL_PROFILER=0 turns it off.
 import inspector from 'node:inspector';
 import { promises as fsp } from 'node:fs';
 import { join } from 'node:path';
@@ -10,18 +10,21 @@ import { join } from 'node:path';
 export const STALL_PROFILE_MIN_MS = 2000;
 /** Short stalls (timer-driven, ~140-350 ms) are sampled too: one per SHORT_EVERY_MS, saved at the next
  *  scheduled rotation so no extra restart. 120 ms is just above the recorder's 100 ms floor. */
-const SHORT_STALL_PROFILE_MS = 120;
-/** The profiler's own restart blocks 50-170 ms; a stall ending this soon after a rotation is likely that. */
+export const SHORT_STALL_PROFILE_MS = 120;
+/** Saving a window serialises and writes it; a stall ending this soon after a rotation is likely that. */
 const AFTER_ROTATE_IGNORE_MS = 2000;
 const SHORT_EVERY_MS = 10 * 60_000;
 /** Short-stall files have their own cap, so they can never push a long freeze's profile out. */
 const SHORT_MAX_FILES = 3;
 const SHORT_PREFIX = 'short-stall-';
-// Long on purpose: Profiler.start itself blocks the main thread 50-170 ms. Saved files are cut to SAVE_SPAN_MS.
+const BRIDGE = 'yc-stall-rotate';
+// Saved files are cut to SAVE_SPAN_MS, so a long window costs only the samples held in memory.
 const WINDOW_MS = 10 * 60_000;
 /** How much profile before the first stall a saved file keeps. */
 const SAVE_SPAN_MS = 30_000;
-const SAMPLE_INTERVAL_US = 20_000;
+// The sampler wakes the process on every tick, all day, idle or hidden: at 20 ms that was about half of the main
+// process's idle wake-ups. 50 ms still puts two samples in the shortest noted stall; a longer interval would not.
+const SAMPLE_INTERVAL_US = 50_000;
 const MAX_FILES = 10;
 const MAX_BYTES = 50 * 1024 * 1024;
 /** Stalls closer together than this share one saved profile instead of one file each. */
@@ -132,10 +135,16 @@ export class StallProfiler {
   private rotate(): Window | null {
     if (!this.session) return null;
     try {
-      const { profile } = this.post('Profiler.stop');
-      const w: Window = { startedAt: this.windowStart, endedAt: this.now(), profile };
-      this.windowStart = w.endedAt;
-      this.post('Profiler.start');
+      // WHY the second profile held across the swap: V8 throws its profiler away when the last one stops, and the next
+      // start re-reads every compiled function, freezing the app for 0.2-0.35 s. With one still running it costs under 1 ms.
+      let w: Window;
+      inspector.console.profile(BRIDGE);
+      try {
+        const { profile } = this.post('Profiler.stop');
+        w = { startedAt: this.windowStart, endedAt: this.now(), profile };
+        this.windowStart = w.endedAt;
+        this.post('Profiler.start');
+      } finally { inspector.console.profileEnd(BRIDGE); }
       this.done.push(w);
       this.saveNotedShortStall(w);
       // Three: the stall's window, the one before (a rotation may land during the save gap) and the flush's own.
@@ -252,8 +261,7 @@ export class StallProfiler {
   }
 }
 
-export function startStallProfiler(opts: StallProfilerOptions, env: NodeJS.ProcessEnv = process.env): StallProfiler | null {
-  if (stallProfilerDisabled(env)) return null;
-  const p = new StallProfiler(opts);
-  return p.start() ? p : null;
+/** Not started: the recorder starts it after a launch's first stall (Profiler.start blocks the main thread). */
+export function createStallProfiler(opts: StallProfilerOptions, env: NodeJS.ProcessEnv = process.env): StallProfiler | null {
+  return stallProfilerDisabled(env) ? null : new StallProfiler(opts);
 }

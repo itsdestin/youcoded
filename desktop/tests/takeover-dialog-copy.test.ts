@@ -11,7 +11,7 @@ describe('takeoverDialogCopy', () => {
 
   it('confirm: single-paragraph ask, no consequence', () => {
     expect(takeoverDialogCopy('confirm', 'Laptop-B')).toEqual({
-      lead: 'This session is active on Laptop-B — take over here?',
+      lead: 'This conversation is active on Laptop-B — take over here?',
     });
   });
 

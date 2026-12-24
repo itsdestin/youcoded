@@ -6,10 +6,10 @@
 import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
 import { redact, type PageRateGate } from './page-fetch';
-import { checkOutgoingSocketMessage, socketTarget, type DeviceSocketAccess } from './page-socket';
+import { checkOutgoingSocketMessage, socketTarget, KEY_REFUSED, type DeviceSocketAccess } from './page-socket';
 import { defaultConnect, LIVE_LIMITS, type LiveWsLike, type SocketOwner } from './page-live-socket';
 import { filterAnswerSdp, filterCandidate } from './page-video-sdp';
-import type { PageSocketCallResult, PageVideoCall, PageVideoStartRequest, PageVideoStartResult } from '../../shared/pages-types';
+import type { PageConnection, PageSocketCallResult, PageVideoCall, PageVideoStartRequest, PageVideoStartResult } from '../../shared/pages-types';
 
 export const VIDEO_LIMITS = {
   // Enough for every camera on a tab; the frame pump (page-video-host.ts) bounds the cost of each.
@@ -32,6 +32,8 @@ export interface LiveVideoDeps {
   /** The whole check chain for this page and connection id (service). Run fresh at every start. */
   access: (pageId: string, connectionId: string, signal: AbortSignal) => Promise<DeviceSocketAccess>;
   gate: Pick<PageRateGate, 'acquire' | 'release'>;
+  /** The device turned the saved key away. */
+  keyRefused?: (connection: PageConnection) => void;
   /** Test injection: open the socket. Default: the `ws` client. */
   connect?: (url: string, headers: Record<string, string>) => LiveWsLike;
 }
@@ -122,7 +124,7 @@ export class PageLiveVideos {
 
     let ws: LiveWsLike;
     try { ws = (this.deps.connect ?? defaultConnect)(wsUrl.toString(), headers); }
-    catch (e) { this.finish(v, '', false); return refusal(`The app could not reach ${host}. ${redact(e instanceof Error ? e.message : String(e), v.secrets)}`.trim()); }
+    catch { this.finish(v, '', false); return refusal(`The app could not reach ${host}. Try again.`); }
     v.ws = ws;
     // As in page-live-socket.ts, this timer owns the open wait; without it a stuck open held a video slot.
     v.timers.open = setTimeout(() => { v.timers.open = undefined; this.finish(v, `${host} did not answer within ${VIDEO_LIMITS.openWaitMs / 1000} seconds.`, true); }, VIDEO_LIMITS.openWaitMs);
@@ -132,7 +134,7 @@ export class PageLiveVideos {
       // One pass, so an offer containing "{{target}}" cannot change the message. Values go in as JSON.
       const filled = profile.send.replace(/\{\{(offer|target)\}\}/g, (_m, k: string) => JSON.stringify(k === 'offer' ? req.offer : req.target));
       // Same check as a page-written message, so the template is no back door.
-      const vetted = checkOutgoingSocketMessage(filled, access.connection.socketDeny);
+      const vetted = checkOutgoingSocketMessage(filled, access.connection.socketDeny, { format: access.connection.socketFormat, typeField: access.connection.socketTypeField });
       if (!vetted.ok) { this.finish(v, 'The app could not start that video.', true); return; }
       try { ws.send(vetted.text); v.phase = 'negotiating'; }
       catch (e) { this.finish(v, redact(e instanceof Error ? e.message : String(e), v.secrets), true); }
@@ -155,9 +157,10 @@ export class PageLiveVideos {
       // Redacted before anything reads it.
       let msg: unknown;
       try { msg = JSON.parse(redact(raw, v.secrets)); } catch { return; }
-      const type = (msg as { type?: unknown } | null)?.type;
+      // The field that names a reply: Home Assistant's `type` unless the manifest says (step 1b).
+      const type = (msg as Record<string, unknown> | null)?.[access.connection.socketTypeField ?? 'type'];
       if (typeof type !== 'string') return;
-      if (authFailed && type === authFailed) { this.finish(v, 'The device refused the saved key. Remove this connection on the page and add the key again.', true); return; }
+      if (authFailed && type === authFailed) { this.deps.keyRefused?.(access.connection); this.finish(v, KEY_REFUSED, true); return; }
       if (v.phase === 'greeting') {
         if (ready && type === ready) { clearTimeout(v.timers.ready); v.timers.ready = undefined; sendTemplate(); }
         return;
@@ -165,7 +168,7 @@ export class PageLiveVideos {
       this.negotiate(v, msg, type, profile);
     });
     ws.on('unexpected-response', (_r, res) => { if (!v.closed) this.finish(v, `${host} answered ${res?.statusCode ?? 'without a socket'} instead of opening a socket.`, true); });
-    ws.on('error', (e) => { if (!v.closed) this.finish(v, `Lost the connection to ${host}. ${redact(e?.message ?? '', v.secrets)}`.trim(), true); });
+    ws.on('error', () => { if (!v.closed) this.finish(v, `Lost the connection to ${host}.`, true); });
     ws.on('close', () => { if (!v.closed) this.finish(v, `Lost the connection to ${host}.`, true); });
     return { ok: true, video: v.id };
   }

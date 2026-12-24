@@ -2,7 +2,7 @@ import type { TranscriptEvent } from '../../shared/types';
 import type { ChatAction } from './chat-types';
 import { clearDividerId } from '../../shared/divider-ids';
 import { CLAUDE_ALIASES, CLAUDE_ALIAS_LABELS, type ClaudeAlias } from '../../shared/model-ids';
-import { nativeModelLabel } from '../components/native-model-label';
+import { nativeModelLabel } from '../../shared/native-model-label';
 
 /** The divider's model name as the status chip reads it; a model with no alias is already a
  *  name. */
@@ -134,6 +134,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
           toolName: ev.data.toolPreparing.toolName,
           chars: ev.data.toolPreparing.chars,
           cleared: ev.data.toolPreparing.cleared,
+          timestamp,
         } as ChatAction);
       }
       // ORDER MATTERS: erase before the heartbeat, never after a retry's new text.
@@ -143,6 +144,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       out.push({
         type: 'TRANSCRIPT_THINKING_HEARTBEAT',
         sessionId,
+        ...(ev.data.turnStarted ? { turnStarted: true } : {}),
         // Lets the reducer ignore a late attach; display only.
         usageProgress: ev.data.usageProgress,
         uuid,
@@ -150,6 +152,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         // Native watchdog: countdown, parked, or (plain heartbeat) clear.
         stallWarning: ev.data.stallWarning,
         stalled: ev.data.stalled,
+        silentMs: ev.data.silentMs,
         promptProcessing: ev.data.promptProcessing,
       } as ChatAction);
       return out;
@@ -249,9 +252,11 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
 
     case 'session-error':
       // Native only. Replays so a reopened chat keeps its error note (cleared again if newer
-      // events follow; only the newest page's is carried). Transient failures are skipped on
-      // history only: by then they are a stale alarm.
-      if (!opts.live && isTransientSavedError(ev.data.errorKind, ev.data.errorCode)) return [];
+      // events follow; only the newest page's is carried). Transient failures are not alarmed
+      // again from history: by then stale. A quiet row says the reply never finished.
+      if (!opts.live && isTransientSavedError(ev.data.errorKind, ev.data.errorCode)) {
+        return [{ type: 'NATIVE_REPLY_UNFINISHED', sessionId, kind: ev.data.errorCode === 'cut-off' ? 'cut-off' : 'failed' } as ChatAction];
+      }
       return [{
         type: 'NATIVE_SESSION_ERROR',
         sessionId,
@@ -259,6 +264,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         message: ev.data.text ?? 'The model request failed.',
         errorCode: ev.data.errorCode,
         errorKind: ev.data.errorKind,
+        ...(ev.data.model ? { errorFrom: { model: ev.data.model, providerType: ev.data.providerType } } : {}),
         // Completed steps' spend, counted once by uuid.
         uuid,
         usage: ev.data.usage,

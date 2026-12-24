@@ -1,10 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { CLOSE_PROMPT_SUPPRESS_KEY } from '../CloseSessionPrompt';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
-import { unavailableReason, useAvailabilityData } from '../model/availability';
+import { unavailableReason, useAvailabilityData, type AvailabilityData } from '../model/availability';
+import { startingModel } from '../NewSessionForm';
+import { getCapabilities } from '../../platform';
+import EveryChatInstructionsRow from './EveryChatInstructionsRow';
 import { RECOMMENDED_MODELS_HIDDEN_KEY } from '../../../shared/recommended-models';
 import PermissionsSection from '../PermissionsSection';
 import SpecialistsSection, { SPECIALISTS_EXPLAINER_INTRO, SPECIALISTS_EXPLAINER_SECTIONS } from '../SpecialistsSection';
+import LinkedAgentsSection from '../LinkedAgentsSection';
 import { PERMISSIONS_EXPLAINER_INTRO, PERMISSIONS_EXPLAINER_SECTIONS } from '../permissions/permissions-explainer';
 import type { ExplainerSection } from '../SettingsExplainer';
 import {
@@ -12,21 +16,28 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProviderBlocks';
 import { AntigravityBlock } from '../AntigravityBlock';
+import { CloudUsageSection } from '../usage/CloudUsageSection';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
+import AssistantStylesSection from '../AssistantStylesSection';
 import FolderSwitcher from '../FolderSwitcher';
+import { featureWorks } from '../../feature-gate';
 import ReadAloudVoice from './ReadAloudVoice';
+import VoiceVocabularyRow from './VoiceVocabularyRow';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
+import SpendPauseRow from './SpendPauseRow';
+import { useSavedNumber } from './useSavedNumber';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
 import BrowserSettings, { BROWSER_INFO } from '../browser/BrowserSettings';
 import { GlobeIcon } from '../Icons';
+import ConnectionsSection, { CONNECTIONS_INFO } from '../ConnectionsSection';
 import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
 
 // The pages of Assistant settings, one flat list.
 
-export type PageId = 'general' | 'cloud' | 'local' | 'permissions' | 'specialists' | 'browser';
+export type PageId = 'general' | 'cloud' | 'local' | 'assistants' | 'permissions' | 'specialists' | 'connections' | 'browser';
 
 export interface AssistantDefaults {
   skipPermissions: boolean;
@@ -93,6 +104,33 @@ export function startChoice(defaults: AssistantDefaults): ModelChoice {
   return { runtime: 'claude', alias };
 }
 
+/** What a new chat really opens on with nothing picked, as the new-session form decides it; null = nothing here can run. */
+export function fallbackChoice(defaults: AssistantDefaults, d: AvailabilityData & { loaded: boolean }): ModelChoice | null {
+  const choice = startChoice(defaults);
+  if (defaults.startModel || !d.loaded) return choice;
+  const last = loadLastBinding();
+  switch (defaultRuntime()) {
+    case 'native': {
+      // As useNativeBinding reads it: the remembered provider, else the first ready one; with no model
+      // remembered (setup saves the provider alone) that provider's first. Never another engine.
+      const p = d.providers.find((x) => x.ready && (!last || x.id === last.providerId));
+      const modelId = last?.modelId || d.catalog.find((c) => c.providerId === p?.id)?.id;
+      if (!p || !modelId) return null;
+      const own: ModelChoice = { runtime: 'native', providerId: p.id, modelId };
+      return unavailableReason(own, d) ? null : own;
+    }
+    case 'antigravity':
+      // The form stays on Antigravity and says why when it cannot start.
+      return choice;
+    case 'claude':
+      break;
+  }
+  if (!unavailableReason(choice, d)) return choice;
+  if (!getCapabilities().nativeSessions) return null;
+  const m = startingModel(d.providers, d.catalog, last);
+  return m ? { runtime: 'native', providerId: m.providerId, modelId: m.id } : null;
+}
+
 /** One line for the Settings row; native choices carry their stored words. */
 export function startSummary(defaults: AssistantDefaults, labels?: Map<string, { provider: string; model: string }>): string {
   const c = startChoice(defaults);
@@ -136,78 +174,26 @@ function parseStepGuard(raw: string): number | null {
 
 export function StepGuardRow() {
   const api = window.claude.native;
-  const [saved, setSaved] = useState<number | null>(null);
-  const savedRef = useRef<number | null>(null);
-  const pendingRef = useRef<number | null | undefined>(undefined);
-  const writingRef = useRef(false);
-  const mountedRef = useRef(true);
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [ioError, setIoError] = useState<string | null>(null);
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [retryValue, setRetryValue] = useState<number | null | undefined>();
-  useEffect(() => () => { mountedRef.current = false; }, []);
-  const load = useCallback(async () => {
-    setLoading(true); setIoError(null);
-    try {
-      const value = await api.getStepGuard();
-      if (!mountedRef.current) return;
-      savedRef.current = value; setSaved(value); setLoaded(true);
-    } catch {
-      if (!mountedRef.current) return;
-      setLoaded(false); setIoError("The step guard couldn't be loaded.");
-    } finally { if (mountedRef.current) setLoading(false); }
-  }, [api]);
-  useEffect(() => { void load(); }, [load]);
-
-  const drainWrites = useCallback(async () => {
-    if (writingRef.current) return;
-    writingRef.current = true; setSaving(true);
-    // Serialize writes: rapid commits must win in order.
-    while (pendingRef.current !== undefined) {
-      const value = pendingRef.current;
-      pendingRef.current = undefined;
-      const previous = savedRef.current;
-      setSaved(value); setIoError(null); setValidationError(null); setRetryValue(undefined);
-      try {
-        const persisted = await api.setStepGuard(value);
-        if (!mountedRef.current) return;
-        savedRef.current = persisted; setSaved(persisted);
-      } catch {
-        if (!mountedRef.current) return;
-        // A newer commit wins over the failed one; clearing the queue would drop the user's intent.
-        if (pendingRef.current !== undefined) {
-          setSaved(previous);
-          continue;
-        }
-        setSaved(previous); setRetryValue(value);
-        setIoError("The step guard couldn't be saved. Your previous setting is kept.");
-        break;
-      }
-    }
-    writingRef.current = false;
-    if (mountedRef.current) setSaving(false);
-  }, [api]);
-  const save = useCallback((value: number | null) => {
-    pendingRef.current = value;
-    void drainWrites();
-  }, [drainWrites]);
+  const { saved, loading, disabled, ioError, validationError, save, retry, reject } = useSavedNumber({
+    read: api.getStepGuard, write: api.setStepGuard,
+    loadFailed: "The step guard couldn't be loaded.",
+    saveFailed: "The step guard couldn't be saved. Your previous setting is kept.",
+  });
   const commit = (raw: string): boolean => {
     if (raw === '') { save(null); return true; }
     const value = parseStepGuard(raw);
     if (value === null) {
-      setValidationError('Enter a positive whole number, or choose None.');
+      reject('Enter a positive whole number, or choose None.');
       return false;
     }
     save(value);
     return true;
   };
-  return <FieldRow title="Step guard" hint="Pause after this many tool-loop steps (rounds), not each parallel tool call. Other safety checks still apply. Choose None to run without this guard.">
-    <TypeableSelect aria-label="Step guard" options={STEP_GUARD_OPTIONS} value={saved === null ? '' : String(saved)} onCommit={commit} disabled={loading || saving || !loaded} />
+  return <FieldRow title="Step guard" hint="Pauses a reply after this many rounds of using tools. Several tools used at once count as one round. Other safety checks still apply. Choose None to run without this pause.">
+    <TypeableSelect aria-label="Step guard" options={STEP_GUARD_OPTIONS} value={saved === null ? '' : String(saved)} onCommit={commit} disabled={disabled} />
     {loading && <p className="text-3xs text-fg-muted">Loading…</p>}
     {validationError && <FieldError as="p">{validationError}</FieldError>}
-    {ioError && <ErrorState variant="inline" message={ioError} onRetry={() => { if (retryValue !== undefined) save(retryValue); else void load(); }} />}
+    {ioError && <ErrorState variant="inline" message={ioError} onRetry={retry} />}
   </FieldRow>;
 }
 
@@ -218,7 +204,9 @@ function GeneralPage(ctx: PageContext) {
   const avail = useAvailabilityData();
   // Offer Antigravity models where it is set up, so a saved one can be re-chosen.
   const agySetUp = useAgySetUp();
-  const defaultReason = avail.loaded ? unavailableReason(startChoice(defaults), avail) : null;
+  // Only a default the person picked: the fallback shown before any pick is not "their choice".
+  const defaultReason = avail.loaded && defaults.startModel ? unavailableReason(defaults.startModel, avail) : null;
+  const shown = fallbackChoice(defaults, avail);
   // A UI preference, so localStorage, not sessionDefaults.
   const [closePromptDisabled, setClosePromptDisabled] = useState(
     () => localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1',
@@ -236,7 +224,8 @@ function GeneralPage(ctx: PageContext) {
           hint="This model will be pre-filled in the model picker, but you may still switch models at any time."
         >
           <ModelPicker
-            value={startChoice(defaults)}
+            value={shown}
+            emptyLabel="No default yet"
             includeAntigravity={agySetUp}
             // '' = the shared FIELD default: this card is translucent level-1.
             triggerClassName=""
@@ -255,10 +244,13 @@ function GeneralPage(ctx: PageContext) {
           )}
         </FieldRow>
         <ProjectFolderRow {...ctx} />
+        <EveryChatInstructionsRow />
         {window.claude.native.supported === true && <SavedContextSettings />}
         <SessionNaming />
         <ReadAloudVoice />
+        <VoiceVocabularyRow />
         {window.claude.native.supported === true && <StepGuardRow />}
+        {window.claude.native.supported === true && <SpendPauseRow choice={shown ?? startChoice(defaults)} avail={avail} />}
         <SettingRow
           variant="item"
           title="Close-session prompt"
@@ -320,6 +312,7 @@ export const PAGES: PageDef[] = [
         <ChatGptBlock />
         <AntigravityBlock />
         <OpenRouterBlock />
+        <CloudUsageSection />
       </div>
     ),
   },
@@ -333,6 +326,13 @@ export const PAGES: PageDef[] = [
     render: () => <LocalModelsBlock />,
   },
   {
+    id: 'assistants',
+    label: 'Your assistants',
+    needsNative: true,
+    icon: <Icon><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z" /><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z" /></Icon>,
+    render: () => <AssistantStylesSection />,
+  },
+  {
     id: 'permissions',
     label: 'Permissions',
     explainer: { intro: PERMISSIONS_EXPLAINER_INTRO, sections: PERMISSIONS_EXPLAINER_SECTIONS },
@@ -343,6 +343,15 @@ export const PAGES: PageDef[] = [
       <div className="space-y-4">
         <SkipPermissionsSection defaults={ctx.defaults} onDefaultsChange={ctx.onDefaultsChange} />
         <SessionMessagesSection />
+        {/* The per-tool switches live with the assistants, and this is where people look for them. */}
+        {window.claude.native.supported === true && featureWorks('own-assistants') && (
+          <SettingRow
+            variant="item"
+            title="Turn tools off"
+            description="Make an assistant with commands or the web switched off"
+            onClick={() => ctx.goTo('assistants')}
+          />
+        )}
         <PermissionsSection />
       </div>
     ),
@@ -352,7 +361,15 @@ export const PAGES: PageDef[] = [
     label: 'Specialists',
     explainer: { intro: SPECIALISTS_EXPLAINER_INTRO, sections: SPECIALISTS_EXPLAINER_SECTIONS },
     icon: <Icon><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5" /><path d="M16 5.5a3 3 0 0 1 0 5.6" /><path d="M17.5 14.5c2 .6 3.5 2.4 3.5 4.5" /></Icon>,
-    render: (ctx) => <SpecialistsSection cwd={ctx.cwd} />,
+    render: (ctx) => <div className="space-y-4"><SpecialistsSection cwd={ctx.cwd} /><LinkedAgentsSection /></div>,
+  },
+  {
+    id: 'connections',
+    label: 'Connections',
+    needsNative: true,
+    info: CONNECTIONS_INFO,
+    icon: <Icon><path d="M9 3v5M15 3v5" /><path d="M6 8h12v3a6 6 0 0 1-12 0V8z" /><path d="M12 17v4" /></Icon>,
+    render: () => <ConnectionsSection />,
   },
   {
     id: 'browser',

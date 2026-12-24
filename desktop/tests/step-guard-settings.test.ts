@@ -15,6 +15,18 @@ describe('StepGuardSettings', () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  it('keeps the Full auto check off on a fresh install and on an existing one until it is switched on', async () => {
+    const settings = new StepGuardSettings(home);
+    expect(settings.readAutoCheck()).toBe(false);
+    await home.writeJson('config.json', { v: 1, native: { stepGuard: 125 } });
+    expect(settings.readAutoCheck()).toBe(false);
+    await expect(settings.updateAutoCheck(true)).resolves.toBe(true);
+    expect(new StepGuardSettings(new NativeHome(root)).readAutoCheck()).toBe(true);
+    await expect(settings.updateAutoCheck(false)).resolves.toBe(false);
+    expect(settings.readAutoCheck()).toBe(false);
+    expect(home.readJson('config.json')).toMatchObject({ native: { stepGuard: 125 } });
+  });
+
   it('accepts only positive safe integers', () => {
     expect(normalizeStepGuard(1)).toBe(1);
     expect(normalizeStepGuard(Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);
@@ -44,6 +56,16 @@ describe('StepGuardSettings', () => {
     await expect(settings.update(null)).resolves.toBeNull();
     expect(settings.read()).toBeNull();
     expect(home.readJson('config.json')).toMatchObject({ engine: { backend: 'cpu' }, native: { other: true } });
+  });
+
+  it('keeps the spending pause beside the step guard across restarts', async () => {
+    await home.writeJson('config.json', { v: 1, native: { stepGuard: 30 } });
+    await expect(new StepGuardSettings(home).updateSpendPause(2.5)).resolves.toBe(2.5);
+    expect(new StepGuardSettings(new NativeHome(root)).readSpendPause()).toBe(2.5);
+    await expect(new StepGuardSettings(home).updateSpendPause(-1)).rejects.toThrow('dollar amount');
+    expect(new StepGuardSettings(home).readSpendPause()).toBe(2.5);
+    await new StepGuardSettings(home).updateSpendPause(null);
+    expect(home.readJson('config.json')).toEqual({ v: 1, native: { stepGuard: 30 } });
   });
 
   it('reads malformed config as no preference', async () => {

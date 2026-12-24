@@ -52,10 +52,19 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     process.env.YOUCODED_BUNDLED_UPGRADE = '1';
     expect((await p.reconcileBundledPlugins()).some((r) => r.action === 'upgraded')).toBe(true);
   });
+  it('never installs the page builder on an iPhone, where Pages are not offered', async () => {
+    inst.isPluginInstalled.mockReturnValue(false);
+    process.env.YOUCODED_HOST_OS = 'ios';
+    try {
+      const ids = (await p.reconcileBundledPlugins()).map((r) => r.id);
+      expect(ids).not.toContain('wecoded-pages-plugin');
+      expect(ids).toContain('youcoded-chatsearch');
+    } finally { delete process.env.YOUCODED_HOST_OS; }
+  });
   it('upgrades when the cache copy is newer and records the plugin.json version', async () => {
     const r = await p.reconcileBundledPlugins();
     expect(r.find((x) => x.id === 'youcoded-chatsearch')).toMatchObject({ action: 'upgraded', from: '0.1.0', to: '0.2.0' });
-    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('youcoded-chatsearch', 'youcoded-chatsearch', 'youcoded');
+    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('youcoded-chatsearch', 'youcoded-chatsearch', 'youcoded', undefined, undefined);
     expect(versions['youcoded-chatsearch']).toBe('0.2.0');
   });
   it('leaves an equal version alone', async () => {
@@ -66,6 +75,12 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     for (const id of BUNDLED_PLUGIN_IDS) inst.readPinMarker.mockResolvedValueOnce(getBundledPin(id)!.commit);
     expect((await p.reconcileBundledPlugins()).every((r) => r.action === 'unchanged')).toBe(true);
     expect(inst.upgradePluginFromLocal).not.toHaveBeenCalled();
+  });
+  // Every launch used to run git and rebuild the cache folder for each built-in, only to conclude nothing changed.
+  it('runs no git for a built-in already installed from the pinned commit', async () => {
+    inst.readPinMarker.mockImplementation(async (dir: string) => getBundledPin(BUNDLED_PLUGIN_IDS.find((id) => dir.endsWith(id))!)!.commit);
+    expect((await p.reconcileBundledPlugins()).every((r) => r.action === 'unchanged')).toBe(true);
+    expect(inst.materializePinnedSource).not.toHaveBeenCalled();
   });
   it('keeps the installed copy when the pinned version cannot be fetched (offline first launch after an update)', async () => {
     inst.materializePinnedSource.mockResolvedValue({ ok: false, error: 'fetch failed: offline' });
@@ -334,7 +349,7 @@ describe('LocalSkillProvider.update', () => {
     inst.installPlugin.mockResolvedValue({ status: 'already_installed', via: 'YouCoded' });
     inst.upgradePluginFromLocal.mockResolvedValue({ status: 'installed' });
     const r = await p.update('local-plugin');
-    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('local-plugin', 'local-plugin', 'youcoded', undefined); // 4th: the catalog's scanned commit (none for our own repo)
+    expect(inst.upgradePluginFromLocal).toHaveBeenCalledWith('local-plugin', 'local-plugin', 'youcoded', undefined, undefined, undefined); // 4th: the catalog's scanned commit (none for our own repo)
     expect(r).toMatchObject({ ok: true, newVersion: '2.0.0' });
     expect(versions['local-plugin']).toBe('2.0.0');
   });

@@ -273,10 +273,26 @@ describe('EngineSupervisor', () => {
       (mockSpawn.mock.results[mockSpawn.mock.calls.length - 1].value as any).emit('exit', 1);
     }
     expect(sup.status()).toBe('error');
-    await expect(sup.ensureRunning()).rejects.toThrow(/keeps crashing/i);
+    // Tagged so the chat card offers Restart engine instead of Report bug.
+    await expect(sup.ensureRunning()).rejects.toMatchObject({ message: expect.stringMatching(/keeps crashing/i), engineFailure: 'crashed' });
     sup.resetStrikes();
     await sup.ensureRunning();
     expect(sup.status()).toBe('running');
+  });
+
+  it('a strike-out expires once the last crash is older than the window: the next message tries again', async () => {
+    mockSpawn.mockImplementation(() => makeFakeChild());
+    sup = makeSupervisor(healthAfter(0));
+    for (let i = 0; i < 3; i++) {
+      await sup.ensureRunning();
+      (mockSpawn.mock.results[mockSpawn.mock.calls.length - 1].value as any).emit('exit', 1);
+    }
+    const later = Date.now() + 6 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      await sup.ensureRunning();
+      expect(sup.status()).toBe('running');
+    } finally { clock.mockRestore(); }
   });
 
   it('idle shutdown: stops after idleMs with no requests, but NEVER mid-stream', async () => {
@@ -1987,5 +2003,24 @@ describe('EngineSupervisor — abandoned bodies do not leak inFlight', () => {
     expect(sup.busy()).toBe(true);
     ac.abort();
     expect(sup.busy()).toBe(false);
+  });
+});
+
+describe('why a model left memory', () => {
+  it('a crash says the engine stopped; a deliberate stop says nothing', async () => {
+    const child = makeFakeChild();
+    mockSpawn.mockReturnValue(child);
+    sup = makeSupervisor(healthAfter(0));
+    await sup.ensureRunning();
+    const seen: Array<Array<{ unloadReason?: string }>> = [];
+    sup.on('models-changed', (m) => seen.push(m));
+    (sup as any).lastPolledModels = [{ id: 'm', state: 'loaded', loaded: true, sizeBytes: 1 }];
+    child.emit('exit', 137);
+    expect(seen.at(-1)).toEqual([expect.objectContaining({ state: 'unloaded', unloadReason: 'The local engine stopped unexpectedly.' })]);
+    mockSpawn.mockReturnValue(makeFakeChild());
+    await sup.ensureRunning();
+    (sup as any).lastPolledModels = [{ id: 'm', state: 'loaded', loaded: true, sizeBytes: 1 }];
+    await sup.stop();
+    expect(seen.at(-1)![0].unloadReason).toBeUndefined();
   });
 });

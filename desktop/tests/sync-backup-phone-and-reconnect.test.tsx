@@ -31,7 +31,7 @@ function stub(backends: any[], warnings: any[] = [], over: Record<string, unknow
     pushBackend: vi.fn(async () => ({ success: true, error: '' })),
     addBackend: vi.fn(async (i: any) => ({ ...i, id: 'new-1' })),
     updateBackend: vi.fn(async () => ({})), removeBackend: vi.fn(async () => {}), dismissWarning: vi.fn(async () => {}),
-    setup: { checkPrereqs: vi.fn(async () => ({})), authGdrive: vi.fn(async (r?: string) => ({ success: true, remoteName: r ?? 'gdrive2' })) },
+    setup: { checkPrereqs: vi.fn(async () => ({ rcloneInstalled: true })), authGdrive: vi.fn(async (r?: string) => ({ success: true, remoteName: r ?? 'gdrive2' })) },
     ...over,
   };
   (window as any).claude = {
@@ -199,14 +199,14 @@ describe('"Sign in again" repairs the same Drive backup', () => {
   });
 
   it('points the entry at the new connection name only if sign-in answered with a different one', async () => {
-    const api = stub([failing], [EXPIRED], { setup: { checkPrereqs: vi.fn(), authGdrive: vi.fn(async () => ({ success: true, remoteName: 'gdrive3' })) } });
+    const api = stub([failing], [EXPIRED], { setup: { checkPrereqs: vi.fn(async () => ({ rcloneInstalled: true })), authGdrive: vi.fn(async () => ({ success: true, remoteName: 'gdrive3' })) } });
     await openReconnect(api);
     await waitFor(() => expect(api.updateBackend).toHaveBeenCalledWith('drive-1', { config: { rcloneRemote: 'gdrive3' } }));
     expect(api.addBackend).not.toHaveBeenCalled();
   });
 
   it('a sign-in that fails changes nothing and shows its reason', async () => {
-    const api = stub([failing], [EXPIRED], { setup: { checkPrereqs: vi.fn(), authGdrive: vi.fn(async () => ({ success: false, error: 'Google sign-in was closed.' })) } });
+    const api = stub([failing], [EXPIRED], { setup: { checkPrereqs: vi.fn(async () => ({ rcloneInstalled: true })), authGdrive: vi.fn(async () => ({ success: false, error: 'Google sign-in was closed.' })) } });
     await openReconnect(api);
     expect(await screen.findByText(/Google sign-in was closed/)).toBeInTheDocument();
     expect(api.addBackend).not.toHaveBeenCalled();

@@ -2,10 +2,11 @@
 // 
 // `?browser=<scene>` picks what the active conversation's browser is doing:
 //   working (default when set) · sandbox (protection off chip) · site · final · local · handoff · no-browser ·
-//   downloading · error · starting · explainer (first-run explainer showing)
+//   downloading · error · starting · explainer (first-run explainer showing) · nothing (nothing highlighted)
 // Without the switch it says nothing, like a conversation that never browsed.
 import type { BrowserInfo, BrowserPreferences, BrowserSessionState } from '../../../shared/browser-types';
 import { BROWSER_FRAME_JPEG } from './fixtures/browser-frame';
+import { rememberAttachmentPreview } from '../../utils/remote-attachment-previews';
 
 export function createBrowserMock(sessionIds: () => string[]) {
   const scene = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('browser') : null;
@@ -83,6 +84,14 @@ export function createBrowserMock(sessionIds: () => string[]) {
     input: () => {},
     viewSize: () => {},
     selection: async () => '',
+    // "Ask about this" and the camera. `?browser=nothing`: nothing is highlighted.
+    capture: async (_sessionId: string, picture: boolean) => {
+      if (!picture) return { url: tabs[0].url, text: scene === 'nothing' ? '' : 'The Night Circus, by Erin Morgenstern. 2 of 4 copies available at Riverside.' };
+      const path = '/home/demo/page-library.example.org.jpg';
+      // The attachment card shows this page's own copy: a browser tab can't load a file from the computer.
+      rememberAttachmentPreview(path, await (await fetch(`data:image/jpeg;base64,${BROWSER_FRAME_JPEG}`)).blob());
+      return { path };
+    },
     onState: (cb: (s: BrowserSessionState) => void) => {
       stateListeners.add(cb);
       // Report every conversation at once, as the real app does.

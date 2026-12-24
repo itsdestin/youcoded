@@ -1,5 +1,5 @@
 // The changed lines of a finished edit (agy sends whole files before and after). Pure.
-import { toHunksWithin } from '../harness/tools/edit';
+import { toHunksWithin, LARGE_CHANGE } from '../harness/tools/edit';
 import type { StructuredPatchHunk } from '../../shared/types';
 
 /** Limits in diff steps because this blocks the main process (about 0.2 s at all three). Past them: "large change". */
@@ -7,8 +7,6 @@ const LIMITS = { changed: 2_000, compared: 1_000_000 };
 const MAX_CHARS = 4_000_000;
 /** Unchanged lines kept each side, as the app's own edits do. */
 const AROUND = 4;
-/** No lines, so nothing is counted; the card shows the call's own text. */
-const LARGE: StructuredPatchHunk = { oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, lines: [], tooLarge: true };
 
 /** Line endings read the same, or one change in a Windows file marks every line. */
 const plain = (text: string): string => {
@@ -23,7 +21,7 @@ export function changedLines(before: string | undefined, after: string, file: st
   const start = sameStart(from, to);
   const end = sameEnd(from, to, start);
   const [fromEnd, toEnd] = [from.length - end, to.length - end];
-  if (fromEnd - start + toEnd - start > MAX_CHARS) return [LARGE];
+  if (fromEnd - start + toEnd - start > MAX_CHARS) return [LARGE_CHANGE];
   const lead = linesBack(from, start, AROUND);
   const tail = linesOn(from, fromEnd, AROUND) - fromEnd;
   const skipped = countLines(from, lead);
@@ -34,7 +32,7 @@ export function changedLines(before: string | undefined, after: string, file: st
     return [{ oldStart: oldLines ? skipped + 1 : 0, oldLines, newStart: newLines ? skipped + 1 : 0, newLines, lines: [...above, ...removed, ...added, ...below] }];
   }
   const hunks = toHunksWithin(from.slice(lead, fromEnd + tail), to.slice(lead, toEnd + tail), file, LIMITS);
-  return hunks?.map((h) => ({ ...h, oldStart: h.oldStart + skipped, newStart: h.newStart + skipped })) ?? [LARGE];
+  return hunks?.map((h) => ({ ...h, oldStart: h.oldStart + skipped, newStart: h.newStart + skipped })) ?? [LARGE_CHANGE];
 }
 
 const BLOCK = 4_096;

@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createSkillCatalog, SkillNotFound, SkillUnreadable, SkillAmbiguous } from '../src/main/harness/skills/skill-catalog';
+import { createSkillCatalog, SkillNotFound, SkillUnreadable, SkillAmbiguous, fillPluginRoot } from '../src/main/harness/skills/skill-catalog';
 import type { SkillEntry } from '../src/shared/types';
 
 function entryFor(id: string, skillDir?: string): SkillEntry {
@@ -28,6 +28,16 @@ function fixture(body: string): SkillEntry {
 }
 
 describe('skill catalog', () => {
+  // A copy installed by an earlier build must not offer an iPhone model a way to build Pages nobody there can open.
+  it('offers no page builder to an iPhone chat', () => {
+    const entries = [{ ...entryFor('wecoded-pages-plugin:page-builder'), pluginName: 'wecoded-pages-plugin' }, entryFor('demo')];
+    expect(createSkillCatalog(entries).list().map((s) => s.id)).toContain('wecoded-pages-plugin:page-builder');
+    process.env.YOUCODED_HOST_OS = 'ios';
+    try {
+      expect(createSkillCatalog(entries).list().map((s) => s.id)).toEqual(['demo']);
+    } finally { delete process.env.YOUCODED_HOST_OS; }
+  });
+
   it('loads a project-local skill when given that session’s cwd', () => {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-project-catalog-'));
     try {
@@ -147,7 +157,20 @@ describe('plugin root', () => {
     fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: chatsearch\n---\nrun node "${CLAUDE_PLUGIN_ROOT}/skills/chatsearch/scripts/chatsearch.js"');
     const cat = createSkillCatalog([{ id: 'chatsearch', displayName: 'x', description: 'y', skillDir } as any]);
     const body = cat.load('chatsearch').body;
-    expect(body).toContain(`node "${path.join(root, 'plugins', 'youcoded-chatsearch')}/skills/chatsearch/scripts/chatsearch.js"`);
+    expect(body).toContain(`node "${path.join(root, 'plugins', 'youcoded-chatsearch').replace(/\\/g, '/')}/skills/chatsearch/scripts/chatsearch.js"`);
     expect(body).not.toContain('${');
+  });
+});
+
+// Google's setup writes the variable without braces; a command's shell has no such variable set.
+describe('plugin root written without braces', () => {
+  it('fills the bare form too, and leaves longer variable names alone', () => {
+    expect(fillPluginRoot('bash $CLAUDE_PLUGIN_ROOT/setup/a.sh "$CLAUDE_PLUGIN_ROOT/b.sh" $CLAUDE_PLUGIN_ROOT_OLD', '/p/g'))
+      .toBe('bash /p/g/setup/a.sh "/p/g/b.sh" $CLAUDE_PLUGIN_ROOT_OLD');
+  });
+
+  // An unquoted backslash path is eaten by bash on Windows.
+  it('writes the folder with forward slashes', () => {
+    expect(fillPluginRoot('bash $CLAUDE_PLUGIN_ROOT/a.sh', 'C:\\Users\\a\\plugins\\g')).toBe('bash C:/Users/a/plugins/g/a.sh');
   });
 });

@@ -34,6 +34,40 @@ function DispatchCapture() {
   return null;
 }
 
+describe('InputBar — something shared in from another phone app', () => {
+  beforeEach(() => {
+    (global as any).ResizeObserver = NoopResizeObserver;
+    (window as any).claude = {
+      native: { supported: true, send: vi.fn() },
+      session: { sendInput: vi.fn() },
+      skills: {
+        list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]),
+        getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]),
+      },
+    };
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  it('lands after what was typed, with its file attached, and is not sent', () => {
+    const ref = React.createRef<InputBarHandle>();
+    render(<ChatProvider><SkillProvider><InputBar ref={ref} sessionId="sess-share" provider="native" /></SkillProvider></ChatProvider>);
+    const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'what is this' } });
+    act(() => ref.current!.addShared('sess-share', 'https://example.com/a', ['/data/x/photo.jpg']));
+    expect(box.value).toBe('what is this\n\nhttps://example.com/a');
+    expect(ref.current!.readDraftPayload().attachments).toEqual(['/data/x/photo.jpg']);
+    expect((window as any).claude.native.send).not.toHaveBeenCalled();
+  });
+
+  it("goes to a chat that is not on screen without touching this one's box", () => {
+    const ref = React.createRef<InputBarHandle>();
+    render(<ChatProvider><SkillProvider><InputBar ref={ref} sessionId="sess-share" provider="native" /></SkillProvider></ChatProvider>);
+    act(() => ref.current!.addShared('sess-other', 'words', []));
+    expect((screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement).value).toBe('');
+    expect(ref.current!.readDraftPayload('sess-other').text).toBe('words');
+  });
+});
+
 describe('InputBar — context-menu image paste', () => {
   const saveClipboardImage = vi.fn<() => Promise<string | null>>();
 
@@ -97,6 +131,21 @@ describe('InputBar — context-menu image paste', () => {
     fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
     expect(pathForFile).toHaveBeenCalledWith(file);
     expect(await screen.findByRole('button', { name: 'Remove report.pdf' })).toBeInTheDocument();
+  });
+
+  // WHY: in a browser a picture dragged from the conversation also reports "Files"; letting it go must not attach it again.
+  it('ignores something dragged from within the app itself, and takes outside files again afterwards', () => {
+    const box = renderComposer();
+    const container = box.closest('.input-bar-container') as HTMLElement;
+    const picture = document.body.appendChild(document.createElement('img'));
+    const file = Object.assign(new File(['x'], 'shown.png'), { path: '/tmp/shown.png' });
+    fireEvent.dragStart(picture);
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(screen.queryByRole('button', { name: 'Remove shown.png' })).toBeNull();
+    fireEvent.dragEnd(picture);
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(screen.getByRole('button', { name: 'Remove shown.png' })).toBeInTheDocument();
+    picture.remove();
   });
 
   it('still reads File.path when there is no preload bridge (remote/Android)', async () => {
@@ -182,7 +231,7 @@ describe('InputBar — context-menu image paste', () => {
     const box = renderComposer();
     const file = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
     fireEvent.paste(box, { clipboardData: { items: [{ type: 'image/png', kind: 'file', getAsFile: () => file }], getData: () => '' } });
-    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file, expect.any(Function)));
     expect(await screen.findByRole('button', { name: 'Remove phone.png' })).toBeInTheDocument();
   });
 
@@ -299,7 +348,7 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     fireEvent.change(textarea, { target: { value: 'keep this message' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(textarea.value).toBe('keep this message'));
-    expect(onToast).toHaveBeenCalledWith('Conversation is compacting. Wait for it to finish, then send your message.');
+    expect(onToast).toHaveBeenCalledWith('The conversation is being summarized. Wait for it to finish, then send your message.');
   });
 
   it('a message Antigravity refused for want of a sign-in is back in the box with its picture and file, and the notice says why', async () => {
@@ -355,6 +404,47 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(timeline.some((e: any) => e.kind === 'user' && e.pending && e.sendId === held.sendId)).toBe(true);
     expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
     expect(input.value).toBe('');
+  });
+
+  // A chat moved to another window: the computer asks this box for the unsent words, then tells it the chat left.
+  it('hands an unsent message to a moving chat, and shows the returned one when the chat comes back', async () => {
+    const ref = React.createRef<InputBarHandle>();
+    const tree = (id: string, initialInput?: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" initialInput={initialInput} /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree('moving', 'opening words'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'half typed' } });
+    const ask = (window as any).__youcodedMovingDraft as (id: string) => unknown;
+    expect(ask('moving')).toEqual({ text: 'half typed', attachments: [] });
+    act(() => ref.current!.releaseDraft('moving', true));
+    rerender(tree('stays'));
+    expect(box().value).toBe('');
+    expect(ask('stays')).toEqual({ text: '', attachments: [] });
+    expect(ask('moving')).toEqual({ text: '', attachments: [] });
+    rerender(tree('moving', 'typed over there'));
+    expect(box().value).toBe('typed over there');
+  });
+
+  it('keeps the box when the words could not be carried', () => {
+    const ref = React.createRef<InputBarHandle>();
+    const tree = (id: string) => <ChatProvider><SkillProvider><InputBar ref={ref} sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree('kept'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'still here' } });
+    act(() => ref.current!.releaseDraft('kept', false));
+    rerender(tree('other'));
+    rerender(tree('kept'));
+    expect(box().value).toBe('still here');
+  });
+
+  it('on a past chat that cannot continue here, says why and keeps the words', () => {
+    const onToast = vi.fn();
+    render(<ChatProvider><SkillProvider><InputBar sessionId="past:conv-8" provider="claude" onToast={onToast}
+      onSendInstead={() => 'Project folder not on this device'} /></SkillProvider></ChatProvider>);
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onToast).toHaveBeenCalledWith('Project folder not on this device');
+    expect(input.value).toBe('carry on');
   });
 
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {
@@ -724,6 +814,12 @@ describe('InputBar — InputBarHandle hasDraft/fillDraft (Task 11)', () => {
     expect(ref.current!.hasDraft()).toBe(true);
   });
 
+  it('hasDraft() counts an attached file with no words', () => {
+    const ref = renderWithRef();
+    act(() => { ref.current!.returnToDraft('sess-1', '', ['/home/u/report.pdf']); });
+    expect(ref.current!.hasDraft()).toBe(true);
+  });
+
   it('fillDraft() replaces the composer content and focuses it', () => {
     const ref = renderWithRef();
     const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
@@ -886,6 +982,28 @@ describe('InputBar — voice prompting (T9)', () => {
 
     emit({ type: 'partial', committed: 'tell him yes.', tail: '' });
     expect(textarea.value).toBe('Reply to Sam: tell him yes.');
+  });
+
+  it('switching chats ends dictation: the other chat keeps its own words and this one keeps what was heard', async () => {
+    const box = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const view = render(box('voice-b'));
+    const textarea = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "B's unsent words" } });
+    view.rerender(box('voice-a'));
+    fireEvent.change(textarea, { target: { value: 'Draft A' } });
+    await waitFor(() => screen.getByRole('button', { name: 'Speak your message' }));
+    await startListening();
+    emit({ type: 'partial', committed: 'spoken', tail: 'words' });
+    expect(textarea.value).toBe('Draft A spoken words');
+
+    view.rerender(box('voice-b'));
+    expect(voiceBridge.cancel).toHaveBeenCalledTimes(1);
+    emit({ type: 'partial', committed: 'spoken words and more', tail: '' });
+    emit({ type: 'final', text: 'spoken words and more' });
+    expect(textarea.value).toBe("B's unsent words");
+
+    view.rerender(box('voice-a'));
+    expect(textarea.value).toBe('Draft A spoken words');
   });
 
   it('typing while the mic is open ends dictation and keeps every word already in the box', async () => {
@@ -1527,6 +1645,7 @@ describe('InputBar — the empty box re-measures when the theme font arrives', (
     try {
       render(<ChatProvider><SkillProvider><InputBar sessionId="sess-fonts" provider="claude" /></SkillProvider></ChatProvider>);
       const box = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+      expect(box.dataset.chat).toBe('sess-fonts'); // LimitResumeRow cancels its wait only for its own chat's box
       expect(box.style.height).toBe('42px');
       measured = 21;      // the theme's font: one line
       act(() => { fonts.dispatchEvent(new Event('loadingdone')); });

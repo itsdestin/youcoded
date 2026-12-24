@@ -30,6 +30,12 @@ describe('the context window is shown as its nameplate', () => {
     expect(screen.getByText(expected)).toBeInTheDocument();
   });
 
+  it('does not call an unknown window small', () => {
+    show({ contextWindowTokens: null, assembledBy: 'youcoded', skills: [], tools: ['Read'],
+      projectInstructions: { path: '/w/CLAUDE.md', truncated: true } });
+    expect(screen.getByText('How much it can hold at once')).toBeInTheDocument();
+  });
+
   it('says who set it rather than guessing a number', () => {
     show({ contextWindowTokens: null, assembledBy: 'claude-code', skills: [], tools: null });
     expect(screen.getByText('Set by Claude Code')).toBeInTheDocument();
@@ -100,8 +106,9 @@ describe('rules are sorted by where they apply', () => {
   it('a native chat says plainly that it has no every-project file, rather than showing nothing', () => {
     show({ assembledBy: 'youcoded', skills: [], tools: ['Read'], contextWindowTokens: 8000 });
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.getByText('No every-project rules')).toBeInTheDocument();
-    expect(screen.getByText(/from the project’s folders only/)).toBeInTheDocument();
+    // The engine reads the every-project file now, so the old "project folders only" line is gone.
+    expect(screen.getByText('No every-project rules file')).toBeInTheDocument();
+    expect(screen.queryByText(/from the project’s folders only/)).toBeNull();
   });
 });
 
@@ -131,7 +138,7 @@ describe('skills and tools are sorted by where they come from', () => {
   it('an add-on is one row naming how many tools it brought, not a row per tool', () => {
     show(mixed);
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.getByText('calendar add-on')).toBeInTheDocument();
+    expect(screen.getByText('calendar connection')).toBeInTheDocument();
     expect(screen.queryByText('mcp__calendar__list_events')).toBeNull();
     // Built-in tools are ONE row that lists them when opened.
     expect(screen.queryByText('Read')).toBeNull();
@@ -255,12 +262,12 @@ describe('an Antigravity chat', () => {
     expect(screen.queryByText(/Built into Antigravity/)).toBeNull();
     expect(screen.getByText('Written by Antigravity')).toBeInTheDocument();
     expect(screen.getByText('Chosen by Antigravity')).toBeInTheDocument();
-    expect(screen.getByText('youcoded add-on')).toBeInTheDocument();
+    expect(screen.getByText('youcoded connection')).toBeInTheDocument();
     // "Off" — the app's one word for a switched-off add-on, plugin or hook.
-    expect(screen.getByText('sqlite add-on').closest('[class]')!.parentElement!.textContent).toContain('Off');
-    expect(screen.getByText('pmcp add-on')).toBeInTheDocument();
+    expect(screen.getByText('sqlite connection').closest('[class]')!.parentElement!.textContent).toContain('Off');
+    expect(screen.getByText('pmcp connection')).toBeInTheDocument();
     expect(screen.getByText('demo plugin')).toBeInTheDocument();
-    expect(screen.getByText('1 skill · 1 rules file · 1 add-on')).toBeInTheDocument();
+    expect(screen.getByText('1 skill · 1 rules file · 1 connection')).toBeInTheDocument();
     // No global hooks file: no Hooks group at all (no new "none" wording).
     expect(screen.queryByText('Hooks')).toBeNull();
     for (const gone of [/Turned off/, /YouCoded’s own/, /Set up in/, /No hooks/, /Nothing in it/]) expect(screen.queryByText(gone)).toBeNull();
@@ -289,6 +296,6 @@ describe('an Antigravity chat', () => {
     show({ ...agy, plugins: [{ name: 'old', enabled: false, skills: [], rules: [], mcpServers: [], hooks: [] }] });
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
     expect(screen.getByText('old plugin')).toBeInTheDocument();
-    expect(screen.getAllByText('Off').length).toBeGreaterThanOrEqual(2); // the plugin and the sqlite add-on
+    expect(screen.getAllByText('Off').length).toBeGreaterThanOrEqual(2); // the plugin and the sqlite connection
   });
 });

@@ -3,6 +3,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { renderHook, waitFor, cleanup } from '@testing-library/react';
 import { useModelModes } from '../src/renderer/hooks/useModelModes';
+import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispatcher';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -39,5 +40,27 @@ describe('useModelModes', () => {
     fail = true; rerender({ k: 1 });
     await Promise.resolve(); await Promise.resolve();
     expect(result.current).toMatchObject({ read: true, fast: true, effort: 'low' });
+  });
+
+  const typed = (raw: string) => dispatchSlashCommand({ raw, sessionId: 's', view: 'chat', files: [], dispatch: () => {}, timeline: [], callbacks: {} });
+
+  it('re-reads once a typed /effort or /fast has been saved', async () => {
+    const saved = { fast: false, effort: 'auto' };
+    (window as any).claude = { modes: { get: async () => ({ ...saved }), set: async (m: object) => Object.assign(saved, m) } };
+    const { result } = renderHook(() => useModelModes(0));
+    await waitFor(() => expect(result.current.read).toBe(true));
+    typed('/effort high');
+    await waitFor(() => expect(result.current.effort).toBe('high'));
+    typed('/fast on');
+    await waitFor(() => expect(result.current.fast).toBe(true));
+  });
+
+  it('saves Fast mode only for an explicit on or off', () => {
+    const sets: object[] = [];
+    (window as any).claude = { modes: { set: async (m: object) => { sets.push(m); return m; } } };
+    typed('/fast status');
+    typed('/fast off');
+    typed('/fast ON');
+    expect(sets).toEqual([{ fast: false }, { fast: true }]);
   });
 });

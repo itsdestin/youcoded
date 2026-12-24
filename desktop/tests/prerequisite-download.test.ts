@@ -38,7 +38,7 @@ describe('downloadFile', () => {
       setTimeout(() => (realOpen as any)(...args, (...res: any[]) => { cb(...res); opened(); }), 30);
     }) as any);
     const d = dest();
-    await expect(downloadFile('https://x.test/a', d)).rejects.toThrow('ECONNRESET');
+    await expect(downloadFile('https://x.test/a', d, [])).rejects.toThrow('ECONNRESET');
     // Wait for the file to have been created (the signal), else the check below passes before the late open.
     await fileCreated;
     // WHY waitFor: the partial file is removed asynchronously after the rejection; wait for that signal, not a guessed delay.
@@ -47,7 +47,7 @@ describe('downloadFile', () => {
 
   it('rejects when the socket times out', async () => {
     mockGet((_u, _cb, req) => req.emit('timeout'));
-    await expect(downloadFile('https://x.test/a', dest())).rejects.toThrow(/stalled/);
+    await expect(downloadFile('https://x.test/a', dest(), [])).rejects.toThrow(/stalled/);
   });
 
   it('resolves relative redirects and 307', async () => {
@@ -67,5 +67,24 @@ describe('downloadFile', () => {
   it('gives up on redirect loops', async () => {
     mockGet((_u, cb) => cb(fakeRes(302, { location: '/a' })));
     await expect(downloadFile('https://x.test/a', dest())).rejects.toThrow(/redirects/);
+  });
+
+  it('tries a dropped connection again', async () => {
+    let calls = 0;
+    mockGet((_u, cb, req) => {
+      if (++calls === 1) { req.emit('error', new Error('ECONNRESET')); return; }
+      const r = fakeRes(200); cb(r); r.end('ok');
+    });
+    const d = dest();
+    await downloadFile('https://x.test/a', d, [0]);
+    expect(fs.readFileSync(d, 'utf8')).toBe('ok');
+    fs.unlinkSync(d);
+  });
+
+  it('does not ask again for a file the server says is not there', async () => {
+    let calls = 0;
+    mockGet((_u, cb) => { calls++; cb(fakeRes(404)); });
+    await expect(downloadFile('https://x.test/a', dest(), [0, 0])).rejects.toThrow('HTTP 404');
+    expect(calls).toBe(1);
   });
 });

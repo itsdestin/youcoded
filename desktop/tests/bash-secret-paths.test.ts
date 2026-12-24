@@ -251,3 +251,11 @@ describe('secret-path floor: a bracket the regex engine cannot compile never thr
     expect(secretPathVerdict('cat .[e]nv', ctx)?.kind).toBe('secret-maybe');
   });
 });
+
+// The script Claude Code runs for a saved connection key prints that key to whoever runs it.
+describe('the connection key helper', () => {
+  it('a command that runs it is flagged like reading a key file', () => {
+    const script = path.join(os.homedir(), '.config/youcoded/connection-keys/youcoded-key-helper.cjs');
+    expect(secretPathIn(`node ${script} headers`, { cwd: os.tmpdir() })).toBe(script);
+  });
+});

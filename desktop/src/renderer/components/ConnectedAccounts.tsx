@@ -89,9 +89,9 @@ export function ConnectedAccountsBody({ status, refresh }: {
             {/* Keychain-less Linux stores the token as a plain file; say so. */}
             {connected && status?.degradedStorage && (
               <Callout tone="warning">
-                Your sign-in is stored without system-keychain encryption on this
-                computer (no keychain service was available). It is protected only
-                by file permissions.
+                Your sign-in is saved without encryption on this computer, because
+                its password keeper (keychain) wasn’t available. Only your computer
+                account’s file protection keeps others out.
               </Callout>
             )}
 

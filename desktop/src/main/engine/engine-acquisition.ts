@@ -10,7 +10,7 @@ import { promisify } from 'util';
 import type { EngineAsset } from './engine-pin';
 import { ENGINE_VERSION, assetUrl } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
-import { fetchToFile, type OpenWrite } from '../download-stream';
+import { fetchToFile, isDiskFull, DOWNLOAD_RETRY_DELAYS_MS, DOWNLOAD_STALL_MS, type OpenWrite } from '../download-stream';
 import { sha256Hex } from '../file-digest';
 import { atomicWriteSync } from '../atomic-write';
 
@@ -106,6 +106,9 @@ export class EngineAcquisition {
     private probeTimeouts: DeviceProbeTimeouts = DEFAULT_PROBE_TIMEOUTS,
     /** Test seam only — see OpenWrite. */
     private openWrite: OpenWrite = fs.createWriteStream,
+    /** Test seam only: the waits between tries, and how long silence lasts before one. */
+    private limits: { retryDelaysMs: readonly number[]; stallMs: number } =
+      { retryDelaysMs: DOWNLOAD_RETRY_DELAYS_MS, stallMs: DOWNLOAD_STALL_MS },
   ) {}
 
   installDir(version: string, backend: EngineBackend): string {
@@ -271,7 +274,7 @@ export class EngineAcquisition {
       const hash = await sha256Hex(archivePath);
       if (hash !== asset.sha256) {
         fs.rmSync(archivePath, { force: true });
-        throw new Error('The downloaded engine failed its integrity check — please try installing again.');
+        throw new Error('The downloaded engine arrived damaged. Please try installing again.');
       }
 
       if (asset.runtime && runtimePath) {
@@ -288,7 +291,7 @@ export class EngineAcquisition {
           // ONLY the corrupt one goes; the retry reuses the verified engine archive.
           fs.rmSync(runtimePath, { force: true });
           throw new Error(
-            `The ${asset.backend.toUpperCase()} runtime files failed their integrity check — please try installing again.`
+            `The ${asset.backend.toUpperCase()} runtime files arrived damaged. Please try installing again.`
           );
         }
       }
@@ -305,7 +308,7 @@ export class EngineAcquisition {
       const binaryPath = path.join(partialDir, asset.binaryRelPath);
       if (!fs.existsSync(binaryPath)) {
         throw new Error(
-          `The engine archive did not contain ${asset.binaryRelPath} — the pinned layout in engine-pin.ts is stale.`
+          `The engine archive did not contain ${asset.binaryRelPath} — this version of YouCoded expects a file that is not there.`
         );
       }
       if (process.platform !== 'win32') fs.chmodSync(binaryPath, 0o755);
@@ -335,7 +338,11 @@ export class EngineAcquisition {
         binaryPath: path.join(finalDir, asset.binaryRelPath), dir: finalDir,
         devices: marker.devices, devicesError: marker.devicesError,
       };
-    } catch (e: any) {
+    } catch (caught: any) {
+      // The download has its own words; this is the unpack filling the disk.
+      const e = isDiskFull(caught) && !/^Not enough free space/.test(caught?.message ?? '')
+        ? new Error('Not enough free space to unpack the engine. Free some space, then try again.', { cause: caught })
+        : caught;
       if (!(e instanceof EngineInstallDeferred)) onProgress({ kind: 'error', message: e?.message ?? String(e) });
       throw e;
     } finally {
@@ -352,7 +359,8 @@ export class EngineAcquisition {
    *  "size unknown", never into a zero or a guess. */
   private async headContentLength(url: string): Promise<number | null> {
     try {
-      const res = await this.fetchImpl(url, { method: 'HEAD' });
+      // A silent server must not hold the install before it has shown anything.
+      const res = await this.fetchImpl(url, { method: 'HEAD', signal: AbortSignal.timeout(15_000) });
       // Some servers answer HEAD with a body; release it or the socket leaks.
       await res.body?.cancel().catch(() => {});
       if (!res.ok) return null;
@@ -380,14 +388,21 @@ export class EngineAcquisition {
     await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest, openWrite: this.openWrite,
       errors: {
-        http: (status) => `Engine download failed: the server responded with HTTP ${status}.`,
-        empty: () => 'Engine download failed: empty response.',
+        http: (status) => `Engine download failed: the server answered with error ${status}.`,
+        empty: () => 'Engine download failed: the server sent nothing.',
       },
       onProgress: (received, ownTotal) => onProgress({
         kind: 'download',
         receivedBytes: offsetBytes + received,
         totalBytes: plannedTotal ?? (ownTotal === null ? null : ownTotal + offsetBytes),
       }),
+      stall: { ms: this.limits.stallMs, message: 'Engine download failed: the server stopped sending. The part already downloaded is kept.' },
+      retry: {
+        delaysMs: this.limits.retryDelaysMs,
+        gaveUp: (why) => why === 'connection'
+          ? 'The engine download kept failing over the connection. The part already downloaded is kept.'
+          : `Engine download failed: the server kept answering with error ${why}. The part already downloaded is kept.`,
+      },
     });
   }
 }

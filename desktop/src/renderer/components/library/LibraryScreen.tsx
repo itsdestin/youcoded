@@ -2,13 +2,16 @@
 // fork the context, install/uninstall must mutate one source of truth.
 
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
-import React, { useCallback, useMemo, useState, useEffect } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useMarketplace } from "../../state/marketplace-context";
 import { useEscClose } from "../../hooks/use-esc-close";
 import { ScreenBand } from "../ScreenBand";
 import { LibraryIcon, MarketplaceIcon } from "../screen-icons";
-import { Button, EmptyState, ErrorState, ScreenError, LoadingState, SegmentedTabs, SegmentedTabLabel, PluginIcon, PaletteIcon } from "../ui";
+import { Button, EmptyState, ErrorState, ScreenError, LoadingState, SegmentedTabs, SegmentedTabLabel, PluginIcon, PaletteIcon, SettingRow } from "../ui";
+import { announceFailed } from "../../utils/announce";
 import MarketplaceCard from "../marketplace/MarketplaceCard";
+import { withStoreNames } from "../marketplace/store-names";
+import { askToMakeSkill } from "../marketplace/ask-assistant";
 import WallpaperBackdrop from "../WallpaperBackdrop";
 import MarketplaceGrid from "../marketplace/MarketplaceGrid";
 import MarketplaceDetailOverlay, {
@@ -17,6 +20,10 @@ import MarketplaceDetailOverlay, {
 import type { SkillEntry } from "../../../shared/types";
 import { plainMessage } from "../../utils/ipc-error";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { setList, useLists } from '../../state/lists-store';
+import { useUpdates } from '../../state/updates-store';
+import UpdateAll from '../marketplace/UpdateAll';
+import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 
 interface Props {
   onExit(): void;
@@ -40,6 +47,8 @@ export default function LibraryScreen({
   // The phone's one page surface (globals.css → "The phone page surface"), as every other tab.
   const phonePage = usePhoneLayout();
   const mp = useMarketplace();
+  const { rereadInstalled } = mp;
+  useEffect(() => { rereadInstalled?.(); }, [rereadInstalled]);
 
   // What a tab shows INSTEAD of its sections while it has nothing real to show.
   // installedSkills and themeEntries are [] both while loading and after a failed load, so say which instead of
@@ -70,8 +79,16 @@ export default function LibraryScreen({
   // ESC and Android back call onExit. LIFO, so a nested overlay closes first.
   useEscClose(true, onExit);
 
+  const installedSkills = useMemo(() => withStoreNames(mp.installedSkills, mp.skillEntries), [mp.installedSkills, mp.skillEntries]);
+
   const favSet = useMemo(() => new Set(mp.favorites), [mp.favorites]);
   const themeFavSet = useMemo(() => new Set(mp.themeFavorites), [mp.themeFavorites]);
+
+  const lists = useLists();
+  const cautions = useUpdates().filter((u) => u.caution);
+  const ownVersions = Object.entries(mp.packages ?? {}).filter(([, pkg]) => !!pkg.basedOn);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [report, setReport] = useState<ReportContext | null>(null);
 
   // Count items that have updates available (skills + themes combined).
   const updateCount = useMemo(
@@ -90,11 +107,6 @@ export default function LibraryScreen({
   const browseAction = onOpenMarketplace
     ? { label: 'Browse the Marketplace', onClick: onOpenMarketplace }
     : undefined;
-
-  // If the user is on the updates tab and updates drop to zero, fall back to skills.
-  useEffect(() => {
-    if (tab === 'updates' && updateCount === 0) setTab('skills');
-  }, [tab, updateCount]);
 
   // ── per-item render helpers ────────────────────────────────────────────────
 
@@ -165,6 +177,22 @@ export default function LibraryScreen({
     );
   }
 
+  // A list holds anything, installed or not.
+  function renderListCard(item: SkillEntry | (typeof mp.themeEntries)[number]) {
+    const isTheme = "slug" in item && !("id" in item);
+    const installed = isTheme ? !!(item as any).installed : mp.installedSkills.some((s) => s.id === (item as SkillEntry).id || s.pluginName === (item as SkillEntry).id);
+    return (
+      <MarketplaceCard
+        key={isTheme ? `theme:${(item as any).slug}` : (item as SkillEntry).id}
+        item={isTheme ? { kind: "theme", entry: item as any } : { kind: "skill", entry: item as SkillEntry }}
+        installed={installed}
+        // Never "Update" beside an Install mark (the installed list can fail to load on its own).
+        updateAvailable={installed && !!mp.updateAvailable[isTheme ? (item as any).slug : (item as SkillEntry).id]}
+        onOpen={openLibraryEntry}
+      />
+    );
+  }
+
   return (
     // Band on top stays put; only the body scrolls. data-tab-scope/data-tab-push: the pull-up tab bar hides the
     // part it rises over (PhoneTabBar pushParts); unmarked, the page shows through its glass.
@@ -187,15 +215,14 @@ export default function LibraryScreen({
           every frosted card inside stops blurring the wallpaper. */}
       <div data-tab-push className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* No h1 or exit: the band above names the screen and leaves it. */}
-      {onOpenMarketplace && (
+      {(onOpenMarketplace || tab === 'skills') && (
         <div className="flex items-center justify-end gap-2 px-3 sm:px-4 pt-3">
-          {/* panel-glass stays as a className override: without it the chip is opaque over wallpaper themes. */}
-          <Button
-            variant="secondary"
-            size="lg"
-            type="button"
+          {tab === 'skills' && (
+            <BandButton onClick={askToMakeSkill}>Make your own</BandButton>
+          )}
+          {onOpenMarketplace && (
+          <BandButton
             onClick={onOpenMarketplace}
-            className="panel-glass py-1"
             aria-label="Open marketplace"
             title="Marketplace"
           >
@@ -204,7 +231,8 @@ export default function LibraryScreen({
             <span className="sm:hidden inline-flex p-0.5" aria-hidden>
               <MarketplaceIcon className="w-4.5 h-4.5" />
             </span>
-          </Button>
+          </BandButton>
+          )}
         </div>
       )}
 
@@ -226,7 +254,8 @@ export default function LibraryScreen({
               id: 'themes',
               label: <SegmentedTabLabel icon={<PaletteIcon />} text="Themes" count={installedThemeCount} active={tab === 'themes'} />,
             },
-            ...(updateCount > 0 ? [{ id: 'updates', label: `Updates · ${updateCount}` }] : []),
+            // Always present, so "am I up to date?" has a place to look.
+            { id: 'updates', label: updateCount + cautions.length > 0 ? `Updates · ${updateCount + cautions.length}` : 'Updates' },
           ]}
         />
       </div>
@@ -237,8 +266,10 @@ export default function LibraryScreen({
         {mp.packagesError && !mp.loading && (
           <ErrorState
             variant="inline"
-            message={`Couldn't check for updates: ${plainMessage(mp.packagesError)}`}
+            message="Couldn’t check for updates."
+            details={plainMessage(mp.packagesError)}
             onRetry={() => { void mp.refresh(); }}
+            onReportBug={() => setReport({ surface: 'Library', error: mp.packagesError ?? undefined })}
           />
         )}
 
@@ -246,16 +277,16 @@ export default function LibraryScreen({
         {tab === 'skills' && (loadGate(mp.installedSkills.length > 0, 'plugins') ?? (
           <>
             <Section title="Favorites" empty="Star an installed plugin and it appears here.">
-              {mp.installedSkills.filter(s => favSet.has(s.id)).length > 0 && (
+              {installedSkills.filter(s => favSet.has(s.id)).length > 0 && (
                 <MarketplaceGrid>
-                  {mp.installedSkills.filter(s => favSet.has(s.id)).map(renderSkillCard)}
+                  {installedSkills.filter(s => favSet.has(s.id)).map(renderSkillCard)}
                 </MarketplaceGrid>
               )}
             </Section>
             <Section title="Installed" empty="Nothing installed yet." action={browseAction}>
-              {mp.installedSkills.filter(s => !favSet.has(s.id)).length > 0 && (
+              {installedSkills.filter(s => !favSet.has(s.id)).length > 0 && (
                 <MarketplaceGrid>
-                  {mp.installedSkills.filter(s => !favSet.has(s.id)).map(renderSkillCard)}
+                  {installedSkills.filter(s => !favSet.has(s.id)).map(renderSkillCard)}
                 </MarketplaceGrid>
               )}
             </Section>
@@ -283,16 +314,65 @@ export default function LibraryScreen({
           </>
         ))}
 
+        {/* "Create your own" copies, with where each came from. */}
+        {tab !== 'updates' && ownVersions.length > 0 && (
+          <Section title="Your own versions" empty="">
+            <div className="flex flex-col gap-2 px-1">
+              {ownVersions.map(([id, pkg]) => (
+                <SettingRow key={id} variant="item" title={pkg.name ?? id}
+                  description={`Copied from: ${pkg.basedOn!.name}`}
+                  onClick={mp.skillEntries.some((s) => s.id === pkg.basedOn!.id) ? () => openLibraryEntry(pkg.basedOn!.id) : undefined}
+                  control={<Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); if (removing === `own:${id}`) { setRemoving(null); mp.uninstallSkill(id).catch((err) => announceFailed(`remove ${pkg.name ?? id}`, err)); } else setRemoving(`own:${id}`); }}>{removing === `own:${id}` ? 'Really remove?' : 'Remove'}</Button>}
+                />
+              ))}
+            </div>
+          </Section>
+        )}
+
+        {/* The person's own lists, on every tab but Updates. */}
+        {tab !== 'updates' && Object.entries(lists ?? {}).map(([name, ids]) => {
+          const items = ids.flatMap<SkillEntry | (typeof mp.themeEntries)[number]>((key) => (key.startsWith('theme:')
+            ? mp.themeEntries.filter((t) => `theme:${t.slug}` === key)
+            : mp.skillEntries.filter((s) => s.id === key)));
+          return (
+            <Section key={name} title={name} empty="Nothing in this list yet."
+              header={(
+                <Button variant="secondary" size="sm"
+                  // Twice: a list is hand-made and there is no undo.
+                  onClick={() => { if (removing === name) { setRemoving(null); void setList(name, null); } else setRemoving(name); }}>
+                  {removing === name ? 'Really remove?' : 'Remove list'}
+                </Button>
+              )}>
+              {items.length > 0 && <MarketplaceGrid>{items.map(renderListCard)}</MarketplaceGrid>}
+              {/* Entries the store no longer shows stay removable rather than vanishing. */}
+              {ids.length > items.length && (
+                <p className="text-xs text-fg-dim px-1">
+                  {ids.length - items.length} no longer shown in the marketplace.{' '}
+                  <button type="button" className="underline hover:text-fg" onClick={() => { void setList(name, ids.filter((key) => items.some((i) => ('slug' in i && !('id' in i) ? `theme:${i.slug}` : (i as SkillEntry).id) === key))); }}>Remove</button>
+                </p>
+              )}
+            </Section>
+          );
+        })}
+
         {/* Updates tab — all update-available items (skills + themes) in one list. */}
+        {tab === 'updates' && cautions.length > 0 && (
+          <Section title="Needs attention" empty="">
+            <div className="flex flex-col gap-2 px-1">
+              {cautions.map((c) => (
+                <SettingRow key={c.id} variant="item" title={c.name} description="Now marked Caution. Open it to read why."
+                  onClick={() => openLibraryEntry(c.id)} />
+              ))}
+            </div>
+          </Section>
+        )}
         {tab === 'updates' && (
-          <Section title="Updates available" empty="Nothing to update.">
-            {[
-              ...mp.installedSkills.filter(s => !!mp.updateAvailable[s.id]),
-              ...mp.themeEntries.filter(t => !!mp.updateAvailable[t.slug]),
-            ].length > 0 && (
+          <Section title="Updates available" empty="Everything is up to date." header={updateCount > 1 ? <UpdateAll /> : undefined}>
+            {updateCount > 0 && (
               <MarketplaceGrid>
+                {/* Plugin rows, not installed skills: a skill's id is often "plugin:skill" and matched nothing. */}
                 {[
-                  ...mp.installedSkills.filter(s => !!mp.updateAvailable[s.id]),
+                  ...mp.skillEntries.filter(s => !!mp.updateAvailable[s.id]),
                   ...mp.themeEntries.filter(t => !!mp.updateAvailable[t.slug]),
                 ].map(renderMixedCard)}
               </MarketplaceGrid>
@@ -309,14 +389,22 @@ export default function LibraryScreen({
           onOpenThemeShare={onOpenThemeShare}
         />
       )}
+      <BugReportPopup open={!!report} onClose={() => setReport(null)} context={report ?? undefined} />
       </div>
     </div>
   );
 }
 
-function Section({ title, empty, action, children }: {
+// panel-glass stays as a className override: without it the chip is opaque over wallpaper themes.
+function BandButton(props: React.ComponentProps<typeof Button>) {
+  return <Button variant="secondary" size="lg" type="button" className="panel-glass py-1" {...props} />;
+}
+
+function Section({ title, empty, action, header, children }: {
   title: string;
   empty: string;
+  // Sits at the right of the title ("Update all").
+  header?: React.ReactNode;
   // Optional button under the empty message (Installed sections offer "Browse
   // the Marketplace"; Favorites sections have nothing to offer, so none).
   action?: { label: string; onClick: () => void };
@@ -327,7 +415,10 @@ function Section({ title, empty, action, children }: {
   return (
     <section>
       {/* text-base, matching the Projects view's TabHeading. */}
-      <h2 className="text-base font-medium text-fg px-1 mb-2">{title}</h2>
+      <div className="flex flex-wrap items-start justify-between gap-2 px-1 mb-2">
+        <h2 className="text-base font-medium text-fg">{title}</h2>
+        {header}
+      </div>
       {hasContent ? children : <EmptyState message={empty} action={action} />}
     </section>
   );

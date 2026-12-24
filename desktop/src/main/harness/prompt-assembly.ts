@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
+import { gitWouldOpenInstallWindow, noGitError } from '../git/mac-git-stub';
 import type { PromptVariant } from './capability-profile';
 import { variantOverlay } from './prompts/variants';
 import { fitProjectInstructions } from './injection/injection-budget';
@@ -19,7 +20,7 @@ const DEFAULT_INSTRUCTION_BUDGET_TOKENS = 20_000;
 // supportsParallelToolCalls gates the batching rule (default off). audience 'parent' drops the
 // writing-for-the-user block. presetName only labels the panel. gitSnapshot is computed off-thread
 // by the caller; the sync shell-out is for the evaluator and tests.
-export interface PromptInputs { presetBody: string; cwd: string; appVersion: string; promptVariant?: PromptVariant; hasTools?: boolean; instructionBudgetTokens?: number; supportsParallelToolCalls?: boolean; audience?: 'user' | 'parent'; canNotify?: boolean; presetName?: string; gitSnapshot?: string; projectInstructionFiles?: readonly ProjectInstructionFile[]; /** media tools attached (card 267) */ media?: boolean }
+export interface PromptInputs { presetBody: string; cwd: string; appVersion: string; promptVariant?: PromptVariant; hasTools?: boolean; instructionBudgetTokens?: number; supportsParallelToolCalls?: boolean; audience?: 'user' | 'parent'; canNotify?: boolean; presetName?: string; gitSnapshot?: string; projectInstructionFiles?: readonly ProjectInstructionFile[]; /** media tools attached (card 267) */ media?: boolean; pageNote?: string }
 
 const GIT_TIMEOUT_MS = 3000;
 
@@ -55,7 +56,10 @@ const execFileP = promisify(execFile);
 
 // The same <env> git line as the sync form, byte for byte, with git run off the main thread.
 export async function gitSnapshotAsync(cwd: string): Promise<string> {
-  const run = async (args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true })).stdout.trim();
+  const run = async (args: string[]) => {
+    if (await gitWouldOpenInstallWindow()) throw noGitError();
+    return (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true })).stdout.trim();
+  };
   // Only exit 128 means no repository.
   try { await run(['rev-parse', '--is-inside-work-tree']); }
   catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }
@@ -102,7 +106,7 @@ function projectInstructions(cwd: string, budgetTokens: number, files?: readonly
 
 // One labelled piece of the prompt, shown in the panel's System tab. `id` is stable: the panel keys
 // off it (`project` has its own tab).
-export interface PromptPart { id: 'identity' | 'preset' | 'env' | 'project' | 'doctrine' | 'steering'; label: string; text: string }
+export interface PromptPart { id: 'identity' | 'preset' | 'env' | 'project' | 'page' | 'doctrine' | 'steering'; label: string; text: string }
 
 // assembleSystemPrompt is the join of these parts, so the panel shows THE prompt
 // (prompt-assembly.test.ts pins the join).
@@ -116,8 +120,10 @@ export function assembleSystemPromptParts(i: PromptInputs): PromptPart[] {
       // The same prompt serves every model, so say it is not any vendor's product.
       text: 'You are the YouCoded assistant, an agentic AI running inside the YouCoded app. You may be running on any model the user chose, cloud or local — Claude, GPT, Grok, Gemini, Qwen, Gemma and others.',
     },
-    { id: 'preset', label: i.presetName ? `Its preset — ${i.presetName}` : 'Its preset', text: i.presetBody },
+    { id: 'preset', label: i.presetName ? `Its assistant — ${i.presetName}` : 'Its assistant', text: i.presetBody },
     partOrNull('project', 'Your project instructions', projectInstructions(i.cwd, i.instructionBudgetTokens ?? DEFAULT_INSTRUCTION_BUDGET_TOKENS, i.projectInstructionFiles)),
+    // A page's assistant (pages-finish step 3): the page it is about. Fixed for the session, like the parts around it.
+    partOrNull('page', 'The page this chat is for', i.pageNote ?? null),
     {
       id: 'doctrine',
       label: 'How it works',

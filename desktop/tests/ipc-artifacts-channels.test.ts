@@ -20,10 +20,11 @@ const m = vi.hoisted(() => {
     authorizeArtifactWrite: f(), importFile: f(), noteProjectActive: f(),
     listSessionFiles: f(), listProjectFiles: f(), listAllFiles: f(), listFolder: f(), readArtifactText: f(), readArtifactBytes: f(),
     searchArtifactContent: f(), checkArtifactExistence: f(), resolveArtifactPath: f(), judgeRecordLocation: f(), isKnownRoot: f(),
-    refuseUnknownRoot: f(), refuseUnknownProject: f(),
+    refuseUnknownRoot: f(), refuseUnknownProject: f(), refuseUnlessRecorded: f(), restoreVersionStore: f(),
   };
 });
 
+vi.mock('../src/main/artifacts/file-versions', () => ({ getFileVersions: () => ({ restore: m.restoreVersionStore }) }));
 vi.mock('../src/main/artifacts/artifact-store', () => ({
   appendVersion: m.appendVersion, readSidecar: m.readSidecar, readSidecarShared: m.readSidecarShared,
   writeSidecar: m.writeSidecar, renameArtifact: m.renameArtifact, removeArtifactRecord: m.removeArtifactRecord,
@@ -34,7 +35,9 @@ vi.mock('../src/main/artifacts/project-file-discovery', () => ({ invalidateDisco
 vi.mock('../src/main/artifacts/project-manager', () => ({
   ensureProject: m.ensureProject, ensureProjectCoalesced: m.ensureProjectCoalesced, applyGitTreatmentCoalesced: m.applyGitTreatmentCoalesced,
 }));
-vi.mock('../src/main/artifacts/cas-write', () => ({ sweepStaleTmp: m.sweepStaleTmp }));
+vi.mock('../src/main/artifacts/cas-write', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/main/artifacts/cas-write')>(), sweepStaleTmp: m.sweepStaleTmp,
+}));
 vi.mock('../src/main/artifacts/project-watcher', () => ({
   watchProject: m.watchProject, unwatchProject: m.unwatchProject, dropSubscriber: m.dropSubscriber,
   noteOwnWrite: m.noteOwnWrite, invalidateSidecarIdCache: m.invalidateSidecarIdCache,
@@ -75,8 +78,10 @@ beforeEach(() => {
 });
 
 describe('door policy', () => {
-  it('refuses a phone the project-wide writes and allows the rest', () => {
-    const writes = [IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT];
+  it('refuses a phone the project-wide writes and earlier versions, and allows the rest', () => {
+    const writes = [IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT,
+      // Restore is a write nobody has opened to a paired screen; the list is read for Restore alone.
+      IPC.ARTIFACTS_RESTORE_VERSION, IPC.ARTIFACTS_VERSIONS];
     for (const c of artifactsChannels as any[]) {
       expect(c.remoteAllowed === false, c.name).toBe(writes.includes(c.name));
     }
@@ -165,6 +170,14 @@ describe('what each door forces on a read', () => {
     expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { anyFolder: false, maxBytes: undefined, refusePrivate: false, raw: true });
     await c.handler({ absolutePath: '/x', raw: true }, remoteCtx());
     expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { anyFolder: true, maxBytes: undefined, refusePrivate: true, raw: false });
+  });
+
+  it('read-binary: the attached-picture read is asked for only by an exact true', async () => {
+    const c = chan(IPC.ARTIFACTS_READ_BINARY);
+    await c.handler({ absolutePath: '/x', attachment: 'yes' }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { anyFolder: true, maxBytes: undefined, refusePrivate: true, raw: false });
+    await c.handler({ absolutePath: '/x', attachment: true }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { attachment: true, anyFolder: true, maxBytes: undefined, refusePrivate: true, raw: false });
   });
 
   it('list-folder and search-content: refusePrivate only for a phone', async () => {
@@ -419,6 +432,41 @@ describe('save', () => {
     expect(fs.statSync(f).mode & 0o777).toBe(0o600);
   });
 
+  // Network and FUSE folders can refuse chmod: the mode was only being kept, so the save still happens.
+  it('saves where the folder refuses to set permissions', async () => {
+    fs.writeFileSync(path.join(root, 'n.md'), 'old');
+    vi.spyOn(fs.promises, 'chmod').mockRejectedValueOnce(Object.assign(new Error('not supported'), { code: 'ENOTSUP' }));
+    expect((await save({ artifactId: 'n.md', content: 'new' })).ok).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'n.md'), 'utf8')).toBe('new');
+    vi.restoreAllMocks();
+  });
+
+  it('reports a written file as saved even when its history cannot be updated', async () => {
+    fs.writeFileSync(path.join(root, 'a.md'), 'old');
+    m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'rec1', kind: 'internal', path: 'a.md', absolutePath: null }] });
+    m.appendVersion.mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await save({ artifactId: 'rec1', content: 'v2' })).toMatchObject({ ok: true, mtimeMs: expect.any(Number) });
+    expect(fs.readFileSync(path.join(root, 'a.md'), 'utf8')).toBe('v2');
+  });
+
+  it('saves a file whose name is close to the system limit', async () => {
+    const name = `${'a'.repeat(237)}.md`;
+    fs.writeFileSync(path.join(root, name), 'old');
+    expect((await save({ artifactId: name, content: 'new' })).ok).toBe(true);
+    expect(fs.readdirSync(root)).toEqual([name]);
+  });
+
+  // Replacing the file by rename would get round the lock the person put on it.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not replace a file locked as read-only', async () => {
+    const f = path.join(root, 'locked.md');
+    fs.writeFileSync(f, 'old');
+    fs.chmodSync(f, 0o444);
+    expect(await save({ artifactId: 'locked.md', content: 'new' })).toEqual({ ok: false, error: 'not-writable' });
+    expect(fs.readFileSync(f, 'utf8')).toBe('old');
+    expect(sendToWindows).not.toHaveBeenCalled();
+  });
+
   it('returns the authorizer refusal untouched and writes nothing', async () => {
     fs.writeFileSync(path.join(root, 'doc.md'), 'old');
     m.authorizeArtifactWrite.mockResolvedValueOnce({ ok: false, error: 'conflict' });
@@ -563,5 +611,17 @@ describe('import-file', () => {
     m.importFile.mockResolvedValue({ ok: true });
     await chan(IPC.ARTIFACTS_IMPORT_FILE).handler({ projectRoot: '/p', sourcePath: '/s', destDir: 'd', opts: { mode: 'copy', onCollision: 'replace', disclosedCollisions: ['a.md'], extra: 1 } }, desktopCtx());
     expect(m.importFile).toHaveBeenCalledWith({ projectRoot: '/p', sourcePath: '/s', destDir: 'd', mode: 'copy', onCollision: 'replace', disclosedCollisions: ['a.md'] });
+  });
+});
+
+describe('restoring an earlier version', () => {
+  it('records the change, so the file list redraws its little picture', async () => {
+    const record = { id: 'a1', path: 'notes.txt', kind: 'internal', lastModified: '2026-01-01T00:00:00.000Z', versions: [] };
+    m.readSidecarShared.mockResolvedValue({ projectId: 'p1', name: 'garden', artifacts: [record] });
+    m.judgeRecordLocation.mockResolvedValue({ ok: true, realPath: '/p/notes.txt' });
+    m.restoreVersionStore.mockResolvedValue({ ok: true });
+    m.appendVersion.mockResolvedValue({ committed: true, artifactId: 'a1' });
+    await chan(IPC.ARTIFACTS_RESTORE_VERSION).handler({ projectRoot: '/p', artifactId: 'a1', versionId: 'v1' }, desktopCtx());
+    expect(m.appendVersion).toHaveBeenCalledWith('/p', 'p1', 'garden', expect.objectContaining({ path: 'notes.txt', type: 'edit', author: 'user' }));
   });
 });

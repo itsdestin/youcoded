@@ -9,9 +9,13 @@ import { wireWindowHangDiagnostics } from './crash-diagnostics';
 import { excludeFromCapture } from './window-exclude-capture';
 import { safeOpenExternal, secureAppWindow } from './window-hardening';
 import { isAppPageUrl } from './app-navigation';
+import { sealPageFrames } from './pages/page-frame-guard';
 import { wireDevLoadRecovery } from './dev-load-recovery';
 import { wireRendererRecovery } from './renderer-recovery';
 import { log } from './logger';
+
+// When this run of the app began: file drafts on disk from before it are offered again (draft-recovery.ts).
+const RUN_STARTED = Date.now();
 
 // Env override wins; otherwise from the port offset, so Vite and main agree without a second variable.
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || `http://localhost:${VITE_DEV_PORT}`;
@@ -87,6 +91,7 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
     ...buddyExtras,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: [`--yc-run-started=${RUN_STARTED}`],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -125,6 +130,7 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
     if (!isAppPageUrl(url, path.join(__dirname, '../renderer/index.html'), DEV_SERVER_URL)) event.preventDefault();
   });
   secureAppWindow(win, { devServerUrl: DEV_SERVER_URL, mainDir: __dirname, log }); // subframes skip will-navigate (window-hardening.ts)
+  sealPageFrames(win.webContents); // WHY too: stricter than secureAppWindow's preview guard: a page frame never leaves its own document
   // Security: deny window.open(); safe http(s)/mailto go to the OS browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(https?:|mailto:)/i.test(url)) void safeOpenExternal(url).catch(() => {}); // benign: no handler for the scheme

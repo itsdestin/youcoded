@@ -65,6 +65,8 @@ describe('remote-shim — rejecting failures', () => {
       for (const a of ['begin', 'status', 'wait', 'retry', 'saved-copy', 'force', 'cancel', 'create-params']) out.add(`handoff:${a}`);
     const nativeEntries = read('../src/main/ipc/native.ts');
     for (const [c, constant] of [['native:get-step-guard', 'NATIVE_GET_STEP_GUARD'], ['native:set-step-guard', 'NATIVE_SET_STEP_GUARD'],
+      ['native:get-spend-pause', 'NATIVE_GET_SPEND_PAUSE'], ['native:set-spend-pause', 'NATIVE_SET_SPEND_PAUSE'],
+      ['native:get-auto-check', 'NATIVE_GET_AUTO_CHECK'], ['native:set-auto-check', 'NATIVE_SET_AUTO_CHECK'],
       ['native:get-context-preferences', 'NATIVE_GET_CONTEXT_PREFERENCES'], ['native:set-context-preferences', 'NATIVE_SET_CONTEXT_PREFERENCES']])
       if (nativeEntries.includes(`IPC.${constant}`)) out.add(c);
     // Engine and model-manager channels: a throwing table handler answers { ok:false, error } with the
@@ -130,9 +132,13 @@ describe('remote-shim — rejecting failures', () => {
         'models:set-download-folder',
         'models:set-settings',
         'models:settings',
+        'native:get-auto-check',
         'native:get-context-preferences',
+        'native:get-spend-pause',
         'native:get-step-guard',
+        'native:set-auto-check',
         'native:set-context-preferences',
+        'native:set-spend-pause',
         'native:set-step-guard',
         // Success is { added, failed }, so a failure must reject, never read as "up to date".
         'provider:refresh-catalog',
@@ -725,10 +731,21 @@ describe('remote-shim — voice gate', () => {
         expect(FakeWebSocket.instances[FakeWebSocket.instances.length - 1].sent.length).toBe(before);
       });
 
-      it('download(), stop() and cancel() refuse too', async () => {
+      it('download() refuses too', async () => {
         await expect(voice.download()).rejects.toThrow(/connected to another computer/);
-        await expect(voice.stop()).rejects.toThrow(/connected to another computer/);
-        await expect(voice.cancel()).rejects.toThrow(/connected to another computer/);
+      });
+
+      // Turning the phone's own microphone OFF is never refused (#117): pairing mid-sentence left it open.
+      it('stop() and cancel() still reach the phone, so a mic left open by pairing can be closed', async () => {
+        const calls: string[] = [];
+        (window as any).YouCodedHost = { invoke: (_id: string, type: string) => { calls.push(type); } };
+        try {
+          void voice.stop();
+          void voice.cancel();
+          expect(calls).toEqual(['voice:stop', 'voice:cancel']);
+        } finally {
+          delete (window as any).YouCodedHost;
+        }
       });
 
       it('onEvent() subscribes to nothing and still returns a usable unsubscribe', async () => {
@@ -739,6 +756,23 @@ describe('remote-shim — voice gate', () => {
         expect(seen).toEqual([]);
         expect(() => off()).not.toThrow();
       });
+    });
+
+    // Back on the phone after a computer that could not be reached: if the phone's own assistant is slow to
+    // answer that sign-in, it is asked again, not left at a dead screen.
+    it('retries the phone’s own assistant when the first sign-in after a failed pairing gets nowhere', async () => {
+      setProtocol('file:');
+      const shim = await loadShim();
+      shim.installShim();
+      const pairing = shim.connectToHost('desk.tail1234.ts.net', 9900, 'pw').catch(() => 'refused');
+      const computer = await waitForSocket(1);
+      computer.onclose?.({ code: 1006, reason: '' });
+      await pairing;
+      const local = await waitForSocket(2);
+      local.open();
+      local.onclose?.({ code: 1006, reason: '' });
+      const again = await waitForSocket(3);
+      expect(again.url).toMatch(/^ws:\/\/localhost:/);
     });
 
     // On the phone with no target the calls really reach the Android app, so the refusal tests cannot pass

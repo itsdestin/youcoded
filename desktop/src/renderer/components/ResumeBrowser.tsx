@@ -1,19 +1,25 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import { announceFailed, announceNoteNotSaved, announceNoteSaved } from '../utils/announce';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import { Scrim, OverlayPanel, CONTENT_Z } from './overlays/Overlay';
 import { ScreenNotice, type ScreenNoticeData } from './ScreenNotice';
-import { Button, Dialog, Toggle, LoadingState, EmptyState, ErrorState, FilterChip, FilterMenuChip, Checkbox, CheckboxMark, SearchFilterPill, SectionLabel } from './ui';
+import { Button, CloseButton, Dialog, Toggle, LoadingState, EmptyState, ErrorState, FilterChip, FilterMenuChip, Checkbox, CheckboxMark, SearchFilterPill, SectionLabel } from './ui';
 import SessionRenameDialog from './SessionRenameDialog';
 import { namingApi } from './assistant-settings/naming-api';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
+import { useDialogFocus } from './ui/use-dialog-focus';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
+import { getCapabilities, onConnectionModeChange } from '../platform';
+import ImportChatsButton from './ImportChatsButton';
 import SessionPreviewPane from './SessionPreviewPane';
 import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { IMPORTED_CHATS_FOLDER } from '../../shared/chat-import-types';
+import { showProject } from '../state/show-project';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
   applyFilters,
@@ -21,6 +27,8 @@ import {
   groupSessions,
   getAvailableProjects,
   pickLabel,
+  splitSearchResults, withCrossMatches,
+  PINNED_FILTER,
   type FilterState,
   type FlagName,
 } from './resume-browser-filters';
@@ -37,6 +45,9 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
 import { usePreviewPanes } from './resume-browser/use-preview-panes';
+import { useContentSearch } from './resume-browser/use-content-search';
+import { SearchSnippet } from './resume-browser/SearchSnippet';
+import { useHoldGuide } from './guide/guide-hold';
 
 // ── The conversation preview panel ──────────────────────────────────────────
 // The list keeps its cards and never collapses or hides (the right half stays one line of text until a row is
@@ -187,10 +198,14 @@ interface PastSession {
   // True when the conversation's project folder is not on THIS device (synced
   // in from elsewhere). Resume is disabled — there's no cwd to resume into.
   missingProject?: boolean;
+  folderGone?: boolean;
   // True when the folder IS here but the transcript hasn't been materialized
   // into ~/.claude/projects yet (sync in flight). Resume is disabled too —
   // distinct flag so the note can say so accurately.
   notSyncedYet?: boolean;
+  // Open right now, in the chat with this id: listed only for a search, and pressing it switches there.
+  open?: boolean;
+  openSessionId?: string;
   // Portable reference to the model this conversation last ran with: pre-fills the resume selector when it
   // matches a model on THIS device, and drives the model chip. Native rows get it from noteModelUsed
   // (main/conversations/service.ts); Claude Code rows from session-browser's scan of the transcript's
@@ -199,12 +214,46 @@ interface PastSession {
   lastUsedModel?: import('../../shared/types').PortableModelRef;
 }
 
+/** Under an empty list: where imported chats are if there are some, else the way to import them. */
+function ImportedChatsHint({ searching, offerImport, canLeave }: { searching: boolean; offerImport: boolean; canLeave: boolean }) {
+  // The imported chats' folder, '' when there is none, null while unknown.
+  const [folder, setFolder] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve(window.claude?.folders?.list?.())
+      .then((rows) => { if (alive) setFolder((Array.isArray(rows) && rows.find((r) => r?.nickname === IMPORTED_CHATS_FOLDER && r.exists !== false)?.path) || ''); })
+      .catch(() => { if (alive) setFolder(''); }); // benign: not known, so nothing is claimed
+    return () => { alive = false; };
+  }, []);
+  if (folder === null) return null;
+  if (!folder) {
+    if (!offerImport || !getCapabilities().openInOs) return null;
+    return (
+      <ImportChatsButton>{(openImport) => (
+        <div className="-mt-4 pb-6 flex justify-center">
+          <Button variant="secondary" size="sm" onClick={openImport}>Import chats from ChatGPT or Claude</Button>
+        </div>
+      )}</ImportChatsButton>
+    );
+  }
+  if (!searching) return null;
+  return (
+    <div className="px-4 -mt-4 pb-6 flex flex-col items-center gap-2">
+      <p className="text-center text-xs text-fg-muted">Chats you imported are in Projects, under Imported chats.</p>
+      {/* Welcome back cannot be left by opening another screen. */}
+      {canLeave && <Button variant="secondary" size="sm" onClick={() => showProject(folder)}>Open imported chats</Button>}
+    </div>
+  );
+}
+
 interface Props {
   open: boolean;
   onClose: () => void;
   // Returns whether a resume actually launched; the browser closes ONLY on success, so a failed create leaves it
   // open to retry. `void` is kept for non-awaiting wiring (defaults to "close").
   onResume: ResumeHandler;
+  /** Show a chat that is already open. Without it, open chats are never listed. */
+  onSwitch?: (sessionId: string) => void;
   defaultModel?: string;
   defaultSkipPermissions?: boolean;
   /** Present = the Welcome back screen: the same browser, limited to the
@@ -264,7 +313,7 @@ const RowMemo = React.memo(
 // it on screen is a paint, and hidden text is out of tab order and
 // find-in-page. Addressed by primitives so a keystroke in the search box
 // re-renders no layer — and so re-reads nothing.
-const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, projectSlug, visible, onSettled, onGone, topInset, onTopReserved }: {
+const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, projectSlug, visible, onSettled, onGone, topInset, onTopReserved, matchAnchor, matchWords }: {
   id: string;
   provider: ChatsearchProvider;
   title: string;
@@ -275,6 +324,9 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
   /** The floating card's measured height (see SessionPreviewPane). */
   topInset: number;
   onTopReserved: (id: string, reserved: boolean) => void;
+  /** Set when the row matched only by what was said (see SessionPreviewPane). */
+  matchAnchor?: string;
+  matchWords?: string;
 }) {
   useEffect(() => () => onGone(id), [id, onGone]);
   const onReserved = useCallback((reserved: boolean) => onTopReserved(id, reserved), [id, onTopReserved]);
@@ -283,13 +335,14 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
     // screen from the hidden ones (see onPreviewScroll).
     <div className="absolute inset-0 flex flex-col" data-preview-id={id} style={{ visibility: visible ? 'visible' : 'hidden' }}>
       {visible && <ScreenMark name="chat/resume/preview" />}
-      <SessionPreviewPane provider={provider} id={id} title={title} projectSlug={projectSlug} onSettled={onSettled} backdrop={false} topInset={topInset} onTopReserved={onReserved} active={visible} />
+      <SessionPreviewPane provider={provider} id={id} title={title} projectSlug={projectSlug} onSettled={onSettled} backdrop={false} topInset={topInset} onTopReserved={onReserved} active={visible} matchAnchor={matchAnchor} matchWords={matchWords} />
     </div>
   );
 });
 
-function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
+function ResumeBrowser({ open, onClose, onResume, onSwitch, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
   const wb = welcomeBack;
+  useHoldGuide(open && !!welcomeBack, 'tips'); // a buddy tip would sit over the window
   // Welcome back: which rows are ticked, and which already launched from this
   // screen (they leave the list — they are open tabs now).
   const [ticked, setTicked] = useState<Set<string>>(new Set());
@@ -358,14 +411,17 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // The resume controls belong to the row the action card is about to show, so
   // they are derived here rather than on the click — otherwise the card spent
   // the read showing the OLD conversation's name over the NEW one's model.
+  // The row can also change under an open card, when a newer list replaces the kept one.
+  const optionsRowId = shownId ?? expandedId;
+  const optionsRowModel = sessions.find((r) => r.sessionId === optionsRowId)?.lastUsedModel?.modelId;
   useEffect(() => {
-    if (!shownId) return;
-    const s = sessionsRef.current.find((r) => r.sessionId === shownId);
+    if (!optionsRowId) return;
+    const s = sessionsRef.current.find((r) => r.sessionId === optionsRowId);
     if (!s) return;
     resumeOptions.resetFor(s);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resetFor is
-    // redefined every render; the row id is what actually changes here.
-  }, [shownId, defaultSkipPermissions]);
+    // redefined every render; the row and its model are what change here.
+  }, [optionsRowId, optionsRowModel, defaultSkipPermissions]);
 
   const narrowViewport = useNarrowViewport();
   // Two reasons the browser stays single-column, and they are different:
@@ -443,25 +499,55 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return () => clearTimeout(t);
   }, [loading, loadGen]);
 
+  // The last list stays on screen while a newer one loads. Changes made meanwhile are replayed onto the answer, which
+  // was read before them.
+  const loadSeq = useRef(0); // only the newest load may answer
+  const editsWhileLoading = useRef<Array<(list: PastSession[]) => PastSession[]> | null>(null);
+  const editSessions = useCallback((edit: (list: PastSession[]) => PastSession[]) => {
+    editsWhileLoading.current?.push(edit);
+    setSessions(edit);
+  }, []);
+
   const loadSessions = useCallback(() => {
+    const seq = ++loadSeq.current;
     setLoadGen((g) => g + 1);
     setLoading(true);
     setLoadError(null);
-    window.claude.session.browse()
-      .then((list: PastSession[]) => { setSessions(list); setLoadError(null); setLoadedOnce(true); })
+    editsWhileLoading.current ??= [];
+    window.claude.session.browse({ includeOpen: true })
+      .then((list: PastSession[]) => {
+        if (seq !== loadSeq.current) return;
+        const next = (editsWhileLoading.current ?? []).reduce((l, edit) => edit(l), list);
+        setSessions(next); setLoadError(null); setLoadedOnce(true);
+      })
       .catch((err: any) => {
+        if (seq !== loadSeq.current) return;
         setSessions([]);
         // The real message when there is one; never a guess about the cause.
         setLoadError(err?.message ? String(err.message) : '');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (seq !== loadSeq.current) return;
+        setLoading(false);
+        editsWhileLoading.current = null;
+      });
   }, []);
+
+  // A list kept from another computer must not be shown for this one.
+  useEffect(() => onConnectionModeChange(() => {
+    loadSeq.current++;
+    editsWhileLoading.current = null;
+    setSessions([]);
+    setLoading(false);
+    if (open) loadSessions();
+  }), [open, loadSessions]);
 
   useEffect(() => {
     if (open) {
       setSearch('');
       setExpandedId(null);
-      resumeOptions.resetFor(null);
+      // WHY not null: the preview keeps its conversation across a close, and its card must keep that chat's model.
+      resumeOptions.resetFor(sessionsRef.current.find((r) => r.sessionId === shownId) ?? null);
       setOrganizeId(null);
       // Reset the sticky-visible set each open — previously kept rows drop out.
       setStickyComplete(new Set());
@@ -490,7 +576,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // Welcome back is left only through its own buttons (Q-where).
     else if (!wb) onClose();
   }, [organizeId, openPill, expandedId, onClose, wb]);
-  useEscClose(open && !renameSession, handleEscClose);
+  const isTop = useEscClose(open && !renameSession, handleEscClose);
+  const panelRef = useDialogFocus(open, isTop);
 
   // Close the active filter dropdown on outside click, counting the portaled dropdowns (in document.body) as
   // inside. A tap that only closed a menu must not travel on to the scrim and close the browser: the closing
@@ -585,11 +672,24 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const organizeTarget = (organizeId ?? cloneOrganizeId) ? sessions.find((x) => x.sessionId === (organizeId ?? cloneOrganizeId)) ?? null : null;
   useScreenOpen('chat/resume/organize', () => { const first = filteredRef.current[0]; if (first) setOrganizeId(first.sessionId); }, undefined, !welcomeBack);
 
+  // Words inside chats, asked of the computer; names and tags match here at once. Not on Welcome back: no search box.
+  const content = useContentSearch(search, open && !welcomeBack);
+  const contentWords = content.terms.join(' ');
+  const tagLabelById = useMemo(() => Object.fromEntries(registry.tags.map((t) => [t.id, t.label])), [registry.tags]);
+
+  // Open chats are listed only when searched for, so the plain list stays "what can be reopened".
+  const closed = useMemo(() => sessions.filter((s) => !s.open), [sessions]);
+  const listed = onSwitch && !wb && search.trim() ? sessions : closed;
+  const contentHits = useMemo(
+    () => withCrossMatches(listed, search, tagLabelById, content.hits, content.partials),
+    [listed, search, tagLabelById, content.hits, content.partials],
+  );
+
   const filtered = useMemo(() => {
     // Welcome back shows exactly the conversations that were open — completed
     // ones included, since marking one complete here must not make it vanish
     // mid-choice — minus any already resumed from this screen.
-    if (wb) return sessions.filter((s) => wb.ids.includes(s.sessionId) && !launched.has(s.sessionId));
+    if (wb) return closed.filter((s) => wb.ids.includes(s.sessionId) && !launched.has(s.sessionId));
     // Filter pipeline lives in resume-browser-filters.ts so it can be unit tested.
     // Order: Show complete + sticky → project → tag → search.
     const state: FilterState = {
@@ -598,10 +698,11 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       stickyComplete,
       selectedProjects,
       selectedTagIds,
-      tagLabelById: Object.fromEntries(registry.tags.map((t) => [t.id, t.label])),
+      tagLabelById,
+      contentHits,
     };
-    return applyFilters(sessions, state);
-  }, [wb, launched, sessions, search, showComplete, stickyComplete, selectedProjects, selectedTagIds, registry.tags]);
+    return applyFilters(listed, state);
+  }, [wb, launched, closed, listed, search, showComplete, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, contentHits]);
 
   // Every resumable row starts ticked (Q-ticks: "All ticked"), once, when the
   // list first arrives. A row that cannot be resumed here (folder not on this
@@ -691,8 +792,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // by sortDir; between-group order also follows sortDir. Search always stays
   // flat so results read as one ranked list.
   const filtersActive = selectedProjects.size > 0 || selectedTagIds.size > 0;
+  // Matches that only "Show complete" is holding back: without saying so, a finished chat looks deleted.
+  const hiddenComplete = !wb && !showComplete && filtered.length === 0
+    ? applyFilters(listed, { search, showComplete: true, stickyComplete, selectedProjects, selectedTagIds, tagLabelById, contentHits }).length
+    : 0;
   // The way out of an empty list names what emptied it (design guide G-18).
-  const emptyAction = search.trim() && filtersActive
+  const emptyAction = hiddenComplete ? { label: 'Show complete', onClick: () => setShowComplete(true) }
+    : search.trim() && filtersActive
     ? { label: 'Clear search and filters', onClick: () => { setSearch(''); setSelectedProjects(new Set()); setSelectedTagIds(new Set()); } }
     : search.trim() ? { label: 'Clear search', onClick: () => setSearch('') }
     : filtersActive ? { label: 'Clear filters', onClick: () => { setSelectedProjects(new Set()); setSelectedTagIds(new Set()); } }
@@ -707,6 +813,16 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const flatSorted = useMemo(() => {
     return sortSessions(filtered, sortDir);
   }, [filtered, sortDir]);
+
+  // Searching: detail matches first, then the chats that only mention it (resume-browser-filters).
+  const found = useMemo(
+    () => (search.trim() ? splitSearchResults(filtered, sortDir, search, tagLabelById, contentHits) : null),
+    [filtered, sortDir, search, tagLabelById, contentHits],
+  );
+  const insideHits = useMemo(
+    () => new Map((found?.inside ?? []).map((s) => [s.sessionId, contentHits.get(s.sessionId)])),
+    [found, contentHits],
+  );
 
   // Both modes flatten into ONE ordered list of headers + rows, so the reveal window is mode-agnostic.
   const items = useMemo<ListItem[]>(() => {
@@ -724,8 +840,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       }
       return out;
     }
-    return flatSorted.map((s) => ({ kind: 'row' as const, session: s, showPath: true }));
-  }, [grouped, flatSorted]);
+    const row = (s: PastSession) => ({ kind: 'row' as const, session: s, showPath: true });
+    if (found?.inside.length) {
+      const header = { kind: 'header' as const, key: 'header:inside', label: 'Found in messages', first: found.details.length === 0 };
+      return [...found.details.map(row), header, ...found.inside.map(row)];
+    }
+    return flatSorted.map(row);
+  }, [grouped, flatSorted, found]);
 
   // Reset the window to the top whenever the user changes WHAT THEY ARE LOOKING
   // FOR — a new search, filter, or sort order is a new list, and it should start
@@ -748,8 +869,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Distinct projects with counts for the Projects dropdown, from the unfiltered list so narrowing never hides a
   // project. Counts follow Show complete: a project with only finished conversations is not offered.
   const countable = useMemo(
-    () => (showComplete ? sessions : sessions.filter((s) => !s.flags?.complete || stickyComplete.has(s.sessionId))),
-    [sessions, showComplete, stickyComplete],
+    () => (showComplete ? closed : closed.filter((s) => !s.flags?.complete || stickyComplete.has(s.sessionId))),
+    [closed, showComplete, stickyComplete],
   );
   const availableProjects = useMemo(() => getAvailableProjects(countable), [countable]);
   const tagCounts = useMemo(() => {
@@ -757,6 +878,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     for (const s of countable) for (const id of s.tags ?? []) m.set(id, (m.get(id) ?? 0) + 1);
     return m;
   }, [countable]);
+
+  const pinnedCount = useMemo(() => countable.filter((s) => s.flags?.priority).length, [countable]);
 
   // Chip labels: nothing picked → the category; one picked → its name; more →
   // the category and a count (design guide G-19: label, space, numeral — never
@@ -770,7 +893,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   }, [selectedProjects, availableProjects]);
   const liveTags = useMemo(() => registry.tags.filter((t) => !t.archived), [registry.tags]);
   const tagsLabel = useMemo((): React.ReactNode => {
-    const picked = [...selectedTagIds].map((id) => liveTags.find((t) => t.id === id)?.label ?? id);
+    const picked = [...selectedTagIds].map((id) => (id === PINNED_FILTER ? 'Pinned' : liveTags.find((t) => t.id === id)?.label ?? id));
     return <PickLabel {...pickLabel('Tags', picked)} />;
   }, [selectedTagIds, liveTags]);
 
@@ -816,7 +939,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // we revert. A meta-changed push from other tabs/devices also refreshes the
   // list — see the subscription effect below.
   const toggleFlag = async (sessionId: string, flag: FlagName, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId ? { ...s, flags: { ...(s.flags || {}), [flag]: val } } : s,
     ));
     apply(next);
@@ -843,9 +966,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     };
     try {
       const res: any = await window.claude.session.setFlag(sessionId, flag, next);
-      if (res && res.ok === false) revert();
-    } catch {
+      if (res && res.ok === false) { revert(); announceFailed('save this change', res); }
+    } catch (e) {
       revert();
+      announceFailed('save this change', e);
     }
   };
 
@@ -853,26 +977,28 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Mirrors toggleFlag's revert-on-ok:false — without it a refused write (native
   // session) left the tag showing until the next browse, which read as "saved".
   const toggleTag = async (sessionId: string, tagId: string, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId
         ? { ...s, tags: val ? [...new Set([...(s.tags ?? []), tagId])] : (s.tags ?? []).filter((t) => t !== tagId) }
         : s));
     apply(next);
     try {
       const res: any = await window.claude.session.setTag(sessionId, tagId, next);
-      if (res && res.ok === false) apply(!next);
-    } catch (e) { apply(!next); console.error('resume: setTag failed', e); }
+      if (res && res.ok === false) { apply(!next); announceFailed('save this tag change', res); }
+    } catch (e) { apply(!next); announceFailed('save this tag change', e); }
   };
 
   const saveNote = async (sessionId: string, note: string) => {
     const prev = sessions.find((s) => s.sessionId === sessionId)?.note ?? '';
-    const apply = (text: string) => setSessions((list) =>
+    const apply = (text: string) => editSessions((list) =>
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
+    const failed = (cause: unknown) => { apply(prev); announceNoteNotSaved(sessionId, cause, () => { void saveNote(sessionId, note); }); };
     try {
       const res: any = await window.claude.session.setNote(sessionId, note);
-      if (res && res.ok === false) apply(prev);
-    } catch (e) { apply(prev); console.error('resume: setNote failed', e); }
+      if (res && res.ok === false) failed(res);
+      else announceNoteSaved(sessionId);
+    } catch (e) { failed(e); }
   };
 
   // Listen for cross-tab / cross-device meta changes while the browser is open.
@@ -881,7 +1007,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const sub = window.claude?.on?.sessionMetaChanged;
     if (!sub) return;
     const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string }) => {
-      setSessions((prev) => prev.map((s) => {
+      editSessions((prev) => prev.map((s) => {
         if (s.sessionId !== sid) return s;
         let next = s;
         if (meta.flag && meta.flag.startsWith('tag:')) {
@@ -908,6 +1034,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // starts on the model THIS conversation last ran on, which only the row
   // knows. See useResumeOptions' modelForRow.
   const handleSelectSession = (s: PastSession) => {
+    if (s.open) {
+      if (s.openSessionId) { onSwitch?.(s.openSessionId); onClose(); }
+      return;
+    }
     // With the panel open, clicking a row PREVIEWS it (and
     // re-clicking the same row does nothing, because collapsing the panel would
     // leave the right half empty for no reason the user asked for). The resume
@@ -950,12 +1080,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // click that follows finds it ready. Touch has no hover — a finger warms on
     // press instead (warmNow), which still starts the read before the click.
     warmSoon: (s, e) => {
-      if (!previewOn || s.notSyncedYet || e.pointerType === 'touch') return;
+      if (!previewOn || s.open || s.notSyncedYet || e.pointerType === 'touch') return;
       clearWarmTimer();
       warmTimer.current = window.setTimeout(() => { warmTimer.current = null; warmPane(s.sessionId); }, WARM_AFTER_MS);
     },
     warmNow: (s) => {
-      if (!previewOn || s.notSyncedYet) return;
+      if (!previewOn || s.open || s.notSyncedYet) return;
       clearWarmTimer();
       warmPane(s.sessionId);
     },
@@ -968,15 +1098,21 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   const renderStamp = {};
   const rowDeps = (s: PastSession, showPath: boolean): readonly unknown[] => {
     const opened = organizeId === s.sessionId || expandedId === s.sessionId;
-    return [s, showPath, previewOn, previewOn && previewId === s.sessionId, registry.byId, !!namingApi(), opened ? renderStamp : null, ticked.has(s.sessionId), needsModel.has(s.sessionId)];
+    const hit = insideHits.get(s.sessionId);
+    return [s, showPath, previewOn, previewOn && previewId === s.sessionId, registry.byId, !!namingApi(), opened ? renderStamp : null, ticked.has(s.sessionId), needsModel.has(s.sessionId), hit, hit ? contentWords : ''];
   };
 
   const handleConfirmResume = async (s: PastSession) => {
     // Close ONLY when it actually launched; a create that never acked returns false, so keep the browser open to
     // retry. Welcome back stays up for the rest of the list; the resumed row leaves it.
+    // A row from the last visit may have been opened since: the host hands back that open chat rather than starting a
+    // second writer (resume-admission.ts).
     if (await resumeOptions.resume(s, onResume)) {
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId));
-      else onClose();
+      else {
+        setSessions((prev) => prev.filter((r) => r.sessionId !== s.sessionId)); // open now: not on the next visit's list
+        onClose();
+      }
     }
   };
 
@@ -1011,7 +1147,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // the panel exists. `notSyncedYet` stays inert either way: the transcript
     // itself has not arrived, so there is nothing to show.
     const canResume = !s.missingProject && !s.notSyncedYet;
-    const inert = previewOn ? !!s.notSyncedYet : !canResume;
+    // An open chat is never inert: pressing it only switches to it.
+    const inert = !s.open && (previewOn ? !!s.notSyncedYet : !canResume);
     // px-4 matches the search bar and the project group headers above, so the
     // card's outer edge lines up with the rest of the panel.
     return (
@@ -1108,7 +1245,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         // row shows a plain-words note instead of expanding.
         onClick={() => { if (!inert) rowActions.current?.select(s); }}
         aria-disabled={inert || undefined}
-        aria-expanded={inert ? undefined : isExpanded}
+        aria-expanded={inert || s.open ? undefined : isExpanded}
         // Explicit label: the session name is in the rename control, so this button would announce only metadata.
         aria-label={s.name}
         className={`w-full text-left px-3 ${wb && !clone ? 'pl-9 ' : ''}pb-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
@@ -1133,6 +1270,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               corner icons, not a chip. Complete has no chip: its state is the hide
               icon on the right of this row. */}
           <SessionCardTags session={s} tagsById={registry.byId} className={ICON_GUTTER} />
+          {/* Why this row is here, when nothing on the card says so. Not on the preview's header copy. */}
+          {!clone && insideHits.get(s.sessionId) && <SearchSnippet text={insideHits.get(s.sessionId)!.snippet} terms={content.terms} />}
           {/* Bottom line: one dotted trail of context (project, model, size) on the left, timestamp on the right.
               The model sits inside the trail because it is a fact about the conversation, not part of the timestamp.
               Segments joined by "·" rather than a template string, because two are conditional. The timestamp is
@@ -1217,7 +1356,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             no Resume button?", asked at the moment it is asked. */}
         {s.missingProject ? (
           <div className="px-3 py-2.5 text-2xs text-fg-muted">
-            Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.
+            {s.folderGone
+              ? `The folder this chat was in (${s.projectPath.split(/[\\/]/).filter(Boolean).pop()}) is gone. You can still read the chat; put the folder back to resume it.`
+              : 'Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.'}
           </div>
         ) : (<>
         {/* No folder chip: the header card at the top of the sheet already names the folder. */}
@@ -1327,6 +1468,25 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               className="layer-surface w-52 max-w-[calc(100vw-1rem)] overflow-hidden"
               style={{ position: 'fixed', top: tagsDropdownPos.top, left: tagsDropdownPos.left, zIndex: 60 }}
             >
+              {/* Pinned is a flag, not a tag, but this is where a person looks to narrow to it. */}
+              <div role="listbox" aria-multiselectable aria-label="Filter by pinned" className="pt-1">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selectedTagIds.has(PINNED_FILTER)}
+                  onClick={() => setSelectedTagIds((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(PINNED_FILTER)) next.delete(PINNED_FILTER); else next.add(PINNED_FILTER);
+                    return next;
+                  })}
+                  className={MENU_ROW}
+                >
+                  <CheckboxMark checked={selectedTagIds.has(PINNED_FILTER)} />
+                  <PinIcon className="w-3 h-3 text-fg-2" />
+                  <span>Pinned</span>
+                  <span className="ml-auto text-2xs text-fg-muted shrink-0 tabular-nums">{pinnedCount}</span>
+                </button>
+              </div>
               {/* A failed tag read is not "No tags yet". */}
               {registry.error && registry.tags.length === 0 ? (
                 <div className="px-3 py-3">
@@ -1403,6 +1563,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         <Dialog screen="chat/resume/organize" open onClose={() => { setOrganizeId(null); setCloneOrganizeId(null); }} title="Session details" size="panel">
           <SessionDetails
             name={organizeTarget.name || 'Untitled'}
+            chat={{ sessionId: organizeTarget.sessionId, provider: organizeTarget.provider, projectSlug: organizeTarget.projectSlug }}
+            // A phone has no hover, so the exact date lives here.
+            lastActive={organizeTarget.lastModified}
             onRename={() => setRenameSession(organizeTarget)}
             appliedIds={new Set(organizeTarget.tags ?? [])}
             onToggleTag={(tagId, next) => toggleTag(organizeTarget.sessionId, tagId, next)}
@@ -1423,11 +1586,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       <Scrim layer={1} blurBackground={!!wb} onClick={wb ? undefined : onClose} />
       <div className="fixed inset-0 flex items-center justify-center p-4 pointer-events-none" style={{ zIndex: CONTENT_Z[1] }}>
         <OverlayPanel
+          ref={panelRef}
+          tabIndex={-1}
           layer={1}
           // max-sm: a phone may use the screen minus a scrim margin. Preview mode needs a DEFINITE height: with
           // only max-height a flex-1 child does not grow in Chromium, and the transcript column must scroll inside.
-          className={`w-full pointer-events-auto flex flex-col ${previewOn
-            ? 'max-w-[1000px] h-[76vh]'
+          className={`w-full pointer-events-auto flex flex-col focus:outline-none ${previewOn
+            ? 'max-w-250 h-[76vh]'
             : 'max-w-md max-h-[70vh] max-sm:max-h-[calc(100dvh-3rem)]'}`}
           style={{ position: 'relative', zIndex: 'auto' }}
           onClick={(e) => e.stopPropagation()}
@@ -1481,6 +1646,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                   onChange={setShowComplete}
                   aria-label="Show complete"
                 />
+                <CloseButton onClick={onClose} className="-mr-2" />
               </div>
             </div>
             {/* Phones get the shared search pill with its docked filter button (opens the filter panel); desktop
@@ -1536,6 +1702,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
           {/* Between filters and list, where the person is looking when a Resume press fails. */}
           {notice && <ScreenNotice className="px-4 pb-2" notice={notice} onDismiss={onNoticeDismiss} />}
+          {/* Searching inside chats: what is still to come, or why it did not. Name matches stay listed below. */}
+          {content.building && <p role="status" className="px-4 pt-2 pb-1 text-xs text-fg-muted">Still searching older chats…</p>}
+          {content.error !== null && (
+            <ErrorState className="mx-4 my-2" mode="recoverable" variant="inline"
+              message={content.error ? `Couldn\u2019t search inside chats: ${content.error}` : 'Couldn\u2019t search inside chats.'}
+              onRetry={content.retry} />
+          )}
 
               {/* Session list */}
               {/* No flex-1: OverlayPanel only has max-h (indefinite height), which breaks
@@ -1547,7 +1720,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               padded so the fade meets the list edge. */}
           <div ref={listRef} data-resume-list className={previewOn ? 'scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1' : 'scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none'}>
             <div className="py-2">
-              {loading ? (
+              {loading && sourceSessions.length === 0 ? (
                 <div className="flex flex-col items-center">
                   <LoadingState what="sessions" />
                   {/* A spinner alone never says whether anything is still happening; after a few seconds offer a
@@ -1567,11 +1740,22 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 ) : (
                   <ErrorState className="mx-4" mode="recoverable" message="Couldn\u2019t load your conversations." onRetry={loadSessions} variant="inline" />
                 )
+              ) : filtered.length === 0 && content.pending ? (
+                // Not "no match" yet: the messages have not answered.
+                <p role="status" className="px-4 py-6 text-center text-xs text-fg-muted">Searching inside chats…</p>
+              ) : filtered.length === 0 && content.building ? (
+                // Nor while older chats are still being read: the line above already says so.
+                null
               ) : filtered.length === 0 ? (
-                <EmptyState
-                  message={search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
-                  action={emptyAction}
-                />
+                <>
+                  <EmptyState
+                    message={hiddenComplete ? `${hiddenComplete} completed ${hiddenComplete === 1 ? 'session is' : 'sessions are'} hidden.`
+                      : search.trim() || filtersActive ? 'No matching sessions' : 'No previous sessions found'}
+                    action={emptyAction}
+                  />
+                  {/* Chats brought in from another app are files, not sessions, so this search never finds them. */}
+                  <ImportedChatsHint searching={!!search.trim()} offerImport={!welcomeBack && !hiddenComplete && !filtersActive} canLeave={!welcomeBack} />
+                </>
               ) : (
                 // ONE list for both modes — grouped (project header + its rows,
                 // only when the Projects filter is active) and flat chronological
@@ -1653,14 +1837,14 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               }`}>
                 {s && (
                   <>
-                    {/* The header is the list's card drawn again, floating so older messages pass under it.
-                        pointer-events-none on the strip and auto on the card, so the gutter beside it does not
+                    {/* The header is the list's card drawn again, on a solid strip so older messages pass under it
+                        unseen (no half line above or beside the card). pointer-events-none on the strip and auto on the card, so the gutter beside it does not
                         swallow scroll wheels. preview-header-slide / data-tucked slides it away while scrolling
                         back (onPreviewScroll); data-still on the staged frame stops a card for a newly picked
                         conversation sliding in. The open tags/note sheet holds it on screen. */}
                     <div
                       ref={headerStripRef}
-                      className="preview-header-slide absolute inset-x-0 top-0 z-10 pt-2 pointer-events-none"
+                      className="preview-header-slide preview-backdrop absolute inset-x-0 top-0 z-10 pt-2 pointer-events-none"
                       data-tucked={headerTucked && !cloneOrganizeId ? '' : undefined}
                       data-still={arrival === 'staged' ? '' : undefined}
                     >
@@ -1693,6 +1877,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                         onGone={onPreviewGone}
                         topInset={headerHeight}
                         onTopReserved={onTopReserved}
+                        matchAnchor={insideHits.get(id)?.anchor}
+                        matchWords={insideHits.get(id) ? contentWords : undefined}
                       />
                     ) : null;
                   })}

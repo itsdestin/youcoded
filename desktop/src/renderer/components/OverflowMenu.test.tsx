@@ -11,6 +11,9 @@ import { ArtifactContext } from '../state/ArtifactContext';
 // Pages are offered everywhere except the iPhone's first App Store version (pages-offered.ts).
 let pagesOn = true;
 vi.mock('./pages/pages-offered', () => ({ pagesOffered: () => pagesOn }));
+let waitingTotal = 0;
+vi.mock('./automations/use-automations', () => ({ useAutomationsWaiting: () => ({ total: waitingTotal, pages: new Set<string>() }) }));
+vi.mock('../state/updates-store', () => ({ useUpdates: () => [{ id: 'a' }, { id: 'b' }] }));
 
 function renderTiles(props: Partial<React.ComponentProps<typeof ScreenMenuFooter>> = {}, dispatch = vi.fn()) {
   // sessionArtifacts / drawerOpenBySession are read by the shared list of places.
@@ -43,6 +46,7 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame'] });
     sent = [];
     pagesOn = true;
+    waitingTotal = 0;
     unregister = registerPhoneNav((d) => { sent.push(d); });
   });
   afterEach(() => { unregister(); vi.runAllTimers(); vi.useRealTimers(); });
@@ -57,10 +61,18 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     pagesOn = false;
     renderTiles();
     const tabs = within(screen.getByRole('group', { name: 'Places' })).getAllByRole('button').map((b) => b.textContent ?? '');
-    expect(tabs).toEqual(['Sessions', 'Projects', 'Marketplace', 'Settings']);
+    expect(tabs).toEqual(['Sessions', 'Projects', '2Marketplace', 'Settings']);
     expect(screen.queryByRole('button', { name: /^Pages/ })).toBeNull();
-    fireEvent.click(tile(/^Marketplace/));
+    fireEvent.click(tile(/Marketplace/));
     expect(sent).toEqual(['marketplace']);
+  });
+
+  // The computer's Marketplace buttons count waiting updates; the phone's tab says the same number.
+  it('counts waiting updates on the Marketplace tab', () => {
+    pagesOn = false;
+    renderTiles();
+    expect(tile(/Marketplace/).textContent).toContain('2');
+    expect(within(tile(/Marketplace/)).getByLabelText('2 items need your attention')).toBeTruthy();
   });
 
   it('reaches the game panel from the drawer — the toggle that had no other way in on a phone', () => {
@@ -83,6 +95,16 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     expect(tile(/Projects/).getAttribute('aria-current')).toBe('page');
     fireEvent.click(tile(/Projects/));
     expect(sent).toEqual([]);
+  });
+
+  // The wide header's Pages button dots for a waiting automation; on a phone the Pages tab must.
+  it('dots the Pages tab while an automation waits for you', () => {
+    renderTiles();
+    expect(tile(/^Pages/).querySelector('.bg-amber-500')).toBeNull();
+    cleanup();
+    waitingTotal = 1;
+    renderTiles();
+    expect(tile(/^Pages/).querySelector('.bg-amber-500')).not.toBeNull();
   });
 
   // A collapsed control's badge moves with it (narrow-viewport rule): the wide header's gear and

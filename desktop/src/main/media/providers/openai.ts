@@ -43,7 +43,7 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
     if (code === 'insufficient_quota') throw new MediaProviderError('out-of-credit', 'OpenAI says this account is out of credit.', detail, OPENAI_BILLING_URL);
     if (code === 'moderation_blocked' || code === 'content_policy_violation') throw new MediaProviderError('refused', 'The request was refused.', detail);
     if (failed === 429) throw new MediaProviderError('busy', 'OpenAI is busy right now.', detail);
-    throw unknownError(failed, text, parsed, req.key);
+    throw unknownError('OpenAI', failed, text, parsed, req.key);
   }
   if (!parsed || typeof parsed !== 'object') throw unreadable('Reply was not JSON', text, req.key);
   const bytes = bytes0;

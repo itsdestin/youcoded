@@ -3,13 +3,14 @@ import { fingerSized } from '../../device';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { type FloorStop } from '../../../shared/types';
 import { Button, Radio, RadioGroup } from '../ui';
+import { rememberableUpdates } from '../../../shared/cc-permission-updates';
 // The card renders the widths this SHARED derivation produced and sends back only
 // which one was chosen — it never builds a rule pattern of its own.
 import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../../shared/agy-grant-options';
 import { runsWhatComesIn } from '../../../shared/shell-words';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../../shared/bash-grant-shapes';
 import { editGrantChoices, isFileEditTool } from '../../../shared/edit-grants';
-import { isTypingTarget } from '../../utils/is-typing-target';
+import { isTypingTarget, isInteractiveTarget } from '../../utils/is-typing-target';
 import { useCardKeysLive } from '../../state/card-keys-context';
 import { usePopupOpen } from '../../hooks/use-esc-close';
 // Full-auto safety stop: per-family copy plus the status-bar chip colors, so the footer band cannot drift.
@@ -22,10 +23,12 @@ import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond'
 
 // Synthetic updatedPermissions payload for a native "Always allow". The native broker's respond() reads "always"
 // purely from a non-empty updatedPermissions array + behavior:allow (it ignores the CONTENTS; the host derives the
-// rule from the tool call), so any single-element marker works. CC asks keep sending their real suggestion string.
+// rule from the tool call), so any single-element marker works. CC asks send back its own rules (cc-permission-updates.ts).
 const NATIVE_ALWAYS_ALLOW = 'native:always-allow';
 
-export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom }: {
+export function PermissionButtons({ requestId, suggestions, denyListed, command, filePath, chainsHonoured, folderName, toolName, external, specialistName, suppressAlwaysAllow, floorStop, checkNote, alwaysAllowNote, site, permissionMode, onResponded, onFailed, onAnswerNow, answerUnconfirmed = false, bare = false, noKeyboard = false, custom, onConfirmingChange, blocked = false, commandShownAbove = false }: {
+  /** The "Always allow?" step took over (or left): it shows the command itself. */
+  onConfirmingChange?: (confirming: boolean) => void;
   requestId: string;
   /** A non-tool ask (the browser's) that must look and behave exactly like a tool ask: same colours, keys and
    *  click-only rule, with its own question, note and answer sink. */
@@ -35,6 +38,10 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
    *  buttons on the same line as the request. Confirm and safety-stop paths
    *  keep their band. */
   bare?: boolean;
+  /** A Yes could not work (a hire with no model): only No is offered. */
+  blocked?: boolean;
+  /** The card already shows the whole command above, so a safety stop does not print it again. */
+  commandShownAbove?: boolean;
   suggestions?: string[];
   /** Deny-listed native ask → gate "Always allow" behind a consequence confirm. */
   denyListed?: boolean;
@@ -64,6 +71,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   /** Which floor below the rules forced this ask, if any — names the Full-auto
    *  stop band when the deny-list has no family for the command. */
   floorStop?: FloorStop;
+  /** Why Full auto's automatic check asked. Its presence makes this the stop card. */
+  checkNote?: string;
   /** D2: one line stating HOW WIDE this card's "Always allow" actually is.
    *  Only the caller knows (a hire card reads the specialist's grantScope), and
    *  the button label cannot carry it without becoming a sentence. Shown only
@@ -76,7 +85,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   site?: string;
   /** The session's mode when the ask fired (native broker only). 'full-auto' + denyListed renders the
    *  safety-stop footer: Full auto's only rule-based ask IS the destructive-command stop. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   onResponded?: () => void;
   onFailed?: () => void;
   /** On a phone, answers the card at once and sees it through (state/phone-actions.ts); true when it took it. */
@@ -94,9 +103,10 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // Native asks carry no CC permission_suggestions but Always-allow must still be offered. The broker mints
   // `native-${uuid}` request ids, so the prefix is the discriminator. CC stays suggestions-gated.
   const isNative = requestId.startsWith('native-');
-  const hasSuggestions = !!(suggestions?.length);
   // Antigravity: main offers this marker only for an ask it can remember (agy/grants.ts); the choices and the saved rule are native's own.
   const agyGrant = suggestions?.[0] === 'agy:always-allow';
+  const updates = agyGrant ? [suggestions![0]] : rememberableUpdates(suggestions);
+  const hasSuggestions = updates.length > 0;
   const agySites = !suggestions?.includes(AGY_NO_SITE_CHOICE);
   // canAlwaysAllow also gates on noGrantPossible (declared below with the grant
   // options) — see its definition for the one case it removes the button.
@@ -110,11 +120,11 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     && !runsWhatComesIn(command ?? ''); // `sudo bash`: no answer about it can be kept
   const suppressBroadChoice = suppressAlwaysAllow && !canChooseAdmin;
   const [adminApprovalScope, setAdminApprovalScope] = useState<AdminApprovalScope>('command');
-  const fullAutoStop = (permissionMode === 'full-auto' && !!denyListed) || adminStop;
+  const fullAutoStop = (permissionMode === 'full-auto' && !!denyListed) || adminStop || !!checkNote;
   // WHY: a forced outside-folder ask isn't deny-listed, but without its own
   // safety-stop copy Full Auto looks broken and offers no session-scoped choice.
   const externalStop = isNative && permissionMode === 'full-auto' && external === true
-    && !specialistName && (toolName === 'Write' || toolName === 'Edit');
+    && !specialistName && isFileEditTool(toolName);
   const budgetStop = isNative && permissionMode === 'full-auto'
     && (toolName === 'doom_loop' || toolName === 'max_steps');
   const siteAsk = isNative && toolName === 'WebFetch' && !!site;
@@ -128,13 +138,14 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // confirm in LocalModelsSection: replace the button row with a plain-language
   // warning + Cancel / confirm.
   const [confirmingAlways, setConfirmingAlways] = useState(false);
+  useEffect(() => { onConfirmingChange?.(confirmingAlways); }, [confirmingAlways, onConfirmingChange]);
 
   // M5 2c — the widths this command may be granted at. The card shows what the
   // SHARED derivation produced and never builds a pattern itself; it sends back
   // only which option was chosen (see alwaysAllowDecision). Only native asks
   // carry a real Bash command — CC asks keep their suggestions-driven behavior.
   const grantOptions = useMemo(
-    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command, agySites) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
+    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command, agySites) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true, sites: chainsHonoured !== false }) : []),
     [isNative, agyGrant, agySites, command, chainsHonoured],
   );
   // A Bash ask whose command yields NO option may not be always-allowed at all
@@ -176,11 +187,11 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     <p role="alert" className="text-3xs text-fg-muted leading-relaxed">That answer wasn&apos;t accepted: {failure.refusal}. Pick again and send it again.</p>
   ) : failure || answerUnconfirmed ? <UnconfirmedNote /> : null;
 
-  // The "Always allow" decision: CC sends its first real suggestion; native sends
+  // The "Always allow" decision: CC sends its rules back; native sends
   // the synthetic marker the broker reads as always.
   const alwaysAllowDecision = () =>
     canChooseAdmin ? { decision: { behavior: 'allow' }, adminApprovalScope } : hasSuggestions
-      ? { decision: { behavior: 'allow' }, updatedPermissions: [suggestions![0]], ...(agyGrant ? { grantScope: chosenScope } : {}) }
+      ? { decision: { behavior: 'allow' }, updatedPermissions: updates, ...(agyGrant ? { grantScope: chosenScope } : {}) }
       // A SELECTOR, never a pattern — the session re-derives the rule. Sending a
       // pattern from here would let the renderer write the top precedence layer.
       : { decision: { behavior: 'allow' }, updatedPermissions: [NATIVE_ALWAYS_ALLOW], grantScope: chosenScope };
@@ -213,6 +224,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
         // remembered — the removal-target floor's stop is one.
         ...(suppressBroadChoice ? [] : [onAlwaysAllow]),
       ]
+    : blocked
+    ? [() => handleRespond({ decision: { behavior: 'deny' } })]
     : [
         () => handleRespond({ decision: { behavior: 'allow' } }),
         ...(editAsk ? [() => handleRespond({ decision: { behavior: 'allow' }, allowEditsForChat: true })] : []),
@@ -223,7 +236,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // Button positions in the default row (keyboard focus and refs follow them).
   const chatIdx = editAsk ? 1 : -1;
   const alwaysIdx = canAlwaysAllow ? (editAsk ? 2 : 1) : -1;
-  const noIdx = 1 + (editAsk ? 1 : 0) + (canAlwaysAllow ? 1 : 0);
+  const noIdx = blocked ? 0 : 1 + (editAsk ? 1 : 0) + (canAlwaysAllow ? 1 : 0);
 
   // Global keyboard navigation: arrows cycle, Enter activates. Suspended while
   // the consequence confirm is open so arrow/Enter don't drive the hidden row,
@@ -231,7 +244,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   const keysLive = useCardKeysLive();
   const popupOpen = usePopupOpen();
   useEffect(() => {
-    if (responding || confirmingAlways || confirmingExternal || !keysLive || noKeyboard) return;
+    // Blocked: a stray Enter, which used to mean Yes, must not quietly mean No.
+    if (responding || confirmingAlways || confirmingExternal || !keysLive || noKeyboard || blocked) return;
     const handler = (e: KeyboardEvent) => {
       // WHY: InputBar sends on an Enter that reaches the page body and marks it
       // handled. That one keypress is the message, not an answer to this card.
@@ -249,16 +263,23 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           return next;
         });
       } else if (e.key === 'Enter') {
+        // A focused button (Tab to "No") gets its own Enter: preventing it here ran the highlighted choice instead.
+        if (isInteractiveTarget(e.target as Element)) return;
         e.preventDefault();
         actions.current[focusIdx]?.();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [responding, confirmingAlways, confirmingExternal, keysLive, noKeyboard, focusIdx, count, popupOpen]);
+  }, [responding, confirmingAlways, confirmingExternal, keysLive, noKeyboard, blocked, focusIdx, count, popupOpen]);
 
   const pad = fingerSized() ? 'py-2' : 'py-1';
   const ring = 'ring-2 ring-white/40';
+  // The highlight follows real focus (Tab), so it never points at one button while Enter runs another.
+  const followFocus = (e: React.FocusEvent) => {
+    const i = buttonsRef.current.indexOf(e.target as HTMLButtonElement);
+    if (i >= 0) setFocusIdx(i);
+  };
 
   // Consequence-gated confirm — plain-language warning before persisting a rule
   // for a deny-listed action. Cancel returns to the card (the buttons re-render).
@@ -273,7 +294,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
             named grant like "Always allow pushing to master", and ambiguous when
             there are two options to choose between. */}
         <p className="text-xs font-medium text-fg-2">
-          {canChooseAdmin ? 'Always allow admin commands?' : choices.length > 1
+          {/* The check also stops files, web pages and connected services, which are not commands. */}
+          {canChooseAdmin ? 'Always allow admin commands?' : choices.length > 1 || (checkNote && !command && choices.length === 0)
             ? `Always allow this${folderName ? ` in ${folderName}` : ''}?`
             : choices.length === 1 && choices[0].scope === 'wide'
               ? `${choices[0].label}${folderName ? ` in ${folderName}` : ''}?`
@@ -290,6 +312,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
                 Gated on denyListed: "may delete files" over an ordinary command would mislead. */}
             {/* Reviewed wording. */}
             {canChooseAdmin ? "This runs with full control of your computer, and you won't be asked again within the scope you choose."
+              : checkNote ? "You won't be asked again in this project, and the automatic check will no longer look at it."
               : "This can delete files or change published code, and you won't be asked again in this project."}
           </p>
         )}
@@ -395,15 +418,18 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   }
 
   if (outsideComments) return (
+    <div className="contents" onFocus={followFocus}>
     <OutsideCommentsAsk inset={bare} responding={responding} focusIdx={focusIdx} buttonsRef={buttonsRef}
       pad={pad} ring={ring} unconfirmedNote={unconfirmedNote} onChoose={(i) => actions.current[i]()} />
+    </div>
   );
 
   if (confirmingExternal || externalStop || budgetStop || fullAutoStop) return (
+    <div className="contents" onFocus={followFocus}>
     <FullAutoStops
       kind={externalStop || confirmingExternal ? 'external' : budgetStop ? 'budget' : 'danger'}
       inset={bare} confirmingExternal={confirmingExternal} toolName={toolName} command={command}
-      floorStop={floorStop} suppressAlwaysAllow={suppressBroadChoice}
+      floorStop={floorStop} checkNote={checkNote} suppressAlwaysAllow={suppressBroadChoice} commandShownAbove={commandShownAbove}
       adminOutsideFullAuto={adminStop && permissionMode !== 'full-auto'}
       specialistName={specialistName} folderName={folderName} responding={responding}
       focusIdx={focusIdx} buttonsRef={buttonsRef} pad={pad} ring={ring} unconfirmedNote={unconfirmedNote}
@@ -413,6 +439,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
       onBackExternal={() => setConfirmingExternal(false)}
       onGrantExternal={() => handleRespond({ decision: { behavior: 'allow' }, allowExternalEditsForSession: true })}
     />
+    </div>
   );
 
   return (
@@ -422,7 +449,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     // (buttonsRef[next].focus()), so adding ui/Button's focus-visible ring would
     // paint an accent ring on top of this one on the selected button. Left alone
     // on purpose; don't "finish the migration" by adding FOCUS_RING here.
-    <div className={bare ? 'space-y-1.5' : 'px-3 py-2 border-t border-edge bg-inset/30 space-y-1.5'}>
+    <div onFocus={followFocus} className={bare ? 'space-y-1.5' : 'px-3 py-2 border-t border-edge bg-inset/30 space-y-1.5'}>
     {/* Ask first, websites: the question names the site, like the other asks' headings
         ("Always allow this exact command?"), so the person never has to infer it from
         the card's header line. */}
@@ -431,14 +458,14 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
     {/* WHY flex-wrap: an edit ask has four buttons; at phone width a whole button dropping to the next row reads
         cleaner than a label split in two (same as OutsideCommentsAsk). */}
     <div className="flex flex-wrap items-center gap-2">
-      <button
+      {!blocked && <button
         ref={el => { buttonsRef.current[0] = el; }}
         disabled={responding}
         onClick={() => handleRespond({ decision: { behavior: 'allow' } })}
         className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100 transition-colors disabled:opacity-50 ${focusIdx === 0 ? ring : ''}`}
       >
         Yes
-      </button>
+      </button>}
       {/* Edits only: allows edits until this chat ends, nothing saved to Settings. Same words and blue as the other
           chat-long button, OutsideCommentsAsk's "Allow for this chat". */}
       {editAsk ? (
@@ -451,7 +478,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           Allow for this chat
         </button>
       ) : null}
-      {canAlwaysAllow ? (
+      {canAlwaysAllow && !blocked ? (
         <button
           ref={el => { buttonsRef.current[alwaysIdx] = el; }}
           disabled={responding}
@@ -465,7 +492,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
         ref={el => { buttonsRef.current[noIdx] = el; }}
         disabled={responding}
         onClick={() => handleRespond({ decision: { behavior: 'deny' } })}
-        className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50 ${focusIdx === noIdx ? ring : ''}`}
+        className={`px-3 ${pad} text-xs font-medium rounded-lg bg-red-400/60 hover:bg-red-400/80 text-red-100 transition-colors disabled:opacity-50 ${!blocked && focusIdx === noIdx ? ring : ''}`}
       >
         No
       </button>
@@ -500,7 +527,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
           Allow for this chat covers edits in this project until the chat ends.
         </p>
       )}
-      {canAlwaysAllow && alwaysAllowNote && (
+      {canAlwaysAllow && !blocked && alwaysAllowNote && (
         <p className="text-3xs text-fg-muted leading-relaxed">{alwaysAllowNote}</p>
       )}
       {unconfirmedNote}

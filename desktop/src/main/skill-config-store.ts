@@ -96,10 +96,30 @@ export class SkillConfigStore {
 
   setFavorite(id: string, favorited: boolean): void {
     const config = this.load();
+    // As in setChips: save() would skip silently and the star would look saved.
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your favorite was not saved.');
     const set = new Set(config.favorites);
     if (favorited) set.add(id); else set.delete(id);
     config.favorites = [...set];
     this.save();
+  }
+
+  getLists(): Record<string, string[]> {
+    return this.load().lists ?? {};
+  }
+
+  /** `ids` null removes the list. */
+  setList(name: string, ids: string[] | null): Record<string, string[]> {
+    const config = this.load();
+    const clean = name.trim().slice(0, 40);
+    if (!clean || clean === '__proto__') return config.lists ?? {};
+    // As in setChips: save() would skip silently and the list would be gone at the next launch.
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your list was not saved.');
+    const lists = { ...config.lists };
+    if (ids === null) delete lists[clean]; else lists[clean] = [...new Set(ids.filter((i) => typeof i === 'string'))];
+    config.lists = lists;
+    this.save();
+    return lists;
   }
 
   getThemeFavorites(): string[] {
@@ -115,8 +135,26 @@ export class SkillConfigStore {
     return config.themeFavorites!;
   }
 
+  /** Installed themes already considered for a first star (see starThemesOnce). */
+  offeredThemes(): Set<string> {
+    this.getThemeFavorites(); // seeds the record
+    return new Set(this.load().themeFavoritesOffered ?? []);
+  }
+
+  /** Records `seen` as considered and stars `star`. A later un-star sticks. True when something was starred. */
+  starThemesOnce(seen: string[], star: string[]): boolean {
+    const offered = this.offeredThemes();
+    const config = this.load();
+    const fresh = star.filter(s => !offered.has(s));
+    config.themeFavoritesOffered = [...new Set([...offered, ...seen])];
+    config.themeFavorites = [...new Set([...(config.themeFavorites ?? []), ...fresh])];
+    this.save();
+    return fresh.length > 0;
+  }
+
   setThemeFavorite(slug: string, favorited: boolean): void {
     const config = this.load();
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your favorite was not saved.');
     // Offer any new built-in BEFORE applying the change, so unstarring a new
     // built-in on its very first touch is not undone by a later offer.
     if (config.themeFavorites !== undefined) offerNewBuiltinThemes(config);
@@ -134,6 +172,8 @@ export class SkillConfigStore {
 
   setChips(chips: ChipConfig[]): void {
     const config = this.load();
+    // save() skips silently here; the editor would look saved and the chips be gone at the next launch.
+    if (this.readFailed) throw new Error('Your settings file could not be read, so your quick chips were not saved.');
     config.chips = chips.slice(0, 10); // max 10 chips
     this.save();
   }
@@ -204,14 +244,25 @@ export class SkillConfigStore {
     this.save();
   }
 
+  setPackageParts(id: string, parts: string[] | undefined): void {
+    const config = this.load();
+    const pkg = config.packages?.[id];
+    if (!pkg) return;
+    if (parts) pkg.parts = parts; else delete pkg.parts;
+    this.save();
+  }
+
   // Pass `commit` ONLY when files were actually replaced, or the update badge clears on old code.
   // Omitting it keeps the stored one.
-  updatePackageVersion(id: string, newVersion: string, commit?: string): void {
+  updatePackageVersion(id: string, newVersion: string, commit?: string, stamps: { tree?: string; filesHash?: string; abilities?: string[] } = {}): void {
     const config = this.load();
     const pkg = config.packages?.[id];
     if (!pkg) return;
     pkg.version = newVersion;
     if (commit) pkg.commit = commit;
+    if (stamps.tree) pkg.tree = stamps.tree;
+    if (stamps.filesHash) pkg.filesHash = stamps.filesHash;
+    if (stamps.abilities) pkg.abilities = stamps.abilities;
     this.save();
   }
 
@@ -237,6 +288,8 @@ export class SkillConfigStore {
     if (id.startsWith('theme:') && config.themeFavorites) {
       const slug = id.slice('theme:'.length);
       config.themeFavorites = config.themeFavorites.filter(s => s !== slug);
+      // A later theme under the same name is new: it gets its first star again.
+      config.themeFavoritesOffered = config.themeFavoritesOffered?.filter(s => s !== slug);
     }
     this.save();
   }

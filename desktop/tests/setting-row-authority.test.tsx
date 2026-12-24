@@ -127,6 +127,7 @@ describe('setting row adoption', () => {
     // The main sync status card's enable toggle is a per-item status surface, not a settings row.
     'SyncMainBackup.tsx': { count: 1, why: 'K6 sync-space status card toggle — a per-item status surface, not a settings row' },
     'ProvidersSection.tsx': { count: 1, why: 'K6 provider list row' },
+    'ConnectionsSection.tsx': { count: 1, why: "K6 connected-service list row — each row is one service with its own status, not a settings row" },
     'ResumeBrowser.tsx': { count: 1, why: 'L1 drawer — out of the dialog family entirely' },
     // The Resume browser's launch switches, shared with the Projects preview.
     'ResumeOptions.tsx': { count: 2, why: 'the Resume browser\'s launch switches, shared with the Projects preview — same drawer styling, not a settings menu' },

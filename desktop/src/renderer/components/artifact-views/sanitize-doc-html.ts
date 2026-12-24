@@ -27,6 +27,35 @@ function purifier(): typeof DOMPurify {
   return instance;
 }
 
+/** Under this the whole document is cleaned and drawn in one go. */
+const SLICE_MIN_CHARS = 100_000;
+/** Roughly this many elements (about 200 paragraphs) are drawn per frame after that. */
+const RUN_ELEMENTS = 400;
+
+/**
+ * Cuts converted HTML into runs of whole top-level blocks, so a long document can be drawn a run per frame.
+ * Parsed into a separate document where nothing runs or loads. Each run is STILL raw: it must go through
+ * sanitizeDocHtml before it reaches the page.
+ */
+export function splitDocHtml(html: string): string[] {
+  if (html.length <= SLICE_MIN_CHARS) return [html];
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const runs: string[] = [];
+  let run = doc.createElement('div');
+  let elements = 0;
+  for (const node of Array.from(doc.body.childNodes)) {
+    if (node.nodeType === Node.ELEMENT_NODE) elements += (node as Element).getElementsByTagName('*').length + 1;
+    run.appendChild(node);
+    if (elements >= RUN_ELEMENTS) {
+      runs.push(run.innerHTML);
+      run = doc.createElement('div');
+      elements = 0;
+    }
+  }
+  if (run.firstChild) runs.push(run.innerHTML);
+  return runs.length > 1 ? runs : [html];
+}
+
 export function sanitizeDocHtml(html: string): string {
   // Fail CLOSED: an unsupported DOMPurify returns its input unchanged, and this is the only
   // defence on mammoth's HTML.

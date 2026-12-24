@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { fetchToFile, type DownloadFetch } from '../src/main/download-stream';
-import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
+import { diskFullRig } from './helpers/disk-full-writer';
+import { Writable } from 'stream';
 
 let dir: string;
 let dest: string;
@@ -144,9 +145,110 @@ describe('fetchToFile', () => {
 
   // The stream-error guard: removing `ws.on('error', …)` makes both cases red
   // (unhandled ENOSPC). Each downloader's own test pins that its wiring reaches here.
-  it.each(['mid-stream', 'on-finish'] as const)('a disk-full stream error (%s) rejects with the system message', async (mode) => {
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full stream error (%s) rejects with a plain sentence', async (mode) => {
     const rig = diskFullRig(mode);
     await expect(fetchToFile({ fetchImpl: async () => rig.response(), url: 'u', dest, errors, openWrite: rig.openWrite }))
-      .rejects.toThrow(ENOSPC_TEXT);
+      .rejects.toThrow('Not enough free space to finish the download.');
+  });
+});
+
+// A drive pulled mid-download ended the row with "EIO: i/o error, write".
+describe('a write that fails', () => {
+  const broken = (code: string) => () => new Writable({ write: (_c, _e, done) => done(Object.assign(new Error(`${code}: i/o error, write`), { code })) });
+
+  it.each(['EIO', 'EROFS', 'EACCES'])('%s names the folder and says the part is kept', async (code) => {
+    await expect(fetchToFile({ fetchImpl: serving().fetchImpl, url: 'u', dest, errors, openWrite: broken(code) }))
+      .rejects.toThrow(`Couldn't write to ${dir}. The part already downloaded is kept.`);
+  });
+
+  it('says the folder is gone only when it is', async () => {
+    const far = path.join(dir, 'drive', 'f.partial');
+    await expect(fetchToFile({ fetchImpl: serving().fetchImpl, url: 'u', dest: far, errors, openWrite: broken('ENOENT') }))
+      .rejects.toThrow(`${path.join(dir, 'drive')} isn't there any more, so the download stopped.`);
+  });
+});
+
+// WHY: a multi-gigabyte download must ride out a brief drop by itself and carry on from the bytes it has.
+describe('fetchToFile with retry', () => {
+  const retry = { delaysMs: [1, 1], gaveUp: (why: 'connection' | number) => `GAVE UP ${why}` };
+
+  /** Each request sends the next `chunk` bytes from the asked-for offset, then drops the line. */
+  function dropping(chunk: number) {
+    const ranges: Array<string | undefined> = [];
+    const fetchImpl: DownloadFetch = async (_u, init) => {
+      ranges.push(init?.headers?.Range);
+      const start = init?.headers?.Range ? Number(/bytes=(\d+)-/.exec(init.headers.Range)![1]) : 0;
+      let sent = false;
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (!sent && chunk > 0) { sent = true; c.enqueue(new Uint8Array(BODY.subarray(start, start + chunk))); return; }
+          if (start + chunk >= BODY.length) c.close(); else c.error(new TypeError('terminated'));
+        },
+      }), { status: start > 0 ? 206 : 200 });
+    };
+    return { fetchImpl, ranges };
+  }
+
+  it('resumes by Range after each drop, and counts tries only since the last new byte', async () => {
+    const d = dropping(4);
+    await fetchToFile({ fetchImpl: d.fetchImpl, url: 'u', dest, errors, retry });
+    expect(fs.readFileSync(dest)).toEqual(BODY);
+    // three drops with only two tries allowed: each brought bytes, so the count restarted
+    expect(d.ranges).toEqual([undefined, 'bytes=4-', 'bytes=8-', 'bytes=12-']);
+  });
+
+  it('gives up with the caller\'s sentence when nothing new arrives', async () => {
+    const d = dropping(0);
+    await expect(fetchToFile({ fetchImpl: d.fetchImpl, url: 'u', dest, errors, retry })).rejects.toThrow('GAVE UP connection');
+    expect(d.ranges.length).toBe(3);
+  });
+
+  it('retries a refused connection, 429 and 5xx', async () => {
+    const good = serving();
+    const answers: Array<() => Response> = [
+      () => { throw new TypeError('fetch failed'); },
+      () => new Response(null, { status: 503 }),
+    ];
+    const fetchImpl: DownloadFetch = async (u, init) => (answers.shift() ?? null)?.() ?? good.fetchImpl(u, init);
+    await fetchToFile({ fetchImpl, url: 'u', dest, errors, retry });
+    expect(fs.readFileSync(dest)).toEqual(BODY);
+    const busy = vi.fn<DownloadFetch>(async () => new Response(null, { status: 429 }));
+    await expect(fetchToFile({ fetchImpl: busy, url: 'u', dest: dest + '2', errors, retry })).rejects.toThrow('GAVE UP 429');
+    expect(busy).toHaveBeenCalledTimes(3);
+  });
+
+  it('never retries a 4xx, a full disk or a pause', async () => {
+    const gone = vi.fn<DownloadFetch>(async () => new Response(null, { status: 404 }));
+    await expect(fetchToFile({ fetchImpl: gone, url: 'u', dest, errors, retry })).rejects.toThrow('HTTP 404');
+    expect(gone).toHaveBeenCalledTimes(1);
+
+    const rig = diskFullRig('mid-stream');
+    const full = vi.fn<DownloadFetch>(async () => rig.response());
+    await expect(fetchToFile({ fetchImpl: full, url: 'u', dest: dest + '2', errors, retry, openWrite: rig.openWrite })).rejects.toThrow();
+    expect(full).toHaveBeenCalledTimes(1);
+
+    // Pause pressed while waiting for the next try.
+    const ac = new AbortController();
+    const down = vi.fn<DownloadFetch>(async () => { setTimeout(() => ac.abort(), 1); throw new TypeError('fetch failed'); });
+    await expect(fetchToFile({ fetchImpl: down, url: 'u', dest: dest + '3', errors, signal: ac.signal, retry: { ...retry, delaysMs: [60_000] } }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
+  it('a pause that lands while the part-file is being measured is not slept through', async () => {
+    const ac = new AbortController();
+    // nextTick: after the failure is handled, before the file measurement that follows it comes back.
+    const down = vi.fn<DownloadFetch>(async () => { process.nextTick(() => ac.abort()); throw new TypeError('fetch failed'); });
+    await expect(fetchToFile({ fetchImpl: down, url: 'u', dest, errors, signal: ac.signal, retry: { ...retry, delaysMs: [60_000] } }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
+  it('a request that never answers is given up after the stall limit, and tried again', async () => {
+    const good = serving();
+    let n = 0;
+    const fetchImpl: DownloadFetch = (u, init) => (++n === 1 ? new Promise<Response>(() => {}) : good.fetchImpl(u, init));
+    await fetchToFile({ fetchImpl, url: 'u', dest, errors, retry, stall: { ms: 20, message: 'QUIET' } });
+    expect(fs.readFileSync(dest)).toEqual(BODY);
   });
 });

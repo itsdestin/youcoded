@@ -6,6 +6,7 @@ import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { AgyStartError } from '../AgyStartError';
 import { agyErrorCopy } from '../../utils/agy-error-copy';
+import { plainMessage } from '../../utils/ipc-error';
 
 interface Props {
   /** `info` is the whole SessionInfo, for a host that adopts the session itself. */
@@ -31,6 +32,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   // `layer: 3`: Pages shows this inside a layer-3 popup.
   const form = useNewSessionForm({ active: true, warning: { layer: 3 } });
   const { cwd, runtime, nb, willSkip, load } = form;
+  // What the folder box holds when the defaults arrive: it picks one itself, and may get there first.
+  const cwdRef = useRef(cwd);
+  cwdRef.current = cwd;
 
   // Read defaults once, when the form opens.
   useEffect(() => {
@@ -39,7 +43,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       try {
         const defaults = await window.claude.defaults?.get?.();
         if (cancelled) return;
-        load({ cwd: initialCwd || (defaults?.projectFolder ?? ''), skipPermissions: defaults?.skipPermissions, model: defaults?.model, startModel: defaults?.startModel as ModelChoice | undefined });
+        load({ cwd: initialCwd || defaults?.projectFolder || cwdRef.current, skipPermissions: defaults?.skipPermissions, model: defaults?.model, startModel: defaults?.startModel as ModelChoice | undefined });
       } catch {
       }
     })();
@@ -79,7 +83,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
         setCreating(false);
       }
     } catch (e: any) {
-      if (!(e instanceof AgyNoticeDeclined)) setError(e?.message ?? 'Could not start a session.');
+      if (!(e instanceof AgyNoticeDeclined)) setError(plainMessage(e, 'Could not start a session.'));
       setCreating(false);
     }
     // requestKey, not request: request is new every render.
@@ -103,7 +107,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
         <Button
           onClick={press}
-          disabled={creating || nb.nativeCreateBlocked}
+          disabled={creating || form.createBlocked}
           variant={willSkip ? 'danger' : 'primary'}
           size={size}
           className="w-full"

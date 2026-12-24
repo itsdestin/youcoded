@@ -1,3 +1,4 @@
+import { markUnfinished } from '../unfinished-reply';
 import { ChatAction, ChatState, createSessionChatState, deserializeChatState } from '../chat-types';
 import { addTurnUsage } from '../session-totals';
 import { stopRunningBackground, stopRunningCommands } from '../cc-background';
@@ -85,6 +86,14 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       return next;
     }
 
+    // History only: a saved reply that never finished.
+    case 'NATIVE_REPLY_UNFINISHED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      next.set(action.sessionId, markUnfinished(session, action.kind));
+      return next;
+    }
+
     // Provider/stream failure: override endTurn()'s reset AFTER the spread.
     case 'NATIVE_SESSION_ERROR': {
       const session = next.get(action.sessionId);
@@ -93,17 +102,25 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       const totals = action.usage && action.uuid && !session.seenUuids.has(action.uuid)
         ? addTurnUsage(session.totals, action.usage)
         : session.totals;
+      // Words already on screen were cut off: the mark stays once a later send takes the error card away.
+      let marked: typeof session.assistantTurns | undefined;
+      const cutId = session.currentTurnId;
+      const cut = cutId ? session.assistantTurns.get(cutId) : undefined;
+      if (cutId && cut?.segments.length && !cut.stopReason) {
+        marked = new Map(session.assistantTurns).set(cutId, { ...cut, stopReason: 'interrupted' });
+      }
       next.set(action.sessionId, {
         ...session,
         totals,
         seenUuids: totals === session.totals || !action.uuid
           ? session.seenUuids
           : markSeen(session, action.uuid),
-        ...endTurn(session, action.message, undefined, action.timestamp),
+        ...endTurn(session, action.message, marked, action.timestamp),
         attentionState: 'error',
         errorMessage: action.message,
         errorCode: action.errorCode ?? null,
         errorKind: action.errorKind ?? null,
+        errorFrom: action.errorFrom,
       });
       return next;
     }
@@ -124,6 +141,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
       if (!session) return state;
       const loadedBytes = action.loadedBytes ?? null;
       const loadExpectedMs = action.loadExpectedMs ?? null;
+      const unloadReason = action.unloadReason ?? null;
       // Latches per model once 'loaded', so a fresh load shows the loading bar, not Reload.
       const sameModel = session.modelInfo?.modelId === action.modelId;
       const everResident = (sameModel && session.modelEverResident) || action.state === 'loaded';
@@ -132,6 +150,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
           && session.modelInfo?.modelId === action.modelId
           && session.modelLoadedBytes === loadedBytes
           && session.modelLoadExpectedMs === loadExpectedMs
+          && (session.modelUnloadReason ?? null) === unloadReason
           && session.modelEverResident === everResident) return state;
       next.set(action.sessionId, {
         ...session,
@@ -139,6 +158,7 @@ export function sessionCases(state: ChatState, action: ChatAction, next: ChatSta
         modelInfo: { modelId: action.modelId, sizeBytes: action.sizeBytes },
         modelLoadedBytes: loadedBytes,
         modelLoadExpectedMs: loadExpectedMs,
+        modelUnloadReason: unloadReason,
         modelEverResident: everResident,
       });
       return next;

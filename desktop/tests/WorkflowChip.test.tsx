@@ -81,7 +81,7 @@ describe('Stop', () => {
     vi.stubGlobal('claude', { session: { stopWorkflow } });
     render(<WorkflowStop sessionId={S} name="release-checks" />);
     fireEvent.click(screen.getByText('Stop the workflow'));
-    expect(screen.getByText(/Helpers still working end now; finished results are kept/)).toBeTruthy();
+    expect(screen.getByText(/Specialists still working end now; finished results are kept/)).toBeTruthy();
     expect(stopWorkflow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Stop it'));
     await waitFor(() => expect(stopWorkflow).toHaveBeenCalledWith(S, 'release-checks'));

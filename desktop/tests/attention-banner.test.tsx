@@ -5,7 +5,7 @@
 import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL } from '../src/shared/chatgpt-types';
 import { OPENROUTER_CREDITS_URL } from '../src/shared/provider-types';
 import { beforeEach, describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, fireEvent } from '@testing-library/react';
+import { render, cleanup, fireEvent, act } from '@testing-library/react';
 
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
 import { CHATGPT_APP_LIMIT_MESSAGE } from '../src/shared/chatgpt-types';
@@ -32,6 +32,37 @@ describe('AttentionBanner — provider-config Open settings jump', () => {
     expect(btn).not.toBeNull();
     fireEvent.click(btn!);
     expect(onOpenProviderSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['Test Cloud is disabled in Assistant settings → Local models.', 'local'],
+    ['Test Cloud is disabled in Assistant settings → Cloud providers.', undefined],
+  ])('opens the settings tab the card names (%s)', (message, page) => {
+    const onOpenProviderSettings = vi.fn();
+    const { container } = render(
+      <AttentionBanner state="error" errorMessage={message} errorCode="not-set-up" errorKind="account" providerType="openai-compatible" onOpenProviderSettings={onOpenProviderSettings} />
+    );
+    fireEvent.click(openSettingsButton(container)!);
+    expect(onOpenProviderSettings.mock.calls[0]?.[0]).toBe(page);
+  });
+
+  // A phone has no Local models page, so the card names the computer and offers no button to it.
+  it.each([
+    ['not-set-up', 'account', 'Test is disabled in Assistant settings → Local models.', 'Test is disabled in Local models on your computer.'],
+    ['engine-outdated', 'model-load', 'x', 'The local engine is out of date. Update it in Local models on your computer.'],
+    ['out-of-memory', 'model-load', 'x', "There isn't enough memory to load this model. A shorter context length in its settings (Local models on your computer) often helps."],
+  ])('on a phone, sends %s to the computer', (errorCode, errorKind, message, line) => {
+    (window as any).__PLATFORM__ = 'android';
+    try {
+      const { container } = render(
+        <AttentionBanner state="error" errorMessage={message} errorCode={errorCode} errorKind={errorKind} onOpenProviderSettings={vi.fn()} />
+      );
+      expect(container.textContent).toContain(line);
+      expect(container.textContent).not.toContain('Assistant settings');
+      expect(openSettingsButton(container)).toBeNull();
+    } finally {
+      delete (window as any).__PLATFORM__;
+    }
   });
 
   it('does NOT show the button for a generic runtime error', () => {
@@ -153,7 +184,7 @@ describe('AttentionBanner — the stalled card', () => {
 
   it('says the provider MAY have stalled and never names a cause', () => {
     const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now() - 134_000} />);
-    expect(container.textContent).toMatch(/may have stalled/i);
+    expect(container.textContent).toMatch(/may have stopped responding/i);
     expect(container.textContent).not.toMatch(/openrouter/i);
     expect(container.textContent).not.toMatch(/network|internet|connection/i);
   });
@@ -278,6 +309,29 @@ describe('AttentionBanner — the sorted error card (error-card.questions)', () 
     expect(buttons(container)).toEqual(expect.arrayContaining(['Details', 'Switch model', 'Try again']));
     fireEvent.click(Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Try again')!);
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  // While a summary runs the computer refuses these, and Try again is fire-and-forget: it looked broken.
+  // The engine takes up to half a minute to boot, and presses meanwhile are ignored: the card has to show it.
+  it('"Restart engine" says it is restarting, and is held until it is done', async () => {
+    let ready!: () => void;
+    const onRestartEngine = vi.fn(() => new Promise<void>((res) => { ready = res; }));
+    const { getByRole } = render(
+      <AttentionBanner state="error" errorCode="engine-stopped" errorKind="unknown" errorMessage="it stopped" onRestartEngine={onRestartEngine} />);
+    fireEvent.click(getByRole('button', { name: 'Restart engine' }));
+    expect((getByRole('button', { name: 'Restarting…' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { ready(); });
+    expect((getByRole('button', { name: 'Restart engine' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('while a summary runs, the card drops the buttons that would do nothing', () => {
+    const all = { onRetry: vi.fn(), onSummarise: vi.fn(), onRestartEngine: vi.fn(), onSwitchProviders: vi.fn() };
+    const { container } = render(<AttentionBanner state="error" errorKind="temporary" errorCode="overloaded" errorMessage="x" {...all} summarising />);
+    expect(buttons(container)).toContain('Switch model');
+    expect(buttons(container)).not.toContain('Try again');
+    cleanup();
+    const tooLong = render(<AttentionBanner state="error" errorKind="too-long" errorCode="context-too-long" errorMessage="x" {...all} summarising />);
+    expect(buttons(tooLong.container)).not.toContain('Summarise and continue');
   });
 
   it('an account failure offers no Try again', () => {

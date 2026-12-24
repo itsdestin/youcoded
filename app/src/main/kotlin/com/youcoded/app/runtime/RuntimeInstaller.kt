@@ -82,6 +82,9 @@ class RuntimeInstaller(private val context: Context) {
         Log.i(TAG, "runtime laid out in ${System.currentTimeMillis() - startedAt} ms for ${stamp()}")
     }
 
+    /** Remove what a failed unpack left half-written. */
+    fun discardPartialInstall() { File(files, "backend.new").deleteRecursively() }
+
     /** The environment every backend process (and everything it starts) runs with. */
     fun environment(extra: Map<String, String>): Map<String, String> = buildMap {
         val path = "${bin.path}:/system/bin"
@@ -210,6 +213,11 @@ class RuntimeInstaller(private val context: Context) {
     }
 
     companion object {
+        /** True when a start failed for lack of room: the system said so, or there is next to none left. */
+        fun isOutOfSpace(error: Throwable?, usableBytes: Long): Boolean =
+            usableBytes < 32L * 1024 * 1024 ||
+                generateSequence(error) { it.cause }.any { it.message?.contains("ENOSPC") == true || it.message?.contains("No space left") == true }
+
         /** The highest icu/<version> that holds a data file; leftovers and empty folders must not break startup. */
         fun newestIcuDir(icu: File): File? =
             icu.listFiles { f -> f.isDirectory && f.listFiles { d -> d.name.startsWith("icudt") && d.name.endsWith(".dat") }?.isNotEmpty() == true }

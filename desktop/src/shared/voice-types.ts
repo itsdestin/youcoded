@@ -35,6 +35,10 @@ export type VoiceEvent =
 export const MIC_REFUSED_SENTENCE =
   "Microphone access was refused by your computer. Allow it for YouCoded in your system's privacy settings, then check again.";
 
+/** How the voice download's "the disk is full" sentence begins. Main writes it; the download card shows such a
+ *  reason as its own message rather than under Details. */
+export const VOICE_NO_SPACE_START = 'There is not enough free space';
+
 /** Local desktop recognition hints, separate from the microphone lifecycle. */
 export interface VoiceVocabularyBridge {
   get: () => Promise<string[]>;
@@ -45,6 +49,8 @@ export interface VoiceBridge {
   status: () => Promise<VoiceReadiness>;
   /** Fetch the speech model; progress arrives as `readiness` events. */
   download: () => Promise<void>;
+  /** Stop a running download; what arrived is kept. */
+  cancelDownload: () => Promise<void>;
   start: () => Promise<void>;
   /** Close the mic and deliver `final`. */
   stop: () => Promise<void>;

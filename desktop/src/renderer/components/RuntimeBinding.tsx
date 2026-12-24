@@ -2,17 +2,23 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { PRESETS } from '../../shared/harness-manifest';
 import { NO_FOLDER_CWD } from '../../shared/no-folder';
+import { ASSISTANTS_CHANGED_EVENT, type AssistantView } from '../../shared/assistant-types';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
+import { useOnWindowFocus } from '../hooks/useOnWindowFocus';
+import { LOCAL_MODELS_CHANGED_EVENT } from '../../shared/model-manager-types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 
-// The built-in native harness presets (personality, not capability tiers), stamped on a
+// A built-in preset ('assistant' | 'coder') or one of the person's own assistants, stamped on a
 // session at create.
-export type PresetId = 'assistant' | 'coder';
+export type PresetId = string;
 
-/** A project folder picked → Coder, else Assistant. "No folder" is a non-empty sentinel that
- *  still counts as no folder. */
-export function defaultPresetFor(cwd: string): PresetId { return cwd.trim() && cwd !== NO_FOLDER_CWD ? 'coder' : 'assistant'; }
+/** A project folder picked → Coder, else Assistant. "No folder" is a non-empty sentinel that still counts
+ *  as no folder, and so does the home folder: it is where a new install starts, and someone who never chose
+ *  a project must not get a coding agent that edits files without asking. */
+export function defaultPresetFor(cwd: string, home?: string | null): PresetId {
+  return cwd.trim() && cwd !== NO_FOLDER_CWD && cwd !== home ? 'coder' : 'assistant';
+}
 
 // Follows the folder heuristic until the user picks a card, then latches. Re-arm is keyed on
 // `active` (form opening), not on cwd: the folder is often unchanged after a create.
@@ -21,19 +27,28 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
   setPreset: (p: PresetId) => void;   // marks touched (latches the manual pick)
 } {
   const [preset, setPresetState] = useState<PresetId>(() => defaultPresetFor(cwd));
+  const [home, setHome] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    Promise.resolve(window.claude?.folders?.list?.())
+      .then((rows) => { if (alive && Array.isArray(rows)) setHome(rows.find((r) => r?.home)?.path ?? null); })
+      .catch(() => { /* benign: not known, so the folder rule alone decides */ });
+    return () => { alive = false; };
+  }, [active]);
   // Manual pick made this open?
   const touched = useRef(false);
   const prevActive = useRef(active);
 
   useEffect(() => {
-    if (!touched.current) setPresetState(defaultPresetFor(cwd));
-  }, [cwd]);
+    if (!touched.current) setPresetState(defaultPresetFor(cwd, home));
+  }, [cwd, home]);
 
   // On each open, drop the latch and re-derive from the current cwd.
   useEffect(() => {
     if (active && !prevActive.current) {
       touched.current = false;
-      setPresetState(defaultPresetFor(cwd));
+      setPresetState(defaultPresetFor(cwd, home));
     }
     prevActive.current = active;
     // cwd is read but deliberately not a dependency.
@@ -51,8 +66,8 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
 // Runtime selector and native binding logic, shared by both new-session forms (SessionStrip
 // dropdown and welcome screen) so they cannot drift. The parent owns `runtime`.
 
-// 'antigravity' runs Antigravity's own agent; the form carries no binding for it.
-export type Runtime = 'claude' | 'native' | 'antigravity';
+// 'antigravity' runs Antigravity's own agent; the form carries no binding for it. 'shell' is a plain terminal.
+export type Runtime = 'claude' | 'native' | 'antigravity' | 'shell';
 export interface Binding { providerId: string; modelId: string }
 
 interface ProviderRow { id: string; type: string; label: string; ready: boolean }
@@ -131,30 +146,49 @@ export interface NativeBinding {
 }
 
 // Pure derivation apart from one lazy fetch effect, so no update loop.
-export function useNativeBinding({ active, runtime, binding, setBinding }: {
+export function useNativeBinding({ active, runtime, binding, setBinding, listPick }: {
   active: boolean;              // the new-session form is open (gates the fetch)
   runtime: Runtime;
   binding: Binding | null;
   setBinding: (b: Binding) => void;
+  /** The binding the person just picked from the model list, if that is how it was set. */
+  listPick?: Binding | null;
 }): NativeBinding & { setBinding: (b: Binding) => void } {
   const nativeSupported = isNativeSupported();
   const [providersList, setProvidersList] = useState<ProviderRow[]>([]);
   const [modelCatalog, setModelCatalog] = useState<CatalogRow[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retries, setRetries] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   // Local-model memory guard, shared by both forms.
   const [memVerdict, setMemVerdict] = useState<MemVerdict | null>(null);
   const [memDetailOpen, setMemDetailOpen] = useState(false);
 
-  // Load when native is picked in an open form, and again after a remote reconnect.
+  // Load when native is picked in an open form, and again after a remote reconnect or a return to the window.
   const [reconnects, setReconnects] = useState(0);
   useOnRemoteReconnect(() => setReconnects((n) => n + 1));
+  useOnWindowFocus(() => setReconnects((n) => n + 1));
   // The model picker relists after a download; without this the form keeps its older list, which
   // lacks the model just picked, and Create stays blocked.
   const [downloaded, setDownloaded] = useState(0);
   useEffect(() => {
     const off = window.claude?.models?.onDownloadProgress?.((p: { state?: string }) => {
       if (p?.state === 'done') setDownloaded((n) => n + 1);
+    });
+    return () => { off?.(); };
+  }, []);
+  // And after a model is deleted, which can happen in Settings with this form still on screen behind it.
+  useEffect(() => {
+    const again = () => setDownloaded((n) => n + 1);
+    window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, again);
+    return () => window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, again);
+  }, []);
+  // And after the model runner installs: the local provider is not ready until then (setup installs it in the background).
+  const runnerInstalled = useRef(false);
+  useEffect(() => {
+    const off = window.claude?.engine?.onStatusChanged?.((s: { installed?: boolean }) => {
+      if (s?.installed && !runnerInstalled.current) setDownloaded((n) => n + 1);
+      runnerInstalled.current = !!s?.installed;
     });
     return () => { off?.(); };
   }, []);
@@ -170,6 +204,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
       setProvidersList(Array.isArray(list) ? (list as ProviderRow[]) : []);
       setModelCatalog(Array.isArray(cat) ? (cat as CatalogRow[]) : []);
       setLoadError(null);
+      setLoaded(true);
     }).catch((e: unknown) => {
       if (!cancelled) setLoadError(plainMessage(e, 'The lists did not come back.'));
     });
@@ -179,7 +214,9 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   const readyProviders = providersList.filter((p) => p.ready);
   // Never substitute: an unavailable remembered model leaves the picker empty and Create gated.
   // Only with no binding at all (first run) do we pick one.
-  const selectedProviderId = !binding
+  // Lists can take ten seconds offline. A model just picked from the model list is shown and startable meanwhile.
+  const pending = !loaded && !loadError && !!listPick && listPick === binding && !!listPick.modelId;
+  const selectedProviderId = pending ? listPick!.providerId : !binding
     ? (readyProviders[0]?.id ?? '')
     : (readyProviders.some((p) => p.id === binding.providerId) ? binding.providerId : '');
   const selectedProvider = readyProviders.find((p) => p.id === selectedProviderId);
@@ -188,7 +225,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   const needsFreeformModel = selectedProvider?.type === 'openai-compatible' && providerModels.length === 0;
   // A stale stored id the catalog no longer lists must not create a session; typed ids pass
   // through. An empty modelId (provider chosen at setup) takes its first model.
-  const selectedModelId = !binding?.modelId
+  const selectedModelId = pending ? listPick!.modelId : !binding?.modelId
     ? (providerModels[0]?.id ?? '')
     : ((binding.providerId === selectedProviderId && binding.modelId
         && (needsFreeformModel || providerModels.some((m) => m.id === binding.modelId)))
@@ -199,6 +236,10 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   const effectiveBinding = selectedProviderId && resolvedModelId
     ? { providerId: selectedProviderId, modelId: resolvedModelId }
     : null;
+  // The lists were read when the form opened. A pick they don't hold may have been added since (a model app
+  // connected in Settings, with this screen still behind it), so read them once more for it.
+  const unlisted = loaded && binding?.modelId && !effectiveBinding ? `${binding.providerId}/${binding.modelId}` : '';
+  useEffect(() => { if (unlisted) setRetries((n) => n + 1); }, [unlisted]);
 
   // Memory check for local models only (cloud ones use none of ours). Cheap: never boots the
   // engine. Only 'too-large' blocks.
@@ -233,7 +274,7 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
     }
     : undefined;
 
-  const nativeCreateBlocked = runtime === 'native' && (readyProviders.length === 0 || !effectiveBinding || memBlocked);
+  const nativeCreateBlocked = runtime === 'native' && ((!pending && readyProviders.length === 0) || !effectiveBinding || memBlocked);
 
   return {
     nativeSupported, readyProviders, modelCatalog, selectedProviderId, selectedProvider,
@@ -243,6 +284,31 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   };
 }
 
+// The person's own assistants, for the picker. A computer too old to have them, or a failed read, leaves the
+// two built-ins; Settings is where a failed read is shown.
+function useOwnAssistants(): AssistantView[] {
+  const [own, setOwn] = useState<AssistantView[]>([]);
+  const [reloads, setReloads] = useState(0);
+  useOnRemoteReconnect(() => setReloads((n) => n + 1));
+  // The start screen stays mounted behind Settings, so a save there has to tell it.
+  useEffect(() => {
+    const again = () => setReloads((n) => n + 1);
+    window.addEventListener(ASSISTANTS_CHANGED_EVENT, again);
+    return () => window.removeEventListener(ASSISTANTS_CHANGED_EVENT, again);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const res = await window.claude.assistants?.list();
+        if (live && Array.isArray(res?.assistants)) setOwn(res.assistants.filter((a) => !a.builtin));
+      } catch { /* benign: the built-in choices still work, and Settings shows why the list did not load */ }
+    })();
+    return () => { live = false; };
+  }, [reloads]);
+  return own;
+}
+
 // Native-only extras (preset, memory warning), so <ModelPicker> can host them without the
 // Runtime toggle. The only place this UI lives.
 export function NativeExtras({ nb, preset, onPreset }: {
@@ -250,6 +316,28 @@ export function NativeExtras({ nb, preset, onPreset }: {
   preset: PresetId;
   onPreset: (p: PresetId) => void;
 }) {
+  const own = useOwnAssistants();
+  const available = (b: Binding) => nb.readyProviders.some((p) => p.id === b.providerId
+    && (p.type === 'openai-compatible' || nb.modelCatalog.some((m) => m.providerId === b.providerId && m.id === b.modelId)));
+  // The model an assistant brought with it, and what was picked before, so leaving it puts that back.
+  const brought = useRef<{ model: Binding; before: Binding } | null>(null);
+  const pick = (id: PresetId) => {
+    const current = nb.effectiveBinding;
+    const last = brought.current;
+    const stillIts = !!last && current?.providerId === last.model.providerId && current.modelId === last.model.modelId;
+    const before = stillIts ? last.before : current;
+    const model = own.find((a) => a.id === id)?.defaultModel;
+    if (model && available(model)) {
+      nb.setBinding(model);
+      brought.current = before ? { model, before } : null;
+    } else {
+      if (stillIts) nb.setBinding(last.before);
+      brought.current = null;
+    }
+    onPreset(id);
+  };
+  const chosenModel = own.find((a) => a.id === preset)?.defaultModel;
+
   return (
     <>
       {/* Create is greyed out while the lists are missing: say why and offer retry. */}
@@ -263,21 +351,24 @@ export function NativeExtras({ nb, preset, onPreset }: {
       {/* Preset: Assistant (asks first) vs Coder (auto-edits); same tools, different prompt and
           permission posture. */}
       <div>
-        <label className="text-xs font-medium text-fg-muted mb-1 block">Preset</label>
-        <div className="flex gap-2">
-          {PRESETS.map((p) => (
+        <label className="text-xs font-medium text-fg-muted mb-1 block">Assistant</label>
+        <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto scroll-mask">
+          {[...PRESETS, ...own].map((p) => (
             <button
               key={p.id}
               type="button"
-              onClick={() => onPreset(p.id as PresetId)}
+              onClick={() => pick(p.id)}
               aria-pressed={preset === p.id}
-              className={`flex-1 text-left rounded border px-2 py-1.5 ${preset === p.id ? 'border-accent bg-inset' : 'border-edge bg-panel hover:bg-inset'}`}
+              className={`min-w-0 text-left rounded border px-2 py-1.5 ${preset === p.id ? 'border-accent bg-inset' : 'border-edge bg-panel hover:bg-inset'}`}
             >
-              <div className="text-xs text-fg">{p.name}</div>
+              <div className="text-xs text-fg truncate">{p.name}</div>
               <div className="text-3xs text-fg-muted leading-snug">{p.description}</div>
             </button>
           ))}
         </div>
+        {chosenModel && nb.readyProviders.length > 0 && !available(chosenModel) && (
+          <p className="text-3xs text-fg-muted mt-1">Its usual model isn’t set up here, so the model above is used.</p>
+        )}
       </div>
 
       {/* Local models only. 'too-large' blocks and has no "don't warn me" toggle. */}

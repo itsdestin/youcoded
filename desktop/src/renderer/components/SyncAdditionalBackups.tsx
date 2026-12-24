@@ -33,6 +33,21 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
   const [actionFeedback, setActionFeedback] = useState<Record<string, string>>({});
   // Report bug does not apply to a skipped upload.
   const [uploadFailure, setUploadFailure] = useState<Record<string, { message: string; reportable: boolean }>>({});
+  // Uploads the app queued behind another run (it runs them itself): what each row showed when queued, so
+  // "waiting" ends as soon as the row moves.
+  const [queued, setQueued] = useState<Record<string, { epoch: number | null; error: string | null }>>({});
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  useEffect(() => {
+    setQueued(prev => {
+      const all = Object.entries(prev);
+      const still = all.filter(([id, at]) => {
+        const b = status?.backends.find(x => x.id === id);
+        return !b || (!b.syncing && (b.lastPushEpoch ?? null) === at.epoch && (b.lastError ?? null) === at.error);
+      });
+      return still.length === all.length ? prev : Object.fromEntries(still);
+    });
+  }, [status]);
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   useScreenOpen('settings/sync/remove-backend', () => setConfirmRemoveId(status?.backends[0]?.id ?? null));
@@ -51,23 +66,33 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
     setSyncing(false);
   }, [claude, refreshStatus, failAction, clearFailure]);
 
-  // A failed upload stays under its row until the next one; an empty reason means skipped.
+  // A failed upload stays under its row until the next one; an empty reason means queued, not failed.
   const handlePushBackend = useCallback(async (id: string) => {
     setUploadFailure(prev => { if (!prev[id]) return prev; const n = { ...prev }; delete n[id]; return n; });
+    setQueued(prev => { if (!prev[id]) return prev; const n = { ...prev }; delete n[id]; return n; });
     setActionFeedback(prev => ({ ...prev, [id]: 'uploading' }));
+    const before = statusRef.current?.backends.find(b => b.id === id);
+    let waiting = false;
     let failure: { message: string; reportable: boolean } | null = null;
     try {
       const result = await claude.sync.pushBackend(id);
       if (!result.success) {
-        failure = result.error
-          ? { message: `Upload failed: ${plainMessage(result.error)}`, reportable: true }
-          : { message: "Upload hasn't run yet — try again in a moment.", reportable: false };
+        if (result.error) failure = { message: `Upload failed: ${plainMessage(result.error)}`, reportable: true };
+        else waiting = true;
       }
     } catch {
       failure = { message: "Couldn't confirm the upload finished.", reportable: true };
     }
     // Separate, so a failed refresh cannot turn a finished upload into a failure.
     try { await refreshStatus(); } catch { /* the row keeps its last status */ }
+    if (waiting) {
+      setActionFeedback(prev => { const n = { ...prev }; delete n[id]; return n; });
+      const at = { epoch: before?.lastPushEpoch ?? null, error: before?.lastError ?? null };
+      setQueued(prev => ({ ...prev, [id]: at }));
+      // The app gives up after about ten minutes without saying so: stop claiming it is waiting.
+      setTimeout(() => setQueued(prev => { if (prev[id] !== at) return prev; const n = { ...prev }; delete n[id]; return n; }), 11 * 60_000);
+      return;
+    }
     if (failure) {
       const f = failure;
       setActionFeedback(prev => { const n = { ...prev }; delete n[id]; return n; });
@@ -136,7 +161,7 @@ export function useBackupActions({ status, refreshStatus, reloadLog, failAction,
   additionalToggleRef.current = handleAdditionalToggle; // Try again runs the latest one, on current state
 
   return {
-    syncing, menuOpenId, setMenuOpenId, additionalIntent, actionFeedback, uploadFailure, reportContext, setReportContext,
+    syncing, menuOpenId, setMenuOpenId, additionalIntent, actionFeedback, uploadFailure, queued, reportContext, setReportContext,
     confirmRemoveId, setConfirmRemoveId, handleForceSync, handlePushBackend, handleToggleSync, handleRemoveBackend,
     handleAdditionalToggle,
   };
@@ -152,7 +177,7 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
   const claude = (window as any).claude;
   const narrow = useNarrowViewport();
   const {
-    syncing, menuOpenId, setMenuOpenId, additionalIntent, actionFeedback, uploadFailure, setReportContext,
+    syncing, menuOpenId, setMenuOpenId, additionalIntent, actionFeedback, uploadFailure, queued, setReportContext,
     setConfirmRemoveId, handleForceSync, handlePushBackend, handleToggleSync, handleAdditionalToggle,
   } = actions;
   const list = status?.backends ?? [];
@@ -199,6 +224,7 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
               : (b.syncEnabled && b.connected) ? 'bg-green-400 ring-2 ring-green-400/25'
               : 'bg-fg-muted/40';
             const failure = uploadFailure[b.id];
+            const waiting = !!queued[b.id] && !actionFeedback[b.id] && !copying;
             // A backup this device cannot run is kept untouched and offers only Remove.
             const notice = backupEntryNotice(b.type);
             const unsupported = notice !== null;
@@ -219,8 +245,8 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
                      !b.syncEnabled ? 'Auto-backup paused' :
                      'Never backed up'}
                   </div>
-                  {isPending && !actionFeedback[b.id] && !copying && (
-                    <span className="text-4xs font-medium text-fg-muted">Changes pending upload</span>
+                  {(isPending || waiting) && !actionFeedback[b.id] && !copying && (
+                    <span className="text-4xs font-medium text-fg-muted">{waiting ? 'Waiting for the other backup to finish' : 'Changes pending upload'}</span>
                   )}
                 </div>
                 {/* The Pill replaces the status light, so a row never shows two statuses. */}
@@ -228,6 +254,8 @@ export function SyncAdditionalBackups({ actions, status, onAdd, onEdit }: {
                   <Pill tone={actionFeedback[b.id] === 'uploaded' ? 'ok' : 'info'} dot>
                     {actionFeedback[b.id] === 'uploaded' ? 'Uploaded!' : 'Uploading...'}
                   </Pill>
+                ) : waiting ? (
+                  <Pill tone="info" dot>Waiting</Pill>
                 ) : (
                   <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${unsupported ? 'bg-fg-muted/40' : lightClass}`} />
                 )}

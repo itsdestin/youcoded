@@ -38,6 +38,14 @@ async function start() {
 }
 
 describe('BuddyResumeList admission', () => {
+  it('has no Skip permissions switch, so the Settings unlock does not turn it on for a resume', async () => {
+    window.claude.defaults.get = vi.fn().mockResolvedValue({ model: 'sonnet', skipPermissions: true });
+    create.mockResolvedValue({ id: 'opened', status: 'active' });
+    await start();
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0].skipPermissions).toBe(false);
+  });
+
   it('shows retry after backend denial and only opens after a successful retry', async () => {
     create.mockResolvedValueOnce({ status: 'lease-denied', device: 'laptop' }).mockResolvedValueOnce({ id: 'opened', status: 'active' });
     const { onResumed } = await start();
@@ -83,6 +91,12 @@ describe('BuddyResumeList admission', () => {
     resetAgyNotice();
   });
 
+  it('says why a resume failed, in the computer\'s own words', async () => {
+    create.mockRejectedValue(new Error("Error invoking remote method 'session:create': Error: This conversation's project folder isn't on this device."));
+    await start();
+    expect(await screen.findByText("Couldn't resume this conversation: This conversation's project folder isn't on this device.")).toBeInTheDocument();
+  });
+
   it('does not create while the user is deciding whether to hand off', async () => {
     query.mockResolvedValue({ held: true, device: 'laptop' });
     const { unmount, onResumed } = await start();
@@ -91,5 +105,22 @@ describe('BuddyResumeList admission', () => {
     unmount();
     expect(onResumed).not.toHaveBeenCalled();
     expect(takeover).not.toHaveBeenCalled();
+  });
+});
+
+describe('BuddyResumeList past its cap', () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...row, sessionId: `s${i}`, name: `Chat ${i}`, lastModified: i }));
+  it('offers the rest in the main window once there are more than it draws', async () => {
+    (window.claude.session.browse as any).mockResolvedValue(many(21));
+    const onCancel = vi.fn();
+    render(<BuddyResumeList onResumed={vi.fn()} onCancel={onCancel} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'All conversations in YouCoded' }));
+    expect(openMain).toHaveBeenCalledWith({ show: 'resume' });
+  });
+  it('has no such button when everything is already listed', async () => {
+    (window.claude.session.browse as any).mockResolvedValue(many(20));
+    render(<BuddyResumeList onResumed={vi.fn()} onCancel={vi.fn()} />);
+    await screen.findByRole('button', { name: /Chat 19/ });
+    expect(screen.queryByRole('button', { name: 'All conversations in YouCoded' })).toBeNull();
   });
 });

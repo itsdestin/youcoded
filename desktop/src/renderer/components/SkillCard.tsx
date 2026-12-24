@@ -3,6 +3,7 @@ import type { SkillEntry } from '../../shared/types';
 import FavoriteStar from './marketplace/FavoriteStar';
 import { CARD_LEVEL_1 } from './ui';
 import { Tooltip } from './ui';
+import { isOwnSkill } from './marketplace/own-skill';
 import { isFirstPartyPluginName } from '../../shared/first-party-plugin';
 
 interface FavoriteProps {
@@ -23,6 +24,8 @@ interface Props {
   pluginBadge?: PluginBadgeProps;
   /** Why this skill can't start in this chat: greys the card and disables pressing. */
   unavailable?: string;
+  /** Marked as the one Enter would pick from the message box. */
+  highlighted?: boolean;
 }
 
 // Every badge here is identity, not status, so none gets a status colour.
@@ -68,7 +71,9 @@ function PluginBadge({ name, onClick }: PluginBadgeProps) {
 
 function SourceTag({ skill }: { skill: SkillEntry }) {
   // "YC" = first-party plugin with a bare skill id; a "plugin:skill" id shows "Plugin".
-  const label = isFirstPartyPluginName(skill.pluginName) && !skill.id.includes(':')
+  const label = skill.source === 'project' ? 'This project'
+    : isOwnSkill(skill) ? 'Made by you'
+    : isFirstPartyPluginName(skill.pluginName) && !skill.id.includes(':')
     ? 'YC'
     : (typeLabels[skill.type] ?? 'Plugin');
   return (
@@ -89,7 +94,7 @@ type Handlers = {
 // Root is a <div role="button"> so the FavoriteStar <button> is not nested in a button.
 // Handlers come through `handlersRef`, so a default shallow memo on data is safe: the
 // unmemoized outer SkillCard refreshes the ref on every render.
-function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPluginBadge, pluginName, unavailable }: {
+function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPluginBadge, pluginName, unavailable, highlighted }: {
   skill: SkillEntry;
   handlersRef: React.RefObject<Handlers>;
   hasFavorite: boolean;
@@ -97,6 +102,7 @@ function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPlu
   hasPluginBadge: boolean;
   pluginName?: string;
   unavailable?: string;
+  highlighted?: boolean;
 }) {
   const onCardClick = () => { if (!unavailable) handlersRef.current.onClick(skill); };
   const onPluginClick = () => handlersRef.current.onPluginClick?.();
@@ -110,10 +116,12 @@ function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPlu
       role="button"
       tabIndex={0}
       aria-disabled={unavailable ? true : undefined}
+      // The card Enter would pick while the person types after "/".
+      aria-current={highlighted || undefined}
       onClick={onCardClick}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCardClick(); } }}
       // The first-level card, not the panel colour: the drawer itself is bg-panel.
-      className={`relative ${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${unavailable ? 'opacity-50 cursor-not-allowed' : 'card-interactive cursor-pointer'}`}
+      className={`relative ${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${highlighted ? 'ring-2 ring-accent ' : ''}${unavailable ? 'opacity-50 cursor-not-allowed' : 'card-interactive cursor-pointer'}`}
     >
       {(hasFavorite || hasPluginBadge) && (
         // Each icon has its own hover square: one shared pill read as a single button.
@@ -137,7 +145,7 @@ function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPlu
 const SkillCardMemo = React.memo(SkillCardImpl);
 
 // Unmemoized on purpose: it keeps handlersRef current.
-function SkillCard({ skill, onClick, favorite, pluginBadge, unavailable }: Props) {
+function SkillCard({ skill, onClick, favorite, pluginBadge, unavailable, highlighted }: Props) {
   const handlersRef = useRef<Handlers>({ onClick, onToggle: favorite?.onToggle, onPluginClick: pluginBadge?.onClick });
   handlersRef.current = { onClick, onToggle: favorite?.onToggle, onPluginClick: pluginBadge?.onClick };
   return (
@@ -149,6 +157,7 @@ function SkillCard({ skill, onClick, favorite, pluginBadge, unavailable }: Props
       hasPluginBadge={pluginBadge != null}
       pluginName={pluginBadge?.name}
       unavailable={unavailable}
+      highlighted={highlighted}
     />
   );
 }

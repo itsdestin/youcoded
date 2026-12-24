@@ -5,6 +5,18 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // The copy button on a finished reply: under the pointer on a computer, always there (faint) on a phone.
+  { ...chat('chat#reply-copy', 'view'), session: 'wb-1', open: [{ do: 'hover', target: { role: 'button', label: 'Copy reply' } }] },
+  { ...chat('chat#reply-copy-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, sameAs: { name: 'chat#window-decided', why: 'the faint copy button is part of the ordinary phone view' } },
+  // The message box's "@" file list and the card a very long paste becomes.
+  chat('chat/at-files', 'view'),
+  { ...chat('chat/at-files/typed', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/none', 'view'), mark: 'chat/at-files' },
+  { ...chat('chat/at-files/typed#phone', 'view', 'narrow'), mark: 'chat/at-files', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted', 'view'), session: 'wb-1' },
+  { ...chat('chat/pasted#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...chat('chat/pasted-open', 'dialog'), session: 'wb-1' },
+  { ...chat('chat/pasted-open#phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // Read aloud part-way through (readAloudDemo).
   { ...chat('chat#read-aloud', 'view'), session: 'wb-1', params: { readAloudDemo: '1' } },
   // Other Read aloud states (tts-mock.ts).
@@ -17,6 +29,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // The Reduce visual effects window, and a Reduced-effects chat beside the plain one.
   { ...chat('chat/lighter-offer', 'dialog'), session: 'wb-1', params: { lighterOffer: '1' } },
   { ...chat('chat#reduced-effects', 'view'), session: 'wb-1', params: { reduced: '1' } },
+  // Pages-finish step 4 (design stage): the check an automation asked for in chat shows before it turns on.
+  { ...chat('chat/automation-check', 'automations'), session: 'wb-1' },
   ...['idle-before', 'idle-after', 'uncertain-before', 'uncertain-after', 'waiting-after'].map(q => ({
     ...chat(`chat#queue-${q}`, 'view'), session: 'wb-1', params: { queuePreview: q },
     ...(q === 'idle-after' ? { sameAs: { name: 'chat', why: 'Immediate delivery intentionally has no extra chrome.' } } : {}),
@@ -39,10 +53,13 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#held-message-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-cc' } },
   { ...chat('chat#messages-workflow-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' } },
   { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'] },
-  { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'] },
+  { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a specialist and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' } },
+  // Typeset formulas (fixtures/bubbles/maths.jsonl): inline, display, in a table, a wide one and a broken one.
+  { ...chat('chat#maths', 'view'), session: 'wb-2', params: { seed: 'bubbles-maths' }, waitMs: 1500 },
+  { ...chat('chat#maths-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-maths' }, viewport: { width: 390, height: 844 }, waitMs: 1500 },
   { ...chat('chat#wf-approve', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' } }, // opens by itself: a click would fold it
-  { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'] },
+  { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a specialist and running a workflow', 'Running a workflow · release-checks'] },
   { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc' }, open: ['Sent 3 messages to other sessions'] },
   { ...chat('chat#held-message-titled-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-titled-cc' } },
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },
@@ -99,6 +116,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // Scrolled down so open and past chats' cards both show.
   { ...chat('chat/sessions#menu-previous', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 5 }] },
   { ...chat('chat/sessions#menu-new', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['+ New session'], escapeStepsBack: 'Back on the form returns to the session list (Destin, 2026-12-07: back gestures should step back)' },
+  // The terminal choice in a narrow computer window (the first-time welcome form has none).
+  { ...chat('chat/sessions#menu-new-terminal', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, open: ['+ New session', 'Model:…', 'Terminal · No assistant'], escapeStepsBack: 'Back on the form returns to the session list (Destin, 2026-12-07: back gestures should step back)' },
   { ...chat('chat/past-chat', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   chat('chat/switcher', 'menu'),
   // The words the assistant and the app put on the lights.
@@ -110,7 +129,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/close-session#bare', 'dialog'), session: 'wb-2' },
   { ...chat('chat/close-session#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
   { ...chat('chat/close-session#tag-edit', 'dialog'), open: ['Edit work'] },
-  { ...chat('chat/close-session#note-typing', 'dialog'), session: 'wb-2', open: ['+ Add a note', { do: 'type', target: { role: 'textbox', label: 'Note' }, text: 'Pick this up after the release' }] },
+  { ...chat('chat/close-session#note-typing', 'dialog'), session: 'wb-2', open: ['+ Add a note', { do: 'type', target: { role: 'textbox', label: 'Note' }, text: 'Pick this up after the release' }], escapeStepsBack: 'the first Escape leaves the note box and keeps what was typed' },
   chat('chat/find', 'bar'),
   chat('chat/skills', 'drawer'),
   chat('chat/commands', 'drawer'),
@@ -134,17 +153,32 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/resume', 'dialog'),
   { ...chat('chat/resume#failed', 'dialog'), params: { resumeNotice: 'failed' } },
   { ...chat('chat/resume#unavailable', 'dialog'), params: { resumeNotice: 'unavailable' } },
+  // Searching inside chats: a name match with chats that only mention it, then nothing, still reading, and failed.
+  { ...chat('chat/resume#search', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'chat' }], waitMs: 1200 },
+  // Opening a chat that matched by what was said: the preview lands on that message, words highlighted.
+  { ...chat('chat/resume#search-preview', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }, 'theme contrast pass'], waitMs: 1500 },
+  { ...chat('chat/resume#search-none', 'dialog'), open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'zebra' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-building', 'dialog'), params: { contentSearch: 'building' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-failed', 'dialog', 'error-state'), params: { fail: 'chatsearch.search' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'scroll' }], waitMs: 1200 },
+  { ...chat('chat/resume#search-phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search sessions' }, text: 'bottom' }], waitMs: 1200 },
+  { ...chat('chat/resume#tags-menu', 'dialog'), open: ['Tags'] },
   { ...chat('chat/handoff', 'view'), session: 'wb-1' },
   { ...chat('chat/handoff#note', 'view'), session: 'wb-1', params: { handoffNote: '1' } },
   { ...chat('chat/resume#stress', 'dialog'), scenario: 'stress' },
   chat('chat/open-tasks', 'dialog'),
   chat('chat/tags', 'dialog'),
   { ...chat('chat/tags#complete', 'dialog'), open: [{ do: 'click', target: { role: 'switch', label: 'Mark complete' } }] },
-  { ...chat('chat/tags#note-typing', 'dialog'), open: ['+ Add a note', { do: 'type', target: { role: 'textbox', label: 'Note' }, text: 'Pick this up after the release' }] },
+  { ...chat('chat/tags#note-typing', 'dialog'), open: ['+ Add a note', { do: 'type', target: { role: 'textbox', label: 'Note' }, text: 'Pick this up after the release' }], escapeStepsBack: 'the first Escape leaves the note box and keeps what was typed' },
   { ...chat('chat/tags#tag-edit', 'dialog'), open: ['Edit work'] },
   { ...chat('chat/tags#new-tag', 'dialog'), open: ['+ New tag'] },
+  { ...chat('chat/tags#save-failed', 'dialog', 'error-state'), params: { fail: 'session.exportDocument' }, open: ['Save'] },
+  { ...chat('chat/tags#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
+  // Usage: what a usage or cost chip opens, one account per tab.
+  ...(['', '/chatgpt', '/openrouter', '/24h'] as const).map((k) => ({ ...chat(`chat/usage${k}`, 'dialog'), params: { planUsage: '1', openrouter: 'verified' } })),
+  { ...chat('chat/usage#failed', 'dialog', 'error-state'), mark: 'chat/usage', params: { planUsage: '1', fail: 'usage.history' } },
+  { ...chat('chat/usage#phone', 'dialog', 'narrow'), params: { planUsage: '1', openrouter: 'verified' }, viewport: { width: 390, height: 844 } },
   chat('chat/context', 'dialog'),
   ...(['standard', 'other', 'small', 'off', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#auto-${z}`, 'dialog'), session: 'wb-1', params: { autoCompact: z } })),
   { ...chat('chat/context#auto-phone', 'dialog', 'narrow'), session: 'wb-1', params: { autoCompact: 'standard' }, viewport: { width: 390, height: 844 } },
@@ -154,7 +188,7 @@ export const CHAT: readonly ScreenEntry[] = [
   ...(['medium', 'standard', 'capped', 'local', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#size-${z}`, 'dialog'), session: 'wb-2', params: { contextSize: z } })),
   { ...chat('chat/context#size-count', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'tab', label: 'Count' } }] },
   { ...chat('chat/context#size-ask', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'summary' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }] },
-  { ...chat('chat/context#size-busy', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'busy' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }, 'Summarize'] },
+  { ...chat('chat/context#size-busy', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'busy' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }, 'Summarize to fit'] },
   { ...chat('chat/context#size-phone', 'dialog', 'narrow'), session: 'wb-2', params: { contextSize: 'medium' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat/context#about', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'button', label: 'What is this?' } }] },
   { ...chat('chat/announcement', 'dialog'), params: { announcement: '1' } },
@@ -171,10 +205,17 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#claude-code-global', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
   { ...chat('chat/session-context#skill-open-hover', 'dialog', 'fold'), open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, 'theme-builder Build, preview and publish a community theme', { do: 'hover', target: { role: 'button', label: 'theme-builder Build, preview and publish a community theme' } }] },
   { ...chat('chat/session-context#ancestors', 'dialog'), session: 'wb-2', params: { contextChain: '1' } },
+  ...(['Global context', 'Project context'] as const).map((tab) => ({ ...chat(`chat/session-context#imports-${tab === 'Global context' ? 'global' : 'project'}`, 'dialog'), session: 'wb-2', params: { contextImports: '1' }, open: [{ do: 'click' as const, target: { role: 'tab', label: tab } }] })),
   { ...chat('chat/session-context#antigravity', 'dialog'), session: 'wb-2', params: { agyChat: 'context' } },
   { ...chat('chat/session-context#antigravity-global', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
   { ...chat('chat/session-context#antigravity-global-lower', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 4 }] },
   { ...chat('chat/session-context#antigravity-project', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
+  // The every-project file (`?yours=`) and the `.claude` folder lists.
+  ...(['none', 'unreadable', 'short'] as const).map((k) => ({ ...chat(`chat/session-context#yours-${k}`, 'dialog'), session: 'wb-2', params: { yours: k }, open: [{ do: 'click' as const, target: { role: 'tab', label: 'Global context' } }] })),
+  { ...chat('chat/session-context#yours-none-phone', 'dialog', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { yours: 'none' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
+  { ...chat('chat/session-context#folders', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 3 }] },
+  { ...chat('chat/session-context#folders-project', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
+  { ...chat('chat/session-context#folders-phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
   chat('chat/quit-sessions', 'dialog'),
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },
   // localStorage is unwritten in a fresh photo tab, so every warning is unacknowledged.
@@ -193,6 +234,10 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/games', 'pane'),
   { ...chat('chat/browser', 'pane', 'browser'), params: { browser: 'working' } },
   { ...chat('chat/browser#explainer', 'pane', 'browser'), params: { browser: 'explainer' } },
+  { ...chat('chat/browser#asked', 'pane', 'browser'), params: { browser: 'working' }, open: ['Ask about this'] },
+  { ...chat('chat/browser#asked-address', 'pane', 'browser'), params: { browser: 'nothing' }, open: ['Ask about this'] },
+  { ...chat('chat/browser#picture', 'pane', 'browser'), params: { browser: 'working' }, open: ['Add a picture of this page'] },
+  { ...chat('chat/browser#asked-narrow', 'pane', 'browser', 'narrow'), params: { browser: 'working' }, open: ['Ask about this'], viewport: { width: 390, height: 844 } },
   { ...chat('chat/browser#starting', 'pane', 'browser'), params: { browser: 'starting' } },
   { ...chat('chat/browser#error', 'pane', 'browser', 'error-state'), params: { browser: 'error' } },
   { ...chat('chat/browser#protection-off', 'pane', 'browser'), params: { browser: 'sandbox' } },
@@ -220,8 +265,21 @@ export const CHAT: readonly ScreenEntry[] = [
     escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
+  // A YouCoded-engine model picked, so the preset tiles (the built-in two and your own) are showing.
+  { name: 'welcome/new-session#own-assistants', tags: ['view'], scenario: 'empty', open: [{ do: 'click', target: { role: 'button', labelStarts: 'Model:' } }, 'Claude Sonnet 4.6 · OpenRouter'] },
+  // The new-chat form's plain terminal (the computer only), and the Skip permissions switch once Settings unlocks it.
+  { name: 'welcome#model-list', tags: ['view'], scenario: 'empty', open: ['Model:…'] },
+  { name: 'welcome#terminal', tags: ['view'], scenario: 'returning', open: ['New session', 'Model:…', 'Terminal · No assistant'] },
+  { name: 'welcome#terminal-start', tags: ['view'], scenario: 'returning', open: ['New session', 'Model:…', 'Terminal · No assistant', 'Start with'] },
+  { name: 'welcome#download-paused', tags: ['view'], scenario: 'empty', params: { localDownload: 'stopped' } },
+  { name: 'welcome#download-paused-cancel', tags: ['view'], scenario: 'empty', params: { localDownload: 'stopped' }, open: ['Cancel'] },
+  { name: 'welcome#skip-unlocked', tags: ['view'], scenario: 'empty', params: { skipUnlocked: '1' } },
   // The one start screen phones keep: with past chats, a phone opens the newest.
   { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  // Something shared in from another Android app: waiting on the new-chat screen, and landed in a chat's message box.
+  { name: 'welcome#shared-phone', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'photo' } },
+  { ...chat('chat#shared-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'photo' } },
+  { ...chat('chat#shared-text-phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', shared: 'text' } },
   { name: 'projects', tags: ['view', 'projects'] },
   { name: 'marketplace', tags: ['view', 'marketplace'] },
   { name: 'library', tags: ['view', 'marketplace'] },
@@ -234,8 +292,15 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#grant-curl-redirect', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#grant-curl-redirect-site', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow', 'Always allow downloads from example.com only'] },
   ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow', 'Each part on its own'] })),
+  // A delete waiting for a Yes: the command and the warning are on the closed card.
+  { ...chat('chat#delete-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' } },
+  { ...chat('chat#delete-ask-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-delete-ask', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#edit-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
   { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow', 'Files in src/components'] },
+  // Full auto's automatic check stopping to ask, with its reason.
+  { ...chat('chat#check-stop', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' } },
+  { ...chat('chat#check-stop-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' }, open: ['Always allow'] },
+  { ...chat('chat#check-stop-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-check-stop', latency: '150' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat#admin-approval', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' } },
   { ...chat('chat#admin-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#admin-choices-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'], viewport: { width: 390, height: 844 } },
@@ -252,6 +317,9 @@ export const CHAT: readonly ScreenEntry[] = [
       ...(phase === 'ready' ? {} : { mark: `chat/native-startup-${phase}` }) },
   ]),
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
+  // Plan first: the chip tapped round to Plan, with the assistant's plan waiting.
+  { ...chat('chat#plan-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-plan-native' }, open: ['ASK FIRST', 'AUTO EDIT'] },
+  { ...chat('chat#plan-native-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-plan-native', platform: 'android' }, open: ['ASK', 'EDIT'] },
   { ...chat('chat#questions-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' } },
   // Raised as a person would: a question waits, they type and press Enter.
   { ...chat('chat#blocked-send', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' },
@@ -259,18 +327,24 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#chatgpt', 'view'), session: 'wb-3' },
   { ...chat('chat#chatgpt-plan-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: '1' } },
   { ...chat('chat#chatgpt-app-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: 'official', chatgpt: 'official' } },
+  // "Continue when it resets": offered, counting down, and the reset that was missed.
+  ...(['offer', 'waiting', 'missed'] as const).map((k) => ({ ...chat(`chat#limit-resume-${k}`, 'view', 'error-state'), session: 'wb-3', params: { planLimit: '1', limitResume: k } })),
+  ...(['offer', 'waiting'] as const).map((k) => ({ ...chat(`chat#limit-resume-${k}-phone`, 'view', 'narrow'), session: 'wb-3', viewport: { width: 390, height: 844 }, params: { planLimit: '1', limitResume: k, platform: 'android' } })),
   { ...chat('chat#stalled', 'view', 'error-state'), session: 'wb-2', params: { stalled: '1' } },
   ...['key-rejected', 'key-expired', 'credit-short', 'request-refused'].map((e) => ({ ...chat(`chat#openrouter-${e}`, 'view', 'error-state'), session: 'wb-2', params: { openrouter: 'verified', providerError: e } })),
   ...['overloaded', 'spend-limit', 'key-rejected', 'too-long', 'unknown'].map((e) => ({ ...chat(`chat#anthropic-${e}`, 'view', 'error-state'), session: 'wb-2', params: { anthropicError: '1', providerError: `anthropic-${e}` } })),
   { ...chat('chat#step-limit', 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: 'step-limit' } },
+  { ...chat('chat#spending-pause', 'view'), session: 'wb-2', params: { providerError: 'spend-keep-going' } },
   ...['cutoff', 'thinking', 'empty'].map((e) => ({ ...chat(`chat#${e}-keep-going`, 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: `${e}-keep-going` } })),
-  ...['handoff', 'reasoning-stop', 'skill-first', 'approval', 'skills-spread', 'skills-chain', 'deliverables', 'mix', 'silent-steps'].map((b) => ({ ...chat(`chat#bubbles-${b}`, 'view', 'conversation'), session: 'wb-2', params: { seed: `bubbles-${b}` } })),
+  ...['handoff', 'reasoning-stop', 'skill-first', 'approval', 'skills-spread', 'skills-chain', 'deliverables', 'documents', 'mix', 'silent-steps'].map((b) => ({ ...chat(`chat#bubbles-${b}`, 'view', 'conversation'), session: 'wb-2', params: { seed: `bubbles-${b}` } })),
   // LAUNCH_WIZARD is left out: it hands over to the app after 1.5 s.
   ...['DETECT_PREREQUISITES', 'INSTALL_PREREQUISITES', 'AUTHENTICATE'].map((st) => ({ name: `first-run#${st.toLowerCase().replace(/_/g, '-')}`, tags: ['first-run', 'view'], params: { firstRun: st } })),
   // sameAs for not-installed: its row reads exactly as signed-out on purpose.
   ...['signed-out', 'not-installed', 'signed-in'].map((st) => ({ name: `first-run#signin-plan-antigravity-${st}`, tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', signInPick: 'plan', antigravity: st },
     ...(st === 'not-installed' ? { sameAs: { name: 'first-run#signin-plan-antigravity-signed-out', why: 'Missing and signed out show the same "Log in with Google Antigravity" row; the install happens on the press.' } } : {}) })),
   { name: 'first-run#signin-payg', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', signInPick: 'payg' } },
+  { name: 'first-run#local-model', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', authMode: 'local' } },
+  { name: 'first-run#local-model-narrow', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', authMode: 'local' } },
   { name: 'first-run#claude-installing-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing' } },
   { name: 'first-run#claude-getting-ready-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'ready' } },
   { name: 'first-run#claude-downloading-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'download' } },
@@ -288,7 +362,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#backup-chip', 'view', 'status-bar'), scenario: 'statusbar-cc', params: { backupChip: '1', backupCopy: '1' } },
   ...(['statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated'] as const).map((sc) => ({ ...chat(`chat#${sc}`, 'view', 'status-bar'), scenario: sc })),
   { ...chat('chat#usage-large-change', 'view'), scenario: 'usage-large-change' as const,
-    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/usage' }, '/usage Show native Usage card'] },
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/usage' }, '/usage Show your usage'] },
   { ...chat('chat/skills#load-failed', 'drawer', 'error-state'), params: { fail: 'skills.list' } },
   { ...chat('chat/tags#load-failed', 'dialog', 'error-state'), params: { fail: 'tags.list' } },
   { ...chat('chat/close-session#meta-unreadable', 'dialog', 'error-state'), params: { fail: 'session.getMeta' } },
@@ -345,6 +419,16 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/background#native', 'dialog'), session: 'wb-2', params: { seed: 'bubbles-background-native' } },
   { ...chat('chat#manage-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-manage-cc' } },
   { ...chat('chat#manage-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-manage-native' } },
+  // Work handed to an outside agent: the hand-off ask, a step's ask, and how runs end.
+  { ...chat('chat#linked-agents-ask', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-ask' } },
+  { ...chat('chat#linked-agents-ask-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-ask' }, viewport: { width: 390, height: 844 } },
+  { ...chat('chat#linked-agents-step', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-step' } },
+  { ...chat('chat#linked-agents-step-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-linked-agents-step' }, viewport: { width: 390, height: 844 } },
+  { ...chat('chat#linked-agents', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' } },
+  { ...chat('chat#linked-agents-report', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, open: ['Asked other agents…', 'Asked OpenCode · Fix…'] },
+  { ...chat('chat#linked-agents-not-signed-in', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, open: ['Asked other agents…', 'Asked Gemini CLI…'] },
+  { ...chat('chat#linked-agents-stopped', 'view'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, open: ['Asked other agents…', 'Asked OpenCode, which did not finish…'] },
+  { ...chat('chat#linked-agents-timed-out-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-linked-agents' }, viewport: { width: 390, height: 844 }, open: ['Asked other agents…', 'Asked Hermes…'] },
   { ...chat('chat/update', 'dialog'), params: { update: 'available' } },
   { ...chat('chat/update#up-to-date', 'dialog'), params: { update: 'none' } },
   { ...chat('chat#update-ready', 'view'), params: { update: 'ready' } },
@@ -363,10 +447,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/update#download-failed', 'dialog', 'error-state'), params: { update: 'available', fail: 'update.download' }, open: ['Update now…'] },
   chat('chat/files/open/a-sent-chart', 'pane', 'viewer'),
   chat('chat/files/open/a-sent-diagram', 'pane', 'viewer'),
-  chat('chat/files/open/a-sent-pdf', 'pane', 'viewer'),
-  chat('chat/files/open/a-sent-plan', 'pane', 'viewer', 'office'),
+  { ...chat('chat/files/open/a-sent-pdf', 'pane', 'viewer'), waitMs: 3000 },
+  { ...chat('chat/files/open/a-sent-plan', 'pane', 'viewer', 'office'), waitMs: 3000 },
   chat('chat/files/edit/a-sent-plan', 'pane', 'viewer', 'office'),
-  chat('chat/files/open/a-launch-brief', 'pane', 'viewer'),
+  { ...chat('chat/files/open/a-launch-brief', 'pane', 'viewer'), waitMs: 3000 },
   { ...chat('chat/files/open/a-launch-brief#collapsed-comments', 'pane', 'viewer'),
     open: ['Comments 3', 'Shrink panel',
       { do: 'hover', target: { role: 'clickable', label: 'Beta opens to 500 customers on March 10' } }],
@@ -375,7 +459,19 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/files/open/a-launch-brief#git-review', 'pane', 'viewer'), mark: 'chat/files',
     open: ['Review changes', '▸ a1b2c3d chat: cache the per-session selector…', { do: 'hover', target: { role: 'button', labelStarts: '▸ a1b2c3d chat: cache the per-session selector' } }] },
   { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'] },
-  chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'),
+  // A text file's header carries "Earlier versions"; Office files keep their own history.
+  chat('chat/files/open/a-sent-report', 'pane', 'viewer'),
+  { ...chat('chat/files/open/a-sent-report#phone', 'pane', 'viewer', 'narrow'), viewport: { width: 390, height: 844 } },
+  // A file that was deleted, with a kept copy to bring back.
+  { ...chat('chat/files/open/a-sent-report#gone', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { versions: 'missing' } },
+  // Earlier versions of a file the assistant changed (use-file-versions-screen.ts).
+  chat('chat/files/versions', 'dialog', 'viewer'),
+  { ...chat('chat/files/versions#phone', 'dialog', 'narrow'), viewport: { width: 390, height: 844 } },
+  { ...chat('chat/files/versions#none', 'dialog', 'viewer'), params: { versions: 'none' } },
+  { ...chat('chat/files/versions#missing', 'dialog', 'viewer'), params: { versions: 'missing' } },
+  { ...chat('chat/files/versions#restore-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.restoreVersion' }, open: ['Restore'] },
+  { ...chat('chat/files/versions#load-failed', 'dialog', 'viewer', 'error-state'), params: { fail: 'artifacts.versions' } },
+  { ...chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'), waitMs: 3000 },
   // Exercises the real Add comment action, not a seeded draft.
   { ...chat('chat/files/open/a-q3-sales-comments#new-comment', 'pane', 'viewer'),
     open: [

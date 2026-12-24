@@ -19,6 +19,8 @@ export interface SavedFolder {
 export interface PickerFolder extends SavedFolder {
   exists: boolean;
   managed?: true;
+  /** This is the person's home folder (where a new install starts), not a project. */
+  home?: true;
 }
 
 /** ~/.claude/youcoded-defaults.json over the built-in defaults. */

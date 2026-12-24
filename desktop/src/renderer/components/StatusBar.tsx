@@ -1,6 +1,5 @@
 import { gitChipLabel } from '../state/git-chip-label';
 import { nativeEffortLabel } from './native-effort-label';
-import { announceFailed } from '../utils/announce';
 import { versionPillTooltip } from './version-pill-tooltip';
 import { useState, useCallback, useEffect, useSyncExternalStore, memo, type ReactNode } from 'react';
 import { useChatStore } from '../state/chat-context';
@@ -35,6 +34,8 @@ import { CLAUDE_ALIASES, CLAUDE_ALIAS_LABELS, type ClaudeAlias } from '../../sha
 import { formatTime12, formatDayLong, formatMonthDay } from '../../shared/time-format';
 import { usableOtherWindows, windowLengthLabel } from './plan-windows';
 import { useScreenOpen } from '../shoot-mode';
+import { UsagePopup } from './usage/UsagePopup';
+import { useStatusUsage } from './usage/use-status-usage';
 import { LOCKED_WIDGETS, useWidgetVisibility } from './status-bar/widget-catalog';
 import { WidgetConfigPopup } from './status-bar/WidgetConfigPopup';
 
@@ -161,7 +162,7 @@ function nativeChipStyle(modelId: string, providerType?: string | null): {
 // between 'auto-accept' (theme accent, mostly safe) and 'bypass' (salmon, no
 // safety checks) — increasing autonomy = warmer color.
 // Keyed by both CC's PermissionMode and the native runtime's NativePermissionMode.
-// The two unions share no string values, so one map serves both; App decides
+// The one value both have, 'plan', reads the same for either, so one map serves both; App decides
 // which value (and which cycle handler) to pass based on the session's provider.
 // Native labels are plain words (no glyphs — standing user preference) and reuse
 // the same "increasing autonomy = warmer color" convention: ask ≈ normal (muted),
@@ -174,7 +175,7 @@ export const PERMISSION_DISPLAY: Record<PermissionMode | NativePermissionMode | 
   'auto-accept': { label: 'ACCEPT CHANGES',     shortLabel: 'ACCEPT',  color: 'var(--accent)',   bg: 'var(--panel)', border: 'var(--edge)' },
   plan:          { label: 'PLAN MODE',           shortLabel: 'PLAN',    color: 'var(--fg-2)',     bg: 'var(--panel)', border: 'var(--edge)' },
   auto:          { label: 'AUTO MODE',           shortLabel: 'AUTO',    color: 'var(--status-auto)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-auto) 35%, transparent)' },
-  bypass:        { label: 'BYPASS PERMISSIONS',  shortLabel: 'BYPASS',  color: 'var(--status-bypass)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-bypass) 35%, transparent)' },
+  bypass:        { label: 'SKIP PERMISSIONS',  shortLabel: 'SKIP',  color: 'var(--status-bypass)', bg: 'var(--panel)', border: 'color-mix(in srgb, var(--status-bypass) 35%, transparent)' },
   // Native runtime modes.
   ask:           { label: 'ASK FIRST',          shortLabel: 'ASK',     color: 'var(--fg-muted)', bg: 'var(--panel)', border: 'var(--edge-dim)' },
   'auto-edit':   { label: 'AUTO EDIT',          shortLabel: 'EDIT',    color: 'var(--accent)',   bg: 'var(--panel)', border: 'var(--edge)' },
@@ -185,6 +186,40 @@ export const PERMISSION_DISPLAY: Record<PermissionMode | NativePermissionMode | 
   // Words in the text colour, red only in the outline (small-fixes-3#SF3-10 sweep).
   unknown:       { label: 'PERMISSION UNKNOWN',  shortLabel: 'UNKNOWN', color: 'var(--fg-2)', bg: 'var(--panel)', border: 'rgba(221,68,68,0.5)' },
 };
+
+/** The permission-mode chip: shows a chat's mode, and a press moves to the next one.
+ *  WHY its own piece (2026-11-12): the page's chat shows the SAME chip as the status bar (Destin: "i should be able
+ *  to pick between permissions modes for that specific chat like i would in a real full session"), so it is one
+ *  control used twice, not a look-alike. `compact` always uses the short label (the page chat's narrow header). */
+export function PermissionChip({ mode, onCycle, pending, compact, phoneRow, tooltipPlacement }: {
+  mode: PermissionMode | NativePermissionMode | 'unknown';
+  onCycle?: () => void;
+  pending?: boolean;
+  compact?: boolean;
+  /** WHY (merge of master's phone status row, 2026-12): in the phone layout's one-line row the chip shows a shield
+   *  plus the short word, so the mode still reads at a glance. Distinct from `compact` (the page chat's header). */
+  phoneRow?: boolean;
+  tooltipPlacement?: 'top' | 'bottom';
+}) {
+  const d = PERMISSION_DISPLAY[mode];
+  return (
+    <Tooltip placement={tooltipPlacement} text={mode === 'unknown'
+      ? "YouCoded couldn't confirm this session's permission mode — click to set one explicitly"
+      : compact ? `${d.label} — click to change` : 'Click to cycle permission mode (Shift+Tab)'}>
+      <button
+        onClick={onCycle} data-permission-chip=""
+        className={`px-1.5 py-0.5 rounded-sm border cursor-pointer hover:brightness-125 transition-colors${pending ? ' opacity-60' : ''}`}
+        aria-busy={pending || undefined}
+        style={{ backgroundColor: d.bg, color: d.color, borderColor: d.border }}
+      >
+        {phoneRow ? <span className="inline-flex items-center gap-1"><ShieldIcon />{d.shortLabel}</span> : compact ? d.shortLabel : (<>
+          <span className="sm:hidden">{d.shortLabel}</span>
+          <span className="hidden sm:inline">{d.label}</span>
+        </>)}
+      </button>
+    </Tooltip>
+  );
+}
 
 // --- Native (local-model) StatusBar chips ---
 // Native sessions have no CC statusline writing .usage-cache.json, so context/tokens/speed come from the per-turn
@@ -552,7 +587,7 @@ const SCOPE_NOTE = 'Counts this session so far, including specialists.';
 // a chip and its own tooltip end up disagreeing.
 const formatCostUsd = (usd: number) => (usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`);
 
-const INPUT_NOTE = 'Input is counted per request — a long turn re-sends its history each step, and that is what you are billed for.';
+const INPUT_NOTE = 'Every step of a long reply sends the conversation again, and you are billed for each time.';
 
 export default memo(function StatusBar({ // WHY memo: App hands this bar a memoised projection + stable handlers (hooks/useStatusBarProps.ts), so unrelated shell state no longer re-renders it
   statusData, onRunSync, onOpenSync, model, modelProviderType, provider, usagePlan,
@@ -601,17 +636,11 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
   const agyContextPct = runtime === 'antigravity' ? agyContextLeft(agySide) : null;
   // A ChatGPT-plan or Antigravity session HAS rolling windows, so the two chips otherwise reserved for Claude
   // Code apply, fed with the windows App put in `usage` for this session.
-  const planWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
+  const { planWindows, openUsage, usageTitle, CostChip, costChip, popup: usagePopup } = useStatusUsage(runtime, usagePlan, modelProviderType);
   // Locked (Always On) widgets ignore the saved choice, so anyone who hid the
   // announcement before it became always-on sees it again.
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
     && (widgetApplies(id, runtime) || (planWindows && (id === 'usage-5h' || id === 'usage-7d')));
-  // A usage chip opens the Claude account page or, for ChatGPT and Antigravity plans, the Cloud providers page
-  // whose card shows the plan and its windows.
-  const openUsage = () => planWindows
-    ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
-    : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
-  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to open Model Providers' : planWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
   const ss = sessionStats; // shorthand
 
   // Native chips: non-null only once a native session has completed a turn. Fed the session's real context window
@@ -770,7 +799,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         <Tooltip text="Fast mode on — click to configure">
         <button
           onClick={onOpenModelPicker} data-model-chip=""
-          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-amber-700 cursor-pointer hover:brightness-125 transition-colors"
+          className="flex items-center px-1.5 py-0.5 rounded-sm border border-amber-700/40 bg-amber-700/15 text-warning-fg cursor-pointer hover:brightness-125 transition-colors"
           aria-label="Fast mode on"
         >
           <FastIcon className="w-3 h-3" />
@@ -801,32 +830,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
       )}
 
       {/* Permission mode chip — always second */}
-      {permissionMode && runtime !== 'antigravity' && (
-        <Tooltip text={permissionMode === 'unknown'
-          ? "YouCoded couldn't confirm this session's permission mode — click to set one explicitly"
-          : 'Click to cycle permission mode (Shift+Tab)'}>
-        <button
-          onClick={onCyclePermission}
-          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer hover:brightness-125 transition-colors${permissionPending ? ' opacity-60' : ''}`}
-          aria-busy={permissionPending || undefined}
-          style={{
-            backgroundColor: PERMISSION_DISPLAY[permissionMode].bg,
-            color: PERMISSION_DISPLAY[permissionMode].color,
-            borderColor: PERMISSION_DISPLAY[permissionMode].border,
-          }}
-        >
-          {compact ? (
-            // Compact row: shield + the short word, so the mode still reads at a glance.
-            <span className="inline-flex items-center gap-1"><ShieldIcon />{PERMISSION_DISPLAY[permissionMode].shortLabel}</span>
-          ) : (
-            <>
-              <span className="sm:hidden">{PERMISSION_DISPLAY[permissionMode].shortLabel}</span>
-              <span className="hidden sm:inline">{PERMISSION_DISPLAY[permissionMode].label}</span>
-            </>
-          )}
-        </button>
-        </Tooltip>
-      )}
+      {permissionMode && runtime !== 'antigravity' && <PermissionChip mode={permissionMode} onCycle={onCyclePermission} pending={permissionPending} phoneRow={compact} />}
 
           {/* Session tags & note — fixed control (design §"In-session surface").
               Hidden on Android (touch UI deferred); shown on desktop + remote. */}
@@ -968,8 +972,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           if (ccCost == null && displayTotals?.anyUnpriced) {
             return (
               <Tooltip text={"This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."}>
-              <span
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
+              <CostChip
+                {...costChip}
               // "available", not "published": the price lookup returns nothing for any model missing from the
               // catalog, and a catalog that never loaded looks the same, so "no price is published" would assert
               // a cause nobody checked (docs/error-message-standards.md).
@@ -978,7 +982,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
                 {/* Muted, not accent-coloured: this is an ABSENCE of a figure,
                     not an alert. Same treatment as the Reuse chip's "New". */}
                 <span className="text-fg-muted">not listed</span>
-              </span>
+              </CostChip>
               </Tooltip>
             );
           }
@@ -1016,15 +1020,13 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
             + ' Not exact — a few models charge more above very large prompts.';
         return (
           <Tooltip text={title}>
-          <span
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
-          >
+          <CostChip {...costChip}>
             <span className="text-fg-muted">Cost:</span>
             <span className="text-fg-2">{formatCostUsd(cost)}</span>
             {/* Shown only when the session actually delegated: most never do,
                 and this bar is already crowded. */}
             {specialistCost > 0 && <span className="text-fg-muted">· specialists</span>}
-          </span>
+          </CostChip>
           </Tooltip>
         );
       })()}
@@ -1036,13 +1038,13 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           arrive. An empty chip is furniture that teaches the user to ignore
           the bar. */}
       {show('session-time') && ss?.duration != null && (
-        <Tooltip text={ss.apiDuration != null ? `Wall: ${formatDuration(ss.duration)} | API: ${formatDuration(ss.apiDuration)}` : 'Session duration'}>
+        <Tooltip text={ss.apiDuration != null ? `Total time: ${formatDuration(ss.duration)} | Model working: ${formatDuration(ss.apiDuration)}` : 'Session duration'}>
         <span
           className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
         >
           <span>{formatDuration(ss.duration)}</span>
           {ss.apiDuration != null && (
-            <span className="text-fg-muted hidden sm:inline">({formatDuration(ss.apiDuration)} API)</span>
+            <span className="text-fg-muted hidden sm:inline">({formatDuration(ss.apiDuration)} working)</span>
           )}
         </span>
         </Tooltip>
@@ -1109,7 +1111,7 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         if (cr == null) return null;
         const cc = cacheCreationTotal;
         return (
-          <Tooltip text={`Cache read: ${cr.toLocaleString()} | Cache created: ${(cc ?? 0).toLocaleString()}. ${SCOPE_NOTE}`}>
+          <Tooltip text={`Reused from earlier: ${cr.toLocaleString()} tokens. Saved for reuse: ${(cc ?? 0).toLocaleString()}. ${SCOPE_NOTE}`}>
           <span
             className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
           >
@@ -1148,13 +1150,13 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
         // uses for its own 0% case below.
         const title = usingTotals
           ? (reuse.readTokens === 0
-            ? `None of this session's prompt tokens came from cache; all ${prompt} were read fresh. ${SCOPE_NOTE}`
-            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of this session's ${prompt} prompt tokens from cache. ${SCOPE_NOTE}`)
+            ? `Nothing was reused from earlier this session; all ${prompt} tokens sent were read fresh. ${SCOPE_NOTE}`
+            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of the ${prompt} tokens sent this session, from earlier. ${SCOPE_NOTE}`)
           : display.kind === 'first-turn'
           ? `Nothing to reuse yet — this is the session's first turn, so all ${prompt} prompt tokens were read fresh.`
           : display.pct === 0
-            ? `None of this turn's prompt came from cache; all ${prompt} tokens were read fresh. Caches expire after a few minutes idle, and reset when the model or tool list changes.`
-            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of this turn's ${prompt} prompt tokens from cache — that part was cheaper and faster than re-reading it.`;
+            ? `Nothing was reused for this reply; all ${prompt} tokens were read fresh. Reuse stops working after a few minutes idle, or when the model or tool list changes.`
+            : `Reused ${(reuse.readTokens ?? 0).toLocaleString()} of the ${prompt} tokens sent for this reply — that part was cheaper and faster than re-reading it.`;
         return (
           <Tooltip text={title}>
           <span
@@ -1343,12 +1345,12 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           }>
         <button
           onClick={() => setUpdatePanelOpen(true)}
-          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors hidden sm:inline-flex ${
+          // A narrow screen has no room for a version number, but a waiting update is the notice (card #314).
+          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors ${updateStatus.update_available ? 'inline-flex' : 'hidden sm:inline-flex'} ${
             updateStatus.update_available
-              // steps(16): the glow runs for days until the user updates, in always-visible chrome; a smooth ease
-              // presents at the full refresh rate (~30% of a core at 180Hz). Reduced effects stops the pulse and
-              // keeps the amber tint (`update-chip-glow`, motion.css).
-              ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)] animate-[version-glow_2s_steps(16)_infinite]'
+              // The pulse runs for days until the user updates, so it must cost next to nothing: it lives in
+              // `.update-chip-glow` (globals.css). Reduced effects stops it and keeps the amber tint (motion.css).
+              ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)]'
               : 'bg-panel border-edge-dim hover:bg-inset'
           }`}
         >
@@ -1410,6 +1412,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           updateStatus={updateStatus}
         />
       )}
+
+      <UsagePopup {...usagePopup} />
 
           {/* Context popup — portal-rendered; position in tree is cosmetic. */}
       {/* Native sessions have their own numbers: the CC fields (contextPercent /

@@ -87,7 +87,7 @@ interface Extracted {
   pages: Array<{ page: number; text: string }>;
 }
 
-async function extract(absPath: string, requested: PageRange | undefined): Promise<Extracted> {
+async function extract(absPath: string, requested: PageRange | undefined, maxChars: number): Promise<Extracted> {
   const pdfjs = await loadPdfJs();
   // pdf.js detaches the buffer it is given, so hand it its own copy.
   const data = new Uint8Array(await fs.promises.readFile(absPath));
@@ -109,6 +109,8 @@ async function extract(absPath: string, requested: PageRange | undefined): Promi
       throw new Error(`pages="${requested!.from}${requested!.to !== requested!.from ? `-${requested!.to}` : ''}" starts past the end of the document (${totalPages} page${totalPages === 1 ? '' : 's'}).`);
     }
     const pages: Extracted['pages'] = [];
+    // Room for the page headings and the scanned-pages note.
+    let room = maxChars - 1_000;
     for (let n = range.from; n <= range.to; n++) {
       const page = await doc.getPage(n);
       try {
@@ -120,7 +122,14 @@ async function extract(absPath: string, requested: PageRange | undefined): Promi
           text += item.str;
           if (item.hasEOL) text += '\n';
         }
-        pages.push({ page: n, text: text.replace(/\n{3,}/g, '\n\n').trim() });
+        const clean = text.replace(/\n{3,}/g, '\n\n').trim();
+        room -= clean.length + 20;
+        // Stop at a page boundary rather than let the size cap cut the middle out. Always at least one page.
+        if (room < 0 && pages.length > 0) {
+          range.to = n - 1;
+          break;
+        }
+        pages.push({ page: n, text: clean });
       } finally {
         page.cleanup();
       }
@@ -138,6 +147,8 @@ export interface ReadPdfOptions {
   pages?: string;
   // A text-only model must not be told to render pages to PNG.
   supportsVision: boolean;
+  /** Stop adding pages past this many characters. */
+  maxChars?: number;
 }
 
 // Never throws for a bad PDF: every failure is an `isError` result with the real reason.
@@ -151,7 +162,7 @@ export async function readPdfAsToolResult(absPath: string, opts: ReadPdfOptions)
 
   let ex: Extracted;
   try {
-    ex = await serialized(() => extract(absPath, requested));
+    ex = await serialized(() => extract(absPath, requested, opts.maxChars ?? Infinity));
   } catch (err: any) {
     // pdf.js's own message is specific ("Invalid PDF structure.").
     const msg = err?.message ?? String(err);

@@ -41,7 +41,8 @@ function spawnHelper(
 
 /** A throwaway unix socket directory + path, cleaned up by the caller. */
 function makeSocketDir(): { dir: string; socketPath: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-askpass-test-'));
+  // macOS cuts a socket path off past 103 bytes, and the run's own temp folder is already most of that.
+  const dir = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'youcoded-askpass-test-'));
   return { dir, socketPath: path.join(dir, 'askpass.sock') };
 }
 

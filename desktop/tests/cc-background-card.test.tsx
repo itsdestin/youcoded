@@ -24,15 +24,15 @@ function open(t: ToolCallState) {
 describe('Claude Code background helper card', () => {
   it('running: spinner, no check, and the receipt is not shown as a report', () => {
     const c = open(agent({ taskId: 'a3ecf', status: 'running' }));
-    // BrailleSpinner draws braille glyphs; a settled card draws an icon instead.
+    // A running card draws the spinner; a settled card draws an icon instead.
     const header = screen.getByTestId('tool-card-chevron').closest('button')!;
-    expect(header.textContent).toMatch(/[\u2800-\u28FF]/);
+    expect(header.querySelector('.braille-spinner')).not.toBeNull();
     expect(c.textContent).not.toContain('Async agent launched');
     expect(c.textContent).not.toContain('Report');
   });
   it('completed: no spinner, and the Report is the helper report', () => {
     const c = open(agent({ taskId: 'a3ecf', status: 'completed', result: 'All sources fetched.' }));
-    expect(screen.getByTestId('tool-card-chevron').closest('button')!.textContent).not.toMatch(/[\u2800-\u28FF]/);
+    expect(screen.getByTestId('tool-card-chevron').closest('button')!.querySelector('.braille-spinner')).toBeNull();
     expect(c.textContent).toContain('Report');
     expect(c.textContent).toContain('All sources fetched.');
     expect(c.textContent).not.toContain('Async agent launched');
@@ -48,10 +48,10 @@ describe('Claude Code background helper card', () => {
       { ...agent({ taskId: 'a2', status: st }), id: 'x2', toolUseId: 't2' },
     ];
     const { container, rerender } = render(<ChatProvider><CollapsedToolGroup tools={two('running')} sessionId="s1" /></ChatProvider>);
-    const header = () => container.querySelector('button')!.textContent ?? '';
-    expect(header()).toMatch(/[\u2800-\u28FF]/);
+    const spinner = () => container.querySelector('button .braille-spinner');
+    expect(spinner()).not.toBeNull();
     rerender(<ChatProvider><CollapsedToolGroup tools={two('completed')} sessionId="s1" /></ChatProvider>);
-    expect(header()).not.toMatch(/[\u2800-\u28FF]/);
+    expect(spinner()).toBeNull();
   });
 });
 

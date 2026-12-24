@@ -132,6 +132,68 @@ class WebViewUrlRouterTest {
         assertEquals(emptyList<Pair<String, String>>(), actions.downloads)
     }
 
+    // Task 20: the wall exemption. Exactly one loopback port + path shape loads as a no-tap sub-frame; everything else is as before.
+    private val wallTok = "0123456789abcdef0123456789abcdef"
+    private val wallUrl = "http://127.0.0.1:10901/w/$wallTok"
+    @Test fun `wall - a no-tap sub-frame load of the exact wall address is allowed`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 }, wallProven = true)
+        assertFalse(router.onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
+        assertEquals(emptyList<String>(), actions.external)
+    }
+
+    @Test fun `wall - no exemption until the backend port is known (production default and start-up)`() {
+        assertTrue(WebViewUrlRouter(FakeActions(), paired).onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
+        assertTrue(WebViewUrlRouter(FakeActions(), paired, wallPort = { null }).onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
+    }
+
+    @Test fun `wall - while the Android wall is not proven the exemption is dead even with a port known`() {
+        // Review 3, finding 8: the production default (wallProven = ANDROID_WALL_PROVEN) must refuse the no-tap sub-frame load.
+        assertFalse(ANDROID_WALL_PROVEN)
+        assertTrue(WebViewUrlRouter(FakeActions(), paired, wallPort = { 10901 }).onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
+    }
+
+    @Test fun `wall - lookalikes, other ports, other shapes and other schemes stay refused`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 }, wallProven = true)
+        for (u in listOf(
+            "http://127.0.0.1.evil.example:10901/w/$wallTok",
+            "http://127.0.0.1@evil.example:10901/w/$wallTok",
+            "http://evil.example:10901/w/$wallTok",
+            "http://localhost:10901/w/$wallTok",
+            "https://127.0.0.1:10901/w/$wallTok",
+            "http://127.0.0.1:10900/w/$wallTok",
+            "http://127.0.0.1/w/$wallTok",
+            "http://127.0.0.1:10901/w/$wallTok?x=1",
+            "http://127.0.0.1:10901/w/${wallTok.uppercase()}",
+            "http://127.0.0.1:10901/w/short",
+            "http://127.0.0.1:10901/other",
+            "http://127.0.0.1:10901/w/$wallTok/x",
+            "https://ycwall.invalid/w/$wallTok",
+        )) assertTrue("must stay refused: $u", router.onNavigation(u, isMainFrame = false, hasGesture = false))
+        assertEquals(emptyList<String>(), actions.external)
+    }
+
+    @Test fun `wall - a wall address as the whole page is refused, not opened in a browser`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 }, wallProven = true)
+        assertTrue(router.onNavigation(wallUrl, isMainFrame = true, hasGesture = true))
+        assertEquals(emptyList<String>(), actions.external)
+    }
+
+    @Test fun `a frame inside the page cannot navigate itself out unless it was tapped`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, paired)
+        // A Page's script sending its frame to an address carrying what it read.
+        assertTrue(router.onNavigation("https://evil.example/?chats=x", isMainFrame = false, hasGesture = false))
+        assertEquals(emptyList<String>(), actions.external)
+        // A frame loading its own document is left alone.
+        assertFalse(router.onNavigation("about:srcdoc", isMainFrame = false, hasGesture = false))
+        // A tapped link inside a frame (an HTML preview) still opens as before.
+        assertTrue(router.onNavigation("https://example.com/", isMainFrame = false, hasGesture = true))
+        assertEquals(listOf("https://example.com/"), actions.external)
+    }
+
     @Test fun `lookalike local addresses are not local`() {
         for (url in listOf(
             "http://localhost.evil.com/",
@@ -319,8 +381,8 @@ class WebViewUrlRouterTest {
             if (src[i] == '}') { depth--; if (depth == 0) { close = i; break } }
         }
         val body = src.substring(open, close + 1)
-        assertTrue("the override must be exactly `return urlRouter.onNavigation(request.url.toString())`, got: $body",
-            Regex("""^\{\s*return\s+urlRouter\.onNavigation\(\s*request\.url\.toString\(\)\s*\)\s*\}$""").matches(body.trim()))
+        assertTrue("the override must be exactly `return urlRouter.onNavigation(request.url.toString(), request.isForMainFrame, request.hasGesture())`, got: $body",
+            Regex("""^\{\s*return\s+urlRouter\.onNavigation\(\s*request\.url\.toString\(\),\s*request\.isForMainFrame,\s*request\.hasGesture\(\)\s*\)\s*\}$""").matches(body.trim()))
 
         assertEquals("exactly one download listener", 1, Regex("""setDownloadListener""").findAll(src).count())
         assertTrue("the download listener must call urlRouter.onDownloadRequested",

@@ -1,9 +1,11 @@
 import { applyCloseChoices } from '../state/close-prompt-writes';
-import CloseSessionPrompt from './CloseSessionPrompt';
+import CloseSessionPrompt, { type CloseStops } from './CloseSessionPrompt';
 
-export function CloseChatPrompt({ chatId, name, onDismiss, onClose }: {
+export function CloseChatPrompt({ chatId, name, waitingMessages, stops, onDismiss, onClose }: {
   chatId: string | null;
   name: string | undefined;
+  waitingMessages?: number;
+  stops?: CloseStops;
   onDismiss: () => void;
   onClose: (chatId: string) => void;
 }) {
@@ -12,6 +14,8 @@ export function CloseChatPrompt({ chatId, name, onDismiss, onClose }: {
       open={chatId !== null}
       sessionName={name}
       sessionId={chatId}
+      waitingMessages={waitingMessages}
+      stops={stops}
       onCancel={onDismiss}
       onCloseAnyway={() => {
         // After a failed save the person may close without those choices.

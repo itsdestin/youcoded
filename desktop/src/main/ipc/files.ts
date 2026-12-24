@@ -1,15 +1,18 @@
-// files.ts — fs:read-head, the picker's fs:places / fs:list / fs:search (main/computer-files.ts), and file:upload.
+// files.ts — fs:read-head, the picker's fs:places / fs:list / fs:search (main/computer-files.ts), file:upload,
+// fs:find-files and fs:save-pasted-text.
 //
 // fs:read-head: cap and deny list live in main/fs-read-head.ts + shared/read-head.ts.
-// file:upload: a phone's attachment, written to the computer's own temp folder, never a project.
+// file:upload: a phone's attachment, written to the app's own folder on the computer, never a project.
 // Phone only: the computer's windows must not gain a write-to-disk channel.
 import fs from 'fs';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { readFileHead } from '../fs-read-head';
-import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, sweepOldUploads, uploadFolderBytes, MAX_UPLOAD_FOLDER_BYTES, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
+import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, makeUploadRoom, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
 import { ensurePrivateTempDir } from '../private-temp-dir';
 import { defineChannel, type MainChannelDef } from './channel-def';
+import { findFiles } from '../artifacts/find-files';
+import { savePastedText } from '../pasted-text';
 import { listComputerFolder, listComputerPlaces, searchComputerFiles } from '../computer-files';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { isVisitor } from './file-gates';
@@ -41,20 +44,28 @@ export const filesChannels: MainChannelDef[] = [
       const dir = uploadDir();
       try {
         await ensurePrivateTempDir(dir);
-        // Folder ceiling, after sweeping old files.
-        const incoming = Math.floor((payload.data.length * 3) / 4);
-        if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) {
-          await sweepOldUploads(dir);
-          if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
-        }
+        // Folder ceiling: give up the oldest files rather than refuse the one being attached now.
+        if (!(await makeUploadRoom(Math.floor((payload.data.length * 3) / 4), dir))) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
         const filePath = path.join(dir, `${Date.now()}-${sanitizeUploadName(payload.name)}`);
         const buffer = Buffer.from(payload.data, 'base64');
         if (buffer.length > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
         await fs.promises.writeFile(filePath, buffer, { mode: 0o600 });
         return { path: filePath };
-      } catch {
-        return { error: 'Upload failed' };
+      } catch (err) {
+        console.warn('[upload] could not save an attachment:', err);
+        const why = (err as NodeJS.ErrnoException).code === 'ENOSPC' ? ' The computer is out of space.' : '';
+        return { error: `Couldn’t attach ${sanitizeUploadName(payload.name)}.${why}` };
       }
     },
+  }),
+  // The message box's "@" list and long-paste card. The computer's windows only: a phone lists the folder through
+  // artifacts:list-all-files (which it may already call) and saves a paste through file:upload.
+  defineChannel({
+    name: IPC.FS_FIND_FILES, kind: 'handle', desktopOnly: true,
+    handler: ({ folder, query }) => findFiles(folder, query),
+  }),
+  defineChannel({
+    name: IPC.FS_SAVE_PASTED_TEXT, kind: 'handle', desktopOnly: true,
+    handler: ({ text }) => savePastedText(text),
   }),
 ];

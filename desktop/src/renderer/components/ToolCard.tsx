@@ -1,17 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ToolCallState } from '../../shared/types';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
 import { answerPermission } from '../state/phone-actions';
 import PendingAnswerNote from './PendingAnswerNote';
 import { useSpecialistDefinition, useSpecialistRunByChild } from '../hooks/useSpecialists';
-import { TaskConsentBlock } from './SpecialistEnvelope';
+import { TaskConsentBlock, useHireCannotStart } from './SpecialistEnvelope';
+import { AgentStepDetails, LinkedConsentBlock } from './tool-views/LinkedAgentViews';
 import { hasNestedAsk } from '../utils/specialist-cards';
 import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { Pill, Tooltip } from './ui';
 import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, EndedIcon, ChatIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import ToolBody from './tool-views/ToolBody';
-import { useExpandAllToggle, getInitialExpanded } from '../hooks/useExpandAllToggle';
+import { useCardOpen } from '../hooks/useExpandAllToggle';
 import { asString } from '../utils/tool-input';
 import { managementTargetId, useBackgroundTarget } from '../hooks/useBackgroundTarget';
 import { usePeerMessage } from '../hooks/usePeerMessage';
@@ -21,15 +22,20 @@ import { AdminRunStrip } from './permissions/AdminRunStrip';
 // Same parser ToolBody uses to pick the card body, so header and body agree.
 import { describeChatsearchCall } from '../../shared/chatsearch-refs';
 import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
+import { CommandAsk } from './tool-card/CommandAsk';
 import { endedTag } from '../utils/tool-outcome';
+import { notRunKind } from '../../shared/tool-result-words';
 import { appToolDisplay } from '../utils/app-tool-words';
-import { PlanApprovalCard } from './PlanApprovalCard';
+import { PlanApprovalCard, NativePlanCard } from './PlanApprovalCard';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
 import { shellEndKind } from '../state/native-run-facts';
 import { siteKeyFor } from '../../shared/site-key';
 import type { ToolCardAsk } from './permissions/ToolCardAsk';
+import { McpFileChange, isConnectionsFileWrite } from './connections/McpFileChange';
 import { basename, mcpToolDisplay, friendlyToolDisplay, skillBareName, joinSkillNames } from './tool-card/tool-display';
 import { PermissionButtons } from './tool-card/PermissionButtons';
+import { ApprovalGroup } from './tool-card/ApprovalGroup';
+import { waitingAskText } from './tool-card/waiting-ask-text';
 import { AskUserQuestionCard } from './tool-card/AskUserQuestionCard';
 
 /** D2: the folder a project-scoped grant is actually pinned to. The subject is
@@ -104,8 +110,8 @@ interface Props {
 }
 
 export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, ask }: Props) {
-  // Seeded from the module-level mode so a card mounting AFTER Ctrl+O starts in the right state. Chatsearch
-  // cards start collapsed like any other. A helper's ask force-opens (its buttons are useless collapsed), and so
+  // Starts as Ctrl+O or the person last left it (useCardOpen), else collapsed, chatsearch cards like any other. A
+  // helper's ask force-opens (its buttons are useless collapsed), and so
   // does a workflow awaiting OK: its steps are what the user is agreeing to.
   const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
   // WHY every Antigravity ask too, except a command or a question: the header gives at most one argument, and what the person is agreeing to is all of
@@ -113,11 +119,11 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // and a question is its own buttons: opened, the card would list the same question again.
   const argumentsAsk = isAgyAsk(tool) && tool.toolName !== 'Bash' && !(tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input));
   const opensForAsk = workflowAsk || argumentsAsk;
-  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || opensForAsk);
+  const [expanded, toggleExpanded, setExpanded] = useCardOpen(`tool:${sessionId}:${tool.toolUseId}`, hasNestedAsk(tool) || opensForAsk);
   // Opens once per ask; the user can still collapse it afterwards.
   const nestedAsk = hasNestedAsk(tool);
-  useEffect(() => { if (nestedAsk || opensForAsk) setExpanded(true); }, [nestedAsk, opensForAsk]);
-  useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
+  useEffect(() => { if (nestedAsk || opensForAsk) setExpanded(true); }, [nestedAsk, opensForAsk, setExpanded]);
+  const [confirmingAlways, setConfirmingAlways] = useState(false);
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
   // Optional: the workbench tool gallery renders ToolCard outside the ArtifactProvider.
@@ -136,6 +142,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // the first tool card of any kind, and every card then re-renders on that cache entry (the roster hook is
   // useState + useEffect, so memo does not stop it). Non-hire cards share the empty-cwd entry.
   const hireDefinition = useSpecialistDefinition(hireAgent ? sessionCwd : undefined, hireAgent || undefined);
+  // A hire with no model to run on offers only No; the card above has the button that fixes it.
+  const hireBlocked = useHireCannotStart(!!hireAgent && tool.status === 'awaiting-approval', tool, hireDefinition);
   // A management call (SendMessage, TaskOutput, TaskStop, BashOutput, KillShell) names
   // the helper or command it acts on — look up that one name (a narrow selector; every
   // other card has no target and subscribes to nothing).
@@ -180,6 +188,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   const nothingInside = (tool.status === 'complete' || tool.status === 'failed') && !Object.keys(tool.input ?? {}).length
     && !tool.response && !tool.error && !tool.structuredPatch && !tool.subagentSegments?.length
     && !tool.specialistRun && !tool.specialistReport && !tool.shellRun && !tool.ccBackground;
+  // Stopped or refused by the person: grey, with why in a tag, never the failed mark.
+  const notRun = runIcon === null && tool.status === 'failed' ? notRunKind(tool.error) : null;
   const staticHeader = isCompactSkill || !!ask || nothingInside;
   // Same helper the header label and the body use, so all three agree.
   const isChatsearch = !!describeChatsearchCall(tool);
@@ -219,7 +229,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         )
       )}
       {runIcon === null && tool.status === 'failed' && (
-        <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
+        notRun ? <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /> : <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
       )}
       {/* P-18: a real 1px divider instead of a typed "|" — takes the theme's
           edge colour and is silent to screen readers. */}
@@ -228,7 +238,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         {/* Specialists 1c: a routed child ask that could NOT nest under its
             Task card still says who is asking, so it never reads as the
             parent's own request. */}
-        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : isAgyHelperAsk(tool) ? 'A helper wants to: ' : ''}
+        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : isAgyHelperAsk(tool) ? 'A specialist wants to: ' : ''}
         {display.label}
       </span>
       {display.detail && (
@@ -239,6 +249,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       )}
       {(runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) && (
         <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{endedTag(ccBg)}</span>
+      )}
+      {notRun && (
+        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{notRun === 'refused' ? 'you said no' : 'stopped'}</span>
       )}
       {!staticHeader && (
         <span data-testid="tool-card-chevron" className="shrink-0 inline-flex">
@@ -254,7 +267,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {staticHeader ? (
         <div className={isCompactSkill ? headerClass : 'w-full flex items-center gap-1.5 px-3 py-1.5 text-left select-none'}>{headerContent}</div>
       ) : (
-        <button onClick={() => setExpanded(!expanded)} className={headerClass}>
+        <button onClick={toggleExpanded} className={headerClass}>
           {headerContent}
         </button>
       )}
@@ -262,12 +275,23 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
 
       {(isAgyAsk(tool) || expanded) && <AgyAskDetails tool={tool} opened={expanded} />}
 
+      {/* The "Always allow?" step repeats the command itself. */}
+      {!confirmingAlways && <CommandAsk tool={tool} opened={expanded} />}
+
       {/* Specialists 1c: the consent envelope for a hire / note / resume /
           stop — what Yes allows, in plain words, ABOVE the buttons and visible
           without expanding the card. Spec §5: approving the launch IS the grant. */}
       {tool.status === 'awaiting-approval' && tool.requestId && tool.toolName === 'Task' && (
         <TaskConsentBlock tool={tool} sessionId={sessionId} />
       )}
+
+      {tool.status === 'awaiting-approval' && tool.requestId && isConnectionsFileWrite(tool) && <McpFileChange tool={tool} />}
+
+      {/* Outside agents: what a Yes hands over, or lets happen, sits above the buttons. */}
+      {tool.status === 'awaiting-approval' && tool.requestId && tool.toolName === 'AskAgent' && (
+        <LinkedConsentBlock tool={tool} folder={sessionCwd ? basename(sessionCwd) : undefined} />
+      )}
+      {tool.status === 'awaiting-approval' && tool.requestId && tool.toolName === 'AgentStep' && <AgentStepDetails tool={tool} />}
 
       {/* Remote access batch 2 (§7): the ask was answered on another device while
           this client could not see it. Neutral by design — nothing failed and no
@@ -282,11 +306,13 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {tool.status === 'running' && tool.answerPending && <PendingAnswerNote />}
 
       {/* Permission / AskUserQuestion / ExitPlanMode UI */}
-      {tool.status === 'awaiting-approval' && (tool.requestId || tool.expired) && (() => {
+      {tool.status === 'awaiting-approval' && (tool.requestId || tool.expired) && (<ApprovalGroup label={waitingAskText(tool)} sessionId={sessionId}>{(() => {
         // AskUserQuestion needs its own UI with option selection instead of Yes/No
         const isAskUser = tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input);
         // ExitPlanMode is Claude Code's own plan menu; PlanApprovalCard renders the rows it is actually showing.
         const isPlanApproval = tool.toolName === 'ExitPlanMode';
+        // Our own engine's asks carry a mode and a 'native-' id; there is no terminal menu to read.
+        const nativePlan = isPlanApproval && (tool.permissionMode !== undefined || !!tool.requestId?.startsWith('native-'));
         // A KEPT card (hook socket died, requestId cleared) whose Claude Code menu may still be live. The plan
         // card needs no socket (it types into the menu), so it keeps working; other kept cards get
         // ExpiredApprovalActions. `expired` is only set on the Claude Code hook path.
@@ -297,7 +323,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             dispatch(action);
             window.claude?.remote?.broadcastAction?.(action);
           };
-          return isPlanApproval && sessionId
+          return isPlanApproval && !nativePlan && sessionId
             ? <PlanApprovalCard sessionId={sessionId} onAnswered={settle} />
             : <ExpiredApprovalActions sessionId={sessionId} toolName={tool.toolName} input={tool.input as Record<string, unknown> | undefined} cwd={sessionCwd} onDismiss={settle} />;
         }
@@ -335,6 +361,14 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             onResponded={onRespondedCb}
             onFailed={onFailedCb}
           />
+        ) : nativePlan ? (
+          <NativePlanCard
+            key={tool.requestId}
+            requestId={tool.requestId}
+            returnMode={tool.permissionMode}
+            onResponded={onRespondedCb}
+            onFailed={onFailedCb}
+          />
         ) : isPlanApproval && sessionId ? (
           <PlanApprovalCard
             sessionId={sessionId}
@@ -354,6 +388,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
           />
         ) : (
           <PermissionButtons
+            onConfirmingChange={setConfirmingAlways}
             requestId={tool.requestId}
             custom={ask && { question: ask.question, note: ask.note, body: ask.body, money: ask.money, answer: ask.answer }}
             // A helper's request is click-only — see PermissionButtons.noKeyboard.
@@ -375,10 +410,15 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             // unresolved: never shown-then-hidden, since the width being asked for is unknown.
             site={tool.toolName === 'WebFetch' ? siteKeyFor((tool.input as any)?.url) : undefined}
             floorStop={tool.floorStop}
+            checkNote={tool.checkNote}
+            blocked={hireBlocked}
+            // CommandAsk or the opened body already shows the whole command above these buttons.
+            commandShownAbove
             // `tool.floorStop`: a floor (protected-folder removal, secret file)
             // forced this ask below every rule, so a grant could never skip it.
             suppressAlwaysAllow={!!ask?.noAlways || tool.toolName === 'max_steps' || tool.toolName === 'doom_loop' || tool.external === true
               || !!tool.floorStop
+              || tool.toolName === 'AskAgent' || tool.toolName === 'AgentStep'
               || (tool.toolName === 'Task' && !!tool.input?.task_id)
               || (tool.toolName === 'Task' && !tool.input?.task_id && !hireDefinition)
               // A hire with no work_dir has NO permission subject at all
@@ -394,9 +434,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             alwaysAllowNote={tool.toolName === 'Task' && !tool.input?.task_id && hireDefinition
               // Reviewed wording.
               ? (hireDefinition.grantScope === 'user'
-                  ? "Always allow covers this helper in every project. If its file changes, you'll be asked again."
+                  ? "Always allow covers this specialist in every project. If its file changes, you'll be asked again."
                   : hireDefinition.grantScope === 'project'
-                    ? `Always allow covers this helper in ${grantFolderName(tool.input?.work_dir, sessionCwd)} only, because it is defined inside the project. If its file changes, you'll be asked again.`
+                    ? `Always allow covers this specialist in ${grantFolderName(tool.input?.work_dir, sessionCwd)} only, because it is defined inside the project. If its file changes, you'll be asked again.`
                     : undefined)
               : undefined}
             // A non-tool ask has no tool record or phone pending-answer to update: its `answer` is the whole round trip.
@@ -406,7 +446,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             answerUnconfirmed={tool.answerUnconfirmed}
           />
         );
-      })()}
+      })()}</ApprovalGroup>)}
 
       {/* The admin password card: this command's sudo is waiting for the computer password. The card reads
           'awaiting-approval', like a permission ask, so it can't be mistaken for a running command. */}
@@ -439,7 +479,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {/* Expanded details — per-tool parsed views, raw fallback otherwise.
           Skill cards never render a body (the only response is the redundant
           "Launching skill: X" line). */}
-      {!staticHeader && expanded && (
+      {!staticHeader && expanded && !(tool.toolName === 'AgentStep' && tool.status === 'awaiting-approval') && (
         <div data-testid="tool-card-body">
           <ToolBody tool={tool} sessionId={sessionId} />
         </div>

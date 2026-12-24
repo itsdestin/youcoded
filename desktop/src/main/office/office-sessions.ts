@@ -10,6 +10,8 @@ export interface OfficeSession {
   lastSnapshotAt: number;
   /** File size and mtime as this editor last knew them; anything else means it changed outside Office. */
   knownStamp?: { size: number; mtimeMs: number };
+  /** Ends the watch for outside changes; close() calls it. */
+  stopWatching?: () => void;
 }
 
 // One token and temp dir per document keep storage and media apart. drain (office-commands' drainSession) is injected
@@ -60,6 +62,7 @@ export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSessi
     if (!session) return;
     // Out of get() first, so nothing new joins the queue.
     sessions.delete(token);
+    session.stopWatching?.();
     const done = (async () => {
       if (opts.drain) await opts.drain(session).catch(() => {});
       await rm(session.temp, { recursive: true, force: true });

@@ -86,7 +86,7 @@ describe('desktop width', () => {
     render(<ResumeBrowser open onClose={onClose} onResume={() => {}} />);
     await screen.findByText('Alpha');
     fireEvent.click(chip('Tags'));
-    expect((await screen.findAllByRole('option')).length).toBe(2);
+    expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
     // Something behind the menu that a click would otherwise reach.
     const behind = vi.fn();
     document.body.addEventListener('click', behind);
@@ -126,7 +126,7 @@ describe('desktop width', () => {
     // WHY: slow press (held past the old 1s timer) must still be swallowed.
     try {
       fireEvent.click(chip('Tags'));
-      expect((await screen.findAllByRole('option')).length).toBe(2);
+      expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
       fireEvent.mouseDown(document.body);
       // settle: hold past the old 1s timer before releasing, then assert the click is still swallowed
       await new Promise((r) => setTimeout(r, 1100));
@@ -136,7 +136,7 @@ describe('desktop width', () => {
       // WHY: scroll-bar press: mousedown but the mouseup never arrives. The
       // next press proves it is over, so that press's click goes through.
       fireEvent.click(chip('Tags'));
-      expect((await screen.findAllByRole('option')).length).toBe(2);
+      expect((await screen.findAllByRole('option')).length).toBe(3); // Pinned, then the two tags
       fireEvent.mouseDown(document.body);
       fireEvent.mouseDown(document.body);
       fireEvent.mouseUp(document.body);
@@ -156,5 +156,20 @@ describe('desktop width', () => {
     expect(within(chip(/^Research/)).getByText('Research')).toBeInTheDocument();
     fireEvent.click(options[1]);
     expect(chip('Tags').textContent?.replace(/\s+/g, ' ').trim()).toBe('Tags 2');
+  });
+});
+
+// Searching for a finished chat by name used to say it did not exist.
+describe('a search that only finishes chats hidden by Complete', () => {
+  beforeEach(() => { narrow = false; });
+
+  it('says how many are hidden and shows them on request', async () => {
+    (window as any).claude.session.browse.mockResolvedValue([SESSIONS[0], { ...SESSIONS[1], flags: { complete: true } }]);
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
+    await screen.findByText('Alpha');
+    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'Beta' } });
+    expect(await screen.findByText('1 completed session is hidden.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show complete' }));
+    expect(await screen.findByText('Beta')).toBeInTheDocument();
   });
 });

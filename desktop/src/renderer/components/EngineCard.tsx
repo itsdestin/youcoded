@@ -6,9 +6,12 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../shared/engine-types';
 // Shared so every place that shows a rejected bridge call strips it the same way.
 import { plainMessage } from '../utils/ipc-error';
+import { splitEngineOutput } from '../../shared/engine-output';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
+import { copyText } from './context-menu/clipboard';
+import { announceFailed } from '../utils/announce';
 
 interface EngineStatusView {
   installed: boolean;
@@ -25,6 +28,9 @@ interface EngineStatusView {
   lastReply?: { promptPerSecond?: number; generatePerSecond?: number } | null;
   backendOptions?: BackendOption[];
   speed?: EngineSpeedSettings;
+  /** An install is running, started here or elsewhere (before Settings was reopened, or by setup). */
+  installing?: boolean;
+  installProgress?: Progress | null;
   /** A saved setting has not reached the engine yet. */
   configApplyPending?: boolean;
   /** The pending setting is waiting for a reply to finish. */
@@ -38,8 +44,15 @@ interface EngineStatusView {
 
 type Progress =
   | { kind: 'download'; receivedBytes: number; totalBytes: number | null }
-  | { kind: 'verify' } | { kind: 'unpack' }
+  | { kind: 'verify' } | { kind: 'unpack' } | { kind: 'waiting' } | { kind: 'checking' }
   | { kind: 'done' } | { kind: 'error'; message: string };
+
+const STEP_WORDS: Partial<Record<Progress['kind'], string>> = {
+  verify: 'Verifying download…',
+  unpack: 'Unpacking…',
+  waiting: 'Applies after the current reply.',
+  checking: 'Checking the new engine…',
+};
 
 // Same 1000-based units as Hugging Face and the file manager.
 const mb = (n: number) => formatMbWhole(n);
@@ -86,6 +99,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
 
   // Re-syncs whenever the configured contextSize changes.
   const [ctxDraft, setCtxDraft] = useState<number | null>(null);
+  const [ctxTooSmall, setCtxTooSmall] = useState(false);
   useEffect(() => { if (status) setCtxDraft(status.contextSize); }, [status?.contextSize]);
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -94,10 +108,21 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const [setupOpen, setSetupOpen] = useState(false);
   const [prereqs, setPrereqs] = useState<EnginePrereqs | null>(null);
   const [copied, setCopied] = useState(false);
+  // What the last look at this computer said, inside the set-up box where the button is.
+  const [looking, setLooking] = useState(false);
+  const [stillMissing, setStillMissing] = useState(false);
+  const [checkError, setCheckError] = useState<{ message: string; retry: () => void } | null>(null);
   // Its own error: the card-wide one renders far above the Run-in-terminal button.
   const [terminalError, setTerminalError] = useState<string | null>(null);
   // The context object doubles as the report dialog's open flag.
   const [reportContext, setReportContext] = useState<ReportContext | null>(null);
+
+  // An install this card did not start reads the same as its own.
+  const working = busy || !!status?.installing;
+  const step = progress ?? status?.installProgress ?? null;
+  const install = () => run(() => window.claude.engine.install());
+  // Its failure arrives only as a progress line: there is no call of ours to reject.
+  const shownError = error ?? (!busy && progress?.kind === 'error' ? { message: progress.message, retry: () => void install() } : null);
 
   const run = async (fn: () => Promise<any>) => {
     setBusy(true); setError(null);
@@ -119,7 +144,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const commitContext = async () => {
     if (ctxDraft == null || !status) return;
     const n = Math.floor(ctxDraft);
-    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(status.contextSize); return; }
+    // The box goes back to the value in force, with why.
+    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(status.contextSize); setCtxTooSmall(true); return; }
     if (n === status.contextSize) return;
     await run(() => window.claude.engine.setContext(n));
   };
@@ -131,32 +157,31 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
       setSetupOpen(next);
       if (next) {
         setPrereqs(null);
-        try { setPrereqs(await window.claude.engine.prereqs(opt.backend)); }
-        catch (e: any) {
-          const retry = async () => {
-            setError(null);
-            try { setPrereqs(await window.claude.engine.prereqs(opt.backend)); }
-            catch (e2: any) { setError({ message: plainMessage(e2), retry: () => void retry() }); }
-          };
-          setError({ message: plainMessage(e), retry: () => void retry() });
-        }
+        await lookAgain(opt.backend, false);
       }
       return;
     }
     await run(() => window.claude.models.setBackend(opt.backend));
   };
 
-  const recheck = async (backend: string) => {
+  // `asked` = the person pressed Check again, so an unchanged answer is said rather than looking like a dead button.
+  const lookAgain = async (backend: string, asked: boolean) => {
+    setLooking(true); setStillMissing(false); setCheckError(null);
     try {
       const p = await window.claude.engine.prereqs(backend);
       setPrereqs(p);
+      if (!asked) return;
       if (p.satisfied) { setSetupOpen(false); await run(() => window.claude.models.setBackend(backend)); }
-    } catch (e: any) { setError({ message: plainMessage(e), retry: () => void recheck(backend) }); }
+      else setStillMissing(true);
+    } catch (e: any) { setCheckError({ message: plainMessage(e), retry: () => void lookAgain(backend, asked) }); }
+    finally { setLooking(false); }
   };
+  const recheck = (backend: string) => lookAgain(backend, true);
 
   const copyCommand = async (cmd: string) => {
-    try { await navigator.clipboard.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 1500); }
-    catch { /* clipboard blocked: the command is on screen to select */ }
+    if (!(await copyText(cmd))) { announceFailed('copy'); return; }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   if (!status) {
@@ -262,7 +287,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
               </span>
             )}
           >
-            {!prereqs && <p className="text-fg-muted">Checking this computer…</p>}
+            {!prereqs && !checkError && <p className="text-fg-muted">Checking this computer…</p>}
             {prereqs && !prereqs.satisfied && prereqs.command && (
               <div className="space-y-2">
                 <p className="text-fg-muted">
@@ -278,8 +303,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                   <Button size="sm" disabled={busy} onClick={() => void openTerminalWithCommand(prereqs.command!)}>
                     Run in terminal
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy}>
-                    Check again
+                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy || looking}>
+                    {looking ? 'Checking…' : 'Check again'}
                   </Button>
                 </div>
                 {terminalError && <FieldError as="p">{terminalError}</FieldError>}
@@ -300,12 +325,14 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                   <Button size="sm" variant="secondary" onClick={() => void window.claude.shell.openExternal(prereqs.docsUrl)}>
                     Open AMD&rsquo;s guide
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy}>
-                    Check again
+                  <Button size="sm" variant="secondary" onClick={() => void recheck(opt.backend)} disabled={busy || looking}>
+                    {looking ? 'Checking…' : 'Check again'}
                   </Button>
                 </div>
               </div>
             )}
+            {stillMissing && <p className="mt-1.5 text-fg-muted">Still not found.</p>}
+            {checkError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={checkError.message} onRetry={checkError.retry} />}
             {prereqs?.satisfied && <p>Everything is in place — switching…</p>}
           </Callout>
         )}
@@ -328,10 +355,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           <Button
             size="sm"
             className="shrink-0"
-            disabled={busy}
-            onClick={() => run(() => window.claude.engine.install())}
+            disabled={working}
+            onClick={() => void install()}
           >
-            {busy ? 'Installing…' : 'Install'}
+            {working ? 'Installing…' : 'Install'}
           </Button>
         )}
         {/* install() always fetches the pinned build, so it also upgrades. */}
@@ -339,10 +366,10 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           <Button
             size="sm"
             className="shrink-0"
-            disabled={busy}
-            onClick={() => run(() => window.claude.engine.install())}
+            disabled={working}
+            onClick={() => void install()}
           >
-            {busy ? 'Updating…' : 'Update'}
+            {working ? 'Updating…' : 'Update'}
           </Button>
         )}
       </div>
@@ -359,16 +386,16 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           {engineProblem}
         </Callout>
       )}
-      {busy && progress?.kind === 'download' && (
+      {working && step?.kind === 'download' && (
         <p className="mt-2 text-3xs text-fg-dim">
-          Downloading… {mb(progress.receivedBytes)}{progress.totalBytes ? ` of ${mb(progress.totalBytes)}` : ''}
+          Downloading… {mb(step.receivedBytes)}{step.totalBytes ? ` of ${mb(step.totalBytes)}` : ''}
         </p>
       )}
-      {busy && (progress?.kind === 'verify' || progress?.kind === 'unpack') && (
-        <p className="mt-2 text-3xs text-fg-dim">{progress.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
+      {working && step && step.kind in STEP_WORDS && (
+        <p className="mt-2 text-3xs text-fg-dim">{STEP_WORDS[step.kind]}</p>
       )}
-      {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error.message} onRetry={error.retry} />}
-      {updateAvailable && !busy && (
+      {shownError && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={splitEngineOutput(shownError.message).line} details={splitEngineOutput(shownError.message).output ?? undefined} onRetry={shownError.retry} />}
+      {updateAvailable && !working && (
         <p className="mt-2 text-3xs text-fg-dim">
           A newer engine ({status.pinnedVersion}) is available. Newer engines can run
           newer models — update if a model you downloaded won't load.
@@ -450,7 +477,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     Compress context memory
                     <AnchorTip label="About context memory compression" title="Compress context memory" widthClass="w-72">
                       Long conversations are kept in memory while a model works. Storing that
-                      memory at 8 bits instead of 16 halves what it takes, so a bigger model or
+                      memory in a more compact form halves what it takes, so a bigger model or
                       a longer chat can fit. Long chats run somewhat slower with it on.
                     </AnchorTip>
                   </span>
@@ -490,13 +517,15 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     step={1024}
                     value={ctxDraft ?? ''}
                     disabled={busy}
-                    onChange={(e) => setCtxDraft(e.target.value === '' ? null : Number(e.target.value))}
+                    onChange={(e) => { setCtxDraft(e.target.value === '' ? null : Number(e.target.value)); setCtxTooSmall(false); }}
                     onBlur={() => void commitContext()}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitContext(); }}
                     className="w-24"
                   />
                 )}
               />
+
+              {ctxTooSmall && <FieldError as="p">Context length must be at least 1024 tokens.</FieldError>}
 
               {/* A change is held while a reply streams (up to ten minutes). Two sentences: with no reply in progress it lands a
                   poll later. */}
@@ -517,7 +546,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
               <SettingRow
                 variant="item"
                 title="Engine build"
-                description={status.cacheDir}
+                // A long folder path has no spaces to wrap at.
+                description={<span className="break-all">{status.cacheDir}</span>}
                 value={`${status.installedVersion ?? '—'} · ${BACKEND_WORDS[status.backend ?? ''] ?? status.backend ?? ''}`}
               />
             </div>

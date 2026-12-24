@@ -1,17 +1,8 @@
 import { isRecord } from '../store-file';
+import { AcpRpcError } from '../acp/rpc';
+export type { JsonRpcMessage } from '../acp/rpc';
 // ACP traffic as `agy acp` speaks it. Hand-written and permissive because agy updates weekly: unproven fields are optional and
 // unions keep an `unknown` arm.
-
-export type JsonRpcId = string | number;
-interface JsonRpcError { code: number; message: string; data?: unknown }
-export interface JsonRpcMessage {
-  jsonrpc: '2.0';
-  id?: JsonRpcId;
-  method?: string;
-  params?: unknown;
-  result?: unknown;
-  error?: JsonRpcError;
-}
 
 type AcpStopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 
@@ -111,12 +102,7 @@ export interface AcpSessionNotification { sessionId: string; update: AcpSessionU
 
 export { isRecord };
 
-export class AcpRpcError extends Error {
-  constructor(readonly code: number, message: string, readonly data?: unknown) {
-    super(`ACP ${code}: ${message}`);
-    this.name = 'AcpRpcError';
-  }
-}
+export { AcpRpcError };
 
 /** JSON-RPC's generic server error: agy refused, and its message says why. */
 export const isServerRefusal = (error: unknown): error is AcpRpcError => error instanceof AcpRpcError && error.code === -32000;

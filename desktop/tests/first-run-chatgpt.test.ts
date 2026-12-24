@@ -80,7 +80,8 @@ function authPrereq(m: FirstRunManager) {
 }
 
 beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+// The wizard saves its state without waiting: let that finish before removing the folder it writes to.
+afterEach(async () => { await flushFirstRunWrites(); rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 describe('FirstRunManager — a stale key error', () => {
   it('does not stay on screen once ChatGPT sign-in starts', async () => {
@@ -350,8 +351,11 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     expect(sent()).toEqual(['setup_failed_antigravitystart', 'setup_failed_antigravitytimeout', 'setup_failed_antigravityerror']);
   });
   it('too little free space → disk', async () => {
-    const { checkDiskSpace } = await import('../src/main/prerequisite-installer');
+    const { checkDiskSpace, detectNode, detectGit, detectClaude, detectAuth } = await import('../src/main/prerequisite-installer');
     vi.mocked(checkDiskSpace).mockReturnValueOnce({ sufficient: false, availableMB: 120 } as any);
+    // Space is only asked about when something is about to be downloaded: here, Git.
+    for (const detect of [detectNode, detectClaude, detectAuth]) vi.mocked(detect).mockResolvedValueOnce({ installed: true });
+    vi.mocked(detectGit).mockResolvedValue({ installed: false });
     await new FirstRunManager().run();
     expect(sent()).toEqual(['setup_failed_disk']);
   });
@@ -914,8 +918,9 @@ describe('FirstRunView — Retry is offered only when something actually failed'
     await waitFor(() => expect(screen.getByText('Setup stopped')).toBeTruthy());
     expect(screen.getByText("Signing in didn't finish.")).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    showDetails();
+    // A failed sign-in's reason is written for the person: shown outright, not folded.
     expect(screen.getByText('Sign-in timed out. Try again?')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull();
   });
 
   it('an error with no failed prerequisite and no other control (no disk space) keeps Retry', async () => {
@@ -1024,7 +1029,7 @@ describe('Cloud providers — the Claude Code card reads the live sign-in', () =
     stubSettings({ state: 'signed-in', apiKey: true });
     render(React.createElement(ClaudeCodeBlock, { onCloseParent: vi.fn() }));
     expect(await screen.findByText('Connected with an Anthropic API key')).toBeTruthy();
-    expect(screen.getByText('Billed per token — no plan limits.')).toBeTruthy();
+    expect(screen.getByText('You pay for what you use — no plan limits.')).toBeTruthy();
   });
 
   it('reports a missing binary as missing, never as signed out', async () => {
@@ -1087,6 +1092,23 @@ describe('FirstRunManager.handleNativeApiKey — OpenRouter', () => {
     await m.handleNativeApiKey('sk-or-v1-good', 'openrouter', d);
     expect(setKey).toHaveBeenCalledWith('openrouter', 'sk-or-v1-good');
     expect(m.getState().currentStep).toBe('COMPLETE');
+  });
+
+  it("a direct service's refused key leaves no provider behind, unless the row was already there", async () => {
+    const m = managerAtAuth();
+    const remove = vi.fn(async () => {});
+    const providers = {
+      list: vi.fn(async () => [] as any[]), upsert: vi.fn(async () => 'new'), setKey: vi.fn(async () => {}), remove,
+      testConnection: vi.fn(async () => ({ ok: false, message: 'The provider rejected the API key.' })),
+    };
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledWith('new');
+    providers.setKey.mockRejectedValueOnce(new Error('no keychain'));
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
+    providers.list.mockResolvedValue([{ id: 'mine', type: 'anthropic' }]);
+    await m.handleNativeApiKey('sk-ant-bad', 'anthropic', { providers } as any);
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('offline (unchecked) still saves the key and finishes — an offline first run is not stranded', async () => {

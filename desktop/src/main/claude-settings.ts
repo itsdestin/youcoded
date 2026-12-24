@@ -29,7 +29,8 @@ function isPlainObject(v: unknown): v is Settings {
 /** Parse the file's text into a settings object, or null when it is not one. */
 function parseSettings(raw: string): Settings | null {
   try {
-    const parsed: unknown = JSON.parse(raw);
+    // Some Windows editors lead the file with a byte-order mark, which JSON.parse refuses.
+    const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''));
     return isPlainObject(parsed) ? parsed : null;
   } catch {
     return null;
@@ -43,19 +44,34 @@ function parseSettings(raw: string): Settings | null {
  * mutate through mutateSettings/setField.
  */
 export async function readSettings(): Promise<Settings> {
+  // benign: these callers only look; the screen that shows values asks requireReadableSettings first.
+  return readSettingsFile().catch(() => ({}));
+}
+
+/** Throws when the file is there but cannot be opened: "not set" would be shown as the person's choice. */
+export async function requireReadableSettings(): Promise<void> {
+  await readSettingsFile();
+}
+
+async function readSettingsFile(): Promise<Settings> {
   // Async: a sync read freezes the main thread when the disk stalls.
   const p = settingsPath();
   let st: fs.Stats;
   try {
     st = await fs.promises.stat(p);
-  } catch {
+  } catch (e) {
     memo = null;
-    return {};
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw e;
   }
   if (memo && memo.path === p && memo.mtimeMs === st.mtimeMs && memo.size === st.size) return memo.parsed;
   let raw: string;
   try { raw = await fs.promises.readFile(p, 'utf8'); }
-  catch { memo = null; return {}; } // vanished between stat and read: same as missing
+  catch (e) {
+    memo = null;
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {}; // vanished between stat and read
+    throw e;
+  }
   const parsed = parseSettings(raw) ?? {};
   memo = { path: p, mtimeMs: st.mtimeMs, size: st.size, parsed };
   return parsed;
@@ -110,7 +126,7 @@ export async function mutateSettings(mutate: (settings: Settings) => void,
     if (!repaired && onDisk !== null && before === after) return null;
     written = true;
     return JSON.stringify(settings, null, 2);
-  }, undefined, { maxWaitMs: opts.lockWaitMs });
+  }, undefined, { maxWaitMs: opts.lockWaitMs, followLinks: true });
   if (!locked) {
     log('WARN', 'ClaudeSettings', 'settings.json is locked by another process — write skipped', { path: p });
     return { written: false, refused: 'locked' };
@@ -142,6 +158,21 @@ export async function readProjectDefaultMode(cwd: string): Promise<unknown> {
     } catch { /* missing or malformed: not set here */ }
   }
   return undefined;
+}
+
+/**
+ * `enabledPlugins` as Claude Code merges it: the settings in `claudeDir`, then the folder's two files over them.
+ * A missing or damaged file enables nothing.
+ */
+export async function readEnabledPlugins(claudeDir: string, cwd?: string): Promise<Record<string, unknown>> {
+  const files = [path.join(claudeDir, 'settings.json')];
+  if (cwd) files.push(path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json'));
+  const enabled: Record<string, unknown> = {};
+  for (const file of files) {
+    try { Object.assign(enabled, JSON.parse(await fs.promises.readFile(file, 'utf8'))?.enabledPlugins); }
+    catch { /* benign: a missing or damaged file enables nothing */ }
+  }
+  return enabled;
 }
 
 /** Set (or, with null/undefined, delete) one dot-path field under the lock.

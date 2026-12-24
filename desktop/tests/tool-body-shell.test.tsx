@@ -6,6 +6,7 @@ import ToolCard from '../src/renderer/components/ToolCard';
 import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState, ShellRunView } from '../src/shared/types';
+import { __resetRememberedOpenForTests } from '../src/renderer/hooks/useExpandAllToggle';
 
 afterEach(cleanup);
 const base = (run?: ShellRunView, extra: Partial<ToolCallState> = {}): ToolCallState => ({
@@ -17,6 +18,7 @@ const now = Date.now();
 const running: ShellRunView = { toolUseId: 'toolu_1', shellId: 'sh-4f2a', status: 'running', startedAt: now - 134_000, tail: 'VITE ready', logPath: '/tmp/l.txt' };
 
 function expand(t: ToolCallState) {
+  __resetRememberedOpenForTests(); // a different card under the same id starts closed
   const killShell = vi.fn(async () => ({ ok: true }));
   (window as any).claude = { native: { killShell }, on: {} };
   const { container } = render(<ChatProvider><ToolCard tool={t} sessionId="s1" /></ChatProvider>);

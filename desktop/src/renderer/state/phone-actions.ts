@@ -3,7 +3,7 @@
 // take ten seconds.
 import type { ChatAction, SessionChatState } from './chat-types';
 import type { ChatStore } from './chat-context';
-import { isAgyCompacting } from '../hooks/useStreamingGate';
+import { isStoppableCompaction } from '../hooks/useStreamingGate';
 import { raiseNotice } from './raise-notice';
 import { STOP_OFFLINE, STOP_REFUSED, STOP_UNSURE } from '../utils/notice-words';
 import { stopClaudeTurn } from './claude-control';
@@ -26,7 +26,7 @@ export function turnWatchOf(store: ChatStore, sessionId: string, provider: Sessi
   return {
     running: () => {
       const s = store.getSession(sessionId);
-      return (s.isThinking && (stopped === null || s.currentTurnId === stopped)) || isAgyCompacting(s, provider);
+      return (s.isThinking && (stopped === null || s.currentTurnId === stopped)) || isStoppableCompaction(s, provider);
     },
     subscribe: (cb) => store.subscribeSession(sessionId, cb),
   };

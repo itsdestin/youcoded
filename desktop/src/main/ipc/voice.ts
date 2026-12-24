@@ -16,8 +16,9 @@ export const voiceChannels: MainChannelDef[] = [
   // WHY: the phone has a different recognizer; never pretend it saved desktop hints.
   defineChannel({ name: IPC.VOICE_VOCABULARY_GET, kind: 'handle', desktopOnly: true, handler: () => getVoiceVocabularyStore().read() }),
   defineChannel({ name: IPC.VOICE_VOCABULARY_SAVE, kind: 'handle', desktopOnly: true, handler: ({ phrases }) => getVoiceVocabularyStore().save(phrases) }),
-  defineChannel({ name: IPC.VOICE_STATUS, kind: 'handle', desktopOnly: true, handler: () => service().status() }),
-  defineChannel({ name: IPC.VOICE_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => service().download(senderId(ctx)) }),
+  defineChannel({ name: IPC.VOICE_STATUS, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => service().status(senderId(ctx)) }),
+  // Starts the download, or with `cancel` stops the running one.
+  defineChannel({ name: IPC.VOICE_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: async (p, ctx) => ((p as { cancel?: boolean } | undefined)?.cancel ? service().cancelDownload() : service().download(senderId(ctx))) }),
   defineChannel({
     name: IPC.VOICE_START, kind: 'handle', desktopOnly: true,
     handler: async (_p, ctx) => {

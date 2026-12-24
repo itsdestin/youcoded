@@ -98,6 +98,8 @@ export interface DownloadProgress {
   downloadId: string;
   repo: string;
   quant: string;
+  /** The model being downloaded (its first file's name): two versions can share repo and quant. Absent from an older host. */
+  modelId?: string;
   /** The option's `variant`, so a progress row finds ITS option when two share a quant. */
   variant?: string;
   state: DownloadState;
@@ -127,6 +129,8 @@ export interface InstalledLocalModel {
   partsPresent: number;       // published .gguf files found for this set
   // From the manifest. Null totalSizeBytes (untraceable) means show NO percentage rather than a made-up one.
   totalSizeBytes: number | null;
+  /** Stopped because the person paused it, not because something went wrong. */
+  paused?: boolean;
   repo: string | null;        // e.g. 'unsloth/Qwen3.8-Flash-Next-GGUF'
   /** 'ready' = projector beside the model and image input reported; 'available' = the repo has one this download lacks;
    *  'none' = text only (also an older main). */
@@ -136,6 +140,8 @@ export interface InstalledLocalModel {
   folder?: { path: string; name: string; connected: boolean };
   /** Added-folder models: every file a delete removes, from the same scan that found the model. */
   files?: { name: string; sizeBytes: number }[];
+  /** The download running for it now: a screen opened mid-download gets no push until bytes arrive. */
+  download?: DownloadProgress;
 }
 
 /** One folder for the "Model folders" card: the app's own (`builtIn`) first, then added ones in order. */
@@ -165,6 +171,9 @@ export interface StoredModelSettings extends ModelSettings {
   memoryWarningDismissed: { at: number; contextLength: number } | null;
   /** Saved but not yet in the engine: rewriting models.ini would unload a model mid-reply, so it waits for idle. */
   pendingApply?: true;
+  /** In the answer only, never stored: the running engine started without per-model settings, so a pending change
+   *  waits for its next start. */
+  presetOff?: true;
   /** Why it last failed to load, in the engine's words: the router's load error, or the startup rejection of its preset
    *  section (which is then dropped, so it gets no router row). Observed by the app, never set by the user. */
   lastLoadError?: string;
@@ -196,6 +205,7 @@ export interface DownloadManifest {
   sha256ByFile: Record<string, string | null>;
   startedAt: number;                            // epoch ms
   completedAt?: number;                         // epoch ms; absent = still unfinished
+  pausedAt?: number;                            // epoch ms the person paused it; gone once it resumes
   visionFile?: ManifestVisionFile;              // absent = this repo has no projector
   // When the repo backfill last failed (only beside `repo: null`). A search can succeed and be wrong (incident, new repo),
   // so it is retried rather than costing the model its vision for good.
@@ -214,3 +224,6 @@ export interface DetectedEndpoint {
 export function quantOptionKey(o: { quant: string; variant?: string }): string {
   return o.variant ? `${o.quant}@${o.variant}` : o.quant;
 }
+
+/** Window event: a model was removed here, so screens already open read their lists again. */
+export const LOCAL_MODELS_CHANGED_EVENT = 'youcoded:local-models-changed';

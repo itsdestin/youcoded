@@ -21,14 +21,15 @@ export interface OfficeVersion {
   id: string;
   at: string;
   /** Why it was kept: when you opened the file, a periodic autosave point,
+   *  the copy the assistant was about to replace,
    *  or the copy made just before a restore replaced the file. */
-  reason: 'opened' | 'autosave' | 'before-restore';
+  reason: 'opened' | 'autosave' | 'before-restore' | 'assistant';
   bytes: number;
 }
 
 /** The token and sealed origin of an opened document; frame `${origin}/index.html`. `recoverOffer`: edits kept from last
  *  time for a file that changed since. */
-export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true; /** TRIAL: where a paired phone loads the editor. */ phone?: { port: number; key: string } } | { ok: false; message: string };
+export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true; readOnly?: true; /** Where a paired phone loads the editor. */ phone?: { port: number; key: string } } | { ok: false; message: string };
 
 export interface OfficeStatus {
   /** False when this build carries no Office add-on (e.g. a platform without a bundle yet). */
@@ -36,8 +37,9 @@ export interface OfficeStatus {
   /** TRIAL: where a phone fetches the editor ahead of time. */
   phonePort?: number | null;
   recent: OfficeFile[];
-  /** Office files in the project of the focused conversation. */
-  project: { name: string; files: OfficeFile[] } | null;
+  /** Office files in the project of the focused conversation. partial: the list is not all of them — still being
+   *  read (ask again), or cut because the project is too large. */
+  project: { name: string; files: OfficeFile[]; partial?: 'reading' | 'capped' } | null;
 }
 
 export interface OfficeBridge {
@@ -62,9 +64,10 @@ export interface OfficeBridge {
   versions(path: string): Promise<OfficeVersion[]>;
   /** Replace the file with a kept copy; the current file is kept first. */
   restore(path: string, versionId: string): Promise<{ ok: true } | { ok: false; message: string }>;
-  /** Main replaced a document this window has open (a restore): the editor holding `token` must
-   *  reopen the file — main refuses its saves until it does. Optional: only hosts that restore send it. */
-  onChanged?(cb: (p: { path: string; token: string }) => void): () => void;
+  /** A document this window has open was replaced. A restore: the editor holding `token` must reopen the file, and
+   *  main refuses its saves until it does. `outside`: another program or the assistant wrote it; reload only an
+   *  untouched document. Optional: only hosts with Office send it. */
+  onChanged?(cb: (p: { path: string; token: string; outside?: boolean }) => void): () => void;
   /** "Save a copy…" after a failed save: `check` (can it succeed), `save` (asks where, never touches the original), `again`
    *  (rewrite that copy if the bytes changed), 'release' (the editor kept after a restore was let go). */
   saveCopy(token: string, mode: 'check' | 'save' | 'again' | 'release', editorBin?: string | Uint8Array | ArrayBuffer): Promise<OfficeSaveCopyResult>;

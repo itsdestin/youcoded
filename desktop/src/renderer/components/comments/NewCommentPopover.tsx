@@ -80,17 +80,20 @@ export function NewCommentPopover({ comment, getAnchor, boundsEl, onTextChange, 
     };
   }, [place, boundsEl]);
 
-  useEffect(() => { textRef.current?.focus(); }, []);
+  // A box brought back by a failed save leaves the keyboard where the person is now.
+  useEffect(() => { if (!comment.error) textRef.current?.focus(); }, []);
 
-  // Click-away keeps a non-empty note and drops an empty one.
+  // Click-away keeps a non-empty note and drops an empty one. An unsaved one stays put: posting it
+  // again on every click elsewhere would fail and reopen the box.
+  const failed = !!comment.error;
   useEffect(() => {
     const onDown = (e: Event) => {
-      if (panelRef.current?.contains(e.target as Node)) return;
+      if (failed || panelRef.current?.contains(e.target as Node)) return;
       if (comment.text.trim()) onDone(); else onCancel();
     };
     window.addEventListener('mousedown', onDown, true);
     return () => window.removeEventListener('mousedown', onDown, true);
-  }, [comment.text, onDone, onCancel]);
+  }, [comment.text, failed, onDone, onCancel]);
 
   // Portaled: inside the file pane's backdrop roots it couldn't frost, and the fade may clip it.
   return createPortal(
@@ -118,7 +121,10 @@ export function NewCommentPopover({ comment, getAnchor, boundsEl, onTextChange, 
       />
       {/* A failed add keeps the draft open with the real cause and Retry. */}
       {comment.error && (
-        <ErrorState className="mt-1.5" message={comment.error.message} onRetry={comment.error.onRetry} />
+        <ErrorState
+          className="mt-1.5" message={comment.error.message} onRetry={comment.error.onRetry}
+          moreActions={[{ label: 'Discard', onClick: onCancel }]}
+        />
       )}
     </OverlayPanel>,
     document.body,

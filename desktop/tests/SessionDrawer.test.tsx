@@ -15,12 +15,13 @@ import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 // theme-context reads localStorage / matchMedia / queryLocalFonts on mount and
 // doesn't export its raw Context, so mock the hook to the fields SessionDrawer
 // actually consumes.
+const showDeleted = vi.hoisted(() => vi.fn());
 vi.mock('../src/renderer/state/theme-context', () => ({
   useTheme: () => ({
     hideCodeAndConfigs: false,
     setHideCodeAndConfigs: vi.fn(),
     showDeletedArtifacts: false,
-    setShowDeletedArtifacts: vi.fn(),
+    setShowDeletedArtifacts: showDeleted,
     drawerWidth: 420,
     setDrawerWidth: vi.fn(),
     resetDrawerWidth: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../src/renderer/state/theme-context', () => ({
 
 import { SessionDrawer } from '../src/renderer/components/SessionDrawer';
 import { previewPage } from './helpers/preview-page';
+import { resetOfficeAvailabilityForTests } from '../src/renderer/components/office/office-availability';
 
 // WHY the cache reset after every case: each section below was its own file, so
 // each started with a fresh useMissingArtifacts cache; resetting it keeps one
@@ -236,6 +238,53 @@ describe('SessionDrawer settle hold', () => {
     const { container } = renderDrawer('/home/u/proj');
     expect(container.querySelector('.text-3xs')).toBeFalsy();    // held, briefly
     await waitFor(() => expect(container.querySelector('.text-3xs')).toBeTruthy(), { timeout: 3000 });
+  });
+});
+
+describe('SessionDrawer with a file open', () => {
+  const open = (path: string, office = false) => {
+    Element.prototype.scrollIntoView = vi.fn();
+    (window as any).matchMedia = (window as any).matchMedia || ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    resetOfficeAvailabilityForTests();
+    (window as any).claude = {
+      artifacts: { get: vi.fn().mockResolvedValue({ ok: true, content: 'hello', absolutePath: `/home/u/proj/${path}` }), checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }) },
+      tags: { list: vi.fn().mockResolvedValue([]) },
+      ...(office ? { office: { status: vi.fn().mockResolvedValue({ available: true }), versions: vi.fn().mockResolvedValue([]) } } : {}),
+    };
+    const st = { ...initialArtifactState, sessionArtifacts: { sess: [{ ...artifact, path }] }, drawerOpenBySession: { sess: true }, activeArtifactBySession: { sess: artifact.id } };
+    const tree = (name: string) => (
+      <ArtifactContext.Provider value={{ state: { ...st }, dispatch: vi.fn() }}>
+        <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="proj-1" projectName={name} />
+      </ArtifactContext.Provider>
+    );
+    const view = render(tree('proj'));
+    return { ...view, redraw: () => view.rerender(tree('proj2')) };
+  };
+
+  it('keeps the list open while the file scrolls itself, and closes it on the person\'s wheel or swipe', () => {
+    const { container } = open('a.md');
+    const list = () => container.querySelector('.drawer-body')!.hasAttribute('data-list-open');
+    const pane = () => container.querySelector('.artifact-content-pane')!;
+    const show = () => fireEvent.click(screen.getByRole('button', { name: 'Show list' }));
+    show();
+    fireEvent.scroll(pane());
+    expect(list()).toBe(true);
+    fireEvent.wheel(pane());
+    expect(list()).toBe(false);
+    show();
+    fireEvent.touchMove(pane());
+    expect(list()).toBe(false);
+  });
+
+  it('offers a Word file its Office versions', async () => {
+    const { redraw } = open('Essay.docx', true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Earlier versions' }));
+    await screen.findByText('No earlier versions yet.');
+    // The panel redraws while a reply streams; the open list must not reload each time.
+    redraw();
+    expect(screen.getByText('No earlier versions yet.')).toBeTruthy();
+    expect((window as any).claude.office.versions).toHaveBeenCalledTimes(1);
+    expect((window as any).claude.office.versions).toHaveBeenCalledWith('/home/u/proj/Essay.docx');
   });
 });
 
@@ -671,5 +720,23 @@ describe('SessionDrawer — Escape beside the chat', () => {
     expect(dispatch).toHaveBeenCalledTimes(3);
     expect(stop).not.toHaveBeenCalled();
     off();
+  });
+});
+
+describe('SessionDrawer when every file of the chat is gone', () => {
+  it('says so and offers to show them, never that none were written', async () => {
+    const gone: ArtifactRecord = {
+      id: 'g', path: 'out/gone.md', kind: 'internal', absolutePath: null,
+      lastModified: new Date().toISOString(), status: 'deleted', versions: [], comments: [], tags: [],
+    };
+    const state = { ...initialArtifactState, sessionArtifacts: { sess: [gone] }, drawerOpenBySession: { sess: true }, activeArtifactBySession: {} };
+    (window as any).claude = { artifacts: { get: vi.fn(), checkExistence: vi.fn().mockResolvedValue({ ok: true, missingIds: [] }) } };
+    render(<ArtifactContext.Provider value={{ state, dispatch: vi.fn() }}>
+      <SessionDrawer sessionId="sess" projectRoot="/home/u/proj" cwd="/home/u/proj" projectId="proj-1" projectName="proj" />
+    </ArtifactContext.Provider>);
+    expect(await screen.findByText('This chat’s files were moved or deleted.')).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show deleted' }));
+    expect(showDeleted).toHaveBeenCalledWith(true);
   });
 });

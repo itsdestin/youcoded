@@ -3,6 +3,7 @@ import { ThemeProvider } from '../../state/theme-context';
 import { ChatProvider } from '../../state/chat-context';
 import { BuddyChat } from './BuddyChat';
 import { AgyNoticeDialog } from '../AgyNoticeDialog';
+import FloatingNotices from '../FloatingNotices';
 import { EscCloseProvider } from '../../hooks/use-esc-close';
 
 type Phase = 'enter' | 'exit' | 'pre' | 'resize-out' | 'resize-in';
@@ -56,6 +57,8 @@ export function BuddyChatApp({ seed }: { seed?: React.ReactNode } = {}) {
           <BuddyChat shown={shown} opened={opened} />
         </div>
         <AgyNoticeDialog />
+        {/* The only listener for announce(); App's copy is never mounted in this window. */}
+        <FloatingNotices />
       </ChatProvider>
     </ThemeProvider>
     </EscCloseProvider>

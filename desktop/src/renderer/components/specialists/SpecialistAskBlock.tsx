@@ -89,8 +89,10 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
       permissionMode={segment.permissionMode}
       command={typeof segment.input?.command === 'string' ? (segment.input.command as string) : undefined}
       folderName={sessionCwd ? sessionCwd.split(/[\\/]/).filter(Boolean).pop() : undefined}
-      suppressAlwaysAllow={segment.external === true || !!segment.floorStop}
+      // An outside agent's step is never remembered: one Yes, one step.
+      suppressAlwaysAllow={segment.external === true || !!segment.floorStop || segment.toolName === 'AgentStep'}
       floorStop={segment.floorStop}
+      checkNote={segment.checkNote}
       onResponded={onResponded}
       onFailed={onFailed}
       bare={compact}

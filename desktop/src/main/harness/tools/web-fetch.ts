@@ -392,7 +392,6 @@ export const WebFetchTool = defineTool<z.infer<typeof inputSchema>>({
     if (!isHtml && !isText && !noContentType) {
       return { text: `WebFetch can only read HTML and text content; ${finalUrl} is ${contentType || 'an unknown binary type'}.`, isError: true };
     }
-    // readBodyCapped always decodes UTF-8, so shift_jis / latin-1 pages garble.
     const { text: raw, truncated } = await readBodyCapped(res, MAX_BODY_BYTES);
     // No content-type: accept only a body that starts like HTML.
     if (noContentType) {

@@ -9,11 +9,14 @@ import { randomUUID } from 'crypto';
 import * as which from 'which';
 import { z } from 'zod';
 import { defineTool } from './registry';
+import { copyBeforeDelete, namedDeleteTargets, safetyCopyNote } from './delete-safety-copy';
+import * as os from 'os';
 import { workspaceRootMissHint } from './guards';
 import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped } from './spill-paths';
 import { takeHeadLines, takeTailLines } from './truncate';
 import type { ToolResultPayload } from './types';
 import { spawnDetached, killTree, formatElapsed, MAX_EXPLICIT_RUNNING } from '../shell-registry';
+import { groupAlive } from '../shell-sidecar';
 import { CWD_SENTINEL, ENV_SENTINEL, stripAnsi, stripSentinelLines } from './shell-text';
 import { forgetOnCallExit } from '../askpass/admin-forget';
 import { getSettledAdminCapability } from '../admin-capability';
@@ -31,6 +34,9 @@ const ENV_PERSIST_DENYLIST = new Set([
   // Never persisted: an `export` of these must not redirect a LATER call's admin askpass.
   'SUDO_ASKPASS', 'YOUCODED_ASKPASS_SOCKET', 'YOUCODED_ASKPASS_RUNTIME',
 ]);
+
+/** After the shell exits, how long its output may stay open before something is taken to be left running. */
+const LEFTOVER_GRACE_MS = 1_000;
 
 /** A leading `sleep` is never handed to the background: it just times out. */
 const LEADING_SLEEP = /^\s*sleep\b/;
@@ -276,7 +282,8 @@ function bashDescription(): string {
     // Small visible slice; the full output is saved to disk on overflow. Name BOTH caps: the
     // line cap usually fires first, and a model told only about chars reads a cut result as whole.
     'Output over ~4,000 chars OR ~100 lines shows only the first and last ~50 lines — ' +
-    'whichever cap trips first, so a 120-line result is truncated even when it is short. ' +
+    'whichever cap trips first, so a 120-line result is truncated even when it is short ' +
+    '(both caps shrink for a small context window). ' +
     'The FULL output is then always saved to a file, with its path in the result — Read ' +
     'that file rather than guessing from the truncated preview; do not just re-run the ' +
     'same command hoping for more. ' +
@@ -360,7 +367,7 @@ export const BashTool = defineTool({
       .optional()
       .describe('Start the command and return at once with a shell id; you are told when it finishes. For servers, long builds, anything over a couple of minutes.'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped
-  caps: { maxChars: 30_000 },
+  caps: { maxChars: 30_000, fitsWindow: true },
   // For the rare case the 30k pipeline cap fires though `truncated` is false (a very long
   // workspace path). No pipe advice: it hides exit codes.
   moreHint: 'Read the saved full-output file; if you must re-run, redirect to a file and print the exit code (cmd > out.txt 2>&1; echo exit=$?)',
@@ -435,7 +442,19 @@ export const BashTool = defineTool({
       };
     }
 
-    return new Promise((resolve) => {
+    // A copy of what the command names for deletion, taken before it runs. A background command is left
+    // out: nothing says when its files go, so nothing could be listed.
+    const versions = ctx.services?.fileVersions;
+    const doomed = versions?.recordDeleted ? namedDeleteTargets(args.command, { cwd: startCwd, home: os.homedir() }) : [];
+    const safety = doomed.length > 0
+      ? await copyBeforeDelete(doomed, async (file, bytes) => (await versions!.keep(file, bytes, ctx.sessionId, 'deleted')) === true)
+      : null;
+    if (safety && ctx.signal.aborted) {
+      wipeAdminUpfront(); // nothing was spawned
+      return { text: 'Stopped before the command ran.', isError: true };
+    }
+
+    const ran = new Promise<ToolResultPayload>((resolve) => {
       // spawn() throws SYNCHRONOUSLY on a non-directory path prefix, before 'error' can attach.
       // Real start time, for the hand-off's "still running after N".
       const startedAt = Date.now();
@@ -446,6 +465,8 @@ export const BashTool = defineTool({
           cwd: startCwd,
           // spawnEnv asks tools for plain output, keeping byte counts honest.
           env: spawnEnv,
+          // No input: with a pipe, `rg word` or `cat` waits on it until the time limit and then "finds nothing".
+          stdio: ['ignore', 'pipe', 'pipe'],
         });
       } catch (e: any) {
         wipeAdminUpfront(); // nothing was spawned
@@ -460,12 +481,16 @@ export const BashTool = defineTool({
       // Bounded head + rolling tail + an unconditional byte counter, so the reported total is
       // true. The two buffers are independent: the tail is fed even while the head fills,
       // because the LINE budget can truncate output that fits under the char cap.
-      const HEAD_RETAIN_CHARS = 4_000; // margin over the 2,000-char visible target below, so a line-aware trim always has real lines to choose from
-      const TAIL_RETAIN_CHARS = 4_000;
-      const HEAD_CHARS_TARGET = 2_000;
-      const HEAD_LINES_TARGET = 50;
-      const TAIL_CHARS_TARGET = 2_000;
-      const TAIL_LINES_TARGET = 50;
+      // The visible slice follows the model's context window; floors keep a small model's readable.
+      const scale = ctx.outputScale ?? 1;
+      const HEAD_CHARS_TARGET = Math.max(1_000, Math.round(2_000 * scale));
+      const HEAD_LINES_TARGET = Math.max(30, Math.round(50 * scale));
+      const TAIL_CHARS_TARGET = HEAD_CHARS_TARGET;
+      const TAIL_LINES_TARGET = HEAD_LINES_TARGET;
+      // Twice the visible target, so a line-aware trim always has real lines to choose from and an
+      // output under both targets is held whole.
+      const HEAD_RETAIN_CHARS = HEAD_CHARS_TARGET * 2;
+      const TAIL_RETAIN_CHARS = TAIL_CHARS_TARGET * 2;
       let headBuf = '';
       let tailBuf = '';
       let totalChars = 0;
@@ -519,11 +544,12 @@ export const BashTool = defineTool({
       const onStderr = (d: string) => cap(d);
       // setEncoding, not String(chunk): a multi-byte character split across chunks would
       // become replacement marks.
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', onStdout);
-      child.stderr.on('data', onStderr);
+      child.stdout!.setEncoding('utf8');
+      child.stderr!.setEncoding('utf8');
+      child.stdout!.on('data', onStdout);
+      child.stderr!.on('data', onStderr);
       let done = false;
+      let leftoverTimer: NodeJS.Timeout | undefined;
       /** Set once the registry adopts this process on timeout. */
       let handedOffTo: string | null = null;
       // A timeout reports exit 124, a typed flag and prose.
@@ -531,6 +557,7 @@ export const BashTool = defineTool({
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(leftoverTimer);
         ctx.signal.removeEventListener('abort', onAbort);
 
         const totalLines = totalNewlines + 1;
@@ -737,17 +764,17 @@ export const BashTool = defineTool({
           finish(`Failed to hand off background command: ${e?.message ?? e}. Cleanup was attempted; process exit was not confirmed.\n`, true);
           return;
         }
-        child.stdout.off('data', onStdout);
-        child.stderr.off('data', onStderr);
+        child.stdout!.off('data', onStdout);
+        child.stderr!.off('data', onStderr);
         child.off('close', onClose);
         child.off('error', onError);
+        child.off('exit', onExit);
+        clearTimeout(leftoverTimer);
         if (done) {
           // An abort settled during adoption: the registry owns the run, so stop it there.
           void ctx.shells.kill(run.shellId, 'user').catch(() => {});
           return;
         }
-        // Close stdin so a prompt fails fast instead of hanging forever.
-        try { child.stdin?.end(); } catch { /* already closed */ }
         handedOffTo = run.shellId;
         spillPath = run.logPath;
         finish(
@@ -790,7 +817,52 @@ export const BashTool = defineTool({
         finish('', code !== 0, code);
       };
       child.on('close', onClose);
+      // `server &`: the shell exits but what it left holds the output open, so 'close' never comes. Waiting for
+      // it looked stuck until the time limit, then called the command finished with the server still running.
+      const onExit = (code: number | null) => {
+        leftoverTimer = setTimeout(() => {
+          if (done) return;
+          // Windows has no process groups to follow: there the call just ends.
+          const stillRunning = process.platform !== 'win32' && !!child.pid && groupAlive(child.pid);
+          // With no registry nothing could stop it later, so keep waiting: the time limit kills the group.
+          if (stillRunning && !ctx.shells) return;
+          // The output is still held open, so say so even where it cannot be followed (Windows, or a
+          // process that left the command's group).
+          let note = 'Something this command started may still be running; it cannot be followed or stopped from here.\n';
+          if (stillRunning) {
+            try {
+              const run = ctx.shells!.adopt({
+                toolUseId: ctx.toolCallId ?? 'unknown', command: args.command, description: args.description, cwd: startCwd, child, startedAt,
+                seedLog: null, recent: tailBuf, logPath: null, logStream: null, captureEnv: false, leftover: true,
+              });
+              note = `Something this command started is still running in the background (shell id ${run.shellId}). KillShell stops it; you'll be told when it ends. Closing the chat does not stop it.\n`;
+            } catch {
+              return; // not registered: our listeners stay, and the time limit ends it
+            }
+          }
+          // The command is over either way: a held administrator password must not wait for what it left.
+          onCallExit();
+          child.stdout!.off('data', onStdout);
+          child.stderr!.off('data', onStderr);
+          child.off('close', onClose);
+          child.off('error', onError);
+          // Keep draining, or whatever still holds the pipe blocks on a full buffer.
+          child.stdout!.resume();
+          child.stderr!.resume();
+          finish(note, code !== 0, code);
+        }, LEFTOVER_GRACE_MS);
+      };
+      child.once('exit', onExit);
     });
+    if (!safety) return ran;
+    const payload = await ran;
+    const copies = await safety.settle();
+    const listed = copies.deleted.length === 0 || await versions!.recordDeleted!(ctx.cwd, copies.deleted, ctx.sessionId);
+    const note = safetyCopyNote(copies, listed);
+    if (!note) return payload;
+    // Before the bracketed last line, which stays last.
+    const at = payload.text.lastIndexOf('\n[');
+    return { ...payload, text: at === -1 ? `${payload.text}\n${note}` : `${payload.text.slice(0, at)}\n${note}${payload.text.slice(at)}` };
   },
 });
 

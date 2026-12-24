@@ -5,7 +5,7 @@
 // It is not on the pill: the strip has no room for it, and it opened after the
 // name. Same brand icon and colour as the status bar's model chip.
 import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
-import { nativeModelLabel } from '../native-model-label';
+import { nativeModelLabel } from '../../../shared/native-model-label';
 import { claudeAliasForModelId, type ClaudeAlias } from '../../../shared/model-ids';
 import { isClaudeCode } from '../../../shared/session-capabilities';
 
@@ -39,6 +39,7 @@ const UNBRANDED = 'var(--tag-blue)';
 export function sessionRuntimeLabel(s: {
   provider?: string;
   harnessId?: string;
+  harnessName?: string;
   model?: string;
   shellName?: string;
 }): SessionRuntimeLabel {
@@ -55,7 +56,8 @@ export function sessionRuntimeLabel(s: {
     };
   }
   if (s.provider === 'native') {
-    const runtime = `YouCoded ${s.harnessId === 'coder' ? 'Coder' : 'Assistant'}`;
+    // The person's own assistant is called what they called it.
+    const runtime = s.harnessName ?? `YouCoded ${s.harnessId === 'coder' ? 'Coder' : 'Assistant'}`;
     const model = s.model ? nativeModelLabel(s.model) || null : null;
     const brand = s.model ? resolveModelBrand(s.model) : null;
     return {

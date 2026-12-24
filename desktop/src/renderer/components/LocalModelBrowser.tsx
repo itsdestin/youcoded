@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DownloadFolderNotice, onModelFoldersChanged } from './ModelFoldersCard';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, FieldError, InputGroup, ErrorState, SectionLabel } from './ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, InputGroup, ErrorState, SectionLabel, Pill } from './ui';
 import type { CuratedModel, DownloadProgress, InstalledLocalModel, HFSearchHit } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
 import { matchesQuery } from '../../shared/text-match';
 import { useGemmaTermsGate } from './GemmaTermsConfirm';
 import { quantOptionKey } from '../../shared/model-manager-types';
+import { useNetworkOnline } from '../hooks/useNetworkOnline';
 
 import { SizeAndFit, activeDownload, DownloadProgressRow, type QuantWithFit, LocalBrandMark } from './local-model-fit';
 import { LocalModelRow } from './LocalModelRow';
@@ -15,10 +16,33 @@ const RECOMMENDED_QUANTS = new Set(['UD-Q4_K_XL', 'Q4_K_M', 'Q8_0']);
 // Case-folded: some publishers write quants in lowercase.
 const isRecommendedQuant = (quant: string) => RECOMMENDED_QUANTS.has(quant.toUpperCase());
 
+const OFFLINE = 'You’re not connected to the internet. Downloading a model needs it once.';
+
 const key = (repo: string, quant: string) => `${repo}::${quant}`;
 
-/** The Models card with its own data; first-run's "Choose a different model" renders it too. */
-export function LocalModelBrowser() {
+/** The computer's own row for this version. The model's id is its first file's name. */
+function rowFor(rows: InstalledLocalModel[] | null | undefined, repo: string, q: QuantWithFit): InstalledLocalModel | undefined {
+  const id = q.files[0]?.split('/').pop()?.replace(/\.gguf$/i, '');
+  // An unplugged drive's remembered row is not on the computer.
+  return rows?.find((m) => m.folder?.connected !== false && m.repo === repo && m.id === id);
+}
+
+/** Is this version already on the computer? Main skips a file that is there, so a Download button for it
+ *  would visibly do nothing. */
+const onThisComputer = (rows: InstalledLocalModel[] | null | undefined, repo: string, q: QuantWithFit): boolean =>
+  rowFor(rows, repo, q)?.status === 'complete';
+
+/** A version that stopped part-way: its button carries on from there, so it says Resume, not Download. */
+function stoppedId(rows: InstalledLocalModel[] | null | undefined, repo: string, q: QuantWithFit): string | undefined {
+  const row = rowFor(rows, repo, q);
+  return row?.status === 'unfinished' ? row.id : undefined;
+}
+
+const InstalledMark = () => <Pill tone="ok" className="self-center">Installed</Pill>;
+
+/** The Models card with its own data; first-run's "Choose a different model" renders it too.
+ *  `setup` keeps Download on a model already here: pressing it is what finishes setup. */
+export function LocalModelBrowser({ setup = false }: { setup?: boolean }) {
   const supported = window.claude?.native?.supported === true;
 
   const [downloads, setDownloads] = useState<Record<string, DownloadProgress>>({});
@@ -34,7 +58,12 @@ export function LocalModelBrowser() {
   const [curatedError, setCuratedError] = useState<string | null>(null);
 
   const refreshInstalled = useCallback(async () => {
-    try { setInstalled(await window.claude.models.installed() as InstalledLocalModel[]); setInstalledError(null); }
+    try {
+      const rows = await window.claude.models.installed() as InstalledLocalModel[];
+      setInstalled(rows); setInstalledError(null);
+      // A download that was already running when this opened. A pushed event is newer, so it wins.
+      setDownloads((prev) => rows.reduce((all, { download: d }) => (d && !all[d.downloadId] ? { ...all, [d.downloadId]: d } : all), prev));
+    }
     catch (e) { setInstalled((prev) => prev ?? []); setInstalledError(plainMessage(e, 'The list did not come back.')); }
   }, []);
 
@@ -68,6 +97,7 @@ export function LocalModelBrowser() {
 
   return (
     <ModelBrowser
+      setup={setup}
       curated={curated}
       installed={installed}
       downloads={downloads}
@@ -82,8 +112,9 @@ export function LocalModelBrowser() {
 
 
 function ModelBrowser({
-  curated, installed, downloads, quantOptsByKeyRef, onRefreshInstalled, loadError, onRetryLoad,
+  setup, curated, installed, downloads, quantOptsByKeyRef, onRefreshInstalled, loadError, onRetryLoad,
 }: {
+  setup: boolean;
   curated: CuratedModel[] | null;
   installed: InstalledLocalModel[] | null;
   downloads: Record<string, DownloadProgress>;
@@ -96,6 +127,8 @@ function ModelBrowser({
   // null = this query not searched yet.
   const [hfHits, setHfHits] = useState<HFSearchHit[] | null>(null);
   const [hfState, setHfState] = useState<'idle' | 'loading' | 'error'>('idle');
+  const online = useNetworkOnline();
+  const [searchTry, setSearchTry] = useState(0); // Try again re-asks the same words
   const [expandedRepo, setExpandedRepo] = useState<string | null>(null);
 
   useEffect(() => {
@@ -112,19 +145,19 @@ function ModelBrowser({
       }
     }, 400);
     return () => { alive = false; clearTimeout(t); };
-  }, [query]);
+  }, [query, searchTry]);
 
   const q = query.trim().toLowerCase();
   // Word-by-word, punctuation-insensitive: "qwen 30b" finds "qwen3-30b".
   const matches = (...fields: (string | null | undefined)[]) => matchesQuery(q, ...fields);
 
   const installedFiltered = (installed ?? []).filter((m) => matches(m.id, m.quant, m.quantDescription));
-  // A download and its disk row are one row (repo + quant). Complete rows match too: a vision
-  // file downloads after the weights.
+  // A download and its disk row are one row (repo + model; quant from a host that names no model). Complete
+  // rows match too: a vision file downloads after the weights.
   const progressFor = (m: InstalledLocalModel): DownloadProgress | undefined =>
     m.repo
       ? Object.values(downloads)
-        .filter((d) => d.repo === m.repo && d.quant === m.quant)
+        .filter((d) => d.repo === m.repo && (d.modelId ? d.modelId === m.id : d.quant === m.quant))
         .sort((a, b) => (a.downloadId < b.downloadId ? 1 : -1))[0]
       : undefined;
 
@@ -175,7 +208,8 @@ function ModelBrowser({
           )}
           {installedFiltered.length > 0 && (
             <div className="space-y-2">
-              <SectionLabel>Installed</SectionLabel>
+              {/* A paused or half-downloaded model is not installed. */}
+              <SectionLabel>{installedFiltered.every((m) => m.status === 'complete') ? 'Installed' : 'Your models'}</SectionLabel>
               {installedFiltered.map((m) => (
                 <LocalModelRow key={m.id} model={m} progress={progressFor(m)} onRefresh={onRefreshInstalled} />
               ))}
@@ -194,6 +228,8 @@ function ModelBrowser({
                   preferredQuant={m.quantDefault}
                   autoResolve            /* curated: resolve size/fit up front */
                   downloads={downloads}
+                  installed={setup ? null : installed}
+                  rows={installed}
                   quantOptsByKeyRef={quantOptsByKeyRef}
                   expanded={expandedRepo === m.hfRepo}
                   onToggle={() => toggle(m.hfRepo)}
@@ -206,7 +242,7 @@ function ModelBrowser({
             <div className="space-y-2">
               <SectionLabel>More on Hugging Face</SectionLabel>
               {hfState === 'loading' && <p className="text-2xs text-fg-muted px-1">Searching Hugging Face…</p>}
-              {hfState === 'error' && <FieldError as="p" size="2xs" className="px-1">Couldn't reach Hugging Face.</FieldError>}
+              {hfState === 'error' && <ErrorState variant="inline" message={online ? "Couldn't search Hugging Face." : OFFLINE} onRetry={() => setSearchTry((n) => n + 1)} />}
               {hfState === 'idle' && hfFiltered.length === 0 && (
                 <p className="text-2xs text-fg-muted px-1">No other models found.</p>
               )}
@@ -218,6 +254,8 @@ function ModelBrowser({
                   sub={`${h.downloads.toLocaleString()} downloads`}
                   autoResolve={false}    /* HF: resolve only when expanded (caps fan-out) */
                   downloads={downloads}
+                  installed={setup ? null : installed}
+                  rows={installed}
                   quantOptsByKeyRef={quantOptsByKeyRef}
                   expanded={expandedRepo === h.repo}
                   onToggle={() => toggle(h.repo)}
@@ -235,8 +273,13 @@ function ModelBrowser({
 
 // One model repo, collapsed or expanded. Exported so a test can pin its structure.
 export function RepoCard({
-  repo, label, sub, preferredQuant, autoResolve, downloads, quantOptsByKeyRef, expanded, onToggle,
+  repo, label, sub, preferredQuant, autoResolve, downloads, installed, rows, quantOptsByKeyRef, expanded, onToggle, offlineNotice,
 }: {
+  /** A card standing alone (setup's suggestion) says it is offline without being opened. */
+  offlineNotice?: boolean;
+  installed?: InstalledLocalModel[] | null;
+  /** Every row on this computer, setup included: a stopped download is resumed, not started. */
+  rows?: InstalledLocalModel[] | null;
   repo: string;
   label: string;
   sub?: string;
@@ -250,7 +293,8 @@ export function RepoCard({
   const [quants, setQuants] = useState<QuantWithFit[] | null>(null);
   const [loadState, setLoadState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [showAll, setShowAll] = useState(false);
-  // download() throws (disk guard, already downloading): show it, or the click is silent.
+  // download() throws (disk guard, already downloading): show it, or the click is silent. A download that
+  // fails later has an Installed row, which carries the reason.
   const [dlError, setDlError] = useState<string | null>(null);
 
   const loadQuants = useCallback(async () => {
@@ -270,12 +314,21 @@ export function RepoCard({
     if ((autoResolve || expanded) && quants === null && loadState === 'idle') void loadQuants();
   }, [autoResolve, expanded, quants, loadState, loadQuants]);
 
+  const online = useNetworkOnline();
+  const failed = loadState === 'error' && quants === null;
+  const offline = failed && !online;
+  const failedRef = useRef(failed);
+  failedRef.current = failed;
+  // Back online: ask again, rather than leaving a failure that no longer says why.
+  useEffect(() => { if (online && failedRef.current) void loadQuants(); }, [online, loadQuants]);
+
   const chosen = quants
     ? ((preferredQuant && quants.find((o) => o.quant === preferredQuant))
         || quants.find((o) => isRecommendedQuant(o.quant))
         || quants[0])
     : undefined;
   const dl = chosen ? activeDownload(downloads, repo, chosen) : undefined;
+  const stopped = chosen ? stoppedId(rows, repo, chosen) : undefined;
 
   const gemmaGate = useGemmaTermsGate(repo, true);
   const startDefault = () => gemmaGate.ask(() => void startDefaultNow());
@@ -284,6 +337,12 @@ export function RepoCard({
     setDlError(null);
     try { await window.claude.models.download(repo, chosen); }
     catch (e) { setDlError(plainMessage(e, 'Could not start the download.')); }
+  };
+  // No terms question again: they were accepted when this download first started.
+  const resume = async (id: string) => {
+    setDlError(null);
+    try { await window.claude.models.resume(id); }
+    catch (e) { setDlError(plainMessage(e, 'Could not resume the download.')); }
   };
 
   const recommended = (quants ?? []).filter((x) => isRecommendedQuant(x.quant));
@@ -314,10 +373,10 @@ export function RepoCard({
               <p className="text-3xs text-fg-muted mt-0.5">Checking size…</p>
             )}
             {chosen && (
-              <SizeAndFit q={chosen} testId="repo-size-line" />
+              <SizeAndFit q={chosen} testId="repo-size-line" eta={!dl && !stopped && !onThisComputer(rows, repo, chosen)} />
             )}
-            {loadState === 'error' && quants === null && (
-              <p className="text-3xs text-fg-muted mt-0.5">Couldn't reach Hugging Face — expand to retry</p>
+            {failed && !(offline && offlineNotice) && (
+              <p className="text-3xs text-fg-muted mt-0.5">{offline ? 'Not connected to the internet' : "Couldn't load from Hugging Face"} — expand to retry</p>
             )}
           </div>
           <svg className={`w-4 h-4 mt-0.5 text-fg-muted transition-transform shrink-0 ${expanded ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
@@ -325,30 +384,37 @@ export function RepoCard({
           </svg>
         </div>
         {/* Hidden while its failure shows: that notice carries Try again. */}
-        {chosen && !dl && !dlError && (
-          <Button size="sm" onClick={() => void startDefault()} className="shrink-0">
-            Download
+        {chosen && !dl && !dlError && (onThisComputer(installed, repo, chosen) ? <InstalledMark /> : stopped ? (
+          <Button size="sm" onClick={() => void resume(stopped)} className="shrink-0">Resume</Button>
+        ) : (
+          // Still offered when too large (the estimate can be wrong), but never as the easy next step.
+          <Button size="sm" variant={chosen.fit.fit === 'too-large' ? 'secondary' : 'primary'} onClick={() => void startDefault()} className="shrink-0">
+            {chosen.fit.fit === 'too-large' ? 'Download anyway' : 'Download'}
           </Button>
-        )}
+        ))}
       </div>
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
-      {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void startDefault()} />}
+      {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void (stopped ? resume(stopped) : startDefault())} />}
+      {offline && offlineNotice && <ErrorState variant="inline" className="mt-1.5" message={OFFLINE} onRetry={() => void loadQuants()} />}
 
       {expanded && (
         <div className="mt-2 pl-5">
           {loadState === 'loading' && <p className="text-3xs text-fg-muted px-1">Loading versions…</p>}
-          {loadState === 'error' && (
+          {loadState === 'error' && !(offline && offlineNotice) && (
             <ErrorState
               variant="inline"
-              message="Couldn't reach Hugging Face."
+              message={offline ? OFFLINE : "Couldn't load this model's versions from Hugging Face."}
               onRetry={() => void loadQuants()}
             />
+          )}
+          {quants?.length === 0 && loadState !== 'loading' && (
+            <p className="text-3xs text-fg-muted px-1">YouCoded can't download any file on this page.</p>
           )}
           {quants !== null && loadState !== 'loading' && (
             <div className="space-y-1.5">
               {visible.map((qq) => (
-                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} />
+                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} installed={installed} rows={rows} />
               ))}
               {!showAll && hiddenCount > 0 && (
                 <Button variant="secondary" size="sm" onClick={() => setShowAll(true)}>
@@ -363,8 +429,9 @@ export function RepoCard({
   );
 }
 
-function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress> }) {
+function QuantDownloadRow({ repo, q, downloads, installed, rows }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress>; installed?: InstalledLocalModel[] | null; rows?: InstalledLocalModel[] | null }) {
   const dl = activeDownload(downloads, repo, q);
+  const stopped = stoppedId(rows, repo, q);
   // Same as the repo card: download() throws must reach the user.
   const [dlError, setDlError] = useState<string | null>(null);
 
@@ -378,6 +445,11 @@ function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFi
       setDlError(plainMessage(e, 'Could not start the download.'));
     }
   };
+  const resume = async (id: string) => {
+    setDlError(null);
+    try { await window.claude.models.resume(id); }
+    catch (e) { setDlError(plainMessage(e, 'Could not resume the download.')); }
+  };
 
   return (
     <div className={`${CARD_LEVEL_2} px-2 py-1.5`}>
@@ -385,17 +457,19 @@ function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFi
         <div className="min-w-0 flex-1">
           <p className="text-2xs text-fg font-medium">{q.quant}{q.variant && <span className="text-fg-muted font-normal"> · {q.variant}</span>}</p>
           <p className="text-3xs text-fg-muted">{q.description}</p>
-          <SizeAndFit q={q} />
+          <SizeAndFit q={q} eta={!dl && !stopped && !onThisComputer(rows, repo, q)} />
         </div>
-        {!dl && !dlError && (
-          <Button size="sm" onClick={() => void startDownload()} className="shrink-0">
-            Download
+        {!dl && !dlError && (onThisComputer(installed, repo, q) ? <InstalledMark /> : stopped ? (
+          <Button size="sm" onClick={() => void resume(stopped)} className="shrink-0">Resume</Button>
+        ) : (
+          <Button size="sm" variant={q.fit.fit === 'too-large' ? 'secondary' : 'primary'} onClick={() => void startDownload()} className="shrink-0">
+            {q.fit.fit === 'too-large' ? 'Download anyway' : 'Download'}
           </Button>
-        )}
+        ))}
       </div>
       {gemmaGate.dialog}
       {dl && <DownloadProgressRow dl={dl} />}
-      {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void startDownload()} />}
+      {dlError && <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={dlError} onRetry={() => void (stopped ? resume(stopped) : startDownload())} />}
     </div>
   );
 }

@@ -13,11 +13,14 @@ interface Props {
   unfoldNearViewport: () => void;
   releaseStick: () => void;
   onClose: () => void;
+  focusRequest: number;
+  /** Older pages exist that were never loaded, so never searched. */
+  partial: boolean;
 }
 
 /** Mounted only while open: the Find hook in ChatView ran on every streamed word even closed. */
 export function ChatFindBar({ state, sessionId, contentRef, scrollRef, getEntryEl,
-  revealAndPin, unfoldNearViewport, releaseStick, onClose }: Props) {
+  revealAndPin, unfoldNearViewport, releaseStick, onClose, focusRequest, partial }: Props) {
   const chatFind = useChatMessageFind(
     state, true, contentRef, getEntryEl, revealAndPin, unfoldNearViewport, releaseStick,
   );
@@ -31,6 +34,9 @@ export function ChatFindBar({ state, sessionId, contentRef, scrollRef, getEntryE
       placeholder="Find in chat"
       resetKey={sessionId}
       onClose={onClose}
+      focusRequest={focusRequest}
+      // A "0/0" must not read as "not in this chat" when only part of it was searched.
+      countNote={partial ? 'recent messages only' : undefined}
     />
   );
 }

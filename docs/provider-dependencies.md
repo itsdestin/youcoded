@@ -149,6 +149,15 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
   null, empty or whitespace-only is omitted rather than read as $0).
   Same defensive-parse + stale-cache-fallback posture as models.dev; consumer
   is `src/main/providers/model-catalog.ts`. (model-catalog)
+- **OpenRouter `GET /api/v1/credits` and `/api/v1/key`** (usage view's "Credit left"; consumer
+  `src/main/usage-service.ts`). Reads `data.total_credits - data.total_usage` and
+  `data.limit_remaining` (null = the key has no limit of its own); the smaller one is shown. An
+  organization account's ordinary key is refused `/credits`, so only a per-key limit can show there.
+  Any other shape shows no balance.
+- **ChatGPT usage body extras** — `credits {has_credits, unlimited, balance (string)}` and
+  `additional_rate_limits[] {limit_name, rate_limit}`, shapes as in OpenAI's Codex client
+  (`codex-backend-openapi-models`), undocumented otherwise. Parsed in
+  `src/main/providers/chatgpt-oauth.ts`; a change only hides the two lines.
 - **A custom endpoint's own `GET <base>/models`** — asked by
   `ModelCatalog.endpointModels` only when models.dev has no provider at that
   address. Accepts `{ data: [...] }` or a bare array; per row reads `id`

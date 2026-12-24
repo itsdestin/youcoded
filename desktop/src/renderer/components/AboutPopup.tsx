@@ -62,13 +62,11 @@ const IOS_LIBS: { lib: string; license: string; source: string }[] = [
 ];
 
 const ANDROID_LIBS: { lib: string; license: string; source: string }[] = [
-  // Termux licenses terminal-emulator as Apache 2.0 (the rest is GPLv3).
-  { lib: 'Termux terminal-emulator', license: 'Apache 2.0', source: 'github.com/termux/termux-app' },
+  // The programs the app carries (app/runtime/pins.env), then its libraries (app/build.gradle.kts).
+  { lib: 'Alpine Linux programs (Node.js, Bash, Git, ripgrep, jq, SQLite, nano and what they need)', license: 'GPL / LGPL / MIT / others', source: 'alpinelinux.org' },
+  { lib: 'musl', license: 'MIT', source: 'musl.libc.org' },
   { lib: 'AndroidX / Jetpack Compose', license: 'Apache 2.0', source: 'developer.android.com' },
   { lib: 'Apache Commons Compress', license: 'Apache 2.0', source: 'commons.apache.org' },
-  { lib: 'CommonMark', license: 'BSD 2-Clause', source: 'github.com/commonmark/commonmark-java' },
-  { lib: 'XZ for Java', license: 'Public Domain', source: 'tukaani.org/xz' },
-  { lib: 'Zstd-JNI', license: 'BSD', source: 'github.com/luben/zstd-jni' },
   { lib: 'Cascadia Mono', license: 'SIL OFL', source: 'github.com/microsoft/cascadia-code' },
 ];
 
@@ -169,7 +167,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
           <section>
             <SectionLabel className="mb-2">Privacy</SectionLabel>
             <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
-              <p className="text-2xs text-fg-dim leading-relaxed">Your Claude Pro/Max sign-in is stored locally on your device. It is never transmitted to or collected by YouCoded. All Claude Code interactions happen directly between the on-device CLI and Anthropic's servers. YouCoded does not collect any personal data or message content.</p>
+              <p className="text-2xs text-fg-dim leading-relaxed">Your Claude Pro/Max sign-in is stored locally on your device. It is never transmitted to or collected by YouCoded. All Claude Code interactions happen directly between the Claude Code program on your device and Anthropic's servers. YouCoded does not collect any personal data or message content.</p>
               <FoldRow title="Your account (optional)">
                 <p className="text-2xs text-fg-dim leading-relaxed">Signing in with GitHub creates a YouCoded account. We store: your GitHub username, display name, avatar, and handle; your theme likes, plugin reviews, and install records. We never see your GitHub password or private repos — sign-in uses read-only access to your public profile. Delete your account any time in Settings → Account; deletion removes everything above immediately. Analytics stays separate: your account is never linked to the anonymous device statistics described below.</p>
               </FoldRow>
@@ -204,8 +202,8 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
               {platform === 'desktop' ? (
                 <FoldRow title="Remote access and games">
                   <div className="space-y-1.5">
-                    <p className="text-2xs text-fg-dim leading-relaxed">Remote access (when enabled) serves the UI over your local network or Tailscale. Remote connections are NOT TLS-encrypted — use Tailscale for sensitive conversations since it provides WireGuard encryption end-to-end.</p>
-                    <p className="text-2xs text-fg-dim leading-relaxed">Multiplayer game moves are relayed through the YouCoded server (hosted by Cloudflare) only while a game is open; challenges and the friends lobby go through the YouCoded server. No game traffic is retained server-side beyond the active room.</p>
+                    <p className="text-2xs text-fg-dim leading-relaxed">Remote access (when enabled) shows the app to your other devices over your home network or Tailscale. YouCoded does NOT encrypt these connections itself — use Tailscale for sensitive conversations, since it encrypts them from one device to the other.</p>
+                    <p className="text-2xs text-fg-dim leading-relaxed">Multiplayer game moves are relayed through the YouCoded server (hosted by Cloudflare) only while a game is open; challenges and the friends lobby go through the YouCoded server. The server keeps no game data once the game room closes.</p>
                   </div>
                 </FoldRow>
               ) : ios ? null : (
@@ -222,7 +220,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
               {platform === 'desktop' ? (
                 <>
                   <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded desktop application is licensed under the MIT License.</p>
-                  <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded Android application is MIT-licensed as well; it includes Termux&apos;s terminal-emulator library under the Apache License 2.0.</p>
+                  <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded Android application is MIT-licensed as well. The Linux programs inside it keep their own licenses, some of them GPL.</p>
                 </>
               ) : ios ? (
                 <>
@@ -232,7 +230,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
               ) : (
                 <>
                   <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded Android application is licensed under the MIT License, the same as the desktop app and the shared interface that powers both.</p>
-                  <p className="text-2xs text-fg-dim leading-relaxed">It includes a copy of Termux&apos;s terminal-emulator library, which is licensed under the Apache License 2.0; its license and NOTICE ship with the app.</p>
+                  <p className="text-2xs text-fg-dim leading-relaxed">The Linux programs inside it keep their own licenses, some of them GPL.</p>
                 </>
               )}
               <FoldRow title="Open-source libraries">

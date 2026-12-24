@@ -29,6 +29,8 @@ beforeAll(() => {
   repo = path.join(work, 'origin');
   fs.mkdirSync(repo);
   execFileSync('git', ['init', '-q', '-b', 'master', repo]);
+  // The long name below is past what git on Windows accepts unasked.
+  git('config', 'core.longpaths', 'true');
   const write = (rel: string, body: string) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), body); };
   write('plugins/pages/plugin.json', '{"version":"1.0.0"}');
   write('plugins/pages/skills/build/SKILL.md', 'first');

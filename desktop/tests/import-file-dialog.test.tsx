@@ -24,6 +24,19 @@ describe('ImportFileDialog', () => {
   // duplicates.
   afterEach(cleanup);
 
+  it('while the files copy, says so and cannot be pressed again or closed', () => {
+    const onConfirm = vi.fn(); const onCancel = vi.fn();
+    render(<ImportFileDialog {...base} onConfirm={onConfirm} onCancel={onCancel} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Copy$/ }));
+    const pressed = screen.getByRole('button', { name: 'Copying…' }) as HTMLButtonElement;
+    fireEvent.click(pressed);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(pressed.disabled).toBe(true);
+    for (const name of [/^Move$/, /^Cancel$/]) expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
   it('names the destination folder so the target is never a guess', () => {
     render(<ImportFileDialog {...base} />);
     expect(screen.getByText(/docs\//)).toBeTruthy();

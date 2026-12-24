@@ -181,7 +181,7 @@ describe('arcade ops — head-to-head records', () => {
     fetchMock.mockRejectedValueOnce(new Error('network down'));
     const second = await ops.records();
     expect(second.ok, 'records must not fall back to a cached copy').toBe(false);
-    expect(second.ok === false && second.message).toContain('network down');
+    expect(second.ok === false && second.status).toBe(0);
   });
 
   it('signed out is a 401 with no network call', async () => {

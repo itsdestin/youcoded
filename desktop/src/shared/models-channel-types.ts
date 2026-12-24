@@ -51,7 +51,7 @@ export interface ModelsChannelTypes {
   'antigravity:plugin-install': { request: void; response: AgyReporterResult };
   'antigravity:plugin-remove': { request: void; response: AgyReporterResult };
   'claude-code:status': { request: { refresh?: boolean } | undefined; response: ClaudeAccountStatus };
-  'claude-code:install': { request: void; response: { success: boolean; error?: string } };
+  'claude-code:install': { request: void; response: { success: boolean; error?: string; offline?: boolean } };
   'claude-code:sign-in': { request: void; response: boolean };
   'claude-code:cancel-sign-in': { request: void; response: boolean };
   // The connection check never throws; offline means both probes failed.
@@ -78,7 +78,7 @@ export interface ModelsChannelTypes {
   'models:download': { request: { repo: string; quant: Parameters<Rt['modelManager']['download']>[1] }; response: { downloadId: string } | null };
   'models:download-cancel': { request: { downloadId: string }; response: true };
   'models:delete': { request: { id: string; shownFiles?: string[] }; response: true };
-  'models:installed': { request: void; response: Answer<'engineManager', 'installedModels'> };
+  'models:installed': { request: void; response: Answer<'modelManager', 'installedModels'> };
   'models:resume': { request: { modelId: string }; response: { downloadId: string } };
   'models:settings': { request: { modelId: string }; response: StoredModelSettings | null };
   'models:set-settings': { request: { modelId: string; patch?: ModelSettingsWrite }; response: StoredModelSettings | null };

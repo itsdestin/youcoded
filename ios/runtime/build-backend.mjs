@@ -22,8 +22,11 @@ let OUT = '';
  *  (guard: desktop/tests/ios-backend-bundle.test.ts). */
 export const WORKER_ENTRIES = [
   'main/chatsearch-index/index-worker.ts',
+  'main/chatsearch-index/search-worker.ts',
   'main/session-discovery-worker.ts',
   'main/image-resize-worker.ts',
+  'main/harness/office-text-worker.ts',
+  'main/harness/tools/diff-worker.ts',
 ];
 const MAIN_ENTRY = 'main/headless/ios-main.ts';
 
@@ -50,7 +53,8 @@ const SELFTEST = process.env.YOUCODED_IOS_SHELL_SELFTEST === '1' ? path.join(SHE
 
 /** Modules that cannot exist on an iPhone (native add-ons built per platform, or a browser driver). Left as
  *  `require()` calls that throw only if a code path that cannot run on a phone is actually reached. */
-const EXTERNAL = ['node-pty', 'koffi', 'fsevents', 'playwright-core', '*.node'];
+// @aws-sdk/client-s3: unzipper names it for opening zips straight from S3, which we never do; it is not installed.
+const EXTERNAL = ['node-pty', 'koffi', 'fsevents', 'playwright-core', '@aws-sdk/client-s3', '*.node'];
 /**
  * just-bash's optional parts are left as require() calls that throw: compressors (one is LGPL), SQLite
  * (needs WebAssembly), the TypeScript compiler and the network guard.

@@ -202,6 +202,13 @@ describe('SessionDrawer while a tapped file is being looked up', () => {
     expect(screen.queryByText(/^Opening /)).toBeNull();
   });
 
+  it('says so when the computer refuses to list the files, instead of showing none', async () => {
+    listSession.mockResolvedValue({ ok: false, error: 'not-allowed' });
+    mocks.state = baseState(null);
+    renderDrawer();
+    await screen.findByText('Couldn’t load this chat’s files: not-allowed');
+  });
+
   it('a file already open stays open with no note over it while the next tap is looked up', async () => {
     setViewport(false);
     const tracked = {
@@ -238,6 +245,46 @@ describe('SessionDrawer while a tapped file is being looked up', () => {
     const notes = await screen.findAllByText('Couldn’t open old.png — it isn’t here.');
     expect(notes.some((n) => n.closest('.drawer-content'))).toBe(true);
 
+  });
+
+  // Both float over the bottom of the file: the button once sat on the bar's "Load the whole file".
+  it.each([[false, '36px'], [true, '104px']])('lifts the Comments button above the Large file bar (cut short: %s)', async (truncated, bottom) => {
+    setViewport(false);
+    const tracked = {
+      id: 'a1', path: 'server.md', kind: 'internal', absolutePath: null, lastModified: '', status: 'active',
+      versions: [{ id: 'v1', kind: 'create', at: '', sessionId: SESSION }], comments: [], tags: [],
+    };
+    Object.assign((window as any).claude.artifacts, {
+      get: vi.fn().mockResolvedValue({ ok: true, content: '# notes', orphan: false, binary: false, truncated, sizeBytes: 9_000_000, mtimeMs: 1 }),
+      onChanged: () => () => {},
+    });
+    listSession.mockResolvedValue({ ok: true, artifacts: [tracked] });
+    mocks.state = { ...baseState(null), sessionArtifacts: { [SESSION]: [tracked] }, activeArtifactBySession: { [SESSION]: 'a1' } };
+    renderDrawer();
+    const button = await screen.findByRole('button', { name: /^Comments/ });
+    if (truncated) await screen.findByText('Large file');
+    await waitFor(() => expect((button.closest('.inset-x-0') as HTMLElement).style.bottom).toContain(bottom));
+  });
+
+  // On a phone the bar is two lines tall, so the buttons stand on its real height.
+  it('lifts the Comments button by however tall the bar is', async () => {
+    setViewport(false);
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockImplementation(function (this: HTMLElement) { return this.dataset.fileBar === undefined ? 0 : 80; });
+    const tracked = {
+      id: 'a1', path: 'server.md', kind: 'internal', absolutePath: null, lastModified: '', status: 'active',
+      versions: [{ id: 'v1', kind: 'create', at: '', sessionId: SESSION }], comments: [], tags: [],
+    };
+    Object.assign((window as any).claude.artifacts, {
+      get: vi.fn().mockResolvedValue({ ok: true, content: '# notes', orphan: false, binary: false, truncated: true, sizeBytes: 9_000_000, mtimeMs: 1 }),
+      onChanged: () => () => {},
+    });
+    listSession.mockResolvedValue({ ok: true, artifacts: [tracked] });
+    mocks.state = { ...baseState(null), sessionArtifacts: { [SESSION]: [tracked] }, activeArtifactBySession: { [SESSION]: 'a1' } };
+    renderDrawer();
+    const button = await screen.findByRole('button', { name: /^Comments/ });
+    await waitFor(() => expect((button.closest('.inset-x-0') as HTMLElement).style.bottom).toContain('138px'));
+    height.mockRestore();
   });
 
   it('shows the note on a phone-width screen as well', async () => {

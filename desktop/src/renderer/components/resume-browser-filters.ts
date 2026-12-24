@@ -1,3 +1,5 @@
+import { findWord } from '../../shared/word-match';
+import { contentQueryTerms, type ContentHit, type PartialContentHit } from '../../shared/content-search-types';
 // Pure filter / group / sort helpers for the Resume Browser.
 
 // Structurally compatible with ResumeBrowser.tsx's types.
@@ -20,11 +22,58 @@ export interface FilterState {
   showComplete: boolean;
   stickyComplete: Set<string>;
   selectedProjects: Set<string>;
-  selectedTagIds: Set<string>;          // custom-tag ids
+  selectedTagIds: Set<string>;          // custom-tag ids, and PINNED_FILTER
   tagLabelById: Record<string, string>; // id → label, for search
+  /** Conversations whose messages contain the search, by id. */
+  contentHits?: ReadonlyMap<string, unknown>;
 }
 
-// Show complete, sticky, project, tags, then search (name, path, note, tag labels).
+/** The Tags menu's "Pinned" row. Pinning is a flag, not a tag, so it has a reserved id. */
+export const PINNED_FILTER = 'flag:priority';
+
+/** Does the search match what the list already holds: name, folder, note or tag labels? */
+function matchesDetails(s: PastSessionLike, search: string, tagLabelById: Record<string, string>): boolean {
+  const q = search.toLowerCase();
+  const says = (text: string) => !!findWord(text, q);
+  if (says(s.name)) return true;
+  // A folder path is typed in pieces, so any part of it counts.
+  if (s.projectPath.toLowerCase().includes(q)) return true;
+  if (says(s.note ?? '')) return true;
+  // Applied tag labels.
+  if ((s.tags ?? []).some((id) => says(tagLabelById[id] ?? ''))) return true;
+  // Or every word, in any order, across those.
+  const terms = contentQueryTerms(search)?.terms ?? [];
+  return terms.length > 1 && terms.every(detailsSay(s, tagLabelById));
+}
+
+/** Is this one word in the title, folder name, note or a tag label? */
+function detailsSay(s: PastSessionLike, tagLabelById: Record<string, string>): (term: string) => boolean {
+  const texts = [s.name, lastSegment(s.projectPath), s.note ?? '', ...(s.tags ?? []).map((id) => tagLabelById[id] ?? '')];
+  return (term) => texts.some((t) => !!findWord(t, term));
+}
+
+/** The content hits, plus chats whose messages hold the words their title, folder, note and tags do not. */
+export function withCrossMatches(
+  sessions: readonly PastSessionLike[],
+  search: string,
+  tagLabelById: Record<string, string>,
+  hits: ReadonlyMap<string, ContentHit>,
+  partials: readonly PartialContentHit[],
+): ReadonlyMap<string, ContentHit> {
+  const terms = contentQueryTerms(search)?.terms ?? [];
+  if (terms.length < 2 || partials.length === 0) return hits;
+  const byId = new Map(sessions.map((s) => [s.sessionId, s]));
+  const all = new Map(hits);
+  for (const p of partials) {
+    const s = byId.get(p.id);
+    if (!s) continue;
+    const inDetails = detailsSay(s, tagLabelById);
+    if (terms.every((t) => p.found.includes(t) || inDetails(t))) all.set(p.id, p);
+  }
+  return all;
+}
+
+// Show complete, sticky, project, tags, then search (name, path, note, tag labels, or a content hit).
 export function applyFilters<T extends PastSessionLike>(sessions: T[], state: FilterState): T[] {
   const completeFiltered = state.showComplete
     ? sessions
@@ -34,19 +83,34 @@ export function applyFilters<T extends PastSessionLike>(sessions: T[], state: Fi
     ? completeFiltered
     : completeFiltered.filter((s) => state.selectedProjects.has(s.projectPath));
 
-  const tagFiltered = state.selectedTagIds.size === 0
+  const picked = state.selectedTagIds;
+  const tagFiltered = picked.size === 0
     ? projectFiltered
-    : projectFiltered.filter((s) => (s.tags ?? []).some((id) => state.selectedTagIds.has(id)));
+    : projectFiltered.filter((s) => (picked.has(PINNED_FILTER) && !!s.flags?.priority) || (s.tags ?? []).some((id) => picked.has(id)));
 
   if (!state.search.trim()) return tagFiltered;
-  const q = state.search.toLowerCase();
-  return tagFiltered.filter((s) => {
-    if (s.name.toLowerCase().includes(q)) return true;
-    if (s.projectPath.toLowerCase().includes(q)) return true;
-    if ((s.note ?? '').toLowerCase().includes(q)) return true;
-    // Applied tag labels.
-    return (s.tags ?? []).some((id) => (state.tagLabelById[id] ?? '').toLowerCase().includes(q));
-  });
+  return tagFiltered.filter((s) => matchesDetails(s, state.search, state.tagLabelById) || !!state.contentHits?.has(s.sessionId));
+}
+
+/**
+ * Search results in two groups. `details` (name, folder, note, tag) show at once in the usual order. `inside` (only
+ * the messages match) arrive later, so they go underneath and never push a row already under the pointer; best
+ * match first, then the usual order.
+ */
+export function splitSearchResults<T extends PastSessionLike>(
+  filtered: T[],
+  sortDir: 'asc' | 'desc',
+  search: string,
+  tagLabelById: Record<string, string>,
+  contentHits: ReadonlyMap<string, { tier: number; partial?: boolean; reply?: boolean }>,
+): { details: T[]; inside: T[] } {
+  const rank = (id: string) => { const hit = contentHits.get(id); return hit ? hit.tier + (hit.partial ? 10 : 0) + (hit.reply ? 100 : 0) : 999; };
+  const sorted = sortSessions(filtered, sortDir);
+  const details = sorted.filter((s) => matchesDetails(s, search, tagLabelById));
+  const inside = sorted
+    .filter((s) => !matchesDetails(s, search, tagLabelById))
+    .sort((a, b) => rank(a.sessionId) - rank(b.sessionId));
+  return { details, inside };
 }
 
 // Priority pinned first, then lastModified. Does not mutate.

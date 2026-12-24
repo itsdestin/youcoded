@@ -6,6 +6,7 @@ import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os'
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore } from '../src/main/harness/session-store';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
+import { NOTIFY_INSTRUCTION } from '../src/shared/notify-user';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 
 const NO_CONTEXT = async () => ({ contextLength: null, totalSlots: null });
@@ -121,6 +122,34 @@ describe('what the assistant was given', () => {
     expect(host.sessionContextText('s-none', 'project')).toEqual({ error: 'not-found' });
     expect(host.sessionContextText('s-none', 'skill', 'no-such-skill')).toEqual({ error: 'unreadable' });
     expect(host.sessionContextText('never-opened', 'project')).toEqual({ error: 'not-live' });
+  });
+
+  // The NotifyUser tool follows a model switch, so the sentence that names it must too (card #383).
+  it('switching between a model on this computer and one elsewhere adds and removes the notification sentence', async () => {
+    const type = async (b: any) => (b.providerId === 'local' ? 'local-engine' : 'openrouter');
+    const h = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, type as any, async () => null);
+    const pushed: any[] = [];
+    h.on('session-context', (e: any) => pushed.push(e.context));
+    await h.create({ sessionId: 's-notify', cwd: root, binding: { providerId: 'openrouter', modelId: 'away' } });
+    const session = (h as any).live.get('s-notify').session;
+    const sent = () => session.contextInventory().systemPrompt as string;
+    const atStart = sent();
+    expect(atStart).toContain(NOTIFY_INSTRUCTION);
+
+    await h.setBinding('s-notify', { providerId: 'local', modelId: 'here' });
+    expect(sent()).not.toContain('NotifyUser');
+    expect(JSON.stringify(pushed.at(-1).systemPromptSections)).not.toContain('NotifyUser');
+
+    // Back again: byte for byte the prompt it started with, so the provider's cached copy still matches.
+    await h.setBinding('s-notify', { providerId: 'openrouter', modelId: 'away' });
+    expect(sent()).toBe(atStart);
+
+    await h.create({ sessionId: 's-notify-2', cwd: root, binding: { providerId: 'local', modelId: 'here' } });
+    const local = (h as any).live.get('s-notify-2').session;
+    expect(local.contextInventory().systemPrompt).not.toContain('NotifyUser');
+    await h.setBinding('s-notify-2', { providerId: 'openrouter', modelId: 'away' });
+    expect(local.contextInventory().systemPrompt).toContain(NOTIFY_INSTRUCTION);
+    await h.destroyAll();
   });
 
   // The chip and the panel's "Context window" row kept the OLD model's window

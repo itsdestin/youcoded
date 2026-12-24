@@ -19,9 +19,6 @@ export const OFFICE_COMMENTS_CHANGED = 'office:comments-changed';
 /** The assistant waits 8 s for the whole request. */
 const ANSWER_CAP_MS = 3_000;
 const RETRY_MS = 1_500;
-/** The editor never became ready. */
-const KEEP_MS = 10 * 60_000;
-const KEEP_MAX = 50; // per file
 
 interface Session { token: string; path: string; senderId: number }
 interface Registry { latestByPath(p: string): Session | undefined; inUse(p: string): boolean; get(token: string): Session | undefined }
@@ -38,11 +35,11 @@ export interface OfficeCommentsDeps {
   retryMs?: number;
 }
 
-interface Kept { work: (ask: Ask) => Promise<unknown>; fallback: () => Promise<unknown>; key: string; at: number }
+interface Kept { work: (ask: Ask) => Promise<unknown>; fallback: () => Promise<unknown>; key: string }
 
 let seq = 0;
 
-export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRouter & { pending(path: string): number } {
+export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRouter & { pending(path: string): number; flush(): Promise<void> } {
   const capMs = deps.capMs ?? ANSWER_CAP_MS;
   const retryMs = deps.retryMs ?? RETRY_MS;
   const waiting = new Map<string, { senderId: number; token: string; done: (r: unknown) => void }>();
@@ -93,8 +90,8 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
   }
 
   function keep(path: string, item: Kept): void {
+    // No size or age limit: the assistant was told each of these will be made.
     const list = kept.get(path) ?? [];
-    if (list.length >= KEEP_MAX) { log('WARN', 'OfficeComments', 'too many comment changes waiting for one document; the oldest was dropped', { count: list.length }); list.shift(); }
     list.push(item);
     kept.set(path, list);
     arm();
@@ -114,11 +111,6 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
       const list = kept.get(path) ?? [];
       while (list.length > 0) {
         const item = list[0];
-        if (Date.now() - item.at > KEEP_MS) {
-          list.shift();
-          log('WARN', 'OfficeComments', 'a comment change waited too long for its document\'s editor and was dropped', {});
-          continue;
-        }
         const reg = deps.sessions();
         const s = reg?.latestByPath(path);
         if (s) {
@@ -128,7 +120,7 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
           }
         } else if (!reg || !reg.inUse(path)) {
           // The file is free again: write it.
-          await item.fallback().catch((e: unknown) => log('WARN', 'OfficeComments', 'a kept comment change could not be written to the file', { kind: e instanceof Error ? e.name : typeof e }));
+          await toFile(item);
         } else {
           break; // opening or closing: wait for it to settle
         }
@@ -140,12 +132,29 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
     }
   }
 
+  function toFile(item: Kept): Promise<unknown> {
+    const failed = (kind: string) => log('WARN', 'OfficeComments', 'a kept comment change could not be written to the file', { kind });
+    // The writer also refuses by answering ok:false (a reply to an id only the editor knew).
+    return item.fallback().then(
+      (r) => { if ((r as { ok?: unknown } | null | undefined)?.ok === false) failed('refused'); },
+      (e: unknown) => failed(e instanceof Error ? e.name : typeof e),
+    );
+  }
+
   return {
+    async flush() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      for (const [path, list] of kept) {
+        // A round already under way finishes its first one.
+        for (const item of list.splice(draining.has(path) ? 1 : 0)) await toFile(item);
+        kept.delete(path);
+      }
+    },
     async run<T>(realPath: string, work: (ask: Ask) => Promise<T>, fallback: () => Promise<unknown>, opts: { queueable: boolean }) {
       const reg = deps.sessions();
       if (!reg) return null;
       const key = `k${++seq}-${Date.now().toString(36)}`;
-      const item: Kept = { work: work as (a: Ask) => Promise<unknown>, fallback, key, at: Date.now() };
+      const item: Kept = { work: work as (a: Ask) => Promise<unknown>, fallback, key };
       // Order: queue behind waiting changes.
       if (kept.has(realPath)) {
         if (!opts.queueable) return null;
@@ -172,12 +181,22 @@ export function createOfficeComments(deps: OfficeCommentsDeps): LiveCommentsRout
   };
 }
 
+let router: ReturnType<typeof createOfficeComments> | null = null;
+
+/** Quit, after the editors' saves: a comment still waiting would be lost with the app. Capped. */
+export async function flushOfficeComments(capMs = 3_000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([router?.flush(), new Promise<void>((r) => (timer = setTimeout(r, capMs)))]);
+  clearTimeout(timer);
+}
+
 /** Desktop startup, after registerOfficeIpc. */
 export function registerOfficeComments(ipc: Ipc): void {
-  setLiveCommentsRouter(createOfficeComments({
+  router = createOfficeComments({
     sessions: () => getOfficeSessions(),
     windowFor: (id) => webContents.fromId(id) ?? null,
     ipc,
     onChanged: (realPath) => nudgeDocumentComments(realPath),
-  }));
+  });
+  setLiveCommentsRouter(router);
 }

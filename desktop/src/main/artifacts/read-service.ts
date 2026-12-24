@@ -7,6 +7,7 @@ import path from 'path';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { looksBinary, EDIT_MAX_BYTES, FULL_READ_MAX_BYTES, READ_BINARY_MAX_BYTES } from '../../shared/artifacts/editable-path-policy';
 import { decideOverCapRead } from '../../shared/artifacts/over-cap-read';
+import { legacyText, hasUtf16Bom } from './legacy-text';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { readSidecarShared, runSidecarMigration } from './artifact-store';
 import { createExistsProbe } from './exists-probe';
@@ -14,7 +15,9 @@ import { mapLimit } from '../map-limit';
 import { discoveredFileRecord } from './project-file-discovery';
 import { listProjects } from './central-index';
 import { countArtifacts, projectAllFiles, isGatedRoot } from './projects-index';
+import { importedChatCount } from '../chat-import/run-import';
 import { evaluateBinaryRead, isSensitivePath } from './read-binary-access';
+import { authorizeAttachmentRead } from './attachment-read';
 import { isOwnRecordingFile, recordingsRootReal } from '../media/recording-store';
 import { authorizeArtifactRead, isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
 import { trackedArtifacts } from './visible-artifacts';
@@ -121,12 +124,12 @@ export async function listAllFiles(projectId: string, opts?: { force?: boolean }
   const p = projects.find((x) => x.id === projectId);
   const projectRoot = p ? p.path : projectId;
   if (isGatedRoot(projectRoot) && !opts?.force) {
-    return { ok: true, files: [], truncated: false, gated: true };
+    return { ok: true, files: [], truncated: false, gated: true, importedChats: undefined };
   }
   // After the gate, so an unforced call never reads or rewrites a home folder's sidecar.
   await repairSidecar(projectRoot);
-  const r = await projectAllFiles(projectRoot);
-  return { ok: true, files: r.files, truncated: r.truncated };
+  const [r, importedChats] = await Promise.all([projectAllFiles(projectRoot), importedChatCount(projectRoot)]);
+  return { ok: true, files: r.files, truncated: r.truncated, ...(importedChats ? { importedChats } : {}) };
 }
 
 /** One page of one folder; no gated-root check, since one readdir is cheap. */
@@ -349,8 +352,20 @@ export async function readArtifactText(
     fullPath = resolved;
   }
 
+  // What the system refuses or cannot find is an answer, not a thrown system message.
+  const refusedBySystem = (e: any) => {
+    if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') return { ok: true as const, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
+    if (e?.code === 'EACCES' || e?.code === 'EPERM') return { ok: false as const, error: 'permission-denied' };
+    throw e;
+  };
+
   // All judged on the RESOLVED path.
-  const readAuth = await authorizeArtifactRead(projectRoot, fullPath, !artifact || artifact.kind === 'internal');
+  let readAuth: Awaited<ReturnType<typeof authorizeArtifactRead>>;
+  try {
+    readAuth = await authorizeArtifactRead(projectRoot, fullPath, !artifact || artifact.kind === 'internal');
+  } catch (e: any) {
+    return refusedBySystem(e);
+  }
   if (!readAuth.ok) {
     if ('orphan' in readAuth) return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
     return { ok: false, error: readAuth.error };
@@ -362,21 +377,23 @@ export async function readArtifactText(
   try {
     opened = await openRegularFile(realPath);
   } catch (e: any) {
-    if (e.code !== 'ENOENT') throw e;
-    return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
+    return refusedBySystem(e);
   }
   if (!opened) return { ok: false, error: 'not-a-file', ...trusted };
   const { fh, st } = opened;
   let content: string | null = null;
   let binary = false;
+  let older: string | null = null;
   try {
     // Size gate before reading. A too-large trusted ../ file needs its judged location for Download.
     if (opts?.maxBytes !== undefined && st.size > opts.maxBytes) return { ...tooLarge(st.size, opts.maxBytes), ...trusted };
 
     // Over the cap, sniff the head: images are not text; text returns a prefix.
     const overCap = (win: Buffer, sizeBytes: number) => {
-      const d = decideOverCapRead(win.subarray(0, 8192), win);
+      const legacy = legacyText(win, true);
+      const d = legacy !== null ? { content: legacy, binary: false, truncated: true } : decideOverCapRead(win.subarray(0, 8192), win);
       return {
+        ...(legacy !== null ? { olderEncoding: true } : {}),
         ok: true, ...trusted, artifact: artifact ?? null, orphan: false,
         content: d.content, binary: d.binary, truncated: d.truncated,
         sizeBytes, mtimeMs: st.mtimeMs,
@@ -385,7 +402,9 @@ export async function readArtifactText(
     const wantsFull = opts?.full === true && st.size <= FULL_READ_MAX_BYTES;
     if (st.size > EDIT_MAX_BYTES && !wantsFull) {
       const head = (await readUpTo(fh, 8192)).bytes;
-      return overCap(looksBinary(head) ? head : (await readUpTo(fh, EDIT_MAX_BYTES, EDIT_MAX_BYTES)).bytes, st.size);
+      // UTF-16 is full of zero bytes, so its mark is checked before the binary sniff.
+      const imageLike = looksBinary(head) && !hasUtf16Bom(head);
+      return overCap(imageLike ? head : (await readUpTo(fh, EDIT_MAX_BYTES, EDIT_MAX_BYTES)).bytes, st.size);
     }
 
     // st.size is what the file was; bound the read too.
@@ -397,16 +416,19 @@ export async function readArtifactText(
       if (opts?.maxBytes !== undefined && limit === opts.maxBytes) return { ...tooLarge(size, limit), ...trusted };
       return overCap(buf.subarray(0, EDIT_MAX_BYTES), size);
     }
+    // Text in an older encoding is shown, and flagged so nothing saves over its bytes.
+    older = legacyText(buf);
     // Binary decoded as utf8 is garbage.
-    binary = looksBinary(buf.subarray(0, 8192));
-    // Non-UTF-8 text must stay read-only, or saving replaces its bytes.
-    if (!binary && !isUtf8(buf)) binary = true;
-    if (!binary) content = buf.toString('utf8');
+    binary = older === null && (looksBinary(buf.subarray(0, 8192)) || !isUtf8(buf));
+    if (!binary) content = older ?? buf.toString('utf8');
   } finally {
     await fh.close();
   }
   // mtimeMs is the save's concurrency token; size and truncated go on every response.
   return { ok: true, ...trusted, artifact: artifact ?? null, content, orphan: false, binary,
+           ...(older !== null ? { olderEncoding: true } : {}),
+           // A link may end at a password or key file under an innocent name: the editor keeps no draft of those.
+           ...(await isPhoneDeniedFile(fullPath, realPath) ? { secret: true } : {}),
            truncated: false, sizeBytes: st.size, mtimeMs: st.mtimeMs };
 }
 
@@ -463,9 +485,15 @@ export type BytesAuthorization =
 
 /**
  * May this path be handed out as raw bytes? Resolved first: canonicalize() is string work, so a link inside a project
- * pointing at a secret would otherwise pass. Used by read-binary and Download.
+ * pointing at a secret would otherwise pass. Used by read-binary and Download. A private file is refused whatever
+ * folder it is in.
  */
-export async function authorizeBytesRead(absolutePath: unknown, extraRoots: readonly string[] = [], anyFolder = false): Promise<BytesAuthorization> {
+export async function authorizeBytesRead(
+  absolutePath: unknown,
+  /** Open chats' folders: this computer's windows, and paired screens (card #112). */
+  extraRoots: readonly string[] = [],
+  anyFolder = false,
+): Promise<BytesAuthorization> {
   if (typeof absolutePath !== 'string' || absolutePath.length === 0) {
     return { ok: false, error: 'no path' };
   }
@@ -476,7 +504,7 @@ export async function authorizeBytesRead(absolutePath: unknown, extraRoots: read
     return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
   }
   const canon = canonicalize(realPath, null);
-  // Saved and indexed roots, plus open chats' folders when a phone asks (extraRoots). The one other exception: the
+  // Saved and indexed roots, plus the open chats' folders the caller passes. The one other exception: the
   // recorder's own files under ~/.youcoded/recordings.
   if (!isSensitivePath(canon) && isOwnRecordingFile(realPath, (await recordingsRootReal(os.homedir())) ?? '')) return { ok: true, realPath };
   const roots = [...new Set([...await knownRoots(), ...await withRealForms(extraRoots)])];
@@ -491,9 +519,10 @@ export async function authorizeBytesRead(absolutePath: unknown, extraRoots: read
 }
 
 /** Base64 for the binary viewers; the renderer cannot fetch file:// URLs. */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; extraRoots?: readonly string[]; anyFolder?: boolean }) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; attachment?: boolean; extraRoots?: readonly string[]; anyFolder?: boolean }) {
   try {
-    const auth = await authorizeBytesRead(absolutePath, opts?.extraRoots, opts?.anyFolder);
+    // `attachment` is a narrower door, not a wider one: only the attached-picture folders, never a project.
+    const auth = opts?.attachment ? await authorizeAttachmentRead(absolutePath) : await authorizeBytesRead(absolutePath, opts?.extraRoots, opts?.anyFolder);
     if (!auth.ok) return auth;
     if (opts?.refusePrivate && await isPhoneDeniedFile(absolutePath as string, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
     // The phone's ceiling is the smaller one.

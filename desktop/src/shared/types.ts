@@ -68,7 +68,7 @@ export type NativeSendResult =
   | { status: 'queued'; queueId: string }
   // initializing refuses admission and keeps the draft; not-live means the conversation ended. 'starting' comes from
   // older hosts.
-  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' }
+  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'stopped' }
   // Antigravity is running and turned the message down; nothing is known about why, so nothing is claimed.
   | { status: 'failed'; reason: 'refused' }
   // A card in an Antigravity chat waits for an answer; it takes no message until then. Known, so the notice says it.
@@ -113,8 +113,10 @@ export interface SessionInfo {
   provider: SessionProvider;
   /** provider='shell' only: the spawned shell ('fish', 'zsh', …), used as the session's label. */
   shellName?: string;
-  /** Native only: the RESOLVED preset id ('assistant' | 'coder'; a stored 'chat' resolves to 'assistant'). */
+  /** Native only: the RESOLVED preset id ('assistant' | 'coder' or one of the person's own; a stored 'chat' resolves to 'assistant'). */
   harnessId?: string;
+  /** Native only, for one of the person's own assistants: its name, for the labels. */
+  harnessName?: string;
   /** Model alias the session was started with (e.g. 'claude-sonnet-4-6') */
   model?: string;
   /** The saved conversation this session resumed, so a pending handoff tab recognises its own creation push. */
@@ -123,6 +125,9 @@ export interface SessionInfo {
    *  API key and the ChatGPT plan), which would show plan usage for API spend. Absent: the renderer reports nothing
    *  when the id is ambiguous. */
   providerType?: string;
+  /** The page this chat is the assistant for. A window adds such a chat to its list but
+   *  never switches to it: it opened in the page's own chat. */
+  pageId?: string;
   /** Text to prefill into the input bar, consumed once by InputBar. */
   initialInput?: string;
   /** Claude Code session still on its startup dialogs (no hook yet): a window connecting mid-startup must not open
@@ -131,7 +136,7 @@ export interface SessionInfo {
 }
 
 // A refused resume creates no session; distinct from startup errors and offline (which may still make one).
-export type SessionCreateResult = (SessionInfo & { reused?: true }) | { status: 'lease-denied'; device?: string };
+export type SessionCreateResult = (SessionInfo & { reused?: true; /** Another window shows this chat. */ elsewhere?: true }) | { status: 'lease-denied'; device?: string };
 
 // Only admitted attempts carry a real session; saved-copy is consent, not confirmation.
 export type HandoffAttemptResult =
@@ -207,8 +212,8 @@ export interface CcBackgroundRun {
 }
 
 /**
- * "The page before this one": `offset` is the byte where its page STARTS (native sessions carry an array index; the
- * renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
+ * "The page before this one": `offset` is the byte where its page STARTS (built-in chats with helpers carry an array
+ * index instead, and `path` says which; the renderer never looks). `sizeAtRead` notices a /clear or /compact rewrite.
  */
 /** Payload for the TRANSCRIPT_PAGE request. `beforeCursor: null` = newest page. */
 export interface TranscriptPageRequest {
@@ -259,7 +264,7 @@ export interface StructuredPatchHunk {
   newLines: number;
   /** Each string begins with ' ' (context), '-' (deletion), or '+' (addition). */
   lines: string[];
-  /** Antigravity only: the change was too large to compare (agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
+  /** The change was too large to compare (harness/tools/edit.ts, agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
   tooLarge?: true;
 }
 
@@ -295,7 +300,8 @@ export type SubagentSegment =
       denyListed?: boolean;
       external?: boolean;
       floorStop?: FloorStop;
-      permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+      checkNote?: string;
+      permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
       chainsHonoured?: boolean;
       /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
       askedBy?: { childId: string; agentType: string; title: string };
@@ -418,6 +424,25 @@ export interface SpecialistsListResult {
   folders: { personal: string; claudeUser: string; project?: string };
 }
 
+/** What the Specialists editor in Settings holds. Two access levels only: main turns them into tool lists. */
+export interface SpecialistDraft {
+  name: string;
+  description: string;
+  instructions: string;
+  access: 'read-only' | 'can-edit';
+  model: 'budget' | 'frontier' | 'parent';
+}
+
+/** `specialists:save`: `id` edits that file of yours; without it a new one is created (`copyOf` a built-in keeps
+ *  its tools while the access level is unchanged). */
+export type SpecialistSaveRequest = SpecialistDraft & { cwd?: string; id?: string; copyOf?: string };
+
+export type SpecialistSaveResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string; field?: 'name' | 'description' | 'instructions' };
+
+export type SpecialistReadResult = { ok: true; draft: SpecialistDraft } | { ok: false; error: string };
+
 /** The specialist model overrides; `null` = the reviewed provider-matched automatic model, never the parent's. */
 export interface DelegatedModelsView {
   budget: { providerId: string; modelId: string; label: string } | null;
@@ -442,12 +467,18 @@ export interface ToolCallState {
   external?: boolean;
   /** Forced by a floor below every rule: "Always allow" hidden; the Full auto stop band names it. */
   floorStop?: FloorStop;
+  /** Why Full auto's automatic check asked; the stop card shows it. */
+  checkNote?: string;
   /** This command's sudo waits for the password: `status` is 'awaiting-approval' meanwhile. No top-level
    *  `requestId`, so gates must use `needsUserAnswer()` (specialist-cards.ts), not `!!requestId`. */
   passwordAsk?: PasswordAsk;
   /** Native only: permission mode when the ask fired. 'full-auto' + denyListed shows the safety-stop footer. */
-  permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
+  permissionMode?: 'ask' | 'auto-edit' | 'plan' | 'full-auto';
   chainsHonoured?: boolean;
+  /** A native hire ask only: the model each unset tier would get for this chat's provider. */
+  automaticModels?: { budget?: string; frontier?: string };
+  /** A native hire ask only: tools this chat's assistant has switched off. */
+  blockedTools?: string[];
   /** On a TOP-LEVEL card only when a child's ask could not be nested, to label who asked. */
   specialist?: { childId: string; agentType: string; title: string };
   /**
@@ -510,6 +541,16 @@ export interface SessionContextSkill {
   scope?: 'global' | 'project';
 }
 
+/** One command, rules-folder file or helper this chat can use (card #255). */
+export interface SessionContextFile {
+  name: string;
+  path: string;
+  scope: 'global' | 'project';
+  description?: string;
+  /** A rules file that applies only to matching files: the patterns, in one line. */
+  when?: string;
+}
+
 export interface SessionContext {
   /** Who assembled the instructions; never present one engine's as another's.
    *  'youcoded': the native harness built it, so every field records what it did.
@@ -526,6 +567,8 @@ export interface SessionContext {
   contextSize?: { kind: 'chosen'; mode: import('./context-preferences').ContextMode; capped: boolean } | { kind: 'local' } | { kind: 'fixed' } | null;
   /** Built-in chat's effort: supported levels, whether thinking can be off, and the choice sent. */
   effort?: import('./reasoning-types').EffortChoices | null;
+  /** One of the person's own assistants: its name, so the chat says which one it is. */
+  assistantName?: string;
   /** Summary line for the top of the panel. */
   summary?: string | null;
   /** The system prompt split into the parts the host assembled it from, for transparency. */
@@ -541,23 +584,36 @@ export interface SessionContext {
     note?: string | null;
   } | null;
   projectInstructionFiles?: ProjectInstructionSummary[]; // Captured chain; bodies on demand.
-  /** `~/.claude/CLAUDE.md`. Claude Code reads it; the native harness does NOT (it walks up from the folder). */
+  /** `~/.claude/CLAUDE.md`, the every-project file, as it was when the chat started. */
   userInstructions?: {
     path: string;
     truncated: boolean;
     note?: string | null;
+    /** There, but it could not be read, so the assistant did not get it. */
+    unreadable?: boolean;
   } | null;
+  /** Several every-project files: Antigravity's (its folder's and each plugin's rules), or the one file and
+   *  what it `@`-imports. */
+  globalInstructionFiles?: Array<ProjectInstructionSummary & { plugin?: string }>;
+  /** Where the every-project file lives, set by engines that read it: the pop-up offers to create it there. */
+  userInstructionsPath?: string;
+  /** Commands, rules-folder files and helpers read from `.claude` folders (never an engine's built-ins). */
+  commandFiles?: SessionContextFile[];
+  ruleFiles?: SessionContextFile[];
+  helperFiles?: SessionContextFile[];
   skills?: SessionContextSkill[] | null;
   /** Whether the model was told its skills exist (false below the catalog threshold; /name still works). */
   skillsOffered?: boolean;
+  /** YouCoded's engine only: this model takes no tools, so the chat says it can only talk. */
+  noTools?: true;
+  /** YouCoded's engine only: part of this chat could not be written to disk; the system's words for why. */
+  notSaved?: string;
   /** Tools available to the assistant this session. */
   tools?: string[] | null;
   /** MCP servers dropped at session start to fit the tools budget. */
   droppedMcpServers?: string[] | null;
 
   // ── Antigravity only (assembledBy 'antigravity'). All optional: older records and the other engines never carry them. ──
-  /** Antigravity can read several every-project files (its folder's and each plugin's rules). */
-  globalInstructionFiles?: Array<{ path: string; truncated: boolean; note?: string | null; plugin?: string }>;
   /** What the engine itself reported: effort, mode, plan name and its own version, each in its own words. */
   engineFacts?: { effort?: string; mode?: string; plan?: string; version?: string };
   /** Offered commands no scanned folder explains. No claim of origin. */
@@ -707,6 +763,8 @@ export interface SkillEntry {
   longDescription?: string;
   lifeArea?: string[];
   audience?: 'general' | 'developer';
+  // When the listing first appeared in the store.
+  publishedAt?: string;
 
   // Component inventory. `null` = extraction failed (hide "What's inside"); {} = no components.
   components?: SkillComponents | null;
@@ -790,6 +848,22 @@ export interface PackageInfo {
   commit?: string;
   // Themes: stamp of the store's file list at install, so an edit without a version bump shows Update. Absent = quiet.
   themeFingerprint?: string;
+  // The plugin folder's git tree hash as listed when installed: moves exactly when its files do.
+  tree?: string;
+  // Fingerprint of the files as installed, so an update can tell the person's own changes and keep them.
+  filesHash?: string;
+  // Themes: the files the install wrote, so an update can remove the ones the new version dropped.
+  themeFiles?: string[];
+  // What the listing said it could do at install (abilityList), so an update that adds one asks first.
+  abilities?: string[];
+  // It was already marked Caution when installed, so the person saw that: no warning later.
+  cautionAtInstall?: boolean;
+  // Only these parts were installed (plugin-parts.ts); absent = all of it. Kept through updates.
+  parts?: string[];
+  // "Create your own": what this copy was made from.
+  basedOn?: { id: string; name: string; version: string; contentId?: string };
+  // The display name of a plugin the person made here.
+  name?: string;
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.
@@ -799,6 +873,8 @@ export interface PackageInfo {
 export interface UserSkillConfig {
   version: 1 | 2;
   favorites: string[];
+  /** The person's own named lists of listing ids (a part has its own id; themes are "theme:<slug>"). */
+  lists?: Record<string, string[]>;
   /** Starred theme slugs: the Appearance panel (favorites-only) and the Library's favorites. */
   themeFavorites?: string[];
   /** Built-ins already starred once (offerNewBuiltinThemes, skill-config-store.ts). */
@@ -941,6 +1017,8 @@ export interface BuddyHelperStatus {
   installed: boolean;
   /** Why this desktop is unsupported — shown, never guessed at. */
   reason?: string;
+  /** KDE did not answer, so `supported`/`installed` are unknown rather than "no". */
+  unanswered?: boolean;
 }
 
 /**
@@ -953,7 +1031,17 @@ export interface BuddyShowResult {
   ok: boolean;
   /** Main's own words for the refusal. Surfaced as-is; never re-worded. */
   reason?: string;
+  /** Refused only because KDE did not answer the check: keep the preference. */
+  unanswered?: boolean;
 }
+
+/** A screen only the main window has, asked for from a buddy button. */
+type BuddyScreen = 'resume' | 'providers' | 'local-models' | 'model' | 'terminal' | 'specialists' | 'agents' | 'assistants';
+/** `keyBox`: open the OpenRouter key box too ("Paste a new key").
+ *  @public (app-channel-types.ts and preload.ts, by import()) */
+export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean; assistant?: string };
+/** What main forwards to the main window for `show`. */
+export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; assistant?: string; sessionId: string | null };
 
 /** @public (backend-contract.ts, by import()) */
 export interface BuddyApi {
@@ -977,7 +1065,8 @@ export interface BuddyApi {
   onAttentionSummary(cb: (summary: AttentionSummary) => void): () => void;
   // Main hides, captures, restores and pushes the PNG path on BUDDY_ATTACH_FILE.
   captureDesktop(): Promise<string | null>;
-  onAttachFile(cb: (filePath: string) => void): () => void;
+  /** Null: the capture failed. */
+  onAttachFile(cb: (filePath: string | null) => void): () => void;
   // ── Buddy upgrades (action bar, dismiss, dock/peek) ──
   /** Fire-and-forget: mascot renderer signals drag release (edge-snap check). */
   dragEnded(): void;
@@ -986,7 +1075,7 @@ export interface BuddyApi {
    *  through to whatever is behind (Windows/macOS). */
   mascotHit(over: boolean): void;
   /** Restore + focus main; a buddy resume is re-resolved through main's admission flow. */
-  openMain(request?: { resume: string }): Promise<void>;
+  openMain(request?: BuddyOpenMainRequest): Promise<void>;
   /** Hide the buddy for this app run only (preference stays enabled). */
   dismiss(): Promise<void>;
   getStatus(): Promise<{ dismissed: boolean; visible: boolean }>;
@@ -1035,6 +1124,8 @@ export interface SessionMetaResult {
   supported?: boolean;
   /** Why writes are unsupported, from the answering backend; hosts differ. */
   unsupportedReason?: string;
+  /** Unsupported, but the name can still be changed (a terminal's tab). */
+  renamable?: boolean;
   /** Tags/note could NOT be read. WHY separate from `supported`: read as "no note", a later write would replace the
    *  real one. */
   unreadable?: string;
@@ -1069,6 +1160,8 @@ export interface PastSession {
   device?: string;
   /** Project folder not on THIS device: Resume disabled. */
   missingProject?: boolean;
+  /** The chat was written here and its folder has since been moved, renamed or deleted. */
+  folderGone?: boolean;
   /** Folder is here but the transcript has not synced into ~/.claude/projects yet: Resume disabled. */
   notSyncedYet?: boolean;
   /** Model of the last turn, from the store record; pre-fills the resume selector. */
@@ -1077,8 +1170,10 @@ export interface PastSession {
   branch?: string;
   /** When it began (ms), from its Conversation Store record. */
   created?: number;
-  /** Set only by `session:browse` with `includeOpen`: this conversation is open right now (a page's chat list). */
+  /** Set only by `session:browse` with `includeOpen`: this conversation is open right now. */
   open?: boolean;
+  /** With `open`: the id of the chat showing it, to switch to. */
+  openSessionId?: string;
 }
 
 // IPC channel names live in backend-contract.ts.

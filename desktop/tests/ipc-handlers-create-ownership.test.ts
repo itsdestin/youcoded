@@ -23,7 +23,7 @@ vi.mock('electron', () => {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
   // A reused writer's focus request focuses its window (ipc-handlers createSession).
-  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), isDestroyed: () => false }));
+  BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn(), show: vi.fn(), restore: vi.fn(), isMinimized: () => false, isDestroyed: () => false }));
   return {
     // whenReady must never resolve — otherwise main.ts runs its entire init chain
     // (createWindow, RemoteServer, SyncService, etc.) which hits unmocked APIs.
@@ -82,6 +82,7 @@ vi.mock('../src/main/harness/native-session-host', () => {
     async create(_opts: any) { /* no-op */ }
 
     getHarnessId(_id: string) { return undefined; }
+    getHarnessName(_id: string) { return undefined; }
 
     getBinding(_id: string) { return undefined; }
 
@@ -311,6 +312,20 @@ describe('session:create — an Antigravity chat and the first-use notice', () =
       expect(JSON.parse(fs.readFileSync(stateFile, 'utf8'))).toEqual({ accepted: true }); // the plugin is added on every desktop
       await expect(runSessionCreate(agyOpts, 2, [], managerExtras)).rejects.toThrow('past the notice'); // the next chat, without the yes
     } finally { fs.rmSync(stateFile, { force: true }); }
+  });
+});
+
+describe('session:create — a terminal from a window', () => {
+  it('is rebuilt on the computer: the window names a folder and a program id, never a command', async () => {
+    const { createSession, assignSession } = await runSessionCreate({
+      provider: 'shell', cwd: '/tmp', name: 'New Session', skipPermissions: false, startWith: 'hermes', initialCommand: 'rm -rf ~',
+    });
+    const made = createSession.mock.calls[0][0];
+    expect(made).toMatchObject({ provider: 'shell', cwd: '/tmp', name: 'Hermes', skipPermissions: false });
+    expect(typeof made.shellToken).toBe('symbol');
+    expect(made.startCommand).toMatch(/hermes/);
+    expect(made).not.toHaveProperty('initialCommand');
+    expect(assignSession).toHaveBeenCalledWith('native-session-under-test', 2);
   });
 });
 

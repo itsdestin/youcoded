@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import MarkdownContent from './MarkdownContent';
-import { OPEN_LIST_CHUNK_ITEMS } from './markdown-blocks';
+import { OPEN_CHUNK_CHARS, OPEN_LIST_CHUNK_ITEMS } from './markdown-blocks';
 import { SessionRefsEnabled } from './session-refs-context';
 import { tokenDeltas } from '../../../tests/helpers/markdown-stream-corpus';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from '../../../tests/helpers/cpu-budget';
@@ -96,7 +96,8 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
       const bound = (2 * OPEN_LIST_CHUNK_ITEMS + 3) * itemLen;
       expect(Math.max(...short)).toBeLessThanOrEqual(bound);
       expect(Math.max(...long)).toBeLessThanOrEqual(bound);
-      expect(Math.max(...long)).toBeLessThanOrEqual(Math.max(...short) + 2 * itemLen);
+      // A chunk closes on characters too, so where the two lengths leave the newest chunk differs by up to one chunk.
+      expect(Math.max(...long)).toBeLessThanOrEqual(Math.max(...short) + OPEN_CHUNK_CHARS + 2 * itemLen);
     });
 
     it('draws the same page as the whole message after every word, from a short list to a long one', () => {
@@ -278,15 +279,15 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
       });
     });
 
-    it('draws a finished or stopped reply as ONE list, whatever was chunked while it streamed', () => {
+    it('draws a finished or stopped reply as ONE list, without drawing its finished items again', () => {
       const md = listMd(120);
       const live = render(<Bubble md="Here" incremental />);
       live.rerender(<Bubble md={md} incremental />);
-      expect(markdownRenders.some((x) => x.startsWith('- path 100'))).toBe(true);
+      expect(markdownRenders.some((x) => x.startsWith('- path 0:') && !x.includes('path 119'))).toBe(true); // it was chunked
       markdownRenders.length = 0;
       live.rerender(<Bubble md={md} incremental live={false} />);
-      // The end-of-reply cost: the list is drawn once, whole.
-      expect(markdownRenders.some((x) => x.startsWith('- path 0:') && x.includes('path 119'))).toBe(true);
+      // The turn's end keeps the chunks: drawing the list again would replace every element (and drop a selection).
+      expect(markdownRenders.some((x) => x.includes('path 0:'))).toBe(false);
       const whole = render(<MarkdownContent content={md} sessionId="s1" />);
       expect(canonical(live.container)).toBe(canonical(whole.container));
       whole.unmount();

@@ -1,6 +1,6 @@
 import { browserToolOf } from '../../shared/browser-types';
 import { ToolCallState } from '../../shared/types';
-import { toolOutcome } from './tool-outcome';
+import { didNotRun, toolOutcome } from './tool-outcome';
 import { isSessionMessage } from '../components/management-labels';
 import { appToolOf } from './app-tool-words';
 
@@ -14,6 +14,8 @@ interface KindPhrasing {
   active: (count: number) => string;
   /** Every item failed or was refused; only kinds whose done words claim a change need it. */
   notDone?: (count: number) => string;
+  /** Every item was refused before it ran; a failed one of these kinds still ran. */
+  refused?: (count: number) => string;
 }
 
 // Friendly MCP server names; unlisted slugs are title-cased.
@@ -34,10 +36,12 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Bash: {
     done: (n) => (n === 1 ? 'ran a command' : `ran ${n} commands`),
     active: (n) => (n === 1 ? 'running a command' : `running ${n} commands`),
+    refused: (n) => (n === 1 ? "didn't run a command" : `didn't run ${n} commands`),
   },
   Read: {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
+    refused: (n) => (n === 1 ? "didn't read a file" : `didn't read ${n} files`),
   },
   // Antigravity reading its own files: not work on the person's files, so no count.
   [OWN_FILES]: { done: () => 'looked in its own files', active: () => 'looking in its own files' },
@@ -52,6 +56,10 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'writing a file' : `writing ${n} files`),
     notDone: (n) => (n === 1 ? "didn't write a file" : `didn't write ${n} files`),
   },
+  'write-replaced': {
+    done: (n) => (n === 1 ? 'replaced a file' : `replaced ${n} files`),
+    active: (n) => (n === 1 ? 'replacing a file' : `replacing ${n} files`),
+  },
   Edit: {
     done: (n) => (n === 1 ? 'edited a file' : `edited ${n} files`),
     active: (n) => (n === 1 ? 'editing a file' : `editing ${n} files`),
@@ -60,26 +68,36 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   Grep: {
     done: (n) => (n === 1 ? 'searched the code' : `ran ${n} code searches`),
     active: (n) => (n === 1 ? 'searching the code' : `running ${n} code searches`),
+    refused: () => "didn't search the code",
   },
   Glob: {
     done: (n) => (n === 1 ? 'looked for files' : `ran ${n} file searches`),
     active: (n) => (n === 1 ? 'looking for files' : `running ${n} file searches`),
+    refused: () => "didn't look for files",
   },
   WebSearch: {
     done: (n) => (n === 1 ? 'searched the web' : `ran ${n} web searches`),
     active: (n) => (n === 1 ? 'searching the web' : `running ${n} web searches`),
+    refused: () => "didn't search the web",
+    notDone: (n) => (n === 1 ? "couldn't search the web" : `couldn't run ${n} web searches`),
   },
   WebFetch: {
     done: (n) => (n === 1 ? 'opened a webpage' : `opened ${n} webpages`),
     active: (n) => (n === 1 ? 'opening a webpage' : `opening ${n} webpages`),
+    refused: (n) => (n === 1 ? "didn't open a webpage" : `didn't open ${n} webpages`),
   },
   Task: {
     done: (n) => (n === 1 ? 'brought in a specialist' : `brought in ${n} specialists`),
     active: (n) => (n === 1 ? 'bringing in a specialist' : `bringing in ${n} specialists`),
+    refused: (n) => (n === 1 ? "didn't bring in a specialist" : `didn't bring in ${n} specialists`),
+  },
+  AskAgent: {
+    done: (n) => (n === 1 ? 'asked another agent' : `asked other agents ${n} times`),
+    active: (n) => (n === 1 ? 'asking another agent' : `asking other agents ${n} times`),
   },
   Agent: {
-    done: (n) => (n === 1 ? 'ran a sub-agent' : `ran ${n} sub-agents`),
-    active: (n) => (n === 1 ? 'running a sub-agent' : `running ${n} sub-agents`),
+    done: (n) => (n === 1 ? 'ran a specialist' : `ran ${n} specialists`),
+    active: (n) => (n === 1 ? 'running a specialist' : `running ${n} specialists`),
   },
   // Managing helpers and background work: a status check or note must not read as a hire.
   'specialist-check': {
@@ -104,8 +122,8 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'stopping a specialist' : `stopping ${n} specialists`),
   },
   'helper-message': {
-    done: (n) => (n === 1 ? 'sent a note to a sub-agent' : `sent ${n} notes to sub-agents`),
-    active: (n) => (n === 1 ? 'sending a note to a sub-agent' : `sending ${n} notes to sub-agents`),
+    done: (n) => (n === 1 ? 'sent a note to a specialist' : `sent ${n} notes to specialists`),
+    active: (n) => (n === 1 ? 'sending a note to a specialist' : `sending ${n} notes to specialists`),
   },
   'session-message': {
     done: (n) => (n === 1 ? 'messaged another session' : `sent ${n} messages to other sessions`),
@@ -124,8 +142,8 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     active: (n) => (n === 1 ? 'stopping a background task' : `stopping ${n} background tasks`),
   },
   Monitor: {
-    done: (n) => (n === 1 ? 'ran a watcher' : `ran ${n} watchers`),
-    active: (n) => (n === 1 ? 'running a watcher' : `running ${n} watchers`),
+    done: (n) => (n === 1 ? 'watched for something' : `watched for ${n} things`),
+    active: (n) => (n === 1 ? 'watching for something' : `watching for ${n} things`),
   },
   ScheduleWakeup: {
     done: () => 'set a time to check back',
@@ -163,11 +181,30 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'worked on comments' : `worked on comments ${n} times`),
     active: () => 'working on comments',
   },
-  pages: {
-    done: (n) => (n === 1 ? 'used your pages' : `used your pages ${n} times`),
-    active: () => 'using your pages',
+  // The page tools say what they did to a page, not "used your pages": in a page's own chat that line is
+  // the record of the change.
+  'pages:ReadPageData': {
+    done: (n) => (n === 1 ? "read the page's information" : `read the page's information ${n} times`),
+    active: () => "reading the page's information",
+  },
+  'pages:UpdatePageData': {
+    done: (n) => (n === 1 ? "changed the page's information" : `changed the page's information ${n} times`),
+    active: () => "changing the page's information",
+  },
+  'pages:ListPages': {
+    done: () => 'looked at your pages',
+    active: () => 'looking at your pages',
+  },
+  'pages:ProposeAutomation': {
+    done: (n) => (n === 1 ? 'drafted an automation' : `drafted ${n} automations`),
+    active: (n) => (n === 1 ? 'drafting an automation' : `drafting ${n} automations`),
   },
 };
+
+/** Which phrase bucket one of YouCoded's own tools falls in: comments share one, each page tool has its own. */
+function appKindKey(own: NonNullable<ReturnType<typeof appToolOf>>): string {
+  return own.kind === 'pages' ? `pages:${own.bare}` : own.kind;
+}
 
 function mcpPhrasing(server: string): KindPhrasing {
   const name = FRIENDLY_MCP_SERVER[server] ?? (server ? titleCaseServer(server) : 'a tool');
@@ -187,15 +224,58 @@ function kindKey(toolName: string): string {
   if (toolName === 'max_steps' || toolName === 'doom_loop') return 'checkin';
   if (browserToolOf(toolName)) return 'browser';
   const own = appToolOf(toolName);
-  if (own) return own.kind;
+  if (own) return appKindKey(own);
   if (toolName.startsWith('mcp__')) return `mcp:${toolName.slice(5).split('__')[0] || ''}`;
   return toolName;
 }
 
+/** Whether a finished Write made a new file or replaced one. Only the result says (Claude Code's and the
+ *  native Write tool's wordings); null for anything else, so it is never guessed as new. */
+export function writeOutcome(response: string | undefined): 'created' | 'replaced' | null {
+  const r = (response ?? '').trimStart();
+  if (/^File created successfully\b/.test(r) || /^Created\s/.test(r)) return 'created';
+  if (/^The file .* has been (?:updated|overwritten)\b/s.test(r) || /^Overwrote\s/.test(r)) return 'replaced';
+  return null;
+}
+
 /** Was the write allowed to replace or append? Then not "created" (only Antigravity says). */
-export function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
+function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
   const others = input?.otherArguments as Record<string, unknown> | undefined;
   return others?.Overwrite === true || others?.Append === true;
+}
+
+/** The phrase bucket for a Write: the result says when it replaced a file; before that only the input can hint. */
+export function writeKindKey(t: Pick<ToolCallState, 'input' | 'response' | 'status'>): 'Write' | 'write-over' | 'write-replaced' {
+  const outcome = t.status === 'complete' ? writeOutcome(t.response) : null;
+  if (outcome) return outcome === 'replaced' ? 'write-replaced' : 'Write';
+  return mayReplaceFile(t.input) ? 'write-over' : 'Write';
+}
+
+// The two notices the native engine writes on a cut result (tool-result-room.ts, truncate.ts composeNotice).
+const ROOM_CUT_RE = /\n\[(?:truncated — [\d,]+ (?:more characters|characters from the middle) were dropped|output truncated: showing )/;
+const MORE_LEFT_RE = /\n\[showing (?:\d+ of \d+ chars, and )?\d+ of \d+ (?:pages|lines) — [^\n]*\]\s*$/;
+
+type ReadCall = Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>;
+
+/**
+ * Did this Read hand the assistant only part of the file? Cut to fit the model counts always. A first page-sized
+ * answer counts when nobody asked for a range and no later call in `others` went on to read more of the file.
+ */
+export function isPartialRead(t: ReadCall, others: readonly ReadCall[] = []): boolean {
+  if (t.toolName !== 'Read' || t.status !== 'complete' || typeof t.response !== 'string') return false;
+  if (ROOM_CUT_RE.test(t.response)) return true;
+  const ranged = (i: Record<string, unknown> | undefined) => i?.offset != null || i?.limit != null || i?.pages != null;
+  if (ranged(t.input) || !MORE_LEFT_RE.test(t.response)) return false;
+  return !others.slice(others.indexOf(t) + 1).some((o) => o.toolName === 'Read' && o.input?.file_path === t.input?.file_path && ranged(o.input));
+}
+
+/** "read 3 files", "read part of 7 files", "read 12 files, 7 only in part". */
+function readDone(items: ToolCallState[], all: ToolCallState[]): string {
+  const part = items.filter((t) => isPartialRead(t, all)).length;
+  const n = items.length;
+  if (part === 0) return KIND_TABLE.Read.done(n);
+  if (part === n) return n === 1 ? 'read part of a file' : `read part of ${n} files`;
+  return `${KIND_TABLE.Read.done(n)}, ${part} only in part`;
 }
 
 /** A CALL's bucket: Task is a hire only with no `task_id` and not `list`; otherwise its
@@ -203,7 +283,8 @@ export function mayReplaceFile(input: Record<string, unknown> | undefined): bool
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
   // A message to another session is not a sub-agent note.
   if (isSessionMessage(t)) return 'session-message';
-  if (t.toolName === 'Write' && mayReplaceFile(t.input)) return 'write-over';
+  if (t.toolName === 'Write') return writeKindKey(t);
+  if (t.toolName === 'MakeDocument') return 'Write';
   if (t.toolName !== 'Task') return kindKey(t.toolName);
   const input = t.input ?? {};
   if (input.list === true && !input.task_id) return 'specialist-check';
@@ -217,7 +298,7 @@ function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 
 function phrasingFor(toolName: string, key = kindKey(toolName)): KindPhrasing {
   if (browserToolOf(toolName)) return KIND_TABLE.browser;
   const own = appToolOf(toolName);
-  if (own) return KIND_TABLE[own.kind];
+  if (own) return KIND_TABLE[appKindKey(own)];
   if (toolName.startsWith('mcp__')) return mcpPhrasing(toolName.slice(5).split('__')[0] || '');
   return (
     KIND_TABLE[key] ??
@@ -235,6 +316,21 @@ function joinWithAnd(parts: string[]): string {
 
 function capitalize(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+/** A single card's words for a call that was refused before it ran. */
+export function toolRefusedLabel(toolName: string): string {
+  const phrasing = phrasingFor(toolName);
+  return capitalize((phrasing.refused ?? phrasing.notDone)?.(1) ?? "didn't run");
+}
+
+/** Did this call never happen? A file change that failed or was cut off did not; neither did a hire stopped before
+ *  any helper existed. A stopped command may have run part way. */
+function didNotHappen(t: ToolCallState, phrasing: KindPhrasing, key: string): boolean {
+  if (didNotRun(t)) return true;
+  const outcome = toolOutcome(t);
+  if (phrasing.notDone) return outcome === 'failed' || outcome === 'stopped';
+  return key === 'Task' && outcome === 'stopped' && !t.specialistRun;
 }
 
 /** The group's verb for a single card ("Ran a command" / "Running a command"); the detail
@@ -290,10 +386,12 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const namedPhrase = namedKinds.map((k) => {
     const items = buckets.get(k)!;
     const phrasing = phrasingFor(items[0].toolName, k);
-    if (!phrasing.notDone) return phrasing.done(items.length);
-    // A file kind counts only what went through.
-    const through = items.filter((t) => toolOutcome(t) !== 'failed').length;
-    return through ? phrasing.done(through) : phrasing.notDone(items.length);
+    const done = (ran: ToolCallState[]) => (k === 'Read' ? readDone(ran, tools) : phrasing.done(ran.length));
+    const none = phrasing.refused ?? phrasing.notDone;
+    if (!none) return done(items);
+    // Counts only what happened.
+    const through = items.filter((t) => !didNotHappen(t, phrasing, k));
+    return through.length ? done(through) : none(items.length);
   });
   const lead = capitalize(joinWithAnd(namedPhrase)) || 'Did some work';
   return restKinds.length > 0 ? `${lead} (+${restKinds.length} more)` : lead;

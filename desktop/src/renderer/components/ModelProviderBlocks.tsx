@@ -8,15 +8,19 @@ import { OPENROUTER_CREDITS_URL, type OpenRouterSignInStatus, type ProviderHealt
 import { chatGptPlanLabel, type ChatGptAccountStatus } from '../../shared/chatgpt-types';
 import { claudePlanLabel } from '../../shared/claude-account-types';
 import { useClaudeStatus } from './model/availability';
+import { useClaudeInstall } from '../hooks/useClaudeInstall';
 import { AnchorTip, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, ErrorState, FieldError, InputGroup, OneJobCard, OneJobHint, OneJobLabel, OneJobText, TextInput } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import BrailleSpinner from './BrailleSpinner';
 import { PlanWindows, type PlanUsage } from './plan-windows';
 import { invalidateProviderTypeCache } from '../hooks/use-provider-type';
 import { getCapabilities } from '../platform';
-import { startSignIn, cancelSignIn, resetSignIn, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
+import { startSignIn, cancelSignIn, releaseSignIn, useSignInReleased, markSignedIn, resetSignIn, forgetSignInTrouble, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { useUsageAccounts } from './usage/usage-live';
+import { ChatGptExtras, UsageLine } from './usage/ChatGptExtras';
+import { useUnsavedText } from './assistant-settings/unsaved-text';
 
 // The provider cards of Settings → Assistant settings; assistant-settings/ gives each its own page.
 
@@ -31,7 +35,7 @@ export function ProviderRow({ title, info, status, detail, notice, action, accou
   status?: React.ReactNode;
   /** A problem is ONE notice box across the card's foot, fix buttons inside; the top-right buttons
    *  step aside while it shows. */
-  notice?: { tone: 'warning' | 'danger'; text: React.ReactNode; actions?: React.ReactNode } | null;
+  notice?: ProviderNotice;
   /** Second line under the status; 'bad' for a reason the user must read. */
   detail?: { text: React.ReactNode; tone?: 'muted' | 'bad' } | null;
   action?: React.ReactNode;
@@ -73,7 +77,7 @@ export function ProviderRow({ title, info, status, detail, notice, action, accou
       )}
       {notice && (
         <div className="mt-2">
-          <Callout tone={notice.tone} actions={notice.actions} compact>{notice.text}</Callout>
+          <Callout tone={notice.tone} actions={notice.actions} details={notice.details} compact>{notice.text}</Callout>
         </div>
       )}
       {children && <div className="mt-2.5">{children}</div>}
@@ -103,14 +107,15 @@ function endsLabel(iso: string): string | null {
 
 /** Sign-in notice for a provider card: same words and buttons as the chat's (SignInNotices.tsx).
  *  Null when there is nothing to say. */
-export function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSignInPhase>['phase'], expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
+export function signInNotice(provider: SignInProvider, signIn: ReturnType<typeof useSignInPhase>, expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
+  const { phase } = signIn;
   const again = () => void startSignIn(provider);
   // While waiting, the status line says so; nothing has gone wrong.
   if (phase === 'checking' || phase === 'waiting') return null;
   // Red like the other sign-in notices.
   if (phase === 'offline') return { tone: 'danger', text: 'No internet connection. Connect, then try again.', actions: <Button size="sm" onClick={again}>Try again</Button> };
   // Same words as the chat's sign-in card.
-  if (phase === 'failed') return { tone: 'danger', text: 'Signing in failed.', actions: <Button size="sm" onClick={again}>Try again</Button> };
+  if (signIn.phase === 'failed') return { tone: 'danger', text: 'Signing in failed.', details: signIn.message, actions: <Button size="sm" onClick={again}>Try again</Button> };
   if (!expired || phase === 'signed-in') return null;
   // A connected phone or browser cannot start the sign-in.
   if (!canSignIn) return { tone: 'danger', text: `${expiredText} Sign in again from your host computer.` };
@@ -118,7 +123,7 @@ export function signInNotice(provider: SignInProvider, phase: ReturnType<typeof 
   return { tone: 'danger', text: expiredText, actions: <Button size="sm" onClick={again}>Sign in</Button> };
 }
 
-type ProviderNotice = { tone: 'warning' | 'danger'; text: React.ReactNode; actions?: React.ReactNode } | null;
+type ProviderNotice = { tone: 'warning' | 'danger'; text: React.ReactNode; details?: string; actions?: React.ReactNode } | null;
 
 // ── 1. Claude Code ───────────────────────────────────────────────────────────
 
@@ -136,26 +141,15 @@ export function ClaudeCodeBlock({
   // Forget an old outcome so a NEW expiry shows its notice.
   useEffect(() => { resetSignIn('claude'); }, []);
   // Shared flow with the chat's card.
-  const signInPhase = useSignInPhase('claude').phase;
+  const signIn = useSignInPhase('claude');
+  const signInPhase = signIn.phase;
   useEffect(() => { if (signInPhase === 'signed-in') refresh(); }, [signInPhase, refresh]);
   const canSignIn = getCapabilities().openExternal;
 
   const signedIn = status?.state === 'signed-in';
   const expired = status?.state === 'signed-in' && status.expired === true;
   // Claude Code installs only when chosen, so a missing install is fixed here.
-  const [installing, setInstalling] = useState(false);
-  // The installer's own words on failure (docs/error-message-standards.md).
-  const [installError, setInstallError] = useState<string | null>(null);
-  const installClaudeCode = async () => {
-    setInstalling(true);
-    setInstallError(null);
-    try {
-      const result = await window.claude?.claudeCode?.install?.();
-      if (result && result.success === false) setInstallError(result.error ?? 'Claude Code could not be installed.');
-    } catch (e) {
-      setInstallError(e instanceof Error ? e.message : 'Claude Code could not be installed.');
-    } finally { setInstalling(false); refresh(); }
-  };
+  const { installing, error: installError, install: installClaudeCode } = useClaudeInstall(refresh);
 
   // Same shape as the ChatGPT card: word status line (no glyphs), detail line, one action.
   let line: React.ReactNode = 'Checking…';
@@ -169,7 +163,7 @@ export function ClaudeCodeBlock({
       : status.email ? `Signed in as ${status.email}` : 'Signed in with your Claude account';
     // When the sign-in ends, per Claude Code itself; a quiet line until it runs out.
     const ends = !expired && status.expiresAt ? endsLabel(status.expiresAt) : null;
-    detail = status.apiKey ? { text: 'Billed per token — no plan limits.' }
+    detail = status.apiKey ? { text: 'You pay for what you use — no plan limits.' }
       : expired ? null
       : { text: ends ? `${claudePlanLabel(status.plan)}. Sign-in expires ${ends}.` : claudePlanLabel(status.plan) };
   } else if (status?.state === 'signed-out') {
@@ -180,9 +174,7 @@ export function ClaudeCodeBlock({
     line = installing ? 'Installing Claude Code…' : 'Claude Code is not installed';
     detail = installing
       ? { text: 'Then you can sign in with your Claude plan.' }
-      : installError
-        ? { text: installError, tone: 'bad' }
-        : { text: 'Install it to use Claude models.' };
+      : installError ? null : { text: 'Install it to use Claude models.' };
   } else if (status?.state === 'not-possible') {
     // iPhone cannot run Claude Code: nothing to install or sign in to.
     line = 'Runs on a computer';
@@ -197,6 +189,13 @@ export function ClaudeCodeBlock({
     line = <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Waiting for the browser…</span>;
     detail = null;
   }
+  // A slow sign-in check reads 'unknown' and nothing re-asks by itself: read again on coming back.
+  const unknown = status?.state === 'unknown';
+  useEffect(() => {
+    if (!unknown) return;
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [unknown, refresh]);
   const claudeUsage = useClaudePlanUsage();
   const [signOutOpen, setSignOutOpen] = useState(false);
   // photo-only build: the mock defaults to signed-in, so Sign out is reachable.
@@ -225,7 +224,7 @@ export function ClaudeCodeBlock({
         status={line}
         detail={detail}
         // Expired or in-progress sign-in: one notice with its fix inside.
-        notice={signInNotice('claude', signInPhase, expired, canSignIn, 'Your Claude sign-in has expired.')}
+        notice={signInNotice('claude', signIn, expired, canSignIn, 'Your Claude sign-in has expired.')}
         account={signedIn ? 'https://claude.ai/settings/usage' : undefined}
         action={
           <>
@@ -247,7 +246,10 @@ export function ClaudeCodeBlock({
             {status?.state === 'signed-out' && canSignIn && signInPhase === 'idle' && (
               <Button size="sm" onClick={() => void startSignIn('claude')}>Sign in</Button>
             )}
-            {status?.state === 'not-installed' && (
+            {unknown && signInPhase === 'idle' && (
+              <Button variant="secondary" size="sm" onClick={refresh}>Check again</Button>
+            )}
+            {status?.state === 'not-installed' && !installError && (
               <Button variant="secondary" size="sm" onClick={installClaudeCode} disabled={installing}>
                 {installing ? 'Installing…' : 'Install Claude Code'}
               </Button>
@@ -255,6 +257,9 @@ export function ClaudeCodeBlock({
           </>
         }
       >
+        {status?.state === 'not-installed' && installError && (
+          <ErrorState variant="inline" message={installError.message} details={installError.details} onRetry={() => void installClaudeCode()} />
+        )}
         {/* API-key logins have no windows. */}
         {status?.state === 'signed-in' && !status.apiKey && <PlanWindows usage={claudeUsage} />}
       </ProviderRow>
@@ -297,20 +302,31 @@ export function ChatGptBlock() {
   const supported = window.claude?.chatgpt?.supported === true;
   // OAuth needs a browser on the backend's device; remote clients can't.
   const canSignIn = getCapabilities().openExternal;
-  const signInPhase = useSignInPhase('chatgpt').phase;
+  const signIn = useSignInPhase('chatgpt');
+  const signInPhase = signIn.phase;
   useEffect(() => { resetSignIn('chatgpt'); }, []); // a new expiry must not hide behind an old outcome
+  const extras = useUsageAccounts()?.chatgpt; // a model's own limit and extra credits (computer only)
   const [status, setStatus] = useState<ChatGptAccountStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try { setStatus(await chatGptApi().status()); }
-    catch (e) { setNote(e instanceof Error ? e.message : 'Could not read the ChatGPT sign-in state.'); }
+    catch (e) { setNote(plainMessage(e, 'Could not read the ChatGPT sign-in state.')); }
   }, []);
-  // Re-read after a sign-in through the shared flow.
-  useEffect(() => { if (signInPhase === 'signed-in') void refresh(); }, [signInPhase, refresh]);
+  // Read on mount and on every step of the shared sign-in (here or in chat).
   // Gated: a switched-off build must not call this IPC (plan-windows-other.test).
-  useEffect(() => { if (!supported) return; void refresh(); }, [refresh, supported]);
+  useEffect(() => { if (!supported) return; void refresh(); }, [refresh, supported, signInPhase]);
+
+  // Main's round starts a moment after the press, so the shared phase counts too.
+  const released = useSignInReleased('chatgpt');
+  const roundOpen = status?.state === 'waiting';
+  const waiting = !released && (roundOpen
+    || ((signInPhase === 'checking' || signInPhase === 'waiting') && status?.state !== 'signed-in' && status?.state !== 'blocked'));
+  // What the card draws: a round the person came back from reads as not signed in.
+  const view: ChatGptAccountStatus | null = released && roundOpen ? { state: 'signed-out' } : status;
+  // It can still finish in the browser; then the chat's card hears of it too.
+  useEffect(() => { if (released && status?.state === 'signed-in') markSignedIn('chatgpt'); }, [released, status?.state]);
 
   // A state change alters which provider rows exist; drop the cached copy
   // (hooks/use-provider-type.ts) so new sessions get plan chips. First read skipped.
@@ -323,15 +339,16 @@ export function ChatGptBlock() {
 
   // Poll while the browser is open: nothing else reports completion.
   useEffect(() => {
-    if (status?.state !== 'waiting') return;
+    if (!waiting && !roundOpen) return;
     const t = setInterval(() => { void refresh(); }, 1000);
     return () => clearInterval(t);
-  }, [status?.state, refresh]);
+  }, [waiting, roundOpen, refresh]);
 
-  // Backing out in the browser sends nothing, so on return to the app cancel a sign-in that
-  // hasn't landed. The 8s floor and 2.5s grace protect a quick alt-tab.
+  // Backing out in the browser sends nothing, so on return to the app stop waiting on a sign-in that
+  // hasn't landed. Not cancelled: the person may only have come to fetch a password or a code, and
+  // cancelling closes the browser's way back. The 8s floor and 2.5s grace protect a quick alt-tab.
   useEffect(() => {
-    if (status?.state !== 'waiting') return;
+    if (!waiting) return;
     const since = Date.now();
     let grace: ReturnType<typeof setTimeout> | undefined;
     const onBack = () => {
@@ -340,7 +357,8 @@ export function ChatGptBlock() {
       grace = setTimeout(async () => {
         try {
           const now = await chatGptApi().status();
-          if (now.state === 'waiting') await chatGptApi().cancelSignIn();
+          // The shared store's, or the chat's card would keep spinning.
+          if (now.state === 'waiting') releaseSignIn('chatgpt');
         } catch { /* the 1s poll shows the truth */ }
         void refresh();
       }, 2500);
@@ -352,7 +370,7 @@ export function ChatGptBlock() {
       window.removeEventListener('focus', onBack);
       document.removeEventListener('visibilitychange', onBack);
     };
-  }, [status?.state, refresh]);
+  }, [waiting, refresh]);
 
   const run = async (verb: () => Promise<boolean>, failText: string) => {
     setBusy(true);
@@ -360,63 +378,78 @@ export function ChatGptBlock() {
     try {
       const ok = await verb();
       if (!ok) setNote(failText);
+      // Sign out is the only verb here: a kept 'signed-in' outcome would leave the card with no Sign in button.
+      else resetSignIn('chatgpt');
       await refresh();
       // A sign-out can leave the same state but still change main's rows.
       invalidateProviderTypeCache();
     } catch (e) {
-      setNote(e instanceof Error ? e.message : failText);
+      setNote(plainMessage(e, failText));
     } finally {
       setBusy(false);
     }
+  };
+
+  // The plan's list is otherwise re-read hourly, so a just-upgraded plan needs a way to ask.
+  // Hidden where the bridge cannot do it (an older paired computer): never a dead button.
+  const [checkingModels, setCheckingModels] = useState(false);
+  const [refreshUnsupported, setRefreshUnsupported] = useState(false);
+  const canRefresh = !refreshUnsupported && typeof window.claude?.providers?.refreshCatalog === 'function';
+  const checkModels = async () => {
+    setCheckingModels(true);
+    setNote(null);
+    try { await window.claude.providers.refreshCatalog(); }
+    catch (e) {
+      if ((e as { code?: unknown } | null)?.code === 'REMOTE_UNSUPPORTED') setRefreshUnsupported(true);
+      else setNote(plainMessage(e, 'Could not check for new models.'));
+    } finally { setCheckingModels(false); }
   };
 
   // Word status line (no glyphs), plus a detail line where needed.
   let line: React.ReactNode = 'Checking…';
   let detail: { text: React.ReactNode; tone?: 'muted' | 'bad' } | null = null;
   // The official sign-in route can't read plan name or usage.
-  const official = status?.state === 'signed-in' && status.route === 'official';
-  if (status?.state === 'signed-in') {
+  const official = view?.state === 'signed-in' && view.route === 'official';
+  if (view?.state === 'signed-in') {
     // Email and plan on separate lines: together they wrap beside the button.
-    line = `Signed in as ${status.email}`;
+    line = `Signed in as ${view.email}`;
     // Official route: no plan line and nothing in its place.
-    detail = official ? null : { text: chatGptPlanLabel(status.plan) };
-  } else if (status?.state === 'waiting') {
-    line = (
-      <span className="inline-flex items-center gap-1.5">
-        <BrailleSpinner size="sm" />
-        Waiting for the browser…
-      </span>
-    );
-  } else if (status?.state === 'blocked') {
+    detail = official ? null : { text: chatGptPlanLabel(view.plan) };
+  } else if (view?.state === 'blocked') {
     // OpenAI's words verbatim.
-    line = `Signed in as ${status.email}`;
-    detail = { text: status.reason, tone: 'bad' };
-  } else if (status?.state === 'signed-out' && status.expired) {
+    line = `Signed in as ${view.email}`;
+    detail = { text: view.reason, tone: 'bad' };
+  } else if (view?.state === 'signed-out' && view.expired) {
     // Refused renewal reads as expired, not never signed in.
     line = 'Sign-in expired';
-  } else if (status?.state === 'signed-out' && status.reauth) {
+  } else if (view?.state === 'signed-out' && view.reauth) {
     // A sign-in made the old way is asked for once more.
     line = 'Sign in again';
     detail = { text: 'ChatGPT sign-in has changed. Sign in once more to keep using your plan here.' };
-  } else if (status?.state === 'signed-out') {
+  } else if (view?.state === 'signed-out') {
     line = 'Not signed in';
     detail = { text: "Your plan's models, in YouCoded's assistant." };
   }
 
+  if (waiting) {
+    line = <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Waiting for the browser…</span>;
+    detail = null;
+  }
+
   // One action per state: sign-in is primary, the rest outline.
-  const action = status?.state === 'waiting' ? (
-    <Button variant="secondary" size="sm" disabled={busy}
-      onClick={() => void run(() => chatGptApi().cancelSignIn(), 'Could not cancel the sign-in.')}>
+  const action = waiting ? (
+    // The store's cancel also tells main; the next poll reads the result.
+    <Button variant="secondary" size="sm" onClick={() => cancelSignIn('chatgpt')}>
       Cancel
     </Button>
-  ) : status?.state === 'signed-in' || status?.state === 'blocked' ? (
+  ) : view?.state === 'signed-in' || view?.state === 'blocked' ? (
     <Button variant="secondary" size="sm" disabled={busy}
       onClick={() => void run(() => chatGptApi().signOut(), 'Could not sign out.')}>
       Sign out
     </Button>
-  ) : canSignIn && !(status?.state === 'signed-out' && status.expired) && signInPhase === 'idle' ? (
+  ) : canSignIn && !(view?.state === 'signed-out' && view.expired) && signInPhase === 'idle' ? (
     // The shared flow checks the connection before opening the browser.
-    <Button size="sm" disabled={busy || !status} onClick={() => void startSignIn('chatgpt')}>
+    <Button size="sm" disabled={busy || !view} onClick={() => void startSignIn('chatgpt')}>
       Sign in with ChatGPT
     </Button>
   ) : null;
@@ -463,17 +496,33 @@ export function ChatGptBlock() {
         }}
         status={line}
         // Blocked: reason and Sign out in one danger box.
-        detail={note ? { text: note, tone: 'bad' } : status?.state === 'blocked' ? null : detail}
+        detail={note ? { text: note, tone: 'bad' } : view?.state === 'blocked' ? null : detail}
         // No button inside the box (it doubled its height); Sign out stays at the top.
-        notice={status?.state === 'blocked' && !note ? { tone: 'danger', text: status.reason }
-          : signInNotice('chatgpt', signInPhase, status?.state === 'signed-out' && status.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
-            ?? (status?.state === 'signed-out' && !canSignIn ? { tone: 'warning', text: 'To connect ChatGPT, sign in on the host device.' } : null)}
+        notice={view?.state === 'blocked' && !note ? { tone: 'danger', text: view.reason }
+          : signInNotice('chatgpt', signIn, view?.state === 'signed-out' && view.expired === true, canSignIn, 'Your ChatGPT sign-in has expired.')
+            ?? (view?.state === 'signed-out' && !canSignIn ? { tone: 'warning', text: 'To connect ChatGPT, sign in on the host device.' } : null)}
         // My account stays; Manage usage lives only on the limit message.
-        account={status?.state === 'signed-in' || status?.state === 'blocked' ? 'https://chatgpt.com/#settings/Account' : undefined}
+        account={view?.state === 'signed-in' || view?.state === 'blocked' ? 'https://chatgpt.com/#settings/Account' : undefined}
         action={action}
       >
         {/* No bars on the official route; an empty component would leave a blank strip. */}
-        {status?.state === 'signed-in' && !official && <PlanWindows usage={status.usage} />}
+        {view?.state === 'signed-in' && (!official || canRefresh) && (
+          <div className="space-y-2">
+            {!official && (
+              <>
+                <PlanWindows usage={view.usage} />
+                <ChatGptExtras extras={extras} />
+              </>
+            )}
+            {canRefresh && (
+              <div className="flex justify-end">
+                <Button variant="secondary" size="sm" disabled={checkingModels} onClick={() => void checkModels()}>
+                  {checkingModels ? 'Checking for new models…' : 'Check for new models'}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </ProviderRow>
     </>
   );
@@ -547,8 +596,9 @@ function openRouterSignInApi(): {
 
 export function OpenRouterBlock() {
   useScreenOpen('settings/assistant/cloud/openrouter', () => {}); // photo-only build: the card is on the Cloud page already
-  // Builtin provider id 'openrouter'. undefined = loading, null = not found.
+  // Builtin provider id 'openrouter'. undefined = not read yet, null = not found.
   const [openrouter, setOpenrouter] = useState<ProviderStatus | null | undefined>(undefined);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   // photo-only build: the paste-a-key modal.
   useScreenOpen('settings/assistant/cloud/openrouter/key', () => setConnectOpen(true));
@@ -565,8 +615,10 @@ export function OpenRouterBlock() {
     try {
       const list = await window.claude.providers.list() as ProviderStatus[];
       setOpenrouter(list.find((p) => p.id === 'openrouter' || p.type === 'openrouter') ?? null);
+      setLoadFailed(false);
     } catch {
-      setOpenrouter(null);
+      // Keep the last row. With none, say the read failed: "Not connected" would be a guess.
+      setLoadFailed(true);
     }
   }, []);
   // Opening the page checks the key (no credit spent), so no Test button is needed.
@@ -581,15 +633,21 @@ export function OpenRouterBlock() {
     })();
   }, [refresh]);
 
+  // The sign-in is the shared store's (one with the chat's card, so Cancel here ends it there too).
+  // Main's status is also read, for a round opened elsewhere and for why the last one failed.
+  const shared = useSignInPhase('openrouter');
+  useEffect(() => { forgetSignInTrouble('openrouter'); }, []);
   const readSignIn = useCallback(async () => {
     try { setSignIn(await openRouterSignInApi()!.status()); } catch { /* keep the last state */ }
   }, []);
-  useEffect(() => { if (signInSupported) void readSignIn(); }, [signInSupported, readSignIn]);
+  useEffect(() => { if (signInSupported) void readSignIn(); }, [signInSupported, readSignIn, shared.phase]);
+  const waiting = shared.phase === 'checking' || shared.phase === 'waiting' || signIn.state === 'waiting';
   // Poll while the browser is open; afterwards re-read the row and drop cached provider types.
   const wasWaiting = useRef(false);
   useEffect(() => {
-    if (signIn.state === 'waiting') {
+    if (waiting) {
       wasWaiting.current = true;
+      if (!signInSupported) return;
       const t = setInterval(() => { void readSignIn(); }, 1000);
       return () => clearInterval(t);
     }
@@ -599,38 +657,23 @@ export function OpenRouterBlock() {
       invalidateProviderTypeCache();
       recheckExpiredSignIns(); // the gear's dot rechecks once sign-in ends
     }
-  }, [signIn.state, readSignIn, refresh]);
+  }, [waiting, signInSupported, readSignIn, refresh]);
 
-  // Offline: say why instead of opening a tab that never loads.
-  const [offline, setOffline] = useState(false);
-  const startSignIn = async () => {
-    try {
-      const net = await window.claude?.network?.check?.();
-      if (net?.online === false) { setOffline(true); return; }
-    } catch { /* a failed check proves nothing — go on */ }
-    setOffline(false);
-    try {
-      await openRouterSignInApi()!.signIn();
-    } catch (e) {
-      setSignIn({ state: 'failed', message: e instanceof Error ? e.message : 'Could not open the sign-in page.' });
-      return;
-    }
-    await readSignIn();
-  };
+  const offline = shared.phase === 'offline';
+  const failure = shared.phase === 'failed' ? shared.message
+    : shared.phase !== 'signed-in' && signIn.state === 'failed' ? signIn.message : null;
+  const signInAgain = () => void startSignIn('openrouter');
   // "Try again" runs the page-open check.
   const retest = async () => {
     try { if (openrouter?.id) await window.claude.providers.test(openrouter.id); } catch { /* the verdict below says what happened */ }
     await refresh();
   };
-  const cancelSignIn = async () => {
-    try { await openRouterSignInApi()!.cancelSignIn(); } catch { /* the poll shows the truth */ }
-    await readSignIn();
-  };
 
+  // Only OpenRouter's own answer for the saved key is ever shown (main/usage-service.ts).
+  const balance = useUsageAccounts()?.openrouter;
   const connected = openrouter?.hasKey === true;
   const words = openRouterKeyWords(openrouter?.health);
-  const waiting = signIn.state === 'waiting';
-
+  const unread = loadFailed && openrouter === undefined;
 
   return (
     <>
@@ -644,13 +687,13 @@ export function OpenRouterBlock() {
             body: (
               <>
                 <p>
-                  OpenRouter is a single gateway to hundreds of AI models — GPT, Gemini, Llama, and many
+                  OpenRouter is one service that reaches hundreds of AI models — GPT, Gemini, Llama, and many
                   more — from different companies.
                 </p>
                 <p>
                   Instead of making a separate account with each one, you get one API key and YouCoded routes
-                  your sessions through it. You pay OpenRouter directly for what you use. You can also add your
-                  own direct provider keys or a custom endpoint below.
+                  your sessions through it. You pay OpenRouter directly for what you use. You can also add keys
+                  from other AI companies, or your own server’s address, below.
                 </p>
                 <p>
                   Signing in makes a key named YouCoded in your OpenRouter account. Signing in again makes a
@@ -664,17 +707,17 @@ export function OpenRouterBlock() {
               <BrailleSpinner size="sm" />
               Waiting for the browser…
             </span>
-          ) : openrouter === undefined ? 'Checking…'
+          ) : unread ? null : openrouter === undefined ? 'Checking…'
             // A key problem is said only in the notice below.
             : connected ? (words.broken || words.unchecked ? null : words.status) : 'Not connected'}
           // No account to visit with a refused key.
           account={connected && !waiting && !words.broken ? OPENROUTER_CREDITS_URL : undefined}
           detail={waiting ? null
-            : signIn.state === 'failed' && signIn.message ? { text: signIn.message, tone: 'bad' }
+            : failure ? { text: failure, tone: 'bad' }
             : null}
           // A broken key is a danger box with the way back in; an unchecked one a warning box.
           notice={offline && !waiting ? { tone: 'danger', text: 'No internet connection. Connect, then try again.',
-              actions: <Button size="sm" onClick={() => void startSignIn()}>Try again</Button> }
+              actions: <Button size="sm" onClick={signInAgain}>Try again</Button> }
             : waiting || !connected || !(words.broken || words.unchecked) || !words.detail ? null : {
             tone: words.broken ? 'danger' : 'warning',
             text: words.detail.text,
@@ -683,11 +726,11 @@ export function OpenRouterBlock() {
               openrouter?.connectedVia === 'key' ? (
                 <Button size="sm" onClick={() => setConnectOpen(true)}>API Key</Button>
               ) : openrouter?.connectedVia === 'browser' ? (
-                <Button size="sm" onClick={() => void startSignIn()}>Sign in with OpenRouter</Button>
+                <Button size="sm" onClick={signInAgain}>Sign in with OpenRouter</Button>
               ) : (
               <>
                 <Button variant="secondary" size="sm" onClick={() => setConnectOpen(true)}>API Key</Button>
-                <Button size="sm" onClick={() => void startSignIn()}>Sign in with OpenRouter</Button>
+                <Button size="sm" onClick={signInAgain}>Sign in with OpenRouter</Button>
               </>
               )
             ) : (
@@ -699,8 +742,8 @@ export function OpenRouterBlock() {
               </>
             ),
           }}
-          action={waiting ? (
-            <Button variant="secondary" size="sm" onClick={() => void cancelSignIn()}>
+          action={unread ? null : waiting ? (
+            <Button variant="secondary" size="sm" onClick={() => cancelSignIn('openrouter')}>
               Cancel
             </Button>
           ) : signInSupported && (!connected || words.broken) ? (
@@ -709,13 +752,13 @@ export function OpenRouterBlock() {
             connected && words.broken && openrouter?.connectedVia === 'key' ? (
               <Button size="sm" onClick={() => setConnectOpen(true)}>API Key</Button>
             ) : connected && words.broken && openrouter?.connectedVia === 'browser' ? (
-              <Button size="sm" onClick={() => void startSignIn()}>Sign in with OpenRouter</Button>
+              <Button size="sm" onClick={signInAgain}>Sign in with OpenRouter</Button>
             ) : (
             <>
               <Button variant="secondary" size="sm" onClick={() => setConnectOpen(true)}>
                 API Key
               </Button>
-              <Button size="sm" onClick={() => void startSignIn()}>
+              <Button size="sm" onClick={signInAgain}>
                 Sign in with OpenRouter
               </Button>
             </>
@@ -730,7 +773,12 @@ export function OpenRouterBlock() {
               Connect to OpenRouter
             </Button>
           )}
-        />
+        >
+          {unread ? <ErrorState variant="inline" message="Couldn't load your OpenRouter connection." onRetry={() => void refresh()} />
+            : connected && !waiting && !words.broken && balance
+              ? <UsageLine label={balance.limitedBy === 'key' ? "Left on this key's limit" : 'Credit left'} value={`$${balance.balanceUsd.toFixed(2)}`} />
+              : null}
+        </ProviderRow>
       </div>
 
       {/* Direct keys and custom endpoints, as same-level cards with no heading. */}
@@ -761,6 +809,9 @@ function ConnectOpenRouterModal({
   const [keyDraft, setKeyDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+  // Cancel, Escape and the close button all unmount this: a check still running then must not save.
+  const closed = useRef(false);
+  useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
 
   const save = async () => {
     const value = keyDraft.trim();
@@ -770,6 +821,7 @@ function ConnectOpenRouterModal({
     try {
       // Check BEFORE saving, so a mistyped replacement can't overwrite a working key.
       const res: any = await window.claude.providers.test(providerId, value);
+      if (closed.current) return;
       if (res?.verdict === 'rejected') {
         setNote({ tone: 'bad', text: res?.message ?? "OpenRouter didn't accept this key." });
         return;
@@ -778,6 +830,7 @@ function ConnectOpenRouterModal({
       await onSaved();
       recheckExpiredSignIns(); // a new key can clear the gear's red dot
       if (res?.ok) {
+        markSignedIn('openrouter');
         setNote({ tone: 'ok', text: res?.message ?? 'Connected.' });
         setKeyDraft('');
         setTimeout(onClose, 700); // brief success flash, then close
@@ -786,7 +839,7 @@ function ConnectOpenRouterModal({
         setNote({ tone: 'bad', text: res?.message ?? "Saved, but OpenRouter couldn't be reached to check it." });
       }
     } catch (e) {
-      setNote({ tone: 'bad', text: e instanceof Error ? e.message : 'Could not save the key.' });
+      setNote({ tone: 'bad', text: plainMessage(e, 'Could not save the key.') });
     } finally {
       setBusy(false);
     }
@@ -875,12 +928,15 @@ export const LOCAL_MODELS_INFO = {
 };
 
 export function LocalModelsBlock() {
+  const [providersChanged, setProvidersChanged] = useState(0);
+  // Check again also re-tests the saved apps below, not only the ones not added yet.
+  const [recheck, setRecheck] = useState(0);
   return (
     <section>
-      <LocalModelsSection />
+      <LocalModelsSection onProvidersChanged={() => setProvidersChanged((n) => n + 1)} onCheckAgain={() => setRecheck((n) => n + 1)} />
       {/* Custom endpoints on this computer (Ollama, LM Studio) file here. */}
       <div className="mt-2">
-        <ProvidersSection embedded="local" />
+        <ProvidersSection embedded="local" reloadKey={providersChanged} recheck={recheck} />
       </div>
     </section>
   );
@@ -894,8 +950,8 @@ type SearchBackendId = 'tavily' | 'exa';
 
 // Why add a key, and the signup URL. No tiers or quotas: they change.
 const SEARCH_BACKEND_META: Record<SearchBackendId, { hint: string; url: string }> = {
-  tavily: { hint: 'Search API tuned for AI — a key makes it the first backend used.', url: 'https://tavily.com' },
-  exa: { hint: 'Neural search for AI — a key upgrades the keyless free tier.', url: 'https://exa.ai' },
+  tavily: { hint: 'Web search made for AI — with a key, it is used first.', url: 'https://tavily.com' },
+  exa: { hint: 'Web search made for AI — works free without a key; a key gets you more.', url: 'https://exa.ai' },
 };
 
 const WEB_SEARCH_INFO = {
@@ -904,11 +960,11 @@ const WEB_SEARCH_INFO = {
     <>
       <p>
         When Claude searches the web, YouCoded runs the search itself — no extra account needed.
-        It works for free out of the box using open search backends.
+        It works right away, for free, using public search services.
       </p>
       <p>
         Adding a free Tavily or Exa API key is optional. It makes web search faster and more
-        reliable, especially when the free backends are busy. Your key is stored encrypted on this
+        reliable, especially when the free services are busy. Your key is stored encrypted on this
         computer and never leaves it.
       </p>
     </>
@@ -921,6 +977,7 @@ export function SearchProvidersBlock() {
   const [editing, setEditing] = useState<SearchBackendId | null>(null);
   // In-flight key text: cleared on save/cancel, never logged, persisted only via search.setKey.
   const [draft, setDraft] = useState('');
+  useUnsavedText(editing !== null && !!draft.trim());
   const [testMsg, setTestMsg] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [busy, setBusy] = useState(false);
 
@@ -930,6 +987,11 @@ export function SearchProvidersBlock() {
     .then((r: Array<{ id: SearchBackendId; label: string; hasKey: boolean }>) => { setRows(r); setLoadError(null); })
     .catch((e: unknown) => setLoadError(plainMessage(e, 'the list did not come back'))), []);
   useEffect(() => { void refresh(); }, [refresh]);
+
+  // Counts saves; Cancel and unmount move it on, so a check they abandoned never saves its key.
+  const attempt = useRef(0);
+  useEffect(() => () => { attempt.current++; }, []);
+  const cancelEdit = () => { attempt.current++; setBusy(false); setEditing(null); setDraft(''); };
 
   const openEditor = (id: SearchBackendId) => {
     setEditing(id);
@@ -942,9 +1004,11 @@ export function SearchProvidersBlock() {
     const key = draft.trim();
     if (!key) return;
     setBusy(true);
+    const mine = ++attempt.current;
     try {
       // The invoke (and setKey) can reject, so catch. Save only if the test passed.
       const res = await window.claude.search.test(id, key) as { ok: boolean; message: string };
+      if (attempt.current !== mine) return;
       if (!res.ok) {
         setTestMsg((m) => ({ ...m, [id]: { ok: false, text: res.message } }));
         return; // keep the input open with the rejection message
@@ -956,9 +1020,10 @@ export function SearchProvidersBlock() {
       setEditing(null);
       void refresh();
     } catch (e) {
-      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: e instanceof Error ? e.message : "Couldn't reach the search service." } }));
+      if (attempt.current !== mine) return;
+      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: plainMessage(e, "Couldn't reach the search service.") } }));
     } finally {
-      setBusy(false);
+      if (attempt.current === mine) setBusy(false);
     }
   };
 
@@ -969,7 +1034,7 @@ export function SearchProvidersBlock() {
       setTestMsg((m) => { const n = { ...m }; delete n[id]; return n; });
       void refresh();
     } catch (e) {
-      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: e instanceof Error ? e.message : "Couldn't reach the search service." } }));
+      setTestMsg((m) => ({ ...m, [id]: { ok: false, text: plainMessage(e, "Couldn't reach the search service.") } }));
     } finally {
       setBusy(false);
     }
@@ -1043,7 +1108,7 @@ export function SearchProvidersBlock() {
                     >
                       Get a free key
                     </button>
-                    <Button variant="secondary" size="sm" onClick={() => { setEditing(null); setDraft(''); }}>
+                    <Button variant="secondary" size="sm" onClick={cancelEdit}>
                       Cancel
                     </Button>
                   </div>

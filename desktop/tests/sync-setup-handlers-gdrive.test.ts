@@ -1,10 +1,10 @@
 // "Sign in again" repairs the same Drive connection, and a phone never runs the install
 // script. Stand-in `rclone` and `bash` on PATH: no real login, config or install.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { authGdrive, installRclone } from '../src/main/sync-setup-handlers';
+import { authGdrive, checkGdriveRemote, installRclone } from '../src/main/sync-setup-handlers';
 import { setRunningOnPhone } from '../src/main/backup-platform';
 
 let dir: string;
@@ -12,15 +12,19 @@ let log: string;
 const realPath = process.env.PATH;
 
 // The stand-in keeps its "remotes" in a text file, one name per line. `config create`/`update` succeed unless
-// STUB_FAIL is set; `config delete` removes a line.
+// STUB_FAIL is set; `config delete` removes a line. A signed-in remote (listed in $STUB_REMOTES.tokens)
+// shows a token; a half-made one does not, as real rclone leaves it.
 const RCLONE = `#!/bin/sh
 echo "$@" >> "$STUB_LOG"
 case "$1" in
-  listremotes) while read -r n; do [ -n "$n" ] && echo "$n:"; done < "$STUB_REMOTES"; exit 0 ;;
+  listremotes) [ -n "$STUB_NOLIST" ] && { echo "config is locked" >&2; exit 1; }; while read -r n; do [ -n "$n" ] && echo "$n:"; done < "$STUB_REMOTES"; exit 0 ;;
   config)
     case "$2" in
-      show) echo "type = drive"; exit 0 ;;
-      create) echo "$3" >> "$STUB_REMOTES"; [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; exit 0 ;;
+      show) echo "type = drive"; grep -qx "$3" "$STUB_REMOTES.tokens" && echo 'token = {"access_token":"x"}'; exit 0 ;;
+      create) echo "$3" >> "$STUB_REMOTES"
+        # A sign-in waiting on a browser tab nobody finishes (once).
+        if [ -f "$STUB_REMOTES.hang" ]; then rm "$STUB_REMOTES.hang"; exec sleep 30; fi
+        [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; echo "$3" >> "$STUB_REMOTES.tokens"; exit 0 ;;
       update) [ -n "$STUB_FAIL" ] && { echo "sign-in failed" >&2; exit 1; }; exit 0 ;;
       delete) grep -vx "$3" "$STUB_REMOTES" > "$STUB_REMOTES.new"; mv "$STUB_REMOTES.new" "$STUB_REMOTES"; exit 0 ;;
     esac ;;
@@ -39,10 +43,11 @@ beforeEach(() => {
     fs.writeFileSync(path.join(dir, 'bin', name), name === 'rclone' ? RCLONE : '#!/bin/sh\necho "bash $@" >> "$STUB_LOG"\nexit 0\n', { mode: 0o755 });
   }
   fs.writeFileSync(path.join(dir, 'remotes'), 'gdrive\n');
+  fs.writeFileSync(path.join(dir, 'remotes.tokens'), 'gdrive\n');
   process.env.PATH = `${path.join(dir, 'bin')}${path.delimiter}${realPath}`;
   process.env.STUB_LOG = log;
   process.env.STUB_REMOTES = path.join(dir, 'remotes');
-  delete process.env.STUB_FAIL;
+  delete process.env.STUB_FAIL; delete process.env.STUB_NOLIST;
 });
 afterEach(() => {
   process.env.PATH = realPath;
@@ -53,10 +58,50 @@ afterEach(() => {
 
 // Not on Windows: the stand-in is a shell script, and Windows starts only a real `rclone.exe`.
 describe.skipIf(process.platform === 'win32')('authGdrive', () => {
-  it('without an existing connection named, a second sign-in still makes a second connection (the "add another account" path)', async () => {
+  it('a second account is saved against the connection just made, not the first one', async () => {
     const r = await authGdrive();
-    expect(r).toMatchObject({ success: true, remoteName: 'gdrive' }); // the first drive remote it finds, as before
+    expect(r).toMatchObject({ success: true, remoteName: 'gdrive2' });
     expect(lines()).toContain('config create gdrive2 drive');
+  });
+
+  it('a failed or abandoned new sign-in leaves nothing behind', async () => {
+    process.env.STUB_FAIL = '1';
+    const r = await authGdrive();
+    expect(r.success).toBe(false);
+    expect(remotes()).toEqual(['gdrive']);
+  });
+
+  // Without the list there is no telling whether 'gdrive' is free: creating it would overwrite a working one.
+  it.each([undefined, 'gdrive'])('touches nothing when the existing connections cannot be read (repairing: %s)', async (name) => {
+    process.env.STUB_NOLIST = '1';
+    process.env.STUB_FAIL = '1';
+    const r = await authGdrive(name);
+    expect(r.success).toBe(false);
+    expect(lines().filter(l => /^config (create|update|delete)/.test(l))).toEqual([]);
+    expect(remotes()).toEqual(['gdrive']);
+  });
+
+  it('a half-made connection with no token (app quit mid-sign-in) does not count as connected', async () => {
+    fs.writeFileSync(path.join(dir, 'remotes'), 'gdrive\nwork\n');
+    fs.writeFileSync(path.join(dir, 'remotes.tokens'), 'work\n');
+    expect(await checkGdriveRemote()).toEqual({ configured: true, remoteName: 'work' });
+    fs.writeFileSync(path.join(dir, 'remotes.tokens'), '');
+    expect(await checkGdriveRemote()).toEqual({ configured: false, remoteName: null });
+  });
+
+  it('starting again stops the sign-in still waiting, and its half-made connection goes first', async () => {
+    fs.writeFileSync(path.join(dir, 'remotes.hang'), '');
+    const abandoned = authGdrive();
+    await vi.waitFor(() => expect(lines()).toContain('config create gdrive2 drive'));
+    const again = await authGdrive();
+    expect(await abandoned).toMatchObject({ success: false, error: "Google sign-in wasn't finished." });
+    expect(again).toEqual({ success: true, remoteName: 'gdrive2' });
+    expect(remotes()).toEqual(['gdrive', 'gdrive2']);
+  }, 15_000);
+
+  it('a failure reads as one sentence, with rclone\'s own words kept as details', async () => {
+    process.env.STUB_FAIL = '1';
+    expect(await authGdrive()).toMatchObject({ error: "Google sign-in wasn't finished.", details: 'sign-in failed\n' });
   });
 
   it('re-authorises the SAME connection when told which one — never creates gdrive2', async () => {

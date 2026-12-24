@@ -8,6 +8,7 @@ import { ScreenMark } from '../../shoot-mode';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useEnterToConfirm } from '../../hooks/use-enter-to-confirm';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
+import { useDialogFocus } from './use-dialog-focus';
 
 /**
  * The one dialog shell. It owns three things callers get wrong on their own: the scroll body
@@ -52,6 +53,8 @@ export type DialogProps = {
   subtitle?: React.ReactNode;
   /** Left of the close button. */
   headerActions?: React.ReactNode;
+  /** The X's spoken name, for a question whose own button would otherwise share it. */
+  closeLabel?: string;
   /** When set, a back chevron appears left of the title. */
   onBack?: () => void;
   /** L2 popup (default) or L3 critical (destructive confirmation: heavier scrim, above popups). */
@@ -114,6 +117,7 @@ export function Dialog({
   title,
   subtitle,
   headerActions,
+  closeLabel,
   onBack,
   layer = 2,
   destructive,
@@ -138,6 +142,7 @@ export function Dialog({
   // Escape / Android Back = onClose. A caller's own layered Escape registers later and wins.
   const isTop = useEscClose(open, close);
   useEnterToConfirm(open && !busy, isTop, onEnter);
+  const focusRef = useDialogFocus(open, isTop, panelRef);
   // A popup over another lifts its scrim and panel above it (Overlay.tsx).
   const depth = useOverlayDepth(open);
   // On a phone the panel hugs its content instead of using the fixed desktop caps and `fill`,
@@ -157,13 +162,15 @@ export function Dialog({
         style={{ zIndex: CONTENT_Z[layer] + stackLift(depth), ...(narrow ? { paddingBottom: 'calc(0.5rem + var(--kb-offset, 0px))' } : {}) }}
       >
         <OverlayPanel
-          ref={panelRef}
+          ref={focusRef}
+          // Focusable by script only: where the keyboard starts.
+          tabIndex={-1}
           layer={layer}
           destructive={destructive}
           role="dialog"
           aria-modal={true}
           aria-label={title ?? aria['aria-label']}
-          className={`w-full flex flex-col overflow-hidden pointer-events-auto ${className}`.trim()}
+          className={`w-full flex flex-col overflow-hidden pointer-events-auto focus:outline-none ${className}`.trim()}
           style={{
             position: 'relative',
             zIndex: 'auto',
@@ -187,7 +194,7 @@ export function Dialog({
               </div>
               <div className="flex items-center gap-1">
                 {headerActions}
-                <CloseButton onClick={close} disabled={busy} label={`Close ${title}`} />
+                <CloseButton onClick={close} disabled={busy} label={closeLabel ?? (title.startsWith('Close') ? 'Close' : `Close ${title}`)} />
               </div>
             </div>
           )}

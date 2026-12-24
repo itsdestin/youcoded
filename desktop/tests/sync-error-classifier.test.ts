@@ -55,7 +55,8 @@ describe('classifyPushError', () => {
   it('returns RCLONE_MISSING when stderr contains ENOENT', () => {
     const w = classifyPushError('spawn rclone ENOENT', 'drive', driveInstance);
     expect(w.code).toBe('RCLONE_MISSING');
-    expect(w.fixAction?.kind).toBe('open-external');
+    // The app installs it itself; no developer website.
+    expect(w.fixAction).toMatchObject({ kind: 'open-sync-setup', payload: { backendId: driveInstance.id } });
   });
 
   it('returns UNKNOWN for unrecognized stderr and preserves truncated stderr', () => {

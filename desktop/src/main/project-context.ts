@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { discoverContext, RuleEntry } from './project/context-discovery';
 import { ccProjectSlug } from './slug-encoding';
+import { everyProjectInstructionsPath } from './harness/injection/project-instructions';
 import { RECOGNIZED_INSTRUCTION_FILES, ContextGroup, ContextFile } from '../shared/project-context-types';
 import { canonicalize } from '../shared/artifacts/canonicalize';
 import { formatBytes as formatBytesShared } from '../shared/format-bytes';
@@ -73,9 +74,12 @@ async function discoverContextGroups(projectPath: string): Promise<ContextGroup[
   let resolved: string;
   try { resolved = fs.realpathSync.native(projectPath); } catch { resolved = projectPath; }
   const slug = ccProjectSlug(resolved);
-  const projInstr = await findInstructionFiles([projectPath, path.join(projectPath, '.claude')]);
+  // In the Home project `.claude` is the every-project folder: its files are Global, not listed twice.
+  const dotClaude = path.join(projectPath, '.claude');
+  const isHome = path.resolve(dotClaude) === path.resolve(CLAUDE_DIR);
+  const projInstr = await findInstructionFiles(isHome ? [projectPath] : [projectPath, dotClaude]);
   const globalInstr = await findInstructionFiles([CLAUDE_DIR]);
-  const projRules = await readRules(path.join(projectPath, '.claude', 'rules'));
+  const projRules = isHome ? [] : await readRules(path.join(dotClaude, 'rules'));
   const globalRules = await readRules(path.join(CLAUDE_DIR, 'rules'));
 
   const memoryDir = path.join(CLAUDE_DIR, 'projects', slug, 'memory');
@@ -100,6 +104,10 @@ async function discoverContextGroups(projectPath: string): Promise<ContextGroup[
 export async function listContext(projectPath: string, opts?: { refusePrivate?: boolean }): Promise<ContextGroup[]> {
   const groups = await discoverContextGroups(projectPath);
   await Promise.all(groups.flatMap((g) => g.files).map((f) => enrichContextFile(f, opts)));
+  const everyChat = canonicalize(everyProjectInstructionsPath(), null);
+  for (const g of groups) {
+    if (g.scope === 'global' && !g.files.some((f) => canonicalize(f.absolutePath, null) === everyChat)) g.createPath = everyProjectInstructionsPath();
+  }
   return groups;
 }
 
@@ -144,14 +152,35 @@ async function isAllowed(projectPath: string, absolutePath: string): Promise<boo
   return groups.some(g => g.files.some(f => canonicalize(f.absolutePath, null) === target));
 }
 
-export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string }> {
+// The two files that may be opened and saved before they exist: "Add your instructions" creates the
+// every-project one, a project's "Add instructions" its own CLAUDE.md. A link pointing nowhere is NOT
+// missing (lstat sees it), so a save never replaces the link.
+async function notYetWritten(projectPath: string, absolutePath: string): Promise<boolean> {
+  const target = canonicalize(absolutePath, null);
+  if (target !== canonicalize(everyProjectInstructionsPath(), null)) {
+    if (target !== canonicalize(path.join(projectPath, 'CLAUDE.md'), null)) return false;
+    // Never creates a folder: the project must be there.
+    const folder = await fs.promises.stat(projectPath).catch(() => null); // benign: a missing project folder is refused
+    if (!folder?.isDirectory()) return false;
+  }
+  try { await fs.promises.lstat(absolutePath); return false; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; }
+}
+
+export async function readContextFile(projectPath: string, absolutePath: string): Promise<{ ok: boolean; content?: string; error?: string; secret?: boolean }> {
+  if (await notYetWritten(projectPath, absolutePath)) return { ok: true, content: '' };
   if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
-  try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8') }; }
+  // `secret`: a link ending at a password or key file, of which the editor keeps no draft.
+  try { return { ok: true, content: await fs.promises.readFile(absolutePath, 'utf8'), ...(await isPhoneDeniedFile(absolutePath) ? { secret: true } : {}) }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 }
 
 export async function writeContextFile(projectPath: string, absolutePath: string, content: string): Promise<{ ok: boolean; error?: string }> {
-  if (!await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
+  if (!await notYetWritten(projectPath, absolutePath) && !await isAllowed(projectPath, absolutePath)) return { ok: false, error: 'not-a-context-file' };
+  // A link that points nowhere (an unplugged drive) would be replaced by a plain file. Said outright:
+  // Windows lets such a link past the checks above.
+  const own = await fs.promises.lstat(absolutePath).catch(() => null); // benign: no file yet is a normal write
+  if (own?.isSymbolicLink() && !await fs.promises.stat(absolutePath).then(() => true, () => false)) return { ok: false, error: 'not-a-context-file' }; // benign: the refusal is the report
   // atomicWrite keeps a linked CLAUDE.md a link.
   try { await atomicWrite(absolutePath, content); return { ok: true }; }
   catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }

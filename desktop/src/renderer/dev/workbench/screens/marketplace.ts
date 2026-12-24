@@ -4,11 +4,15 @@ import type { ScreenEntry } from './types';
 const mp = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['marketplace', ...tags] });
 
 export const MARKETPLACE: readonly ScreenEntry[] = [
-  mp('marketplace/skills', 'view'),
-  mp('marketplace/themes', 'view'),
-  { ...mp('marketplace/refresh-failed', 'view', 'error-state'), params: { mpRefresh: 'fail' }, mark: 'marketplace/skills', waitMs: 2500 },
-  { ...mp('marketplace/skills#counts-failed', 'view', 'error-state'), params: { statsFail: '1' } },
-  mp('marketplace/search', 'view'),
+  { ...mp('marketplace/skills', 'view'), escapeStepsBack: 'the first Escape clears the search or filter and stays in the Marketplace' },
+  { ...mp('marketplace/themes', 'view'), escapeStepsBack: 'the first Escape clears the search or filter and stays in the Marketplace' },
+  { ...mp('marketplace/refresh-failed', 'view', 'error-state'), params: { mpRefresh: 'fail' }, mark: 'marketplace/skills', waitMs: 2500, escapeStepsBack: 'the first Escape clears the search or filter and stays in the Marketplace' },
+  { ...mp('marketplace/skills#counts-failed', 'view', 'error-state'), params: { statsFail: '1' }, escapeStepsBack: 'the first Escape clears the search or filter and stays in the Marketplace' },
+  { ...mp('marketplace/search', 'view'), escapeStepsBack: 'the first Escape clears the search or filter and stays in the Marketplace' },
+  mp('marketplace/pages', 'view'),
+  { ...mp('marketplace/pages#none', 'view'), params: { pagesMarket: 'none' }, mark: 'marketplace' },
+  { ...mp('marketplace/pages#phone', 'view', 'narrow'), viewport: { width: 390, height: 844 } },
+  mp('marketplace/pages/detail', 'dialog'),
   mp('marketplace/detail', 'dialog'),
   { ...mp('marketplace/skills#account-menu', 'view'), params: { signedIn: '1' }, open: ['Signed in as @you'] },
   // One screen per kind of detail page.
@@ -34,10 +38,10 @@ export const MARKETPLACE: readonly ScreenEntry[] = [
   { ...mp('marketplace/detail/install#failed', 'dialog', 'error-state'), params: { install: 'fail' } },
   // 8 seconds after the failure the reason must still show.
   { ...mp('marketplace/detail/install#failed-later', 'dialog', 'error-state'), params: { install: 'fail' }, waitMs: 8000 },
-  { ...mp('marketplace/skills#phone', 'view', 'narrow'), viewport: { width: 390, height: 844 } },
+  { ...mp('marketplace/skills#phone', 'view', 'narrow'), viewport: { width: 390, height: 844 }, escapeStepsBack: 'the first Escape clears the search or filter and stays in the Marketplace' },
   { ...mp('marketplace/skills#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, open: ['Show games and pinned pages'], mark: 'marketplace', escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the screen stays' },
   { ...mp('marketplace/detail/install#slow', 'dialog'), params: { install: 'slow' } },
-  { ...mp('marketplace/detail#update', 'dialog'), params: { mpUpdate: '1' } },
+  { ...mp('marketplace/detail#update', 'dialog'), params: { mpUpdate: '1' }, sameAs: { name: 'marketplace/detail', why: 'Civic Report is already behind its listing in the practice data, so the plain detail offers Update' } },
   mp('marketplace/theme-detail/install', 'dialog'),
   { ...mp('marketplace/theme-detail/install#failed', 'dialog', 'error-state'), params: { install: 'fail' } },
   { ...mp('marketplace/theme-detail#update', 'dialog'), params: { mpUpdate: '1' } },

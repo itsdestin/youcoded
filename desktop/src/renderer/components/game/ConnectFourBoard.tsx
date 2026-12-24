@@ -32,7 +32,7 @@ export default function ConnectFourBoard({ connection }: Props) {
 
   const isMyTurn = state.seat !== null && state.turnSeat === state.seat;
   const isPlaying = state.screen === 'playing';
-  const canMove = isMyTurn && isPlaying && !state.opponentDisconnected;
+  const canMove = isMyTurn && isPlaying && !state.opponentDisconnected && !state.roomDown;
 
   // The board stores seat + 1.
   const mine = (state.seat ?? 0) + 1;
@@ -85,10 +85,11 @@ export default function ConnectFourBoard({ connection }: Props) {
 
   return (
     <div className="flex flex-col gap-2 p-3">
-      {state.opponentDisconnected && (
+      {isPlaying && state.roomDown && <StatusStrip tone="busy">Reconnecting…</StatusStrip>}
+      {isPlaying && !state.roomDown && state.opponentDisconnected && (
         <StatusStrip
           tone="busy"
-          detail="They have a moment to come back before the game is called."
+          detail="You can wait for them, or leave."
           action={
             <Button
               variant="secondary"

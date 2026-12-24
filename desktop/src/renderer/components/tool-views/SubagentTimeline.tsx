@@ -6,7 +6,9 @@ import ToolBody from './ToolBody';
 import { friendlyToolDisplay } from '../tool-card/tool-display';
 import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
-import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon } from '../Icons';
+import { AgentStepDetails } from './LinkedAgentViews';
+import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon, StoppedIcon } from '../Icons';
+import { notRunKind } from '../../../shared/tool-result-words';
 import BrailleSpinner from '../BrailleSpinner';
 import { useExpandAllToggle, getInitialExpanded } from '../../hooks/useExpandAllToggle';
 import { segmentToToolState, needsUserAnswer } from '../../utils/specialist-cards';
@@ -219,7 +221,7 @@ const SubagentToolRow = memo(function SubagentToolRow({
         aria-expanded={expanded}
         className="w-full flex items-center gap-1.5 px-3 py-1 text-left hover:bg-inset/50 transition-colors"
       >
-        <StatusIcon status={segment.status} />
+        <StatusIcon status={segment.status} error={segment.error} />
         <span className="text-fg-faint text-xs select-none">|</span>
         <span className="text-xs font-medium text-fg-2">
           {awaiting ? `${(isAgyAsk(tool) && segment.askedBy?.title) || specialistName || 'The specialist'} wants to: ` : ''}{label}
@@ -229,17 +231,21 @@ const SubagentToolRow = memo(function SubagentToolRow({
         )}
         <ChevronIcon className="w-3 h-3 shrink-0 text-fg-muted ml-auto" expanded={expanded} />
       </button>
+      {/* An outside agent's ask: the whole command or change sits above its buttons. */}
+      {awaiting && segment.toolName === 'AgentStep' && <AgentStepDetails tool={tool} />}
       {awaiting && !suppressAsk && (
         <SpecialistAskBlock segment={segment} sessionId={sessionId} specialistName={specialistName} />
       )}
-      {expanded && <ToolBody tool={tool} sessionId={sessionId} />}
+      {expanded && !(awaiting && segment.toolName === 'AgentStep') && <ToolBody tool={tool} sessionId={sessionId} />}
     </div>
   );
 });
 
-function StatusIcon({ status }: { status: ToolSegment['status'] }) {
+function StatusIcon({ status, error }: { status: ToolSegment['status']; error?: string }) {
   if (status === 'running') return <BrailleSpinner size="xs" />;
   if (status === 'awaiting-approval') return <QuestionIcon className="w-3 h-3 shrink-0 text-fg-dim" />;
+  // Stopped or refused is grey, as on a top-level card.
+  if (status === 'failed' && notRunKind(error)) return <StoppedIcon className="w-3 h-3 shrink-0 text-fg-dim" />;
   if (status === 'failed')  return <FailIcon  className="w-3 h-3 shrink-0 text-fg-dim" />;
   return <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />;
 }

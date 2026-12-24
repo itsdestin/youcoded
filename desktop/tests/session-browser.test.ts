@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createConversationStore } from '../src/main/conversations/conversation-store';
-import { nativeStoreSlug } from '../src/main/slug-encoding';
+import { nativeStoreSlug, ccProjectSlug } from '../src/main/slug-encoding';
 // Static on purpose: the transcript-meta cache reads no home-derived path, so it
 // needs none of the reset-and-reimport the listPastSessions cases use.
 import { readSessionTranscriptMetaCached, __clearTranscriptMetaCacheForTests } from '../src/main/session-browser';
@@ -84,6 +84,13 @@ function writeNativeTranscript(cwd: string, sid: string): string {
   const file = path.join(dir, `${sid}.jsonl`);
   fs.writeFileSync(file, JSON.stringify({ v: 1, sessionId: sid, cwd }) + '\n');
   return file;
+}
+
+/** A project folder that exists, as Claude Code would name its transcript folder. */
+function realProjectSlug(name: string): string {
+  const dir = path.join(tmpHome, name);
+  fs.mkdirSync(dir, { recursive: true });
+  return ccProjectSlug(dir);
 }
 
 const SID_A = '11111111-1111-4111-8111-111111111111';
@@ -450,7 +457,8 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
   it('collapses a store record + local transcript into ONE row (store metadata wins, local slug kept)', async () => {
     seedStore();
     // Legacy transcript under a real slug, older content timestamp.
-    writeTranscript('C--proj-alpha', SID_A, {
+    const slug = realProjectSlug('alpha');
+    writeTranscript(slug, SID_A, {
       firstUserText: 'the original local prompt for this session',
       lastTimestamp: '2026-06-01T10:05:00Z',
     });
@@ -472,14 +480,15 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
     expect(row.device).toBe('phone');
     expect(row.provider).toBe('claude');
     // ...but the LOCAL transcript keeps the resume slug/path working.
-    expect(row.projectSlug).toBe('C--proj-alpha');
+    expect(row.projectSlug).toBe(slug);
     // A both-sources row is resumable here, so it's not flagged missing.
     expect(row.missingProject).toBeUndefined();
   });
 
   it('leaves a legacy row untouched when the store is off (regression guard)', async () => {
     // storeHolder.current stays null (sync off / store unavailable).
-    const file = writeTranscript('C--proj-alpha', SID_A, {
+    const slug = realProjectSlug('alpha');
+    const file = writeTranscript(slug, SID_A, {
       firstUserText: 'legacy only conversation with no store record',
       lastTimestamp: '2026-06-08T09:00:00Z',
     });
@@ -490,7 +499,7 @@ describe('listPastSessions — Conversation Store union (Phase 2a)', () => {
     const row = sessions[0];
     expect(row.sessionId).toBe(SID_A);
     expect(row.name).toBe('legacy only conversation with no store record');
-    expect(row.projectSlug).toBe('C--proj-alpha');
+    expect(row.projectSlug).toBe(slug);
     expect(row.lastModified).toBe(Date.parse('2026-06-08T09:00:00Z'));
     expect(row.size).toBe(size);
     // Store-only fields never set on a pure legacy row.
@@ -667,6 +676,7 @@ describe('listPastSessions — native rows join the SAME overlay', () => {
     await store.setFlag('native', 'native-3', 'tag:tag_1', true);
     await store.setNote('native', 'native-3', 'left off here');
 
+    fs.mkdirSync(path.join(tmpHome, 'native-proj'));
     const entries = [nativeEntry({ sessionId: 'native-3', title: 'Header Title' })];
     const sessions = await listSessions(undefined, entries);
     expect(sessions).toHaveLength(1);
@@ -942,5 +952,80 @@ describe('listPastSessions Antigravity rows', () => {
     const rows = await listSessions();
     expect(rows.map((r) => r.sessionId).sort()).toEqual(['agy-here', 'native-elsewhere']);
     expect(rows.find((r) => r.sessionId === 'agy-here')?.name).toBe('Kept name');
+  });
+});
+
+describe('a past chat whose folder is gone from this computer', () => {
+  it('is marked so it is not offered for Resume, while one whose folder is here is not', async () => {
+    const here = path.join(tmpHome, 'kept-proj');
+    fs.mkdirSync(here, { recursive: true });
+    writeNativeTranscript(here, SID_A);
+    const rows = await listSessions(undefined, [
+      nativeEntry({ sessionId: SID_A, cwd: here }),
+      nativeEntry({ sessionId: SID_B, cwd: path.join(tmpHome, 'moved-away') }),
+    ]);
+    expect(rows.find((r) => r.sessionId === SID_A)?.missingProject).toBeFalsy();
+    expect(rows.find((r) => r.sessionId === SID_B)?.missingProject).toBe(true);
+    // Gone from this computer, not merely written on another one.
+    expect(rows.find((r) => r.sessionId === SID_B)?.folderGone).toBe(true);
+  });
+});
+
+// Count work, not time: a large history has thousands of records, and one awaited file call each adds up.
+describe('listPastSessions — file calls per scan', () => {
+  async function seeded() {
+    const root = path.join(tmpHome, 'YouCoded', 'Personal', 'Conversations');
+    const store = createConversationStore(root);
+    storeHolder.current = store;
+    const cwd = path.join(tmpHome, 'proj');
+    fs.mkdirSync(cwd, { recursive: true });
+    const { ccProjectSlug } = await import('../src/main/slug-encoding');
+    writeTranscript(ccProjectSlug(cwd), SID_A);
+    writeNativeTranscript(cwd, SID_B);
+    for (const [id, provider] of [[SID_A, 'claude'], [SID_B, 'native']] as const) {
+      await store.upsert({ id, provider, projectName: 'proj', originalPath: cwd, title: `T ${provider}`, lastActive: '2026-06-20T10:00:00Z' } as any);
+    }
+    vi.resetModules();
+    return { mod: await import('../src/main/session-browser'), cwd };
+  }
+  // session-browser imports `fs` itself, so spy on the object it holds.
+  const spyFs = async () => (await import('fs')).default.promises;
+
+  it('asks the disk nothing more about transcripts it has just listed, or topic files that are not there', async () => {
+    const { mod, cwd } = await seeded();
+    const p = await spyFs();
+    const access = vi.spyOn(p, 'access');
+    const readFile = vi.spyOn(p, 'readFile');
+    try {
+      const rows = await mod.listPastSessions(undefined, [nativeEntry({ sessionId: SID_B, cwd })]);
+      expect(rows.map((r) => [r.sessionId, r.notSyncedYet ?? false]).sort()).toEqual([[SID_A, false], [SID_B, false]]);
+      expect(access.mock.calls.filter((c) => String(c[0]).endsWith('.jsonl'))).toHaveLength(0);
+      expect(readFile.mock.calls.filter((c) => path.basename(String(c[0])).startsWith('topic-'))).toHaveLength(0);
+    } finally { access.mockRestore(); readFile.mockRestore(); }
+  });
+
+  it('shares one whole-list scan between callers that ask at the same moment', async () => {
+    const { mod } = await seeded();
+    const readdir = vi.spyOn(await spyFs(), 'readdir');
+    const projects = path.join(tmpHome, '.claude', 'projects');
+    try {
+      const [a, b] = await Promise.all([mod.listPastSessions(), mod.listPastSessions()]);
+      expect(b).toBe(a);
+      expect(readdir.mock.calls.filter((c) => c[0] === projects)).toHaveLength(1);
+      // Not kept afterwards: the next ask reads the disk again.
+      expect(await mod.listPastSessions()).not.toBe(a);
+    } finally { readdir.mockRestore(); }
+  });
+});
+
+// A brand-new user has no projects folder, and the welcome screen waits for this list at launch.
+describe('listPastSessions with no projects folder', () => {
+  it('asks once: a missing folder is an answer, not a fault to retry', async () => {
+    const readdir = vi.spyOn(fs.promises, 'readdir');
+    try {
+      await expect(listSessions()).resolves.toEqual([]);
+      const asked = readdir.mock.calls.filter(([p]) => String(p) === path.join(tmpHome, '.claude', 'projects'));
+      expect(asked).toHaveLength(1);
+    } finally { readdir.mockRestore(); }
   });
 });
