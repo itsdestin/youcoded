@@ -1725,7 +1725,10 @@ export class MeshProject {
     await this.loadState(); if (!this.state.rejoin || this.state.rejoined) return true;
     // WHY also this: asked a second time (the app restarted after the first merge) there is nothing left to take in: the other device's history is already inside ours
     const head = await this.head(); if (!head) return false;
-    for (const tip of Object.values(this.state.peerHeads)) if (!/^0+$/.test(tip) && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head))) return true;
+    for (const tip of Object.values(this.state.peerHeads)) if (!/^0+$/.test(tip) && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head))) {
+      // WHY also marked: with nothing to take in, nothing else ever does, and our own saves would be held back for good (a folder that kept its history, moved by hand)
+      this.state.rejoined = true; await this.saveState(); return true;
+    }
     return false;
   }
   async hasDiverged(): Promise<boolean> { await this.loadState(); return Object.keys(this.state.diverged).length > 0; }
