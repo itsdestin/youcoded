@@ -6,15 +6,15 @@ import { allCopies, ensureCopyFeed, useCopyVersion } from '../../state/project-c
 import { ownsTab } from '../../state/owned-tabs';
 import { installSwitchDeps, runSwitch, tabBusy, type SwapOutcome, type SwitchDeps } from './project-copy-switch';
 import { listTabs } from './session-chat';
-import { claudeAliasForModelId } from '../../../shared/model-ids';
+import { resumeModelArg } from '../../../shared/model-ids';
 
 /** Ask App (the window that holds the tabs) to swap the restricted tab for a full one; it answers how that ended. */
 function swapInApp(a: { chat: string; claudeSessionId: string; target: { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }; oldId: string }): Promise<SwapOutcome> {
   return new Promise((resolve) => {
     window.dispatchEvent(new CustomEvent('youcoded:switch-tab', { detail: {
       chat: a.chat, oldId: a.oldId, claudeSessionId: a.claudeSessionId, projectSlug: a.target.projectSlug, projectPath: a.target.projectPath, provider: a.target.provider,
-      // the chat's own last model, as the Resume list passes it (a Claude Code alias); undefined = main reopens it on its own
-      model: a.target.provider === 'claude' && a.target.model ? (claudeAliasForModelId(a.target.model) ?? undefined) : undefined, onResult: resolve,
+      // the chat's own last model; undefined = main reopens it on its own
+      model: a.target.provider === 'claude' ? resumeModelArg(a.target.model) : undefined, onResult: resolve,
     } }));
   });
 }

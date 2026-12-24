@@ -1,4 +1,5 @@
 import { continueHereAsking } from './mesh/model-ask';
+import { claudeAliasForModelId, resumeModelArg } from '../../shared/model-ids';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
@@ -1083,7 +1084,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
-    const here = () => resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume);
+    // WHY: the form's model box can only show a built-in name, so a chat on any other model (or one picked a moment ago) keeps the model the engine names
+    const own = r.resume?.provider === 'claude' && !claudeAliasForModelId(s.lastUsedModel?.modelId ?? '') ? resumeModelArg(r.resume.model) : undefined;
+    const here = () => resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume, own);
     if (await here()) {
       confirmStarted({ chatId: p.fact.chatId }, r.sessionId, here);
       if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId)); else onClose();

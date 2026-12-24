@@ -50,7 +50,7 @@ export interface MoveHostDeps {
   /** The provider id a live assistant session runs on (null: none or not an assistant chat). */
   providerOf(sessionId: string): string | null;
   /** THIS device's own list of models for that kind of chat: the same function the watching model picker's `models:available` answers from (host-models.ts). */
-  modelsFor(runtime: MeshChatKind): Promise<HostModels>;
+  modelsFor(runtime: MeshChatKind, /** the chat's folder, whose own Claude Code settings count */ cwd?: string | null): Promise<HostModels>;
   /** The scratch folder a talk-only chat runs in (created if needed): ONE shared folder for every talk-only chat, `<userData>/talk-only/shared`, inside the app's own data folder (the chat id is ignored). Never the person's home folder. */
   talkOnlyDir?(chat: string): Promise<string>;
   /** Resolves false when the session just started for this conversation exited before it was up (main/first-start.ts). */
@@ -178,7 +178,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // An assistant ("native") chat is started on the SAME provider and model it ran on, when this device has that pair: the person asked for this by tapping Move and confirming, and the resume-time picker's rule
       // ("never auto-launch a binding", App.tsx) exists so a chat never starts on a stale or absent model, which this exact-match check against the target's list also prevents.
       // (an Antigravity chat keeps its model in its own saved file, and agy picks it up)
-      if (!resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider).ok) return 'model-missing';
+      if (!resolveChatModel(await d.modelsFor(a.runtime, a.cwd), a.runtime, a.model, a.provider).ok) return 'model-missing';
       return null;
     },
     signInRefusal,
@@ -189,6 +189,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
         catalog: m.native.map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label })),
       };
     },
+    async claudeModelHere(model, cwd) { return resolveChatModel(await d.modelsFor('claude-code', cwd), 'claude-code', model).ok; },
     async nativeBinding(model, provider) {
       const r = resolveChatModel(await d.modelsFor('native'), 'native', model, provider);
       return r.ok ? r.binding ?? null : null;
@@ -213,7 +214,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
         if (a.cwd) try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return failed(`Not a folder: ${a.cwd}`); } catch (e) { return failed(e instanceof Error ? e.message : String(e)); /* benign: the folder is gone; the cause goes to the caller */ }
       }
       if (a.talkOnly && byKind(a.runtime, { 'claude-code': false, native: false, antigravity: true })) return failed('Antigravity cannot run without files.');
-      const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider);
+      const picked = resolveChatModel(await d.modelsFor(a.runtime, a.cwd), a.runtime, a.model, a.provider);
       if (!picked.ok) return failed(`This device no longer has the chat's model (${a.model ?? 'unknown'}).`); // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it
       const provider = providerOfKind(kindOfChatId(a.chat));
       try {

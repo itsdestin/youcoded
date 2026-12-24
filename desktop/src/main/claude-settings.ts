@@ -144,6 +144,17 @@ export async function readProjectDefaultMode(cwd: string): Promise<unknown> {
   return undefined;
 }
 
+/** Every settings file Claude Code reads for a chat in `cwd`: the account's, the organisation's, and the folder's. A missing or unreadable one is left out. */
+export async function readSettingsLayers(cwd: string | null): Promise<Settings[]> {
+  const managed = process.platform === 'darwin' ? '/Library/Application Support/ClaudeCode/managed-settings.json'
+    : process.platform === 'win32' ? 'C:\\Program Files\\ClaudeCode\\managed-settings.json' : '/etc/claude-code/managed-settings.json';
+  const files = [managed, ...(cwd ? ['settings.json', 'settings.local.json'].map((n) => path.join(cwd, '.claude', n)) : [])];
+  const read = await Promise.all(files.map(async (f) => {
+    try { return parseSettings(await fs.promises.readFile(f, 'utf8')); } catch { return null; /* benign: no such file */ }
+  }));
+  return [await readSettings(), ...read.filter((s): s is Settings => s !== null)];
+}
+
 /** Set (or, with null/undefined, delete) one dot-path field under the lock.
  *  Resolves false when the file was locked or the field is unsafe. */
 export async function setField(field: string, value: unknown): Promise<boolean> {

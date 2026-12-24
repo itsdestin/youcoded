@@ -5,7 +5,7 @@ import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatB
 import { resumeHere } from './MoveChat';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
 import { ResumeModelDialog } from '../ResumeModelDialog';
-import { continueHereAsking, setModelChooser } from './model-ask';
+import { continueHereAsking, setModelChooser, type ModelPick } from './model-ask';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { confirmStarted } from './confirm-started';
 import { continueWhenArrived } from './continue-wait';
@@ -18,9 +18,10 @@ export default function ContinueAsk() {
   // the project is missing here (or not synced): the same window "Continue here" opens elsewhere
   const [offer, setOffer] = useState<{ sessionId: string; chatId: string } | null>(null);
   // the one model chooser every "continue here" asks through (model-ask.ts)
-  const [choose, setChoose] = useState<{ answer: (b: ModelBinding | null) => void } | null>(null);
+  const [choose, setChoose] = useState<{ answer: (b: ModelPick | null) => void; claude: boolean } | null>(null);
   const [binding, setBinding] = useState<ModelBinding | null>(null);
-  useEffect(() => { setModelChooser((answer) => { setBinding(null); setChoose(answer ? { answer } : null); }); return () => setModelChooser(null); }, []);
+  const [model, setModel] = useState<string | null>(null);
+  useEffect(() => { setModelChooser((answer, claude) => { setBinding(null); setModel(null); setChoose(answer ? { answer, claude: !!claude } : null); }); return () => setModelChooser(null); }, []);
   // the press being waited on; Cancel stops it
   const press = useRef({ stopped: false });
   useEffect(() => window.claude.on.sessionLive?.((e) => {
@@ -38,7 +39,11 @@ export default function ContinueAsk() {
     if (await resumeHere(r.sessionId, resume, tab)) confirmStarted({ chatId }, r.sessionId, () => resumeHere(r.sessionId, resume));
   };
   if (choose) {
-    return <ResumeModelDialog binding={binding} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async (b) => { choose.answer(b); }}
+    if (choose.claude) {
+      return <ResumeModelDialog layer={3} binding={null} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async () => undefined}
+        claude={{ model, onModel: setModel, onResume: () => { if (model) choose.answer({ model }); } }} />;
+    }
+    return <ResumeModelDialog layer={3} binding={binding} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async (b) => { choose.answer({ binding: b }); }}
       onManageModels={() => { choose.answer(null); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }} />;
   }
   if (offer) {

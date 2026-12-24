@@ -2060,6 +2060,14 @@ export class MeshService {
     return binding ? { state: 'ok', binding } : { state: 'missing' };
   }
 
+  /** A Claude Code chat whose model Claude Code here would not take: the person is asked for one before anything moves. */
+  async claudeModelMissing(chat: string): Promise<boolean> {
+    const row = (await this.chats()).find((r) => r.chatId === chat); const app = moveHost();
+    if (!row || row.runtime !== 'claude-code' || !app?.claudeModelHere) return false;
+    const { model } = await this.#chatModel(chat, row);
+    return !!model && !(await app.claudeModelHere(model, await this.localProjectFolder(row.project)));
+  }
+
   /** The person picked a model for this chat here (this device lacks the chat's own): every later start on this device uses it. */
   async chooseModel(chat: string, pick: { providerId?: string; modelId: string }): Promise<void> {
     await this.#modelChoices.set(chat, pick.modelId);

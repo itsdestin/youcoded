@@ -80,12 +80,12 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
   /** Resolves to whether it launched. Native sessions ignore the Claude model and Skip
    *  permissions; provider and binding route App down the native path. */
-  const resume = async (s: PastSession, onResume: ResumeHandler): Promise<boolean> => {
+  const resume = async (s: PastSession, onResume: ResumeHandler, keep?: string): Promise<boolean> => {
     setResumingId(s.sessionId);
     noteSkipChoice(s.sessionId, skipChosen);
     try {
       // Show the saved title while the backend keeps its placeholder for auto-naming.
-      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, model, shown(s) ?? dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name);
+      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, keep ?? model, shown(s) ?? dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name);
       return result !== false; // undefined (non-awaiting wiring) counts as launched
     } finally {
       setResumingId(null);

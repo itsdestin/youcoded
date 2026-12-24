@@ -20,10 +20,42 @@ export interface HostModels {
   /** Each provider's kind, so a watching picker draws the same marks as this device's. */
   providerTypes?: Record<string, string>;
   binding: { providerId: string; modelId: string } | null;
+  /** Claude Code chats only, for the move check: names beyond the built-in ones that Claude Code here would accept. */
+  claudeOwn?: ClaudeOwnNames;
   /** Claude Code chats only: this device's Fast mode and effort level (what its own picker shows), so a watching device never shows ITS OWN setting for the chat. */
   modes?: HostModes;
 }
 export interface HostModes { fast?: boolean; effort?: string }
+
+/** `any`: requests go somewhere that names its own models (a gateway, Bedrock, Vertex, Foundry), so no name can be called wrong from here. `allowed`: the organisation's or person's allow-list. */
+export interface ClaudeOwnNames { any: boolean; names: string[]; allowed: string[] | null }
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const NAMING_VARS = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'ANTHROPIC_CUSTOM_MODEL_OPTION'];
+
+/** What Claude Code's settings files and environment say about model names (code.claude.com/docs/en/model-config). */
+export function claudeOwnNames(layers: Array<Record<string, unknown>>, env: Record<string, string | undefined>): ClaudeOwnNames {
+  const vars: Record<string, unknown> = { ...env };
+  const names: unknown[] = []; let allowed: string[] | null = null;
+  for (const s of layers) {
+    if (isObject(s.env)) Object.assign(vars, s.env);
+    names.push(s.model, ...(isObject(s.modelOverrides) ? Object.entries(s.modelOverrides).flat() : []));
+    if (Array.isArray(s.availableModels)) allowed = [...(allowed ?? []), ...s.availableModels.filter((m): m is string => typeof m === 'string')];
+  }
+  const on = (k: string): boolean => !!vars[k] && vars[k] !== '0' && vars[k] !== 'false';
+  const base = typeof vars.ANTHROPIC_BASE_URL === 'string' ? vars.ANTHROPIC_BASE_URL : '';
+  const any = ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'].some(on) || (!!base && !/^https?:\/\/api\.anthropic\.com(\/|:|$)/i.test(base));
+  names.push(...NAMING_VARS.map((k) => vars[k]));
+  return { any, names: names.filter((n): n is string => typeof n === 'string' && !!n), allowed };
+}
+
+/** Would Claude Code here take this name, which is none of the built-in ones? Claude Code starts with any name and fails at the first message, so this is decided from the settings. */
+function takesOwnName(own: ClaudeOwnNames, model: string): boolean {
+  // (the name came from another device and becomes a command-line argument)
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/[\]@-]{0,200}$/.test(model)) return false;
+  if (own.allowed && !own.allowed.some((a) => model === a || model.startsWith(`${a}-`))) return false;
+  return model.startsWith('claude-') || own.any || own.names.includes(model);
+}
 
 /** The slice of the app's native runtime this needs (the same two reads the model picker makes on its own device). */
 export interface ModelSources {
@@ -71,7 +103,9 @@ export function resolveChatModel(models: HostModels, runtime: MeshChatKind, mode
     'claude-code': () => {
       if (!model) return { ok: true };
       const alias = claudeAliasForModelId(model);
-      return alias && models.claudeAliases.includes(alias) ? { ok: true, alias } : { ok: false };
+      if (alias && models.claudeAliases.includes(alias)) return { ok: true, alias };
+      // a name of this computer's own setup is passed on exactly as it is, never swapped for a built-in one
+      return models.claudeOwn && takesOwnName(models.claudeOwn, model) ? { ok: true, alias: model } : { ok: false };
     },
     antigravity: () => ({ ok: true }),   // agy starts on its own saved model
   })();

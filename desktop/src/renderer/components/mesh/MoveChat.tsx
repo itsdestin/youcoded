@@ -29,7 +29,7 @@ import { backgroundCommandList } from '../../state/background-commands';
 import { useSpecialistSummary } from '../../hooks/useSpecialists';
 import { clearNotSent } from '../../state/watch-not-sent';
 import type { WatchState } from '../../state/watch-state';
-import { claudeAliasForModelId } from '../../../shared/model-ids';
+import { resumeModelArg } from '../../../shared/model-ids';
 import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { FailureNotice } from './DevicesViews';
 import ModelPicker from '../model/ModelPicker';
@@ -51,7 +51,7 @@ export function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace
   return new Promise((resolve) => {
     window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
       claudeSessionId, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider,
-      model: t.provider === 'claude' && t.model ? (claudeAliasForModelId(t.model) ?? undefined) : undefined,
+      model: t.provider === 'claude' ? resumeModelArg(t.model) : undefined,
       binding: t.binding, replaceSessionId: replace, onResult: resolve,
     } }));
   });
