@@ -119,6 +119,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   }, 600_000);
   it('an asker\'s serving is paced by ITS share of the window, which is divided among the devices asking: with thirteen askers, no more than a few batches in a window each', async () => {
     const ys = Array.from({ length: 13 }, (_, i) => `Y${i}`); w = await repWorld(['A', ...ys], { discoveryMs: 600_000 }); const world = w; for (const y of ys) world.devs[y].rep.stop();
+    (world.devs.A.link as { pace?: unknown }).pace = undefined;   // (a silent asker would be held to one batch by the link's speed limit, bulk-pace.ts: this is the share behind it)
     const V = wireId('share-chat'); await world.create('A', V, { chatId: 'synthetic:share-chat' });
     const fat = Array.from({ length: 1000 }, (_, i) => Buffer.from(`{"type":"user","message":{"content":"${String(i).padStart(4, '0')}${'x'.repeat(2000)}"}}\n`));
     for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');
@@ -248,6 +249,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   }, 1_800_000);
   it('an asker is also held to its share of the BYTES of a window: with a small allowance, an asker is paced after its first batch even though the window would allow four', async () => {
     w = await repWorld(['A', 'X'], { discoveryMs: 600_000, serveQueueLimits: { bytesPerWindow: 1024 * 1024 } }); const world = w; world.devs.X.rep.stop();
+    (world.devs.A.link as { pace?: unknown }).pace = undefined;   // (a silent asker would be held to one batch by the link's speed limit, bulk-pace.ts: this is the share behind it)
     const V = wireId('bytes-chat'); await world.create('A', V, { chatId: 'synthetic:bytes-chat' });
     const fat = Array.from({ length: 1000 }, (_, i) => Buffer.from(`{"type":"user","message":{"content":"${String(i).padStart(4, '0')}${'x'.repeat(2000)}"}}\n`));
     for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');

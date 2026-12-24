@@ -55,6 +55,7 @@ import { clearRecoveryDraft } from './state/draft-recovery';
 import { useAskAgainOnMeshChange } from './hooks/useAskAgainOnMeshChange';
 import { cancelPending as cancelPendingMove } from './components/mesh/pending-move';
 import { elsewhereChat, openWhereItRuns } from './components/mesh/resume-elsewhere';
+import { holdPick } from './components/mesh/model-ask';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
 import ChatView from './components/ChatView';
@@ -857,14 +858,16 @@ function AppInner() {
       if (!action.type) return;
       if (action.type === '_BUDDY_RESUME' && typeof action.sessionId === 'string') {
         // WHY: resolve on this desktop rather than trusting buddy-supplied
-        // project paths; the normal main resume route chooses a native model
-        // before handoff and asks consent against the current holder again.
+        // project paths; the normal main resume route asks for a model the buddy
+        // did not pick and asks consent against the current holder again.
         void window.claude.session.browse().then((rows: any[]) => {
           const row = rows.find((s) => s.sessionId === action.sessionId);
+          // the buddy window's box, carried over: it is a window of its own
+          if (row) holdPick(row.mesh?.chatId ?? `${meshKindOf(row.provider)}:${row.sessionId}`, action.binding ? { binding: action.binding } : action.model ? { model: action.model } : null);
           if (row?.projectSlug && row?.projectPath && !row.missingProject) {
             window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: {
               claudeSessionId: row.sessionId, projectSlug: row.projectSlug,
-              projectPath: row.projectPath, provider: row.provider,
+              projectPath: row.projectPath, provider: row.provider, binding: action.binding, model: action.model,
             } }));
           } else setResumeRequested(true);
         }).catch(() => setResumeRequested(true));
@@ -1625,6 +1628,7 @@ function AppInner() {
       // reused writers emit no announcement. Only this operation's reply decides its selection.
       const takeScreen = !!info && !leftSince(askedFrom, claudeSessionId, info.id);
       if (info && takeScreen) screenMoved(info.id);
+      if (info) holdPick(`${meshKindOf(provider)}:${claudeSessionId}`, null);
       if (info) adoptPastRef.current(info, claudeSessionId);
       if (info) adoptCreatedSession(info, recovering, takeScreen);
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
@@ -1637,6 +1641,8 @@ function AppInner() {
       if (epoch !== sessionEpochRef.current) return null;
       // WHY not a failure notice: another device has this chat; it opens there, or the Resume list says that device is off
       const elsewhere = elsewhereChat(err);
+      // (a built-in model picked for this resume, in whichever picker, goes on to the questions there)
+      if (elsewhere && nativeBinding) holdPick(elsewhere, { binding: nativeBinding });
       if (elsewhere) { if (await openWhereItRuns(elsewhere, (c) => (window as any).claude.mesh?.openChat(c), () => setResumeRequested(true))) setResumeRequested(false); return null; }
       if (err instanceof AgyNoticeDeclined) return null; // the person's own Cancel: nothing opened, the words go back where they were (below)
       // WHY the coded copy first: an Antigravity resume failure names its code (not-installed, auth-required, no-saved-chat ...); the sentence says

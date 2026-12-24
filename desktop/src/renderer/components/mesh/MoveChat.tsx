@@ -168,12 +168,16 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   if (step.kind === 'ask' && step.facts?.replyRunning) situation.replyRunning = true;
 
   const stopWaiting = useRef(false);
+  // WHY apart from `busy`: Cancel is usable while a move is on its way, and greys only once there is nothing left to cancel
+  const [tooLate, setTooLate] = useState(true);
   const deps = useCallback((model?: string): FollowMoveDeps => ({
     // WHY asked again by itself: devices still comparing the chat, a busy device, or one the hand-over has not reached yet, are a wait
     moveChat: async () => {
-      const r = await continueWhenArrived(() => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}), ...(without.current ? { talk: true } : {}) }), {
-        stopped: () => stopWaiting.current, cancel: () => { void bridge()?.cancelMove?.(req(target.id)); }, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); }, notYet: (m) => !m.ok && (NOT_YET.includes(m.failure.reason) || m.failure.reason === 'chat-arriving'),
+      setTooLate(false);
+      const r = await continueWhenArrived((press) => bridge()!.moveChat({ press, ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}), ...(without.current ? { talk: true } : {}) }), {
+        stopped: () => stopWaiting.current, cancel: (press, look) => bridge()?.cancelMove?.({ ...req(target.id), press, look }), handedOver: () => { if (alive.current) setTooLate(true); }, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); }, notYet: (m) => !m.ok && (NOT_YET.includes(m.failure.reason) || m.failure.reason === 'chat-arriving'),
       });
+      if (alive.current) setTooLate(true);
       return r === 'stopped' ? { ok: false as const, failure: { reason: 'cancelled' as const } } : r;
     },
     openChat: (chatId) => bridge()!.openChat(chatId, true),
@@ -210,9 +214,11 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     setStep({ kind: 'busy' });
     stopWaiting.current = false;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    const ack = await continueWhenArrived<MeshContinueResult>(async () => { try { return await continueHereAsking({ version: watch.version, ...(binding ? { binding } : {}), ...(model ? { model } : {}) }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
-      stopped: () => stopWaiting.current, cancel: () => { void bridge()?.cancelMove?.({ version: watch.version }); }, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); },
+    setTooLate(false);
+    const ack = await continueWhenArrived<MeshContinueResult>(async (press) => { try { return await continueHereAsking({ press, version: watch.version, ...(binding ? { binding } : {}), ...(model ? { model } : {}) }); } catch { return { ok: false, failure: { reason: 'error' } }; } }, {
+      stopped: () => stopWaiting.current, cancel: (press, look) => bridge()?.cancelMove?.({ version: watch.version, press, look }), handedOver: () => { if (alive.current) setTooLate(true); }, waiting: () => { if (alive.current) setStep({ kind: 'arriving' }); },
     });
+    if (alive.current) setTooLate(true);
     if (ack === 'stopped') return 'finished';
     if (!ack.ok && ack.failure.reason === 'cancelled') { if (alive.current) setStep(lastAsk.current); return 'finished'; }
     if (!ack.ok) {
@@ -258,7 +264,10 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     // WHY asked again with a Claude model picked for a move away: the other device answers about the model first, so what else it lacks (the project) is learned only now
     if (!toHere && pickModel && model && !chosen && !without.current) {
       setStep({ kind: 'busy' });
+      stopWaiting.current = false; setTooLate(false);
       void bridge()!.moveFacts({ ...req(target.id), model }).catch(() => null /* benign: the move itself says what it finds */).then((r) => {
+        setTooLate(true);
+        if (stopWaiting.current) return;
         setChosen(true);
         if (r?.ok && (r.facts.targetRefuses === 'project-missing' || (!r.facts.targetRefuses && r.facts.projectNotShared))) { setStep({ kind: 'ask', facts: r.facts }); return; }
         if (lastAsk.current.kind === 'ask') setStep(lastAsk.current);
@@ -334,7 +343,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (
-    <Dialog open onClose={() => { stopWaiting.current = true; onClose(); }} busy={step.kind === 'busy'} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
+    <Dialog open onClose={() => { stopWaiting.current = true; onClose(); }} busy={step.kind === 'busy' && tooLate} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
         {/* WHY OK and Cancel (the words the popup already has): OK leaves the move waiting, Cancel drops it; the person reaches this again from the same device menu */}
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
@@ -344,7 +353,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       ) : (<>
         {/* WHY no main button while the error shows: its own Try again does the same thing, and two buttons for one action read as two choices. */}
         {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy' || step.kind === 'arriving' || (pickModel && !model)}>{step.kind === 'busy' || step.kind === 'arriving' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
-        <Button variant="secondary" onClick={() => { stopWaiting.current = true; onClose(); }} disabled={step.kind === 'busy'}>{M.cancel}</Button>
+        <Button variant="secondary" onClick={() => { stopWaiting.current = true; onClose(); }} disabled={step.kind === 'busy' && tooLate}>{M.cancel}</Button>
       </>)}>
         {pending && step.kind !== 'busy' ? (
           <OneJobText><p>{MOVE_WAITS_LINE}</p></OneJobText>

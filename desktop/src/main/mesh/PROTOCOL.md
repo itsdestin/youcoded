@@ -29,3 +29,14 @@ A folder that starts syncing on a device (however it came to) is put on that dev
 A build that reads an unreadable permission mode never writes its own strictest mode over it.
 
 A project record that cannot be read is put back from its second copy or from another device's stop, else set aside (`.damaged`). A stop by name is still known from the device's own stop note for that folder.
+
+## Files and live messages
+
+Everything between two devices shares one connection, queued first in, first out beyond the sender (at the relay, or in a slow wifi), so file bytes are held to what the link carries in about half a second (`bulk-pace.ts`, one limit per other device and direction, for the relay and the same-wifi path alike). The side that moves the file keeps the limit: the asker of `fetch.get` and `files.large-get`, the sender of `files.bundle-chunk`.
+
+- `fetch.get`: `size` varies from request to request (31 to 744 KiB, each dividing the larger ones) and `index` counts in that size. A holder from before `size` answers in 256 KiB pieces and is then asked in those.
+- `files.large-get`: optional `at` and `len` name a smaller piece inside the 768 KiB piece `index`; the answer echoes `at`. A holder from before them sends the whole piece with no `at`, and is then asked for whole pieces.
+- `files.bundle-chunk`: the pieces stay 240 KiB (older receivers require it); only how many are under way changes.
+- Chat copies answering a `want`: the sender keeps the same limit, releases it on the other device's `rep.ack`, and makes batches of 60 to 640 KiB. No change on the wire. A chat open on the asking device always gets one batch. A repeated `want` for lines still arriving is ignored.
+- Not paced: the live push of new lines, parts of one line over 640 KiB (512 KiB each, fixed), and other stored messages. A watched chat's upload already sends one piece at a time.
+- The relay still answers `fetch-after` with up to 4 MiB at once, so a device catching up on stored frames on a slow link can hold live messages behind one such page.

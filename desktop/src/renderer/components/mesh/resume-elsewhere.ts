@@ -1,5 +1,7 @@
 // The start gate's way out (mesh move rebuild, step 2): the app refused to resume a chat because another device has it. It is never a dead end:
 // that device on = the chat opens here as a view of it; off (or anything else) = the Resume list opens and runs its own Resume for that row, which shows the existing "device is off" popup.
+import { holdPick } from './model-ask';
+
 let wanted: string | null = null;
 const listeners = new Set<() => void>();
 
@@ -9,7 +11,7 @@ export const elsewhereChat = (error: unknown): string | null => /mesh-chat-elsew
 /** `showList` opens the Resume list. Answers true when the chat opened here as a view. */
 export async function openWhereItRuns(chat: string, openChat: ((chat: string) => Promise<{ ok?: boolean } | undefined>) | undefined, showList: () => void): Promise<boolean> {
   const r = await openChat?.(chat).catch(() => undefined /* benign: the list below says why */);
-  if (r?.ok) return true;
+  if (r?.ok) { holdPick(chat, null); return true; }   // opened to watch: that resume is over
   wanted = chat; showList(); listeners.forEach((l) => l());
   return false;
 }

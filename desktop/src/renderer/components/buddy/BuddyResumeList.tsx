@@ -109,6 +109,8 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
     setResuming(s.sessionId);
     setError(null);
     setWarning(null);
+    // what the person picked goes with a handoff to the main window, so it is not asked for there again (an untouched box is no pick)
+    const carried = choice?.runtime !== picked.runtime ? {} : choice.runtime === 'native' ? { binding: { providerId: choice.providerId, modelId: choice.modelId } } : choice.runtime === 'claude' ? { model: choice.alias } : {};
     try {
       const native = picked.runtime === 'native';
       if (native) persistLastBinding({ providerId: picked.providerId, modelId: picked.modelId });
@@ -116,7 +118,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         claudeSessionId: s.sessionId,
         askTakeover,
         onHandoff: async () => {
-          await window.claude.buddy.openMain({ resume: s.sessionId });
+          await window.claude.buddy.openMain({ resume: s.sessionId, ...carried });
           onCancel();
         },
         onWarn: setWarning,
@@ -135,11 +137,11 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       onResumed(info.id);
     } catch (e) {
       // WHY: another device has this chat (the start gate). The main window opens it there, or says that device is off, the same as for any resume.
-      if (elsewhereChat(error)) { await window.claude.buddy.openMain({ resume: s.sessionId }); onCancel(); return; }
+      if (elsewhereChat(error)) { await window.claude.buddy.openMain({ resume: s.sessionId, ...carried }); onCancel(); return; }
       if (!(e instanceof AgyNoticeDeclined)) setError("Couldn't resume this conversation.");
       setResuming(null);
     }
-  }, [rowChoice, askTakeover, defaultDangerous, onResumed, onCancel]);
+  }, [rowChoice, askTakeover, defaultDangerous, onResumed, onCancel, choice]);
 
   if (takeover) {
     const copy = takeoverDialogCopy(takeover.phase, takeover.device);

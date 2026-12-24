@@ -7,7 +7,7 @@
 //     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
-import { continueHereAsking } from './model-ask';
+import { carryPick, continueHereAsking, holdPick } from './model-ask';
 import { StatusStrip } from '../ui/StatusStrip';
 import { continueWhenArrived } from './continue-wait';
 import { SameProjectCard } from './SameProjectCard';
@@ -30,18 +30,18 @@ export const SIGN_IN_STOP_EVENT = 'youcoded:mesh-sign-in-stop';
 /** The two reasons that stop and ask (sign in, or install Claude Code) instead of being told as a failure. */
 const needsClaude = (r: MeshFailure['reason']): r is 'signed-out' | 'claude-missing' => r === 'signed-out' || r === 'claude-missing';
 
-export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, waiting = false, onContinue, onCancel, secondary, noTalk = false, where, present = false }: {
+export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, waiting = false, canCancel = false, onContinue, onCancel, secondary, noTalk = false, where, present = false }: {
   /** the other device's name when the chat is being sent there */ where?: string;
   /** a folder is already there (just not synced): the sentence saying it is missing would be untrue */ present?: boolean;
   /** an Antigravity chat cannot run without the files, so only the copy is offered */
-  noTalk?: boolean; open: boolean; busy: boolean; /** the chat's messages are still arriving: the person may still leave */ waiting?: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
+  noTalk?: boolean; open: boolean; busy: boolean; /** the chat's messages are still arriving: the person may still leave */ waiting?: boolean; /** the chat is on its way and not handed over yet: Cancel undoes it */ canCancel?: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
 }) {
   return (
-    <Dialog open={open} onClose={onCancel} busy={busy && !waiting} size="panel" title={W.title(where)} screen="chat/talk-offer">
+    <Dialog open={open} onClose={onCancel} busy={busy && !waiting && !canCancel} size="panel" title={W.title(where)} screen="chat/talk-offer">
       <OneJobCard actions={(<>
         {!noTalk && <Button variant="primary" onClick={onContinue} disabled={busy}>{W.main}</Button>}
         {secondary}
-        <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting}>{W.cancel}</Button>
+        <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting && !canCancel}>{W.cancel}</Button>
       </>)}>
         {!present && <OneJobText><p>{W.lead(where)}</p></OneJobText>}
         {waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
@@ -71,13 +71,13 @@ function Space({ need, free, where }: { need: number; free: number; where?: stri
 }
 
 /** The confirmation (Q-4 "one card"): where the project is, why it has to be copied, what stays behind, that it stays in sync, the room it needs, two stacked buttons. Only facts the engine reports. */
-export function CopyConfirmCard({ facts, busy, waiting, error, onGo, onCancel, onRetry, where }: { /** the other device's name when the chat is being sent there */ where?: string; facts: MeshFetchFacts; busy: boolean; waiting: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
+export function CopyConfirmCard({ facts, busy, waiting, canCancel = false, error, onGo, onCancel, onRetry, where }: { /** the other device's name when the chat is being sent there */ where?: string; canCancel?: boolean; facts: MeshFetchFacts; busy: boolean; waiting: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
   // the size block above already says how much is free, once
   const f = error ? copyFailure(error.reason === 'not-enough-space' ? { ...error, freeBytes: undefined } : error, facts.holderName) : null;
   return (
     <OneJobCard actions={(<>
       <Button variant="primary" onClick={onGo} disabled={busy || (!facts.enough && !facts.approx)}>{CW.go}</Button>
-      <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting}>{CW.cancel}</Button>
+      <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting && !canCancel}>{CW.cancel}</Button>
     </>)}>
       <OneJobText>
         <p>{CW.missing(facts.holderName ?? CW.anotherDevice, where)} {CW.why(where ? `on ${where}` : undefined)}</p>
@@ -147,17 +147,20 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   }, [target, step, facts]);
 
   const [waiting, setWaiting] = useState(false);
+  // Cancel is usable while the chat is on its way here, and greys only once there is nothing left to cancel
+  const [tooLate, setTooLate] = useState(true);
   const stopWaiting = useRef(false);
-  const leave = useCallback(() => { stopWaiting.current = true; setWaiting(false); setBusy(false); onClose(); }, [onClose]);
-  const continueOnce = useCallback(async (): Promise<MeshContinueResult> => {
+  const leave = useCallback(() => { stopWaiting.current = true; setWaiting(false); setBusy(false); const key = target?.chatId ?? target?.version; if (key) holdPick(key, null); onClose(); }, [onClose, target]);
+  const continueOnce = useCallback(async (press: string): Promise<MeshContinueResult> => {
     const b = window.claude?.mesh;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    try { return b ? await continueHereAsking({ ...target!, talkOnly: true }) : { ok: false, failure: { reason: 'error' } }; } catch { return { ok: false, failure: { reason: 'error' } }; }
+    try { return b ? await continueHereAsking({ ...target!, press, talkOnly: true }) : { ok: false, failure: { reason: 'error' } }; } catch { return { ok: false, failure: { reason: 'error' } }; }
   }, [target]);
   const continueChat = useCallback(async () => {
     stopWaiting.current = false;
-    const r = await continueWhenArrived(continueOnce, { stopped: () => stopWaiting.current, cancel: () => { void window.claude.mesh?.cancelMove?.(target!); }, waiting: () => { if (alive.current) setWaiting(true); } });
-    if (alive.current) setWaiting(false);
+    setTooLate(false);
+    const r = await continueWhenArrived(continueOnce, { stopped: () => stopWaiting.current, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ ...target!, press, look }), handedOver: () => { if (alive.current) setTooLate(true); }, waiting: () => { if (alive.current) setWaiting(true); } });
+    if (alive.current) { setWaiting(false); setTooLate(true); }
     return r;
   }, [continueOnce]);
   const go = useCallback(async () => {
@@ -179,6 +182,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     setBusy(true); setError(undefined);
     // WHY the chat id comes from the facts (review M1): a popup opened from a watch strip names only a version
     const chat = facts.facts.chat;
+    if (target.version) carryPick(target.version, chat);
     const started = await startCopy(chat, facts.facts, existing);
     if (!started.ok) { if (alive.current) { setBusy(false); setError(started.failure); } return; }
     // WHY (live run 9): the holder can refuse right after the engine accepted the job (its refusal can even arrive before the answer to "start"); a refusal already known is shown here, in the card, with its approved sentence, and nothing else is changed (no chat is opened)
@@ -225,7 +229,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     const f = error ? copyFailure(error, facts.facts.holderName) : null;
     // WHY the same question and not the confirmation (P-8): a folder is already there, and only the person knows whether it is the same project
     return (
-      <Dialog open={open} onClose={leave} busy={busy && !waiting} size="panel" title={sameProjectWords.title} screen="chat/project-copy">
+      <Dialog open={open} onClose={leave} busy={busy && !waiting && tooLate} size="panel" title={sameProjectWords.title} screen="chat/project-copy">
         <SameProjectCard name={facts.facts.name} device={facts.facts.holderName ?? CW.anotherDevice} copying busy={busy} onYes={() => void copy('combine')} onNo={() => void copy('apart')}
           error={f ? (f.message ? { message: f.message, onRetry: reload } : { title: f.title!, explainer: f.explainer!, onRetry: reload }) : undefined} />
         {waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
@@ -234,8 +238,8 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   }
   if (step === 'confirm' && facts.kind === 'ok') {
     return (
-      <Dialog open={open} onClose={leave} busy={busy && !waiting} size="panel" title={CW.confirmTitle} screen="chat/project-copy">
-        <CopyConfirmCard facts={facts.facts} busy={busy} waiting={waiting} error={error} onGo={() => void copy()} onCancel={leave} onRetry={reload} />
+      <Dialog open={open} onClose={leave} busy={busy && !waiting && tooLate} size="panel" title={CW.confirmTitle} screen="chat/project-copy">
+        <CopyConfirmCard facts={facts.facts} busy={busy} waiting={waiting} canCancel={!tooLate} error={error} onGo={() => void copy()} onCancel={leave} onRetry={reload} />
       </Dialog>
     );
   }
@@ -244,5 +248,5 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     <CopyOfferButton onPress={() => setStep('confirm')} disabled={facts.kind !== 'ok'}
       hint={unavailable ? hintFor(facts.failure, hostName) : undefined} />
   );
-  return <TalkOnlyOffer noTalk={!!(target?.chatId ?? (facts.kind === 'ok' ? facts.facts.chat : undefined))?.startsWith('antigravity:')} waiting={waiting} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={second} present={facts.kind === 'ok' && !!facts.facts.existing} />;
+  return <TalkOnlyOffer noTalk={!!(target?.chatId ?? (facts.kind === 'ok' ? facts.facts.chat : undefined))?.startsWith('antigravity:')} waiting={waiting} canCancel={!tooLate} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={second} present={facts.kind === 'ok' && !!facts.facts.existing} />;
 }

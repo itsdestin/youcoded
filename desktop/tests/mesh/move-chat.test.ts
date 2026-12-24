@@ -145,6 +145,13 @@ describe('moving a chat to another device', () => {
     w.movers.delete(A);
     expect(await settle(b.move(B, CHAT))).toEqual({ ok: false, reason: 'offline' });
   });
+  it('a target that does not answer is "no answer", never "only on devices that are off", whoever asked', async () => {
+    const { w, a, b } = two(); const c = w.add(C); w.drop.push((kind, to) => kind === 'move.ask' && to === B);
+    expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'no-answer' });
+    expect(await settle(a.move(B, CHAT, true))).toEqual({ ok: false, reason: 'no-answer' });
+    expect(await settle(c.move(B, CHAT))).toEqual({ ok: false, reason: 'no-answer' });
+    expect(w.host).toBe(A); expect(b).toBeDefined();
+  });
   it('a removed device is not served', async () => {
     const { w, b } = two(); w.members.delete(B);
     expect(await settle(b.move(B, CHAT))).toEqual({ ok: false, reason: 'no-answer' });

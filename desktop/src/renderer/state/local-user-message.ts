@@ -23,7 +23,10 @@ export function localUserMessage(before: SessionChatState, action: LocalUserActi
         ...(action.note === 'not-sent' ? { sendRefused: true as const } : {}) }] };
   }
   // A queue send that falls back to the terminal path announces the same send again.
-  if (action.sendId && session.timeline.some(e => e.kind === 'user' && e.sendId === action.sendId && !e.sendRefused)) {
+  const same = action.sendId ? session.timeline.find(e => e.kind === 'user' && e.sendId === action.sendId && !e.sendRefused) : undefined;
+  if (same?.kind === 'user') {
+    // its recorded line is here already: the turn may be over, so nothing restarts it
+    if (!same.pending) return session;
     // A noTurn bubble gets its turn when the real send arrives.
     return action.type === 'USER_PROMPT' && !action.noTurn && !session.isThinking ? { ...session, isThinking: true } : session;
   }
@@ -34,10 +37,13 @@ export function localUserMessage(before: SessionChatState, action: LocalUserActi
   // No content dedup: identical submissions are two messages. A new message also clears the
   // "Couldn't compact" card, which is no longer the latest event.
   const base = session.timeline.some((e) => e.kind === 'control-failure') ? session.timeline.filter((e) => e.kind !== 'control-failure') : session.timeline;
+  const entry = { kind: 'user' as const, message, pending: true, ...(action.sendId ? { sendId: action.sendId } : {}), ...accepted, ...(landed ? { echoed: true as const } : {}),
+    ...(action.sendTransport ? { sendTransport: action.sendTransport } : {}), sentAfterTurn: lastTurnId(session.timeline) };
+  // a line with these words came during the send: that turn's state is the chat's state, so the bubble starts none of its own
+  if (landed) return { ...session, timeline: [...base, entry] };
   return {
     ...session,
-    timeline: [...base, { kind: 'user', message, pending: true, ...(action.sendId ? { sendId: action.sendId } : {}), ...accepted, ...(landed ? { echoed: true as const } : {}),
-      ...(action.sendTransport ? { sendTransport: action.sendTransport } : {}), sentAfterTurn: lastTurnId(session.timeline) }],
+    timeline: [...base, entry],
     // A new send is not the old recorded turn, or an addressed Stop would hit it.
     transcriptTurnUuid: undefined,
     isThinking: true,

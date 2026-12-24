@@ -9,21 +9,26 @@ const CANCEL_LOOK_MS = 200;
 const arriving = (r: MeshContinueResult | undefined): boolean => !!r && !r.ok && (r.failure.reason === 'chat-arriving' || r.failure.reason === 'chat-checking');
 
 /** `call` until the chat is here or the limit passes (the last answer then carries the ordinary error). 'stopped': the person gave up while it was waiting. */
-export async function continueWhenArrived<R = MeshContinueResult | undefined>(call: () => Promise<R>, o: { stopped: () => boolean; waiting: () => void; /** which answer means "not yet", for a call that answers in its own shape */ notYet?: (r: R) => boolean; /** tells the engine the person gave up, so a move not yet made does not happen */ cancel?: () => void }): Promise<R | 'stopped'> {
+export async function continueWhenArrived<R = MeshContinueResult | undefined>(call: (press: string) => Promise<R>, o: { stopped: () => boolean; waiting: () => void; /** which answer means "not yet", for a call that answers in its own shape */ notYet?: (r: R) => boolean; /** tells the engine the person gave up, so a move not yet made does not happen; `look` only asks whether it is too late for that */ cancel?: (press: string, look?: boolean) => unknown; /** the hand-over is written: Cancel can no longer undo it */ handedOver?: () => void }): Promise<R | 'stopped'> {
   const notYet = o.notYet ?? ((r: R) => arriving(r as MeshContinueResult | undefined));
   const until = Date.now() + ARRIVE_LIMIT_MS;
+  // one press, however many tries: a Cancel names it, so it never reaches a later press
+  const press = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   for (;;) {
     // WHY looked for while the call is out: one try can last most of a minute, and the chat must not move after a Cancel.
     // WHY told again and again: the engine may not have got as far as this move yet
-    const look = o.cancel ? setInterval(() => { if (o.stopped()) o.cancel!(); }, CANCEL_LOOK_MS) : undefined;
+    const look = o.cancel ? setInterval(() => {
+      if (o.stopped()) void o.cancel!(press);
+      else if (o.handedOver) void Promise.resolve(o.cancel!(press, true)).then((a) => { if ((a as { handedOver?: boolean } | undefined)?.handedOver) o.handedOver!(); }, () => undefined /* benign: Cancel stays usable and the engine refuses a late one */);
+    }, CANCEL_LOOK_MS) : undefined;
     let r: R;
-    try { r = await call(); } finally { clearInterval(look); }
+    try { r = await call(press); } finally { clearInterval(look); }
     if (o.stopped() && (r as { failure?: { reason?: string } } | undefined)?.failure?.reason === 'cancelled') return 'stopped';
     // WHY only an answer still waiting is dropped: one that went through has moved the chat here and must be finished
     if (!notYet(r) || Date.now() >= until) return r;
-    if (o.stopped()) { o.cancel?.(); return 'stopped'; }
+    if (o.stopped()) { void o.cancel?.(press); return 'stopped'; }
     o.waiting();
     await new Promise<void>((done) => setTimeout(done, STEP_MS));
-    if (o.stopped()) { o.cancel?.(); return 'stopped'; }
+    if (o.stopped()) { void o.cancel?.(press); return 'stopped'; }
   }
 }

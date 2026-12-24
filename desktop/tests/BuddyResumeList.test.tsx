@@ -9,7 +9,8 @@ import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
 import { BuddyResumeList } from '../src/renderer/components/buddy/BuddyResumeList';
 
 // Model catalog is unrelated to admission; keep the real gate, row and buttons.
-vi.mock('../src/renderer/components/model/ModelPicker', () => ({ default: () => null }));
+vi.mock('../src/renderer/components/model/ModelPicker', () => ({ default: ({ onSelect, includeNative }: any) => (includeNative
+  ? <button type="button" onClick={() => onSelect({ runtime: 'native', providerId: 'p', modelId: 'm' })}>pick a model</button> : null) }));
 const create = vi.fn();
 const query = vi.fn();
 const takeover = vi.fn();
@@ -64,6 +65,17 @@ describe('BuddyResumeList admission', () => {
     expect(takeover).not.toHaveBeenCalled();
     expect(force).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('a model picked here goes to the main window with the handoff, so it is not asked for there again', async () => {
+    query.mockResolvedValue({ held: true, device: 'laptop' });
+    (window.claude.session.browse as any).mockResolvedValue([{ ...row, provider: 'native' }]);
+    render(<BuddyResumeList onResumed={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /A conversation/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'pick a model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Take over' }));
+    await waitFor(() => expect(openMain).toHaveBeenCalledWith({ resume: row.sessionId, binding: { providerId: 'p', modelId: 'm' } }));
   });
 
   it('an Antigravity chat asks for the first-use notice in this window; Cancel is not shown as a failure', async () => {

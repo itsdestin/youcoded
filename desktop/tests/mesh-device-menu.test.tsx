@@ -123,7 +123,7 @@ describe('moving a chat that runs here to another device', () => {
   it.each([['missing there', { targetRefuses: 'project-missing' as const }], ['not synced', { projectNotShared: true }]])('the project %s opens the project window, and it can be sent without the files', async (_n, o) => {
     await projectWindow(o)();
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
-    await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone', talk: true }));
+    await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ press: expect.any(String), sessionId: SID, to: 'phone', talk: true }));
   });
   it('Enable sync copies the project on the OTHER device and moves the chat only once it is there', async () => {
     const { fetchProjectFacts, fetchProject } = await projectWindow({ targetRefuses: 'project-missing' })();
@@ -136,14 +136,14 @@ describe('moving a chat that runs here to another device', () => {
     await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: 'claude-code:abc', to: 'phone' }));
     expect(moveChat).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
-    await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone' }));
+    await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ press: expect.any(String), sessionId: SID, to: 'phone' }));
   });
   it('the main button moves it, opens the chat on the other device, and only then closes this window\'s own copy', async () => {
     await pick();
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID, { only: 'running' }));
-    expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone' });
+    expect(moveChat).toHaveBeenCalledWith({ press: expect.any(String), sessionId: SID, to: 'phone' });
     expect(openChat).toHaveBeenCalledWith('claude-code:abc', true);
     expect(openChat.mock.invocationCallOrder[0]).toBeLessThan(destroy.mock.invocationCallOrder[0]);
   });
@@ -293,7 +293,7 @@ describe('the other device lacks the chat\'s model', () => {
     expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeDisabled();
     fireEvent.click(picker);
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
-    await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone', model: 'sonnet' }));
+    await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ press: expect.any(String), sessionId: SID, to: 'phone', model: 'sonnet' }));
   });
   it('an assistant chat with no list from the other device: the plain refusal with OK', async () => {
     moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing', runtime: 'native' }));
@@ -323,7 +323,7 @@ describe('bringing a chat that runs on another device here', () => {
     await screen.findByRole('dialog');
     expect(continueHere).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Continue here' }));
-    await waitFor(() => expect(continueHere).toHaveBeenCalledWith({ version: 'ab12' }));
+    await waitFor(() => expect(continueHere).toHaveBeenCalledWith({ press: expect.any(String), version: 'ab12' }));
   });
 });
 

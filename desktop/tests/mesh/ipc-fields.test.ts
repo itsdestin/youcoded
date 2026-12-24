@@ -29,8 +29,8 @@ type Table = { [N in Channel]: Takes<MeshChannelTypes[N]['request']> };
 const pick = { providerId: 'p1', modelId: 'm1' }; const pick2 = { providerId: 'p2', modelId: 'm2' };
 const [fileA, fileB] = ['one', 'other'].map((text) => { const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-fields-')), text); fs.writeFileSync(f, text); return f; });
 const move: Row<MeshChannelTypes['mesh:move-chat']['request']> = {
-  full: { talk: true, chatId: 'c', version: 'v', sessionId: 's', to: 'd', model: 'sonnet', binding: pick },
-  other: { talk: false, chatId: 'c2', version: 'v2', sessionId: 's2', to: 'd2', model: 'opus', binding: pick2 },
+  full: { talk: true, press: 'p1', chatId: 'c', version: 'v', sessionId: 's', to: 'd', model: 'sonnet', binding: pick },
+  other: { talk: false, press: 'p2', chatId: 'c2', version: 'v2', sessionId: 's2', to: 'd2', model: 'opus', binding: pick2 },
 };
 const wish: Required<MeshNewChatWish> = { kind: 'claude-code', project: '/p', model: 'sonnet', provider: 'claude', preset: null, effort: 'high', fast: true, mode: 'plan' };
 const second = { full: { chatId: 'c', version: 'v' }, other: { chatId: 'c2', version: 'v2' } };
@@ -52,15 +52,15 @@ const ROWS: Table = {
   'mesh:notices-ack': { full: { keys: ['k'] }, other: { keys: ['k2'] } },
   'mesh:open-chat': { full: { chatId: 'c', look: true }, other: { chatId: 'c2', look: false } },
   'mesh:continue-here': {
-    full: { chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick, model: 'sonnet' },
-    other: { chatId: 'c2', version: 'v2', talkOnly: false, restricted: false, startedSession: 's2', binding: pick2, model: 'haiku' },
+    full: { press: 'p1', chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick, model: 'sonnet' },
+    other: { press: 'p2', chatId: 'c2', version: 'v2', talkOnly: false, restricted: false, startedSession: 's2', binding: pick2, model: 'haiku' },
   },
   'mesh:unsent': { full: { version: 'v', drop: 'x' }, other: { version: 'v2', drop: 'y' } },
   'mesh:resume-second-version': { full: { chatId: 'c', version: 'v', model: 'sonnet', binding: pick }, other: { chatId: 'c2', version: 'v2', model: 'haiku', binding: pick2 } },
   'mesh:delete-second-version': second,
   'mesh:move-facts': move,
   'mesh:move-chat': move,
-  'mesh:cancel-move': { full: { chatId: 'c', version: 'v', sessionId: 's' }, other: { chatId: 'c2', version: 'v2', sessionId: 's2' } },
+  'mesh:cancel-move': { full: { chatId: 'c', version: 'v', sessionId: 's', press: 'p1', look: true }, other: { chatId: 'c2', version: 'v2', sessionId: 's2', press: 'p2', look: false } },
   'mesh:new-chat-offer': device,
   'mesh:new-chat-start': { full: { device: 'd', request: 'r', wish }, other: { device: 'd2', request: 'r2', wish: { ...wish, model: 'opus' } } },
   // a pasted picture travels as bytes; a file travels as its path (and only when there are no bytes)

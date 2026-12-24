@@ -17,6 +17,8 @@ import { onCorruptRead } from './repair';
 import { headMessage, KIND_INTRO, KIND_LINES, linesBody, MAX_LINES_PER_FRAME, introBodyOf, PART_BYTES, PAYLOAD_BUDGET_BYTES, type AckBody, type NakWhy, type SignedHead, type WantBody, ackMessage } from './wire';
 
 const SESSION_STALL_MS = 30_000;
+/** A batch acknowledged or sent this recently means what is under way is still coming. */
+const ARRIVING_MS = 5_000;
 const READ_STEP = 32;
 
 interface Batch { lines: Buffer[]; end: number; head: SignedHead }
@@ -24,14 +26,14 @@ interface Batch { lines: Buffer[]; end: number; head: SignedHead }
 const keyOf = (peerHex: string, wire: Buffer): string => `${peerHex}/${wire.toString('hex')}`;
 
 /** Build one batch starting at `from`, ending at a signed point and at or below `cap` (the writer's end is free; a non-writer's is its next held point). */
-async function buildBatch(ctx: RepCtx, wire: Buffer, local: Buffer, writer: Buffer, from: number, cap: number, head: Head, cover: { lines: number; hash: Buffer; sig: Buffer } | null): Promise<Batch | { nak: NakWhy }> {
-  try { return await buildBatchOnce(ctx, wire, local, writer, from, cap, head, cover); } catch (e) {
+async function buildBatch(ctx: RepCtx, wire: Buffer, local: Buffer, writer: Buffer, from: number, cap: number, head: Head, cover: { lines: number; hash: Buffer; sig: Buffer } | null, maxBytes = PAYLOAD_BUDGET_BYTES): Promise<Batch | { nak: NakWhy }> {
+  try { return await buildBatchOnce(ctx, wire, local, writer, from, cap, head, cover, maxBytes); } catch (e) {
     // a corrupt read is the damage signal: this copy cannot serve (say so), and it starts repairing itself (plan: "read throws corrupt: enter refilling and send nak unavailable")
     if (e instanceof StoreError && e.code === 'corrupt') { await onCorruptRead(ctx, wire, local); return { nak: 'unavailable' }; }
     throw e;
   }
 }
-async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: Buffer, from: number, cap: number, head: Head, cover: { lines: number; hash: Buffer; sig: Buffer } | null): Promise<Batch | { nak: NakWhy }> {
+async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: Buffer, from: number, cap: number, head: Head, cover: { lines: number; hash: Buffer; sig: Buffer } | null, maxBytes: number): Promise<Batch | { nak: NakWhy }> {
   const me = writer.equals(ctx.crypto.self);
   if (me) {
     const lines: Buffer[] = []; let bytes = 0; let end = from;
@@ -40,7 +42,7 @@ async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: 
       const got = await ctx.store.read(local, 0, end, end + step);
       if (got === 'evicted') return { nak: 'unavailable' };
       for (const l of got) {
-        if (lines.length > 0 && bytes + l.length > PAYLOAD_BUDGET_BYTES) break outer;
+        if (lines.length > 0 && bytes + l.length > maxBytes) break outer;
         lines.push(l); bytes += l.length; end++;
         if (l.length > PAYLOAD_BUDGET_BYTES) break outer; // an oversized line travels alone, in parts
       }
@@ -161,11 +163,17 @@ async function answerNow(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue = f
     // WHY a repeat of the ask is not served while the first is still being SENT (review 8): at the relay's rates a big line takes seconds to send, longer than the asker's stall timer, and the asker asked again; the new
     // session sent its parts of the same line into the same stream, the asker saw part 0, part 1, part 0, ... (hundreds of `part-out-of-order`), and neither finished.
     if (old?.pumping) { ctx.bump('serve-repeat-ask-while-sending'); return; }
+    // An ask also says what has arrived. While later lines are still on their way it is not served again: the asker asks after each batch it takes in, and starting over then queued every batch twice on a slow link.
+    if (old) {
+      for (const f of old.inFlight) if (f.end <= w.haveLines) f.pace?.arrived();
+      old.inFlight = old.inFlight.filter((f) => f.end > w.haveLines);
+      if (old.inFlight.length > 0 && w.haveLines >= old.acked && w.haveLines <= old.next && ctx.clock.now() - old.lastProgress < ARRIVING_MS) { old.acked = w.haveLines; ctx.bump('serve-repeat-ask-arriving'); return; }
+    }
     if (!old && !admit(ctx, peer, w, fromQueue)) return;
     // WHY a repeat ask does not renew the hold on the place (review 10, finding 1): every repeat replaced the session with a fresh one whose stall timer started again, so a device that asked continuously and
     // never acknowledged kept its place for ever (three releases in thirteen minutes in the reviewer's run) and an honest device never got one. The resend is still given (the sending state starts again from what the
     // asker holds), but it is the SAME session: its timer and its last real progress (an acknowledgement or a part leaving) are untouched, so the place is released 30 s after the last real progress, however often it is asked for again.
-    if (old) { old.cover = w.cover; old.next = w.haveLines; old.acked = w.haveLines; old.through = through; old.inFlight = []; }
+    if (old) { old.cover = w.cover; old.next = w.haveLines; old.acked = w.haveLines; old.through = through; for (const f of old.inFlight) f.pace?.done(); old.inFlight = []; }
     else {
       const s: ServeSession = { cover: w.cover, peer: peer.hex, wire, next: w.haveLines, acked: w.haveLines, through, inFlight: [], startedAt: ctx.clock.now(), first: w.first, lastProgress: ctx.clock.now(), timer: null, pumping: false };
       ctx.sessions.set(key, s);
@@ -206,9 +214,15 @@ function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): bo
 /** The place-time a device has recently held, halving every minute (so a device that held places long ago is not held against it for ever). */
 const HELD_HALF_LIFE_MS = 60_000;
 const heldNow = (p: { heldMs: number; heldAt: number }, now: number): number => p.heldMs * Math.pow(0.5, (now - p.heldAt) / HELD_HALF_LIFE_MS);
+/** Stop a place's timer and stop counting what it had under way. */
+export function endSession(s: ServeSession): void {
+  s.timer?.cancel();
+  for (const f of s.inFlight) f.pace?.done();
+}
 function releaseSession(ctx: RepCtx, key: string): void {
   const s = ctx.sessions.get(key); const p = s ? ctx.peers.get(s.peer) : undefined; const now = ctx.clock.now();
   if (s && p) { p.heldMs = heldNow(p, now) + Math.max(0, now - s.startedAt); p.heldAt = now; }   // (what the device held the place for is counted against it when it gives the place up)
+  if (s) endSession(s);
   ctx.sessions.delete(key); serveNext(ctx);
 }
 /** How long a chat counts as being typed in. */
@@ -280,11 +294,19 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
       // bytes this device sends in a window are shared by the devices asking now; an asker past its share waits for its own oldest batch to leave the window (the others are not held up by it).
       { const w = serveWait(ctx, s.peer, 0); if (w > 0) { ctx.bump('serve-asker-paced'); ctx.clock.setTimeout(() => { void pump(ctx, key); }, w); return; } }
       const peer = ctx.peers.get(s.peer);
+      // Chat lines wait like file pieces (bulk-pace.ts): a first copy is gigabytes, and a question queued behind it waited minutes.
+      const pace = ctx.link.pace?.('out', s.peer);
+      const maxBytes = pace?.batchBytes();
+      // WHY not the chat open on the asking device: it would wait for a whole big copy to finish.
+      if (pace && !pace.hasRoom(1) && !(s.first && s.inFlight.length === 0)) {
+        if (s.inFlight.length === 0) s.lastProgress = ctx.clock.now();   // (waiting on other sessions, not on a silent peer)
+        ctx.clock.setTimeout(() => { void pump(ctx, key); }, 100); return;
+      }
       const batch = await ctx.run(s.wire, async () => {
         const v = await ctx.localOf(s.wire);
         if (!v || !peer) return null;
         const head = await ctx.store.head(v.local);
-        return { v, r: await buildBatch(ctx, s.wire, v.local, v.desc.writer, s.next, s.through, head, s.cover ?? null) };
+        return { v, r: await buildBatch(ctx, s.wire, v.local, v.desc.writer, s.next, s.through, head, s.cover ?? null, maxBytes) };
       }).catch((e: unknown) => { noteFailure(ctx, { what: 'read chat lines to send to another device', cause: e, where: 'mesh.replicator' }); return null; });
       if (!batch || !peer) { releaseSession(ctx, key); return; }
       if ('nak' in batch.r) { sendNak(ctx, peer, s.wire, s.next, batch.r.nak); releaseSession(ctx, key); return; }
@@ -293,7 +315,7 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
       { const w = serveWait(ctx, s.peer, bytes); if (w > 0) { ctx.bump('serve-asker-paced-bytes'); ctx.readBytes.give(bytes); ctx.clock.setTimeout(() => { void pump(ctx, key); }, w); return; } }
       ctx.runOf(s.wire).serveWait = false;
       peer.served.push({ t: ctx.clock.now(), bytes });
-      const from = s.next; s.next = batch.r.end; s.inFlight.push({ end: batch.r.end, bytes });
+      const from = s.next; s.next = batch.r.end; s.inFlight.push({ end: batch.r.end, bytes, pace: pace?.take(bytes, true) ?? undefined });
       try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r, () => { s.lastProgress = ctx.clock.now(); }); } catch (e) {
         releaseSession(ctx, key); noteFailure(ctx, { what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
       } finally { ctx.readBytes.give(bytes); }
@@ -327,6 +349,7 @@ export async function onAck(ctx: RepCtx, peer: PeerInfo, a: AckBody): Promise<vo
     // the peer's count FELL below what it had acknowledged in this session: it rolled back. Drop the session; its next want starts again from what it now holds.
     if (a.lines < s.acked) { s.timer?.cancel(); releaseSession(ctx, key); ctx.bump('peer-ack-fell'); return; }
     s.acked = a.lines;
+    for (const f of s.inFlight) if (f.end <= a.lines) f.pace?.arrived();
     s.inFlight = s.inFlight.filter((f) => f.end > a.lines);
     if (a.lines > s.next) s.next = a.lines;
     s.lastProgress = ctx.clock.now();

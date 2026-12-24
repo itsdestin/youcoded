@@ -37,7 +37,7 @@ describe('the offer popup', () => {
     render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={onClose} onStarted={onStarted} onFailed={onFailed} />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
-    expect(continueHere).toHaveBeenCalledWith({ chatId: 'claude-code:c1', talkOnly: true });
+    expect(continueHere).toHaveBeenCalledWith({ press: expect.any(String), chatId: 'claude-code:c1', talkOnly: true });
     expect(onFailed).not.toHaveBeenCalled(); expect(onClose).toHaveBeenCalled();
   });
   it('the Move popup removes the whole offer when it closes; the sign-in sentence must still show (offline-strip route)', async () => {
@@ -65,7 +65,7 @@ describe('the offer popup', () => {
     install(continueHere);
     render(<TalkOnlyOfferFlow target={{ version: 'abcd' }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
-    await waitFor(() => expect(continueHere).toHaveBeenCalledWith({ version: 'abcd', talkOnly: true }));
+    await waitFor(() => expect(continueHere).toHaveBeenCalledWith({ press: expect.any(String), version: 'abcd', talkOnly: true }));
   });
   it('Cancel changes nothing: the engine is never asked', () => {
     const continueHere = vi.fn(); install(continueHere);

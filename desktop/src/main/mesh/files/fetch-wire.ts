@@ -33,7 +33,7 @@ export const FETCH_CHUNK_BYTES = 768 * 1024;
 export const FETCH_CHUNK_MAX = 768 * 1024;
 /** The most a copy may be in bytes (the bundle). Above this the person is told `too-large` with the numbers before anything is sent. WHY a ceiling at all: the count of pieces is read from a stranger's frame. */
 export const FETCH_MAX_BYTES = 32 * 1024 * 1024 * 1024;
-const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / FETCH_CHUNK_LEGACY);   // the smallest piece makes the most pieces
+export const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / FETCH_CHUNK_LEGACY);   // the most pieces an index can name
 
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const PROJECT = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -46,7 +46,7 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'no-room', 'cannot-share', 'error'] as const;
 export type HolderRefusal = (typeof HOLDER_REFUSALS)[number];
 /** WHY a machine reason under `cannot-share`: the other device's screen must say what is true (a system folder, a drive's top, the older sync...) and not a guess. The list is closed: an unknown word is refused. */
-export const CANNOT_SHARE_WHY = ['system-location', 'other-users-home', 'top-of-drive', 'home-or-general-folder', 'app-data', 'hidden-location', 'contains-other-projects', 'overlaps-shared-project', 'linked-folder', 'old-sync', 'no-local-chat', 'folder-missing', 'not-a-project-folder'] as const;
+export const CANNOT_SHARE_WHY = ['system-location', 'other-users-home', 'top-of-drive', 'home-or-general-folder', 'app-data', 'hidden-location', 'contains-other-projects', 'overlaps-shared-project', 'linked-folder', 'old-sync', 'no-local-chat', 'folder-missing', 'not-a-project-folder', 'stopped'] as const;
 export type CannotShareWhy = (typeof CANNOT_SHARE_WHY)[number];
 const whyOf = (v: unknown): CannotShareWhy => { const s = asText(v, 'why', 32); if (!(CANNOT_SHARE_WHY as readonly string[]).includes(s)) throw new RangeError('why'); return s as CannotShareWhy; };
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };

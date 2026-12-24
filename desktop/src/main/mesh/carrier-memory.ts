@@ -11,6 +11,8 @@ export class MemoryHub {
   readonly groups = new Map<string, Array<{ seq: number; bytes: Buffer; from: string }>>();
   readonly lastN = new Map<string, number>(); // `${dev}/${session}` -> highest n, like the relay's per-sender numbering
   readonly members = new Map<string, MemoryCarrier>();
+  /** Test hook: told each thing the relay does with a frame, in the order it happens (a failing simulation prints the list). */
+  watch: ((what: 'pass' | 'deliver' | 'hold' | 'fetch', from: string, to: string, group: string, note: number) => void) | null = null;
   /** Every byte string ever stored, for "the relay cannot read it" assertions. */
   readonly stored: Buffer[] = [];
   /** Live frames handed to `pass` whose delivery has not happened yet (a real timer is waiting). The test world's `settle` is not quiet while this is above zero. */
@@ -101,6 +103,7 @@ export class MemoryCarrier implements Carrier {
     const key = `${this.dev}/${session}`;
     if (n <= (this.hub.lastN.get(key) ?? 0)) return 'duplicate';
     this.hub.lastN.set(key, n);
+    this.hub.watch?.('hold', this.dev, 'relay', group, n);
     const verdict = this.hub.holdFilter ? this.hub.holdFilter(this.dev, group, Buffer.from(frame)) : 'store';
     if (verdict === 'drop') return 'stored';
     const list = this.hub.groups.get(group) ?? [];
@@ -117,6 +120,7 @@ export class MemoryCarrier implements Carrier {
     if (this.count(false, 'fetch') === 'closed') throw new Error('offline');
     const floor = this.hub.floor.get(group) ?? 0;
     if (seq < floor) return { frames: [], more: false, gap: { through: floor } };
+    this.hub.watch?.('fetch', 'relay', this.dev, group, seq);
     return { frames: (this.hub.groups.get(group) ?? []).filter((f) => f.seq > seq).map((f) => ({ seq: f.seq, bytes: Buffer.from(f.bytes), writer: f.from })), more: false };
   }
   async received(group: string, seq: number): Promise<void> {
@@ -141,13 +145,14 @@ export class MemoryCarrier implements Carrier {
     if (this.count(false, 'pass') === 'closed') return false;
     const copy = Buffer.from(frame);
     const verdict = this.passFilter ? this.passFilter(group, to, copy) : 'deliver';
+    this.hub.watch?.('pass', this.dev, to, group, typeof verdict === 'number' ? verdict : verdict === 'drop' ? -1 : 0);
     if (verdict === 'drop') return true; // WHY true: the relay does not tell the sender about a lost pass either
     this.passed++;
     for (const [dev, c] of this.hub.members) {
       if (dev === this.dev || !c.online) continue;
       if (to !== 'all' && c.deviceHex !== to) continue;
       // WHY a macrotask: a real pass arrives on another socket, never inside the sender's own call stack.
-      for (let i = 0; i < (verdict === 'dup' ? 2 : 1); i++) { this.hub.inflight++; setTimeout(() => { try { if (c.online) c.#pass.forEach((cb) => cb(group, this.deviceHex ?? this.dev, Buffer.from(copy))); } finally { this.hub.inflight--; } }, typeof verdict === 'number' ? verdict : 0); }
+      for (let i = 0; i < (verdict === 'dup' ? 2 : 1); i++) { this.hub.inflight++; setTimeout(() => { try { if (c.online) this.hub.watch?.('deliver', this.dev, dev, group, copy.length); if (c.online) c.#pass.forEach((cb) => cb(group, this.deviceHex ?? this.dev, Buffer.from(copy))); } finally { this.hub.inflight--; } }, typeof verdict === 'number' ? verdict : 0); }
     }
     return true;
   }

@@ -142,16 +142,16 @@ describe('several chats moving at once between the same devices', () => {
       // as the screen does: "still arriving" is asked again, and until the move goes through the chat runs where it was
       const press = async (p: (typeof plans)[number]) => {
         w.pressed.set(p.c, W.clock.now());
-        const x = cancels.get(p.c); let over = false;
+        const x = cancels.get(p.c); let over = false; const id = `press-${++n}`;
         // (the screen says it again while the call is out: continue-wait.ts)
-        const tell = (): void => { if (!over) { void onDevice(p.by, async () => w.dev[p.by].svc.cancelMove(p.c)); W.clock.setTimeout(tell, 200); } };
+        const tell = (): void => { if (!over) { void onDevice(p.by, async () => w.dev[p.by].svc.cancelMove(p.c, id)); W.clock.setTimeout(tell, 200); } };
         const z = closes.get(p.c);
         // (what the app's close does: the program ends where it runs, and the close is noted for the other computers)
         if (z) W.clock.setTimeout(() => { if (over) return; z.at = W.clock.now(); for (const d of NAMES) w.run[d].delete(p.c); void onDevice(z.on, () => w.dev[z.on].svc.userClosedChat(p.c, `open-${++n}`)); }, z.after);
         if (x) W.clock.setTimeout(() => { if (over) return; x.at = W.clock.now(); x.binding = w.run[p.from].has(p.c); tell(); }, x.after);
         try {
           for (let i = 0; ; i++) {
-            const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c));
+            const a = await w.wait(p.by, () => w.dev[p.by].svc.moveChatTo(w.id(p.to), p.c, false, undefined, { press: id }));
             if (a.ok || a.reason !== 'chat-arriving' || i >= 60 || x?.at !== undefined || z?.at !== undefined) return a;
             // (where the files could not all be had beforehand, after giving up or when the old computer lacks one itself, it may be handed over and not started yet)
             const on = NAMES.filter((d) => w.run[d].has(p.c)); const gaveUp = W.clock.now() - w.pressed.get(p.c)! >= GAVE_UP_MS || disk.ms >= 45_000;
@@ -209,7 +209,7 @@ describe('a slow disk on the device a chat moves to', () => {
     await onDevice('A', () => w.dev.A.svc.keepAttachments(c, [at]));
     w.needs.set(c, new Map([[at, bytes]])); await say(w, 'A', c, '«2»', at); fs.rmSync(up, { recursive: true });
     await W.inSync(60_000);
-        return { w, c, move: () => w.wait('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c)) };
+        return { w, c, move: () => w.wait('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, undefined, { press: 'one-press' })) };
   };
   it('a short wait: one press moves it, and it starts with the file attached to it', async () => {
     const { w, c, move } = await moveWithFile(20_000);
@@ -235,7 +235,8 @@ describe('a slow disk on the device a chat moves to', () => {
     await onDevice(on, () => w.dev[on].svc.userClosedChat(c, 'open-1'));
     await W.until(() => answer !== undefined, 'answered', 600_000, 1_000); await moving;
     await W.elapse(120_000, 2_000);
-    expect([answer, NAMES.filter((x) => w.run[x].has(c))]).toEqual([{ ok: false, reason: 'cancelled' }, []]);
+    // closed on the pressing computer: the person's own act needs no words. Closed elsewhere: the press says it did not work
+    expect([answer, NAMES.filter((x) => w.run[x].has(c))]).toEqual([{ ok: false, reason: on === 'A' ? 'cancelled' : 'error' }, []]);
     expect(await hostsSeen(w, c)).toEqual(['A', 'A', 'A']);
   }, 300_000);
   it('a long one: "still arriving" with the chat left where it was, and it moves once the file is there', async () => {

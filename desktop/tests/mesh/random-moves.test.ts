@@ -4,6 +4,8 @@
 // A failure prints its seed and the shortest list of steps that still fails. MESH_SIM_SEED=123 replays one and prints what every device shows after each step.
 import { dropTmp } from './helpers';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { Broken, describeStep, kindOf, run, sequence, shorten, tagDevices, type Sequence, type Step } from './random-moves-sim';
@@ -63,7 +65,9 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const SHORT = [30002, 501, 3, 11, 800083, 800113, 800159, 800163, 700104, 25, 29, 57];
 const env = process.env;
-const seeds = env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
+// a failure prints its whole sequence; MESH_SIM_SEQ='<that line>' runs exactly it again
+const seeds = env.MESH_SIM_SEQ ? [(JSON.parse(env.MESH_SIM_SEQ) as Sequence).seed] : env.MESH_SIM_SEED ? [Number(env.MESH_SIM_SEED)] : env.MESH_SIM_COUNT ? Array.from({ length: Number(env.MESH_SIM_COUNT) }, (_, i) => Number(env.MESH_SIM_FROM ?? 0) + i) : SHORT;
+const names = (s: Sequence): string => ['A', 'B', 'C'].slice(0, s.devices).map((d, i) => `${d}=${s.skew?.[i] ?? 0}`).join(' ');
 const say = (line: string): void => { if (env.MESH_SIM_OUT) fs.appendFileSync(env.MESH_SIM_OUT, `${line}\n`); else process.stdout.write(`${line}\n`); };
 
 describe('random moves between devices', () => {
@@ -93,7 +97,7 @@ describe('random moves between devices', () => {
   it(`${seeds.length} seeded sequences keep every promise`, async () => {
     const failed: string[] = []; const shortened = new Set<string>(); let clean = 0;
     for (const seed of seeds) {
-      const seq = { ...sequence(seed, env.MESH_SIM_FOCUS?.split(',')), ...(env.MESH_SIM_KIND ? { kind: env.MESH_SIM_KIND as 'claude' | 'native' } : {}) };
+      const seq = env.MESH_SIM_SEQ ? JSON.parse(env.MESH_SIM_SEQ) as Sequence : { ...sequence(seed, env.MESH_SIM_FOCUS?.split(',')), ...(env.MESH_SIM_KIND ? { kind: env.MESH_SIM_KIND as 'claude' | 'native' } : {}) };
       try {
         await run(seq, env.MESH_SIM_SEED ? say : undefined); clean++; dropTmp();   // a failed seed's folders stay until the test ends
       } catch (first) {
@@ -101,6 +105,11 @@ describe('random moves between devices', () => {
         let e = first;
         if (seq.skew?.some(Boolean)) { try { await run({ ...seq, skew: undefined }); e = new Broken(`clock:${kindOf(first)}`, `passes with right clocks (skew ${seq.skew.join(',')})`); } catch { /* benign: fails without the skew too: the clocks are not the cause */ } }
         const kind = kindOf(e);
+        // everything a replay needs: the steps with each device's clock error, and the order the relay delivered in (kept in a file that outlives the run)
+        // (one folder up: the test run's own temp folder is deleted when it ends)
+        const log = path.join(path.dirname(os.tmpdir()), `mesh-sim-seed-${seed}-${process.pid}.log`);
+        fs.writeFileSync(log, [`MESH_SIM_SEQ='${JSON.stringify(seq)}'`, `clock error by device, ms: ${names(seq)}`, `first failure: ${(first as Error).stack}`, '', 'relay traffic of the failing run:', ...((first as { traffic?: string[] }).traffic ?? [])].join('\n'));
+        say(`REPLAY seed ${seed}: MESH_SIM_SEQ='${JSON.stringify(seq)}'\n  clock error, ms: ${names(seq)}\n  full report with the order of deliveries: ${log}`);
         // only the first few of a kind are shortened: that is what takes the time
         const nth = [...shortened].filter((x) => x.startsWith(`${kind}#`)).length;
         const small = nth < Number(env.MESH_SIM_SHORTEN ?? 2) && !env.MESH_SIM_SEED ? (shortened.add(`${kind}#${seed}`), await shorten(seq, kind)) : null;

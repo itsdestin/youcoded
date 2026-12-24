@@ -5,16 +5,17 @@ import { failureWords } from '../../src/renderer/components/mesh/mesh-words';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { meshChannels } from '../../src/main/ipc/mesh';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
+import { Presses } from '../../src/main/mesh/presses';
 
 afterEach(() => setActiveMeshUi(null));
 const ui = (takeOver: (chat: string, o?: unknown) => Promise<string>, chatOfVersion: (v: string) => string | null = (v) => (v === 'ab12' ? 'claude-code:abc' : null)) =>
-  new MeshDevicesUi({ takeOver, chatOfVersion, inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+  new MeshDevicesUi({ presses: new Presses(), takeOver, chatOfVersion, inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
 
 describe('MeshDevicesUi.continueHere', () => {
   it('takes over the chat the version belongs to, and says ok once it is done', async () => {
     const takeOver = vi.fn(async () => 'entry');
     expect(await ui(takeOver).continueHere({ version: 'ab12' })).toEqual({ ok: true, sessionId: 'abc' });
-    expect(takeOver).toHaveBeenCalledWith('claude-code:abc', { reason: 'host-offline', knowing: true });
+    expect(takeOver).toHaveBeenCalledWith('claude-code:abc', { reason: 'host-offline', knowing: true, press: expect.any(String) });
   });
   it('a version it does not know is "no copy", and nothing is taken over', async () => {
     const takeOver = vi.fn(async () => 'entry');
@@ -35,7 +36,7 @@ describe('MeshDevicesUi.continueHere', () => {
     expect(await ui(async () => { throw new Error('already-host'); }).continueHere({ version: 'ab12' })).toEqual({ ok: true, sessionId: 'abc' });
   });
   it('a chat whose lines are still arriving is the named "chat-arriving"', async () => {
-    const waiting = new MeshDevicesUi({ takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'waiting' }), placeForPress: async () => {}, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    const waiting = new MeshDevicesUi({ presses: new Presses(), takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'waiting' }), placeForPress: async () => {}, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
     expect(await waiting.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-arriving' } });
   });
   it('a failure that is not even an Error is plain "error"', async () => {
@@ -48,7 +49,7 @@ describe('Continue here while the other device is on (that device gives the chat
   /** `answer`: what the other device says when asked. `seen`: the chat's facts before the press, then after it. */
   const asked = (answer: unknown, ...seen: unknown[]) => {
     const takeOver = vi.fn(async () => 'e'); const moveChatTo = vi.fn(async () => answer);
-    const t = new MeshDevicesUi({ moveChatTo, takeOver, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
+    const t = new MeshDevicesUi({ presses: new Presses(), moveChatTo, takeOver, chats: async () => [], status: () => ({ deviceId: 'aa' }), chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } } as never);
     let calls = 0;
     (t as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => seen[Math.min(calls++, seen.length - 1)];
     return { ui: t, takeOver, moveChatTo };

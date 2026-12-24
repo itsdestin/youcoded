@@ -8,6 +8,7 @@ import { meshChannels } from '../../src/main/ipc/mesh';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import type { ChatRow } from '../../src/main/mesh/chat-read';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
+import { Presses } from '../../src/main/mesh/presses';
 
 // WHY a real folder: Continue here now refuses a chat whose project folder is not on this device (the old tests used a path that exists nowhere)
 const PROJECT = os.tmpdir();
@@ -27,6 +28,7 @@ function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; cha
   let given = false; const moveChatTo = vi.fn(async () => { given = true; return { ok: true }; });
   const rows = async () => (o.chats ?? [row()]).map((r) => (given ? { ...r, hostDevice: SELF, hostDeviceName: 'Laptop' } : r));
   const svc = {
+    presses: new Presses(),
     inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
     roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
     devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
@@ -140,7 +142,7 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     const takeOver = vi.fn(async () => 'entry');
     const t = fake({ chats: [row({ project: GONE })], takeOver });
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: true, sessionId: 'c1', started: true });
-    expect(t.moveChatTo).toHaveBeenCalledWith(SELF, 'claude-code:c1', false, undefined, { start: false, talk: true });
+    expect(t.moveChatTo).toHaveBeenCalledWith(SELF, 'claude-code:c1', false, undefined, { start: false, talk: true, press: expect.any(String) });
     expect(takeOver).not.toHaveBeenCalled();
     expect(t.startChatHere).toHaveBeenCalledWith('claude-code:c1', { talkOnly: true, filesOn: 'Phone' });
   });

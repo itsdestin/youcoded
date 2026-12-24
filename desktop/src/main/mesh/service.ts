@@ -71,6 +71,8 @@ import { GROUP_NEW_CHAT, NewChats, isNewChatKind, type NewChatRecord } from './n
 import { startNewHere } from './move-follow';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, type MoveTargetPort, type MoveWish, type PortAnswer, type FreshChat } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart, type Asker, type StartAnswer } from './move-follow';
+import { randomBytes } from 'crypto';
+import { Presses } from './presses';
 import type { CopyStep } from './move-chat';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
@@ -280,8 +282,6 @@ export interface InboxItem { from: string; counter: number; text: string }
 /** How long this device waits for lines or an entry another device has just sent. */
 const HELD_WAIT_MS = 8_000;
 const NEWS_STEP_MS = 250;
-/** How long a yes to "can you run it" counts for starting the chat by itself. */
-const READY_MS = 120_000;
 /** How long a moved chat's start waits for files that did not come beforehand. The screen waits longer than this plus the fetch before it (continue-wait.ts). */
 const SIDE_FILES_LIMIT_MS = 5 * 60_000;
 /** How long one answer waits for them before saying "not yet": inside the time the asking device listens (move-chat.ts). */
@@ -294,8 +294,6 @@ const SIDE_CATCH_UP_MS = 10_000;
 const SIDE_FIRST_ANSWER_MS = 5_000;
 const SIDE_AHEAD_TRIES = 3;
 /** A press that asks again within this of its last "still arriving" is the same press (continue-wait.ts asks every 2 s). */
-const SAME_PRESS_MS = 30_000;
-const PRESS_WAITS: ReadonlySet<string> = new Set(['chat-arriving', 'chat-checking', 'busy']);
 /** Failures that asking again can mend. The others (above all: the other device is missing a file itself) would only keep the move waiting. */
 const SIDE_PASSING: ReadonlySet<string> = new Set(['offline', 'no-answer', 'cut', 'verify-failed', 'busy', 'cancelled', 'error']);
 const CLOSED_PREFIX = 'closed:';
@@ -556,6 +554,8 @@ export class MeshService {
   private runsHere(chat: string): boolean { return !!this.#hostEntries.get(chat) || this.#movedAway.has(chat); }
   /** Close marks (`chat|open`) already acted on in this run. */
   readonly #marksHandled = new Set<string>();
+  /** Close mark (`chat|mark`) -> the presses that existed when this computer first saw it. */
+  readonly #pressesAtClose = new Map<string, string[]>();
   /** Local sessions whose chat has already been checked for a leftover watch tab (one look per session, not per event). */
   readonly #adopted = new Set<string>();
   /** The number of finished replies this device has already summarised, per chat (see `summaryIfHost`). */
@@ -1397,7 +1397,10 @@ export class MeshService {
     const flagged = (prefix: string): string[] => Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(prefix)).map(([n]) => n);
     // WHY once per mark (live review: every control change logged and acted again); `runsIt` is part of the key, so a mark seen before this computer became the one that runs the chat is judged once it is
     const fresh = (n: string): boolean => { const key = `${chat}|${n}|${runsIt}`; const is = !this.#marksHandled.has(key); this.#marksHandled.add(key); return is; };
-    if (flagged(ENDED_PREFIX).filter(fresh).length > 0) this.closedByPerson(chat);
+    // WHY noted at the FIRST sight of a close: a verdict may come much later (the running computer was off), and must not reach a press a person has made since
+    for (const n of flagged(CLOSED_PREFIX)) if (!this.#pressesAtClose.has(`${chat}|${n}`)) this.#pressesAtClose.set(`${chat}|${n}`, this.presses.existing(chat));
+    const aboutThen = (open: string): string[] => flagged(CLOSED_PREFIX).filter((n) => closeMark(n).open === open).flatMap((n) => this.#pressesAtClose.get(`${chat}|${n}`) ?? []);
+    for (const n of flagged(ENDED_PREFIX).filter(fresh)) this.closedByPerson(chat, false, aboutThen(n.slice(ENDED_PREFIX.length)));
     const marks = flagged(CLOSED_PREFIX).filter(fresh);
     if (marks.length === 0) return;
     this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: marks.length });
@@ -1407,7 +1410,7 @@ export class MeshService {
     // (ends only what runs on THIS computer: a session of that open, and its Welcome back offer)
     await meshHost()?.closeChat?.(chat, opens);
     if (!runsIt) return;
-    this.closedByPerson(chat);
+    this.closedByPerson(chat, false, opens.flatMap(aboutThen));
     for (const open of opens) if (dec.control.flags[`${ENDED_PREFIX}${open}`] !== true) this.bg('tell the other devices a closed chat was ended (told again at the next start)', this.flagChat(chat, `${ENDED_PREFIX}${open}`, true));
     // (the views are told; one that slept through this asks on waking and is told then)
     const latest = await meshHost()?.latestOpen?.(chat);
@@ -1430,19 +1433,16 @@ export class MeshService {
     const i = chat.indexOf(':'); chat = this.chatKeyFor(chat.slice(0, i) as MeshChatKind, chat.slice(i + 1));
     // (from a view the running computer is the judge: it may have been used since what the view saw)
     if (said === undefined) this.#closedHere.add(`${chat}|${open}`);
-    this.closedByPerson(chat);
+    this.closedByPerson(chat, true);
     await this.flagChat(chat, said === undefined ? `${CLOSED_PREFIX}${open}` : `${CLOSED_PREFIX}${open}:${said}:${toHex(this.id.deviceId).slice(0, 16)}`, true);
     this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) });
   }
-  /** When this device last learned that a person closed the chat, here or elsewhere. */
-  readonly #closedAt = new Map<string, number>();
-  /** A close is a Cancel as well, at every point of a move: the wait here ends, and whoever gives or starts the chat asks `closedSince` first. */
-  private closedByPerson(chat: string): void {
-    this.#closedAt.set(chat, this.now());
-    this.#presses.get(chat)?.stop.abort();
+  readonly presses = new Presses();
+  /** A close is a Cancel as well, at every point of a move: every press for the chat that exists now is dead. A press made afterwards is untouched. */
+  private closedByPerson(chat: string, here: boolean, only?: readonly string[]): void {
+    this.presses.closed(chat, here, only);
     this.#sideAhead.get(chat)?.stop.abort(); this.#sideAhead.delete(chat);
   }
-  closedSince(chat: string, began: number | undefined): boolean { const at = this.#closedAt.get(chat); return at !== undefined && began !== undefined && at >= began; }
   /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
    *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
   async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
@@ -1657,7 +1657,7 @@ export class MeshService {
     const rep = this.#rep; if (!rep) return;
   }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. A device never hosts a chat it cannot read (host-change.ts refuses until the lines are here). */
-  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
+  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; /** the person's press behind it (presses.ts) */ press?: string }): Promise<string> {
     // WHY counted: the quiet update must never restart in the middle of a takeover (super-host-update.ts asks moveInProgress())
     this.#takeOvers++;
     try { await this.#endStaleSession(chat); return await this.#takeOverInner(chat, o); } finally { this.#takeOvers--; }
@@ -1667,12 +1667,14 @@ export class MeshService {
   async #endStaleSession(chat: string): Promise<void> { if (this.#handOver?.stuck(chat)) await moveHost()!.endSession(chat); }
   /** Is a chat being moved, taken over or started here right now? The quiet update waits for this to be false. */
   moveInProgress(): boolean { return this.#takeOvers > 0 || this.#starting.size > 0 || this.#initiated.size > 0; }
-  async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
+  async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; press?: string }): Promise<string> {
     this.preferChat(chat);
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     const signIn = row ? await moveHost()?.signInRefusal?.(row.runtime) : null;
     if (signIn) throw new Error(`${signIn}: this device cannot run this chat`);
+    // the last moment a Cancel or a close counts: once the entry is written the chat is this device's
+    if (this.presses.refusal(o?.press)) throw new Error('press-dead: cancelled or closed before the chat was taken');
     const entry = await this.hostChange.takeOver(chat, o);
     this.#carry.set(chat, null);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
@@ -1779,7 +1781,7 @@ export class MeshService {
     link.follow(GROUP_MOVE);
     this.startNewChats(link);
     const selfHex = toHex(this.id.deviceId);
-    this.#mover = new ChatMover({
+    this.#mover = new ChatMover({ presses: this.presses,
       // WHY `now` is the service's clock, like the timers
       self: selfHex, link, needsUpdate: (chat) => this.#newer.has(chat), isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), now: () => this.now(), log: this.o.log,
       nameOf: (h) => this.deviceName(h),
@@ -1879,8 +1881,6 @@ export class MeshService {
   private deviceName(hex: string): string | null { return this.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   /** Chats whose session here is being ended because they run elsewhere now -> the name to say. */
   readonly #ending = new Map<string, string>();
-  /** The last "yes, I can run it" this device answered for a chat (see move-chat.ts `ready`). */
-  readonly #readyFor = new Map<string, number>();
   /** What the mover asks of this device, as the one giving a chat away or the one receiving it. */
   private movePort(selfHex: string): MoveTargetPort {
     const hostNow = async (chat: string): Promise<string | null> => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; };
@@ -1905,7 +1905,7 @@ export class MeshService {
     /** The chat has moved here by now, so a close that arrives while it starts ends what was started. */
     const startUnlessClosed = async (chat: string, from: string, wish: MoveWish): Promise<PortAnswer> => {
       const r = await start(chat, from, wish);
-      if (this.closedSince(chat, wish.began) && moveHost()?.hasSession(chat)) await moveHost()!.endSession(chat);
+      if (this.presses.get(wish.press)?.closed && moveHost()?.hasSession(chat)) await moveHost()!.endSession(chat);
       return r;
     };
     const port: MoveTargetPort = {
@@ -1979,7 +1979,7 @@ export class MeshService {
           if (this.now() >= until) return 'chat-arriving';
           await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
         }
-        this.#readyFor.set(chat, this.now());
+        if (wish.press) this.presses.of(chat, wish.press).ready = true;
         return null;
       },
       // WHY apart from `ready`: the owner holds the chat while `ready` is asked, and a fetch can take minutes
@@ -1987,11 +1987,10 @@ export class MeshService {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
         const why = await port.ready(chat, null, wish);
         if (why) return why;
-        const done = await this.sideFilesAhead(chat, wish.began);
-        return this.closedSince(chat, wish.began) ? 'cancelled' : done ? null : 'chat-arriving';
+        const done = await this.sideFilesAhead(chat, wish.press);
+        return this.presses.refusal(wish.press) ?? (done ? null : 'chat-arriving');
       },
-      cancelPrepare: (chat) => { this.#sideAhead.get(chat)?.stop.abort(); this.#sideAhead.delete(chat); },
-      closedSince: (chat, began) => this.closedSince(chat, began),
+      cancelPrepare: (chat, press) => { const a = this.#sideAhead.get(chat); if (a && a.press === press) { a.stop.abort(); this.#sideAhead.delete(chat); } },
       yours: async (chat, entry, from, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
         for (const until = this.now() + HELD_WAIT_MS; !(await this.hostChange.decision(chat)).isReady(entry);) {
@@ -2013,22 +2012,25 @@ export class MeshService {
           if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
           const inPlace = await this.sideFilesBeforeStart(chat, SIDE_FILES_ANSWER_MS, { entry, from });
           // WHY the "can you run it" yes is counted from now: the asker asks again, and that start is still the one it expects
-          if (!inPlace && wish.start) { if (this.#readyFor.has(chat)) this.#readyFor.set(chat, this.now()); return { ok: false, reason: 'chat-checking' }; }
-          const yes = this.#readyFor.get(chat); this.#readyFor.delete(chat);
-          // WHY only after a recent yes: a hand-over that arrives long after it was asked for must not start a program nobody is expecting; the chat starts when opened
-          if (!wish.start || yes === undefined || this.now() - yes > READY_MS || this.closedSince(chat, wish.began)) return { ok: true };
+          if (!inPlace && wish.start) return { ok: false, reason: 'chat-checking' };
+          // WHY only for a press this device said yes to and that still lives: a hand-over nobody is waiting on must not start a program (the chat starts when opened). Said `ok`: it HAS moved, and a close after that only ends it
+          const press = this.presses.get(wish.press);
+          if (!wish.start || !press?.ready || press.dead) return { ok: true };
           return await startUnlessClosed(chat, from, wish);
         } finally { this.#takeOvers--; }
       },
       take: async (chat, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
-        try { await this.takeOver(chat, { reason: 'chip', knowing: true }); } catch (e) {
+        try { await this.takeOver(chat, { reason: 'chip', knowing: true, ...(wish.press ? { press: wish.press } : {}) }); } catch (e) {
+          const off = this.presses.refusal(wish.press); if (off) return { ok: false, reason: off };
           if (!(e instanceof Error && e.message.startsWith('already-host'))) return { ok: false, reason: refusalOf(e) };
         }
         if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
         // (a press that follows a hand-over whose files are still coming: the screen shows "still arriving" and asks again)
         if (wish.start && !(await this.sideFilesBeforeStart(chat, HELD_WAIT_MS))) return { ok: false, reason: 'chat-arriving' };
-        return wish.start && !this.closedSince(chat, wish.began) ? startUnlessClosed(chat, selfHex, wish) : { ok: true };
+        if (!wish.start) return { ok: true };
+        const off = this.presses.refusal(wish.press);
+        return off ? { ok: false, reason: off } : startUnlessClosed(chat, selfHex, wish);
       },
     };
     return port;
@@ -2056,17 +2058,19 @@ export class MeshService {
   /** Fetches of the files beside a chat that a start is waiting for, by chat; `entry` is the hand-over that began it, `until` when the start stops waiting. */
   readonly #sideComing = new Map<string, { entry: string; done: boolean; until: number; gone: Promise<void> }>();
   /** Fetches made before a hand-over, by chat. `ok`: everything came. */
-  readonly #sideAhead = new Map<string, { since: number; tries: number; doneAt?: number; ok: boolean; passing: boolean; gone: Promise<void>; stop: AbortController }>();
+  readonly #sideAhead = new Map<string, { /** the press it was last asked for */ press: string | undefined; since: number; started: number; tries: number; doneAt?: number; ok: boolean; passing: boolean; gone: Promise<void>; stop: AbortController }>();
   private async waited(gone: Promise<void>, ms: number): Promise<void> {
     let t: { cancel(): void } | undefined;
     await Promise.race([gone, new Promise<void>((done) => { t = this.#clock.setTimeout(done, ms); })]);
     t?.cancel();
   }
   /** The files beside a chat, taken from the device that still runs it. False: still coming, ask again. True: go on (`ok` says whether they came). */
-  private async sideFilesAhead(chat: string, began?: number): Promise<boolean> {
+  private async sideFilesAhead(chat: string, press?: string): Promise<boolean> {
     let ahead = this.#sideAhead.get(chat);
-    // WHY not joined by a new press: a request the other device never answered (it restarted with it in hand) is only given up on after many seconds, and a new one is answered at once
-    if (ahead && ahead.doneAt === undefined && began !== undefined && ahead.since < began - SAME_PRESS_MS) { ahead.stop.abort(); ahead = undefined; }
+    // WHY a later press does not join a fetch that has been out a while: a request the other device never answered (it restarted with it in hand) is only given up on after many seconds, and a new one is answered at once.
+    // Two presses at the same moment share one: a restart would leave the first "still arriving".
+    if (ahead && ahead.doneAt === undefined && ahead.press !== press && this.now() - ahead.started > (this.o.sideFirstAnswerMs ?? SIDE_FIRST_ANSWER_MS)) { ahead.stop.abort(); ahead = undefined; }
+    if (ahead) ahead.press = press;
     if (ahead?.doneAt !== undefined && this.now() - ahead.doneAt > SIDE_AHEAD_KEPT_MS) ahead = undefined;
     // (a fetch that failed is made again a few times: one dropped connection must not send the chat over without its files)
     const again = !!ahead && ahead.doneAt !== undefined && ahead.passing && ahead.tries < SIDE_AHEAD_TRIES && this.now() - ahead.since < SIDE_AHEAD_LIMIT_MS;
@@ -2074,7 +2078,7 @@ export class MeshService {
     if (!ahead || again) {
       const from = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
       if (!from || from === toHex(this.id.deviceId) || !this.#side) return true;
-      const next = { since: ahead?.since ?? this.now(), tries: (ahead?.tries ?? 0) + 1, doneAt: undefined as number | undefined, ok: false, passing: false, gone: Promise.resolve(), stop: new AbortController() };
+      const next = { press, since: ahead?.since ?? this.now(), started: this.now(), tries: (ahead?.tries ?? 0) + 1, doneAt: undefined as number | undefined, ok: false, passing: false, gone: Promise.resolve(), stop: new AbortController() };
       next.gone = this.#side.prefetchSideFiles(chat, from, next.stop.signal)
         .then((r) => { next.ok = r.ok; next.passing = !r.ok && SIDE_PASSING.has(r.reason); }, () => undefined /* benign: said by the fetch itself */).finally(() => { next.doneAt = this.now(); });
       this.#sideAhead.set(chat, ahead = next);
@@ -2194,6 +2198,15 @@ export class MeshService {
     if (!row || row.runtime !== 'claude-code' || !app?.claudeModelHere) return false;
     const { model } = await this.#chatModel(chat, row);
     return !!model && !(await app.claudeModelHere(model, await this.localProjectFolder(row.project)));
+  }
+
+  /** Puts back what was saved for this chat's model, for a resume that ends without the chat running. */
+  async choiceUndo(chat: string): Promise<() => Promise<void>> {
+    const model = await this.#modelChoices.get(chat); const provider = await this.#providers.get(chat);
+    return async () => {
+      if (model) await this.#modelChoices.set(chat, model); else await this.#modelChoices.clear(chat);
+      if (provider) await this.#providers.set(chat, provider); else { await this.#providers.clear(chat); this.#providerNoted.delete(chat); }
+    };
   }
 
   /** The person picked a model for this chat here (this device lacks the chat's own): every later start on this device uses it. */
@@ -2435,7 +2448,7 @@ export class MeshService {
     return this.#shut.has(chat) || (this.#oldSession.has(chat) && this.chatInUse(chat)) ? { why: 'closed' } : null;
   }
   /** Move `chat` to `deviceHex` (or, with `check`, only ask whether it could). This device may be the one running it, the one it is going to, or neither. */
-  async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string } = {}): Promise<MoveOutcome> {
+  async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string; /** the screen's id of the person's press: its tries share it */ press?: string } = {}): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error' };
     if (this.#newer.has(chat)) return { ok: false, reason: 'update-needed' };
     // WHY taken as this device's first: a chat opened here and never typed in is nowhere in the store yet, so there would be nothing to move
@@ -2445,35 +2458,31 @@ export class MeshService {
     // WHY the mark lasts only as long as the move: the old session ends before the move answers, so one ended later belongs to a later move, whose tab the window does not follow
     try {
       // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
-      let press: AbortController | undefined; let began: number | undefined;
-      /** A "not yet" answer leaves the press going: the screen asks again. */
-      const answered = (r: MoveOutcome): MoveOutcome => { const p = this.#presses.get(chat); if (p && !r.ok && PRESS_WAITS.has(r.reason)) p.waitingSince = this.now(); return r; };
+      let press: string | undefined;
       if (!check) {
-        press = new AbortController();
-        const last = this.#presses.get(chat);
-        const same = !!last && last.to === deviceHex && !last.stop.signal.aborted && last.waitingSince !== undefined && this.now() - last.waitingSince < SAME_PRESS_MS;
-        // closed between two tries of one press: the next try is told, not taken as a new press
-        if (last?.waitingSince !== undefined && this.now() - last.waitingSince < SAME_PRESS_MS && this.closedSince(chat, last.began)) { this.#presses.delete(chat); return { ok: false, reason: 'cancelled' }; }
-        began = same ? last.began : this.now();
-        this.#presses.set(chat, { to: deviceHex, stop: press, began });
-        // WHY before the move: the move holds the chat, and a fetch can take minutes. Cancel ends the wait at once
-        const cancelled = new Promise<'cancelled'>((done) => { press!.signal.addEventListener('abort', () => done('cancelled'), { once: true }); });
-        const coming = await Promise.race([this.#mover.prepare(deviceHex, chat, { ...o, ...(model ? { model } : {}), began }), cancelled]);
-        if (coming === 'cancelled' || press.signal.aborted) return { ok: false, reason: 'cancelled' };
-        if (coming) return answered({ ok: false, reason: coming });
+        press = o.press ?? randomBytes(12).toString('hex');
+        const p = this.presses.of(chat, press, true); p.to = deviceHex;
+        const dead = this.presses.refusal(press); if (dead) return { ok: false, reason: dead };
+        // WHY before the move: the move holds the chat, and a fetch can take minutes. A Cancel or a close ends the wait at once
+        const ended = new Promise<null>((done) => { p.ended.signal.addEventListener('abort', () => done(null), { once: true }); });
+        const coming = await Promise.race([this.#mover.prepare(deviceHex, chat, { ...o, ...(model ? { model } : {}), press }), ended]);
+        const off = this.presses.refusal(press) ?? coming; if (off) return { ok: false, reason: off };
       }
-      const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { signal: press.signal, began } : {}) });
-      if (!check) this.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return check ? r : answered(r);
+      const r = await this.#mover.move(deviceHex, chat, check, { ...o, ...(check ? { tries: 1, waitMs: 4000 } : {}), ...(model ? { model } : {}), ...(press ? { press } : {}) });
+      if (!check) this.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r;
     } finally { if (!check) { this.#initiated.delete(chat); this.#showOwed(chat); } }
   }
-  /** Moves asked for by this device's screen, by chat: kept after they answer, so that a Cancel between two tries still reaches the fetching device. */
-  readonly #presses = new Map<string, { to: string; stop: AbortController; began: number; waitingSince?: number }>();
-  pressBegan(chat: string): number | undefined { return this.#presses.get(chat)?.began; }
-  /** The person pressed Cancel. A move not yet handed over does not happen. */
-  cancelMove(chat: string): void {
-    const press = this.#presses.get(chat); if (!press || !this.#mover) return;
-    press.stop.abort();
-    this.bg('tell the other devices a move was cancelled', this.#mover.cancel(press.to, chat));
+  /** The person pressed Cancel. A move not yet handed over does not happen; a later press is never touched. */
+  cancelMove(chat: string, id?: string): void {
+    if (!id) return;
+    this.presses.cancel(chat, id);
+    const to = this.presses.get(id)?.to;
+    if (to && this.#mover) this.bg('tell the other devices a move was cancelled', this.#mover.cancel(to, chat, id));
+  }
+  /** Has this press's hand-over been written (as far as this device has heard)? Then there is nothing left to cancel. */
+  async handedOver(chat: string, id: string): Promise<boolean> {
+    const to = this.presses.get(id)?.to;
+    return !!to && !!this.#mover && await this.#mover.hostIs(chat, to);
   }
   /** WHY here and not only in the window that asked: it gives up after a few seconds (the other device dropped, or could not start the chat), and its old tab must still become the chat where it runs once that is possible. */
   #showOwed(chat: string): void {
@@ -2643,9 +2652,8 @@ export class MeshService {
       },
     });
     const client = this.#fetchClient;
-    // already on this device, stopped, or removed: what neither a super-host nor the list of other projects takes
-    const have = async (id: string): Promise<boolean> => {
-      if ((await this.readStop(id)) !== null || this.#listedProjects().some((h) => h.id === id)) return true;
+    const onThisDevice = async (id: string): Promise<boolean> => {
+      if (this.#listedProjects().some((h) => h.id === id)) return true;
       const at = await ids.folderOf(id); return at !== null && (await projectFolderIsHere(at));
     };
     if (home) this.#otherProjects = new OtherProjects({
@@ -2655,7 +2663,9 @@ export class MeshService {
       list: (h) => client.list(h),
       size: async (h, ref) => { const r = await client.ask(h, ref); return r.ok ? (r.info.bytes ?? 0) + (r.info.largeBytes ?? 0) : null; },
       hidden: async (p) => {
-        if ((await have(p.id)) || (await this.settingsOf(stopKey(p.id))).stopped === true) return true;
+        // WHY a project only removed from THIS device stays listed: turning it on here is the person's act that brings it back
+        const stop = await this.readStop(p.id);
+        if ((stop && !stop.removed) || (await onThisDevice(p.id)) || (await this.settingsOf(stopKey(p.id))).stopped === true) return true;
         // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
         const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
         if (parent !== 'Projects' || root !== 'YouCoded') return false;
@@ -2667,7 +2677,8 @@ export class MeshService {
       holdsRole: () => this.holdsRole(),
       online: async () => (await this.devicesOnline()).filter((h) => h !== selfHex && this.isMember(h)),
       list: (h) => client.list(h),
-      have,
+      // WHY removed counts here too: nobody is at this screen to choose it again
+      have: async (id) => (await this.readStop(id)) !== null || (await onThisDevice(id)),
       start: async (ref) => this.#fetcher?.start(ref, this.o.copyBesideExisting ? 'beside' : undefined) ?? { ok: false, failure: { reason: 'off' } },
       timer: (fn, ms) => this.#clock.setTimeout(fn, ms) as { cancel(): void },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? '',

@@ -113,9 +113,21 @@ describe('closing a chat travels through the real services', () => {
   it.each([['ends the chat', false], ['was made without knowing of a newer message', true]] as const)('a close that %s: another computer\'s moves hear of it only then', async (_name, since) => {
     const { A, B, asked, used } = await setup();
     used.since = since;
+    B.svc.presses.of(CHAT, 'a-press-on-B', true);
     await A.svc.userClosedChat(CHAT, OPEN, 0);
     await W.until(() => asked.length > 0 || since, 'the mark is seen', 10_000);
     await W.elapse(20_000, 1_000);
-    expect(B.svc.closedSince(CHAT, 0)).toBe(!since);
+    expect(B.svc.presses.refusal('a-press-on-B') !== null).toBe(!since);
+  }, 120_000);
+  it('a verdict that comes later does not reach a press made after the close was heard of', async () => {
+    const { A, B, asked, used } = await setup();
+    used.since = true;   // (A does not end it yet)
+    await A.svc.userClosedChat(CHAT, OPEN, 0);
+    await W.elapse(20_000, 1_000);
+    B.svc.presses.of(CHAT, 'pressed-since', true);
+    used.since = false; asked.length = 0;
+    await (A.svc as unknown as { flagChat(c: string, n: string, on: boolean): Promise<void> }).flagChat(CHAT, `ended:${OPEN}`, true);
+    await W.elapse(20_000, 1_000);
+    expect(B.svc.presses.refusal('pressed-since')).toBeNull();
   }, 120_000);
 });

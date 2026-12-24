@@ -5,7 +5,7 @@ import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatB
 import { resumeHere } from './MoveChat';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
 import { ResumeModelDialog } from '../ResumeModelDialog';
-import { continueHereAsking, setModelChooser, type ModelPick } from './model-ask';
+import { continueHereAsking, holdPick, setModelChooser, type ModelPick } from './model-ask';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { confirmStarted } from './confirm-started';
 import { continueWhenArrived } from './continue-wait';
@@ -57,8 +57,8 @@ export default function ContinueAsk() {
   const go = async () => {
     const mine = press.current = { stopped: false };
     setAsked({ sessionId, prompt: { ...prompt, busy: true, failure: undefined } });
-    const r = await continueWhenArrived(async () => continueHereAsking(chat).catch(() => undefined /* benign: said below as an unknown failure */), {
-      stopped: () => mine.stopped, cancel: () => { void window.claude.mesh?.cancelMove?.({ chatId: chat.chatId }); }, waiting: () => setAsked({ sessionId, prompt: { ...prompt, busy: true, waiting: true, failure: undefined } }),
+    const r = await continueWhenArrived(async (press) => continueHereAsking({ ...chat, press }).catch(() => undefined /* benign: said below as an unknown failure */), {
+      stopped: () => mine.stopped, cancel: (press) => window.claude.mesh?.cancelMove?.({ chatId: chat.chatId, press }), waiting: () => setAsked({ sessionId, prompt: { ...prompt, busy: true, waiting: true, failure: undefined } }),
     });
     if (r === 'stopped') return;
     if (r && !r.ok && r.failure.reason === 'cancelled') { setAsked(null); return; }
@@ -67,5 +67,5 @@ export default function ContinueAsk() {
     setAsked(null);
     await restart(sessionId, chat.chatId, r);
   };
-  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(); }} onClose={() => { press.current.stopped = true; setAsked(null); }} />;
+  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(); }} onClose={() => { press.current.stopped = true; holdPick(chat.chatId, null); setAsked(null); }} />;
 }
