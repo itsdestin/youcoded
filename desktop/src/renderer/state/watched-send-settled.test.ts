@@ -13,6 +13,12 @@ let state: ChatState = new Map();
 const dispatch = (a: ChatAction) => { state = chatReducer(state, a); };
 const base = { provider: 'native' as const, sessionId: 's', ptyText: 'two', originalText: 'two', content: 'two', paths: [] as string[], dispatch };
 const line = (uuid: string, sendId?: string) => eventToAction({ type: 'user-message', sessionId: 's', uuid, timestamp: Date.now(), data: { text: 'two', ...(sendId ? { sendId } : {}) } } as never, { live: true }).forEach(dispatch);
+// the running computer's whole turn: the line, the reply to it, and its end
+const turn = (uuid: string, sendId?: string) => {
+  line(uuid, sendId);
+  for (const [type, data] of [['assistant-text', { text: 'done' }], ['turn-complete', {}]] as const) eventToAction({ type, sessionId: 's', uuid: `${uuid}-${type}`, timestamp: Date.now(), data } as never, { live: true }).forEach(dispatch);
+};
+const thinking = () => state.get('s')!.isThinking;
 const mine = () => state.get('s')!.timeline.filter((e) => e.kind === 'user') as Array<{ pending?: boolean; sendNote?: string }>;
 const notes = () => mine().filter((e) => e.pending).map((e) => e.sendNote ?? '-');
 const later = () => { dispatch({ type: 'SENDS_STALE', sessionId: 's', messageIds: dueStaleSends(state.get('s')!.timeline, Date.now() + 120_000), now: Date.now() + 120_000 }); };
@@ -40,7 +46,7 @@ describe('every order of the line, the answer and the check', () => {
   it.each(rows)('answer %s, line %s, check says %s (the line names the send: %s)', async (answer, when, said, named) => {
     let id = '';
     // (a refused send has no line of its own: whatever arrives is someone else's, saying the same words)
-    const arrive = () => line('u1', named && answer !== 'refused' ? id : undefined);
+    const arrive = () => turn('u1', named && answer !== 'refused' ? id : undefined);
     (window as any).claude = { session: {}, native: { send: async (_s: string, _t: string, _a: string[], sendId: string) => {
       id = sendId;
       if (when === 'before') arrive();
@@ -50,8 +56,11 @@ describe('every order of the line, the answer and the check', () => {
     const out = await sendToNative(base);
     if (out.status === 'failed') retainFailedOutgoing(base, out);
     if (when === 'after') arrive();
+    // nothing is running once the whole turn has arrived; with nothing arrived, a send not refused may still be running
+    expect(thinking(), 'thinking').toBe(answer !== 'refused' && when === 'never');
     await check(said);
     later();
+    if (when !== 'never') expect(thinking(), 'thinking, two minutes on').toBe(false);
 
     // the one case nobody can know: an unnamed line with these words came while the answer was lost, and the computer cannot say
     const guess = answer === 'timed out' && when === 'before' && !named && said !== 'received';
