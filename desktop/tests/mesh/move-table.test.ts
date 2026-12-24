@@ -261,22 +261,29 @@ async function twoVersions(c: Case): Promise<{ chat: string; version: string; fo
 
 describe('resuming the other version of a chat', () => {
   const cases: Case[] = [];
-  for (const kind of ['claude-code', 'native'] as const) for (const model of ['here', 'missing'] as const) for (const project of ['here', 'missing, sync first', 'unsynced, without'] as const) cases.push({ action: 'resume', kind, model, project, said: true });
+  for (const kind of ['claude-code', 'native'] as const) for (const model of (kind === 'claude-code' ? ['here', 'missing', 'own'] as const : ['here', 'missing'] as const)) for (const project of ['here', 'missing, sync first', 'unsynced, without'] as const) cases.push({ action: 'resume', kind, model, project, said: true });
   it.each(cases)('$kind · model $model · project $project', async (c) => {
     await world();
     const { chat, version, folderA, folderB } = await twoVersions(c);
     if (c.project === 'missing, sync first') fs.rmSync(folderB, { recursive: true });
-    const ui = new MeshDevicesUi(dev.B.svc);
-    let r = await on('B', () => ui.resumeSecondVersion(chat, version));
+    const ui = new MeshDevicesUi(dev.B.svc); const asked: string[] = []; let pick: ReturnType<typeof pickFor> = {};
+    // (model-ask.ts resumeVersionAsking: a `model-missing` answer opens the chooser and asks again)
+    const press = async (): Promise<MeshContinueResult> => {
+      let r = await on('B', () => ui.resumeSecondVersion(chat, version, pick));
+      if (!r.ok && r.failure.reason === 'model-missing') { asked.push('model'); pick = pickFor(c.kind); r = await on('B', () => ui.resumeSecondVersion(chat, version, pick)); }
+      return r;
+    };
+    let r = await press();
     if (c.project === 'missing, sync first') {
       expect(r).toEqual({ ok: false, failure: { reason: 'project-missing' } });
-      sync(folderA); r = await on('B', () => ui.resumeSecondVersion(chat, version));
+      asked.push('project'); sync(folderA); r = await press();
     }
     if (!r.ok) throw new Error(r.failure.reason);
+    expect(asked, 'asked once for each thing that was missing, the model first').toEqual([...(c.model === 'missing' ? ['model'] : []), ...(c.project === 'missing, sync first' ? ['project'] : [])]);
     expect(r.resume!.projectPath).toBe(folderB);
-    // a model this computer lacks is left to the window's own resume, which starts on nothing the person did not choose
-    if (c.kind === 'native') expect(r.resume!.binding).toEqual(c.model === 'here' ? { providerId: 'p', modelId: 'm-1' } : undefined);
-    else expect(claudeAliasForModelId(r.resume!.model ?? '')).toBe(c.model === 'here' ? 'sonnet' : null);
+    // what the window starts it on (SecondVersion.tsx resumeAndOpen): the chat's model, or the one picked
+    if (c.kind === 'native') expect(r.resume!.binding).toEqual(c.model === 'here' ? { providerId: 'p', modelId: 'm-1' } : { providerId: 'q', modelId: 'm-2' });
+    else expect(resumeModelArg(r.resume!.model)).toBe({ here: 'sonnet', missing: 'haiku', own: 'my-model' }[c.model]);
   }, 120_000);
 });
 

@@ -646,10 +646,20 @@ export class MeshDevicesUi {
   }
 
   /** "Resume conversation" on another version: the new chat, and what the window needs to open it. */
-  async resumeSecondVersion(chatId: string, version: string): Promise<MeshContinueResult> {
-    const r = await this.#svc.resumeVersion(chatId, version);
+  async resumeSecondVersion(chatId: string, version: string, req?: { model?: unknown; binding?: { providerId?: unknown; modelId?: unknown } }): Promise<MeshContinueResult> {
+    const svc = this.#svc;
+    const b = req?.binding;
+    const pick = typeof b?.providerId === 'string' && typeof b.modelId === 'string' ? { providerId: b.providerId, modelId: b.modelId } : undefined;
+    const named = typeof req?.model === 'string' ? req.model : undefined;
+    const alias = plainModel(named) ? named : undefined;
+    if (pick) await svc.chooseModel(chatId, pick);
+    else if (alias) await svc.chooseModel(chatId, { modelId: alias });
+    // WHY before the chat is made: a model this computer lacks is asked for first, as on every other way of continuing a chat
+    if (!alias && await svc.claudeModelMissing?.(chatId)) return { ok: false, failure: { reason: 'model-missing', detail: 'claude-code' } };
+    if ((await svc.bindingHere?.(chatId, pick, pick ? undefined : version))?.state === 'missing') return { ok: false, failure: { reason: 'model-missing' } };
+    const r = await svc.resumeVersion(chatId, version);
     if (!r.ok) return { ok: false, failure: { reason: r.why === 'not-here' ? 'chat-arriving' : r.why } };
-    const own = r.runtime === 'native' ? await this.#svc.bindingHere(chatId, undefined, version) : null;
+    const own = r.runtime === 'native' ? await svc.bindingHere(chatId, pick, pick ? undefined : version) : null;
     return { ok: true, sessionId: r.chat.slice(r.chat.indexOf(':') + 1), resume: { projectSlug: defaultProjectFolder(r.runtime, r.cwd)!, projectPath: r.cwd, provider: providerOfKind(r.runtime), model: r.model, ...(own?.state === 'ok' ? { binding: own.binding } : {}) } };
   }
 
