@@ -45,6 +45,21 @@ const subs = new Set<() => void>();
 let attached = false;
 const emit = (): void => { for (const cb of [...subs]) cb(); };
 
+// Watched chats whose running device cannot vouch for anything in flight: it is off, or has not filled this view again since it was.
+const quiet = new Set<string>();
+const quietSubs = new Set<(sessionId: string) => void>();
+function setQuiet(sessionId: string, is: boolean): void {
+  if (quiet.has(sessionId) === is) return;
+  if (is) quiet.add(sessionId); else quiet.delete(sessionId);
+  for (const cb of [...quietSubs]) cb(sessionId);
+}
+/** True from "offline" until that device fills the view again: nothing may look as if it is still going. */
+export function isWatchQuiet(sessionId: string): boolean { return quiet.has(sessionId); }
+export function onWatchQuiet(cb: (sessionId: string) => void): () => void { quietSubs.add(cb); return () => { quietSubs.delete(cb); }; }
+export function useWatchQuiet(sessionId: string): boolean {
+  return useSyncExternalStore(subscribe, () => quiet.has(sessionId));
+}
+
 /** Apply one pushed state (exported so a test can drive it without a bridge). A closed chat is forgotten. */
 export function applyWatchState(incoming: WatchState): void {
   // the one-off fields are told to their listeners and never stored: a stored copy would be told again on every later state change
@@ -54,6 +69,8 @@ export function applyWatchState(incoming: WatchState): void {
   if (lateDelivered?.length) for (const cb of [...lateSubs]) cb(e.sessionId, lateDelivered);
   if (refused) for (const cb of [...refusedSubs]) cb(e.sessionId, refused);
   const had = by.get(e.sessionId);
+  // (kept through 'connecting': asking again is not an answer)
+  if (e.state === 'live' || e.state === 'closed') setQuiet(e.sessionId, false); else if (e.state === 'host-offline' || e.state === 'gone' || e.state === 'not-hosted') setQuiet(e.sessionId, true);
   if (e.state === 'closed') { if (by.delete(e.sessionId)) emit(); return; }
   if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && had.chatId === e.chatId && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
   by.set(e.sessionId, e);
@@ -104,7 +121,7 @@ export function chatCapabilities(sessionId: string, windowCaps: Capabilities, ow
 }
 
 /** For tests: forget everything. */
-export function resetWatchStates(): void { by.clear(); emit(); }
+export function resetWatchStates(): void { by.clear(); for (const id of [...quiet]) setQuiet(id, false); emit(); }
 
 /** The name of the device running a watched chat ('another device' until the Mesh says); null for a chat this device runs itself. */
 export function useWatchedDeviceName(sessionId: string | null | undefined): string | null {

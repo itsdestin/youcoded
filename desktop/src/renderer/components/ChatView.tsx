@@ -47,6 +47,8 @@ import { ChatFindBar } from './ChatFindBar';
 import { isTypingTarget } from '../utils/is-typing-target';
 import { CardKeysLiveContext } from '../state/card-keys-context';
 import { OnScreenContext } from '../state/on-screen-context';
+import { StillContext } from './BrailleSpinner';
+import { useWatchQuiet } from '../state/watch-state';
 import { useStickToBottom } from '../hooks/use-stick-to-bottom';
 
 // Matches the .jump-to-bottom exit transition in globals.css.
@@ -131,6 +133,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // Guard: use-provider-type.test.tsx "a paused caller…".
   const native = provider === 'native';
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
+  const quiet = useWatchQuiet(sessionId);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
   const dispatch = useChatDispatch();
   // The control card's Try again reads this chat's live state (a refused retry leaves when the reply ends).
@@ -752,6 +755,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     {/* WHY: clocks inside this chat (thinking line, running-command seconds)
         stand still while it is hidden — see on-screen-context.ts. */}
     <OnScreenContext.Provider value={visible}>
+    <StillContext.Provider value={quiet}>
     <div
       // Fix: previously toggled display:none/flex, which forced a full reflow of
       // both views on every chat↔terminal toggle (the #1 cause of visual jank
@@ -1113,6 +1117,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         sessionId={sessionId}
       />
     </div>
+    </StillContext.Provider>
     </OnScreenContext.Provider>
     </CardKeysLiveContext.Provider>
   );

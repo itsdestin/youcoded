@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 import { useOnScreen } from '../state/on-screen-context';
 
 const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -63,6 +63,9 @@ const getVersion = () => version;
 const subscribeIdle = () => () => {};
 const getIdleVersion = () => 0;
 
+/** True where nothing is known to be working (a chat whose device cannot be heard): no spinner is drawn. */
+export const StillContext = createContext(false);
+
 interface Props {
   size?: 'xs' | 'sm' | 'base' | 'lg' | '3xl';
   colorCycle?: boolean;
@@ -80,9 +83,11 @@ const sizeClass: Record<string, string> = {
 
 export default function BrailleSpinner({ size = 'sm', colorCycle = true, className }: Props) {
   const onScreen = useOnScreen();
+  const still = useContext(StillContext);
   // Hidden chats stay mounted but must not subscribe to the clock.
   useSyncExternalStore(onScreen ? subscribe : subscribeIdle, onScreen ? getVersion : getIdleVersion);
 
+  if (still) return null;
   return (
     <span
       className={`${sizeClass[size]} leading-none shrink-0 inline-block text-center${className ? ` ${className}` : ''}`}
