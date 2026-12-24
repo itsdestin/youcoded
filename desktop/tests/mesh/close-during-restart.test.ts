@@ -226,7 +226,8 @@ describe('open, close, crash, restart, sleep: one rule', () => {
         }
         else if (step === 'B sleeps') carrier.setOnline(false);
         else if (step === 'B wakes') carrier.setOnline(true);
-        else if (step === 'B sends') { if (x.rc.owns(view.tab)) void onDevice('B', () => (kind === 'claude-code' ? view.proxy.sendText('again', randomUUID()) : view.proxy.nativeSend('again', [], randomUUID()))).catch(() => undefined); }
+        else if (step === 'B sends') { if (x.rc.owns(view.tab)) // (what a Claude Code chat's send asks FIRST is who the queue is: submit-outgoing.ts)
+          void onDevice('B', () => (kind === 'claude-code' ? view.proxy.queueAction({ kind: 'identity' }) : view.proxy.nativeSend('again', [], randomUUID()))).catch(() => undefined); }
         else if (step === 'B opens from the list') view = await x.watch();
         else { const auto = x.dev.B.svc.watchChat(x.dev.A.svc.status().deviceId, x.version(), false); await settle(); expect(auto.state).not.toBe('live'); auto.close(); }
         await settle();
