@@ -225,6 +225,8 @@ export interface MeshServiceOptions {
   projectIsHere?: (folder: string) => Promise<boolean>;
   /** Put a folder on this device's project list if it is not there (nothing syncs unlisted). Returns how to take it off again when this call added it. Throws if the list cannot be written. */
   listProject?: (folder: string) => Promise<(() => void) | null>;
+  /** The folders on this device's project list. */
+  listedFolders?: () => string[];
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
   appVersion?: string;
   /** Project files over the mesh (mesh/files). Passed ONLY by boot-hook.ts in test mode; it also needs `env.YOUCODED_MESH_FILES === '1'` and the replicator flag, so nothing exists otherwise. */
@@ -2497,6 +2499,11 @@ export class MeshService {
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
         joinExisting: async (folder, projectId) => this.joinExisting(projectId, path.resolve(folder)),
+        markedFolder: async (project) => {
+          const found = new Map<string, string>();   // keyed by the real folder: one folder listed under two spellings is one
+          for (const f of this.o.listedFolders?.() ?? []) if (await readMeshMarkerId(f) === project) found.set(await realOrResolved(f), path.resolve(f));
+          return found.size === 1 ? [...found.values()][0] : null;
+        },
         noteProblem: (folder, reason) => { this.heldAt(path.resolve(folder))?.project.noteAttention(reason); this.#tellAttention(); },
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId, { chosen: true }); },
       },
