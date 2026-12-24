@@ -1,6 +1,7 @@
 // Random sequences on ONE project kept by three computers with different home folders: share, copy, edit, rename, restart, away, Stop, sync again, remove, chats.
 // Real services, real git, in-memory relay. Fixed cases and one seed run normally; many (from desktop/) with
 //   MESH_PSIM_FROM=1000 MESH_PSIM_COUNT=100 npx vitest run tests/mesh/project-random.test.ts
+// Even seeds keep the project outside YouCoded Projects (kept by the saved list; Stop goes by the shared id). MESH_PSIM_MIXED=1: the other computers write fields C has never heard of.
 // Add MESH_PSIM_KILL=1 to run each seed in a process of its own, kill it at a random moment (SIGKILL), start all three again from the disk and check.
 // A failure prints its seed, what broke and the steps. MESH_PSIM_SEED=123 replays one. random-moves-sim.ts is the same idea for moving chats.
 import crypto from 'node:crypto';
@@ -10,6 +11,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { MeshService } from '../../src/main/mesh/service';
+import { meshRootPaths } from '../../src/main/mesh/files/mesh-roots';
+import { addFolder, listPickerFolders, listSharedFolder, removeFolder } from '../../src/main/folders-service';
+import { ensureProjectEntry, projectRecordsReadable, readProjectRegistry, setProjectStopped } from '../../src/main/sync-spaces/project-registry';
 import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import { cc } from './support/store/fixtures';
@@ -17,6 +21,16 @@ import { rng } from './files/world';
 import { serviceWorld, type SDev } from './service-world';
 import { tmp, dropTmp } from './helpers';
 
+// ids of the computers that play the newer build (mixed runs); C is the older one
+const newer = vi.hoisted(() => ({ ids: new Set<string>(), wrote: 0 }));
+vi.mock('../../src/main/mesh/crypto/roster', async (load) => {
+  const real = await load<typeof import('../../src/main/mesh/crypto/roster')>();
+  return { ...real, signEntry: ((who, f) => {
+    if (!newer.ids.has(who.deviceId.toString('hex')) || !f.body || typeof f.body !== 'object') return real.signEntry(who, f);
+    newer.wrote++;
+    return real.signEntry(who, { ...f, body: { ...(f.body as object), newerField: { added: 'later' } } as never });
+  }) as typeof real.signEntry };
+});
 const env = process.env;
 const NAMES = ['A', 'B', 'C'] as const;
 type N = typeof NAMES[number];
@@ -31,21 +45,29 @@ type Restore = (this: MeshService & { o: { userData: string } }, ...a: unknown[]
 const proto = MeshService.prototype as unknown as { restoreUnlisted: Restore };
 const restoreReal = proto.restoreUnlisted;   // (taken once: each run patches it again)
 
-interface Kept { home: string; folder: string | null; was: string | null; copying: boolean; stopped: string | null; stoppedNames: string[]; away: boolean; online: boolean; removed: boolean }
+interface Kept { home: string; folder: string | null; was: string | null; copying: boolean; stopped: string | null; away: boolean; online: boolean; removed: boolean; removedHere: boolean; movedIn: boolean; presses: number }
 interface State extends Kept { dev: SDev }
 /** What the harness knows, written by a process that is going to be killed. */
-interface Journal { base: string; dirs: Record<N, string>; steps: Step[]; at: number; saved?: { s: Record<N, Kept>; written: string[]; removed: string[]; chats: Array<{ chat: string; on: N }>; strays: string[]; tok: number; broken: string[] } }
-export type Step = { k: 'big' | 'copy-folder' | 'pair-again' | 'copy' | 'edit' | 'add' | 'delete' | 'rename' | 'move-folder' | 'restart' | 'away' | 'back' | 'stop' | 'again' | 'offline' | 'online' | 'remove' | 'chat' | 'settle'; d: N; e?: N; n: number };
-const KINDS: Array<[Step['k'], number]> = [['edit', 20], ['add', 10], ['delete', 6], ['rename', 6], ['copy', 10], ['chat', 8], ['restart', 9], ['offline', 6], ['online', 8], ['settle', 10], ['away', 3], ['back', 5], ['stop', 4], ['again', 4], ['move-folder', 3], ['remove', 3], ['pair-again', 5], ['big', 4], ['copy-folder', 3]];
+interface Journal { base: string; dirs: Record<N, string>; steps: Step[]; at: number; saved?: { s: Record<N, Kept>; written: string[]; removed: string[]; chats: Array<{ chat: string; on: N }>; strays: string[]; tok: number; broken: string[]; stoppedAll: boolean } }
+export type Step = { k: 'outside' | 'remove-here' | 'add-again' | 'turn-on' | 'move-into' | 'enable' | 'damage' | 'big' | 'copy-folder' | 'pair-again' | 'copy' | 'edit' | 'add' | 'delete' | 'rename' | 'move-folder' | 'restart' | 'away' | 'back' | 'stop' | 'again' | 'offline' | 'online' | 'remove' | 'chat' | 'settle'; d: N; e?: N; n: number };
+const KINDS: Array<[Step['k'], number]> = [['edit', 20], ['add', 10], ['delete', 6], ['rename', 6], ['copy', 10], ['chat', 8], ['restart', 9], ['offline', 6], ['online', 8], ['settle', 10], ['away', 3], ['back', 5], ['stop', 4], ['again', 4], ['move-folder', 3], ['remove', 3], ['pair-again', 5], ['big', 4], ['copy-folder', 3], ['remove-here', 5], ['add-again', 3], ['turn-on', 5], ['move-into', 4], ['enable', 6], ['damage', 4]];
 
 export function sequence(seed: number): Step[] {
   const r = rng(seed); const total = KINDS.reduce((s, [, w]) => s + w, 0);
   // (a file over 10 MB makes every round of saving read git's index, which is where a history that names a wrong folder breaks)
-  const out: Step[] = [...(seed % 3 ? [] : [{ k: 'big' as const, d: 'A' as const, n: 0 }]), { k: 'copy', d: 'B', e: 'A', n: 0 }];
+  const out: Step[] = [...(seed % 2 ? [] : [{ k: 'outside' as const, d: 'A' as const, n: 0 }]), ...(seed % 3 ? [] : [{ k: 'big' as const, d: 'A' as const, n: 0 }]), { k: 'copy', d: 'B', e: 'A', n: 0 }];
   if (r.chance(0.7)) out.push({ k: 'copy', d: 'C', e: r.chance(0.5) ? 'A' : 'B', n: 0 });
   for (let i = 0, len = 4 + r.int(10); i < len; i++) {
     let x = r() * total; const k = KINDS.find(([, w]) => (x -= w) < 0)![0];
     out.push({ k, d: r.pick([...NAMES]), e: r.pick([...NAMES]), n: r.int(1000) });
+  }
+  // WHY a story as well: "switch it on again" means nothing until that computer stopped it, which chance alone seldom builds
+  if (r.chance(0.75)) {
+    const d = r.pick(['A', ...out.filter((x) => x.k === 'copy').map((x) => x.d)] as N[]);
+    const first: Step['k'] = seed % 2 ? 'stop' : r.pick(['remove-here', 'remove-here', 'stop']);
+    const then: Array<Step['k']> = seed % 2 ? ['again', 'damage', 'restart', 'edit'] : ['add-again', 'turn-on', 'move-into', 'enable', 'enable', 'damage', 'restart', 'edit', 'offline', 'online'];
+    let at = out.map((x) => x.k).lastIndexOf('copy') + 1;
+    for (const k of [first, ...Array.from({ length: 2 + r.int(4) }, () => r.pick(then))]) { at += r.int(3); out.splice(Math.min(at, out.length), 0, { k, d, e: d, n: r.int(1000) }); at++; }
   }
   return out;
 }
@@ -75,19 +97,30 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   });
   const world = W;
   const s = {} as Record<N, State>;
-  // WHY names that are never removed: the app keeps "stopped" in a record that only grows, and takes off the list whatever folder carries that name (syncedProjectFolders)
-  const lists = (n: N) => async () => { const at = s[n]?.folder; const off = !!at && s[n].stoppedNames.includes(path.basename(at)); return { on: at && !off ? [at] : [], off: off ? [at] : [], all: at ? [at] : [] }; };
+  const outside = steps.some((x) => x.k === 'outside');
+  let stoppedAll = resumed?.stoppedAll ?? false;   // Stop syncing pressed on a folder outside Projects: it goes by the shared id, for good
+  const personal = (n: N): string => path.join(base, n, 'personal');
+  const listFile = (n: N): string => path.join(base, n, 'saved-folders.json');
+  const inProjects = (n: N): string | null => (s[n]?.folder && (!outside || s[n].movedIn) ? s[n].folder : null);
+  // the answer sync-spaces/service.ts syncedProjectFolders gives, over this computer's own records
+  const lists = (n: N) => async () => {
+    const at = inProjects(n);
+    if (at && fs.existsSync(at)) ensureProjectEntry(personal(n), { name: path.basename(at), repoName: 'r' });
+    const unsure = !(await projectRecordsReadable(personal(n)));
+    const off = !!at && (await readProjectRegistry(personal(n))).some((e) => e.state === 'stopped' && e.name === path.basename(at));
+    return { on: at && !off ? [at] : [], off: at && off ? [at] : [], all: at ? [at] : [], unsure };
+  };
   const boot = async (n: N, home: string): Promise<SDev> => {
     let svc: MeshService | null = null;
     // each computer is told only its own folder exists: the three share one disk
     const here = async (recorded: string): Promise<boolean> => { const p = svc ? await svc.localProjectFolder(recorded) : recorded; const at = s[n]?.folder; return !!p && !!at && (p === at || p.startsWith(`${at}${path.sep}`)) && fs.existsSync(p); };
-    const d = await world.boot(n, { homeFolder: home, projectWatch: WATCH, projectIsHere: here, oldSyncTwoWay: () => false, syncedProjects: lists(n) });
+    const d = await world.boot(n, { homeFolder: home, projectWatch: WATCH, projectIsHere: here, oldSyncTwoWay: () => false, syncedProjects: lists(n), listProject: (f: string) => listSharedFolder(f, listFile(n)) });
     svc = d.svc;
-    Object.assign(d.svc, { projectIsHereFor: here, devicesOnline: async () => NAMES.filter((x) => x !== n && s[x]?.online && !s[x].removed).map((x) => s[x].dev.svc.status().deviceId) });
+    Object.assign(d.svc, { projectIsHereFor: async (p: string) => (await here(p)) && MeshService.prototype.projectIsHereFor.call(d.svc, p), devicesOnline: async () => NAMES.filter((x) => x !== n && s[x]?.online && !s[x].removed).map((x) => s[x].dev.svc.status().deviceId) });
     return d;
   };
   for (const n of NAMES) {
-    const k: Kept = resumed?.s[n] ?? { home: path.join(base, n, ...HOMES[n]), folder: null, was: null, copying: false, stopped: null, stoppedNames: [], away: false, online: true, removed: false };
+    const k: Kept = resumed?.s[n] ?? { home: path.join(base, n, ...HOMES[n]), folder: null, was: null, copying: false, stopped: null, away: false, online: true, removed: false, removedHere: false, movedIn: false, presses: 0 };
     fs.mkdirSync(k.home, { recursive: true });
     s[n] = k as State;
     // (what a killed step left half done on the disk itself)
@@ -103,7 +136,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   const save = (): void => {
     if (!journal || resumed) return;
     const kept = Object.fromEntries(NAMES.map((n) => { const { dev: _dev, ...k } = s[n]; return [n, k]; })) as Record<N, Kept>;
-    putJournal(journal, { ...j!, at, saved: { s: kept, written: [...written], removed: [...removed], chats, strays, tok, broken } });
+    putJournal(journal, { ...j!, at, saved: { s: kept, written: [...written], removed: [...removed], chats, strays, tok, broken, stoppedAll } });
   };
   // a file is replaced whole, as an editor does it, so a kill cannot leave the harness's own half-written file
   const write = (root: string, f: string, lines: string[]): void => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); const temp = path.join(base, `writing-${process.pid}`); fs.writeFileSync(temp, lines.map((l) => `${l}\n`).join('')); fs.renameSync(temp, path.join(root, f)); };
@@ -117,15 +150,37 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     write(s.A.folder, 'notes.txt', [line('A'), line('A'), line('A')]);
     await s.A.dev.svc.shareFolder(s.A.folder);
   }
+  if (env.MESH_PSIM_MIXED) for (const n of ['A', 'B'] as const) newer.ids.add(s[n].dev.svc.status().deviceId);
 
   const idsFile = (n: N): Record<string, string> => { try { return (JSON.parse(fs.readFileSync(path.join(world.dirs[n], 'mesh', 'files', 'project-ids.json'), 'utf8')) as { projects: Record<string, string> }).projects; } catch { return {}; } };
   const idsOf = (n: N): string[] => Object.values(idsFile(n));
-  const has = (n: N): boolean => !!s[n].folder && !s[n].stopped && !s[n].away && !s[n].removed;
+  const has = (n: N): boolean => !!s[n].folder && !s[n].stopped && !s[n].removedHere && !stoppedAll && !s[n].away && !s[n].removed;
+  const listed = (n: N, f: string): boolean => f === inProjects(n) || listPickerFolders(listFile(n)).some((e) => path.resolve(e.path) === f);
+  const shared = (n: N): boolean => !!s[n].folder && s[n].dev.svc.projectShared(s[n].folder!);
+  // what must hold at any moment
+  const promises = (after: string): void => {
+    for (const n of NAMES) {
+      const x = s[n]; if (x.removed) continue;
+      for (const f of meshRootPaths().filter((p) => p.startsWith(path.join(base, n) + path.sep))) {
+        if (!x.dev.svc.projectShared(f)) breaks('says-synced-but-is-not', `after ${after}: ${n} shows ${f} as synced and does not sync it`);
+        if (!listed(n, f) && fs.existsSync(f)) breaks('syncs-unlisted', `after ${after}: ${n} syncs ${f}, which is on none of its lists`);
+      }
+      if ((x.removedHere || x.stopped) && shared(n)) breaks('stop-undone', `after ${after}: ${n} syncs a folder the person ${x.removedHere ? 'removed' : 'stopped'} there`);
+    }
+  };
+  /** Stop or Remove: not one file of the folder goes. */
+  const keepingFiles = async (n: N, what: string, press: () => Promise<unknown>): Promise<void> => {
+    const root = s[n].folder!; const before = walk(root).map((f) => [f, fs.statSync(path.join(root, f)).size] as const);
+    await press();
+    for (const [f, size] of before) if (!fs.existsSync(path.join(root, f)) || fs.statSync(path.join(root, f)).size < size) breaks(`${what}-deleted-a-file`, `${n}: ${f}`);
+  };
+  const reconcile = (n: N): Promise<unknown> => answer(s[n].dev.svc.reconcileSyncedProjects());
   const settleSome = async (rounds: number): Promise<void> => {
     for (let i = 0; i < rounds; i++) {
       for (const n of NAMES) if (has(n) && s[n].online) await s[n].dev.svc.sharedProject(s[n].folder!)?.pump().catch((e) => trace?.(`    pump ${n}: ${String(e).slice(0, 80)}`));
       await world.elapse(1_000, 500);
     }
+    for (const n of NAMES) if (!s[n].removed) await reconcile(n);
   };
   const answer = async <T>(p: Promise<T>): Promise<T | null> => {
     let done = false; let v: T | null = null; void p.then((x) => { v = x; done = true; }, () => { done = true; });
@@ -163,6 +218,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   };
 
   for (const st of resumed ? [] : steps) {
+    if (st.k === 'outside') continue;
     const n = st.d; const x = s[n];
     at++; save();
     if (x.removed && st.k !== 'pair-again') continue;
@@ -173,7 +229,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
       case 'big': if (x.folder && !x.away) { fs.writeFileSync(path.join(x.folder, 'big.bin'), Buffer.alloc(11 * 1024 * 1024, 65 + st.n % 26)); await settleSome(2); } break;
       // the folder is copied and the original deleted (a move across disks): new files on disk, the app closed or open. Or the copy is only made, and the original stays the project
       case 'copy-folder': {
-        if (!x.folder || x.away || x.stopped) break;
+        if (outside || !x.folder || x.away || x.stopped) break;
         const from = x.folder; const to = `${from} copy`;
         if (fs.existsSync(to)) break;
         const closed = st.n % 2; if (closed) await world.stop(n);
@@ -198,11 +254,73 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         await restart(n); break;
       case 'away': if (x.folder && !x.away) { x.away = true; save(); fs.renameSync(x.folder, `${x.folder}.away`); if (st.n % 2) await restart(n); } break;
       case 'back': if (x.away) { fs.renameSync(`${x.folder}.away`, x.folder!); x.away = false; await answer(x.dev.svc.reconcileSyncedProjects()); } break;
-      case 'stop': if (x.folder && !x.stopped && !x.away) { x.stopped = x.folder; x.stoppedNames.push(path.basename(x.folder)); save(); await answer(x.dev.svc.reconcileSyncedProjects()); } break;
+      case 'stop':
+        if (!x.folder || x.stopped || x.removedHere || x.away) break;
+        if (inProjects(n)) {
+          x.stopped = x.folder; x.presses++; save();
+          await keepingFiles(n, 'stop', async () => { await setProjectStopped(personal(n), path.basename(x.folder!), 'r'); await reconcile(n); });
+        } else if (shared(n)) {
+          x.stopped = x.folder; stoppedAll = true; for (const m of NAMES) s[m].presses++; save();
+          await keepingFiles(n, 'stop', () => answer(x.dev.svc.stopFolder(x.folder!, true)));
+          await settleSome(3);
+        }
+        break;
+      case 'remove-here':
+        if (inProjects(n) || !x.folder || x.removedHere || x.away || !shared(n)) break;
+        x.removedHere = true; x.presses++; save();
+        await keepingFiles(n, 'remove', async () => { await answer(x.dev.svc.stopFolder(x.folder!, false)); removeFolder(x.folder!, listFile(n)); });
+        break;
+      case 'add-again': if (x.removedHere && !x.away && x.folder && !listed(n, x.folder)) { addFolder(x.folder, undefined, listFile(n)); await reconcile(n); } break;
+      case 'turn-on':
+        if (!outside || !x.folder || x.away || !(x.removedHere || x.stopped)) break;
+        if (!listed(n, x.folder)) addFolder(x.folder, undefined, listFile(n));
+        // (a stop for every computer stands: the next look takes it off again)
+        { const was = x.removedHere; x.removedHere = false; const wasStopped = x.stopped; x.stopped = null;
+          const ok = await answer(x.dev.svc.shareFolder(x.folder, { chosen: true }).then(() => true));
+          if (!ok) { x.removedHere = was; x.stopped = wasStopped; }
+          if (stoppedAll) { await reconcile(n); if (shared(n)) breaks('stop-undone', `${n} switched on a project stopped for every computer, and the next look left it on`); x.stopped = x.folder; x.presses++; } }
+        save(); break;
+      case 'move-into': {
+        if (!outside || !x.folder || x.movedIn || x.away || !(x.removedHere || x.stopped)) break;
+        const to = path.join(x.home, 'YouCoded', 'Projects', path.basename(x.folder));
+        if (fs.existsSync(to)) break;
+        fs.mkdirSync(path.dirname(to), { recursive: true }); removeFolder(x.folder, listFile(n));
+        x.was = x.folder; x.folder = to; x.movedIn = true; if (x.stopped) x.stopped = to; save(); fs.renameSync(x.was, to);
+        if (st.n % 2) await restart(n); else await reconcile(n);
+        break;
+      }
+      // a chat moved back to the computer where its folder was removed: "Enable sync" or "Continue without"
+      case 'enable': {
+        const from = NAMES.find((m) => m !== n && has(m) && s[m].online);
+        if (!x.removedHere || !x.folder || x.away || !x.online || !from || stoppedAll) break;
+        const chat = await startChat(from); await settleSome(2);
+        const row = (await x.dev.svc.chats()).find((c) => c.chatId === chat);
+        if (!row?.project) break;
+        if (await x.dev.svc.projectIsHereFor(row.project)) breaks('removed-folder-not-asked', `${n} removed its folder, and a chat moved back is not asked about syncing it`);
+        if (st.n % 2) break;   // "Continue without"
+        const facts = await answer(x.dev.svc.fetchProjectFacts(chat));
+        if (!facts?.ok) { trace?.(`    facts: ${JSON.stringify(facts)}`); break; }
+        const events: FetchEvent[] = []; const off = x.dev.svc.onFetchEvent((e) => events.push(e));
+        x.removedHere = false; x.folder = facts.facts.destination; save();
+        const went = await answer(x.dev.svc.fetchProject(chat, facts.facts.existing ? 'combine' : undefined));
+        if (went?.ok) await world.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 600_000, 500);
+        off();
+        if (!went?.ok || events.some((e) => e.type === 'failed')) { trace?.(`    enable failed: ${JSON.stringify(went)} ${JSON.stringify(events.at(-1))}`); if (!shared(n)) x.removedHere = true; }
+        save(); break;
+      }
+      case 'damage': {
+        const mesh = path.join(world.dirs[n], 'mesh');
+        const under = (d: string): string[] => { try { return fs.readdirSync(d).map((f) => path.join(d, f)); } catch { return []; } };
+        const targets = [...under(path.join(mesh, 'files', 'stopped')), ...under(path.join(personal(n), 'ProjectSync')).filter((f) => f.endsWith('.json')), ...under(mesh).filter((f) => /mesh-settings\.json/.test(f))];
+        if (!targets.length) break;
+        const target = targets[st.n % targets.length];
+        trace?.(`    damaged: ${path.relative(base, target)}`);
+        fs.writeFileSync(target, 'not json{'); await restart(n); break;
+      }
       // switched on again: the one way it sticks in the app is under another folder name, after which the person says it is the same project
-      case 'again': if (x.stopped && x.folder && !x.away) { const to = `${x.folder} again`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; x.stopped = null; save(); fs.renameSync(x.was, to); await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
+      case 'again': if (inProjects(n) && x.stopped && x.folder && !x.away && !stoppedAll && !x.movedIn) { const to = `${x.folder} again`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; x.stopped = null; save(); fs.renameSync(x.was, to); await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
       // the person renames the project folder; the app's own project list follows, as Projects does
-      case 'move-folder': if (x.folder && !x.away && !x.stopped) { const to = `${x.folder} v2`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; save(); fs.renameSync(x.was, to); if (st.n % 2) await restart(n); else await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
+      case 'move-folder': if (!outside && x.folder && !x.away && !x.stopped) { const to = `${x.folder} v2`; if (!fs.existsSync(to)) { x.was = x.folder; x.folder = to; save(); fs.renameSync(x.was, to); if (st.n % 2) await restart(n); else await answer(x.dev.svc.reconcileSyncedProjects()); } } break;
       case 'chat': if (has(n)) await startChat(n); break;
       case 'remove': {
         const by = st.e!;
@@ -211,7 +329,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
       }
       case 'copy': {
         const from = st.e!;
-        if (x.folder || from === n || !has(from) || !s[from].online || !x.online) break;
+        if (x.folder || from === n || !has(from) || !shared(from) || !s[from].online || !x.online) break;
         const chat = await startChat(from);
         let facts = await answer(x.dev.svc.fetchProjectFacts(chat));
         // a folder is already there: the person says it is the same project
@@ -227,7 +345,7 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
         break;
       }
     }
-    save();
+    promises(describeStep(st)); save();
   }
   // a process that is going to be killed waits here for it, with everything still running
   if (journal && !resumed) { at = steps.length + 1; save(); await new Promise(() => undefined); }
@@ -258,11 +376,18 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
   let same = 0;
   for (let i = 0; i < 40 && same < 3; i++) { await settleSome(2); same = new Set(synced.map((n) => snapshot(s[n].folder!))).size <= 1 ? same + 1 : 0; }
 
+  for (const n of NAMES) await reconcile(n);
+  promises('everyone is back');
   for (const n of NAMES) {
     const x = s[n]; if (x.removed || !x.folder) continue;
-    const listed = idsOf(n);
-    if (x.stopped && (listed.length || x.dev.svc.sharedProject(x.folder))) breaks('stopped-came-back', `${n} pressed Stop and lists it again`);
-    if (!x.stopped && !listed.includes(x.folder)) breaks('left-the-list', `${n} never pressed Stop; its list is ${JSON.stringify(listed)}, its folder ${x.folder}`);
+    const ids = idsOf(n);
+    if ((x.stopped || x.removedHere || stoppedAll) && (ids.includes(x.folder) || shared(n))) breaks('stopped-came-back', `${n}: a person stopped or removed it, and it is listed again`);
+    if (has(n) && !ids.includes(x.folder)) breaks('left-the-list', `${n} never pressed Stop; its list is ${JSON.stringify(ids)}, its folder ${x.folder}`);
+    const aside = (): number => (fs.existsSync(path.join(x.folder!, '.youcoded')) ? fs.readdirSync(path.join(x.folder!, '.youcoded')).filter((f) => f.startsWith('sync-stopped-')).length : 0);
+    const had = aside();
+    if (had > x.presses) breaks('histories-pile-up', `${n} has ${had} set-aside histories after ${x.presses} presses`);
+    for (let i = 0; i < 2; i++) { world.clock.jump(5_000); await reconcile(n); }
+    if (aside() !== had) breaks('histories-pile-up', `${n}: looking again set another history aside (${had} -> ${aside()})`);
   }
   const rows = await Promise.all(synced.map(async (n) => ({ n, shot: snapshot(s[n].folder!), says: (await s[n].dev.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)) })));
   if (new Set(rows.map((r) => r.shot)).size > 1) {
@@ -282,12 +407,12 @@ export async function run(steps: Step[], trace?: (l: string) => void, journal?: 
     const at = await s[n].dev.svc.localProjectFolder(row.project);
     if (at !== s[n].folder) breaks(n === on ? 'chat-lost-own-project' : 'chat-cannot-find-project', `a chat started on ${on} means ${at} on ${n}, which keeps the project in ${s[n].folder}`);
   }
+  if (env.MESH_PSIM_MIXED) { trace?.(`newer-build fields written: ${newer.wrote}`); if (!newer.wrote) breaks('mixed-not-exercised', 'no entry got a newer field'); newer.ids.clear(); newer.wrote = 0; }
   await world.stopAll(); W = null;
   return broken;
 }
 
 const KEPT: Record<string, Step[]> = {
-  'a project with a big file, copied, keeps syncing after restarts': [{ k: 'big', d: 'A', n: 0 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'restart', d: 'B', n: 0 }, { k: 'edit', d: 'B', n: 1 }, { k: 'edit', d: 'A', n: 2 }],
   'copied, edited on both sides while apart, restarted, renamed, stopped and on again': [
     { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'offline', d: 'B', n: 0 }, { k: 'edit', d: 'A', n: 1 }, { k: 'edit', d: 'B', n: 2 }, { k: 'restart', d: 'B', n: 0 }, { k: 'online', d: 'B', n: 0 }, { k: 'settle', d: 'A', n: 0 },
     { k: 'move-folder', d: 'B', n: 1 }, { k: 'add', d: 'B', n: 1 }, { k: 'stop', d: 'B', n: 0 }, { k: 'edit', d: 'A', n: 3 }, { k: 'restart', d: 'B', n: 0 }, { k: 'again', d: 'B', n: 0 },
@@ -295,7 +420,13 @@ const KEPT: Record<string, Step[]> = {
   'a device removed, changing files while it is out, and paired again': [
     { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'remove', d: 'B', e: 'A', n: 0 }, { k: 'edit', d: 'B', n: 1 }, { k: 'edit', d: 'A', n: 2 }, { k: 'pair-again', d: 'B', n: 0 }, { k: 'settle', d: 'A', n: 0 },
   ],
-  'the folder copied to a new place while the app was closed': [{ k: 'big', d: 'A', n: 1 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'copy-folder', d: 'B', n: 1 }, { k: 'edit', d: 'B', n: 1 }, { k: 'edit', d: 'A', n: 2 }],
+  'outside Projects: removed on one computer, added again, switched on again': [
+    { k: 'outside', d: 'A', n: 0 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'remove-here', d: 'B', n: 0 }, { k: 'edit', d: 'A', n: 1 }, { k: 'add-again', d: 'B', n: 0 }, { k: 'restart', d: 'B', n: 0 }, { k: 'enable', d: 'B', n: 1 }, { k: 'turn-on', d: 'B', n: 0 }, { k: 'settle', d: 'A', n: 0 },
+  ],
+  'outside Projects: stopped for every computer, then moved into Projects by hand and switched on': [
+    { k: 'outside', d: 'A', n: 0 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'offline', d: 'B', n: 0 }, { k: 'stop', d: 'A', n: 0 }, { k: 'edit', d: 'B', n: 1 }, { k: 'online', d: 'B', n: 0 }, { k: 'move-into', d: 'B', n: 1 }, { k: 'turn-on', d: 'B', n: 0 }, { k: 'restart', d: 'B', n: 0 },
+  ],
+  'a big file, the folder copied to a new place while the app was closed, then restarts': [{ k: 'big', d: 'A', n: 1 }, { k: 'copy', d: 'B', e: 'A', n: 0 }, { k: 'settle', d: 'A', n: 0 }, { k: 'restart', d: 'B', n: 0 }, { k: 'edit', d: 'B', n: 1 }, { k: 'copy-folder', d: 'B', n: 1 }, { k: 'edit', d: 'B', n: 1 }, { k: 'edit', d: 'A', n: 2 }],
 };
 
 /** One seed in a process of its own, killed somewhere in its steps, then everything started again from the disk. */
