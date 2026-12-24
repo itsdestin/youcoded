@@ -33,9 +33,9 @@ describe('MeshDevicesUi.continueHere', () => {
   });
   // the picked model is saved in one place, once the chat is here to run: a press that ends short of that leaves nothing behind
   it.each([
-    ['the takeover is refused', async () => { throw new Error('chat-too-big'); }, 'placed', 0],
-    ['the files are still arriving', async () => 'entry', 'waiting', 0],
-    ['the chat is here', async () => 'entry', 'placed', 1],
+    ['the takeover is refused', async (): Promise<string> => { throw new Error('chat-too-big'); }, 'placed', 0],
+    ['the files are still arriving', async (): Promise<string> => 'entry', 'waiting', 0],
+    ['the chat is here', async (): Promise<string> => 'entry', 'placed', 1],
   ] as const)('a model picked, and %s: saved %#', async (_n, takeOver, outcome, times) => {
     const chooseModel = vi.fn(async () => {});
     const svc = { takeOver, chooseModel, chatOfVersion: () => null, inSet: () => true, hostStatus: () => ({ outcome }), placeForPress: async () => {}, placedSessionOf: () => null, removedHere: () => false, roster: { activeDevices: () => [] } };
