@@ -91,7 +91,7 @@ describe('questions', () => {
   it('the small window says how many wait, and taking a pick back stays on the question', () => {
     vi.useFakeTimers();
     show(question(false), { compact: true, count: '1 of 2' });
-    expect(screen.getByText('1 of 2')).toBeTruthy();
+    expect(screen.getByText('Request 1 of 2.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'One' }));
     act(() => { vi.runAllTimers(); });
     expect(screen.getByText('Then?')).toBeTruthy();

@@ -47,7 +47,7 @@ export function AskQuestionCompact({
       <div className="text-xs font-medium text-fg-2">
         {questions.length > 1 && <span className="text-fg-muted mr-1">{qi + 1}/{questions.length}</span>}
         {q.question}
-        {(asker || count) && <span className="block font-normal text-fg-muted">{[asker && `${asker} is asking.`, count].filter(Boolean).join(' ')}</span>}
+        {(asker || count) && <span className="block font-normal text-fg-muted">{[asker && `${asker} is asking.`, count && `Request ${count}.`].filter(Boolean).join(' ')}</span>}
       </div>
       <div className="flex flex-wrap gap-1">
         {[...q.options, { label: OTHER, description: OTHER_DESCRIPTION }].map((opt, oi) => {
