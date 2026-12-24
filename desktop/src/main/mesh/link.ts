@@ -67,6 +67,7 @@ import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { reportFailure } from '../report-failure';
 import { MAX_FRAME_BYTES } from '../../shared/mesh-protocol';
 import { SendBudget } from './send-budget';
+import { BulkPace } from './bulk-pace';
 
 /** What the link needs from a path to the other devices. */
 export interface Carrier {
@@ -316,6 +317,13 @@ export class Link {
   ackInMs(): number { return this.budget.ackRetryInMs() <= 20 ? 0 : this.budget.ackRetryInMs(); }
   // WHY a device argument: bulk pieces to a device on a direct link never touch the relay, so there is always room for them
   roomInMs(to?: string): number { if (to && this.#o.carrier.directPeer?.(to)) return 0; return this.budget.hasBulkRoom() ? 0 : this.budget.bulkRetryInMs(); }
+  /** How much of a file may be under way to or from that device (bulk-pace.ts): shared by every transfer on this link, so two copies together queue no more than one. */
+  pace(way: 'in' | 'out', deviceHex: string): BulkPace {
+    const k = `${way}:${deviceHex}`; let p = this.#paces.get(k);
+    if (!p) { p = new BulkPace(this.#o.now); this.#paces.set(k, p); }
+    return p;
+  }
+  readonly #paces = new Map<string, BulkPace>();
   /** Is this device on a live same-wifi link right now? (the copy lane asks it to widen its window) */
   directTo(deviceHex: string): boolean { return this.#o.carrier.directPeer?.(deviceHex) === true; }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,

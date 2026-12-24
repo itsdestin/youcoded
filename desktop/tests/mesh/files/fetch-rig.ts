@@ -6,6 +6,7 @@ import path from 'path';
 import { decode, encode, type CborValue } from '../../../src/main/mesh/crypto/cbor';
 import { FetchClient, FetchHolder, type FetchFrame, type HeldProject } from '../../../src/main/mesh/files/fetch';
 import { FilesWorld } from './world';
+import type { BulkPace } from '../../../src/main/mesh/bulk-pace';
 import { tmp } from '../helpers';
 
 export const A_HEX = Buffer.alloc(16, 1).toString('hex');
@@ -20,6 +21,8 @@ export interface Rig {
   /** return true to say "no room" to a bulk send (the relay's allowance used up); bulk sends are listed in `bulk` */
   noRoom: Array<(kind: string) => boolean>; bulk: string[]; /** bulk sends the link accepted, by kind; refused ones are only in `bulk` */ bulkTaken: string[];
   members: Set<string>;
+  /** set it to pace the client's copy to a pretend link (bulk-pace.ts); unset: no limit */
+  pace?: (deviceHex: string) => BulkPace;
   /** is the other device on a same-wifi link right now? (the client's link answers `directTo` from this) */
   direct: { on: boolean };
   chats: Map<string, HeldProject | 'no-such-chat' | 'no-project' | 'not-shared'>;
@@ -50,7 +53,7 @@ export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: 
       allProjects: () => [...r.chats.values()].filter((v): v is HeldProject => typeof v !== 'string'),
       unsharedOfChat: async () => 'no-project', share: async () => { throw new Error('not shared in this rig'); }, keep: async () => undefined, unshare: async () => undefined, ...o.holderPort },
   });
-  r.client = new FetchClient({ link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; r.bulkTaken.push(a2.kind); } return deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20, directTo: () => r.direct.on }, askWaitMs: 400, askTries: ASK_TRIES, pieceWaitMs: 300, pieceTries: 4, prepareMs: PREPARE_MS, chunkBytes: 256 * 1024, ...o.clientOpts });
+  r.client = new FetchClient({ link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; r.bulkTaken.push(a2.kind); } return deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20, directTo: () => r.direct.on, pace: (_way, hex) => r.pace?.(hex) as BulkPace }, askWaitMs: 400, askTries: ASK_TRIES, pieceWaitMs: 300, pieceTries: 4, prepareMs: PREPARE_MS, chunkBytes: 256 * 1024, ...o.clientOpts });
   fs.mkdirSync(path.join(a.root), { recursive: true });
   return r;
 }

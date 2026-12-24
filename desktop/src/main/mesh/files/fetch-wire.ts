@@ -33,7 +33,7 @@ export const FETCH_CHUNK_BYTES = 768 * 1024;
 export const FETCH_CHUNK_MAX = 768 * 1024;
 /** The most a copy may be in bytes (the bundle). Above this the person is told `too-large` with the numbers before anything is sent. WHY a ceiling at all: the count of pieces is read from a stranger's frame. */
 export const FETCH_MAX_BYTES = 32 * 1024 * 1024 * 1024;
-const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / FETCH_CHUNK_LEGACY);   // the smallest piece makes the most pieces
+export const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / FETCH_CHUNK_LEGACY);   // the most pieces an index can name
 
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const PROJECT = /^[A-Za-z0-9_.:-]{1,64}$/;

@@ -37,6 +37,7 @@ import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
+import type { BulkPace, PaceTicket } from '../bulk-pace';
 import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
@@ -59,6 +60,8 @@ export interface FilesLink {
   roomInMs?(): number;
   /** Milliseconds until the shared limit for progress answers has room (absent: no limit). */
   ackInMs?(): number;
+  /** How many file bytes may be under way to that device (bulk-pace.ts). Absent: no limit. */
+  pace?(way: 'in' | 'out', deviceHex: string): BulkPace;
 }
 
 /** Everything the user should be told, named. Each one is also logged (names and counts only, never file contents). */
@@ -199,7 +202,7 @@ const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
 const STOPPED_RETRY_MS = 5 * 60_000;
 
 /** One bundle on its way to one device over the live lane (nothing of it is stored at the relay). `have` is what the receiver last said it holds, `inflight` what was sent and not yet confirmed. */
-interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; of: number; sha: Buffer; head: string; count: number; base: string | null; have: Set<number>; inflight: Set<number>; lastMove: number; restarts: number; /** `head` is only part of the way to our head (stepToward) */ step?: boolean; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean }
+interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; of: number; sha: Buffer; head: string; count: number; base: string | null; have: Set<number>; inflight: Set<number>; /** the room each piece under way holds (bulk-pace.ts) */ tickets: Map<number, PaceTicket>; lastMove: number; restarts: number; /** `head` is only part of the way to our head (stepToward) */ step?: boolean; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean }
 const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
@@ -1555,6 +1558,7 @@ export class MeshProject {
       t.lastMove = this.now();
       if (h.done) {
         this.stopReported.delete(sender);
+        for (const k of t.tickets.values()) k.arrived(); t.tickets.clear();
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false), to: Buffer.from(sender, 'hex') });
@@ -1568,7 +1572,7 @@ export class MeshProject {
       if (h.have.every((x) => x === 0)) {
         // WHY a thin bundle (cut on top of what we believed the receiver had) that was refused or parked is not sent again as it is: the receiver lacks its base, so the next cut is a FULL one (nothing is assumed held)
         if (t.base !== null) { this.forceFull.add(sender); await this.dropTransfer(sender); this.sentHead.delete(sender); this.sentBase.delete(sender); this.log(`${sender.slice(0, 8)} could not use a thin update: a full one follows`); return true; }   // true: a round now cuts the full update
-        t.have.clear(); t.inflight.clear();
+        t.have.clear(); t.inflight.clear(); this.freeRoom(t);
         if (++t.restarts > MAX_RESTARTS) {
           t.stopped = true; this.syncStoppedAttention();
           if (!this.stopReported.has(sender)) { this.stopReported.add(sender); reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files', scope: this.o.projectId }); }   // once per device until one of our updates is taken in
@@ -1580,7 +1584,7 @@ export class MeshProject {
       t.have.clear(); for (let i = 0; i < t.of; i++) if ((i >> 3) < h.have.length && (h.have[i >> 3] & (1 << (i & 7)))) t.have.add(i);
       // WHY (review note): real progress ends the count of start-overs, so a slow but moving transfer is never given up on. "Progress" = more pieces held than at ANY earlier try of this transfer (a refusal that always strikes at the same place is not progress)
       if (t.have.size > t.best) { t.best = t.have.size; if (t.have.size > was) t.restarts = 0; }
-      for (const i of [...t.inflight]) if (t.have.has(i)) t.inflight.delete(i);
+      for (const i of [...t.inflight]) if (t.have.has(i)) { t.inflight.delete(i); t.tickets.get(i)?.arrived(); t.tickets.delete(i); }
       await this.sendPieces(sender, t);
       return false;
     });
@@ -1979,7 +1983,7 @@ export class MeshProject {
         if (t.stopped) {
           if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
           await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
-        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.inflight.clear(); await this.sendPieces(peer, t); } continue; }
+        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.inflight.clear(); this.freeRoom(t); await this.sendPieces(peer, t); } continue; }
       }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
@@ -2007,7 +2011,7 @@ export class MeshProject {
       if (total > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
       // WHY hashed from the file in pieces: a bundle can be hundreds of megabytes and is no longer read into memory whole
       const sha = await new Promise<Buffer>((resolve, reject) => { const h = createHash('sha256'); fs.createReadStream(file).on('data', (d) => h.update(d)).on('error', reject).on('end', () => resolve(h.digest())); });
-      const t: Transfer = { best: 0, id: randomBytes(16), file, total, of: Math.max(1, Math.ceil(total / CHUNK_BYTES)), sha, head: to, count, base, have: new Set(), inflight: new Set(), lastMove: this.now(), restarts: 0, ...(to !== head ? { step: true } : {}) };
+      const t: Transfer = { best: 0, id: randomBytes(16), file, total, of: Math.max(1, Math.ceil(total / CHUNK_BYTES)), sha, head: to, count, base, have: new Set(), inflight: new Set(), tickets: new Map(), lastMove: this.now(), restarts: 0, ...(to !== head ? { step: true } : {}) };
       this.out.set(peer, t); this.cutting.delete(file);   // from here the transfer names the file
       await this.sendPieces(peer, t);
     } catch (e) { this.cutting.delete(file); await this.dropTransfer(peer); await fs.promises.rm(file, { force: true }); throw e; }
@@ -2034,8 +2038,9 @@ export class MeshProject {
   /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
   private async dropTransfer(peer: string): Promise<void> {
     const t = this.out.get(peer); if (!t) return;
-    this.out.delete(peer); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention();
+    this.out.delete(peer); this.freeRoom(t); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention();
   }
+  private freeRoom(t: Transfer): void { for (const k of t.tickets.values()) k.done(); t.tickets.clear(); }
 
   /** Send the pieces the receiver does not hold yet, up to SEND_WINDOW in flight. A live send that the link could not make (offline) stops the round; the transfer waits for the next hello or round. */
   private readonly emptyPeers = new Set<string>();
@@ -2082,13 +2087,17 @@ export class MeshProject {
         if (t.have.has(i) || t.inflight.has(i)) continue;
         const start = i * CHUNK_BYTES; const bytes = Buffer.alloc(Math.min(CHUNK_BYTES, t.total - start));
         await fh.read(bytes, 0, bytes.length, start);
+        // PROTOCOL.md "Files and live messages": only as much under way as the link can carry in about half a second (at least one piece)
+        const pace = this.o.link.pace?.('out', peer); const ticket = pace ? pace.take(bytes.length) : null;
+        if (pace && !ticket) { if (t.inflight.size === 0) this.piecesLater(peer, 100); break; }
         const body = chunkBody({ project: this.o.projectId, bundle: t.id, index: i, of: t.of, total: t.total, sha: t.sha, newTip: t.head, baseTip: t.base, bytes });
         if (!this.o.link.sendLive({ group: this.o.group, kind: KIND_CHUNK, body, to: Buffer.from(peer, 'hex'), bulk: true })) {
           // WHY a timer, not the next answer: when no room is the reason, nothing is in flight to bring an answer; come back when the allowance has room again
+          ticket?.done();
           const ms = this.o.link.roomInMs?.() ?? 0; if (ms > 0) this.piecesLater(peer, ms);
           break;
         }
-        t.inflight.add(i);
+        t.inflight.add(i); if (ticket) t.tickets.set(i, ticket);
       }
     } finally { await fh.close(); }
   }
