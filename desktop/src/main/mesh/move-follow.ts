@@ -257,22 +257,26 @@ export function withOnDemandStart<P extends {
   hostEntryOf(version: string): string | null;
   open(version: string, wake?: boolean, old?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
   call(peer: never, version: string, channel: string, payload: unknown, old?: boolean): Promise<unknown>;
+  openKeyOf?(version: string): string | null;
 }>(base: P, d: { chatOf(version: string): string | null; hosted(chat: string): string | null; ensure(chat: string, by: Asker): Promise<StartAnswer>; /** did the last start of it here fail? */ failed?(chat: string): boolean }): P {
   return {
     ...base,
     hostEntryOf: (v: string) => { const c = d.chatOf(v); return base.hostEntryOf(v) ?? (c ? d.hosted(c) : null); },
-    open: async (v: string, wake?: boolean, old?: boolean, send?: boolean) => {
+    open: async (v: string, wake?: boolean, old?: boolean, send?: boolean, starting?: () => void) => {
       const c = d.chatOf(v);
       // WHY not after a failed start: looking at a chat must not start it behind the back of the box that says it would not start (Try again there does)
       if (c && d.hosted(c) && (send || !d.failed?.(c))) {
+        // (said only when a program really has to be started for something a person did)
+        if ((wake || send) && !old && base.openKeyOf?.(v) === null) starting?.();
         const a = await d.ensure(c, { act: wake ? 'open' : send ? 'message' : 'look', old });
         if (a !== 'run') return { ok: false as const, gone: true, ...(a === 'down' ? {} : { refused: a }) };
       }
       return base.open(v);
     },
-    call: async (peer: never, v: string, channel: string, payload: unknown, old?: boolean) => {
+    call: async (peer: never, v: string, channel: string, payload: unknown, old?: boolean, starting?: () => void) => {
       const c = d.chatOf(v);
       if (c && d.hosted(c) && needsProgram(channel, payload)) {
+        if (!old && base.openKeyOf?.(v) === null) starting?.();
         const a = await d.ensure(c, { act: 'message', old });
         if (a === 'closed' || a === 'too-old') throw Object.assign(new Error(a), { refusal: a });
       }
