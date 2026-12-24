@@ -697,7 +697,8 @@ function AppInner() {
       noteStarted(info.id); // a resumed chat can reuse an id that an earlier end marked as gone (state/chat-draft.ts; tabs ADDED by any path are cleared by syncTabs below)
       if (info.replacesTab) namedOnCreateRef.current.add(info.id);
       // WHY: a chat taken back keeps its session id when it is the assistant's own kind, so the lingering tab IS the new session's tab: it must stop saying the chat moved
-      if (lingeredRef.current.delete(info.id)) { const t = lingering.get(info.id); if (t) { clearTimeout(t); lingering.delete(info.id); } clearChatNotice(info.id, 'chat-moved-away'); }
+      // WHY filled again: what this tab shows came from the session that ended, and may not be the chat the new one shows (both devices went on while apart).
+      if (lingeredRef.current.delete(info.id)) { const t = lingering.get(info.id); if (t) { clearTimeout(t); lingering.delete(info.id); } clearChatNotice(info.id, 'chat-moved-away'); void firstPages.refill(info.id, { fresh: true }); }
       // WHY here, before the tab is listed: the main process names which old tab this new tab replaces (a chat that moved away from this window); from now on both tabs are views of one message-box draft, so the swap carries nothing
       if (info.replacesTab) { shareDraft(info.replacesTab, info.id); if (swapsOnCreate(info.replacesTab, registry.has(info.replacesTab))) swapOnListedRef.current.push({ old: info.replacesTab, to: info.id }); }
       claimDraftForChat(info.chatId, info.id); // a draft kept from a closed leftover tab of this chat

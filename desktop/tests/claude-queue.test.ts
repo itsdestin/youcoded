@@ -533,6 +533,26 @@ describe('messages typed on another computer for a chat that now runs here', () 
   });
 });
 
+describe('a taken-in message sent from the computer that typed it', () => {
+  const row = { id: '0f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a00', text: 'typed there', content: 'typed there', attachments: [], timestamp: 5 };
+  const send = { sendId: row.id, originalText: 'typed there', displayContent: 'typed there', attachments: [] };
+  it('goes once: the copy waiting here gives way to the one that arrives', async () => {
+    const { q, id } = await fixture();
+    await q.takeIn(alias, [row]);
+    const r = await enqueue(q, id, send);
+    expect(r.duplicate).toBe(false);
+    expect(q.snapshot(id).items.map((i) => i.sendId)).toEqual([row.id]);
+    expect((await claim(q, id))!.item.originalText).toBe('typed there');
+  });
+  it('is not sent again once it was sent or deleted here', async () => {
+    const { q, id } = await fixture();
+    await q.takeIn(alias, [row]);
+    await q.dropTaken(alias, row.id);
+    expect((await enqueue(q, id, send)).duplicate).toBe(true);
+    expect(q.snapshot(id).items).toEqual([]);
+  });
+});
+
 describe('a paused waiting message that can still go by itself', () => {
   const lifts = (q: ClaudeQueue, id: string) => { const r = q.snapshot(id); return pauseEndsByItself(r, r.items.find(i => i.sendId === 'behind')!); };
   const behindUnconfirmed = async () => {

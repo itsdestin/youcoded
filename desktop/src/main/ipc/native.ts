@@ -168,6 +168,8 @@ export const nativeChannels: MainChannelDef[] = [
           const seen = peerSends.get(`${sessionId}\0${sendId}`);
           if (seen !== undefined) return seen === sendDigest(text, files) ? { status: 'queued' as const, queueId: sendId } : { status: 'failed' as const, reason: 'send-id-reused' as const };
         }
+        // (a message this computer took in from the one now sending it, under the same id: it goes once)
+        if (ctx.peer && typeof sendId === 'string' && runtime.nativeHost.claimTakenIn(sessionId, sendId)) return { status: 'queued' as const, queueId: sendId };
         // Pictures are prepared (shrunk to a cached copy when over the model's limits) BEFORE the synchronous send.
         const modelFiles = await modelPathsFor(runtime, sessionId, files);
         if (!runtime.nativeHost.inputAdmissionCurrent(sessionId, admission)) return { status: 'failed' as const, reason: 'changed' as const };

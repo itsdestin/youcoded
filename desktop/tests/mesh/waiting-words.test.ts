@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nl } from './support/store/fixtures';
 import { serviceWorld } from './service-world';
+import { bindMoveHost } from '../../src/main/mesh/move-bridge';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import type { MeshUnsentRow } from '../../src/shared/mesh-devices-types';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -57,5 +59,33 @@ describe('a waiting message and a chat continued on another computer', () => {
     apps.B.mine.set(row.id, row); apps.A.watched = [row]; apps.B.watched = [];
     await W.devs.A.svc.takeOver(CHAT, { reason: 'host-offline' });
     await W.until(() => apps.A.mine.has(row.id) && !apps.B.mine.has(row.id), 'on A only', 120_000, 500);
+  }, 600_000);
+
+  it('sent or deleted on the computer that typed it, before that one heard it was kept elsewhere, is gone from there too', async () => {
+    W = serviceWorld(['A', 'B']);
+    const apps = { A: app(), B: app() };
+    const opts = (n: 'A' | 'B') => ({ chatRoots: [{ runtime: 'claude-code' as const, dir: path.join(W.dirs[n], 'home', '.claude', 'projects') }], chatInUse: () => false, projectIsHere: async () => true, sessions: apps[n] });
+    for (const n of ['A', 'B'] as const) await W.boot(n, opts(n));
+    await W.devs.A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => ['A', 'B'].every((n) => W.devs[n].svc.status().rosterCount >= 3), 'both', 60_000);
+    const dir = path.join(W.dirs.A, 'home', '.claude', 'projects', '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${ID}.jsonl`), Buffer.concat([user('u1', 'first'), answer('a1')]));
+    await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => (await W.devs.B.svc.chats()).some((c) => c.chatId === CHAT && c.lines === 2), 'B has the chat', 60_000);
+    apps.A.mine.set(row.id, row); apps.B.watched = [row];
+    await W.stop('A');
+    await W.devs.B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    await W.until(() => apps.B.mine.has(row.id), 'B keeps it', 60_000);
+    apps.B.watched = [];
+    await W.stop('B');
+    await W.boot('A', opts('A'));
+    await W.elapse(30_000);
+    expect(apps.A.mine.has(row.id), 'A has not heard yet').toBe(true);
+    bindMoveHost({ ...apps.A, unsent: async () => [...apps.A.mine.values()] } as never);
+    const version = (await W.devs.A.svc.chats()).find((c) => c.chatId === CHAT)!.mainVersion!;
+    expect(await new MeshDevicesUi(W.devs.A.svc).unsent({ version, drop: row.id })).toEqual([]);
+    bindMoveHost(null as never);
+    await W.boot('B', opts('B'));
+    await W.until(() => !apps.B.mine.has(row.id), 'B forgets it too', 120_000, 500);
   }, 600_000);
 });

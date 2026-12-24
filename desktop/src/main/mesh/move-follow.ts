@@ -35,6 +35,8 @@ export interface HandOverDeps {
   /** Is this device's own window moving the chat to `to` right now? It then opens the other copy itself. */
   initiated(chat: string, to: string): boolean;
   /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
+  /** The session of a chat that left was just ended by the app. */
+  ended?(chat: string): void;
   moved?(chat: string): Promise<void>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
   /** Timer for the retry of an end that failed (the service's clock; tests pass a fake). */
@@ -100,7 +102,7 @@ export class HandOver {
       this.#d.log?.('handover-asked', { chat: shortChat(chat), to: to.slice(0, 8), hasSession: app?.hasSession(chat) ? 'yes' : 'no' });
       if (app?.hasSession(chat)) {
         let windowId: number | null; let endedId: string | undefined;
-        try { ({ windowId, sessionId: endedId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
+        try { ({ windowId, sessionId: endedId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); this.#d.ended?.(chat); }
         catch { this.#stuck.add(chat); this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
