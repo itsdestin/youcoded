@@ -10,6 +10,10 @@
 //
 // AFTER A MOVE: the other device now owns the chat. This window ends its own copy (a chat that ran here), opens the chat the way any chat on another device is opened (mesh:open-chat),
 // and closes the old watched copy (a chat that ran on a third device). A failure is the standard error with Try again, named through `failureWords`.
+import { SendAwayOffer } from './SendAwayOffer';
+import { followCopyThere } from './copy-there';
+import { setSwitching } from '../../state/project-copy';
+import { deviceNoun } from '../../platform';
 import { ResumeModelDialog } from '../ResumeModelDialog';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { StatusStrip } from '../ui/StatusStrip';
@@ -29,7 +33,6 @@ import type { MeshContinueResult, MeshDeviceRow, MeshFailure, MeshMoveFacts, Mes
 import { FailureNotice } from './DevicesViews';
 import ModelPicker from '../model/ModelPicker';
 import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSituation, stuckWords } from './mesh-words';
-import { deviceNoun } from '../../platform';
 import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
@@ -159,13 +162,12 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     fromHere, from: fromName, to: toHere ? 'this device' : target.name,
     // WHY nothing is said about a device that is off: what it was doing is not known, and the chat can only be taken from its last finished reply
     ...(fromHere || (watch && watch.state !== 'host-offline') ? running : { replyRunning: false, messageWaiting: false, commandsRunning: 0, helpersRunning: 0 }),
-    projectNotShared: step.kind === 'ask' && !!step.facts?.projectNotShared,
   };
   // WHY the running device's own answer counts too: for a chat that runs elsewhere it is the authority (the window's mirror of the chat may lag a moment)
   if (step.kind === 'ask' && step.facts?.replyRunning) situation.replyRunning = true;
 
   const deps = useCallback((model?: string): FollowMoveDeps => ({
-    moveChat: () => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}) }),
+    moveChat: () => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}), ...(picked.current ? { binding: picked.current } : {}), ...(without.current ? { talk: true } : {}) }),
     openChat: (chatId) => bridge()!.openChat(chatId),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
     carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
@@ -187,6 +189,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
 
   // the assistant model picked from the other device's list, for a move away
   const picked = useRef<ModelBinding | undefined>(undefined);
+  // the person chose to send the chat without its project's files
+  const without = useRef(false);
 
   // WHY these two end in 'retry' for a reply or message still going: the running device said "not yet", which is not a failure but a wait (pending-move.ts)
   const stopWaiting = useRef(false);
@@ -259,7 +263,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const signInHere = toHere && (asked === 'signed-out' || asked === 'claude-missing');
   // WHY the sign-in case is taken out of `refuses`: it has its own words and its own buttons below, so the plain refusal branches never see it
   // a model picked from the other device's list answers its refusal: the popup is then the ordinary move
-  const refuses = signInHere || (chosen && !toHere) ? null : asked;
+  // the missing project has its own window, never a plain refusal
+  const refuses = signInHere || (chosen && !toHere) || asked === 'project-missing' ? null : asked;
   // WHY only a Claude Code chat: its models are the same four names on every device, so a pick made here means the same there. An assistant chat's models belong to providers set up on one device (their ids differ per device), so a pick made here could not be honoured there.
   const pickModel = refuses === 'model-missing' && step.kind === 'ask' && !!step.facts && byKind(step.facts.runtime, { 'claude-code': true, native: false, antigravity: false });
   const lines = step.kind === 'ask' ? moveLines(situation) : [];
@@ -287,6 +292,16 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const theirs = !toHere && refuses === 'model-missing' && step.kind === 'ask' ? step.facts?.targetModels : undefined;
   if (theirs && !chosen) {
     return <ResumeModelDialog binding={binding} onBinding={setBinding} hostLists={theirs} onCancel={onClose} onResume={async () => { setChosen(true); }} />;
+  }
+  // the project window, the same one in both directions: the project is missing on the device the chat goes to, or is not synced with it
+  const needsProject = step.kind === 'ask' && !!step.facts && !without.current && (asked === 'project-missing' || ((!asked || (asked === 'model-missing' && chosen)) && step.facts.projectNotShared));
+  if (needsProject && toHere && watch) return <TalkOnlyOfferFlow target={{ version: watch.version }} onClose={onClose} sessionId={sessionId} hostName={fromName}
+    onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }} onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
+  if (needsProject && !toHere && step.kind === 'ask' && step.facts) {
+    const chat = step.facts.chatId;
+    return <SendAwayOffer chatId={chat} to={target.id} name={target.name} from={fromHere ? `this ${deviceNoun()}` : fromName} onClose={onClose}
+      onWithoutFiles={() => { without.current = true; setChosen(true); confirm(); }}
+      onCopying={({ name }) => { picked.current = binding ?? undefined; onClose(); void followCopyThere({ chat, to: target.id, name, sessionId }).then((done) => { if (done) void attempt()().then((r) => { if (r === 'retry') startPending(sessionId, attempt()); setSwitching(chat, undefined); }); }); }} />;
   }
   if (signInHere) return <SignInHere onClose={onClose} missing={asked === 'claude-missing'} />;
   return (

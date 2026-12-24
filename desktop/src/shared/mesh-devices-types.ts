@@ -291,7 +291,7 @@ export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshRes
  * "Run it there" (watching deck 2, T-3..T-5). `to` is the device id (hex) the chat should run on; the chat is named by `chatId` or by the `version` the window watches.
  * `moveFacts` asks what is TRUE about this move right now (only what the app can know); `moveChat` does it. The window ends its own copy of the chat and opens the other device's.
  */
-export type MeshMoveRequest = { chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string;
+export type MeshMoveRequest = { /** Only for `moveChat`: the other device runs it without the project's files. */ talk?: boolean; chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string;
   /** Only for `moveChat`: a Claude Code model alias the person picked because the other device lacks the chat's own model; the other device starts the chat on it. */ model?: string;
   /** Only for `moveChat`: an assistant chat's model, picked from the other device's own list (`targetModels`). */ binding?: { providerId: string; modelId: string } };
 /** What the other device offers for an assistant chat whose model it lacks: its own providers and models, in the model picker's shape. */
@@ -357,7 +357,7 @@ export interface MeshFetchFacts {
   approx: boolean;
 }
 export type MeshFetchFactsResult = { ok: true; facts: MeshFetchFacts } | { ok: false; failure: MeshFetchFailure };
-export type MeshFetchStartResult = { ok: true; job: string } | { ok: false; failure: MeshFetchFailure };
+export type MeshFetchStartResult = { ok: true; job: string; /** only for `status` */ event?: MeshFetchEvent } | { ok: false; failure: MeshFetchFailure };
 /** WHY `chat` on every event and `waiting` with the other device's name (project-copy screens): a window that was closed and reopened, or an app that restarted and carried the copy on by itself, can only show the strip for the right chat if the event names it. */
 export type MeshFetchEvent =
   | { type: 'progress'; job: string; chat: string | null; phase: 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting'; bytesDone: number; bytesTotal: number; holderName?: string | null }
@@ -407,9 +407,9 @@ export interface MeshChannelTypes {
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
-  'mesh:fetch-project-facts': { request: { chatId?: string; version?: string }; response: MeshFetchFactsResult };
+  'mesh:fetch-project-facts': { request: { chatId?: string; version?: string; to?: string }; response: MeshFetchFactsResult };
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
-  'mesh:fetch-project': { request: { chatId: string; existing?: 'combine' | 'apart' }; response: MeshFetchStartResult };
+  'mesh:fetch-project': { request: { chatId: string; existing?: 'combine' | 'apart'; to?: string; status?: boolean; stop?: boolean }; response: MeshFetchStartResult };
   'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
   'mesh:note-switched': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
@@ -472,10 +472,12 @@ export interface MeshBridge {
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */
   watchCall?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchCallResult>;
   /** Copy this chat's project to this device (see MeshFetchReason). Optional like the upload: a host without the Mesh has none. */
-  fetchProjectFacts?(req: { chatId?: string; version?: string }): Promise<MeshFetchFactsResult>;
+  /** `to`: asked of THAT device (the one a chat is about to move to), about copying the project onto it. */
+  fetchProjectFacts?(req: { chatId?: string; version?: string; to?: string }): Promise<MeshFetchFactsResult>;
   /** The copies that are running or waiting, each as its latest event (so a window opened later shows them). */
   fetchProjectActive?(): Promise<{ jobs: MeshFetchEvent[] }>;
-  fetchProject?(req: { chatId: string; existing?: 'combine' | 'apart' }): Promise<MeshFetchStartResult>;
+  /** `to`: the copy runs on that device; `status` asks how far it has got, `stop` stops it. */
+  fetchProject?(req: { chatId: string; existing?: 'combine' | 'apart'; to?: string; status?: boolean; stop?: boolean }): Promise<MeshFetchStartResult>;
   cancelFetchProject?(req: { job: string }): Promise<{ ok: boolean }>;
   /** Say in the app log that a chat switched to its project's files. Carries nothing. */
   noteSwitched?(): Promise<{ ok: boolean }>;

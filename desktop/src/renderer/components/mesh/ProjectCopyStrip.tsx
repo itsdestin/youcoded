@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, ErrorState, ProgressBar, StatusStrip } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
-import { useAnyCopy, useProjectCopy, dismissCopy, ensureCopyFeed, getCopy, markDoneHere, type CopyView } from '../../state/project-copy';
+import { useAnyCopy, useProjectCopy, dismissCopy, ensureCopyFeed, getCopy, markDoneHere, type CopyView, copyingThere } from '../../state/project-copy';
 import { isRemoteMode } from '../../platform';
 import { ownsTab } from '../../state/owned-tabs';
 import { retrySwitch } from './project-copy-switch';
@@ -138,7 +138,11 @@ function StripBody({ sessionId }: { sessionId: string }) {
     const t = setTimeout(() => dismissCopy(chat), STRIP_STAYS_MS);
     return () => clearTimeout(t);
   }, [goes, chat]);
-  const stop = useCallback(() => { if (view) void window.claude.mesh?.cancelFetchProject?.({ job: view.job }); }, [view]);
+  const stop = useCallback(() => {
+    if (!view) return;
+    const to = copyingThere(view.chat);
+    if (to) void window.claude.mesh?.fetchProject?.({ chatId: view.chat, to, stop: true }); else void window.claude.mesh?.cancelFetchProject?.({ job: view.job });
+  }, [view]);
   const retry = useCallback(() => { if (chat) { dismissCopy(chat); void import('./project-copy-actions').then((m) => m.retryCopy(chat), (cause) => console.warn('[project-copy] could not load', cause)); } }, [chat]);
   const retrySwitchNow = useCallback(() => { if (chat) void retrySwitch(chat); }, [chat]);
   if (!view || !chat) return null;

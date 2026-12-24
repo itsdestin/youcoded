@@ -201,8 +201,9 @@ export const watchWords = {
  * Wording approved by the owner (project-copy-3 deck T-1, 2026-12-12): title "Continue on this device", main button "Continue without project files". He rejected earlier "talk here" / "talk only" wording anywhere the person can see it.
  */
 export const talkOfferWords = {
-  title: 'Continue on this device',
-  lead: 'The project for this chat is not on this device.',   // from the owner's drawn sample (the approved sentence says "folder"; the deck says "project")
+  // `where` names the device the chat is going to; only the name differs between bringing a chat here and sending it away
+  title: (where = 'this device') => `Continue on ${where}`,
+  lead: (where = 'this device') => `The project for this chat is not on ${where}.`,
   main: 'Continue without project files',
   cancel: 'Cancel',
 } as const;
@@ -220,15 +221,15 @@ export const copyWords = {
   // DRAFT: the hint for a reason the engine names that is not "off" (it stays general: only the engine's own named reasons have their own sentence below)
   unavailableHint: 'This project cannot be copied right now.',
   confirmTitle: 'Enable sync for this project?',
-  missing: (deviceName: string) => `This chat's project folder is on ${deviceName}, but is not stored on this device.`,
-  why: 'To read and change its files here, the project must first be copied over.',
+  missing: (deviceName: string, where = 'this device') => `This chat's project folder is on ${deviceName}, but is not stored on ${where}.`,
+  why: (there = 'here') => `To read and change its files ${there}, the project must first be copied over.`,
   after: 'After the first-time download, the project and all of its files will stay in sync between your devices.',
-  stays: 'Secret files and files the project can rebuild stay on the other device.',
+  stays: (on = 'the other device') => `Secret files and files the project can rebuild stay on ${on}.`,
   go: 'Enable sync and download',
   cancel: 'Cancel',
   // the size block: the engine's own numbers
   needed: (size: string) => `About ${size} needed`,
-  free: (size: string) => `${size} free on this device`,
+  free: (size: string, where = 'this device') => `${size} free on ${where}`,
   // the strip above the message box (V-1, Q-2 "two", Q-3 "two")
   copying: 'Copying the project',
   waiting: (deviceName: string) => `Waiting for ${deviceName}`,
@@ -349,7 +350,6 @@ export interface MoveSituation {
   replyRunning: boolean;
   commandsRunning: number;
   helpersRunning: number;
-  projectNotShared: boolean;
   /** A message is waiting to be sent in the chat (queued behind a card or pop-up). */
   messageWaiting?: boolean;
 }
@@ -370,12 +370,10 @@ export function moveLines(m: MoveSituation): string[] {
   // WHY the move now waits instead of refusing (owner's decision, questions-13 Q-7, decided-sources 2.1: "The switch waits for a running reply to end"): the sentence is the decided one, word for word.
   // A message still waiting to be sent is delivered by the chat's own queue first (nothing is dropped or sent twice), so it is the same wait.
   if (m.replyRunning || m.messageWaiting) out.push(MOVE_WAITS_LINE);
-  const where = m.fromHere ? 'here' : `on ${m.from}`;
   const on = m.fromHere ? '' : ` on ${m.from}`;
   const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
   if (m.commandsRunning > 0) out.push(n(m.commandsRunning, `1 command running in the background${on} will stop.`, `# commands running in the background${on} will stop.`));
   if (m.helpersRunning > 0) out.push(n(m.helpersRunning, `1 helper still working${on} will stop.`, `# helpers still working${on} will stop.`));
-  if (m.projectNotShared) out.push(`This project's files are not shared, so files changed ${where} are not on ${m.to}.`);
   return out;
 }
 

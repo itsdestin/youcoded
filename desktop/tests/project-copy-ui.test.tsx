@@ -96,7 +96,7 @@ describe('the offer\'s second button', () => {
     expect(await screen.findByText(C.confirmTitle)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(C.missing('Desktop').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
     expect(screen.getByText(C.after)).toBeInTheDocument();
-    expect(screen.getByText(C.stays)).toBeInTheDocument();
+    expect(screen.getByText(C.stays())).toBeInTheDocument();
     expect(screen.getByText(C.needed(copySize(2 * 1024 ** 3)))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: C.go })).toBeEnabled();
   });

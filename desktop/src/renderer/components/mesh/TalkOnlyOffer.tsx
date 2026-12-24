@@ -29,18 +29,20 @@ export const SIGN_IN_STOP_EVENT = 'youcoded:mesh-sign-in-stop';
 /** The two reasons that stop and ask (sign in, or install Claude Code) instead of being told as a failure. */
 const needsClaude = (r: MeshFailure['reason']): r is 'signed-out' | 'claude-missing' => r === 'signed-out' || r === 'claude-missing';
 
-export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, waiting = false, onContinue, onCancel, secondary, noTalk = false }: {
+export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, waiting = false, onContinue, onCancel, secondary, noTalk = false, where, present = false }: {
+  /** the other device's name when the chat is being sent there */ where?: string;
+  /** a folder is already there (just not synced): the sentence saying it is missing would be untrue */ present?: boolean;
   /** an Antigravity chat cannot run without the files, so only the copy is offered */
   noTalk?: boolean; open: boolean; busy: boolean; /** the chat's messages are still arriving: the person may still leave */ waiting?: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
 }) {
   return (
-    <Dialog open={open} onClose={onCancel} busy={busy && !waiting} size="panel" title={W.title} screen="chat/talk-offer">
+    <Dialog open={open} onClose={onCancel} busy={busy && !waiting} size="panel" title={W.title(where)} screen="chat/talk-offer">
       <OneJobCard actions={(<>
         {!noTalk && <Button variant="primary" onClick={onContinue} disabled={busy}>{W.main}</Button>}
         {secondary}
         <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting}>{W.cancel}</Button>
       </>)}>
-        <OneJobText><p>{W.lead}</p></OneJobText>
+        {!present && <OneJobText><p>{W.lead(where)}</p></OneJobText>}
         {waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
       </OneJobCard>
     </Dialog>
@@ -48,27 +50,27 @@ export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy
 });
 
 /** The second button. Enabled, or greyed with the reason as a hover hint (the whole reason lives in the hint, owner P-3). */
-function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
+export function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
   const btn = <Button variant="secondary" disabled={disabled} onClick={onPress}>{CW.second}</Button>;
   // WHY under the whole button group (owner, project-copy-3 B): above or below the greyed button the hint sat on the main button's words or on Cancel; against the group it hangs below Cancel and covers no label
   return hint && disabled ? <Tooltip text={hint} placement="bottom" anchorToParent>{btn}</Tooltip> : btn;
 }
 
 /** The storage block: what the copy needs against what is free (the engine's numbers), with the app's own bar. */
-function Space({ need, free }: { need: number; free: number }) {
+function Space({ need, free, where }: { need: number; free: number; where?: string }) {
   return (
     <div className={`${CARD_LEVEL_2} rounded-lg p-3 space-y-2`} data-copy-space="">
       <div className="flex items-baseline justify-between gap-3 text-xs">
         <span className="text-fg font-medium">{CW.needed(copySize(need))}</span>
-        <span className="text-fg-muted text-right">{CW.free(copySize(free))}</span>
+        <span className="text-fg-muted text-right">{CW.free(copySize(free), where)}</span>
       </div>
-      <ProgressBar percent={free > 0 ? (need / free) * 100 : 100} outlined aria-label={`${CW.needed(copySize(need))}. ${CW.free(copySize(free))}`} />
+      <ProgressBar percent={free > 0 ? (need / free) * 100 : 100} outlined aria-label={`${CW.needed(copySize(need))}. ${CW.free(copySize(free), where)}`} />
     </div>
   );
 }
 
 /** The confirmation (Q-4 "one card"): where the project is, why it has to be copied, what stays behind, that it stays in sync, the room it needs, two stacked buttons. Only facts the engine reports. */
-function CopyConfirmCard({ facts, busy, waiting, error, onGo, onCancel, onRetry }: { facts: MeshFetchFacts; busy: boolean; waiting: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
+export function CopyConfirmCard({ facts, busy, waiting, error, onGo, onCancel, onRetry, where }: { /** the other device's name when the chat is being sent there */ where?: string; facts: MeshFetchFacts; busy: boolean; waiting: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
   // the size block above already says how much is free, once
   const f = error ? copyFailure(error.reason === 'not-enough-space' ? { ...error, freeBytes: undefined } : error, facts.holderName) : null;
   return (
@@ -77,11 +79,11 @@ function CopyConfirmCard({ facts, busy, waiting, error, onGo, onCancel, onRetry 
       <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting}>{CW.cancel}</Button>
     </>)}>
       <OneJobText>
-        <p>{CW.missing(facts.holderName ?? CW.anotherDevice)} {CW.why}</p>
-        {facts.staysTotal > 0 && <p>{CW.stays}</p>}
+        <p>{CW.missing(facts.holderName ?? CW.anotherDevice, where)} {CW.why(where ? `on ${where}` : undefined)}</p>
+        {facts.staysTotal > 0 && <p>{CW.stays(where ? facts.holderName ?? undefined : undefined)}</p>}
         <p>{CW.after}</p>
       </OneJobText>
-      <Space need={facts.needBytes} free={facts.freeBytes} />
+      <Space need={facts.needBytes} free={facts.freeBytes} where={where} />
       {waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
       {/* WHY Try again on every notice here: the app's red notice always carries an action, and trying again (asking the engine once more) is the true one for a refusal this early */}
       {/* WHY not when the sizes are an estimate (U4): the engine does not refuse on an estimate, so neither does the card; the real size decides while copying */}
@@ -97,7 +99,7 @@ export type OfferTarget = { chatId: string; version?: undefined } | { version: s
 type Facts = { kind: 'loading' } | { kind: 'ok'; facts: MeshFetchFacts } | { kind: 'no'; failure: MeshFetchFailure };
 
 /** The reason the second button is greyed, as the hover hint. */
-function hintFor(f: MeshFetchFailure, hostName: string | null): string {
+export function hintFor(f: MeshFetchFailure, hostName: string | null): string {
   if (f.reason === 'holder-offline') { const n = f.holderName ?? hostName; return n ? CW.offHint(n) : CW.offHintUnnamed; }
   if (f.reason === 'destination-exists') return CW.alreadyThere;
   return CW.unavailableHint;
@@ -238,5 +240,5 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     <CopyOfferButton onPress={() => setStep('confirm')} disabled={facts.kind !== 'ok'}
       hint={unavailable ? hintFor(facts.failure, hostName) : undefined} />
   );
-  return <TalkOnlyOffer noTalk={!!(target?.chatId ?? (facts.kind === 'ok' ? facts.facts.chat : undefined))?.startsWith('antigravity:')} waiting={waiting} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={second} />;
+  return <TalkOnlyOffer noTalk={!!(target?.chatId ?? (facts.kind === 'ok' ? facts.facts.chat : undefined))?.startsWith('antigravity:')} waiting={waiting} open={open} busy={busy} onContinue={() => void go()} onCancel={leave} secondary={second} present={facts.kind === 'ok' && !!facts.facts.existing} />;
 }

@@ -237,12 +237,18 @@ describe('refusals, all named, and nothing written on any of them', () => {
   it('already-here when the folder the chat names (or its local alias) is on this device; a second start while one runs is busy', async () => {
     const r = await jobRig(); r.world.write('A', 'a.txt', 'x');
     r.port.chatFolder = async () => r.homeB;                                          // exists
+    r.synced.push(r.homeB);                                                           // ...and is synced
     expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'already-here' } });
-    r.port.chatFolder = async () => r.folderA; r.drop.push((k) => k === 'fetch.chunk');
+    r.port.chatFolder = async () => r.folderA; r.synced.length = 0; r.drop.push((k) => k === 'fetch.chunk');
     const s = await r.fetcher.start(CHAT); expect(s.ok).toBe(true);
     expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'busy' } });
     r.fetcher.cancel((s as { job: string }).job); await r.fetcher.idle();
   }, 30000);
+  it('a folder that is here but NOT synced is not "already here": the person is asked whether it is the same project', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x');
+    r.port.chatFolder = async () => r.homeB; fs.writeFileSync(path.join(r.homeB, 'mine.txt'), 'mine');
+    expect(await r.fetcher.facts(CHAT)).toMatchObject({ ok: true, facts: { existing: true } });
+  });
   it('an unknown chat and a chat with no folder are named', async () => {
     const r = await jobRig({}, { chatFolder: async (c) => (c === 'x' ? 'no-such-chat' : null) });
     expect(await r.fetcher.start('x')).toEqual({ ok: false, failure: { reason: 'chat-not-found' } });

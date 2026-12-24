@@ -82,6 +82,11 @@ describe('moving a chat to another device', () => {
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'project-missing' });
     expect(w.events).toEqual(['ready 10']); expect(w.host).toBe(A);
   });
+  it('a question about copying the project goes straight to the target: answered with its words, and nothing is held, closed or moved', async () => {
+    const w = new World(); const a = w.add(A); w.add(B, { offer: async () => '{"ok":true}' }); w.ready[B] = async () => 'project-missing'; w.replying.add(A);
+    expect(await settle(a.askCopy(B, CHAT, 'facts'))).toEqual({ ok: false, reason: 'project-missing', detail: '{"ok":true}' });
+    expect(w.wishes.at(-1)).toMatchObject({ copy: 'facts' }); expect(w.events).toEqual(['ready -']); expect(w.host).toBe(A);
+  });
   it('lines that have not arrived yet: nothing is claimed, and the program stays open', async () => {
     const { w, a } = two(); w.ready[B] = async () => 'chat-arriving';
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'chat-arriving' });

@@ -17,7 +17,7 @@ function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: strin
     chats: async () => [{ chatId: 'claude-code:abc', project: o.project === undefined ? '/home/x/p' : o.project, hostDevice: o.host ?? DESK }],
     projectIsHereFor: async () => true,
     talkOnlyPreflight: async () => o.preflight ?? null,
-    projectShared: () => o.shared === true, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }),
+    localProjectFolder: async (f: string) => f, projectShared: () => o.shared === true, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }),
   };
   return { ui: new MeshDevicesUi(svc as never), moveChatTo };
 }

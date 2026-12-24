@@ -33,6 +33,11 @@ const subscribe = (cb: () => void): (() => void) => { subs.add(cb); return () =>
 const meta = new Map<string, { name: string | null; holderName: string | null }>();
 export function rememberCopyMeta(chat: string, m: { name: string | null; holderName: string | null }): void { meta.set(chat, m); }
 
+/** Copies running on ANOTHER device (the chat is being sent there): chat -> that device, so Stop reaches it. */
+const there = new Map<string, string>();
+export function noteCopyThere(chat: string, device: string): void { there.set(chat, device); }
+export const copyingThere = (chat: string): string | undefined => there.get(chat);
+
 /** Jobs the window gave up on (the chat could not be opened after the copy started): their late events must not draw a strip. */
 const ignored = new Set<string>();
 /** Cancel's aftermath for a copy that has no chat to show it on (review S7): take its strip away and ignore its late events. */
@@ -123,4 +128,4 @@ export function ensureCopyFeed(): void {
   void mesh.fetchProjectActive?.().then((r) => { for (const e of r?.jobs ?? []) if (!views.has(e.chat ?? '')) noteCopyEvent(e); }, (cause) => console.warn('[project-copy] could not ask for the copies in progress', cause));
 }
 /** Tests only. */
-export function resetProjectCopyForTests(): void { views.clear(); meta.clear(); ignored.clear(); installed = false; emit(); }
+export function resetProjectCopyForTests(): void { views.clear(); meta.clear(); there.clear(); ignored.clear(); installed = false; emit(); }
