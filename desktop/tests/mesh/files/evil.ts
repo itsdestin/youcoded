@@ -77,7 +77,7 @@ export class Evil {
     const sha = createHash('sha256').update(b.bytes).digest(); const id = randomBytes(16);
     const of = Math.max(1, Math.ceil(b.bytes.length / CHUNK_BYTES));
     for (let i = 0; i < of; i++) {
-      const body = chunkBody({ project: o.project ?? 'p1', bundle: id, index: i, of, total: b.bytes.length, sha, newTip: o.claimedTip ?? b.tip, baseTip: null, bytes: b.bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) });
+      const body = chunkBody({ project: o.project ?? 'p1', bundle: id, at: i * CHUNK_BYTES, total: b.bytes.length, sha, newTip: o.claimedTip ?? b.tip, baseTip: null, bytes: b.bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) });
       await victim.transport.handleFrame({ header: { kind: KIND_CHUNK, from: Buffer.from(o.from ?? this.hex, 'hex') }, body: decode(encode(body)) });
     }
     await victim.transport.handleFrame({ header: { kind: KIND_TIP, from: Buffer.from(o.from ?? this.hex, 'hex') }, body: decode(encode(tipBody({ project: o.project ?? 'p1', tip: b.tip, count: 1, ack: false }))) });

@@ -65,9 +65,9 @@ import { FrameReceiver, FrameSender, peekHeader, type OpenedFrame } from './cryp
 import type { DeviceIdentity } from './crypto/identity';
 import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { reportFailure } from '../report-failure';
-import { MAX_FRAME_BYTES } from '../../shared/mesh-protocol';
+import { FETCH_PAGE_BYTES, MAX_FRAME_BYTES } from '../../shared/mesh-protocol';
 import { SendBudget } from './send-budget';
-import { BulkPace } from './bulk-pace';
+import { BulkPace, type PaceTicket } from './bulk-pace';
 
 /** What the link needs from a path to the other devices. */
 export interface Carrier {
@@ -78,7 +78,7 @@ export interface Carrier {
   /** `line` marks a chat line (the relay keeps those 30 days and may release them under pressure); omitted means control data
    *  (roster, removal bundles), which the relay holds until every device acknowledged it (review finding 5). */
   hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'>;
-  fetchAfter(group: string, seq: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number } }>;
+  fetchAfter(group: string, seq: number, /** frame bytes wanted at most */ max?: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer?: string | null }>; more: boolean; gap?: { through: number } }>;
   /** "I have handled everything in `group` through `seq`." Best effort. */
   received(group: string, seq: number): Promise<void>;
   /** Live doorbell to the other devices: "there is something new in `group`". Never stored. */
@@ -206,6 +206,8 @@ const STATE_VERSION = 1;
 
 
 const RING_GAP_MS = 500;
+/** The pace for what goes to or comes from the relay itself, beside the ones per device. */
+const RELAY = 'relay';
 export class Link {
   readonly #o: LinkOptions;
   readonly budget: SendBudget;
@@ -647,6 +649,22 @@ export class Link {
   private position(group: string): number {
     return Math.max(this.#soft.get(group) ?? 0, this.#cursors.get(group) ?? 0);
   }
+  #pageTurn: Promise<unknown> = Promise.resolve();
+  /** One page of stored messages from the relay. WHY one at a time and sized to the link (bulk-pace.ts): a reply holds back every message the relay has for this device behind it. */
+  private fetchPage(group: string): Promise<{ cursor: number; res: Awaited<ReturnType<Carrier['fetchAfter']>> }> {
+    const run = this.#pageTurn.then(async () => {
+      const pace = this.pace('in', RELAY); const max = pace.batchBytes(FETCH_PAGE_BYTES);
+      const ticket = pace.take(max, true) as PaceTicket; const cursor = this.position(group);
+      try {
+        const res = await this.#o.carrier.fetchAfter(group, cursor, max);
+        const bytes = res.frames.reduce((n, f) => n + f.bytes.length, 0);
+        if (bytes) { ticket.resize(bytes); ticket.arrived(); } else ticket.done();   // (an empty answer says nothing about the link's speed)
+        return { cursor, res };
+      } catch (e) { ticket.done(); throw e; }
+    });
+    this.#pageTurn = run.catch(() => undefined);
+    return run;
+  }
   private async syncOnce(group: string): Promise<void> {
     if (this.#stopped) return;
     this.#atEnd.delete(group);
@@ -655,8 +673,7 @@ export class Link {
     for (;;) {
       { const w = this.roomForMessage(group); if (w) await w; }                               // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
       if (this.#stopped) return;                                                              // (a link that was stopped while it waited for room fetches nothing: the next one owns the connection)
-      const cursor = this.position(group);
-      const res = await this.#o.carrier.fetchAfter(group, cursor);
+      const { cursor, res } = await this.fetchPage(group);
       if (res.gap) {
         // The relay released frames this device had not collected (it was away more than the relay's keep time).
         // WHY the jump is bounded and only soft (finding 7): `through` is the relay's word; 9e15 once froze a device for good.

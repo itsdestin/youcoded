@@ -1,6 +1,6 @@
 // In-memory carrier for tests: a hub that keeps frames per group (like the relay) and hands each device a Carrier.
 // Can be taken offline per device, and can record every stored byte (to assert nothing readable is ever stored).
-import { isControlGroup } from '../../shared/mesh-protocol';
+import { FETCH_PAGE_BYTES, isControlGroup } from '../../shared/mesh-protocol';
 import { HoldRefused, RelayOff, type Carrier } from './link';
 import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from './relay-limits';
 
@@ -115,13 +115,19 @@ export class MemoryCarrier implements Carrier {
     this.hub.stored.push(Buffer.from(frame));
     return 'stored';
   }
-  async fetchAfter(group: string, seq: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer: string }>; more: boolean; gap?: { through: number } }> {
+  async fetchAfter(group: string, seq: number, max = FETCH_PAGE_BYTES): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer: string }>; more: boolean; gap?: { through: number } }> {
     if (!this.online) throw new Error('offline');
     if (this.count(false, 'fetch') === 'closed') throw new Error('offline');
     const floor = this.hub.floor.get(group) ?? 0;
     if (seq < floor) return { frames: [], more: false, gap: { through: floor } };
     this.hub.watch?.('fetch', 'relay', this.dev, group, seq);
-    return { frames: (this.hub.groups.get(group) ?? []).filter((f) => f.seq > seq).map((f) => ({ seq: f.seq, bytes: Buffer.from(f.bytes), writer: f.from })), more: false };
+    // like the Worker (relay-room.ts fetchAfter): a page of at most `max` bytes, the first frame always
+    const frames: Array<{ seq: number; bytes: Buffer; writer: string }> = []; let sent = 0; let more = false;
+    for (const f of (this.hub.groups.get(group) ?? []).filter((x) => x.seq > seq)) {
+      if (sent + f.bytes.length > Math.min(max, FETCH_PAGE_BYTES) && sent > 0) { more = true; break; }
+      frames.push({ seq: f.seq, bytes: Buffer.from(f.bytes), writer: f.from }); sent += f.bytes.length;
+    }
+    return { frames, more };
   }
   async received(group: string, seq: number): Promise<void> {
     if (!this.online) return; if (this.count(false, 'received') === 'closed') return;

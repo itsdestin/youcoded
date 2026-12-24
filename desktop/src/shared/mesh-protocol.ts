@@ -32,7 +32,7 @@ export const SET_CAP_BYTES = 900 * 1024 * 1024;
 export const PRE_PAIR_CAP_BYTES = 100 * 1024 * 1024;
 /** "Nearly full" is announced from this fraction of the ceiling. */
 export const NEARLY_FULL_FRACTION = 0.9;
-/** A reply to fetch-after carries at most this many frame bytes before it says `more`. */
+/** A reply to fetch-after carries at most this many frame bytes (less when the request's `max` asks for less; the first frame always goes) before it says `more`. */
 export const FETCH_PAGE_BYTES = 4 * 1024 * 1024;
 export const REGISTER_MAX_BYTES = 16 * 1024;
 export const MAX_REGISTERS = 4096;
@@ -193,7 +193,7 @@ export interface MeshUsage { bytes: number; cap: number; fill: MeshFill; paired:
 export type MeshClientMessage =
   | { op: "auth"; v: number; dev: string; sig: string; signKey?: string; id?: string }
   | { op: "hold"; g: string; from: string; session: string; n: number; line?: boolean; id?: string }       // + payload = sealed frame
-  | { op: "fetch-after"; g: string; seq: number; id?: string }
+  | { op: "fetch-after"; g: string; seq: number; max?: number; id?: string }
   | { op: "received"; g: string; through: number; id?: string }
   | { op: "drop-group"; g: string; id?: string }
   | { op: "reg-get"; key: string; id?: string }

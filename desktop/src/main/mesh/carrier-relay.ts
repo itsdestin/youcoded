@@ -39,7 +39,7 @@ export function relayCarrier(client: RelayClient): Carrier {
       if (r.op === 'over-limit' && r.why === 'rate') throw new Error('hold refused: rate');
       throw new HoldRefused(r.op === 'over-limit' ? r.why : r.op === 'refused' ? r.reason : 'unknown');
     },
-    fetchAfter: (g, seq) => client.fetchAfter(g, seq),
+    fetchAfter: (g, seq, max) => client.fetchAfter(g, seq, max),
     received: (g, seq) => client.received(g, seq),
     // Nothing to send: the relay rings the other devices when it stores the frame (see above).
     ring: () => {},

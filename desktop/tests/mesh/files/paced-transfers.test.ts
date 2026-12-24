@@ -42,7 +42,7 @@ describe('a fast link held back by the relay\'s message limit', () => {
 });
 
 /** A pace whose pieces change size as it goes, so one transfer mixes sizes. */
-const changing = (): BulkPace => { const p = new BulkPace(); let i = 0; p.pieceBytes = () => PIECE_SIZES[[0, 0, 1, 2, 0, 4, 3][i++ % 7]]; p.take = () => ({ arrived() {}, late() {}, done() {} }); return p; };
+const changing = (): BulkPace => { const p = new BulkPace(); let i = 0; p.pieceBytes = () => PIECE_SIZES[[0, 0, 1, 2, 0, 4, 3][i++ % 7]]; p.take = () => ({ arrived() {}, late() {}, done() {}, resize() {} }); return p; };
 
 describe('a paced copy of a project', () => {
   it('pieces of mixed sizes arrive whole', async () => {

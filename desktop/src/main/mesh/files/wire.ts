@@ -4,6 +4,7 @@
 // and a claim in a body (a tip, a count) schedules work and proves nothing.
 import { CborValue, asBytes, asMap, asText, asUint } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
+import { PIECE_SIZES } from '../bulk-pace';
 
 export const KIND_TIP = 'files.tip';
 export const KIND_CHUNK = 'files.bundle-chunk';
@@ -18,10 +19,13 @@ export const FILES_KINDS: ReadonlySet<string> = new Set([KIND_TIP, KIND_CHUNK, K
 /** WHY 768 KiB: a sealed frame stays under the relay's 1 MiB, and the relay counts messages, not bytes. */
 export const LARGE_PIECE_BYTES = 768 * 1024;
 
-/** One piece's payload. WHY 240 KiB: every sealed frame is padded up to a power of two (crypto/frames.ts), and a 256 KiB piece plus its few hundred bytes of wrapping padded to 512 KiB, doubling what went over
- *  the wire. 240 KiB plus wrapping stays inside the 256 KiB bucket (about 262 KB sealed), far under the relay's 1 MiB message limit (worker MAX_FRAME_BYTES). The third live run's 512 KiB pieces padded to 1 MiB each. */
-export const CHUNK_BYTES = 240 * 1024;
-/** Pieces in flight at once (the same window as the copy lane): the sender sends the next one only as the receiver reports it holds the earlier ones. */
+/** A bundle travels in pieces of any whole number of these, as large as the link has room for (bulk-pace.ts). */
+export const BUNDLE_UNIT = PIECE_SIZES[0];
+const BUNDLE_PIECE_MAX = PIECE_SIZES[PIECE_SIZES.length - 1];
+/** The piece size where nothing paces the link. */
+export const CHUNK_BYTES = PIECE_SIZES[3];
+export const unitsOf = (bytes: number): number => Math.ceil(bytes / BUNDLE_UNIT);
+/** The most pieces in flight at once. */
 export const SEND_WINDOW = 6;
 /** The most a single bundle may be on this device; a bigger one is refused loudly. */
 export const DEFAULT_MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
@@ -52,26 +56,22 @@ export function parseWantBody(body: unknown): WantBody {
   });
 }
 
-/** One piece of an incremental bundle. `bundle` names the transfer, `sha` is the SHA-256 of the WHOLE bundle (checked after assembly), `newTip`
+/** One piece of an incremental bundle: the bytes at `at`, a whole number of units (the last one ends the bundle). `bundle` names the transfer, `sha` is the SHA-256 of the WHOLE bundle (checked after assembly), `newTip`
  *  and `baseTip` say what it carries and what it assumes the receiver has. */
-export interface ChunkBody { project: string; bundle: Buffer; index: number; of: number; total: number; sha: Buffer; newTip: string; baseTip: string | null; bytes: Buffer }
-export const chunkBody = (b: ChunkBody): CborValue => ({ project: b.project, bundle: b.bundle, index: b.index, of: b.of, total: b.total, sha: b.sha, newTip: b.newTip, baseTip: b.baseTip, bytes: b.bytes });
+export interface ChunkBody { project: string; bundle: Buffer; at: number; total: number; sha: Buffer; newTip: string; baseTip: string | null; bytes: Buffer }
+export const chunkBody = (b: ChunkBody): CborValue => ({ project: b.project, bundle: b.bundle, at: b.at, total: b.total, sha: b.sha, newTip: b.newTip, baseTip: b.baseTip, bytes: b.bytes });
 export function parseChunkBody(body: unknown, maxBundleBytes = DEFAULT_MAX_BUNDLE_BYTES): ChunkBody {
   return guard(() => {
     const m = asMap(body, 'chunk body'); 
-    const maxParts = Math.ceil(maxBundleBytes / CHUNK_BYTES);
-    const of = asUint(m.of, 'of', maxParts); const index = asUint(m.index, 'index', maxParts - 1);
     const total = asUint(m.total, 'total', maxBundleBytes);
+    const at = asUint(m.at, 'at', maxBundleBytes);
     const bytes = asBytes(m.bytes, 'bytes');
-    if (of < 1 || index >= of || bytes.length > CHUNK_BYTES || bytes.length === 0) throw new RangeError('chunk shape');
-    // the declared sizes must agree with each other, so a hostile count cannot reserve more than it will ever send
-    if (total <= (of - 1) * CHUNK_BYTES || total > of * CHUNK_BYTES) throw new RangeError('total does not fit the parts');
-    if (index < of - 1 && bytes.length !== CHUNK_BYTES) throw new RangeError('short middle part');
-    if (index === of - 1 && bytes.length !== total - (of - 1) * CHUNK_BYTES) throw new RangeError('last part size');
+    if (bytes.length === 0 || bytes.length > BUNDLE_PIECE_MAX || at % BUNDLE_UNIT !== 0 || at + bytes.length > total) throw new RangeError('chunk shape');
+    if (at + bytes.length < total && bytes.length % BUNDLE_UNIT !== 0) throw new RangeError('short middle part');
     const newTip = asText(m.newTip, 'newTip', 40); if (!SHA1_HEX.test(newTip)) throw new RangeError('newTip id');
     let baseTip: string | null = null;
     if (m.baseTip !== null && m.baseTip !== undefined) { baseTip = asText(m.baseTip, 'baseTip', 40); if (!SHA1_HEX.test(baseTip)) throw new RangeError('baseTip id'); }
-    return { project: projectId(m.project), bundle: asBytes(m.bundle, 'bundle id', 16), index, of, total, sha: asBytes(m.sha, 'sha', 32), newTip, baseTip, bytes };
+    return { project: projectId(m.project), bundle: asBytes(m.bundle, 'bundle id', 16), at, total, sha: asBytes(m.sha, 'sha', 32), newTip, baseTip, bytes };
   });
 }
 
@@ -81,14 +81,14 @@ function projectId(v: unknown): string {
   return s;
 }
 
-/** What the receiver holds of one bundle: `have` is a bit per piece (bit i of byte i>>3), `done` says the whole bundle was assembled and checked. */
+/** What the receiver holds of one bundle: `have` is a bit per unit (bit i of byte i>>3), `done` says the whole bundle was assembled and checked. */
 export interface HaveBody { project: string; bundle: Buffer; have: Buffer; done: boolean }
 export const haveBody = (b: HaveBody): CborValue => ({ project: b.project, bundle: b.bundle, have: b.have, done: b.done });
 export function parseHaveBody(body: unknown, maxBundleBytes = DEFAULT_MAX_BUNDLE_BYTES): HaveBody {
   return guard(() => {
     const m = asMap(body, 'have body'); 
     if (typeof m.done !== 'boolean') throw new RangeError('done flag');
-    const have = asBytes(m.have, 'have'); if (have.length > Math.ceil(Math.ceil(maxBundleBytes / CHUNK_BYTES) / 8)) throw new RangeError('have size');
+    const have = asBytes(m.have, 'have'); if (have.length > Math.ceil(unitsOf(maxBundleBytes) / 8)) throw new RangeError('have size');
     return { project: projectId(m.project), bundle: asBytes(m.bundle, 'bundle id', 16), have, done: m.done };
   });
 }

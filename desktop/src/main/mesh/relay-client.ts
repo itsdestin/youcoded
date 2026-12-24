@@ -330,8 +330,8 @@ export class RelayClient extends EventEmitter {
     this.setHoldingKnown(on);
     return 'ok';
   }
-  async fetchAfter(group: string, seq: number): Promise<FetchResult> {
-    const r = await this.request({ op: 'fetch-after', g: group, seq }, undefined, true);
+  async fetchAfter(group: string, seq: number, max?: number): Promise<FetchResult> {
+    const r = await this.request({ op: 'fetch-after', g: group, seq, ...(max ? { max } : {}) }, undefined, true);
     const h = r.header;
     if (h.op === 'gap') return { frames: [], more: false, gap: { through: h.through as number } };
     if (h.op === 'frames-end') return { frames: r.frames ?? [], more: h.more === true, last: h.last as number | undefined, empty: h.empty === true };

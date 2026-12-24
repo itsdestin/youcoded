@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CHUNK_BYTES } from '../../../src/main/mesh/files/wire';
 import { decode, encode } from '../../../src/main/mesh/crypto/cbor';
 const reported: string[] = [];
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: (r: { what: string; cause?: unknown }) => { reported.push(r.what + (r.cause instanceof Error ? ` | ${r.cause.message}` : '')); } }));
@@ -114,7 +115,7 @@ describe('a receiver that keeps refusing a transfer', () => {
     while (refusals().length === 0 && n++ < 160) { pieces += damage(w); await w.step(); }
     for (let i = 0; i < 12; i++) { pieces += damage(w); await w.step(); }       // and it stays quiet afterwards
     expect(refusals()).toHaveLength(1);                                       // loud, once
-    expect(pieces).toBeLessThan(5 * Math.ceil(3_000_000 / 240 / 1024) + 20);   // a bounded number of starts over (not wire speed)
+    expect(pieces).toBeLessThan(10 * Math.ceil(3_000_000 / CHUNK_BYTES));   // a bounded number of starts over (at wire speed it would be many hundreds)
     expect(w.read('B', 'big.bin')).toBeNull();
     await w.devs.get('B')!.project.hello();                                   // the receiver speaks (as it does when it comes back): a fresh cut, undamaged this time
     await settle(w);

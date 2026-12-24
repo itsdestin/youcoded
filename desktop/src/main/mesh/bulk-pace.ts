@@ -21,6 +21,8 @@ export interface PaceTicket {
   late(): void;
   /** Stop counting it: the transfer ended or was given up. */
   done(): void;
+  /** What it turned out to carry, when that was not known at `take`. */
+  resize(bytes: number): void;
 }
 /** A batch of chat lines: not under the floor (holds are few, relay-limits.ts), not over what one frame carries. */
 const BATCH_FLOOR = 60 * 1024;
@@ -53,6 +55,7 @@ export class BulkPace {
       arrived: () => { if (release()) this.measure(f); },
       late: () => { this.#window = Math.max(FLOOR, this.#window / 2); },
       done: () => { release(); },
+      resize: (n: number) => { f.bytes = n; },
     };
   }
 
@@ -77,6 +80,6 @@ export class BulkPace {
     return best;
   }
 
-  /** The size of a batch of chat lines now. */
-  batchBytes(): number { return Math.min(BATCH_CEILING, Math.max(BATCH_FLOOR, Math.floor(this.#window / 2))); }
+  /** The size of a batch of chat lines now, or (with the relay's own ceiling) of a page of stored messages to ask it for. */
+  batchBytes(ceiling = BATCH_CEILING): number { return Math.min(ceiling, Math.max(BATCH_FLOOR, Math.floor(this.#window / 2))); }
 }
