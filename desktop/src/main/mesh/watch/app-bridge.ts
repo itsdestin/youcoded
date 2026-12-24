@@ -48,6 +48,8 @@ export interface MeshHostApp {
   terminalScreen?(sessionId: string): (WatchScreen & { gen: number }) | null;
   /** Run a table channel for a peer (only `peerAllowed` entries run; see channel-table.ts). */
   call(peer: PeerContext, channel: string, payload: unknown): Promise<unknown>;
+  /** When this session was started on this device. */
+  startedAt?(sessionId: string): number | undefined;
 }
 
 let hostApp: MeshHostApp | null = null;

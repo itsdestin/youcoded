@@ -20,6 +20,7 @@ export interface MeshHostAppDeps {
   providerOf(sessionId: string): string | undefined;
   /** App session id -> the Claude Code conversation id (sessionIdMap). */
   claudeIdOf(sessionId: string): string | undefined;
+  startedAt?(sessionId: string): number | undefined;
   /** Every (app session id, Claude conversation id) pair. */
   claudePairs(): Iterable<[string, string]>;
   /** The project folder a session runs in. */
@@ -118,5 +119,6 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     },
     open: (sessionId, peer) => serve('session:open', { sessionId }, peer),
     call: (peer, channel, payload) => serve(channel, payload, peer),
+    startedAt: (sessionId) => d.startedAt?.(sessionId),
   };
 }

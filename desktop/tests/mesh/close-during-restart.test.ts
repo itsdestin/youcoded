@@ -1,5 +1,6 @@
 // Destin: closing a chat closes it on every device, ALWAYS. A watched chat's program dies and a message from the watcher starts it again; the close may land at any point of that.
 // Real services on two devices, the app's own session bookkeeping (session-opens, mesh-host-app, mesh-move-host) and a real watching window; only the program itself is a stand-in.
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, nl } from './support/store/fixtures';
 import { AudienceFills } from '../../src/main/audience-fill';
+import { ClaudeQueueRuntime } from '../../src/main/claude-queue-runtime';
+import type { ConversationQueueAction } from '../../src/shared/conversation-queue-channel-types';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { bindMeshHost, bindMeshWatcher, notifyPublish, type MeshHostApp } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
@@ -30,7 +33,9 @@ const gate = (): Gate => { let open!: () => void; const wait = new Promise<void>
 
 /** The app on A: sessions by id; a Claude Code session has its own id and learns its chat's only when the program reports in. */
 function appOnA(dir: string, kind: Kind) {
-  const sessions = new Map<string, { conversation: string; hooked: boolean }>();
+  const sessions = new Map<string, { conversation: string; hooked: boolean; startedAt: number }>();
+  /** The real queue over a stand-in for the helper inside Claude Code; absent = every call is accepted at once. */
+  const helper: { queue?: ClaudeQueueRuntime } = {};
   const disk = new Map<string, OpenRecord>();   // the record session-opens keeps: it outlives the app
   const makeOpens = () => createSessionOpens((s) => sessions.get(s)?.conversation ?? s, { get: (c) => disk.get(c), set: (c, o) => { disk.set(c, o); }, delete: (c) => { disk.delete(c); } });
   let opens = makeOpens();
@@ -39,17 +44,17 @@ function appOnA(dir: string, kind: Kind) {
   const pass = async (g?: Gate): Promise<void> => { if (g) { g.reached = true; await g.wait; } };
   let n = 0;
   const provider = kind === 'claude-code' ? 'claude' : kind;
-  const start = (conversation: string, hooked: boolean): string => { const id = kind === 'claude-code' ? `desk-${++n}` : conversation; sessions.set(id, { conversation, hooked }); opens.instanceOf(id); return id; };
+  const start = (conversation: string, hooked: boolean): string => { const id = kind === 'claude-code' ? `desk-${++n}` : conversation; sessions.set(id, { conversation, hooked, startedAt: Date.now() }); opens.instanceOf(id); return id; };
   const closedStarting = new Set<string>();   // first-start.ts: closed while still starting is not a failed start
   const destroy = async (id: string): Promise<boolean> => { closedStarting.add(sessions.get(id)?.conversation ?? id); opens.ended(id); return sessions.delete(id); };
   const hostApp = makeMeshHostApp({
-    isLive: (id) => sessions.has(id), providerOf: (id) => (sessions.has(id) ? provider : undefined),
+    isLive: (id) => sessions.has(id), startedAt: (id) => sessions.get(id)?.startedAt, providerOf: (id) => (sessions.has(id) ? provider : undefined),
     claudeIdOf: (id) => { const s = sessions.get(id); return s?.hooked ? s.conversation : undefined; },
     claudePairs: () => new Map([...sessions].filter(([, s]) => s.hooked).map(([id, s]) => [id, s.conversation])).entries(),
     resuming: () => [...sessions].map(([id, s]) => [id, s.conversation] as const),
     runtime: () => undefined as never, destroySession: destroy, instanceOf: (id) => opens.instanceOf(id), noteSaid: (id, by) => opens.said(id, by), saidOf: (id) => opens.saidIn(id), usedSince: (c, o, n, by) => opens.usedSince(c, o, n, by), latestOpen: (c) => opens.latest(c), restarting: (c, on) => opens.restarting(c, on), forgetOpen: (c) => opens.forget(c), broadcast: () => {},
   });
-  const app: MeshHostApp = { ...hostApp, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async (peer, channel) => { if (channel === 'native:send') hostApp.noteSaid!(current(), peer.deviceId); return { status: 'accepted' }; } };
+  const app: MeshHostApp = { ...hostApp, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async (peer, channel, payload) => { if (helper.queue && channel === 'session:queue-action') { const p = payload as { sessionId: string; action: ConversationQueueAction }; return helper.queue.action(p.sessionId, p.action); } if (channel === 'native:send') hostApp.noteSaid!(current(), peer.deviceId); return { status: 'accepted' }; } };
   const current = (): string => [...sessions.keys()][0];
   const move = makeMoveHost({
     claudeSignIn: async () => (refuse.signedOut ? 'signed-out' : 'signed-in'), antigravityRefusal: async () => null,
@@ -68,7 +73,7 @@ function appOnA(dir: string, kind: Kind) {
     },
   } as unknown as MoveHostDeps);
   return {
-    sessions, gates, refuse, app, move, start, destroy,
+    sessions, gates, refuse, helper, app, move, start, destroy,
     /** The person on A types a message there. */
     say(): void { hostApp.noteSaid!(current(), 'here'); },
     /** The app is quit and started again: no session is left, the record on disk is. */
@@ -313,6 +318,39 @@ describe('a start that takes 25 seconds', () => {
     await W.until(() => answer !== undefined, 'the send goes on', 30_000);
     expect(answer).toMatchObject({ state: 'sent' });
     expect(x.a.running()).toHaveLength(1);
+  }, 180_000);
+});
+
+// The order and states of a real Claude Code start (live run, two computers): the session and its transcript are there within a second, the helper that takes messages says hello later, and names the conversation after that.
+describe('a program that is up but cannot take a line yet', () => {
+  it('keeps the send waiting through every "not yet", and queues it once', async () => {
+    const x = await setup('claude-code');
+    const view = await x.watch();
+    await x.restartA();
+    let up = false;
+    const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: () => {}, setQueueInitializer: () => {}, isReady: () => up, executeQueueClear: async () => ({ status: 'unavailable' }) });
+    const manager = { getSession: (s: string) => (x.a.sessions.has(s) ? { id: s, cwd: x.dev.A.dir, provider: 'claude' } : undefined), sendInput: () => true, queueWorkerCommand: async () => ({ status: 'owned' }) };
+    const queue = (x.a.helper.queue = new ClaudeQueueRuntime({ userDataRoot: () => path.join(x.dev.A.dir, 'queue'), bridge: bridge as never, manager: manager as never, inputSafe: () => false, working: () => false, publish: () => {}, noteSend: () => {} }));
+    let answer: { state: string; result?: unknown } | undefined;
+    void onDevice('B', () => view.proxy.queueAction({ kind: 'identity' })).then((r) => { answer = r as never; });
+    await W.until(() => x.a.running().length === 1, 'the program is started', 30_000);
+    const session = x.a.running()[0];
+    await W.elapse(20_000, 1_000);
+    expect(answer, 'no helper yet: still waiting').toBeUndefined();
+    expect(view.proxy.starting).toBe(true);
+    up = true; bridge.emit('native-ready', session, 'inc');
+    await W.elapse(20_000, 1_000);
+    expect(answer, 'conversation not named yet: still waiting').toBeUndefined();
+    bridge.emit('state', session, { claudeSessionId: x.id, turnId: null });
+    // (the queue links on real disk and real time)
+    for (let i = 0; i < 600 && answer === undefined; i++) await W.elapse(1_000, 250);
+    expect(answer).toMatchObject({ state: 'sent', result: { status: 'identity' } });
+    const { identity } = answer!.result as { identity: { queueId: string; sendEpoch: string } };
+    const payload = { sendEpoch: identity.sendEpoch, sendId: 's-1', originalText: 'again', displayContent: 'again', attachments: [] };
+    const sent = await x.on('B', () => view.proxy.queueAction({ kind: 'enqueue', queueId: identity.queueId, payload }));
+    expect(sent).toMatchObject({ state: 'sent', result: { status: 'queued' } });
+    expect(x.a.running()).toEqual([session]);
+    await queue.close();
   }, 180_000);
 });
 

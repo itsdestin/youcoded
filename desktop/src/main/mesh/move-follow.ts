@@ -244,6 +244,23 @@ export function ensureRunning(d: StartDeps, chat: string, retried = false): Prom
 }
 
 /** Who is asking, and why (watch/wire.ts AskBody). `old`: a build from before that rule, which never starts a program. */
+/**
+ * WHY (live, a paired device's send): a Claude Code program counts as started before the helper inside it takes messages; the queue then answers "unavailable", or "still starting", for a moment.
+ * A local window types into the terminal instead; a watching one cannot, and put the words back. So while the program is that young the ask is held here, the watcher told it is still starting.
+ */
+async function takesMessages(ask: () => Promise<unknown>, startedAt: () => number | null, starting?: () => void): Promise<void> {
+  for (let said = false; ; said = true) {
+    const at = startedAt();
+    if (at === null || Date.now() - at >= START_LIMIT_MS) return;
+    const a = (await ask()) as { status?: string; retryable?: boolean; heldFor?: string; notSent?: unknown } | null;
+    // (a hold for a move or an update is its own answer, not a program coming up)
+    if (!(a?.status === 'unavailable' || (a?.retryable && !a.heldFor && !a.notSent))) return;
+    if (!said) starting?.();
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+const TERMINAL_LINES: readonly string[] = ['session:queue-action', 'session:claude-control'];
+
 export interface Asker { act: 'look' | 'open' | 'message'; old?: boolean }
 /** `run`: the program is up (or nothing here needs deciding). `down`: not running and this asker may not start it. `closed`: what it shows was closed by a person. */
 export type StartAnswer = 'run' | 'down' | 'closed' | 'too-old';
@@ -258,7 +275,7 @@ export function withOnDemandStart<P extends {
   open(version: string, wake?: boolean, old?: boolean): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean; refused?: 'closed' | 'too-old' }>;
   call(peer: never, version: string, channel: string, payload: unknown, old?: boolean): Promise<unknown>;
   openKeyOf?(version: string): string | null;
-}>(base: P, d: { chatOf(version: string): string | null; hosted(chat: string): string | null; ensure(chat: string, by: Asker): Promise<StartAnswer>; /** did the last start of it here fail? */ failed?(chat: string): boolean }): P {
+}>(base: P, d: { chatOf(version: string): string | null; hosted(chat: string): string | null; ensure(chat: string, by: Asker): Promise<StartAnswer>; /** did the last start of it here fail? */ failed?(chat: string): boolean; /** when the Claude Code program running it here was started; null: none */ startedAt?(chat: string): number | null }): P {
   return {
     ...base,
     hostEntryOf: (v: string) => { const c = d.chatOf(v); return base.hostEntryOf(v) ?? (c ? d.hosted(c) : null); },
@@ -279,6 +296,7 @@ export function withOnDemandStart<P extends {
         if (!old && base.openKeyOf?.(v) === null) starting?.();
         const a = await d.ensure(c, { act: 'message', old });
         if (a === 'closed' || a === 'too-old') throw Object.assign(new Error(a), { refusal: a });
+        if (!old && TERMINAL_LINES.includes(channel)) await takesMessages(() => base.call(peer, v, 'session:queue-action', { action: { kind: 'identity' } }), () => d.startedAt?.(c) ?? null, starting);
       }
       return base.call(peer, v, channel, payload);
     },
