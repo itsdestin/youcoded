@@ -180,4 +180,19 @@ describe('host queued Claude submission',()=>{
    expect(asked).toBeLessThanOrEqual(3); // one shared wait asking once a second, not one per press
   }finally{vi.useRealTimers();}
  });
+ // A chat another device runs may first have to be started: the send follows that start (its reply says so), however long it takes within the start's own limit.
+ it('waits for a start of 25 seconds and then sends once',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});
+  try{
+   const began=Date.now();const enqueued:any[]=[];
+   const action=vi.fn(async(_sid:string,a:any)=>{if(a.kind==='identity')return Date.now()-began<25000?{status:'rejected',message:'Conversation queue is still starting.',retryable:true,starting:true}:{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}};enqueued.push(a);return{status:'queued',identity:{queueId:'root',sendEpoch:'epoch'},itemId:'i',sendId:a.payload.sendId};});
+   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};const dispatch=vi.fn();
+   sendToClaudeCode({sessionId:'slow',provider:'claude',ptyText:'patient',content:'patient',paths:[],dispatch,drawNow:true});
+   await vi.advanceTimersByTimeAsync(20000);
+   expect(announce).not.toHaveBeenCalled();expect(dispatch.mock.calls.some(([a])=>a.type==='SEND_DISCARD')).toBe(false);
+   await vi.advanceTimersByTimeAsync(10000);
+   await vi.waitFor(()=>expect(enqueued).toHaveLength(1));
+   await vi.advanceTimersByTimeAsync(60000);expect(enqueued).toHaveLength(1);expect(announce).not.toHaveBeenCalled();
+  }finally{vi.useRealTimers();}
+ });
 });

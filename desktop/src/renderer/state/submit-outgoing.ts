@@ -89,6 +89,8 @@ export function sendToClaudeCode(o: OutgoingSend): string {
 /** How long a send waits for the conversation's queue to come ready before saying it could not send. */
 const QUEUE_READY_WAIT_MS = 10000;
 const QUEUE_READY_RETRY_MS = 1000;
+/** For a chat another device is starting for this send: its own start limit, so the answer is its, not a guess of ours. */
+const QUEUE_STARTING_WAIT_MS = 60_000;
 /**
  * Ask whether the conversation's queue can take a message, asking again for a short while when it says it is only not
  * ready YET (`retryable`): usually a moment (Claude Code's helper catching up after the computer wakes, or the
@@ -100,10 +102,11 @@ function readyQueueIdentity(sessionId: string): Promise<ConversationQueueReply> 
   const waiting = identityWaits.get(sessionId);
   if (waiting) return waiting;
   const wait = (async () => {
-    const deadline = Date.now() + QUEUE_READY_WAIT_MS;
+    const began = Date.now();
     for (;;) {
       const reply = await window.claude.session.queue.action(sessionId, { kind: 'identity' });
-      if (!('retryable' in reply && reply.retryable) || Date.now() >= deadline) return reply;
+      const wait = 'starting' in reply && reply.starting ? QUEUE_STARTING_WAIT_MS : QUEUE_READY_WAIT_MS;
+      if (!('retryable' in reply && reply.retryable) || Date.now() >= began + wait) return reply;
       await new Promise(resolve => setTimeout(resolve, QUEUE_READY_RETRY_MS));
     }
   })().finally(() => identityWaits.delete(sessionId));

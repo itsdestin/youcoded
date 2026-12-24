@@ -50,8 +50,8 @@ const idText = (v: unknown, what: string): string => {
 };
 const jsonText = (v: unknown, what: string, max = MAX_EVENT_JSON): string => asText(v, what, max);
 
-type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big' | 'closed';
-const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big', 'closed'];
+type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big' | 'closed' | 'starting';
+const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big', 'closed', 'starting'];
 
 /** `wake` = a person opened this view just now, the only kind of ask that may start a program. `send` = a person is sending it a message, which restarts a stopped program. */
 export interface AskBody { version: string; proto: number; appVersion: string; wake?: boolean; send?: boolean }
