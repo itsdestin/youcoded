@@ -550,7 +550,7 @@ export class MeshDevicesUi {
       req = { ...req, talkOnly: true };   // WHY: answered once; the chat goes on the same way without asking
     }
     // WHY a folder that is here but not synced asks the same way: the chat's files would stay apart from the device it comes from
-    if (!projectMissing && req.talkOnly !== true && before && !before.isThisDevice && before.talkOnly !== true) {
+    if (!projectMissing && req.talkOnly !== true && before?.cwd && !before.isThisDevice && before.talkOnly !== true) {
       const listed = (await svc.chats()).find((r) => r.chatId === chatId);
       if (listed && await svc.projectNeedsSync(listed) && !(await svc.projectAnswered(chatId))) return fail('project-missing');
     }
