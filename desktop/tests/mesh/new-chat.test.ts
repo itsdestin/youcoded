@@ -33,6 +33,8 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
   const publish = createPublish({ records, toWindows: () => undefined, toSockets: () => undefined, toMesh: (sid, seq, push) => notifyPublish(sid, seq, push) });
   const started: Array<{ opts: Record<string, unknown>; own: NewChatOwn }> = []; const ended: string[] = [];
   const live = new Set<string>();
+  const resumed: Array<{ opts: Record<string, unknown>; own?: NewChatOwn }> = [];
+  let cwdNow: string | null = folder;
   bindMeshHost({
     sessionIdForChat: (c) => (c === CHAT && live.has('app-1') ? 'app-1' : null),
     chatIdForSession: (s) => (s === 'app-1' && live.has(s) && !o.silent ? CHAT : null),
@@ -46,13 +48,19 @@ function appOnA(folder: string, o: { silent?: boolean; signIn?: string } = {}) {
     deviceModes: async () => ({ effort: 'medium', fast: true }),
     createNewSession: async (opts, own) => { started.push({ opts, own }); live.add('app-1'); records.open('app-1'); return { id: 'app-1' }; },
     isLive: (id) => live.has(id),
+    createSession: async (opts, own) => { resumed.push({ opts, own }); live.add('app-1'); records.open('app-1'); return { id: 'app-1' }; },
+    sessionFacts: async () => ({ cwd: cwdNow, model: 'haiku', effort: 'high', fast: true }),
+    modeOf: () => 'plan',
+    holdWaiting: async () => undefined,
+    providerOf: () => 'claude',
+    keepModes: async () => undefined,
     ownerOf: () => null,
     destroySession: async (id) => { ended.push(id); live.delete(id); return true; },
     newChatWaitMs: 300,
     busy: () => ({ reply: false, waiting: false }),
   };
   bindMoveHost(makeMoveHost(deps as MoveHostDeps));
-  return { publish, started, ended, end: (id: string) => { live.delete(id); } };
+  return { publish, started, ended, resumed, open: (cwd: string | null = folder) => { cwdNow = cwd; live.add('app-1'); records.open('app-1'); }, end: (id: string) => { live.delete(id); } };
 }
 
 async function setup(o: Parameters<typeof appOnA>[1] = {}) {
@@ -99,16 +107,43 @@ describe('starting a new chat on another device', () => {
     await W.until(() => got.some((g) => g.type === 'transcript:event'), 'the reply streams to B', 10_000);
   }, 120_000);
 
-  it('cannot be moved or continued elsewhere before anything is said: refused by name, and it keeps running where it is', async () => {
-    const { A, B, app, a } = await setup();
+  const hostOf = async (svc: { chats(): Promise<Array<{ chatId: string; hostDevice: string; over?: true }>> }) => (await svc.chats()).find((x) => x.chatId === CHAT);
+  const noFileOn = (dir: string) => !fs.existsSync(path.join(dir, '-synthetic-project', `${CONVERSATION}.jsonl`)) && !(fs.readdirSync(dir, { recursive: true }) as string[]).some((f) => f.endsWith(`${CONVERSATION}.jsonl`));
+  const newStart = (folder: string) => [{ opts: expect.objectContaining({ cwd: folder, provider: 'claude', model: 'haiku', meshStart: true }), own: { mode: 'plan', effort: 'high', fast: true, conversationId: CONVERSATION } }];
+
+  it('a chat with nothing said moves like any other: started new there under the same id, with the same folder, model and modes', async () => {
+    const { A, B, app, a, folder } = await setup();
     const b = B.svc.status().deviceId;
-    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toMatchObject({ ok: true });
-    await W.until(async () => (await B.svc.chats()).some((x) => x.chatId === CHAT && x.hostDevice === a), 'B knows the chat', 30_000);
-    expect(await settled(B.svc.moveChatTo(b, CHAT, true))).toEqual({ ok: false, reason: 'nothing-said' });
-    expect(await settled(B.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: false, reason: 'nothing-said' });
-    expect(await settled(new MeshDevicesUi(B.svc).continueHere({ chatId: CHAT }))).toEqual({ ok: false, failure: { reason: 'nothing-said' } });
-    expect(await settled(A.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: false, reason: 'nothing-said' });
-    expect(app.ended).toEqual([]);
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
+    await W.until(async () => (await hostOf(B.svc))?.hostDevice === a, 'B knows the chat', 30_000);
+    expect(await settled(A.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: true });
+    expect(app.ended).toEqual(['app-1']);
+    expect(app.resumed).toEqual(newStart(folder));
+    expect(app.resumed[0].opts.resumeSessionId).toBeUndefined();
+    await W.until(async () => (await hostOf(A.svc))?.hostDevice === b, 'A sees it on B', 30_000);
+    await W.elapse(30_000, 1_000);
+    expect((await hostOf(A.svc))?.over).toBeUndefined();
+    expect(noFileOn(B.claudeDir)).toBe(true);
+  }, 120_000);
+
+  it('the watching device can bring such a chat to itself, and it is started there', async () => {
+    const { B, app, a, folder } = await setup();
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });
+    await W.until(async () => (await hostOf(B.svc))?.hostDevice === a, 'B knows the chat', 30_000);
+    vi.spyOn(B.svc, 'devicesOnline').mockResolvedValue([a, B.svc.status().deviceId]);
+    vi.spyOn(B.svc, 'projectShared').mockReturnValue(true);
+    expect(await settled(new MeshDevicesUi(B.svc).continueHere({ chatId: CHAT }))).toEqual({ ok: true, sessionId: CONVERSATION, started: true });
+    expect(app.resumed).toEqual(newStart(folder));
+  }, 120_000);
+
+  it('a chat opened on a device and never typed in (never yet known to the others) moves too, also from "No folder"', async () => {
+    const { A, B, app } = await setup();
+    const b = B.svc.status().deviceId;
+    app.open(null);
+    // the confirmation popup's question comes first, and must not answer "no such chat"
+    expect(await settled(A.svc.moveChatTo(b, CHAT, true))).toEqual({ ok: true });
+    expect(await settled(A.svc.moveChatTo(b, CHAT, false))).toEqual({ ok: true });
+    expect(app.resumed).toEqual(newStart(NO_FOLDER_CWD));
   }, 120_000);
 
   it('is listed on the other device only while it runs: once it ends with nothing said, there is no row', async () => {

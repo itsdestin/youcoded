@@ -69,7 +69,7 @@ import { defaultProjectFolder, findChatFile, splitChatId, placeTranscript } from
 import { oldChatsBytes } from './old-chats-size';
 import { GROUP_NEW_CHAT, NewChats, isNewChatKind, type NewChatRecord } from './new-chat';
 import { startNewHere } from './move-follow';
-import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, type MoveTargetPort, type MoveWish, type PortAnswer } from './move-chat';
+import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal, type MoveTargetPort, type MoveWish, type PortAnswer, type FreshChat } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import type { CopyStep } from './move-chat';
 import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
@@ -1711,7 +1711,10 @@ export class MeshService {
     const ctl = this.#ctl; const app = meshHost(); if (!ctl || !app) return;
     for (const chat of [...this.#untouched]) {
       if (this.hasChatFile(chat)) { this.#untouched.delete(chat); continue; }
-      if (app.sessionIdForChat(chat)) continue;
+      if (app.sessionIdForChat(chat) || this.#ending.has(chat)) continue;
+      // moved to another device: that one looks after it now
+      const d = await this.hostChange.decision(chat); const host = d.versions[d.main]?.host;
+      if (typeof host === 'string' && host !== toHex(this.id.deviceId)) { this.#untouched.delete(chat); continue; }
       try { await ctl.flag(chat, NEVER_USED_FLAG, true); await this.onControlChanged(chat); this.#untouched.delete(chat); }
       catch { this.o.log('untouched-mark-failed'); /* benign: tried again at the next look; the others are still looked at */ }
     }
@@ -1763,7 +1766,12 @@ export class MeshService {
     return {
       hostNow,
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
-      nothingSaid: (chat) => this.nothingSaid(chat),
+      fresh: async (chat) => {
+        if (!(await this.nothingSaid(chat))) return null;
+        const facts = (await moveHost()?.freshFacts?.(chat)) ?? this.#fresh.get(chat) ?? null;
+        if (facts) this.#fresh.set(chat, facts);
+        return facts;
+      },
       startUnderWay: (chat) => this.#starting.has(chat),
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
@@ -1801,6 +1809,7 @@ export class MeshService {
         return JSON.stringify(offer);
       },
       ready: async (chat, fin, wish) => {
+        if (wish.fresh) this.#fresh.set(chat, wish.fresh);   // before the row is read: it is what gives an empty chat its folder and model here
         const row = (await this.chats()).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
         if (wish.copy) { this.#copyAnswers.set(chat, await this.#copyStep(chat, wish.copy)); return 'project-missing'; }
@@ -1825,6 +1834,7 @@ export class MeshService {
         return null;
       },
       yours: async (chat, entry, from, wish) => {
+        if (wish.fresh) this.#fresh.set(chat, wish.fresh);
         for (const until = this.now() + HELD_WAIT_MS; !(await this.hostChange.decision(chat)).isReady(entry);) {
           if (this.now() >= until) return { ok: false, reason: 'chat-checking' };
           await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
@@ -1850,6 +1860,7 @@ export class MeshService {
         } finally { this.#takeOvers--; }
       },
       take: async (chat, wish) => {
+        if (wish.fresh) this.#fresh.set(chat, wish.fresh);
         try { await this.takeOver(chat, { reason: 'chip', knowing: true }); } catch (e) {
           if (!(e instanceof Error && e.message.startsWith('already-host'))) return { ok: false, reason: refusalOf(e) };
         }
@@ -2078,7 +2089,11 @@ export class MeshService {
     return ensureRunning({
       app: () => moveHost(),
       why: (c, reason) => { this.#noStart.set(c, reason); },
-      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)) } : null; },
+      factsOf: async (c) => {
+        const row = (await this.chats()).find((r) => r.chatId === c); if (!row) return null;
+        const fresh = row.empty ? this.#fresh.get(c) : undefined;
+        return { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)), ...(fresh ? { fresh } : {}) };
+      },
       stillMine: async (c) => { if (this.removedHere()) return true; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
       //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;
@@ -2088,7 +2103,7 @@ export class MeshService {
         const here = this.#forceRestricted.has(c) ? false : f.cwd ? await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(f.cwd) : false;
         let on = false;
         try { on = await this.talkOnlyOn(c); } catch { return { refuse: true }; /* benign: an unreadable log is "not known": no start on a guess */ }
-        if (here) return on ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(c, false) } : { talkOnly: false };
+        if (here || (!f.cwd && this.#fresh.has(c))) return on ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(c, false) } : { talkOnly: false };
         const asked = this.#talkAsked.has(c);
         if (!asked && !on) return { refuse: true };
         return { talkOnly: true, note: talkOnlyNote(this.#talkAsked.get(c) ?? null), ...(on ? {} : { after: () => this.writeTalkOnly(c, true) }) };
@@ -2096,7 +2111,7 @@ export class MeshService {
       // WHY the followed file first (found by the random-moves simulator): it is where the last session wrote. Then the fresh id a transcript was placed under BESIDE an older file (become-host.ts `beside`), then the chat's own.
       // The other two are what the chat was FIRST resumed from here: starting on one of those forgot every turn since.
       log: (e, f) => this.o.log(e, f ?? {}),
-      afterStart: (c) => { const s = meshHost()?.sessionIdForChat(c) ?? undefined; meshWatcher()?.closeWatchesOf?.(c, s); if (s) this.shownHere(c, s); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
+      afterStart: (c) => { if (this.#fresh.has(c)) { this.#untouched.add(c); this.watchUntouched(); } const s = meshHost()?.sessionIdForChat(c) ?? undefined; meshWatcher()?.closeWatchesOf?.(c, s); if (s) this.shownHere(c, s); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
       sessionIdOf: (c) => { const st = this.hostStatus(c); return this.placedSessionOf(c) ?? (st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1)); },
     }, chat);
   }
@@ -2147,6 +2162,8 @@ export class MeshService {
   /** Move `chat` to `deviceHex` (or, with `check`, only ask whether it could). This device may be the one running it, the one it is going to, or neither. */
   async moveChatTo(deviceHex: string, chat: string, check = false, model?: string, o: { talk?: boolean; start?: boolean; provider?: string } = {}): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error' };
+    // WHY taken as this device's first: a chat opened here and never typed in is nowhere in the store yet, so there would be nothing to move
+    if (moveHost()?.hasSession(chat) && !this.#hostEntries.get(chat) && !this.hasChatFile(chat)) await this.claimNewChat(chat);
     // WHY `initiated`: this device's own window ends its copy and opens the other device's itself (MoveChat.tsx); nothing must do it a second time.
     if (!check) this.#initiated.set(chat, deviceHex);
     // WHY the mark lasts only as long as the move: the old session ends before the move answers, so one ended later belongs to a later move, whose tab the window does not follow
@@ -3269,7 +3286,12 @@ export class MeshService {
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
   /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
-  chats(only?: string): Promise<ChatRow[]> { return this.steady(() => this.chatsNow(only)); }
+  /** Chats with no message yet whose folder and model this device was told (they are nowhere in the store). Memory only: such a chat does not outlive the app. */
+  readonly #fresh = new Map<string, FreshChat>();
+  async chats(only?: string): Promise<ChatRow[]> {
+    const rows = await this.steady(() => this.chatsNow(only));
+    return this.#fresh.size === 0 ? rows : rows.map((r) => { const f = r.empty ? this.#fresh.get(r.chatId) : undefined; return f ? { ...r, project: f.cwd, model: f.model } : r; });
+  }
   /** Every read the window can make at any moment goes through this. */
   private async steady<T>(read: () => Promise<T>): Promise<T> {
     for (let tried = 0; ; tried++) {

@@ -1,5 +1,6 @@
 // The seam between the Mesh's "run it there" code and the app's own sessions (the move-chat twin of watch/app-bridge.ts, which another builder is editing, so this lives beside it, not in it).
 // Only functions. The app binds them once (main/mesh-move-host.ts, from ipc-handlers.ts); the Mesh asks. With nothing bound every answer is the safe one: nothing is running, nothing can be started.
+import type { FreshChat } from './move-chat';
 import type { MeshModelOffer, MeshNewChatFailure, MeshNewChatOffer, MeshNewChatWish, MeshUnsentRow } from '../../shared/mesh-devices-types';
 import { type MeshChatKind } from '../../shared/mesh-chat-kind';
 /** Why this device cannot run a chat of that kind at all: no working sign-in, no program, or a notice nobody accepted here. */
@@ -20,6 +21,8 @@ export type NewChatStart = { ok: true; chat: string } | { ok: false; reason: Mes
 export interface MoveHostApp {
   /** What this device can start a new chat with (told to a paired device). */
   newChatOffer?(): Promise<MeshNewChatOffer>;
+  /** Where and how a chat running here runs, for one with no message yet (nothing stored says it). */
+  freshFacts?(chat: string): Promise<FreshChat | null>;
   /** Is this one of the folders this device offers for a new chat? Read from the saved list alone: the folder itself is not touched. */
   offersProject?(project: string): boolean;
   /** Start a NEW chat with these choices and answer once it has its chat id. The caller has passed `canStart`. */
@@ -39,7 +42,7 @@ export interface MoveHostApp {
   /** Only the sign-in part of canStart: can the chat's program run on this device at all (assistant chats carry their own sign-in: null)? The one question every takeover asks. */
   signInRefusal?(runtime: MeshChatKind): Promise<SignInRefusal | null>;
   /** Start (resume) the chat as a background tab of the existing window: no new window, no focus taken. `sessionId` is the id the transcript was placed under. True when it started (or already runs). */
-  startSession(a: MoveStart & { sessionId: string }): Promise<boolean>;
+  startSession(a: MoveStart & { sessionId: string; fresh?: FreshChat }): Promise<boolean>;
   /** Did the session last started for this conversation come up (false: it exited at once)? Asked after a window's own "Continue here" start. */
   cameUp?(conversationId: string): Promise<boolean | 'closed'>;
   /** Messages kept here for a chat that runs elsewhere, under any of the conversation ids it has had on this device. */

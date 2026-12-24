@@ -524,6 +524,10 @@ export class MeshDevicesUi {
     log('INFO', 'Mesh', 'continue-here answered', { ok: r.ok, ...(r.ok ? {} : { reason: r.failure.reason }) });
     return r;
   }
+  private async moveEmptyHere(chatId: string): Promise<MeshContinueResult> {
+    const r = await this.#svc.moveChatTo(this.#svc.status().deviceId, chatId, false, undefined, { start: true });
+    return r.ok ? { ok: true, sessionId: chatId.slice(chatId.indexOf(':') + 1), started: true } : { ok: false, failure: moveFailure(r.reason, r.detail) };
+  }
   private async continueHereNow(req: MeshContinueRequest): Promise<MeshContinueResult> {
     const svc = this.#svc;
     if (!svc.inSet()) return fail('off');
@@ -535,7 +539,8 @@ export class MeshDevicesUi {
     }
     if (!chatId) return fail('chat-not-found');
     if (req.startedSession !== undefined) return this.confirmStart(chatId, req.startedSession);
-    if (await svc.nothingSaid?.(chatId)) return fail('nothing-said');
+    // WHY a chat with nothing said is moved by the engine and started by it: there is no file for the window's own resume to open
+    if (await svc.nothingSaid?.(chatId)) return this.moveEmptyHere(chatId);
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
@@ -748,7 +753,7 @@ export class MeshDevicesUi {
     let asked: { ok: boolean; reason?: string };
     const r = await this.#svc.moveChatTo(t.target.id, t.chat, true);
     // WHY only what the running device says when the chat would come HERE: this device's own project and model cases have their own screens
-    asked = t.target.isThis && !r.ok && !['reply-running', 'message-waiting', 'nothing-said', 'chat-checking', 'busy', 'error'].includes(r.reason) ? { ok: true } : r;
+    asked = t.target.isThis && !r.ok && !['reply-running', 'message-waiting', 'chat-checking', 'busy', 'error'].includes(r.reason) ? { ok: true } : r;
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
     // WHY the sign-in stop is held back while the project is missing here (DECISIONS §7): the offer to copy the project must stay reachable on an unsigned device; the copy runs, and the sign-in sentence comes when the chat would move (the takeover door refuses it)
     const projectMissingHere = !!row?.project && !(await this.#svc.projectIsHereFor(row.project).catch(() => true /* benign: not knowing claims nothing, so the stop stays */));
@@ -945,7 +950,7 @@ function moveFailure(reason: string, detail?: string): MeshFailure {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'reply-running': case 'message-waiting': case 'nothing-said': case 'model-missing': case 'signed-out': case 'claude-missing': case 'agy-missing': case 'agy-signed-out': case 'agy-notice': return { reason };
+    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'claude-missing': case 'agy-missing': case 'agy-signed-out': case 'agy-notice': return { reason };
     case 'cannot-start': return { reason, ...(detail ? { detail } : {}) };
     case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': case 'chat-arriving': return { reason };
     default: return { reason: 'error' };
