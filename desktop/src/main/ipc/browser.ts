@@ -155,7 +155,8 @@ export const browserChannels: MainChannelDef[] = [
   defineChannel({
     // Not desktopOnly: a phone answers this card like any approval card. Answers are a fixed list (ANSWERS)
     // and the Browser checks the prompt id is the one it is waiting on.
-    name: IPC.BROWSER_ANSWER, kind: 'handle', peerAllowed: true, scope: 'session',
+    name: IPC.BROWSER_ANSWER, kind: 'handle',
+    peerAllowed: true, scope: 'session',
     // a watched chat's question is waiting in the browser of the device running it
     watched: forwarded<{ sessionId: string; promptId: string; answer: PromptAnswer }>(({ promptId, answer }) => ({ promptId, answer }), () => false),
     handler: async (payload) => {
