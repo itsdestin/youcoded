@@ -268,6 +268,28 @@ describe('a kept card that is not a plan', () => {
     expect(respondToPermission).not.toHaveBeenCalled();
   });
 
+  it("names Claude Code's lasting Yes like the standard card, says what it covers, and types its number", async () => {
+    await termWith('lasting', WRITE_HELLO);
+    mountKept('lasting', '/tmp/plan-e2e/a1/hello.txt');
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow all edits' }));
+    expect(screen.getByText(/Allow all edits covers changing, moving and deleting files until this chat ends\./)).toBeTruthy();
+    expect(sendInput.mock.calls).toEqual([['lasting', '2']]);
+  });
+
+  it.each([
+    ["Yes, and don't ask again for rm commands", 'Always allow', /Always allow covers rm commands\./],
+    ['Yes, and always allow access to notes from this project', 'Always allow', /Always allow covers access to notes from this project\./],
+    // Not a lasting rule by its own words, so it is not called one.
+    ['Yes, and allow reading from notes during this session', 'Yes, and allow reading from notes during this session', null],
+  ])('%s', async (row, name, covers) => {
+    await termWith('row', ` Bash command\n\n rm notes.txt\n Run shell command\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. ${row}\n   3. No\n`);
+    render(<ChatProvider><ExpiredApprovalActions words={WORDS} sessionId="row" toolName="Bash" input={{ command: 'rm notes.txt' }} onDismiss={() => {}} /></ChatProvider>);
+    fireEvent.click(await screen.findByRole('button', { name }));
+    expect(sendInput.mock.calls).toEqual([['row', '2']]);
+    if (covers) expect(screen.getByText(covers)).toBeTruthy();
+    else expect(screen.queryByText(/ covers /)).toBeNull();
+  });
+
   it('a same-named file in another folder is a different call — no buttons', async () => {
     await termWith('samename', WRITE_HELLO);
     mountKept('samename', '/tmp/plan-e2e/a1/sub/hello.txt');

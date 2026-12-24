@@ -9,8 +9,6 @@
 }
 .ask-bubble.assistant-bubble[data-size="wide"] { width: 540px; }
 /* The tint lies over the bubble rather than replacing its fill, which carries the theme's glass. */
-/* Inside a helper's own card there is no bubble padding to take back. */
-.nested-ask .ask-danger { margin: 0; }
 .ask-danger {
   margin: -10px;
   padding: 9px;
@@ -19,6 +17,8 @@
   border-bottom-left-radius: 6px;
   background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent);
 }
+/* Inside a helper's own card: no bubble padding to take back, and no speech-bubble corner. */
+.nested-ask .ask-danger { margin: 0; border-radius: calc(var(--radius-control) + 10px); }
 /* The same warning inside a card that is already open. */
 .ask-danger-inline { padding: 8px 10px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--destructive, #d04455) 15%, transparent); }
 .ask-well { border-radius: var(--radius-control); background: var(--canvas); overflow: hidden; font-size: 12.5px; line-height: 1.6; }

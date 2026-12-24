@@ -20,6 +20,14 @@ const REBIND_REARM_MS = 2000;
 /** The same colours as the card Claude Code's menu stands in for. */
 const toneOf = (label: string): AskTone => (/^no\b/i.test(label) ? 'no' : /^yes\W*$/i.test(label) ? 'yes' : /^yes\b/i.test(label) ? 'always' : 'quiet');
 
+/** Claude Code's lasting Yes under the standard button's name, with what it covers said above. Any other wording
+ *  keeps its own words: "Always" could promise more than it gives. */
+function standardAlways(label: string): { name: string; covers: string } | null {
+  if (/^yes,? and switch to accept edits\b/i.test(label)) return { name: 'Allow all edits', covers: 'changing, moving and deleting files until this chat ends' };
+  const what = /^yes,? and (?:don['’]t ask again for|always allow) (.+?)(?: \(shift\+tab\))?$/i.exec(label)?.[1];
+  return what ? { name: 'Always allow', covers: what } : null;
+}
+
 export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd, danger, onDismiss }: {
   words: AskWords;
   sessionId?: string;
@@ -68,8 +76,11 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
   };
 
   const drawn = (buttons ?? []).map((b) => ({ b, tone: toneOf(b.label) }));
+  // Two lasting choices need their own words to be told apart.
+  const lasting = drawn.filter((d) => d.tone === 'always');
+  const standard = lasting.length === 1 ? standardAlways(lasting[0].b.label) : null;
   const draw = ({ b, tone }: (typeof drawn)[number]) => (
-    <AskButton key={b.label} tone={tone} className="ask-btn-wrap" disabled={clicked} onClick={() => press(b)}>{b.label}</AskButton>
+    <AskButton key={b.label} tone={tone} className="ask-btn-wrap" disabled={clicked} onClick={() => press(b)}>{tone === 'always' && standard ? standard.name : b.label}</AskButton>
   );
   const isPair = ({ tone }: (typeof drawn)[number]) => tone === 'yes' || tone === 'no';
   return (
@@ -78,6 +89,7 @@ export function ExpiredApprovalActions({ sessionId, words, toolName, input, cwd,
       why={(
         <>
           {danger}{danger ? ' ' : ''}{words.why}{words.why ? ' ' : ''}
+          {standard && `${standard.name} covers ${standard.covers}.`}
           {!buttons && 'Claude Code is asking this in the terminal. Answer it there.'}
           {changed && <span role="alert" className="block pt-1">The terminal&apos;s menu changed before that went through, so nothing was sent.</span>}
         </>
