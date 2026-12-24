@@ -44,6 +44,16 @@ describe('only the person\'s own close travels (the default is: it does not)', (
     expect(order).toEqual(['teardown']);
     expect(ui.closed).toEqual(['claude-code:c1@open-A']);
   });
+  it('the mark is written the moment the close is pressed, not after the program has ended', async () => {
+    const ui = fakeUi(); setActiveMeshUi(ui as never);
+    bindMeshHost({ chatIdForSession: () => 'claude-code:c1', instanceOf: () => 'open-A' } as never);
+    let end = (): void => {};
+    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: () => new Promise<boolean>((done) => { end = () => done(true); }) } as never);
+    const closing = closeAs('s1', true);
+    await vi.waitFor(() => expect(ui.closed).toEqual(['claude-code:c1@open-A']));
+    end();
+    expect(await closing).toBe(true);
+  });
   it('a close WITHOUT userClose (what a move, "Continue here", an abandoned start send) tears down locally and writes nothing', async () => {
     const ui = fakeUi(); setActiveMeshUi(ui as never);
     bindMeshHost({ chatIdForSession: () => 'claude-code:c1', instanceOf: () => 'open-A' } as never);
