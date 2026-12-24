@@ -185,6 +185,8 @@ export async function run(steps: Step[], trace?: (l: string) => void): Promise<s
   await settleSome(4);
   // and something typed on each after that last restart: a history that stopped working says nothing until then
   for (const n of synced) if (fs.existsSync(s[n].folder!)) write(s[n].folder!, `last-${n}.txt`, [line(n)]);
+  // a copy stopped and switched on again waits for the person to say it is the same project
+  for (const n of synced) for (const p of await s[n].dev.svc.projectAttention()) if (p.attention.some((a) => a.reason === 'diverged')) { await answer(s[n].dev.svc.resetupProject(p.id)); await settleSome(4); }
   let same = 0;
   for (let i = 0; i < 40 && same < 3; i++) { await settleSome(2); same = new Set(synced.map((n) => snapshot(s[n].folder!))).size <= 1 ? same + 1 : 0; }
 
