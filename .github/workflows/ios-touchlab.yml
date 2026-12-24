@@ -48,12 +48,14 @@ jobs:
         if: matrix.tests == 'OfficeTests'
         run: |
           cd desktop && node scripts/fetch-office.mjs --required && npx tsc -p tsconfig.json
+          # Only its path is read here; without one it downloads the whole program.
+          mkdir -p node_modules/electron/dist && printf electron > node_modules/electron/path.txt && touch node_modules/electron/dist/electron
           N=1; for FILE in "Garden plan.docx" "Garden budget.xlsx" "Garden talk.pptx"; do
             YC_OFFICE_PORT=$((4720+N)) nohup node scripts/office-workbench-server.mjs > "$RUNNER_TEMP/shots/office$N.log" 2>&1 &
             YC_OFFICE_PORT=$((4720+N)) PHONE_OFFICE_PORT=$((6400+N)) nohup node ../ios/touchlab/office.mjs > "$RUNNER_TEMP/shots/phone$N.log" 2>&1 &
             nohup node ../ios/touchlab/server.mjs "$RUNNER_TEMP/page" $((5400+N)) "$FILE" > "$RUNNER_TEMP/shots/page$N.log" 2>&1 &
             N=$((N+1)); done
-          sleep 4
+          for P in 4721 4722 4723 6401 6402 6403; do for i in $(seq 40); do curl -s -o /dev/null "http://127.0.0.1:$P/index.html" && break; sleep 1; done; done
           curl -sf http://127.0.0.1:6401/index.html | grep -c yc-phone
           for F in Garden%20plan.docx Garden%20budget.xlsx Garden%20talk.pptx; do curl -sf "http://127.0.0.1:4721/fixtures/$F" | wc -c; done
       - name: Hold and drag
