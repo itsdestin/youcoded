@@ -163,22 +163,27 @@ describe('a slow disk on the device a chat moves to', () => {
     await W.inSync(60_000);
         return { w, c, move: () => w.wait('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c)) };
   };
-  it('the move waits, and the chat starts with the file attached to it', async () => {
-    const { w, c, move } = await moveWithFile(40_000);
+  it('a short wait: one press moves it, and it starts with the file attached to it', async () => {
+    const { w, c, move } = await moveWithFile(20_000);
     expect(await move()).toEqual({ ok: true });
     expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
   }, 300_000);
-  it('slower than one press waits: "still arriving", and pressing again starts it with the file', async () => {
-    const { w, c, move } = await moveWithFile(150_000);
+  it('a long one: "still arriving" with the chat left where it was, and it moves once the file is there', async () => {
+    const { w, c, move } = await moveWithFile(90_000);
     expect(await move()).toEqual({ ok: false, reason: 'chat-arriving' });
-    expect(NAMES.filter((x) => w.run[x].has(c))).toEqual([]);
-    // the screen asks again by itself: the chat is B's by now, and still not started without its file
-    expect(await move()).toEqual({ ok: false, reason: 'chat-arriving' });
-    expect(NAMES.filter((x) => w.run[x].has(c))).toEqual([]);
+    // nothing has changed yet: A still runs it, and giving up here would cancel the move
+    expect([NAMES.filter((x) => w.run[x].has(c)), await hostsSeen(w, c)]).toEqual([['A'], ['A', 'A', 'A']]);
     await W.elapse(90_000, 1_000);
     expect(await move()).toEqual({ ok: true });
     expect([NAMES.filter((x) => w.run[x].has(c)), w.missing]).toEqual([['B'], []]);
   }, 400_000);
+  it('a very long one: after a few minutes the move goes ahead anyway, and the start waits for the file', async () => {
+    const { w, c, move } = await moveWithFile(400_000);
+    let answer = await move(); let presses = 1;
+    while (!answer.ok && presses < 40) { await W.elapse(10_000, 1_000); answer = await move(); presses++; }
+    expect(answer).toEqual({ ok: true });
+    expect(NAMES.filter((x) => w.run[x].has(c))).toEqual(['B']);
+  }, 600_000);
 });
 
 describe('a chat started on another device, then moved', () => {
