@@ -522,6 +522,7 @@ mesh.onSyncProblemsChanged |  | fn | fn | fn
 mesh.openChat#0 | mesh:open-chat {} wait 30000 | = | = | reject unsupported
 mesh.openChat#1 | mesh:open-chat {"chatId":"s0"} wait 30000 | = | = | reject unsupported
 mesh.openChat#2 | mesh:open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+mesh.otherProjects | mesh:other-projects {} wait 30000 | = | = | reject unsupported
 mesh.projectFiles#0 | mesh:project-files "<undefined>" wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}
 mesh.projectFiles#1 | mesh:project-files "s0" wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}
 mesh.projectFiles#2 | mesh:project-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | {"ok":false,"failure":{"reason":"off"}}

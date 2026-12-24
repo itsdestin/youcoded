@@ -564,6 +564,7 @@ mesh.onSyncProblemsChanged |  | fn | fn | fn
 mesh.openChat#0 | invoke mesh:open-chat {"chatId":"<undefined>"} | = | = | =
 mesh.openChat#1 | invoke mesh:open-chat {"chatId":"s0"} | = | = | =
 mesh.openChat#2 | invoke mesh:open-chat {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.otherProjects | invoke mesh:other-projects {} | = | = | =
 mesh.projectFiles#0 | invoke mesh:project-files  | = | = | =
 mesh.projectFiles#1 | invoke mesh:project-files "s0" | = | = | =
 mesh.projectFiles#2 | invoke mesh:project-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
