@@ -7,6 +7,7 @@
 //     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
+import { continueHereAsking } from './model-ask';
 import { StatusStrip } from '../ui/StatusStrip';
 import { continueWhenArrived } from './continue-wait';
 import { SameProjectCard } from './SameProjectCard';
@@ -151,7 +152,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   const continueOnce = useCallback(async (): Promise<MeshContinueResult> => {
     const b = window.claude?.mesh;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    try { return b ? await b.continueHere({ ...target!, talkOnly: true }) : { ok: false, failure: { reason: 'error' } }; } catch { return { ok: false, failure: { reason: 'error' } }; }
+    try { return b ? await continueHereAsking({ ...target!, talkOnly: true }) : { ok: false, failure: { reason: 'error' } }; } catch { return { ok: false, failure: { reason: 'error' } }; }
   }, [target]);
   const continueChat = useCallback(async () => {
     stopWaiting.current = false;
@@ -165,6 +166,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     const r = await continueChat();
     if (r === 'stopped') return;
     if (alive.current) setBusy(false);
+    if (!r.ok && r.failure.reason === 'cancelled') return;
     // WHY the popup is NOT closed for a missing sign-in (two-computer run 5): the Move popup (offline strip) closes by removing this whole component, so closing first lost the sign-in sentence silently. It closes when the sentence is answered.
     if (!r.ok && needsClaude(r.failure.reason)) { setSignInStop(r.failure.reason); return; }
     onClose();
@@ -190,7 +192,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
       onClose();
       void takeOverWhenCopied({
         chat, copyEnded: () => whenCopyEnds(chat),
-        continueHere: () => window.claude!.mesh!.continueHere({ chatId: chat }),
+        continueHere: () => continueHereAsking({ chatId: chat }),
         resume: (t, id) => new Promise<boolean>((resolve) => window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
           claudeSessionId: id, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider, binding: t.binding, replaceSessionId: sessionId, onResult: resolve } }))),
         show: () => showChatHere(chat),
@@ -200,13 +202,14 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
           stillWanted: async () => getCopy(chat)?.switching === 'waiting-move' && (await listTabs()).some((s) => s.id === sessionId),
           sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
         },
-      }).then((o) => { if (o.kind === 'refused') { if (needsClaude(o.failure.reason) && o.failure.back) void showWhereItRuns(o.failure.back); if (needsClaude(o.failure.reason)) window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId, why: o.failure.reason } })); else onFailed(o.failure); } });
+      }).then((o) => { if (o.kind === 'refused' && o.failure.reason !== 'cancelled') { if (needsClaude(o.failure.reason) && o.failure.back) void showWhereItRuns(o.failure.back); if (needsClaude(o.failure.reason)) window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId, why: o.failure.reason } })); else onFailed(o.failure); } });
       return;
     }
     // no tab to show the copy in (the Resume list): the chat is taken over now, as before, but a refusal no longer touches the copy
     const r = await continueChat();
     if (r === 'stopped') return;
     if (alive.current) setBusy(false);
+    if (!r.ok && r.failure.reason === 'cancelled') { onClose(); return; }
     if (!r.ok) { if (needsClaude(r.failure.reason) && r.failure.back) void showWhereItRuns(r.failure.back); if (needsClaude(r.failure.reason)) setSignInStop(r.failure.reason); else { onClose(); onFailed(r.failure); } return; }
     onClose(); onStarted(r);
     // D1: the chat must be a tab on screen even when the window had no tab to hang it on; said loudly when it is not

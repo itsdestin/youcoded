@@ -112,11 +112,10 @@ describe('the background-running ask after pairing a phone (design-2 S-1)', () =
   it('asks once right after a pairing, and Not now marks it asked without asking Android', async () => {
     current = justPaired();
     await openDevices();
-    expect(await screen.findByText('Keep syncing when the app is closed')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(calls).toContainEqual(['setBatteryAskShown', true]));
     expect(calls.some((c) => c[0] === 'batteryExemptionRequest')).toBe(false);
-    await waitFor(() => expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull());
   });
   it('Allow marks it asked, opens Android\'s question, and re-reads when the app comes back: off says so plainly', async () => {
     current = justPaired();
@@ -134,7 +133,7 @@ describe('the background-running ask after pairing a phone (design-2 S-1)', () =
     await waitFor(() => expect(calls).toContainEqual(['batteryExemptionRequest']));
     battery.on = true;
     document.dispatchEvent(new Event('visibilitychange'));
-    await waitFor(() => expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull());
   });
   it.each([
     ['not a phone', { available: false }],
@@ -145,13 +144,23 @@ describe('the background-running ask after pairing a phone (design-2 S-1)', () =
     current = justPaired();
     await openDevices();
     await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear
-    expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+  });
+  it('can be turned on later from a row under the device lists, on a phone only', async () => {
+    battery.shown = true; current = state([DESKTOP, PHONE]);
+    await openDevices();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Keep syncing when the app is closed' }));
+    await waitFor(() => expect(calls).toContainEqual(['batteryExemptionRequest']));
+    cleanup(); battery.available = false;
+    await openDevices();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole('switch', { name: 'Keep syncing when the app is closed' })).toBeNull();
   });
   it('is not shown on a plain list with no pairing just done', async () => {
     current = state([DESKTOP, PHONE]);
     await openDevices();
     await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear
-    expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
   });
 });
 

@@ -125,6 +125,8 @@ export class Eraser {
     const raw = await readFileIfExists(this.#noteFile(chat));
     return raw ? JSON.parse(raw.toString('utf8')) as Note : null;
   }
+  /** The app ended its own session of the chat: what was written until now is not an outside program's, and is not waited for. */
+  sessionClosed(chat: string): void { this.#closed.set(chat, Date.now()); }
   /** Before the chat feed first looks: the files it must not read back. */
   async load(): Promise<void> {
     for (const n of await fsp.readdir(this.#d.dir).catch(() => [] as string[] /* benign: nothing was ever deleted */)) {
@@ -304,7 +306,7 @@ export class Eraser {
       if (session.working && busy.length) { await keep(busy); return this.#apply(chat); }
       if (session.working) return;
       await session.end();
-      this.#closed.set(chat, Date.now());
+      this.sessionClosed(chat);
       return this.#apply(chat);
     }
     // open some other way (in use, or an outside program just wrote it): wait, erasing nothing here, so that words added now land in the same version

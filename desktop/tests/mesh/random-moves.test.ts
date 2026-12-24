@@ -30,6 +30,11 @@ const KEPT: Array<[string, Sequence]> = [
   ['a move asked on the computer that runs the chat keeps its tab there', seq(2, [step('say'), move(0, 1), step('say')])],
   ['what the program writes as it exits is handed over with the chat', seq(2, [step('say'), move(-1, 1, 'slow-exit'), step('say')])],
   ['a chat is handed over only to a computer that already has it', seq(2, [step('say'), move(-1, 1, 'slow-lines'), step('say')])],
+  ['a hand-over that lands late is waited for, never answered "still checking"', seq(2, [step('say'), move(-1, 1, 'slow-news'), step('say')])],
+  ['the same asked on the receiving computer', seq(2, [step('say'), move(1, 1, 'slow-news'), step('say')])],
+  ['a program that is slow to start there is waited for', seq(2, [step('say'), move(-1, 1, 'slow-start'), step('say')])],
+  ['a computer without the model is not given the chat', seq(2, [step('say'), move(-1, 1, 'no-model'), step('say')])],
+  ['a computer without the project is not given the chat', seq(2, [step('say'), move(-1, 1, 'refuse'), step('say')])],
   ['a chat is not moved away from under a waiting message', seq(2, [step('queue'), move(-1, 1), step('say')])],
   // several presses of "Continue here", by the same and by different devices cut off from each other, then with one of them off or removed (review of move rebuild step 5)
   ['a "Continue here" made offline holds when the device reconnects', seq(2, [step('say'), step('continue', 1), step('say', 1), step('continue', 0), step('say', 0), step('offline', 1), step('continue', 1), step('say', 1), step('online', 1)])],

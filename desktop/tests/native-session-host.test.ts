@@ -2208,6 +2208,14 @@ describe('NativeSessionHost', () => {
       await vi.waitFor(() => expect(words()).toEqual([['typed there', true]]));
     });
 
+    it('a taken-in message sent from the computer that typed it goes once: its copy here gives way, and after that it is refused', async () => {
+      await host.takeInWaiting(id, [{ id: 'from-elsewhere', text: 'typed there', attachments: [], at: 1 }]);
+      expect(host.claimTakenIn(id, 'from-elsewhere'), 'still waiting here: the arriving send is the one that goes').toBe(false);
+      expect(words()).toEqual([]);
+      expect(host.claimTakenIn(id, 'from-elsewhere'), 'gone from the list: it was already sent or deleted').toBe(true);
+      expect(host.claimTakenIn(id, 'an-ordinary-send')).toBe(false);
+    });
+
     it('a message still waiting when the chat is handed away is kept, not sent', async () => {
       host.send(id, 'first');
       host.send(id, 'second');

@@ -13,6 +13,8 @@
 //   disagree / two-running       once quiet, one main chat and at most one program
 //   started-before-old-exited    no hand-over without proof of exit: no program starts while a connected device's program still runs
 //   final-line-not-handed        what is handed over, and the file the new program starts from, hold every line the old one had written when it exited
+//   given-to-one-that-cannot-run-it   a device missing the project or the model is refused BEFORE the chat is handed over
+//   said-moved-before-it-ran     a move answers "done" only once the program on the new device is up
 //   handed-before-it-arrived     the receiver has the copy before the chat is handed to it
 //   runs-what-it-does-not-own    once quiet, no program runs where the chat's log names another device
 //   stuck-session-takes-messages a session that will not end takes no new messages
@@ -60,10 +62,11 @@ const NAMES = ['A', 'B', 'C', 'D'];
 
 // Faults of a move. 'refuse': the new device cannot take it. 'start': it fails to start there (after the move). 'old-drops' / 'new-drops': that device loses the network as its session is ended / started.
 // 'old-wont-end': ending the old session fails once. 'old-stuck': it fails every time until the end of the sequence. 'slow-exit': the program takes long to exit and writes while closing. 'late-write': something the program started writes just after it exited. 'slow-lines': it writes while closing, and the chat's lines reach the others late.
+// 'slow-news': what the old device stores lands later than a device waits for it (the hand-over entry). 'slow-start': the program takes long to come up there. 'no-model': the new device lacks the chat's model.
 // 'mute-target' / 'mute-old': nothing the new / old device sends on the live line arrives during the move (its answers, a readiness one included, are lost).
 const FAULTS = ['refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'old-stuck', 'slow-exit', 'late-write', 'mute-target', 'mute-old'] as const;
 /** Only in written-out cases, never drawn by chance. 'answers-first': the program is handed a waiting message and answers it after the new device said it is ready, before it is ended. */
-type Fault = typeof FAULTS[number] | 'answers-first' | 'slow-lines';
+type Fault = typeof FAULTS[number] | 'answers-first' | 'slow-lines' | 'slow-news' | 'slow-start' | 'no-model';
 export type Step =
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
   | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart'; d: number; settle: boolean }
@@ -112,6 +115,8 @@ export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
   // (more moves whose program writes on its way out: lines written between the first and the last reading of its file)
   const out2 = rng(seed ^ 0x17c3);
   for (const s of out) if (s.k === 'move' && !s.fault && out2() < 0.2) s.fault = (['slow-exit', 'answers-first', 'slow-lines'] as const)[Math.floor(out2() * 3)];
+  const out3 = rng(seed ^ 0x2b41);
+  for (const s of out) if (s.k === 'move' && !s.fault && out3() < 0.25) s.fault = (['slow-news', 'slow-start', 'no-model'] as const)[Math.floor(out3() * 3)];
   // half the sequences have wrong clocks
   const skew = r() < 0.5 ? Array.from({ length: devices }, () => SKEWS[n(SKEWS.length)]) : undefined;
   const both = !focus && r() < 0.3 ? (['same', 'less', 'more'] as const)[n(3)] : undefined;
@@ -124,6 +129,9 @@ export const describeStep = (s: Step): string => (s.k === 'both' ? `at once: mov
 const who = new AsyncLocalStorage<string>();
 // which run of a device's app a piece of work belongs to ("A:2"): what a killed run started goes on failing to reach the disk, even after the app is running again
 const born = new AsyncLocalStorage<string>();
+/** Run `fn` as device `d` (what the app is asked inside it belongs to that device); deviceNow says which one is asking. Needs tagDevices(). */
+export const onDevice = <T>(d: string, fn: () => T): T => who.run(d, fn);
+export const deviceNow = (): string => who.getStore()!;
 export function tagDevices(): void {
   for (const k of ['onPass', 'onRing', 'onConnected', 'onPresence'] as const) {
     const real = MemoryCarrier.prototype[k] as (this: MemoryCarrier, cb: (...a: unknown[]) => void) => void;
@@ -255,7 +263,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     canStart: async () => {
       const h = names.find((x) => app[x].fault === 'answers-first' && app[x].open);
       if (h) { app[h].fault = null; await lastWords(h, app[h].file!); await as(h, () => dev[h].svc.chatFeedPoke()); }
-      return here()?.fault === 'refuse' ? 'project-missing' : null;
+      return here()?.fault === 'refuse' ? 'project-missing' : here()?.fault === 'no-model' ? 'model-missing' : null;
     },
     endSession: async () => {
       const d = who.getStore()!; const a = app[d]; const file = a?.file;
@@ -267,6 +275,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { await lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
       // the last words are written at once, and the chat's lines travel slowly from here on (the messages about the move do not)
       if (fault === 'slow-lines' && file) { a.fault = null; unslow = slowStore(d, 5_000); await lastWords(d, file); await dev[d].svc.chatFeedPoke(); }
+      if (fault === 'slow-news') { a.fault = null; unslow = slowStore(d, 12_000 + 10_000 * (n % 2)); }
       // (a copy left open from pairing is not the chat's program: what it holds is that device's own version)
       // (nor is a program that would not end when told: what it holds is a side copy)
       const spare = extra.has(d) || !!a?.wasStuck;
@@ -277,7 +286,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       return { windowId: 1, sessionId: native ? SESSION : `app-${d}` };
     },
     startSession: async (a) => {
-      const d = who.getStore()!; if (app[d].fault === 'start') return false;
+      const d = who.getStore()!; if (app[d].fault === 'start' || app[d].fault === 'refuse' || app[d].fault === 'no-model') return false;
+      if (app[d].fault === 'slow-start') { app[d].fault = null; await vsleep(40_000); }
       if (app[d].fault === 'new-drops') drop(d);
       const f = await record(d, a.sessionId); if (!f) return false;
       await resume(d, f); return true;
@@ -492,7 +502,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const by = at(s.by); const to = at(s.to);
       if (by === to) return;
       const holder = live().find((x) => app[x].open && !(extra.has(x) && held(x)));
-      if (s.fault && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' || s.fault === 'answers-first' || s.fault === 'slow-lines' ? holder : to; if (on) app[on].fault = s.fault; }
+      if (s.fault && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' || s.fault === 'answers-first' || s.fault === 'slow-lines' || s.fault === 'slow-news' ? holder : to; if (on) app[on].fault = s.fault; }
       const wasOpen = app[to].open; const owner = await hostOf(by);
       const waited = !!holder && !!app[holder].waiting;
       const muted = s.fault === 'mute-target' ? to : s.fault === 'mute-old' ? holder : undefined;
@@ -503,6 +513,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (muted) dev[muted].carrier.passFilter = null;
       unslow?.(); unslow = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
+      // a device that said it cannot run the chat is never given it
+      if ((s.fault === 'refuse' || s.fault === 'no-model') && holder && holder !== to && owner === holder && (await hostOf(by)) === to) breaksNow('given-to-one-that-cannot-run-it', `${to} was given the chat though it lacks what the chat needs`);
+      if (ok && s.fault === 'slow-start' && holder === by && holder !== to && !app[to].open) breaksNow('said-moved-before-it-ran', `the move to ${to} said it worked while the program there had not come up`);
       if (ok) await moved(by, owner);
       // (where the start failed, the tab is the red box with Try again / Send back, which this stand-in does not draw)
       if (!(r instanceof Error) && (r as { reason?: string }).reason === 'cannot-start' && !app[to].open) app[to].wants = false;

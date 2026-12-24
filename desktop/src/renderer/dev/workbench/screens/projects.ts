@@ -39,6 +39,8 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files#big-waiting-pc', 'view'), params: { bigfile: 'waiting' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }] },
   { ...pr('projects/files#big-full-phone', 'view'), viewport: { width: 390, height: 844 }, params: { bigfile: 'full', platform: 'android' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }] },
   { ...pr('projects/files#big-full-pc', 'view'), params: { bigfile: 'full' }, open: [{ do: 'click', target: { role: 'radio', label: 'List view' } }] },
+  { ...pr('projects/files/open-file/survey-scans.pdf#coming-pc', 'view'), mark: 'projects/files/open-file', params: { bigfile: 'coming' } },
+  { ...pr('projects/files/open-file/survey-scans.pdf#waiting-pc', 'view'), mark: 'projects/files/open-file', params: { bigfile: 'waiting' } },
   { ...pr('projects/files/open-file/survey-scans.pdf#waiting-phone', 'view'), mark: 'projects/files/open-file', viewport: { width: 390, height: 844 }, params: { bigfile: 'waiting', platform: 'android' } },
   { ...pr('projects/files/open-file/survey-scans.pdf#full-phone', 'view'), mark: 'projects/files/open-file', viewport: { width: 390, height: 844 }, params: { bigfile: 'full', platform: 'android' } },
   { ...pr('projects/files/open-file/survey-scans.pdf#coming-phone', 'view'), mark: 'projects/files/open-file', viewport: { width: 390, height: 844 }, params: { bigfile: 'coming', platform: 'android' } },

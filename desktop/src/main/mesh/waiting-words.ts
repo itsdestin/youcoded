@@ -2,11 +2,14 @@
 // computer that now has the chat keeps it in its own list, not sent. One synced flag says whose list it is in; every other computer forgets
 // its copy, so it is never offered in two places, and never again once it is sent or removed.
 //
-//   words:<message id>:<first 8 of the device id>
+//   words:<message id>:<first 8 of the device id>   in that computer's list
+//   words:<message id>:done                         sent or deleted by the computer that typed it: in nobody's
 import type { MoveHostApp } from './move-bridge';
 import { kindOfChatId } from '../../shared/mesh-chat-kind';
 
 const WORDS = 'words:';
+const DONE = 'done';
+export const wordsDoneFlag = (id: string): string => `${WORDS}${id}:${DONE}`;
 
 // WHY one at a time per device and chat: two changes heard at once would both see "not taken in yet"
 const queues = new WeakMap<object, Map<string, Promise<void>>>();
@@ -40,10 +43,10 @@ async function carry(o: Carry, heard: import('../../shared/mesh-devices-types').
     const [, id, device] = name.split(':');
     owners.set(id, [...owners.get(id) ?? [], device]);
   }
-  for (const [id, by] of owners) if (!by.includes(me)) await app.dropUnsent?.(kind, [own, ...o.ids()], id);
+  for (const [id, by] of owners) if (by.includes(DONE) || !by.includes(me)) await app.dropUnsent?.(kind, [own, ...o.ids()], id);
   if (!o.hostHere) return;
   // (one already marked as this computer's was taken in before: sent or removed since, it must not come back)
-  const rows = heard.filter((r) => !owners.get(r.id)?.includes(me));
+  const rows = heard.filter((r) => !owners.get(r.id)?.some((d) => d === me || d === DONE));
   if (!rows.length || !app.takeInWaiting) return;
   const here = await Promise.all(rows.map(async (r) => ({ ...r, attachments: await Promise.all(r.attachments.map(async (f) => await o.copyOf(f) ?? f)) })));
   await app.takeInWaiting(kind, own, here);

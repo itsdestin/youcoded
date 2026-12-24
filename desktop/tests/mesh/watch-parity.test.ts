@@ -348,7 +348,7 @@ describe('the host\'s own handlers', () => {
     const { SessionRecords } = await import('../../src/main/session-record');
     const records = new SessionRecords(); records.open('ns1');
     const delivered: string[] = [];
-    const runtime = { records, agy: { has: () => false }, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
+    const runtime = { records, agy: { has: () => false }, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, claimTakenIn: () => false, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
     const send = (nativeChannels.find((d) => d.name === IPC.NATIVE_SEND)!.handler) as (p: unknown, c: unknown) => Promise<any>;
     const ctx = { door: 'remote', peer: true, runtime };
     expect(await send({ sessionId: 'ns1', text: 'once', attachments: [], sendId: 'nn-1' }, ctx)).toEqual({ status: 'sent' });
@@ -487,7 +487,7 @@ describe('late answers, repeats and over-long text', () => {
     const { SessionRecords } = await import('../../src/main/session-record');
     const records = new SessionRecords(); records.open('ns9');
     const delivered: string[] = [];
-    const runtime = { records, agy: { has: () => false }, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
+    const runtime = { records, agy: { has: () => false }, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, claimTakenIn: () => false, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
     const send = (nativeChannels.find((d) => d.name === IPC.NATIVE_SEND)!.handler) as (p: unknown, c: unknown) => Promise<any>;
     const ctx = { door: 'remote', peer: true, runtime };
     await send({ sessionId: 'ns9', text: 'first words', attachments: [], sendId: 'same-id' }, ctx);

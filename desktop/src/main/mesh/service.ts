@@ -1664,6 +1664,8 @@ export class MeshService {
       initiated: (chat, to) => this.#initiated.get(chat) === to, setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
+      // WHY: without it a delete pressed within FILE_QUIET_MS of the hand-over left the words on disk, taking the app's own last writes for an outside program's
+      ended: (chat) => this.sessionClosed(chat),
       moved: async (chat) => { this.#movedAway.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
@@ -1780,7 +1782,7 @@ export class MeshService {
       modeOf: (chat) => moveHost()?.modeOf?.(chat) ?? null,
       // WHY the feed is poked first (in finalTranscriptOf): whatever the program wrote to the chat's file must be in the store before the last line is named
       finalOf: (chat) => this.handOverCopy(chat),
-      endSession: async (chat) => (await moveHost()?.endSession(chat)) ?? { windowId: null },
+      endSession: async (chat) => { const r = (await moveHost()?.endSession(chat)) ?? { windowId: null }; if (r.sessionId !== undefined) this.sessionClosed(chat); return r; },
       handOver: async (chat, to, fin, mode) => {
         const entry = await this.hostChange.handOver(chat, to, fin, mode);
         if (!entry) return null;
@@ -1816,7 +1818,11 @@ export class MeshService {
         if (wish.talk) { const why = await this.talkOnlyPreflight(chat); if (why) return why; }
         else {
           // WHY a missing project folder refuses by name: the chat would be run by a device that cannot work where it was working
-          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project))) return 'project-missing';
+          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project))) {
+            // the model is asked about FIRST, so nothing is copied for a chat that then cannot start
+            const also = await moveHost()?.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: wish.model ?? row.model, provider: wish.prov, talkOnly: true });
+            return also === 'model-missing' ? also : 'project-missing';
+          }
           // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit"): sign-in and model are only known to the app
           const refusal = await moveHost()?.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: wish.model ?? row.model, provider: wish.prov });
           if (refusal) return refusal;
@@ -2211,7 +2217,22 @@ export class MeshService {
     if (what === 'get') return this.#files!.large.get(id, rel);
     return this.#files!.large.stopOne(id, rel);
   }
+  /** Did the person once choose "continue without" for this chat? The control log carries it to every device, so no later move asks again. */
+  async projectAnswered(chat: string): Promise<boolean> {
+    try { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.talkAnswered === true; } catch { return false; /* benign: not knowing only means the question is asked */ }
+  }
+  /** Remember that choice where the chat starts with its folder after all (a `talk-only` start writes its own entry). */
+  async noteProjectAnswered(chat: string): Promise<void> {
+    if (await this.projectAnswered(chat)) return;
+    await this.writeTalkOnly(chat, false).catch((cause) => reportFailure({ what: 'remember that a chat was continued without its project (it is asked again)', cause, where: 'mesh.service' }));
+  }
   projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
+  /** Is this chat's project a folder here that COULD be kept in step and is not? False while project files are off, and for a folder that is never shared (the home folder): there would be nothing to offer. */
+  async projectNeedsSync(row: ChatRow): Promise<boolean> {
+    if (!this.#files || !row.project) return false;
+    const local = path.resolve(await this.localProjectFolder(row.project) ?? row.project);
+    return !this.#sharedFolders.has(local) && (await this.shareVerdict(local, row)).ok;
+  }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
@@ -3231,6 +3252,8 @@ export class MeshService {
       refollow: (chat) => this.#feed?.refollow(chat), step: this.o.eraseStep,
     });
   }
+  /** The app itself ended a session of this chat (version-erase.ts `sessionClosed`). */
+  sessionClosed(chat: string): void { this.#eraser?.sessionClosed(chat); if (this.#erasing.has(chat)) this.eraseSoon(chat); }
   /** Apply a chat's deletions, once the feed has started (a file must be read before anything is judged unwanted). */
   private eraseSoon(chat: string): void {
     if (!this.#eraser || (this.o.chatRoots?.length && !this.#feedStarted)) return;

@@ -148,15 +148,31 @@ describe('moving a chat that runs here to another device', () => {
     expect(openChat.mock.invocationCallOrder[0]).toBeLessThan(destroy.mock.invocationCallOrder[0]);
   });
   it('a refusal leaves this copy alone and shows the standard error with Try again, naming the reason', async () => {
-    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'target-busy' } });
+    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'chat-too-big' } });
     await pick();
     await ready();
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
-    expect(await screen.findByText(/busy with another chat/)).toBeInTheDocument();
+    expect(await screen.findByText(/too big/)).toBeInTheDocument();
     expect(destroy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Try again/ }));
     await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
     expect(moveChat).toHaveBeenCalledTimes(2);
+  });
+  it.each(['chat-checking', 'target-busy'] as const)('%s is a wait: the move is asked again by itself, with no Try again', async (reason) => {
+    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason } });
+    await pick(); await ready();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
+    expect(moveChat).toHaveBeenCalledTimes(2);
+  });
+  it('devices still comparing before the move is pressed do not turn the popup into an OK-only refusal', async () => {
+    moveFacts.mockResolvedValue(facts({ targetRefuses: 'chat-checking' }));
+    await pick(); await ready();
+    expect(screen.queryByRole('button', { name: 'OK' })).toBeNull();
   });
   it('shows the busy state while the other device works', async () => {
     moveChat.mockImplementation(() => new Promise(() => undefined));
@@ -241,9 +257,9 @@ describe('a reply being written makes the move wait (it does not block)', () => 
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
     await screen.findByText(WAITS);
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
-    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'target-busy' } });
+    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'chat-too-big' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
-    expect(await screen.findByText(/busy with another chat/)).toBeInTheDocument();
+    expect(await screen.findByText(/too big/)).toBeInTheDocument();
     expect(destroy).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(moveChat).toHaveBeenCalledTimes(1);   // it stopped trying

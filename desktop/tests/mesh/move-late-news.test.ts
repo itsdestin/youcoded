@@ -122,6 +122,19 @@ describe('a device that has not heard the chat left the one it knows', () => {
   }, 300_000);
 });
 
+describe('a target that has not read the hand-over', () => {
+  // the screen waits on "still arriving" by asking for the same move again, so the repeat must be safe
+  it('the move answers "still arriving", and asking again once it has read it answers done', async () => {
+    const { move, deaf, running, hostsOn } = await world(['A', 'B', 'C']);
+    const hear = deaf('B');
+    expect(await move('A', 'B')).toMatchObject({ ok: false, reason: 'chat-arriving' });
+    await hear();
+    expect(await move('A', 'B')).toMatchObject({ ok: true });
+    expect(await hostsOn('B')).toBe('B');
+    expect([...running]).toEqual(['B']);
+  }, 300_000);
+});
+
 describe('the chat does not start on the device it moved to', () => {
   it.each(['false', 'throw'] as const)('the program %s: the move says it could not start with the cause, the chat stays there, nothing runs twice, and the same move works on a later try', async (how) => {
     const { all, move, broken, running, hostsOn } = await world();
@@ -144,7 +157,7 @@ describe('a hand-over to a device that is then gone does not block the chat', ()
     // B's "I run it now" entry is lost: it never leaves B (B is then gone for good)
     const c = all.B.carrier; const hold = c.hold.bind(c); c.hold = async (g, ...rest) => (g.startsWith('ctl.') ? 'stored' : hold(g, ...rest)); c.passFilter = (g) => (g.startsWith('ctl.') ? 'drop' : 'deliver');
     expect(await move('A', 'B')).toMatchObject({ ok: true });
-    expect(await continueHere('C'), 'while B is on, its news is on the way').toMatchObject({ ok: false, failure: { reason: 'chat-checking' } });
+    expect(await continueHere('C'), 'while B is on, its news is on the way').toMatchObject({ ok: false, failure: { reason: 'chat-arriving' } });
     all.B.carrier.setOnline(false); running.delete('B');
     if (how === 'removed') await who.run('A', () => all.A.svc.removeDevice(all.B.svc.status().deviceId));
     await W.elapse(10_000, 500);

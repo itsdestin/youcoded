@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatBits';
 import { resumeHere } from './MoveChat';
+import { ResumeModelDialog } from '../ResumeModelDialog';
+import { continueHereAsking, setModelChooser } from './model-ask';
+import type { ModelBinding } from '../../../shared/provider-types';
 import { confirmStarted } from './confirm-started';
 import { continueWhenArrived } from './continue-wait';
 import { TalkOnlyOfferFlow } from './TalkOnlyOffer';
@@ -13,6 +16,10 @@ export default function ContinueAsk() {
   const [asked, setAsked] = useState<{ sessionId: string; prompt: MeshPrompt } | null>(null);
   // the project is missing here (or not synced): the same window "Continue here" opens elsewhere
   const [offer, setOffer] = useState<{ sessionId: string; chatId: string } | null>(null);
+  // the one model chooser every "continue here" asks through (model-ask.ts)
+  const [choose, setChoose] = useState<{ answer: (b: ModelBinding | null) => void } | null>(null);
+  const [binding, setBinding] = useState<ModelBinding | null>(null);
+  useEffect(() => { setModelChooser((answer) => { setBinding(null); setChoose(answer ? { answer } : null); }); return () => setModelChooser(null); }, []);
   // the press being waited on; Cancel stops it
   const press = useRef({ stopped: false });
   useEffect(() => window.claude.on.sessionLive?.((e) => {
@@ -28,6 +35,10 @@ export default function ContinueAsk() {
     const resume = r.resume;
     if (await resumeHere(r.sessionId, resume, tab)) confirmStarted({ chatId }, r.sessionId, () => resumeHere(r.sessionId, resume));
   };
+  if (choose) {
+    return <ResumeModelDialog binding={binding} onBinding={setBinding} onCancel={() => choose.answer(null)} onResume={async (b) => { choose.answer(b); }}
+      onManageModels={() => { choose.answer(null); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }} />;
+  }
   if (offer) {
     const { sessionId: tab, chatId } = offer;
     return <TalkOnlyOfferFlow target={{ chatId }} sessionId={tab} onClose={() => setOffer(null)} onStarted={(r) => { void restart(tab, chatId, r); }} onFailed={(failure) => reportContinueFailure(failure, 'ContinueAsk')} />;
@@ -39,10 +50,11 @@ export default function ContinueAsk() {
   const go = async () => {
     const mine = press.current = { stopped: false };
     setAsked({ sessionId, prompt: { ...prompt, busy: true, failure: undefined } });
-    const r = await continueWhenArrived(async () => window.claude.mesh?.continueHere(chat).catch(() => undefined /* benign: said below as an unknown failure */), {
+    const r = await continueWhenArrived(async () => continueHereAsking(chat).catch(() => undefined /* benign: said below as an unknown failure */), {
       stopped: () => mine.stopped, waiting: () => setAsked({ sessionId, prompt: { ...prompt, busy: true, waiting: true, failure: undefined } }),
     });
     if (r === 'stopped') return;
+    if (r && !r.ok && r.failure.reason === 'cancelled') { setAsked(null); return; }
     if (!r?.ok && r?.failure?.reason === 'project-missing') { setAsked(null); setOffer({ sessionId, chatId: chat.chatId }); return; }
     if (!r?.ok) return fail(r?.failure ?? { reason: 'error' });
     setAsked(null);
