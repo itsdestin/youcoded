@@ -6,7 +6,8 @@ import type { PastSession } from '../../../shared/types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
 import SessionPreviewPane from '../SessionPreviewPane';
 import SessionRenameDialog from '../SessionRenameDialog';
-import { Button, Dialog, ErrorState } from '../ui';
+import { Button, Dialog, EmptyState, ErrorState } from '../ui';
+import { DeviceChip, DownloadLine, meshPreviewWords, resumeRoute } from '../MeshChatBits';
 import { TagGlyph } from '../tags/glyphs';
 import { SessionDetails } from '../tags/SessionDetails';
 import { SessionCardTags, SessionCardMeta, CompleteToggle } from '../SessionCardDetails';
@@ -22,11 +23,13 @@ interface ConversationPreviewProps {
   session: PastSession;
   onClose: () => void;
   onResume: ResumeHandler;
+  /** A chat another device runs or holds is resumed the way Resume does it (watch it, or Resume's own popup). `watch`: it can be opened at once. */
+  onResumeElsewhere?: (chatId: string, watch: boolean) => void;
   defaultModel?: string;
   defaultSkipPermissions?: boolean;
 }
 
-export function ConversationPreview({ session, onClose, onResume, defaultModel, defaultSkipPermissions }: ConversationPreviewProps) {
+export function ConversationPreview({ session, onClose, onResume, onResumeElsewhere, defaultModel, defaultSkipPermissions }: ConversationPreviewProps) {
   const registry = useTagRegistry();
   // Read per conversation: the Projects list carries no tags or notes.
   const meta = usePreviewMeta(session.sessionId);
@@ -122,12 +125,19 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
   );
 
   const lane = previewLaneFor(session.provider);
+  const fact = session.mesh;
+  const route = resumeRoute(fact);
+  // Resume's own rule: a chat run elsewhere, or (for one this device runs) a project that is not on this device.
+  const elsewhere = !!fact && (route !== 'normal' || (!!session.missingProject && fact.runtime !== 'antigravity'));
+  const device = fact ? <DeviceChip fact={fact} /> : undefined;
   return (
     <>
       <ProjectDetailOverlay title={title} onClose={onClose} tools={tools}>
         <ScreenMark name="projects/conversations/preview" />
         <div className="flex h-full min-h-0 flex-col preview-backdrop">
-          <div className="min-h-0 flex-1">
+          <div className="relative min-h-0 flex-1">
+            {/* A chat that is not all here yet says so, as Resume does. */}
+            {fact && fact.contents !== 'here' && <div className="absolute inset-0 flex items-center justify-center px-8 pointer-events-none"><EmptyState message={meshPreviewWords(fact)} /></div>}
             {lane ? (
             <SessionPreviewPane
               // See previewLaneFor in shared/chatsearch-refs.ts.
@@ -144,13 +154,14 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
             <div className="rounded-lg border border-edge bg-panel shadow-[0_4px_16px_rgba(0,0,0,0.18)]">
               <div className="px-3 pt-2.5">
                 <SessionCardTags session={row} tagsById={registry.byId} className="mb-1" />
-                <SessionCardMeta session={row} showProject={false} />
+                <SessionCardMeta session={row} showProject={false} device={device} />
               </div>
               <ResumeOptionsForm
                 session={row}
                 options={options}
-                onResume={() => { void options.resume(row, onResume); }}
+                onResume={() => { if (elsewhere && onResumeElsewhere) onResumeElsewhere(fact.chatId, route === 'watch'); else void options.resume(row, onResume); }}
                 flush
+                instead={fact && !fact.isThisDevice && fact.contents === 'arriving' ? <DownloadLine fact={fact} /> : undefined}
               />
             </div>
           </div>

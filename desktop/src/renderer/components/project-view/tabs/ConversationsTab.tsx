@@ -14,6 +14,7 @@ import { EmptyState, ErrorState } from '../../ui';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { useScreenOpen } from '../../../shoot-mode';
+import { DeviceChip } from '../../MeshChatBits';
 import { Tooltip } from '../../ui';
 
 interface ConversationsTabProps {
@@ -43,7 +44,7 @@ const ConversationRow = React.memo(function ConversationRow({ session: c, tagsBy
         <SessionCardTitle title={title} />
         <SessionCardTags session={c} tagsById={tagsById} />
         {/* No project in the trail: the page is one project. */}
-        <SessionCardMeta session={c} showProject={false} />
+        <SessionCardMeta session={c} showProject={false} device={c.mesh ? <DeviceChip fact={c.mesh} /> : undefined} />
       </button>
     </Tooltip>
   );

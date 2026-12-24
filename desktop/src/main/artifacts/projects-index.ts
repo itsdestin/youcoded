@@ -15,7 +15,7 @@ import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { readFolders, homeIsAppPrivate, withoutPrivateHome, type SavedFolder } from '../saved-folders';
 import { isRemovedFromLists } from '../folders-service';
 import { getManagedRoots } from '../sync-spaces/service';
-import { listPastSessions } from '../session-browser';
+import { pastChatsByProject } from '../mesh-lists';
 import { projectChatSlugs } from '../project-conversations';
 
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
@@ -97,9 +97,8 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }): Promis
   // Global session scan, so only on request.
   let convBySlug: Map<string, number> | null = null;
   if (opts?.withCounts) {
-    const sessions = await listPastSessions();
     convBySlug = new Map();
-    for (const s of sessions) convBySlug.set(s.projectSlug, (convBySlug.get(s.projectSlug) ?? 0) + 1);
+    for (const { slug } of await pastChatsByProject()) convBySlug.set(slug, (convBySlug.get(slug) ?? 0) + 1);
   }
 
   // The stored artifactCount is stale; count live.
