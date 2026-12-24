@@ -1,5 +1,5 @@
-// Host changes at the engine level (design 5.4, 2.1, 2.6, 2.7): the ACTIONS (take over, release, delete, restore) and the DUTIES a device owes when the control log
-// says so (release a tail it owes, write a relation for two copies, claim a copy nobody claims, release on behalf of a removed owner).
+// Host changes at the engine level (design 5.4, 2.1, 2.6, 2.7): the ACTIONS (take over, hand over, delete, restore) and the DUTIES a device owes when the control log
+// says so (write a relation for two copies, claim a copy nobody claims).
 // The RULES are control/decide.ts (pure); this file only reads its answer and writes entries. No screen is built here.
 //
 // WHY duties are idempotent: every duty first looks at the entries this device has already written and writes nothing it wrote before (design 5.4 rule 15), so
@@ -148,7 +148,7 @@ export class HostChange {
     let atLines = 0; let atHash = ZERO;
     {
       // How much is kept: real-prompt.ts pointToKeep.
-      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { sealed: null, handed });
+      atLines = await pointToKeep(this.#d.store, copy.local, kindOfChatId(chat), { handed });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;

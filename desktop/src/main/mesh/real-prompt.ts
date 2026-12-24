@@ -86,8 +86,7 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
  * the new one's chat). Claude Code sends nothing by itself on resume (test-conpty/probe-resume-endings.mjs). A message after a tool call that never got its result stays behind (keepThroughLastPrompt).
  * WHY whole ranges and no looking for a turn's end inside them (two-computer runs, two losses): each guess at where a finished turn ends cut off something the person had seen. 0 = nothing to continue.
  */
-export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'replyEnds'>, local: Buffer, runtime: RuntimeKind, o: { sealed: number | null; handed: number | null }): Promise<number> {
-  if (o.sealed !== null) return o.sealed;
+export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'replyEnds'>, local: Buffer, runtime: RuntimeKind, o: { handed: number | null }): Promise<number> {
   const head = (await store.head(local)).lines;
   const ends = (await store.replyEnds(local)).confirmed;
   // WHY +1: a reply end is the 0-based POSITION of its last line, the point is a COUNT of lines kept

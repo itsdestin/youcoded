@@ -23,8 +23,6 @@ export interface SettingSpec {
   multiline?: boolean;
   /** Text that must be exactly one of these (an effort level, a permission mode). WHY strict: a member of the set must not be able to put anything else where a mode is read. */
   oneOf?: readonly string[];
-  /** Text that must match this whole pattern (a mode named by the head it was sealed at: `<lines>:<mode>`). */
-  pattern?: RegExp;
   /** 'newest': the edit made later wins (concurrent edits: the later signed time, then the lower id). 'sticky': once any device says true, it is true for good (a stop, a removal, a delete never un-happens by a stale edit). */
   merge: 'newest' | 'sticky';
 }
@@ -33,7 +31,6 @@ export interface SettingSpec {
 const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'max', 'auto'];
 /** Both vocabularies of permission mode: Claude Code chats (the badge's names) and assistant chats. */
 const PERMISSION_MODES: readonly string[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass', 'ask', 'auto-edit', 'full-auto'];
-const SEALED_MODE = /^[0-9a-f]{16}:\d{1,9}:(normal|auto-accept|plan|auto|bypass|ask|auto-edit|full-auto|none)$/;
 
 /** WHY these numbers: the note limit is the app's own (session:set-note refuses more than 8000); the project description limit is PROJECT_DESCRIPTION_MAX (shared/artifacts/types.ts, 200, copied here so the Mesh imports nothing of the app). */
 export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
@@ -56,10 +53,8 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   // a chat's effort level and Fast mode (Claude Code chats only; per chat since 2026-12-18, so they move with the chat and show right on a watching device)
   effort: { scope: 'chat', type: 'text', max: 10, oneOf: EFFORT_LEVELS, merge: 'newest' },
   fast: { scope: 'chat', type: 'bool', merge: 'newest' },
-  // a chat's permission mode as the device running it last knew it (only ever USED to start a chat when nothing was sealed, and then never looser than the starting device's own default)
+  // a chat's permission mode as the device running it last knew it (used to start a chat when the hand-over named none)
   permissionMode: { scope: 'chat', type: 'text', max: 16, oneOf: PERMISSION_MODES, merge: 'newest' },
-  // the mode the chat had at the moment it was handed over: `<lease>:<lines>:<mode>` (the first 16 hex digits of the holder's lease entry, the head it sealed, and the mode or `none` when the holder could not tell). WHY the lease AND the head: the taker uses it only for the seal it is taking over, so one from an earlier move (even one made at the very same head) can never apply
-  sealedMode: { scope: 'chat', type: 'text', max: 48, pattern: SEALED_MODE, merge: 'newest' },
 };
 
 /** The reserved key of a personal record (where a chat id would go). WHY `rec:` and not a chat-looking id: a chat id is `<runtime>:<id>`; this prefix never is one, so no chat can ever be mistaken for a record or the reverse. */
@@ -113,6 +108,5 @@ export function readSettingValue(field: string, value: unknown): SettingValue {
   const clean = cleanSettingText(value, spec);
   if (!clean.trim() && !spec.allowEmpty) throw new MeshCryptoError('malformed', 'setting: empty');
   if (spec.oneOf && !spec.oneOf.includes(clean)) throw new MeshCryptoError('malformed', 'setting: not an allowed value');
-  if (spec.pattern && !spec.pattern.test(clean)) throw new MeshCryptoError('malformed', 'setting: wrong shape');
   return clean;
 }

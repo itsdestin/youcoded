@@ -787,7 +787,7 @@ export class SessionRecords {
 
   /**
    * A send has passed its entry check and is being taken (a queued send still does its disk work and answers later). Returns the call that says it is over. WHY (run 19): a move that looked at "is anything on its way in" in
-   * that gap saw nothing, wrote its seal and ended the session; the message was then accepted by a session that no longer existed.
+   * that gap saw nothing, handed the chat over and ended the session; the message was then accepted by a session that no longer existed.
    */
   beginSend(sessionId: string): () => void {
     const rec = this.records.get(sessionId); if (!rec) return () => undefined;
