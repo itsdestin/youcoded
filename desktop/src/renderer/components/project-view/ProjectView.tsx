@@ -923,6 +923,8 @@ export function ProjectView(props: ProjectViewProps) {
             name={shown}
             kind={kind}
             // The GitHub page of this project's backup.
+            // a project kept in step between devices only has no GitHub backup to speak of
+            devicesOnly={!!space && 'mesh' in space}
             githubUrl={space?.remote && /^https:\/\/github\.com\//.test(space.remote) ? space.remote.replace(/\.git$/, '') : null}
             error={removeError}
             onConfirm={(alsoDelete) => void confirmDelete(alsoDelete)}
