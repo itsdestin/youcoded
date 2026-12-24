@@ -442,3 +442,39 @@ describe('a file still coming while the chat is asked to move', () => {
     }, 300_000);
   });
 });
+
+describe('a chat closed by its person, and asked for again later', () => {
+  it('taken, taken back, closed there, that computer switched off: the next press brings it, not silence', async () => {
+    await world();
+    const { chat } = await chatOnA({ action: 'continue here', kind: 'claude-code', model: 'here', project: 'here', said: true });
+    let n = 0;
+    const bring = (d: string) => on(d, () => new MeshDevicesUi(dev[d].svc).continueHere({ chatId: chat, press: `press-${++n}` }));
+    expect((await bring('B')).ok).toBe(true);
+    apps.B.live.delete(chat);
+    await W.inSync(60_000);
+    expect((await bring('A')).ok).toBe(true);
+    apps.A.live.delete(chat);
+    await on('A', () => dev.A.svc.userClosedChat(chat, 'open-1'));
+    await W.inSync(60_000);
+    dev.A.carrier.setOnline(false); await W.elapse(60_000, 1_000);
+    expect(await bring('B')).toMatchObject({ ok: true });
+    expect(await bring('B')).toMatchObject({ ok: true });
+  }, 300_000);
+  it('a close on the other computer ends a press that is still waiting, with words', async () => {
+    await world();
+    const { chat } = await chatOnA({ action: 'continue here', kind: 'claude-code', model: 'here', project: 'here', said: true });
+    disk.ms = 20_000;
+    const shot = path.join(dev.A.dir, 'shot.png'); fs.writeFileSync(shot, Buffer.from([1, 2, 3, 4]));
+    await on('A', () => dev.A.svc.keepAttachments(chat, [shot]));
+    try {
+      let closed = false;
+      W.clock.setTimeout(() => { closed = true; apps.A.live.delete(chat); void onDevice('A', () => dev.A.svc.userClosedChat(chat, 'open-1')); }, 2_000);
+      let r = await on('B', () => new MeshDevicesUi(dev.B.svc).continueHere({ chatId: chat, press: 'press-far' }));
+      for (let i = 0; i < 40 && !r.ok && r.failure.reason === 'chat-arriving'; i++) { await W.elapse(2_000, 500); r = await on('B', () => new MeshDevicesUi(dev.B.svc).continueHere({ chatId: chat, press: 'press-far' })); }
+      expect(closed).toBe(true);
+      expect(r).toMatchObject({ ok: false, failure: { reason: 'error' } });
+      await W.elapse(400_000, 5_000);
+      expect([apps.A.live.has(chat), apps.B.live.has(chat), apps.B.starts.length]).toEqual([false, false, 0]);
+    } finally { resetDisk(); await W.elapse(100_000, 5_000); }
+  }, 600_000);
+});

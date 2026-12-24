@@ -6,6 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import { randomBytes } from 'crypto';
 import { wordsDoneFlag } from './waiting-words';
 import { newChatWish } from './watch/policy';
 import { openWatchRetrying } from './open-watch';
@@ -572,6 +573,10 @@ export class MeshDevicesUi {
       return this.moveEmptyHere(req, chatId, pick?.modelId ?? alias, pick?.providerId);
     }
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
+    // WHY registered before anything is looked at: a close learned from here on calls this press off (presses.ts)
+    const press = req.press ?? randomBytes(12).toString('hex');
+    svc.presses.of(chatId, press, true);
+    req = { ...req, press };
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
     const before = (await this.chatFacts())?.find((c) => c.chatId === chatId);
@@ -612,7 +617,8 @@ export class MeshDevicesUi {
       }
       // WHY checked: an answer can arrive before the hand-over it speaks of, and resuming without it would resume the older file
       if (!(await this.chatFacts())?.find((c) => c.chatId === chatId)?.isThisDevice) return fail('chat-arriving');
-    } else try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
+    } else try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, press }); } catch (e) {
+      const off = svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };
       const m = e instanceof Error ? e.message : '';
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below
       if (!m.startsWith('already-host')) {
@@ -629,8 +635,8 @@ export class MeshDevicesUi {
     if (svc.hostStatus(chatId)?.outcome === 'waiting') await svc.placeForPress(chatId);
     // the window starts the chat itself, so the wait for the files beside it is asked here
     if ((await svc.filesInPlace?.(chatId)) === false) return fail('chat-arriving');
-    // closed while it was on its way: the window must not start it
-    if (svc.closedSince?.(chatId, svc.pressBegan?.(chatId, req.press))) return { ok: false, failure: { reason: 'cancelled' } };
+    // cancelled or closed while it was on its way: nothing is started for it
+    const off = svc.presses.refusal(press); if (off) return { ok: false, failure: { reason: off } };
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).

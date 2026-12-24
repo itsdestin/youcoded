@@ -70,7 +70,7 @@ type Fault = typeof FAULTS[number] | 'answers-first' | 'slow-lines' | 'slow-news
 export type Step =
   // 'die': the chat's program ends by itself and its app starts it again, in the same tab (other devices may be watching it).
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
-  | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart' | 'die'; d: number; settle: boolean }
+  | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart' | 'die' | 'shut'; d: number; settle: boolean }
   | { k: 'move'; by: number; to: number; fault: Fault | null; settle: boolean }
   // two presses at the same moment: "Move to X" on the computer that runs the chat, and "Continue here" on `d` (X itself, or a third computer)
   | { k: 'both'; to: number; d: number; settle: boolean }
@@ -118,6 +118,13 @@ export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
   for (const s of out) if (s.k === 'move' && !s.fault && out2() < 0.2) s.fault = (['slow-exit', 'answers-first', 'slow-lines'] as const)[Math.floor(out2() * 3)];
   const out3 = rng(seed ^ 0x2b41);
   for (const s of out) if (s.k === 'move' && !s.fault && out3() < 0.25) s.fault = (['slow-news', 'slow-start', 'no-model'] as const)[Math.floor(out3() * 3)];
+  // (from its own numbers again) a chat taken, taken back, closed by its person there, that computer switched off, and asked for again: a close must not outlive the press it was about
+  const four = rng(seed ^ 0x3d71);
+  if (!focus && four() < 0.2) {
+    const a = Math.floor(four() * devices); const b = (a + 1 + Math.floor(four() * (devices - 1))) % devices;
+    const k = (kind: 'continue' | 'shut' | 'offline' | 'online', d: number): Step => ({ k: kind, d, settle: true });
+    out.splice(Math.floor(four() * (out.length + 1)), 0, k('continue', b), k('continue', a), k('shut', a), k('offline', a), k('continue', b), k('continue', b), k('online', a));
+  }
   // half the sequences have wrong clocks
   const skew = r() < 0.5 ? Array.from({ length: devices }, () => SKEWS[n(SKEWS.length)]) : undefined;
   const both = !focus && r() < 0.3 ? (['same', 'less', 'more'] as const)[n(3)] : undefined;
@@ -602,6 +609,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         if ((await hostOf(x)) !== x || onItsOwnCopy(x)) afterExit.add(r);
         return append(x, [...open, ...answer(x, r, 'end_turn')]);
       }
+      // the person's close: the program ends, and the other computers are told
+      case 'shut': if (app[d].open) { shut(d); await as(d, () => dev[d].svc.userClosedChat(CHAT, `shut-${newPress()}`)); } return;
       case 'close': if (app[d].open) { shut(d); await as(d, () => dev[d].svc.chatFeedPoke()); } return;
       case 'open': {
         if (app[d].open || (await hostOf(d)) !== d) return;
@@ -619,7 +628,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const had = new Set<string>();
         for (const x of live().filter((y) => online(y))) for (const m of marksOf(await mainOf(x))) if (written.find((w) => w.id === m)?.on === x) had.add(m);
         const r = await drive(d, `Continue here on ${d}`, async () => {
-          const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT });
+          const res = await new MeshDevicesUi(dev[d].svc).continueHere({ chatId: CHAT, press: newPress() });
           // the window then resumes the chat where the answer says (a copy left open from pairing is replaced)
           if (res.ok && !res.started && (!app[d].open || extra.has(d) || held(d))) { const f = await record(d, res.sessionId); if (f) await resume(d, f); }
           return res;
@@ -627,6 +636,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r).slice(0, 120)}`);
         const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
         lastPress = r as typeof lastPress;
+        // nobody pressed Cancel in these sequences, so no press may end without a word
+        if (!(r instanceof Error) && (r as { failure?: { reason: string } }).failure?.reason === 'cancelled') breaksNow('silent-press', `"Continue here" on ${d} was answered "cancelled"`);
         if (!(r instanceof Error) && !ok) unnamed(`"Continue here" on ${d}`, (r as { failure?: { reason: string } }).failure?.reason, live().find((x) => app[x].fault === 'old-stuck'));
         // two "Continue here"s by devices that did not know of each other: either may win
         // (and a later press by a device that knew of only one of the two beats neither for certain: nothing is claimed until everyone has agreed again)

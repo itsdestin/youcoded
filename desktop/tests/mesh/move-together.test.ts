@@ -209,7 +209,7 @@ describe('a slow disk on the device a chat moves to', () => {
     await onDevice('A', () => w.dev.A.svc.keepAttachments(c, [at]));
     w.needs.set(c, new Map([[at, bytes]])); await say(w, 'A', c, '«2»', at); fs.rmSync(up, { recursive: true });
     await W.inSync(60_000);
-        return { w, c, move: () => w.wait('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c)) };
+        return { w, c, move: () => w.wait('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, undefined, { press: 'one-press' })) };
   };
   it('a short wait: one press moves it, and it starts with the file attached to it', async () => {
     const { w, c, move } = await moveWithFile(20_000);
@@ -235,7 +235,8 @@ describe('a slow disk on the device a chat moves to', () => {
     await onDevice(on, () => w.dev[on].svc.userClosedChat(c, 'open-1'));
     await W.until(() => answer !== undefined, 'answered', 600_000, 1_000); await moving;
     await W.elapse(120_000, 2_000);
-    expect([answer, NAMES.filter((x) => w.run[x].has(c))]).toEqual([{ ok: false, reason: 'cancelled' }, []]);
+    // closed on the pressing computer: the person's own act needs no words. Closed elsewhere: the press says it did not work
+    expect([answer, NAMES.filter((x) => w.run[x].has(c))]).toEqual([{ ok: false, reason: on === 'A' ? 'cancelled' : 'error' }, []]);
     expect(await hostsSeen(w, c)).toEqual(['A', 'A', 'A']);
   }, 300_000);
   it('a long one: "still arriving" with the chat left where it was, and it moves once the file is there', async () => {

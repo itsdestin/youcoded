@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../../src/main/mesh/devices-ui';
 import { projectFolderIsHere } from '../../../src/main/mesh/project-here';
 import { CHAT, jobRig } from './fetch-rig';
+import { Presses } from '../../../src/main/mesh/presses';
 
 describe('Continue here after the project was copied', () => {
   it('is refused as project-missing before, and succeeds as a normal continue (not talk-only) after, resuming at the copied place', async () => {
@@ -13,7 +14,7 @@ describe('Continue here after the project was copied', () => {
     const takeOver = vi.fn(async () => 'entry'); const startChatHere = vi.fn(async () => true);
     const row = { chatId: CHAT, runtime: 'native', title: 'T', project: r.folderA, model: null, lastUsedMs: 1, hostDevice: 'bb'.repeat(16), hostDeviceName: 'Desktop', behindBy: 0, waiting: 0, versions: [{ version: 'v1', writer: 'bb'.repeat(16), writerName: 'Desktop', mine: false, lines: 1, conversationLines: 1, replyEnds: 1, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 1, heldBy: ['bb'.repeat(16)] }], state: 'ok', lines: 1, deleted: false, logicalVersions: [] };
     const svc = {
-      inSet: () => true, removedHere: () => false, roster: { activeDevices: () => [{ deviceId: Buffer.from('aa'.repeat(16), 'hex'), name: 'Laptop' }, { deviceId: Buffer.from('bb'.repeat(16), 'hex'), name: 'Desktop' }] },
+      presses: new Presses(), inSet: () => true, removedHere: () => false, roster: { activeDevices: () => [{ deviceId: Buffer.from('aa'.repeat(16), 'hex'), name: 'Laptop' }, { deviceId: Buffer.from('bb'.repeat(16), 'hex'), name: 'Desktop' }] },
       devicesOnline: async () => [] /* the other device is off: this one takes the chat over */, status: () => ({ deviceId: 'aa'.repeat(16) }), chats: async () => [row], chatList: async () => [row], leftoverSessionsOf: () => [], hideableLeftoversOf: async () => [], placedSessionOf: () => null, hasChatFile: () => true, startChatHere, talkOnlyPreflight: async () => null, moveChatTo: async () => ({ ok: true }),
       takeOver, hostStatus: () => ({ outcome: 'placed' }), bindingHere: async () => ({ state: 'unknown' }),
       projectIsHereFor: async (x: string) => here(await r.ids.resolve(x)), localProjectFolder: (x: string) => r.ids.resolve(x), projectAnswered: async () => false, noteProjectAnswered: async () => undefined, projectNeedsSync: async () => false,
