@@ -2,8 +2,9 @@
 // The hero's management actions collapse into a cog menu; only "New conversation" stays visible. These
 // keep every action reachable. The path/repo links show at every width and are covered separately.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { ProjectHero } from './ProjectHero';
+import { resetSyncProblems } from '../../state/sync-problems';
 import { getByHint, queryByHint } from '../../../../tests/helpers/hint-queries';
 
 // The card asks the screen's capabilities whether it can open a folder in the file manager.
@@ -410,5 +411,21 @@ describe('ProjectHero when a save is refused', () => {
     await vi.waitFor(() => expect(synced.props.onRenamed).toHaveBeenCalledTimes(1));
     expect(t.got).toEqual([]);
     t.off();
+  });
+});
+
+// A project with no chats has no Resume row, so its "Sync problem" mark is shown here too.
+describe('ProjectHero sync problem mark', () => {
+  it('marks a project whose sync needs a person, and opens the list; no mark otherwise', async () => {
+    resetSyncProblems();
+    (window as any).claude.mesh = { syncProblems: async () => ({ ok: true, canResetup: false, projects: [{ project: 'p', name: 'proj', folder: '/home/d/proj', items: [{ reason: 'not-started', at: 1 }], chatIds: [] }] }) };
+    const first = renderHero({ project: { path: '/home/d/other', name: 'other' } });
+    await act(async () => {});
+    expect(screen.queryByText('Sync problem')).toBeNull();
+    first.unmount();
+    renderHero();
+    fireEvent.click(await screen.findByText('Sync problem'));
+    expect(screen.getByText("This project's sync needs a look.")).toBeTruthy();
+    resetSyncProblems();
   });
 });

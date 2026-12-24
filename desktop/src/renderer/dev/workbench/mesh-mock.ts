@@ -279,6 +279,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
       if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-over-limit', path: `big-${i}.mov`, at }], chatIds: [] })) };
       if (v === 'stopped') return { ok: true as const, canResetup: true, projects: [{ project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }], chatIds: [] }] };
       if (v === 'diverged') return { ok: true as const, canResetup: true, projects: [{ project: 'pd', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'diverged', device: 'phone', at }], chatIds: [] }] };
+      // `here` = the practice workspace's own project, for the mark in Projects
+      if (v === 'here') return { ok: true as const, canResetup: true, projects: [{ project: 'ph', name: 'youcoded', folder: '/home/destin/youcoded-dev/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }], chatIds: [] }] };
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
       return { ok: true as const, canResetup: true, projects: [
         { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }], chatIds: [] },
