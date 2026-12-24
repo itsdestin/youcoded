@@ -33,6 +33,8 @@ export interface WatchStateEvent {
   /** The chat's host device (hex id) and its version id (hex): what a "hosted on <device>" chip and a re-point need. */
   hostDevice: string;
   version: string;
+  /** The chat watched: what this device's copy of its files is asked for. */
+  chatId?: string;
   state: ProxyState;
   /** Destin, watching deck W-13, 2026-12-07: full parity. Send ids the host confirmed AFTER this device had given up waiting (a slow answer): the text that was put back in the box for them is already delivered. Absent on every ordinary state change. */
   lateDelivered?: string[];
@@ -582,7 +584,7 @@ if (r.state === 'sent') {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(phoneCannotRun(process.platform, meshKindOf(e.info.provider)) ? { stays: true as const } : {}), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, ...(e.info.chatId ? { chatId: e.info.chatId } : {}), state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(phoneCannotRun(process.platform, meshKindOf(e.info.provider)) ? { stays: true as const } : {}), ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
   private onStatus(e: Entry, s: unknown): void {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
     // WHY: the device running the chat bumps `metaRev` when its pin / complete / tags / note change; the window's Session details reads them again (it listens for this same event a local change sends).

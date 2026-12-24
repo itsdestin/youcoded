@@ -18,6 +18,7 @@ export interface WatchState {
   sessionId: string;
   hostDevice: string;
   version: string;
+  chatId?: string;
   /** 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed' (mesh/watch/proxy.ts ProxyState) */
   state: string;
   /** Destin, watching deck W-13, 2026-12-07: full parity. ONE-OFF, never stored: send ids the host confirmed AFTER this device gave up waiting (read with `onLateDelivered`). */
@@ -54,7 +55,7 @@ export function applyWatchState(incoming: WatchState): void {
   if (refused) for (const cb of [...refusedSubs]) cb(e.sessionId, refused);
   const had = by.get(e.sessionId);
   if (e.state === 'closed') { if (by.delete(e.sessionId)) emit(); return; }
-  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
+  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && had.chatId === e.chatId && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
   by.set(e.sessionId, e);
   emit();
 }

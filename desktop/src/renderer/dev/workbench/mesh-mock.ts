@@ -187,6 +187,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
   let pending = noticesFor(variant);
   return {
     state: async () => s,
+    watchedFiles: async () => ({ ok: false as const }),
     projectFiles: async (req: { folder: string }) => ({ ok: true as const, root: req.folder, files: bigNow ? [bigNow] : [] }),
     // WHY a fixed picture for `get`: a screen that opens the file must still show the arrow
     getProjectFile: async () => { if (bigNow && big !== 'get') bigNow = bigRow('downloading', bigNow.done); return { ok: !!bigNow }; },
