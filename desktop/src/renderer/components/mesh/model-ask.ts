@@ -31,7 +31,7 @@ async function askingForModel(key: string, press: string | undefined, chatId: st
     return r;
   };
   let r = await call(pick);
-  if (fallback && r && !r.ok && r.failure.reason === 'model-missing') r = await call(pick = fallback);
+  if (fallback && r && !r.ok && r.failure.reason === 'model-missing') { pick = fallback; r = await call(fallback); }
   if (!r || r.ok || r.failure.reason !== 'model-missing' || !show) return done(r);
   const claude = r.failure.detail === 'claude-code';
   // (a Claude Code chat refused for its model in any other way has nothing to choose from here)
@@ -39,7 +39,8 @@ async function askingForModel(key: string, press: string | undefined, chatId: st
   const open = show;
   const chosen = await new Promise<ModelPick | null>((resolve) => open((p) => { open(null); resolve(p); }, claude));
   if (!chosen) return done({ ok: false, failure: { reason: 'cancelled' } });
-  return done(await call(pick = chosen));
+  pick = chosen;
+  return done(await call(chosen));
 }
 
 export function continueHereAsking(req: Request): Promise<MeshContinueResult> {
