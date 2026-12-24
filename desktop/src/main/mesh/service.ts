@@ -166,7 +166,7 @@ export interface MeshServiceOptions {
   /** Is the older sync syncing two ways right now? Absent: assumed yes (a folder with its history is never taken over). */
   oldSyncTwoWay?: () => boolean | Promise<boolean>;
   /** The project folders the older sync lists: `on` = shown as synced, `off` = the person stopped or removed them. Read after the switch to carry the same choice on here. */
-  syncedProjects?: () => Promise<{ on: string[]; off: string[]; all?: string[]; unsure?: boolean }>;
+  syncedProjects?: () => Promise<{ on: string[]; off: string[]; all?: string[]; unsure?: boolean; /** folders whose own record cannot be read */ damaged?: string[] }>;
   /** Test seam: timings of the folder watch that starts a round after a local save (defaults: 1 s quiet, 4 s ceiling). */
   projectWatch?: { debounceMs?: number; maxWaitMs?: number; budget?: number; pollMs?: number };
   userData: string;
@@ -2904,9 +2904,22 @@ export class MeshService {
     await fs.promises.mkdir(path.join(hidden, 'mesh-files'));
     await writeFileDurable(path.join(hidden, 'mesh-files', 'owner'), mark);
   }
+  /** A project whose own record cannot be read says so, until it can. */
+  readonly #damaged = new Map<string, string>();
+  private async markDamaged(folders: string[]): Promise<void> {
+    const now = new Map<string, string>();
+    for (const folder of folders) { const id = await readMeshMarkerId(folder); if (id) now.set(id, await realOrResolved(folder)); }
+    for (const [id, folder] of this.#damaged) if (!now.has(id)) { this.#damaged.delete(id); this.#unsynced.delete(id); this.heldAt(folder)?.project.clearAttention('record-damaged'); this.#tellAttention(); }
+    for (const [id, folder] of now) {
+      const held = this.heldAt(folder);
+      if (held) held.project.noteAttention('record-damaged');
+      else if (!this.#unsynced.has(id)) { this.#unsynced.set(id, folder); this.#tellAttention(); }
+      this.#damaged.set(id, folder);
+    }
+  }
   private async reconcileNow(): Promise<void> {
     if (!this.#files || !this.#projectIds || !this.o.syncedProjects || (await (this.o.oldSyncTwoWay?.() ?? true))) return;
-    const { on, off, all = [], unsure } = await this.o.syncedProjects();
+    const { on, off, all = [], unsure, damaged = [] } = await this.o.syncedProjects();
     // WHY not while a "stopped" record cannot be read: a stopped project must never come back by itself
     if (!unsure) await this.restoreUnlisted(this.#projectIds, [...on, ...all], off);
     // the record names its folder, so a stop goes on showing after a restart
@@ -2919,8 +2932,11 @@ export class MeshService {
     const stopped = [...off];
     for (const [id, at] of await this.#projectIds.all()) if (!INTERNAL_PROJECT_IDS.has(id) && (await this.settingsOf(stopKey(id))).stopped === true) stopped.push(at);
     for (const folder of stopped) await this.stopHere(folder);
+    await this.markDamaged(damaged);
     for (const folder of on) {
       if (this.heldAt(await realOrResolved(folder)) || !(await projectFolderIsHere(folder))) continue;
+      // WHY: while a "stopped" record cannot be read, nothing starts that was not already syncing (a project this device syncs is still on its own list; a stopped one is not)
+      if (unsure && !(await this.#projectIds.lookup(await realOrResolved(folder)))) continue;
       // WHY: a stopped project moved by hand to a listed place would be set aside and shared again at every look
       const marked = await readMeshMarkerId(folder);
       if (marked && (await this.readStop(marked))?.removed) continue;

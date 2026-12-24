@@ -16,7 +16,7 @@ import { getGithubClient, GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { makeRepoVisibilityChecker } from './repo-visibility';
 import type { LeaseResult, SyncHubEvent } from '../sync-hub-socket';
 import { mapLimit } from '../map-limit';
-import { readProjectRegistry, projectRecordsReadable, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
+import { readProjectRegistry, projectRecordsReadable, repairProjectRecords, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, isMeshRoot, meshRootPaths, meshStoppedPaths, hasMeshMarker } from '../mesh/files/mesh-roots';
@@ -778,7 +778,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean): Promise<boolean>; removed?(folder: string): Promise<boolean> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
@@ -786,14 +786,15 @@ export function setDeviceSyncProjects(d: DeviceSyncProjects | null): void { devi
 function tellDeviceSync(): void { void deviceSync?.reconcile().catch(deviceSyncFailed); }
 /** The project folders for device sync. `off` = the person pressed Stop syncing or Remove (a record says so; no record is never "off"). `on` only for a device that had GitHub sync turned on.
  *  `all` = every project folder. WHY not spaces(): it leaves out folders the Mesh holds, a set that changes while the records are read, and a project that started in between was taken for stopped. */
-export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[]; all: string[]; unsure: boolean }> {
+export async function syncedProjectFolders(): Promise<{ on: string[]; off: string[]; all: string[]; unsure: boolean; damaged?: string[] }> {
   if (!roots) return { on: [], off: [], all: [], unsure: true };
+  const damagedNames = await repairProjectRecords(roots.personalRoot, repoNameFor, async (name) => (await deviceSync?.stoppedByName?.(name)) === true);
   const unsure = !(await projectRecordsReadable(roots.personalRoot));
   const registry = await readProjectRegistry(roots.personalRoot);
   const stopped = new Set(registry.filter((e) => e.state === 'stopped').map((e) => e.name));
   const projects = roots.listProjects();
   const all = projects.map((p) => p.path);
-  return { on: githubSyncConfigured() ? projects.filter((p) => !stopped.has(p.name)).map((p) => p.path) : [], off: projects.filter((p) => stopped.has(p.name)).map((p) => p.path), all, unsure };
+  return { on: githubSyncConfigured() ? projects.filter((p) => !stopped.has(p.name)).map((p) => p.path) : [], off: projects.filter((p) => stopped.has(p.name)).map((p) => p.path), all, unsure, damaged: projects.filter((p) => damagedNames.includes(p.name)).map((p) => p.path) };
 }
 /** A folder taken off the saved list must not go on syncing where nothing shows it. YouCoded's own projects are removed by syncSpacesRemoveProject, by name. Throws, so a folder that could not be stopped stays listed. */
 export async function syncSpacesFolderRemoved(folder: string): Promise<void> {
