@@ -476,6 +476,19 @@ describe('remote-shim — client:ready', () => {
       delete (globalThis as any).__ycCheckPageVersion;
     });
 
+    // A phone whose network is still waking opens its kept page before it can ask the computer anything.
+    it.each([[undefined, 1], [true, 0]])('on a first connection the page version is asked only if the page got no answer (answered: %s)', async (answered, times) => {
+      const checkVersion = Object.assign(vi.fn(), { answered });
+      (globalThis as any).__ycCheckPageVersion = checkVersion;
+      try {
+        const p = shim.connect('dev-1:secret', true);
+        FakeWebSocket.instances[0].open();
+        FakeWebSocket.instances[0].receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop' });
+        await p;
+        expect(checkVersion).toHaveBeenCalledTimes(times);
+      } finally { delete (globalThis as any).__ycCheckPageVersion; }
+    });
+
     // A computer that said `pipelined` gets the list and conversation requests with the sign-in, saving
     // round trips on reopen.
     it('a browser page asks for the list and its last conversation with the sign-in, and the app reuses the answers', async () => {

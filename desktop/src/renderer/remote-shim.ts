@@ -1194,9 +1194,10 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           flushSendQueue();
           // A different host's positions mean nothing: forget them BEFORE anything asks for a fill.
           readyReconnect = hasConnectedBefore && lastReadyHost === getWsUrl();
-          // index.html: reload if the computer updated. Never over unsaved edits (a parked draft would be lost);
-          // the next reconnect asks again.
-          if (readyReconnect && !unsavedEditsNow().length) (window as any).__ycCheckPageVersion?.();
+          // index.html: reload if the computer updated. A first connection asks only if the page's own check, made while
+          // the network was still waking, got no answer. Never over unsaved edits (a parked draft would be lost).
+          const checkPage = (window as any).__ycCheckPageVersion;
+          if (checkPage && (readyReconnect || !checkPage.answered) && !unsavedEditsNow().length) checkPage();
           pieceParts.clear(); // a half-arrived answer from the last connection never completes
           openedHere.clear(); // every conversation is opened again on this connection
           ptyEarly.clear();
