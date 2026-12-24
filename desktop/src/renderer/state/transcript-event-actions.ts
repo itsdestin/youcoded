@@ -64,6 +64,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         uuid,
         text: ev.data.text,
         timestamp,
+        ...(ev.data.sendId ? { sendId: ev.data.sendId } : {}),
         // A slash command starts no turn.
         slashCommand: ev.data.slashCommand,
         ...(files?.length ? { attachedFiles: files } : {}),
