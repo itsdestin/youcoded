@@ -26,7 +26,7 @@ function visibleText(s: string): string {
 
 /** Whether a recorded user line is the message a pending bubble drew. Attachment paths and
  *  Claude Code's `[Image #N]` placeholders are set aside, or the bubble never confirms. */
-function sameUserMessage(message: { content: string; attachments?: string[] }, recorded: string): boolean {
+export function sameUserMessage(message: { content: string; attachments?: string[] }, recorded: string): boolean {
   if (message.content === recorded) return true;
   // Spacing is ignored: Claude Code can record it changed (see docs/chat-reducer.md).
   if (visibleText(message.content) === visibleText(recorded)) return true;

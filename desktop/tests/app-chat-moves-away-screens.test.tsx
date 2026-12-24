@@ -3,7 +3,7 @@
 // computer, or running its own backend). Real pieces: the watched-chat list, the phone server's frames, the phone's
 // own window shim and the App drawing them. Stood in: the other device's answer, and the events ipc-handlers.ts fires.
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
-import { act, cleanup } from '@testing-library/react';
+import { act, cleanup, fireEvent } from '@testing-library/react';
 import { EventEmitter } from 'events';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -38,6 +38,7 @@ let shim: any;
 /** Set once the chat runs on this computer: what it then answers for it. */
 let here: string[] | null = null;
 const destroys: unknown[][] = [];
+let refill: ((id: string) => void) | null = null;
 /** The computer's end of the same connection. */
 let hostSide: any;
 const offs: Array<[string, unknown]> = [];
@@ -74,6 +75,14 @@ function otherDevice(hostSessionId: string, said: string[]) {
   let sink: any = null; let filled = false; // like the real watch: the fill is handed out once, not to a later subscriber
   return {
     version: 'v-there', hostDevice: 'DESKTOP', state: 'live', close: () => {},
+    queueAction: async (a: any) => ({ state: 'sent', callId: 'c', result: a.kind === 'identity' ? { status: 'identity', identity: { queueId: 'q', sendEpoch: 'e' } } : { status: 'queued', identity: { queueId: 'q', sendEpoch: 'e' }, itemId: 'i', sendId: a.payload?.sendId } }),
+    nativeSend: async () => ({ state: 'sent', callId: 'c', result: { status: 'sent' } }),
+    /** The chat starts again on its device under another session id (its program died and was started again), with `lines` on record. */
+    restart(id: string, lines: Array<[type: string, text: string]>) {
+      const page = { events: lines.map(([type, text], i) => ({ type, sessionId: id, uuid: `r${i}`, timestamp: Date.now() + i, data: { text } })), cursor: null, hasMore: false };
+      sink?.onOpen({ ...reply, epoch: 'again', page, hostSessionId: id });
+      sink?.onPush({ type: 'transcript:event', payload: { type: 'assistant-text', sessionId: id, uuid: 'after', timestamp: Date.now() + 99, data: { text: 'AFTER THE RESTART words' } } });
+    },
     subscribe(s: any) { sink = s; if (!filled) { filled = true; queueMicrotask(() => s.onOpen?.(reply)); } return () => { sink = null; }; },
     say(text: string) { sink?.onPush({ type: 'transcript:event', payload: { type: 'user-message', sessionId: hostSessionId, uuid: text, timestamp: 500, data: { text } } }); },
   };
@@ -97,6 +106,7 @@ function computer(screen: Screen) {
     defaultWindowId: () => (own ? PHONE_VIEW : WINDOW),
     toWindow: (id, channel, args) => {
       if (id === PHONE_VIEW) server.sendToPhoneViews(phoneMessages(channel, args), args, fills);
+      else if (screen === 'computer' && channel === 'session:refill') refill?.(args[0] as string);
       else if (screen === 'computer') fireBridge(WINDOW_EVENTS[channel] ?? channel, ...args);
     },
   });
@@ -114,7 +124,9 @@ async function mount(screen: Screen): Promise<void> {
     beforeMount: (claude) => {
       const session = claude.session;
       claude.session = new Proxy({}, { get: (_t, k: string) => {
+        if (k === 'onRefill' && screen === 'computer') return (cb: (id: string) => void) => { refill = cb; return () => { refill = null; }; };
         if (k === 'onWatchState' || k === 'onRefill') return shim.session[k];
+        if (k === 'queue') return { action: (id: string, a: any) => (chats.owns(id) ? chats.queueAction(id, a) : session.queue.action(id, a)) };
         if (k === 'open') return (req: { sessionId: string }) => {
           if (here && !chats.owns(req.sessionId)) return Promise.resolve({ ok: true, epoch: 'mine', headSeq: 0, resume: 'page', before: [], after: [], facts: { working: false, attention: 'ok' }, page: { events: here.map((text, i) => ({ type: 'user-message', sessionId: req.sessionId, uuid: `h${i}`, timestamp: 900 + i, data: { text } })), cursor: null, hasMore: false } });
           if (!chats.owns(req.sessionId)) return session.open(req);
@@ -230,4 +242,27 @@ describe('the chat on screen starts running on another device', () => {
     const another = await findChannel('session:list')!.handler(undefined, { door: 'remote', peer: true } as never) as unknown[];
     expect(another).toEqual([]);
   });
+  for (const screen of ['computer', 'paired phone', 'own backend'] as const) {
+    it(`${screen}: the watched chat is started again under another session id while a sent message waits: same tab, the reply shows, nothing is offered again`, async () => {
+      await mount(screen);
+      const old = app.sessionIds[0];
+      await app.switchTo(old);
+      if (screen !== 'computer') becomePhone();
+      await say(old, 'BASE words');
+      const there = await movesAway(screen, old, 'host-session-9', 'claude', ['BASE words']);
+      await act(async () => {
+        fireEvent.change(box()!, { target: { value: 'TYPED words' } });
+        fireEvent.keyDown(box()!, { key: 'Enter' });
+      });
+      await app.wait(1000);
+      await act(async () => { there.restart('host-session-10', [['user-message', 'BASE words'], ['user-message', 'TYPED words'], ['assistant-text', 'THE ANSWER words']]); });
+      await app.wait(120_000);
+      expect(lastVisible.get('host-session-9'), 'the same tab is still the chat on screen').toBe(true);
+      expect(shown()).toContain('THE ANSWER words');
+      expect(shown()).toContain('AFTER THE RESTART words');
+      expect(shown()).not.toContain('Not sure this was sent');
+      expect(shown().split('TYPED words').length - 1, 'the message is shown once').toBe(1);
+      expect(box()!.value).toBe('');
+    });
+  }
 });

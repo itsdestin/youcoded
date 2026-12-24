@@ -14,7 +14,7 @@ export type ConversationQueueAction =
 export type ConversationQueueReply =
   | { status: 'unavailable' }
   | { status: 'identity'; identity: ConversationQueueIdentity }
-  | { status: 'queued'; identity: ConversationQueueIdentity; itemId: string; sendId: string }
+  | { status: 'queued'; identity: ConversationQueueIdentity; itemId: string; sendId: string; /** watching only: the running device had already taken this message */ duplicate?: true }
   | { status: 'reserved'; item: QueueItem }
   | { status: 'lookup'; identity: ConversationQueueIdentity; found: boolean }
   | { status: 'done'; /** Dismiss: the words to put back in the dismissing screen's empty message box. */ restore?: { text: string; attachments: string[] } }

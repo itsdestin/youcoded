@@ -95,7 +95,7 @@ export function bridgeMethods(wire: BridgeWire) {
       // Only `userClose` tells the person's other devices; the rest are plain local teardowns (SessionEnd).
       destroy: (sessionId: string, what: SessionEnd) => {
         const w = what as { userClose?: boolean; only?: 'view' | 'running' } | undefined; // tolerant at run time: the type is what makes a caller choose
-        return call('session:destroy', { sessionId, userClose: w?.userClose === true, ...(w?.only ? { only: w.only } : {}) });
+        return call('session:destroy', { sessionId, userClose: w?.userClose === true, only: w?.only });
       },
       // One device at a time answers a menu; the lock lives in main (menu-answer-lock.ts), shared with the remote host.
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => call('session:menu-lock', { sessionId, holder, action }),
