@@ -308,6 +308,16 @@ describe('Resume for a chat whose device is off', () => {
     expect(onResume.mock.calls[0][0]).toBe('moved');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
+  it('the model in the box goes through the popup to the chat, and nobody is asked again', async () => {
+    const { onResume, mesh } = mount([row('a', 'off own', { deviceOnline: false, chatId: 'native:a', runtime: 'native' }, { provider: 'native', lastUsedModel: { modelId: 'm', providerType: 'openai-compatible', providerLabel: 'Mine' } })]);
+    (window as any).claude.providers = { list: vi.fn().mockResolvedValue([{ id: 'p', type: 'openai-compatible', label: 'Mine', enabled: true }]), catalog: vi.fn().mockResolvedValue([{ id: 'm', providerId: 'p', label: 'm' }]) };
+    await open('off own');
+    await waitFor(async () => expect(await resumeButton()).toBeEnabled());
+    fireEvent.click(await resumeButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ chatId: 'native:a', binding: { providerId: 'p', modelId: 'm' } }));
+    await waitFor(() => expect(onResume.mock.calls[0]?.[7]).toEqual({ providerId: 'p', modelId: 'm' }));
+  });
   it('a device with no Claude sign-in is stopped with the sign-in offer, and the chat is not taken over', async () => {
     const { onResume, mesh } = mount([row('a', 'off one', { deviceOnline: false })], {
       state: vi.fn().mockResolvedValue({ devices: [{ id: 'me', isThis: true }] }),

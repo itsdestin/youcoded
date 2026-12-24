@@ -5,7 +5,7 @@ import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatB
 import { resumeHere } from './MoveChat';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
 import { ResumeModelDialog } from '../ResumeModelDialog';
-import { continueHereAsking, setModelChooser, type ModelPick } from './model-ask';
+import { continueHereAsking, holdPick, setModelChooser, type ModelPick } from './model-ask';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { confirmStarted } from './confirm-started';
 import { continueWhenArrived } from './continue-wait';
@@ -67,5 +67,5 @@ export default function ContinueAsk() {
     setAsked(null);
     await restart(sessionId, chat.chatId, r);
   };
-  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(); }} onClose={() => { press.current.stopped = true; setAsked(null); }} />;
+  return <MeshPromptDialog prompt={prompt} onContinue={() => { void go(); }} onClose={() => { press.current.stopped = true; holdPick(chat.chatId, null); setAsked(null); }} />;
 }

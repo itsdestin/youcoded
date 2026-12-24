@@ -7,7 +7,7 @@
 //     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
-import { continueHereAsking } from './model-ask';
+import { carryPick, continueHereAsking, holdPick } from './model-ask';
 import { StatusStrip } from '../ui/StatusStrip';
 import { continueWhenArrived } from './continue-wait';
 import { SameProjectCard } from './SameProjectCard';
@@ -148,7 +148,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
 
   const [waiting, setWaiting] = useState(false);
   const stopWaiting = useRef(false);
-  const leave = useCallback(() => { stopWaiting.current = true; setWaiting(false); setBusy(false); onClose(); }, [onClose]);
+  const leave = useCallback(() => { stopWaiting.current = true; setWaiting(false); setBusy(false); const key = target?.chatId ?? target?.version; if (key) holdPick(key, null); onClose(); }, [onClose, target]);
   const continueOnce = useCallback(async (): Promise<MeshContinueResult> => {
     const b = window.claude?.mesh;
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
@@ -179,6 +179,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     setBusy(true); setError(undefined);
     // WHY the chat id comes from the facts (review M1): a popup opened from a watch strip names only a version
     const chat = facts.facts.chat;
+    if (target.version) carryPick(target.version, chat);
     const started = await startCopy(chat, facts.facts, existing);
     if (!started.ok) { if (alive.current) { setBusy(false); setError(started.failure); } return; }
     // WHY (live run 9): the holder can refuse right after the engine accepted the job (its refusal can even arrive before the answer to "start"); a refusal already known is shown here, in the card, with its approved sentence, and nothing else is changed (no chat is opened)

@@ -2124,6 +2124,15 @@ export class MeshService {
     return !!model && !(await app.claudeModelHere(model, await this.localProjectFolder(row.project)));
   }
 
+  /** Puts back what was saved for this chat's model, for a resume that ends without the chat running. */
+  async choiceUndo(chat: string): Promise<() => Promise<void>> {
+    const model = await this.#modelChoices.get(chat); const provider = await this.#providers.get(chat);
+    return async () => {
+      if (model) await this.#modelChoices.set(chat, model); else await this.#modelChoices.clear(chat);
+      if (provider) await this.#providers.set(chat, provider); else { await this.#providers.clear(chat); this.#providerNoted.delete(chat); }
+    };
+  }
+
   /** The person picked a model for this chat here (this device lacks the chat's own): every later start on this device uses it. */
   async chooseModel(chat: string, pick: { providerId?: string; modelId: string }): Promise<void> {
     await this.#modelChoices.set(chat, pick.modelId);
