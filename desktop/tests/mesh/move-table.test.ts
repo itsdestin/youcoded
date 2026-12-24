@@ -88,7 +88,7 @@ function appOn(d: string): App {
 async function world(): Promise<void> {
   tagDevices(); places.clear();
   W = serviceWorld(['A', 'B']);
-  for (const d of ['A', 'B']) dev[d] = await onDevice(d, () => W.boot(d, { chatInUse: () => false }));
+  for (const d of ['A', 'B']) dev[d] = await onDevice(d, () => W.boot(d, { chatInUse: (c) => apps[d]?.live.has(c) ?? false }));
   for (const d of ['A', 'B']) apps[d] = appOn(d);
   const here = (): App | undefined => apps[deviceNow()];
   bindMeshHost({
@@ -229,6 +229,9 @@ describe('a chat moved between two computers, with more than one thing to sort o
     if (c.said || c.kind === 'native') expect(opts.resumeSessionId).toBe(id);
     else expect(own?.conversationId).toBe(id);
     expect(apps.A.live.has(chat), 'no program left on A').toBe(false);
+    // WHY after a wait: the chat is put in place after the start, and a computer that cannot do that holds its own session shut
+    await W.elapse(60_000, 1_000);
+    expect(dev.B.svc.sendHeld(chat), 'it takes a message where it runs').toBeNull();
   }, 120_000);
 });
 

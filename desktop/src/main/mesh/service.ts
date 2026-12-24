@@ -1500,6 +1500,7 @@ export class MeshService {
       // (a session left open on a file the chat has moved past takes nothing until the chat is placed for it)
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); if (this.openHere(chat)) this.#oldSession.add(chat); this.o.log('host-place-waiting', {}); return; }
       this.#hostWaiting.delete(chat); this.#hostSettled.set(chat, key);
+      if (r.outcome === 'nothing-said') { this.#oldSession.delete(chat); await this.#feed?.rebind(chat); this.o.onChatsChange?.(); return; }
       if (r.outcome === 'placed' && (r.beside || r.staleSession) && this.openHere(chat)) this.#oldSession.add(chat);
       if ((r.outcome === 'placed' || r.outcome === 'already-placed') && r.beside) {
         await this.#chatFile.record(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), chat, r.file, this.now());
