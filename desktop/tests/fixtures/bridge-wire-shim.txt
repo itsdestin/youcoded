@@ -581,6 +581,12 @@ mesh.uploadAttachment#2 | mesh:upload-attachment {"sessionId":"s","id":"i","toEn
 mesh.watchCall#0 | mesh:watch-call {} wait 30000 | = | = | reject unsupported
 mesh.watchCall#1 | mesh:watch-call {"sessionId":"s0","name":"s1","payload":"s2"} wait 30000 | = | = | reject unsupported
 mesh.watchCall#2 | mesh:watch-call {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true},"payload":3} wait 30000 | = | = | reject unsupported
+mesh.watchTerminal#0 | mesh:watch-terminal "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.watchTerminal#1 | mesh:watch-terminal "s0" wait 30000 | = | = | reject unsupported
+mesh.watchTerminal#2 | mesh:watch-terminal {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+mesh.watchedFiles#0 | mesh:watched-files "<undefined>" wait 30000 | = | = | reject unsupported
+mesh.watchedFiles#1 | mesh:watched-files "s0" wait 30000 | = | = | reject unsupported
+mesh.watchedFiles#2 | mesh:watched-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
 model.getPreference | model:get-preference "<undefined>" wait 30000 | = | = | reject unsupported
 model.readLastModel#0 | model:read-last {} wait 30000 | = | = | reject unsupported
 model.readLastModel#1 | model:read-last {"transcriptPath":"s0"} wait 30000 | = | = | reject unsupported

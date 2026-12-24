@@ -9,6 +9,7 @@
 // SHIPS SWITCHED OFF: nothing here does anything unless the mesh service (test mode, replicator on) listens, and the app binds only the functions.
 import type { PeerContext } from './policy';
 import type { SessionProxy } from './proxy';
+import type { WatchScreen } from '../../../shared/watch-screen';
 
 export interface MeshHostApp {
   /** The app's session id for a chat id (`claude-code:<id>` / `native:<id>`) that THIS device runs, or null. */
@@ -32,6 +33,8 @@ export interface MeshHostApp {
   closeChat?(chatId: string, instances: readonly string[]): Promise<void>;
   /** Which OPEN of a live session this is (a token minted when the session started; a restart or a re-open is a new one), or null. */
   instanceOf?(sessionId: string): string | null;
+  /** This session's terminal screen as drawn (for the look-only view on another device), or null when it has none. */
+  terminalScreen?(sessionId: string): (WatchScreen & { gen: number }) | null;
   /** Run a table channel for a peer (only `peerAllowed` entries run; see channel-table.ts). */
   call(peer: PeerContext, channel: string, payload: unknown): Promise<unknown>;
 }

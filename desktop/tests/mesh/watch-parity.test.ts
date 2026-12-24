@@ -13,6 +13,7 @@ import { makeMeshHostApp } from '../../src/main/mesh-host-app';
 import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats, type WatchStateEvent } from '../../src/main/mesh-remote-chats';
 import { MAX_UPLOAD_BYTES, uploadDir } from '../../src/main/upload-store';
+import { findChannel } from '../../src/main/ipc/channel-table';
 import { IPC } from '../../src/shared/backend-contract';
 import { settle, watchWorld } from './watch-world';
 import { tmp } from './helpers';
@@ -502,5 +503,19 @@ describe('late answers, repeats and over-long text', () => {
     expect((r as { message: string }).message).toMatch(/too long/);
     expect(x.appCalls).toEqual([]);
     expect(await x.rc.nativeSend(HOST_SESSION, 'y'.repeat(262_000), ['/a'.repeat(1000)], 'n-long')).toMatchObject({ status: 'failed' });
+  });
+});
+
+describe('a website question of a watched chat', () => {
+  it('the answer given on the watching device reaches the browser of the device running the chat', async () => {
+    const x = await world({ reply: () => true });
+    const answered = findChannel(IPC.BROWSER_ANSWER)!.handler({ sessionId: HOST_SESSION, promptId: 'p1', answer: 'allow_chat' }, {} as never);
+    await settle();
+    await expect(answered).resolves.toBe(true);
+    expect(x.appCalls.map((c) => [c.channel, c.payload])).toEqual([['browser:answer', { sessionId: HOST_SESSION, promptId: 'p1', answer: 'allow_chat' }]]);
+  });
+  it('takes only the answers a card without a browser offers, and no session id from the peer', () => {
+    for (const answer of ['allow_chat', 'allow_always', 'once', 'no', 'cant']) expect(checkPeerCall('browser:answer', { promptId: 'p1', answer })).toEqual({ ok: true, payload: { promptId: 'p1', answer } });
+    for (const bad of [{ promptId: 'p1', answer: 'done' }, { promptId: 'p1', answer: 'download' }, { promptId: 'p1', answer: 'yes' }, { answer: 'no' }, { promptId: 'p1', answer: 'no', sessionId: 'victim' }]) expect(checkPeerCall('browser:answer', bad)).toMatchObject({ ok: false });
   });
 });

@@ -43,9 +43,6 @@ export interface HandOverDeps {
   hostIsHere?(chat: string): Promise<boolean>;
 }
 interface Note { v: 1; chat: string; to: string }
-/** WHY a second kind of file: the note above is deleted once the session ended, but this device must go on remembering "I handed chat X to device Y" until its OWN copy of the control log shows the new host (see `handedTo`). */
-interface Handed { v: 1; chat: string; to: string }
-const handedFile = (d: HandOverDeps, chat: string): string => path.join(d.dir, `handed-${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 /** How long to wait before trying again to end a session that would not end: 1 s, doubling, never more than 10 s (the hold on messages is renewed at every try, and it lasts 30 s). */
 const RETRY_FIRST_MS = 1000; const RETRY_MAX_MS = 10_000;
 const file = (d: HandOverDeps, chat: string): string => path.join(d.dir, `${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
@@ -56,8 +53,6 @@ const shortChat = (chat: string): string => chat.slice(chat.indexOf(':') + 1, ch
 export class HandOver {
   readonly #d: HandOverDeps;
   readonly #running = new Set<string>();
-  /** chat -> the device it was handed to, until this device's log shows a new host. Memory mirrors the `handed-*.json` files. */
-  readonly #handed = new Map<string, string>();
   readonly #retries = new Map<string, { cancel(): void }>();
   /** Chats whose old session was asked to end here and would not. */
   readonly #stuck = new Set<string>();
@@ -66,28 +61,16 @@ export class HandOver {
   #closed = false;
   constructor(d: HandOverDeps) { this.#d = d; }
 
-  /** Did this device hand `chat` to another device, with its own log not yet showing the new host? Synchronous: on-demand start asks it before bringing a session up. */
-  handedTo(chat: string): string | null { return this.#handed.get(chat) ?? null; }
-  /** This device's log shows another host (or this device took the chat back on purpose): the memory is no longer needed. */
-  async forgetHanded(chat: string): Promise<void> {
-    if (!this.#handed.delete(chat)) return;
-    await fs.promises.rm(handedFile(this.#d, chat), { force: true });
-  }
   /** The mesh stops: no more retries. (A note still on disk is finished at the next start.) */
   close(): void { this.#closed = true; for (const t of this.#retries.values()) t.cancel(); this.#retries.clear(); }
 
-  /** The control log says `chat` now runs on `to` (hex). Safe to call again for the same chat. `record`: this device itself saw the move happen (its own log copy may not name the new host yet), so it remembers the move. */
-  async learned(chat: string, to: string, o: { record?: boolean } = {}): Promise<void> {
+  /** The control log says `chat` now runs on `to` (hex). Safe to call again for the same chat. */
+  async learned(chat: string, to: string): Promise<void> {
     if (this.#running.has(chat)) return;
     this.#running.add(chat);
     let done = false;
     try {
       await ensureDir(this.#d.dir);
-      if (o.record) {
-        // WHY memory first, then the file: the next on-demand start may come before the file is written
-        this.#handed.set(chat, to);
-        await writeFileDurable(handedFile(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, to } satisfies Handed)));
-      }
       await writeFileDurable(file(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, to } satisfies Note)));
       done = await this.finish(chat, to);
     } finally { this.#running.delete(chat); }
@@ -104,13 +87,10 @@ export class HandOver {
     let ended = false;
     try {
       // WHY the log is read again at every try (and at start-up): the chat may have come BACK to this device while the end kept failing; its session is then the right one and must not be ended.
-      // WHY only when the handed-away memory is ALREADY cleared: this device's own copy of the log can still name it right after a move (the other device's entry has not arrived), which is not "came back".
-      // Only a deliberate take-back (takeOver -> forgetHanded) clears the memory, and the log showing ANOTHER host clears it too (service.ts noteHostRow) - which cannot happen while the log names this device.
       let here = false;
-      try { here = this.#handed.has(chat) ? false : ((await this.#d.hostIsHere?.(chat)) ?? false); } catch { this.#d.log?.('handover-host-read-failed'); return false; /* benign: not knowing is not a reason to end a session; the hold stays and the next try looks again */ }
+      try { here = (await this.#d.hostIsHere?.(chat)) ?? false; } catch { this.#d.log?.('handover-host-read-failed'); return false; /* benign: not knowing is not a reason to end a session; the hold stays and the next try looks again */ }
       if (here) {
         await fs.promises.rm(file(this.#d, chat), { force: true });
-        await this.forgetHanded(chat);
         ended = true;
         return true;
       }
@@ -160,18 +140,11 @@ export class HandOver {
     }, wait));
   }
 
-  /** At start: finish every note a kill left behind, and load what this device remembers having handed away. */
+  /** At start: finish every note a kill left behind. */
   async resume(): Promise<void> {
     let names: string[] = [];
     try { names = await fs.promises.readdir(this.#d.dir); } catch (e) { if ((e as { code?: string }).code !== 'ENOENT') throw e; }
-    // WHY the memory files are read BEFORE any note is finished: `finish` must know the chat was handed away
-    names.sort((x, y) => Number(y.startsWith('handed-')) - Number(x.startsWith('handed-')));
     for (const n of names) {
-      if (/^handed-[0-9a-f]{40}\.json$/.test(n)) {
-        const raw = await readFileIfExists(path.join(this.#d.dir, n));
-        try { const j = JSON.parse(raw?.toString('utf8') ?? 'null') as Handed | null; if (j && j.v === 1 && typeof j.chat === 'string' && typeof j.to === 'string') this.#handed.set(j.chat, j.to); } catch { this.#d.log?.('handover-note-damaged'); /* benign: a damaged memory is dropped; the log then decides */ await fs.promises.rm(path.join(this.#d.dir, n), { force: true }); }
-        continue;
-      }
       if (!/^[0-9a-f]{40}\.json$/.test(n)) continue;
       const raw = await readFileIfExists(path.join(this.#d.dir, n));
       let note: Note | null = null;

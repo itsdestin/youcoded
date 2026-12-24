@@ -13,13 +13,24 @@ const bridge = () => (window as { claude?: { shell?: any } }).claude?.shell;
 export const ChatOriginContext = createContext<string | null>(null);
 
 /** Open a file a chat produced in the computer's own app. Resolves '' on success, else the reason (main's wording). */
+// A watched chat's synced copy on this device. WHY: main refuses a watched chat's paths (they name the other device's files); a file inside the copy
+// is this device's own, so it is opened without naming the chat.
+const copies = new Map<string, string>();
+export function setChatCopyFolder(sessionId: string, folder: string | null): void { if (folder) copies.set(sessionId, folder.replace(/\\/g, '/')); else copies.delete(sessionId); }
+/** The watched chat's folder in this device's copy, once something has asked for it. */
+export const chatCopyFolder = (sessionId: string): string | undefined => copies.get(sessionId);
+const originOf = (sessionId: string, filePath: string): string | undefined => {
+  const copy = copies.get(sessionId); const p = filePath.replace(/\\/g, '/');
+  return copy && p.startsWith(`${copy}/`) && !p.split('/').includes('..') ? undefined : sessionId;
+};
+
 export function openPathFromChat(sessionId: string, filePath: string): Promise<string> {
-  return Promise.resolve(bridge()?.openPath?.(filePath, sessionId)).then((r) => (typeof r === 'string' ? r : ''));
+  return Promise.resolve(bridge()?.openPath?.(filePath, originOf(sessionId, filePath))).then((r) => (typeof r === 'string' ? r : ''));
 }
 
 /** Show a file a chat produced in the computer's file manager. */
 export function revealFromChat(sessionId: string, filePath: string): void {
-  void bridge()?.showItemInFolder?.(filePath, sessionId);
+  void bridge()?.showItemInFolder?.(filePath, originOf(sessionId, filePath));
 }
 
 /** The chat a right-clicked element belongs to (the chat view tags its content), or undefined when it is not inside one. */

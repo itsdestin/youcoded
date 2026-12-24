@@ -624,6 +624,12 @@ mesh.uploadAttachment#2 | invoke mesh:upload-attachment {"sessionId":"s","id":"i
 mesh.watchCall#0 | invoke mesh:watch-call {"sessionId":"<undefined>","name":"<undefined>","payload":"<undefined>"} | = | = | =
 mesh.watchCall#1 | invoke mesh:watch-call {"sessionId":"s0","name":"s1","payload":"s2"} | = | = | =
 mesh.watchCall#2 | invoke mesh:watch-call {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true},"payload":3} | = | = | =
+mesh.watchTerminal#0 | invoke mesh:watch-terminal  | = | = | =
+mesh.watchTerminal#1 | invoke mesh:watch-terminal "s0" | = | = | =
+mesh.watchTerminal#2 | invoke mesh:watch-terminal {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+mesh.watchedFiles#0 | invoke mesh:watched-files  | = | = | =
+mesh.watchedFiles#1 | invoke mesh:watched-files "s0" | = | = | =
+mesh.watchedFiles#2 | invoke mesh:watched-files {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 model.getPreference | invoke model:get-preference  | = | = | =
 model.readLastModel#0 | invoke model:read-last {"transcriptPath":"<undefined>"} | = | = | =
 model.readLastModel#1 | invoke model:read-last {"transcriptPath":"s0"} | = | = | =

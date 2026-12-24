@@ -6,7 +6,8 @@
 // and "no browser" are not permission asks and keep their own buttons in the same bubble.
 import { memo, useCallback, useMemo, useState } from 'react';
 import type { BrowserPrompt, PromptAnswer } from '../../../shared/browser-types';
-import { openBrowserPane, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
+import { browserSupported, openBrowserPane, useBrowserPaneOpen, useBrowserState } from '../../state/browser-store';
+import { useIsWatchedChat, useWatchedDeviceName } from '../../state/watch-state';
 import { Button, ProgressBar } from '../ui';
 import { GlobeIcon } from '../Icons';
 import ToolCard from '../ToolCard';
@@ -56,7 +57,7 @@ const ASK_LABEL: Partial<Record<BrowserPrompt['kind'], string>> = {
 
 /** The four permission asks, shaped as a waiting tool call: ToolCard's `ask` prop swaps in our words and
  *  sends the answer to the browser instead of the session's permission socket. */
-function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer) => Promise<void> }) {
+function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; prompt: BrowserPrompt; answer: (a: PromptAnswer) => Promise<void | boolean> }) {
   const host = p.host ?? '';
   const copy = browserCardCopy(p);
   // Memoised: ToolCard is memo'd; a fresh object would redraw it and reset its focus ring.
@@ -82,8 +83,8 @@ function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; pr
     noKeyboard: p.kind === 'final',
     answer: async (d: any): Promise<boolean> => {
       const remember = Array.isArray(d?.updatedPermissions) && d.updatedPermissions.length > 0;
-      await answer(d?.decision?.behavior === 'deny' ? 'no' : remember ? 'allow_always' : yes);
-      return true;
+      // false = the answer did not get there (only a card answered from another screen says so): the card says it is unconfirmed
+      return (await answer(d?.decision?.behavior === 'deny' ? 'no' : remember ? 'allow_always' : yes)) !== false;
     },
   }), [p.kind, host, copy.title, copy.body, canAlways, answer, yes]);
   return (
@@ -100,15 +101,16 @@ function PermissionAsk({ sessionId, prompt: p, answer }: { sessionId: string; pr
  */
 export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId, prompt: p }: { sessionId: string; prompt: BrowserPrompt }) {
   const [sending, setSending] = useState(false);
+  const runsOn = useWatchedDeviceName(sessionId);
   const answer = useCallback(async (a: PromptAnswer) => {
     setSending(true);
-    try { await bridge().answer(sessionId, p.id, a); } finally { setSending(false); }
+    try { return await bridge().answer(sessionId, p.id, a); } finally { setSending(false); }
   }, [p.id, sessionId]);
   if (p.kind === 'site' || p.kind === 'form' || p.kind === 'final' || p.kind === 'local') {
     return <PermissionAsk key={p.id} sessionId={sessionId} prompt={p} answer={answer} />;
   }
   const copy = browserCardCopy(p);
-  const body = p.kind === 'handoff' ? `${copy.body} Do this in the browser on your computer.` : copy.body;
+  const body = p.kind === 'handoff' ? `${copy.body} Do this in the browser on ${runsOn ?? 'your computer'}.` : copy.body;
   return (
     <PendingAskBubble>
       <div role="group" aria-label="The browser is asking you">
@@ -128,6 +130,13 @@ export const PhoneBrowserAskCard = memo(function PhoneBrowserAskCard({ sessionId
     </PendingAskBubble>
   );
 });
+
+/** The one card a chat shows. A chat another device runs, and a phone, draw what that computer published; only the computer running the chat has the browser itself. */
+export function ChatBrowserAsk({ sessionId, browserAsk }: { sessionId: string; browserAsk: BrowserPrompt | null | undefined }) {
+  const watched = useIsWatchedChat(sessionId);
+  if (!watched && browserSupported()) return <BrowserAskCard sessionId={sessionId} />;
+  return browserAsk ? <PhoneBrowserAskCard sessionId={sessionId} prompt={browserAsk} /> : null;
+}
 
 const BrowserAskCard = memo(function BrowserAskCard({ sessionId }: { sessionId: string }) {
   const state = useBrowserState(sessionId);

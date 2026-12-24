@@ -1,4 +1,4 @@
-// Which permission mode a chat starts in after it moves to another device: the sealed mode, the caps, the offline case, and how it is applied to the start (carried-mode.ts, carried-start.ts).
+// Which permission mode a chat starts in after it moves to another device: the hand-over's mode, the caps, the offline case, and how it is applied to the start (carried-mode.ts, carried-start.ts).
 import { describe, expect, it } from 'vitest';
 import { chooseStartMode, pickCarried } from '../../src/main/mesh/carried-mode';
 import { applyCarriedMode, type CarriedStartDeps } from '../../src/main/carried-start';
@@ -74,8 +74,5 @@ describe('the settings that carry it are read strictly', () => {
     expect(() => readSettingValue('fast', 'on')).toThrow();
     expect(readSettingValue('permissionMode', 'plan')).toBe('plan');
     expect(() => readSettingValue('permissionMode', 'god')).toThrow();
-    expect(readSettingValue('sealedMode', '0123456789abcdef:12:bypass')).toBe('0123456789abcdef:12:bypass');
-    expect(readSettingValue('sealedMode', '0123456789abcdef:12:none')).toBe('0123456789abcdef:12:none');
-    for (const bad of ['bypass', '12:bypass', '0123456789abcdef:12:god', ':plan', '0123456789abcdef:12:plan:x', 'zz:plan']) expect(() => readSettingValue('sealedMode', bad)).toThrow();
   });
 });

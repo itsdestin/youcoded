@@ -5,6 +5,8 @@ import { useSyncExternalStore } from 'react';
 type Known = { chatId: string; from?: { id: string; name: string }; engine?: true };
 export type ChatStuck =
   | ({ kind: 'signed-out' } & Known)
+  /** A program that is not installed, or Antigravity not signed in. */
+  | ({ kind: 'missing'; missing: import('../../shared/mesh-devices-types').MissingToStart } & Known)
   | { kind: 'downloading'; engine?: true }
   /** A failed start. `detail` = the real words the program gave. */
   | ({ kind: 'failed'; detail?: string } & Known);

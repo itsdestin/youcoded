@@ -82,6 +82,10 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       if (!chat) return null;
       return sessionOf(version) ? d.hostEntryOfChat(chat) : null;
     },
+    terminal(version) {
+      const s = sessionOf(version);
+      return s?.app.terminalScreen?.(s.sessionId) ?? null;
+    },
     async open(version) {
       const s = sessionOf(version);
       // WHY an INFO line either way (live bug: a stale tab on the other device could not be traced): which session answered, and whether this device knew the chat at all. Ids cut short, no chat words.
@@ -164,6 +168,7 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
         },
         'native:get-permission-mode': () => ({ sessionId: id }),
         'mode:cycle': () => ({ sessionId: id }),
+        'browser:answer': () => ({ sessionId: id, promptId: p.promptId, answer: p.answer }),
         'mode:set': () => ({ sessionId: id, setting: p.setting, value: p.value }),
         'native:clear': () => ({ sessionId: id }),
         'native:compact': () => ({ sessionId: id, ...(p.focus === undefined ? {} : { focus: p.focus }) }),

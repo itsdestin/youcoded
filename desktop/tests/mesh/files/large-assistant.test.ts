@@ -62,8 +62,7 @@ describe('an assistant with no tool', () => {
     await t.refresh('p1');
     const root = w.devs.get('B')!.root; fs.writeFileSync(path.join(root, ...GET_FILE.split('/')), './v.mp4\nnot-a-file\n');
     const here = (): boolean => { try { return fs.readFileSync(path.join(root, 'v.mp4')).equals(v); } catch { return false; } };
-    for (let i = 0; i < 600 && !here(); i++) { await w.step(); await w.deliver(); await new Promise((r) => setTimeout(r, 20)); }
-    expect(here()).toBe(true);
+    await vi.waitFor(async () => { await w.step(); await w.deliver(); expect(here()).toBe(true); }, { timeout: 300_000, interval: 20 });
     expect(fs.existsSync(path.join(root, ...GET_FILE.split('/')))).toBe(false);
   }, 600_000);
 });

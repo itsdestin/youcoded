@@ -3,7 +3,7 @@
 // Showing a DIFFERENT local file that happens to share the path is the worst case, so this test gives every local read a spy that fails the test, watches a chat, and opens each surface.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ArtifactProvider, createArtifactStore } from '../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import { applyWatchState, isWatchedChat, resetWatchStates, watchedNoticeText } from '../src/renderer/state/watch-state';
@@ -15,6 +15,9 @@ import { ArtifactThumbnail } from '../src/renderer/components/ArtifactThumbnail'
 import { openFilepath } from '../src/renderer/hooks/useOpenFilepath';
 import { createArtifactToolUseTracker } from '../src/renderer/state/artifact-tool-use-tracker';
 import { sendClaudeCommand } from '../src/renderer/state/claude-control';
+
+const chatTools = vi.hoisted(() => ({ calls: new Map<string, unknown>() }));
+vi.mock('../src/renderer/state/chat-context', async (real) => ({ ...(await real<object>()), useChatState: () => ({ toolCalls: chatTools.calls }) }));
 
 const W = 'watched-1'; const LOCAL = 'local-1';
 /** Every way this window can read a file, a folder, git or a terminal, or type into one. Any call fails the test. */
@@ -130,6 +133,23 @@ describe('a chat this device runs itself is unchanged', () => {
     const store = createArtifactStore({ ...initialArtifactState, drawerOpenBySession: { [LOCAL]: true } });
     render(<ArtifactProvider store={store}><SessionDrawer sessionId={LOCAL} cwd="/p" projectRoot="/p" projectId="p" projectName="p" /></ArtifactProvider>);
     await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText(/This lives on/)).toBeNull();
+    expect(reads).toContain('artifacts.listSession');
+  });
+});
+
+describe('a watched chat whose project is synced here', () => {
+  it('the files panel is this device\'s copy, and the files the chat wrote are recorded in it', async () => {
+    watch();
+    applyWatchState({ sessionId: W, hostDevice: 'hostdev', version: 'v1', state: 'live', chatId: 'claude:abc' } as never);
+    const appended: Array<[string, string, string]> = [];
+    (window as any).claude.mesh.watchedFiles = async ({ paths }: { paths: string[] }) => ({ ok: true, folder: '/here/project', files: paths.map((path) => ({ path, here: path.replace('/there/project', '/here/project') })) });
+    (window as any).claude.artifacts.listProjectsIndex = async () => ({ ok: true, projects: [{ id: 'p', name: 'project', path: '/here/project' }] });
+    (window as any).claude.artifacts.appendVersion = async (root: string, id: string, args: { path: string; absolutePath: string | null }) => { appended.push([root, id, args.path]); return { ok: true }; };
+    chatTools.calls = new Map([['t1', { toolUseId: 't1', toolName: 'Write', input: { file_path: '/there/project/notes.md' }, status: 'complete' }]]);
+    const store = createArtifactStore({ ...initialArtifactState, drawerOpenBySession: { [W]: true } });
+    render(<ArtifactProvider store={store}><SessionDrawer sessionId={W} cwd="/there/project" projectRoot="" projectId="" projectName="project" /></ArtifactProvider>);
+    await waitFor(() => expect(appended).toEqual([['/here/project', W, 'notes.md']]));
     expect(screen.queryByText(/This lives on/)).toBeNull();
     expect(reads).toContain('artifacts.listSession');
   });

@@ -18,6 +18,7 @@ export interface WatchState {
   sessionId: string;
   hostDevice: string;
   version: string;
+  chatId?: string;
   /** 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed' (mesh/watch/proxy.ts ProxyState) */
   state: string;
   /** Destin, watching deck W-13, 2026-12-07: full parity. ONE-OFF, never stored: send ids the host confirmed AFTER this device gave up waiting (read with `onLateDelivered`). */
@@ -54,7 +55,7 @@ export function applyWatchState(incoming: WatchState): void {
   if (refused) for (const cb of [...refusedSubs]) cb(e.sessionId, refused);
   const had = by.get(e.sessionId);
   if (e.state === 'closed') { if (by.delete(e.sessionId)) emit(); return; }
-  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
+  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && had.chatId === e.chatId && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
   by.set(e.sessionId, e);
   emit();
 }
@@ -105,12 +106,8 @@ export function chatCapabilities(sessionId: string, windowCaps: Capabilities, ow
 /** For tests: forget everything. */
 export function resetWatchStates(): void { by.clear(); emit(); }
 
-/**
- * The one line a screen shows in place of something that reads THIS device's files, git, terminal or browser, for a chat another device runs. `null` for a chat this device runs itself (draw the screen as always).
- * WHY a sentence and not a feature: the owner's rule is "a loud, named 'not here yet' is fine, a quiet wrong answer is not" (design bar). The words are a draft until the watching notices deck settles them.
- * The device is named when the Mesh can say which one it is; otherwise "another device".
- */
-export function useWatchedNotice(sessionId: string | null | undefined): string | null {
+/** The name of the device running a watched chat ('another device' until the Mesh says); null for a chat this device runs itself. */
+export function useWatchedDeviceName(sessionId: string | null | undefined): string | null {
   const watched = useIsWatchedChat(sessionId);
   const host = sessionId ? by.get(sessionId)?.hostDevice : undefined;
   const [name, setName] = useState<string | null>(null);
@@ -121,7 +118,15 @@ export function useWatchedNotice(sessionId: string | null | undefined): string |
     void mesh?.state?.().then((s) => { if (live) setName(s?.devices?.find((d) => d.id === host)?.name ?? null); }, () => { if (live) setName(null); });
     return () => { live = false; };
   }, [watched, host]);
-  return watched ? watchedNoticeText(name) : null;
+  return watched ? name || 'another device' : null;
+}
+/**
+ * The one line a screen shows in place of something that reads THIS device's files, git, terminal or browser, for a chat another device runs. `null` for a chat this device runs itself (draw the screen as always).
+ * WHY a sentence and not a feature: the owner's rule is "a loud, named 'not here yet' is fine, a quiet wrong answer is not" (design bar). The words are a draft until the watching notices deck settles them.
+ */
+export function useWatchedNotice(sessionId: string | null | undefined): string | null {
+  const name = useWatchedDeviceName(sessionId);
+  return name === null ? null : watchedNoticeText(name);
 }
 /** The sentence itself (exported so a test and the non-React callers say the same words). */
 export const watchedNoticeText = (deviceName?: string | null): string => `This lives on ${deviceName || 'another device'}.`;

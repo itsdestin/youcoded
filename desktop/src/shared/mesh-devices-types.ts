@@ -228,7 +228,7 @@ export interface MeshChatFact {
   /** The chat also has a second, outdated copy (continued differently on another device). `version` says which copy to read. NOT SENT by the engine yet. */
   secondVersions?: MeshSecondVersion[];
   /** This device was to run the chat and its program did not start. `version` names the copy a watch tab of it shows; `from` can take it back. */
-  startFailed?: { version: string; detail: string; signedOut?: true; from?: { id: string; name: string } };
+  startFailed?: { version: string; detail: string; signedOut?: true; missing?: MissingToStart; from?: { id: string; name: string } };
   /** `claude-code:<id>`, `native:<id>` or `antigravity:<id>`. */
   chatId: string;
   /** The id the app lists the chat under (the part after the colon). */
@@ -433,6 +433,8 @@ export interface MeshProjectFile {
   free?: number;
 }
 /** `root` is the synced project holding the folder asked about (it may be the folder itself); rows are paths inside it. */
+/** This device's synced copy of a watched chat's folder, and the asked paths that have a place in it. `ok:false`: the project is not synced here. */
+export type MeshWatchedFilesResult = { ok: true; folder: string; files: Array<{ path: string; here: string; missing?: true }> } | { ok: false };
 export type MeshProjectFilesResult = { ok: true; root: string; files: MeshProjectFile[] } | { ok: false; failure: { reason: 'off' | 'not-synced' | 'error' } };
 
 export interface MeshChannelTypes {
@@ -459,6 +461,7 @@ export interface MeshChannelTypes {
   'mesh:new-chat-offer': { request: { device: string }; response: MeshNewChatOfferResult };
   'mesh:new-chat-start': { request: MeshNewChatStartRequest; response: MeshNewChatStartResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
+  'mesh:watch-terminal': { request: { sessionId: string; on: boolean; since: number | null }; response: import('./mesh-watch-types').MeshWatchTerminalResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
   'mesh:fetch-project-facts': { request: { chatId?: string; version?: string }; response: MeshFetchFactsResult };
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
@@ -470,6 +473,7 @@ export interface MeshChannelTypes {
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
   'mesh:backup-now': { request: Record<string, never>; response: MeshBackupNowResult };
   'mesh:project-files': { request: { folder: string }; response: MeshProjectFilesResult };
+  'mesh:watched-files': { request: { chatId: string; paths: string[] }; response: MeshWatchedFilesResult };
   'mesh:project-file-get': { request: { folder: string; path: string }; response: { ok: boolean } };
   'mesh:project-file-stop': { request: { folder: string; path: string }; response: { ok: boolean } };
   'mesh:trash-list': { request: Record<string, never>; response: MeshTrashListResult };
@@ -527,6 +531,7 @@ export interface MeshBridge {
   /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
   uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */
+  watchTerminal?(req: { sessionId: string; on: boolean; since: number | null }): Promise<import('./mesh-watch-types').MeshWatchTerminalResult>;
   watchCall?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchCallResult>;
   /** Copy this chat's project to this device (see MeshFetchReason). Optional like the upload: a host without the Mesh has none. */
   fetchProjectFacts?(req: { chatId?: string; version?: string }): Promise<MeshFetchFactsResult>;
@@ -553,6 +558,7 @@ export interface MeshBridge {
   /** "Restore deleted files" (removed files held on this device; see MeshTrashListResult). */
   /** Large files of the synced project at `folder` that are not on this device (yet). A screen asks again while something is `downloading`; there is no push. */
   projectFiles?(req: { folder: string }): Promise<MeshProjectFilesResult>;
+  watchedFiles?(req: { chatId: string; paths: string[] }): Promise<MeshWatchedFilesResult>;
   /** Fetch one, or stop fetching it. `ok:false`: it is not one that is waiting. */
   getProjectFile?(req: { folder: string; path: string }): Promise<{ ok: boolean }>;
   stopProjectFile?(req: { folder: string; path: string }): Promise<{ ok: boolean }>;
@@ -585,3 +591,6 @@ export interface MeshBridge {
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }
+
+/** What a start was missing that a button here can supply. */
+export type MissingToStart = 'claude-missing' | 'agy-missing' | 'agy-signed-out';

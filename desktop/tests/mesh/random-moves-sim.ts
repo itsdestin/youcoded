@@ -12,7 +12,8 @@
 //   left-main / not-in-main      what was in the main chat stays; where nothing was ever cut off, everything is in it
 //   disagree / two-running       once quiet, one main chat and at most one program
 //   started-before-old-exited    no hand-over without proof of exit: no program starts while a connected device's program still runs
-//   final-line-not-handed        the new program starts from a file holding every line the old one had written when it exited
+//   final-line-not-handed        what is handed over, and the file the new program starts from, hold every line the old one had written when it exited
+//   handed-before-it-arrived     the receiver has the copy before the chat is handed to it
 //   runs-what-it-does-not-own    once quiet, no program runs where the chat's log names another device
 //   stuck-session-takes-messages a session that will not end takes no new messages
 //   runs-an-old-copy             nor where the HISTORY HANDED TO THE ASSISTANT lacks turns of the main chat (it began before the chat went elsewhere and came back, or its record was not found)
@@ -31,6 +32,7 @@
 // history rebuild), even ones Claude Code chats. A program finds its record only under this device's own folder for the project, as the real ones do.
 //
 // WHAT IS STOOD IN: file operations answer at once (sim-fs.ts) and signatures are a cheap stand-in (the test file); both are exercised by their own tests and neither decides anything about a move.
+import { HostChange } from '../../src/main/mesh/host-change';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -57,11 +59,11 @@ type Line = Buffer | TranscriptEvent;
 const NAMES = ['A', 'B', 'C', 'D'];
 
 // Faults of a move. 'refuse': the new device cannot take it. 'start': it fails to start there (after the move). 'old-drops' / 'new-drops': that device loses the network as its session is ended / started.
-// 'old-wont-end': ending the old session fails once. 'old-stuck': it fails every time until the end of the sequence. 'slow-exit': the program takes long to exit and writes while closing. 'late-write': something the program started writes just after it exited.
+// 'old-wont-end': ending the old session fails once. 'old-stuck': it fails every time until the end of the sequence. 'slow-exit': the program takes long to exit and writes while closing. 'late-write': something the program started writes just after it exited. 'slow-lines': it writes while closing, and the chat's lines reach the others late.
 // 'mute-target' / 'mute-old': nothing the new / old device sends on the live line arrives during the move (its answers, a readiness one included, are lost).
 const FAULTS = ['refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'old-stuck', 'slow-exit', 'late-write', 'mute-target', 'mute-old'] as const;
 /** Only in written-out cases, never drawn by chance. 'answers-first': the program is handed a waiting message and answers it after the new device said it is ready, before it is ended. */
-type Fault = typeof FAULTS[number] | 'answers-first';
+type Fault = typeof FAULTS[number] | 'answers-first' | 'slow-lines';
 export type Step =
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
   | { k: 'say' | 'unanswered' | 'stopped' | 'begin' | 'tool' | 'finish' | 'queue' | 'close' | 'open' | 'offline' | 'online' | 'restart'; d: number; settle: boolean }
@@ -107,6 +109,9 @@ export function sequence(seed: number, focus?: string[], steps = 16): Sequence {
   // (from its own numbers, so that the steps a seed made before stay the same)
   const two = rng(seed ^ 0x5b0c);
   if (!focus && two() < 0.35) { const a = Math.floor(two() * devices); out.splice(Math.floor(two() * (out.length + 1)), 0, { k: 'both', to: a, d: two() < 0.6 ? a : Math.floor(two() * devices), settle: two() < 0.7 }); }
+  // (more moves whose program writes on its way out: lines written between the first and the last reading of its file)
+  const out2 = rng(seed ^ 0x17c3);
+  for (const s of out) if (s.k === 'move' && !s.fault && out2() < 0.2) s.fault = (['slow-exit', 'answers-first', 'slow-lines'] as const)[Math.floor(out2() * 3)];
   // half the sequences have wrong clocks
   const skew = r() < 0.5 ? Array.from({ length: devices }, () => SKEWS[n(SKEWS.length)]) : undefined;
   const both = !focus && r() < 0.3 ? (['same', 'less', 'more'] as const)[n(3)] : undefined;
@@ -128,17 +133,13 @@ export function tagDevices(): void {
   vi.spyOn(Virtual.prototype, 'setTimeout').mockImplementation(function (this: Virtual, fn: () => void, ms: number) { return timer.call(this, AsyncResource.bind(fn), ms); });
 }
 
-interface App { /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
+interface App { wasStuck?: boolean; /** what its window's tab of the chat shows */ tab?: 'run' | 'watch' | null; /** it had the chat open and its person has not closed it */ wants?: boolean; open: boolean; replying: boolean; file: string | null; fault: Fault | null; waiting?: boolean; /** its program is in the middle of exiting */ closing?: boolean }
 interface Mark { id: string; on: string }
-export class Broken extends Error { after: string[] = []; constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
-/** THE PROMISES TODAY'S CODE BREAKS, by name, and what mends each (docs/active/plans/2026-12-22-mesh-move-rebuild.md). Each build step must shorten this list: delete the line, and the sweep holds the code to it.
- *  A broken promise on the list is noted and the sequence goes on, so what lies behind it is still checked. MESH_SIM_STRICT=1 holds to every promise. */
-export const EXPECTED: Record<string, string> = {};
+export class Broken extends Error { constructor(readonly kind: string, detail: string) { super(`${kind}: ${detail}`); } }
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
 const order = (m: string): number => Number(m.slice(2, -1)) * 2 + (m[1] === 'r' ? 1 : 0);
 
-/** Returns the names of the expected failures the sequence ran into. */
-export async function run(seq: Sequence, trace?: (line: string) => void): Promise<Set<string>> {
+export async function run(seq: Sequence, trace?: (line: string) => void): Promise<void> {
   const names = NAMES.slice(0, seq.devices);
   const native = (seq.kind ?? (seq.seed % 2 ? 'native' : 'claude')) === 'native';
   const CHAT = `${native ? 'native' : 'claude-code'}:${SESSION}`;
@@ -156,16 +157,15 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const skew = (d: string | undefined): number => seq.skew?.[NAMES.indexOf(d ?? '')] ?? 0;
   /** What broke inside a call into the app (the product swallows a throw there), raised after the step. */
   let broke: Broken | null = null;
-  const hit = new Set<string>();
-  // (the exception for a killed app holds only in a run where one was killed)
-  const expected = (kind: string): boolean => { if (!(kind in EXPECTED) || process.env.MESH_SIM_STRICT) return false; hit.add(kind); trace?.(`    (expected) ${kind}`); return true; };
-  const breaks = (kind: string, detail: string): void => { if (!expected(kind)) broke ??= new Broken(kind, detail); };
+  const breaks = (kind: string, detail: string): void => { broke ??= new Broken(kind, detail); };
   /** Faults: the device whose app dies before its n-th write; the devices that are dead until restarted. */
   const armed: Record<string, number> = {}; const dead = new Set<string>();
   /** The session that was ended during the current step: what its file held when it exited. */
   let exited: { d: string; marks: string[] } | null = null;
   /** The last "Continue here" that worked, and the devices that have seen it. */
   let claim: { on: string; aware: Set<string> } | null = null;
+  /** Two "Continue here"s were made without knowing of each other and are not settled yet. */
+  let rivals = false;
   const live = (): string[] => names.filter((x) => !removed.has(x) && !lost.has(x));
   const runs: Record<string, number> = {}; const killedRuns = new Set<string>();
   const runOf = (d: string): string => `${d}:${runs[d] ?? 0}`;
@@ -210,7 +210,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     // Claude Code writes a fresh file that starts as a copy of the resumed one; the built-in assistant goes on writing the one it read
     const fresh = native ? from : path.join(path.dirname(from), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
     if (!native) fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(from), cc.title(), ...['mode', 'permission-mode'].map((t) => nl({ type: t, sessionId: sid }))]));
-    Object.assign(app[d], { file: fresh, open: true, replying: false, tab: 'run', wants: true }); extra.delete(d);
+    Object.assign(app[d], { file: fresh, open: true, replying: false, tab: 'run', wants: true, wasStuck: false }); extra.delete(d);
     trace?.(`    ${d} resumes ${path.basename(from).slice(0, 6)} [${given(d, from).join('')}] into ${path.basename(fresh).slice(0, 6)}; files: ${chatFiles(d).map((f) => `${path.basename(f).slice(0, 6)}=${marksOf(fs.readFileSync(f, 'utf8')).join('')}`).join(' ')}`);
     W.clock.jump(1_000);   // (starting the program takes a moment: without it the file's takeover and its session start share one instant on this clock)
     // said AS that device, as its own app says it: the mesh only follows the new file for a chat open on the device it is told on
@@ -218,6 +218,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     else as(d, () => notifyTranscriptStart({ desktopId: `app-${d}`, claudeId: sid, file: fresh, startedOn: from }));
     await as(d, () => dev[d].svc.chatFeedPoke());
   };
+  let unslow: (() => void) | null = null;
   const drop = (d: string): void => { app[d].fault = null; dev[d].carrier.setOnline(false); cut = true; };
   const vsleep = (ms: number): Promise<void> => new Promise((r) => { W.clock.setTimeout(r, ms); });
   /** A line the program writes on its way out: a last finished reply. */
@@ -240,6 +241,14 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     return path.join(recordDir(d), `${id}.jsonl`);
   };
   const header = (d: string) => ({ v: 1 as const, sessionId: SESSION, cwd: folder[d], createdAt: 1, harnessId: 'assistant', binding: { providerId: 'p', modelId: 'synthetic-model-1' } });
+  /** At the moment a chat is handed over: the copy named holds everything the ended program wrote, and the receiver already has that copy. */
+  const realHandOver = HostChange.prototype.handOver;
+  HostChange.prototype.handOver = async function (chat, to, fin, mode) {
+    const from = who.getStore(); const target = names.find((x) => dev[x] && idOf(x) === to);
+    if (from && exited?.d === from) { const had = new Set(marksOf(await textOf(from, fin.v, fin.lines))); const miss = exited.marks.filter((m) => !had.has(m)); if (miss.length) breaks('final-line-not-handed', `${from} hands the chat over without ${miss.join('')}, which its program had written`); }
+    if (target && !(await as(target, () => (dev[target].svc as unknown as { hostChange: HostChange }).hostChange.holds(chat, fin)))) breaks('handed-before-it-arrived', `${from} hands the chat to ${target}, which does not have it yet`);
+    return realHandOver.call(this, chat, to, fin, mode);
+  };
   bindMoveHost({
     hasSession: (chat) => chat === CHAT && !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => (native ? 'p' : null),
     nativeBinding: async (model: string, provider: string) => ({ providerId: provider, modelId: model }),
@@ -252,11 +261,17 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const d = who.getStore()!; const a = app[d]; const file = a?.file;
       // 'old-stuck' goes on failing until everyone is back (that clears the fault)
       if (a?.fault === 'old-wont-end') { a.fault = null; throw new Error('the session would not end'); }
-      if (a?.fault === 'old-stuck') throw new Error('the session would not end');
+      // (ended later by the app's own retries, its tab stays with "moved, Open chat" and is not turned into the watched view by itself)
+      if (a?.fault === 'old-stuck') { a.wasStuck = true; throw new Error('the session would not end'); }
       const fault = a?.fault;
       if (fault === 'slow-exit') { a.fault = null; a.closing = true; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { await lastWords(d, file); await dev[d].svc.chatFeedPoke(); } a.closing = false; }
+      // the last words are written at once, and the chat's lines travel slowly from here on (the messages about the move do not)
+      if (fault === 'slow-lines' && file) { a.fault = null; unslow = slowStore(d, 5_000); await lastWords(d, file); await dev[d].svc.chatFeedPoke(); }
+      // (a copy left open from pairing is not the chat's program: what it holds is that device's own version)
+      // (nor is a program that would not end when told: what it holds is a side copy)
+      const spare = extra.has(d) || !!a?.wasStuck;
       emptied(d);
-      if (file) exited = { d, marks: given(d, file) };
+      if (file && !spare) exited = { d, marks: given(d, file) };
       if (fault === 'late-write' && file) { a.fault = null; W.clock.setTimeout(() => { const from = written.length; void lastWords(d, file).then(() => dev[d].svc.chatFeedPoke()); for (const m of written.slice(from)) afterExit.add(m.id); }, 3_000); }
       if (fault === 'old-drops') drop(d);
       return { windowId: 1, sessionId: native ? SESSION : `app-${d}` };
@@ -343,6 +358,16 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     // (held back and sent again later on the virtual clock, each by its own amount, so they also arrive out of order)
     c.passFilter = (g, to, frame) => { if (through) return 'deliver'; W.clock.setTimeout(() => { through = true; try { c.pass(g, to, frame); } finally { through = false; } }, (ms * (1 + (k++ % 3))) / 3); return 'drop'; };
   };
+  /** What `d` stores for the others is slow to land; what is said about a move goes at once. Returns the undo.
+   *  (Kept under the 8 s a device waits for what it was told of.) */
+  const slowStore = (d: string, ms: number): (() => void) => {
+    const c = dev[d].carrier; const real = c.hold;
+    const landed = vsleep(ms);   // (one pause for all of it, not one per frame: the queue behind it follows at once)
+    c.hold = async function (this: typeof c, ...a: Parameters<typeof real>) { await landed; return real.apply(this, a); };
+    return () => { c.hold = real; };
+  };
+  /** `d` types into the copy it had from before pairing, which lacks lines of the main chat (possible once nobody holds the chat): that goes to its own version. */
+  const onItsOwnCopy = (d: string): boolean => { if (!extra.has(d) || !app[d].file) return false; const has = new Set(given(d, app[d].file!)); return [...inMain].some((m) => !has.has(m)); };
   const sidOf = (d: string): string => path.basename(app[d].file!, '.jsonl');
   const prompt = (d: string, id: string): Line => (native ? event('user-message', { text: `${id} please` }) : cc.user(`${id} please`, { sessionId: sidOf(d), cwd: folder[d] }));
   const ccAnswer = (d: string, id: string, stop: string | null, extra: object[] = []): Buffer => nl({ type: 'assistant', uuid: randomUUID(), sessionId: sidOf(d), message: { id: `m-${id.replace(/[«»]/g, '')}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: stop, content: [{ type: 'text', text: id }, ...extra] } });
@@ -392,7 +417,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const m of inMain) if (!main.has(m) && !((cut || everCut) && unclosed.has(m))) breaksNow('left-main', `${m} was in the main chat and is no longer: ${shown}`);
       if (!cut) for (const m of written.slice(judgedFrom)) if (!main.has(m.id) && !afterExit.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
-      if (app[d].open && host === d && app[d].file && !(extra.has(d) && held(d))) { const has = new Set(given(d, app[d].file!)); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
+      if (app[d].open && host === d && app[d].file && !(extra.has(d) && held(d)) && !(app[d].wasStuck && held(d))) { const has = new Set(given(d, app[d].file!)); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
       // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)
       if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !held(d)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
       if (app[d].open && host && host !== d && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d))) breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
@@ -404,16 +429,16 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     if (live().every(online) && new Set(lists).size > 1) breaksNow('lists-differ', `the versions differ between devices: ${lists.join('  |  ')}`);
     for (const m of marksOf(mains[0] ?? '')) inMain.add(m);
     // (the app keeps asking a computer it could not reach, with pauses: waited for before judging)
-    const bare = (): string[] => live().filter((d) => app[d].wants && !app[d].tab && online(d) && !extra.has(d));
+    const bare = (): string[] => live().filter((d) => app[d].wants && !app[d].tab && !app[d].wasStuck && online(d) && !extra.has(d));
     const host = live().length ? await hostOf(live()[0]) : null;
     if (host && live().includes(host) && online(host) && app[host].open && bare().length) await W.until(() => bare().length === 0, 'the tabs show the chat again', 130_000, 2_000).catch(() => undefined);
     if (host && live().includes(host) && online(host) && app[host].open) for (const d of bare()) breaksNow('tab-lost', `${d} had the chat open and now shows nothing (the chat runs on ${host})`);
     // WHY a cut is forgiven only until everyone is back and agrees: from here on the promises are whole again (what went to a second version meanwhile stays one)
-    if (cut && live().every(online) && !lagged.size && !dead.size && new Set(mains).size === 1) { cut = false; everCut = true; judgedFrom = written.length; for (const m of [...inMain]) if (!mains[0].includes(m)) inMain.delete(m); }
+    if (cut && live().every(online) && !lagged.size && !dead.size && new Set(mains).size === 1) { rivals = false; cut = false; everCut = true; judgedFrom = written.length; for (const m of [...inMain]) if (!mains[0].includes(m)) inMain.delete(m); }
     const open = live().filter((d) => app[d].open && app[d].fault !== 'old-stuck' && !(extra.has(d) && held(d)));
     if (open.length > 1) breaksNow('two-running', `${open.join(' and ')} both run the chat`);
   };
-  const breaksNow = (kind: string, detail: string): void => { if (!expected(kind)) throw new Broken(kind, detail); };
+  const breaksNow = (kind: string, detail: string): void => { throw new Broken(kind, detail); };
 
   const show = async (): Promise<void> => {
     for (const d of live()) { const v = await view(d); trace?.(`    ${d}${online(d) ? '' : ' (off)'}${app[d].open ? ' (open)' : ''}: host=${v.host ?? '-'} ${v.copies.map((c) => `${c.main ? 'main' : 'other'}<${c.id}>:${c.marks.join('')}`).join(' ')}`); }
@@ -467,7 +492,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const by = at(s.by); const to = at(s.to);
       if (by === to) return;
       const holder = live().find((x) => app[x].open && !(extra.has(x) && held(x)));
-      if (s.fault && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' || s.fault === 'answers-first' ? holder : to; if (on) app[on].fault = s.fault; }
+      if (s.fault && s.fault !== 'mute-target' && s.fault !== 'mute-old') { const on = s.fault.startsWith('old-') || s.fault === 'slow-exit' || s.fault === 'late-write' || s.fault === 'answers-first' || s.fault === 'slow-lines' ? holder : to; if (on) app[on].fault = s.fault; }
       const wasOpen = app[to].open; const owner = await hostOf(by);
       const waited = !!holder && !!app[holder].waiting;
       const muted = s.fault === 'mute-target' ? to : s.fault === 'mute-old' ? holder : undefined;
@@ -476,6 +501,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const x of live()) if (app[x].fault !== 'old-stuck') app[x].fault = null;
       // (a network lost in the middle of a move can leave the asker without an answer to give: "no answer" then claims nothing either way)
       if (muted) dev[muted].carrier.passFilter = null;
+      unslow?.(); unslow = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;
       if (ok) await moved(by, owner);
       // (where the start failed, the tab is the red box with Try again / Send back, which this stand-in does not draw)
@@ -486,10 +512,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       // (a move that could not start there has still handed the chat over: the new device keeps it)
       // (the device that gave it may not be the first found running it: an offline one can still hold an old session)
       const gave = !!claim && !!owner && online(owner) && claim.aware.has(owner);
-      if ((ok || (r as { reason?: string }).reason === 'cannot-start') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
+      // (a move to a device whose own old program will not end hands the chat over and then answers "error": the person's later press all the same)
+      if ((ok || (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck') && claim && (!holder || claim.aware.has(holder) || gave)) claim = null;
       if (!(r instanceof Error) && !ok) unnamed(`the move to ${to} asked on ${by}`, (r as { reason?: string }).reason, s.fault);
       const unanswered = !!muted && !(r instanceof Error) && (r as { reason?: string }).reason === 'no-answer';
-      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' };
+      told = dead.size || unanswered || (r instanceof Error) ? null : { what: `the move to ${to} asked on ${by}`, on: to, ok, wasOpen, owner, run: runOf(to), went: (r as { reason?: string }).reason === 'cannot-start' || app[to].fault === 'old-stuck' };
       trace?.(`    -> ${r instanceof Error ? r.message : JSON.stringify(r)}`);
       return;
     }
@@ -517,7 +544,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         if (!writer || app[writer].replying || held(writer)) return;
         app[writer].waiting = false;
         const num = ++n; const p = note(writer, 'p', num);
-        if (s.k === 'say') { const r = note(writer, 'r', num); if (num % 3 === 0) unclosed.add(r).add(p); const reply = answer(writer, r, 'end_turn'); return append(writer, [prompt(writer, p), ...(num % 3 === 0 && !native ? reply.slice(0, 1) : num % 3 === 0 ? reply.slice(0, -1) : reply)]); }
+        const side = onItsOwnCopy(writer); if (side) afterExit.add(p);
+        if (s.k === 'say') { const r = note(writer, 'r', num); if (side) afterExit.add(r); if (num % 3 === 0) unclosed.add(r).add(p); const reply = answer(writer, r, 'end_turn'); return append(writer, [prompt(writer, p), ...(num % 3 === 0 && !native ? reply.slice(0, 1) : num % 3 === 0 ? reply.slice(0, -1) : reply)]); }
         if (s.k === 'unanswered') return append(writer, [prompt(writer, p)]);
         if (s.k === 'stopped') return append(writer, [prompt(writer, p), ...answer(writer, `half${num}`, null), stopped()]);
         app[writer].replying = true; pending[writer] = num;
@@ -534,7 +562,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         const open = tail.includes(`"tool${num}"`) ? [toolResult(x, num)] : [];
         const r = note(x, 'r', num);
         // (a program the chat was taken from while it was cut off finishes its reply on a line that is no longer the chat: kept and shown, not the main one)
-        if ((await hostOf(x)) !== x) afterExit.add(r);
+        if ((await hostOf(x)) !== x || onItsOwnCopy(x)) afterExit.add(r);
         return append(x, [...open, ...answer(x, r, 'end_turn')]);
       }
       case 'close': if (app[d].open) { shut(d); await as(d, () => dev[d].svc.chatFeedPoke()); } return;
@@ -564,7 +592,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
         lastPress = r as typeof lastPress;
         if (!(r instanceof Error) && !ok) unnamed(`"Continue here" on ${d}`, (r as { failure?: { reason: string } }).failure?.reason, live().find((x) => app[x].fault === 'old-stuck'));
         // two "Continue here"s by devices that did not know of each other: either may win
-        if (ok) claim = !claim || claim.aware.has(d) ? { on: d, aware: new Set([d]) } : null;
+        // (and a later press by a device that knew of only one of the two beats neither for certain: nothing is claimed until everyone has agreed again)
+        if (ok) { if (claim && !claim.aware.has(d)) rivals = true; claim = rivals ? null : { on: d, aware: new Set([d]) }; }
         // a press may change the main chat only to what its person was looking at: anything it did not show may go to a second version, the rest must stay
         // ...and a line may be missing from that only if the presser was disconnected from whoever wrote it
         if (ok) for (const m of inMain) if (!saw.has(m)) {
@@ -703,7 +732,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       trace?.(`--- continue on ${d}`); exited = null; await step({ k: 'continue', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show(); trace?.(W.logs.filter((l) => /take|place|become|session|beside|resum/i.test(l)).slice(-25).join('\n'));
       host = live().find((x) => app[x].open && !(extra.has(x) && held(x)));
     }
-    if (!host) { breaksNow('refused-for-ever', 'all online and quiet, but "Continue here" never opens the chat'); return hit; }
+    if (!host) { breaksNow('refused-for-ever', 'all online and quiet, but "Continue here" never opens the chat'); return; }
     const to = live().find((d) => d !== host);
     if (to) {
       let r: unknown;
@@ -732,12 +761,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (!app[d].open || held(d)) breaksNow('way-fails', `"Continue here" on ${d} said it worked, but it takes no message`);
       await step({ k: 'say', d: live().indexOf(d), settle: true }); await settle(); if (broke) throw broke; await show(); await check(true);
     }
-    return hit;
-  } catch (e) {
-    if (e instanceof Broken) e.after = [...hit];
-    throw e;
   } finally {
     hooks.dropped = null;
+    HostChange.prototype.handOver = realHandOver;
     await W.stopAll();
     bindMoveHost(null); bindMeshHost(null); bindMeshWatcher(null); setActiveMeshUi(null);
     for (const d of Object.values(W.dirs)) fs.rmSync(d, { recursive: true, force: true });

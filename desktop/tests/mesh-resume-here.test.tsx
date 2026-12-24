@@ -23,8 +23,10 @@ describe('youcoded:resume-here', () => {
     let ok = false;
     await act(async () => { ok = await resumeHere(one, 'none'); });
     const [tab] = tabs();
-    await act(async () => { ok = await resumeHere(one, tab); await new Promise((r) => setTimeout(r, 200)); });
+    await act(async () => { ok = await resumeHere(one, tab); });
     expect(ok).toBe(true);
+    // settle: a second tab, if one were made, would appear by now
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
     expect(tabs()).toEqual([tab]);
     const boxes = () => [...document.querySelectorAll('textarea')].map((t) => t.value);
     await act(async () => { fireEvent.change(document.querySelector('textarea')!, { target: { value: 'half typed' } }); });

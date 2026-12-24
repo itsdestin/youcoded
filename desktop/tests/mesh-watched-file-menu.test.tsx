@@ -2,6 +2,7 @@
 // H4: right-click on a file chip in a chat another device runs offers only Copy: Open file and View in folder would act on THIS device's path, which is a different file (or none).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
+import { setChatCopyFolder } from '../src/renderer/utils/chat-shell';
 import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-state';
 
 vi.mock('../src/renderer/platform', async (orig) => { const m = await orig<typeof import('../src/renderer/platform')>(); return { ...m, getCapabilities: () => ({ ...m.getCapabilities(), openInOs: true }) }; });
@@ -29,5 +30,37 @@ describe('the file chip menu', () => {
     for (const id of ['open-file', 'reveal']) await (items.find((e) => 'id' in e && e.id === id) as { run: () => unknown }).run();
     expect(openPath).toHaveBeenCalledWith('/home/someone/project/notes.md', 'local-1');
     expect(showItemInFolder).toHaveBeenCalledWith('/home/someone/project/notes.md', 'local-1');
+  });
+});
+
+describe('when this device has a copy of the watched chat’s project', () => {
+  const watched = () => { applyWatchState({ sessionId: 'watched-1', hostDevice: 'hostdev', version: 'v1', state: 'live', chatId: 'native:c1' }); setChatCopyFolder('watched-1', '/home/me/project'); };
+  afterEach(() => setChatCopyFolder('watched-1', null));
+  const run = async (id: string) => { await (ids_(chip('watched-1')).find((e) => 'id' in e && e.id === id) as { run: () => Promise<unknown> }).run(); };
+  const ids_ = (el: HTMLElement) => buildContextMenu(el) ?? [];
+  const wire = (files: unknown[]) => {
+    const c = { openPath: vi.fn(async () => ''), showItemInFolder: vi.fn(), watchedFiles: vi.fn(async () => ({ ok: true, folder: '/home/me/project', files })) };
+    (window as any).claude = { shell: { openPath: c.openPath, showItemInFolder: c.showItemInFolder }, mesh: { watchedFiles: c.watchedFiles } };
+    return c;
+  };
+  it('Open file and View in folder act on the copy here, not on the other device’s path', async () => {
+    watched();
+    expect(ids(chip('watched-1'))).toEqual(expect.arrayContaining(['open-file', 'reveal']));
+    const c = wire([{ path: '/home/someone/project/notes.md', here: '/home/me/project/notes.md' }]);
+    await run('open-file'); await run('reveal');
+    expect(c.watchedFiles).toHaveBeenCalledWith({ chatId: 'native:c1', paths: ['/home/someone/project/notes.md'] });
+    expect(c.openPath).toHaveBeenCalledWith('/home/me/project/notes.md', undefined);
+    expect(c.showItemInFolder).toHaveBeenCalledWith('/home/me/project/notes.md', undefined);
+  });
+  it('a file the copy does not hold opens nothing and says so', async () => {
+    watched();
+    const heard: string[] = [];
+    window.addEventListener('youcoded:notice', (e) => heard.push((e as CustomEvent).detail.message));
+    for (const files of [[], [{ path: '/x', here: '/home/me/project/notes.md', missing: true }]]) {
+      const c = wire(files);
+      await run('open-file');
+      expect(c.openPath).not.toHaveBeenCalled();
+    }
+    expect(heard).toEqual(["That file isn't on this device.", "That file isn't on this device."]);
   });
 });

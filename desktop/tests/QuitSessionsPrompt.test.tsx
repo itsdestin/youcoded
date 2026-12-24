@@ -52,3 +52,14 @@ describe('QuitSessionsPrompt', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 });
+
+describe('chats that have not left this computer', () => {
+  it('are mentioned only when there are some', () => {
+    const none = render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(none.queryByText('Offline - some chats may not have synced.')).toBeNull();
+    none.unmount();
+    const some = render(<QuitSessionsPrompt count={1} unsynced onCancel={() => {}} onConfirm={() => {}} />);
+    expect(some.getByText('Offline - some chats may not have synced.')).toBeTruthy();
+    some.unmount();
+  });
+});

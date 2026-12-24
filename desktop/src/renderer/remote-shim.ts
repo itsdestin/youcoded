@@ -2327,6 +2327,7 @@ export function installShim(): void {
       state: () => invoke('mesh:state').then((r: any) => (r && typeof r === 'object' && typeof r.on === 'boolean' ? r : { on: false }), () => ({ on: false })),
       notices: () => invoke('mesh:notices').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no notices
       chats: () => invoke('mesh:chats').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no chats from other devices
+      watchedFiles: (req: { chatId: string; paths: string[] }) => invoke('mesh:watched-files', req).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: false })),
       projectFiles: (req: { folder: string }) => invoke('mesh:project-files', req).then((r: any) => (r && typeof r === 'object' && 'ok' in r ? r : { ok: false, failure: { reason: 'off' } }), () => ({ ok: false, failure: { reason: 'off' } })),
       getProjectFile: (req: { folder: string; path: string }) => invoke('mesh:project-file-get', req).then((r: any) => ({ ok: r?.ok === true }), () => ({ ok: false })),
       stopProjectFile: (req: { folder: string; path: string }) => invoke('mesh:project-file-stop', req).then((r: any) => ({ ok: r?.ok === true }), () => ({ ok: false })),

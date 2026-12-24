@@ -1,9 +1,10 @@
 // The strip above the message box for a chat that moved here and cannot run yet (mesh deck rounds 4 and 5): signed out, still downloading, or an unexplained failure.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, ErrorState, StatusStrip } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
-import { startSignIn } from '../../state/provider-sign-in-store';
+import { resetSignIn, startSignIn, useSignInPhase } from '../../state/provider-sign-in-store';
+import { StartMissing } from './StartMissing';
 import { setChatStuck, type ChatStuck } from '../../state/chat-stuck';
 import { deviceNoun } from '../../platform';
 import { reportContinueFailure } from './continue-failure';
@@ -39,6 +40,15 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
     } catch (cause) { console.warn("[mesh] couldn't start the chat:", cause instanceof Error ? cause.message : cause); reportContinueFailure({ reason: 'error' }, 'StuckStrip.tryAgain'); }
     finally { setBusy(false); }
   };
+  // Signing in (here, from Settings or from a notice) starts the chat by itself. Only a sign-in that finishes while this is shown: an old one must not loop a start that keeps failing.
+  const provider = stuck.kind === 'signed-out' ? 'claude' : stuck.kind === 'missing' && stuck.missing === 'agy-signed-out' ? 'antigravity' : null;
+  const phase = useSignInPhase(provider ?? 'claude').phase;
+  const before = useRef(phase);
+  useEffect(() => { if (provider) resetSignIn(provider); }, [provider]);
+  useEffect(() => {
+    const was = before.current; before.current = phase;
+    if (provider && phase === 'signed-in' && was !== 'signed-in') void tryAgain();
+  }, [phase, provider]); // eslint-disable-line react-hooks/exhaustive-deps -- only the sign-in finishing starts it
   const wrap = (node: React.ReactNode) => <div className="px-2 sm:px-3 pb-1.5" data-stuck-strip="">{node}</div>;
   if (stuck.kind === 'downloading') return wrap(<StatusStrip tone="busy">{S.downloading}</StatusStrip>);
   if (stuck.kind === 'signed-out') {
@@ -49,6 +59,9 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
       </span>
     );
     return wrap(<StatusStrip tone="warn" action={buttons}>{S.signedOut(deviceNoun())}</StatusStrip>);
+  }
+  if (stuck.kind === 'missing') {
+    return wrap(<StartMissing missing={stuck.missing} busy={busy} onSupplied={() => void tryAgain()} sendBack={from ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void sendBack()}>{S.sendBack(from.name)}</Button> : null} />);
   }
   return wrap(
     <>

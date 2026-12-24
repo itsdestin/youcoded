@@ -23,7 +23,7 @@ function answerPending(tools: Tools, requestId: string): Tools | null {
     if (t.status !== 'awaiting-approval' || t.requestId !== requestId) continue;
     const next = new Map(tools);
     // As PERMISSION_RESPONDED: a budget gate has no tool, so no result will close it.
-    next.set(id, { ...t, status: isBudgetGate(t) ? 'complete' : 'running', requestId: undefined, answerPending: { requestId, inFlight: true }, answerUnconfirmed: undefined });
+    next.set(id, { ...t, status: isBudgetGate(t) ? 'complete' : 'running', requestId: undefined, answerPending: { requestId, inFlight: true }, answeredRequestId: requestId, answerUnconfirmed: undefined });
     return next;
   }
   return null;

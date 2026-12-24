@@ -18,6 +18,9 @@ export interface GitReviewViewProps {
   onRequestDiscard: (willTrash: boolean) => void;
   /** A failed discard from the caller, shown in the same error slot as opError. */
   externalError?: string | null;
+  /** A watched chat's copy: changes and history are read, nothing is staged, committed or reverted. WHY: a revert goes back to THIS device's
+   *  last commit and then syncs, undoing the running device's work; a commit would land only in this device's history. */
+  readOnly?: boolean;
   /** Called when a new git op starts, so a stale external error clears. */
   onExternalErrorClear?: () => void;
 }
@@ -42,9 +45,40 @@ const OP_FAILED: Record<OpKind, string> = {
   commit: 'The commit couldn’t be made.',
 };
 
+/** Include in commit and Revert, under the file's uncommitted changes. */
+function FileActions({ uncommitted, busy, onToggle, onDiscard }: {
+  uncommitted: NonNullable<GitFileReviewResult['uncommitted']>; busy: boolean; onToggle: () => void; onDiscard: (willTrash: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5 mt-2">
+      {/* Untracked files can be included too: staging one is a plain `git add`. */}
+      <Tooltip text={uncommitted.conflicted ? 'Resolve the conflict before committing this file' : ''}>
+      {/* The whole line is the button, so it carries a CheckboxMark, not a Checkbox. */}
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={uncommitted.staged}
+        // `git add` on an unmerged file marks it resolved with the <<<<<<< markers
+        // staged, and unstaging can't undo that.
+        disabled={busy || uncommitted.conflicted}
+        onClick={onToggle}
+        className="flex items-center gap-1.5 text-2xs text-fg-2 hover:text-fg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <CheckboxMark checked={uncommitted.staged} />
+        Include in commit
+      </button>
+      </Tooltip>
+      <div className="flex-1" />
+      <Button variant="danger-outline" size="sm" onClick={() => onDiscard(!uncommitted.inHead)}>
+        Revert changes…
+      </Button>
+    </div>
+  );
+}
+
 export function GitReviewView({
   projectRoot, relPath, fileName, onBack, onRequestDiscard,
-  externalError, onExternalErrorClear,
+  externalError, onExternalErrorClear, readOnly,
 }: GitReviewViewProps) {
   const [review, setReview] = useState<GitFileReviewResult | null>(null);
   const [extraLog, setExtraLog] = useState<GitLogEntry[]>([]);
@@ -252,29 +286,7 @@ export function GitReviewView({
                 <UnifiedDiff oldStr="" newStr="" structuredPatch={uncommitted.hunks} fill />
               </div>
             )}
-            <div className="flex items-center gap-1.5 mt-2">
-              {/* Untracked files can be included too: staging one is a plain `git add`. */}
-              <Tooltip text={uncommitted.conflicted ? 'Resolve the conflict before committing this file' : ''}>
-              {/* The whole line is the button, so it carries a CheckboxMark, not a Checkbox. */}
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={uncommitted.staged}
-                // `git add` on an unmerged file marks it resolved with the <<<<<<< markers
-                // staged, and unstaging can't undo that.
-                disabled={busy || uncommitted.conflicted}
-                onClick={toggleInclude}
-                className="flex items-center gap-1.5 text-2xs text-fg-2 hover:text-fg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <CheckboxMark checked={uncommitted.staged} />
-                Include in commit
-              </button>
-              </Tooltip>
-              <div className="flex-1" />
-              <Button variant="danger-outline" size="sm" onClick={() => onRequestDiscard(!uncommitted.inHead)}>
-                Revert changes…
-              </Button>
-            </div>
+            {!readOnly && <FileActions uncommitted={uncommitted} busy={busy} onToggle={toggleInclude} onDiscard={onRequestDiscard} />}
           </GitReviewCard>
         )}
 
@@ -337,7 +349,7 @@ export function GitReviewView({
       </div>
 
       {/* A commit takes the whole index (repo-wide), and a clean file's review is read-only. */}
-      {uncommitted && (
+      {uncommitted && !readOnly && (
         <div className="shrink-0 border-t border-edge px-2 py-2 bg-inset">
           {/* One error slot, opError first. Retrying a failed revert asks again: it destroys. */}
           {opError ? (

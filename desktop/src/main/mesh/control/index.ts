@@ -5,5 +5,3 @@ export { fold, headsOf } from './fold';
 export type { ParsedEntry } from './fold';
 export { ControlRefused, makeEntry } from './entries';
 export type { Decision, DecisionTools } from './decide';
-export { noticesFor } from './notices';
-export type { NoticeRow } from './notices';

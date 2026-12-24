@@ -538,6 +538,8 @@ export class Link {
   }
   /** How many durable frames are waiting to be sent (memory held for them). */
   outboxSize(): number { return this.#outbox.length; }
+  /** Chat lines written here that have not left: what a quit would leave behind (history being handed to one device is not that). */
+  unsentLines(): number { return this.#outbox.filter((o) => o.line === true && !o.to).length; }
   /** What is waiting because the relay refused it: one entry per destination ('*' = everyone) with the number of frames. The service names these ("waiting for Phone"). */
   outboxBlocked(): Array<{ to: string | null; frames: number }> {
     const out = new Map<string, number>();

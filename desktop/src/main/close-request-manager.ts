@@ -16,6 +16,8 @@ export interface CloseRequestPush {
   sessions: number;
   /** 'update' = Restart to update asked (the prompt words it as an update, not a window close). */
   reason?: 'update';
+  /** The window also says that some chats may not have synced (mesh/quit-sync.ts). */
+  unsynced?: boolean;
 }
 
 export interface CloseRequestManagerDeps {
@@ -43,7 +45,7 @@ export const UPDATE_REQUEST_KEY = -1;
 export interface CloseRequestManager {
   /** Ask windowId's renderer to confirm. While one is outstanding, another call for the same
    *  window reuses it (`send` is not called again) and both promises resolve together. */
-  request(windowId: number, sessions: number, send: (push: CloseRequestPush) => void, opts?: { reason?: 'update' }): Promise<CloseAnswer>;
+  request(windowId: number, sessions: number, send: (push: CloseRequestPush) => void, opts?: { reason?: 'update'; unsynced?: boolean }): Promise<CloseAnswer>;
   /** The renderer answered. A no-op if the request already settled. */
   answer(requestId: string, answer: CloseAnswer): void;
   /** The window reloaded or crashed with its prompt open: settle as Cancel, or every later
@@ -101,7 +103,7 @@ export function createCloseRequestManager(deps: CloseRequestManagerDeps): CloseR
       const entry: PendingRequest = { requestId, resolvers: [], onQuit: opts?.reason === 'update' ? CANCEL : KEEP_TRACKED };
       pending.set(windowId, entry);
       const promise = new Promise<CloseAnswer>((resolve) => entry.resolvers.push(resolve));
-      send(opts?.reason ? { requestId, sessions, reason: opts.reason } : { requestId, sessions });
+      send({ requestId, sessions, ...(opts?.reason ? { reason: opts.reason } : {}), ...(opts?.unsynced ? { unsynced: true } : {}) });
       return promise;
     },
 

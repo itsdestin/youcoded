@@ -34,6 +34,8 @@ export interface MeshHostAppDeps {
   /** Drop one open (by its token) from the Welcome back offer, the screen that lists chats to reopen after a restart. */
   forgetWelcomeBack?(instance: string): void;
   broadcast(channel: string, payload: unknown): void;
+  /** The computer's own copy of a session's terminal (session-screens.ts). */
+  terminalScreen?: MeshHostApp['terminalScreen'];
 }
 
 export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
@@ -50,6 +52,7 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     return out.reply ? out.payload : null;
   };
   return {
+    ...(d.terminalScreen ? { terminalScreen: d.terminalScreen } : {}),
     sessionIdForChat(chatId) {
       const i = chatId.indexOf(':'); if (i < 0) return null;
       const kind = chatId.slice(0, i); const id = chatId.slice(i + 1);

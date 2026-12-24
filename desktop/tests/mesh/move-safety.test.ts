@@ -42,22 +42,6 @@ describe('a session that will not end after the chat moved', () => {
   });
 });
 
-describe('a chat handed to another device', () => {
-  const deps = (a: MoveHostApp, h: HandOver) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => !h.handedTo(CHAT) });
-  it('is not started again here while this device\'s own copy of the log still names it, and the memory survives a restart', async () => {
-    const { a, st } = app(); const dir = tmp('handover-');
-    const h = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => undefined, release: () => undefined, openWatch: async () => true });
-    await h.learned(CHAT, B, { record: true });
-    expect(h.handedTo(CHAT)).toBe(B);
-    expect(await ensureRunning(deps(a, h), CHAT)).toBe(false); expect(st.session).toBe(false);
-    const again = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => undefined, release: () => undefined, openWatch: async () => true });
-    await again.resume();
-    expect(again.handedTo(CHAT)).toBe(B);
-    await again.forgetHanded(CHAT);
-    expect(again.handedTo(CHAT)).toBeNull(); expect(fs.readdirSync(dir)).toEqual([]);
-  });
-});
-
 describe('a start that never finishes', () => {
   const facts = async () => ({ cwd: '/p', runtime: 'claude-code' as const, model: null, provider: null });
   it('is given up after the limit and reported failed, and a later caller is not stuck behind it either', async () => {
@@ -107,33 +91,13 @@ describe('a retry of a hand-over whose end failed', () => {
   it('looks at the log again and does not end the session when the chat is this device\'s again', async () => {
     const { a, st } = app(); st.endFails = 1; const tm = timers(); const dir = tmp('handover-'); const calls: string[] = []; let hostHere = false;
     const h = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => calls.push('hold'), release: () => calls.push('release'), openWatch: async () => true, setTimeout: tm.setTimeout, hostIsHere: async () => hostHere });
-    await h.learned(CHAT, B, { record: true });
+    await h.learned(CHAT, B);
     expect(st.session).toBe(true);
     hostHere = true;                                           // the chat came back while the end kept failing
-    await h.forgetHanded(CHAT);                                // ...because this device deliberately took it back (takeOver clears the memory)
     tm.q.shift()!.fn();
     await vi.waitFor(() => expect(calls).toContain('release'));
     expect(st.session).toBe(true); expect(st.ended).toBe(0);
-    expect(fs.readdirSync(dir).filter((n) => !n.startsWith('handed-'))).toEqual([]);   // the note is gone
-  });
-});
-
-describe('a hand-over while this device\'s own copy of the log still names it', () => {
-  it('ends the session and keeps the memory, because a lagging log is not the chat coming back', async () => {
-    const { a, st } = app(); st.endFails = 1; const tm = timers(); const dir = tmp('handover-'); const calls: string[] = [];
-    const h = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => calls.push('hold'), release: () => calls.push('release'), openWatch: async () => true, setTimeout: tm.setTimeout, hostIsHere: async () => true /* the log has not received the other device's entry */ });
-    await h.learned(CHAT, B, { record: true });
-    tm.q.shift()!.fn();
-    await vi.waitFor(() => expect(calls).toContain('release'));
-    expect(st.session).toBe(false); expect(st.ended).toBe(1); expect(h.handedTo(CHAT)).toBe(B);
-  });
-  it('also ends it at the next start, with the memory file read before the note is finished', async () => {
-    const { a, st } = app(); const dir = tmp('handover-');
-    const first = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => undefined, release: () => undefined, openWatch: async () => true, hostIsHere: async () => true });
-    st.endFails = 1; await first.learned(CHAT, B, { record: true }); first.close();
-    const next = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => undefined, release: () => undefined, openWatch: async () => true, hostIsHere: async () => true });
-    await next.resume();
-    expect(st.session).toBe(false); expect(next.handedTo(CHAT)).toBe(B);
+    expect(fs.readdirSync(dir)).toEqual([]);   // the note is gone
   });
 });
 

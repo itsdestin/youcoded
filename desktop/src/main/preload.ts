@@ -1115,6 +1115,7 @@ contextBridge.exposeInMainWorld('claude', {
     chats: () => ipcRenderer.invoke(IPC.MESH_CHATS),
     restoreFromGithub: () => ipcRenderer.invoke(IPC.MESH_RESTORE_FROM_GITHUB, {}),
     projectFiles: (req: { folder: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILES, req),
+    watchedFiles: (req: { chatId: string; paths: string[] }) => ipcRenderer.invoke(IPC.MESH_WATCHED_FILES, req),
     getProjectFile: (req: { folder: string; path: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILE_GET, req),
     stopProjectFile: (req: { folder: string; path: string }) => ipcRenderer.invoke(IPC.MESH_PROJECT_FILE_STOP, req),
     trashList: () => ipcRenderer.invoke(IPC.MESH_TRASH_LIST, {}),

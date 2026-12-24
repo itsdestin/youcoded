@@ -13,8 +13,7 @@
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { RosterStore } from './roster-store';
-import type { Decision, DecisionTools, NoticeRow } from './control';
-import { noticesFor } from './control';
+import type { Decision, DecisionTools } from './control';
 import type { ParsedEntry } from './control/fold';
 import { feedGeneration } from './chat-feed';
 import { byLength, carriedForward, containedIn, copyFor, type StoredCopy } from './entry-copy';
@@ -74,14 +73,13 @@ export interface ChatRow {
   /** The chat's versions as the host-change rules see them (the main one and "Two versions"). `stableId` is what delete and restore name. */
   logicalVersions: Array<{ id: string; stableId: string | null; main: boolean; host: string | null; hostName: string | null; deliberate: boolean; deleted: boolean; talkOnly: boolean; pending: boolean; passedOver?: boolean }>;
   /** The notice rows (design 2.7) that apply to THIS device; names, never wording. */
-  notices: NoticeRow[];
   /** The chat's device was removed, or presses are not yet settled: only "Continue here" may start it (otherwise two devices could run it). */
   needsContinue?: 'removed' | 'unsettled';
   /** The stored copy the control log names as the chat's running one (the host's copy); absent when the host holds none here. Facts and the row's figures describe this copy. */
   mainVersion?: string;
 }
 
-export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]>; /** Every control entry held for the chat (to tell which copy a host entry names). Omitted: the main copy is the host's longest. */ entries?(chat: string): Promise<ParsedEntry[]> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
+export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title and versions. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]>; /** Every control entry held for the chat (to tell which copy a host entry names). Omitted: the main copy is the host's longest. */ entries?(chat: string): Promise<ParsedEntry[]> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
@@ -185,7 +183,6 @@ export async function listChats(d: ChatReadDeps, only?: string): Promise<ChatRow
         id: v.id, stableId: v.stableId ?? null, main: v.id === dec.main, host: v.host === 'pending' ? null : v.host, hostName: typeof v.host === 'string' && v.host !== 'pending' ? names.get(v.host) ?? null : null,
         deliberate: v.deliberate, deleted: v.deleted, talkOnly: v.talkOnly, pending: v.pending, ...(v.passedOver ? { passedOver: true } : {}),
       })).sort((a, b) => (a.main === b.main ? (a.id < b.id ? -1 : 1) : a.main ? -1 : 1)) : [],
-      notices: dec ? noticesFor(dec, { self: toHex(d.self), hostOnline: null, localLines: shown ? shown.v.lines : null }) : [],
     });
   }
   // WHY the message time first (live run 16): lastUsedMs is when lines ARRIVED on this device (the storage rules need exactly that), and every start re-delivers lines, so every chat would sort as just used
