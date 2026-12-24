@@ -1663,6 +1663,8 @@ export class MeshService {
       initiated: (chat, to) => this.#initiated.get(chat) === to, setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
+      // WHY: without it a delete pressed within FILE_QUIET_MS of the hand-over left the words on disk, taking the app's own last writes for an outside program's
+      ended: (chat) => this.sessionClosed(chat),
       moved: async (chat) => { this.#movedAway.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
@@ -1736,7 +1738,7 @@ export class MeshService {
       modeOf: (chat) => moveHost()?.modeOf?.(chat) ?? null,
       // WHY the feed is poked first (in finalTranscriptOf): whatever the program wrote to the chat's file must be in the store before the last line is named
       finalOf: (chat) => this.handOverCopy(chat),
-      endSession: async (chat) => (await moveHost()?.endSession(chat)) ?? { windowId: null },
+      endSession: async (chat) => { const r = (await moveHost()?.endSession(chat)) ?? { windowId: null }; if (r.sessionId !== undefined) this.sessionClosed(chat); return r; },
       handOver: async (chat, to, fin, mode) => {
         const entry = await this.hostChange.handOver(chat, to, fin, mode);
         if (!entry) return null;
@@ -3197,6 +3199,8 @@ export class MeshService {
       refollow: (chat) => this.#feed?.refollow(chat), step: this.o.eraseStep,
     });
   }
+  /** The app itself ended a session of this chat (version-erase.ts `sessionClosed`). */
+  sessionClosed(chat: string): void { this.#eraser?.sessionClosed(chat); if (this.#erasing.has(chat)) this.eraseSoon(chat); }
   /** Apply a chat's deletions, once the feed has started (a file must be read before anything is judged unwanted). */
   private eraseSoon(chat: string): void {
     if (!this.#eraser || (this.o.chatRoots?.length && !this.#feedStarted)) return;

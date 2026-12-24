@@ -31,6 +31,16 @@ function handOver(dir: string, a: MoveHostApp, o: { initiated?: boolean; opens?:
 }
 
 describe('a device whose chat moved to another device stops running it', () => {
+  it('says the app ended the session of a chat that left, and only when there was one', async () => {
+    const told: string[] = [];
+    for (const session of [true, false]) {
+      const { a } = app({ session });
+      const h = new HandOver({ dir: tmp('handover-'), app: () => a, initiated: () => false, hold: () => undefined, release: () => undefined, openWatch: async () => true, ended: () => told.push(String(session)) });
+      await h.learned(CHAT, 'bb'.repeat(16));
+    }
+    expect(told).toEqual(['true']);
+  });
+
   it('a move by a third device (or Continue here elsewhere while this one is on): new messages are refused, the session ends, and the window that showed it watches the chat on its new device', async () => {
     const { a, st } = app(); const opens: Array<[string, number | null]> = [];
     const { h, holds, releases } = handOver(tmp('handover-'), a, { opens, st });

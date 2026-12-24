@@ -391,8 +391,20 @@ export class NativeSessionHost extends EventEmitter {
     this.saveHeld(sessionId, entry);
     this.announceQueue(sessionId);
   }
+  readonly #takenIn = new Set<string>();
+  /** A send that names a message kept here from another computer: the copy waiting here gives way to it. True: it was already sent or deleted here, so nothing is to be sent. */
+  claimTakenIn(sessionId: string, id: string): boolean {
+    const entry = this.live.get(sessionId);
+    const i = entry?.queue.findIndex((q) => q.id === id) ?? -1;
+    if (!entry || i < 0) return this.#takenIn.has(`${sessionId}\0${id}`);
+    entry.queue.splice(i, 1);
+    this.saveHeld(sessionId, entry);
+    this.announceQueue(sessionId);
+    return false;
+  }
   /** Messages typed on another computer for a chat that now runs here (mesh/waiting-words.ts): kept, never sent by themselves. */
   async takeInWaiting(sessionId: string, rows: HeldMessage[]): Promise<void> {
+    for (const r of rows) this.#takenIn.add(`${sessionId}\0${r.id}`);
     const kept = (await this.heldStore?.load(sessionId)) ?? [];
     const fresh = rows.filter((r) => !kept.some((q) => q.id === r.id));
     if (!this.live.has(sessionId)) { await this.heldStore?.save(sessionId, [...kept, ...fresh]); return; }

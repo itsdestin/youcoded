@@ -6,6 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import { wordsDoneFlag } from './waiting-words';
 import { newChatWish } from './watch/policy';
 import { openWatchRetrying } from './open-watch';
 import { erasedUpTo } from './version-erase';
@@ -507,7 +508,11 @@ export class MeshDevicesUi {
     const app = moveHost();
     if (!chat || !app?.unsent || app.hasSession(chat)) return [];
     const ids = this.#svc.localIdsOf(chat);
-    if (req.drop !== undefined) await app.dropUnsent?.(kindOfChatId(chat), ids, req.drop);
+    if (req.drop !== undefined) {
+      await app.dropUnsent?.(kindOfChatId(chat), ids, req.drop);
+      // WHY told to the other computers: the one running the chat may hold a copy of this message too
+      await this.#svc.flagChat(chat, wordsDoneFlag(req.drop), true);
+    }
     return app.unsent(kindOfChatId(chat), ids);
   }
   /** The other ids a Claude conversation's chat has had on this device. */

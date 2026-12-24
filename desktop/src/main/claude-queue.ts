@@ -140,6 +140,15 @@ export class ClaudeQueue {
         if ((existing ? fingerprint(existing) : tomb!.fingerprint) !== fingerprint(p)) throw Error('Send ID already used for different payload');
         return { duplicate: true, item: existing ?? tomb! };
       }
+      // WHY: a message kept here from another computer, now sent from that one under its id, must go once: the copy waiting here gives way, and one already sent or deleted here is not sent again.
+      const gone = r.tombstones.find(t => t.queueItemId === p.sendId);
+      if (gone) return { duplicate: true, item: gone };
+      const twin = r.items.findIndex(i => i.queueItemId === p.sendId);
+      if (twin >= 0) {
+        const old = r.items[twin];
+        if (old.status !== 'waiting' || old.attempt || old.checkout) return { duplicate: true, item: old };
+        r.items.splice(twin, 1);
+      }
       // Reserve one tombstone slot for every active item. Never silently evict a dedup identity.
       if (r.items.length + r.tombstones.length >= this.maxTombstones) throw Error('Queue identity history full');
       if (r.items.length >= this.maxItems) throw Error('Queue full');

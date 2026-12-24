@@ -34,7 +34,8 @@ export function createConversationQueueActions(o: Options) {
  const sendKept = async (sid: string,id: string) => {
   const row=unsentRow(sid,id); if(!row)return;
   if(getWatchState(sid)?.state!=='live'){noteNotSent(sid,'host-offline');return;}
-  const send={sessionId:sid,provider:o.provider(sid) as SessionProvider|undefined,ptyText:row.text,originalText:row.text,content:row.content,paths:row.attachments,dispatch:o.dispatch};
+  // WHY the kept message's own id: the computer that runs the chat may hold a copy of it too, and must send it once (main/mesh/waiting-words.ts).
+  const send={sessionId:sid,sendId:row.id,provider:o.provider(sid) as SessionProvider|undefined,ptyText:row.text,originalText:row.text,content:row.content,paths:row.attachments,dispatch:o.dispatch};
   if(o.provider(sid)==='native'){if((await sendToNative(send)).status==='failed')return;}else sendToClaudeCode(send);
   await forgetUnsent(sid,id);
  };

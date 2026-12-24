@@ -209,6 +209,14 @@ describe('delete this version', () => {
     await settled(['A', 'B'], 'quiet: removed');
   }, 600_000);
 
+  it('does not wait for a file the app’s own session wrote, once the app has ended that session', async () => {
+    await world(['A', 'B'], { B: { fileQuietMs: 5 * 60_000 } });
+    const version = await twoVersions(['A', 'B']);
+    W.devs.B.svc.sessionClosed(CHAT);   // what a hand-over does when it ends the session
+    expect(await W.devs.A.svc.deleteVersion(CHAT, version)).toEqual({ ok: true });
+    await settled(['A', 'B']);
+  }, 600_000);
+
   it('never removes the main chat’s own files, whatever words the deleted version used', async () => {
     await world(['A', 'B']);
     const A = W.devs.A; const B = W.devs.B;
