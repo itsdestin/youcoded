@@ -1,6 +1,5 @@
 import http from 'node:http';
 import net from 'node:net';
-import vm from 'node:vm';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -42,22 +41,6 @@ describe('the phone door', () => {
     const page = await get(port, `/index.html?k=${key}`);
     expect(page.body).toBe(`<head><script src="/yc-key.js"></script><script src="yc-phone.js"></script></head>`);
     expect(page.headers['cache-control']).toBe('no-store');
-  });
-
-  it('starts the editor’s numbering past any recovered content, so typing cannot replace a recovered picture', async () => {
-    const { port } = await open('a');
-    const script = (await get(port, '/yc-key.js')).body;
-    const ticks: (() => void)[] = [];
-    const counter = { m_nIdCounterEdit: 0, Clear() { this.m_nIdCounterEdit = 0; } };
-    const win: Record<string, unknown> = { location: { search: '' }, setInterval: (f: () => void) => ticks.push(f), clearInterval: () => {}, URLSearchParams, Date, Math };
-    win.window = win; win.parent = win;
-    vm.runInNewContext(script, win);
-    ticks[0]();
-    win.AscCommon = { g_oIdCounter: counter };
-    ticks[0]();
-    expect(counter.m_nIdCounterEdit).toBeGreaterThan(1e10);
-    counter.Clear(); // the editor does this as it opens
-    expect(counter.m_nIdCounterEdit).toBeGreaterThan(1e10);
   });
 
   it('puts the key script in the inner editor page too, even with its program files zipped ahead of time', async () => {

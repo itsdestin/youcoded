@@ -55,10 +55,8 @@ export function setPhoneDoorHandler(h: Handler, editorsDir: string): void {
 
 /**
  * First in every editor page. Puts the document's key on requests for its pictures; holds no secret itself.
- * And the editor numbers new content from 1 at every open, so after recovered typing a new piece would take a recovered
- * one's number and replace it (a picture vanishes, then the editor stops): each open numbers from the clock instead.
  */
-const KEY_SCRIPT = `(function(){ var n=0, t=setInterval(function(){ var c=window.AscCommon&&AscCommon.g_oIdCounter; if(c){ var clear=c.Clear, on=function(){ c.m_nIdCounterEdit=Math.max(c.m_nIdCounterEdit,Date.now()-17e11); }; c.Clear=function(){ clear.apply(c,arguments); on(); }; on(); } if(c||++n>3000) clearInterval(t); },20);
+const KEY_SCRIPT = `(function(){
   var w=window; try{ while(w.parent!==w&&w.parent.location.host===location.host) w=w.parent; }catch(e){}
   var k=new URLSearchParams(w.location.search).get('k'); if(!k) return;
   function add(u){ try{ var x=new URL(u,document.baseURI); if(x.origin===location.origin&&/^\\/(asc|upload)\\//.test(x.pathname)&&!x.searchParams.has('k')){ x.searchParams.set('k',k); return x.href; } }catch(e){} return u; }
