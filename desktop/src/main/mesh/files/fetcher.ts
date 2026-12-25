@@ -109,7 +109,7 @@ async function readPartial(file: string): Promise<PartialState | null> {
     return s.version === 1 && typeof s.project === 'string' && typeof s.tip === 'string' && typeof s.sha === 'string' && typeof s.have === 'string' && Number.isSafeInteger(s.total) && Number.isSafeInteger(s.parts) && Number.isSafeInteger(s.chunk) && s.chunk > 0 ? s : null;
   } catch { /* benign: an unreadable note about a partial file means the file is not trusted (it is started again) */ return null; }
 }
-interface Job { job: string; chat: string; ctl: AbortController; done: Promise<void> }
+interface Job { job: string; chat: string; dest: string; project: string; ctl: AbortController; done: Promise<void> }
 
 /** True when any of these commits holds a path into this app's own folder, under any spelling a file system would take for it. */
 async function holdsAppFolder(git: CarrierGit, tips: string[]): Promise<boolean> {
@@ -133,6 +133,8 @@ export class ProjectFetcher {
   readonly #queue: Waiting[] = [];
   /** Removals of waiting copies the person stopped. */
   readonly #clearing = new Set<Promise<void>>();
+  /** Running jobs that are only waiting for their other device: they hold nobody back (one copy moves files at a time). */
+  readonly #parked = new Set<string>();
   #journal: Promise<unknown> = Promise.resolve();
   constructor(o: FetcherOptions) { this.#o = o; }
 
@@ -164,8 +166,10 @@ export class ProjectFetcher {
     let state;
     try { state = await destinationState(destination); } catch (e) { return fail(cannotOrError(e)); }
     // WHY a real folder only: it can be the same project (the person is asked). A file or a link there is simply in the way
-    const existing = state === 'exists' && (await fs.promises.lstat(destination).then((s) => s.isDirectory(), () => false /* benign: gone again */));
-    if (state === 'exists' && !existing) return fail('destination-exists');
+    const onDisk = state === 'exists' && (await fs.promises.lstat(destination).then((s) => s.isDirectory(), () => false /* benign: gone again */));
+    if (state === 'exists' && !onDisk) return fail('destination-exists');
+    // WHY a folder another project is about to be copied into counts as there: the person is asked "same project?" now, while they are looking, and not when the turn comes
+    const existing = onDisk || [...this.#jobs.values(), ...this.#queue].some((x) => x.project !== info.project && path.resolve(x.dest) === path.resolve(destination));
     const freeBytes = await (this.#o.freeBytes ?? freeBytesNear)(destination);
     const copyBytes = bytesNeeded({ bytes: info.bytes!, historyBytes: info.historyBytes! });
     // what is shown includes the large files where they are fetched by themselves (a computer). WHY `enough` does not: they follow the copy and wait for room on their own
@@ -217,7 +221,7 @@ export class ProjectFetcher {
     const f = await this.facts(chat, undefined, answer === 'beside');
     if (!f.ok) return f;
     const raced = same(); if (raced) return raced;
-    const behind = this.#jobs.size > 0 || this.#queue.length > 0;   // WHY one at a time: each is a whole copy of a project on this disk and one download on this link
+    const behind = this.#copying() || this.#queue.length > 0;   // WHY one at a time: each is a whole copy of a project on this disk and one download on this link
     // WHY only a person's press waits: with nobody at the screen (`beside`) the super-host looks again by itself
     if (behind && answer === 'beside') return fail('busy');
     // WHY not on an estimate: the other device has not shared the project yet, so its size is a guess; the real check with the real file size comes before anything is downloaded
@@ -225,20 +229,19 @@ export class ProjectFetcher {
     // WHY a start with no answer is refused: only a person's answer may combine two folders, or make a second one
     if (f.facts.existing && !answer) return fail('destination-exists');
     const job = randomBytes(8).toString('hex');
-    if (behind) { await this.enqueue(job, chat, f.facts, answer === 'beside' ? undefined : answer); return { ok: true, job }; }
-    const facts = f.facts.existing && answer === 'apart' ? { ...f.facts, existing: false, destination: await freeName(f.facts.destination, f.facts.holderName) } : f.facts;
-    this.launch(job, chat, facts, new AbortController(), {});
+    await this.enqueue(job, chat, f.facts, answer === 'beside' ? undefined : answer);
     return { ok: true, job };
   }
-  /** Keep a press until the copy before it ends. WHY written down first: quitting the app must not throw it away. */
+  #copying(): boolean { return [...this.#jobs.keys()].some((j) => !this.#parked.has(j)); }
+  /** Every press takes its turn here, at once when nothing is copying. WHY written down first: quitting the app must not throw a press away. */
   private async enqueue(job: string, chat: string, f: FetchFacts, answer: 'combine' | 'apart' | undefined): Promise<void> {
     const temp = path.join(path.dirname(f.destination), `.${path.basename(f.destination)}.yc-copying-${job}`);
     const entry: Waiting = { job, temp, dest: f.destination, project: f.project, source: f.sourceFolder, chat, holder: f.holder, bytes: f.bytes, at: this.now(), pressed: answer ? { answer } : {} };
     this.wait(entry);
-    try { await this.writeJournal((j) => [...j, entry]); }
-    catch (cause) { reportFailure({ what: 'write down a project copy that waits its turn (it is lost if the app closes first)', cause, where: 'mesh.fetch' }); }
-    // the one before may have ended while the facts were read
+    const written = this.writeJournal((j) => [...j, entry]);
     this.startNextQueued();
+    try { await written; }
+    catch (cause) { reportFailure({ what: 'write down a project copy (it is lost if the app closes before it starts)', cause, where: 'mesh.fetch' }); }
   }
   /** Add to the queue. A press is shown at once; a copy an earlier run left says nothing until its turn (`fetchActive` lists it). */
   private wait(e: Waiting): void {
@@ -255,7 +258,7 @@ export class ProjectFetcher {
    */
   private launch(job: string, chat: string, facts: FetchFacts, ctl: AbortController, o: { resumed?: boolean; startedAt?: number; madeParent?: string | null; stage?: 'checking' | 'placing'; pressed?: Waiting['pressed'] }): void {
     const told = { v: false };
-    const entry: Job = { job, chat, ctl, done: Promise.resolve() };
+    const entry: Job = { job, chat, ctl, dest: facts.destination, project: facts.project, done: Promise.resolve() };
     this.#jobs.set(job, entry);
     entry.done = (o.pressed ? this.turn(job, chat, facts, ctl, o.pressed, told) : facts.existing ? this.combine(job, chat, facts, ctl) : this.run(job, chat, facts, ctl, { ...o, told }))
       .catch((cause) => {
@@ -264,13 +267,13 @@ export class ProjectFetcher {
         if (!told.v && !(ctl.signal.aborted && ctl.signal.reason === 'suspend')) { told.v = true; try { this.#o.emit({ type: 'failed', job, failure: { reason: 'error' } }); } catch (c2) { reportFailure({ what: 'tell the window a project copy failed', cause: c2, where: 'mesh.fetch' }); } }
       })
       .finally(() => {
-        this.#jobs.delete(job);
+        this.#jobs.delete(job); this.#parked.delete(job);
         // WHY guarded: a throw here would be an unhandled rejection AND leave the rest of the queue waiting for ever
         try { this.startNextQueued(); } catch (cause) { reportFailure({ what: 'start the next waiting project copy', cause, where: 'mesh.fetch' }); }
       });
   }
   /**
-   * A waiting press gets its turn. WHY only this device's disk is looked at again: the copy before may have brought the project or taken the folder name; the other device
+   * A press gets its turn. WHY only this device's disk is looked at again: the copy before may have brought the project or taken the folder name; the other device
    * may be off by now, and `run` waits for it, which asking the facts again would not.
    */
   private async turn(job: string, chat: string, f0: FetchFacts, ctl: AbortController, pressed: NonNullable<Waiting['pressed']>, told: { v: boolean }): Promise<void> {
@@ -289,21 +292,21 @@ export class ProjectFetcher {
     if (overlapsProject(destination, synced)) return end({ type: 'failed', job, failure: { reason: 'inside-another-project' } });
     const f = { ...f0, destination };
     if (!combine) return this.run(job, chat, f, ctl, { told, queued: true });
-    // WHY forgotten before: a combine that the app's quit cuts short registers nothing and is asked again, as one started at once
-    await forget();
-    await this.combine(job, chat, f, ctl, true);
+    // WHY the entry stays until the two are combined: a quit in the middle does it again at the next launch, without asking a second time
+    await this.combine(job, chat, f, ctl);
+    if (!(ctl.signal.aborted && ctl.signal.reason === 'suspend')) await forget();
   }
   /**
    * "Yes, the same project". WHY the folder is remembered only once the two ARE combined: an app that restarts before then has nothing half-registered and nothing
    * half-shown: the chat still says its project is missing, and pressing it asks the same question again. Nothing is lost either way (an empty-base join never deletes).
    */
-  private async combine(job: string, chat: string, f: FetchFacts, ctl: AbortController, queued = false): Promise<void> {
+  private async combine(job: string, chat: string, f: FetchFacts, ctl: AbortController): Promise<void> {
     const emit = (e: FetchEvent): void => { try { this.#o.emit(e); } catch (cause) { reportFailure({ what: 'tell the window how copying a project is going', cause, where: 'mesh.fetch' }); } };
     const failed = (failure: FetchFailure): void => emit({ type: 'failed', job, failure });
     const dest = f.destination;
     this.progress(job, 'preparing', 0, 0, emit);
     // WHY a begin that is released at once: it is the request that makes the other device start sharing its folder (its person's opt-in is the press here)
-    const b = await this.whileBusy(() => this.#o.client.begin(f.holder, f.project, chat, ctl.signal), (r) => !r.ok && r.reason === 'busy', ctl.signal, queued ? this.#o.busyMaxMs ?? 3600_000 : undefined);
+    const b = await this.whileBusy(() => this.#o.client.begin(f.holder, f.project, chat, ctl.signal), (r) => !r.ok && r.reason === 'busy', ctl.signal, this.#o.busyMaxMs ?? 3600_000);
     if (!b.ok) return failed(ctl.signal.aborted ? { reason: 'cancelled' } : b.reason === 'offline' || b.reason === 'no-answer' ? { reason: 'holder-offline' } : this.fromBegin(b.reason, b.need, b.free, b.why));
     this.#o.client.release(f.holder, b.id);
     if (ctl.signal.aborted) return failed({ reason: 'cancelled' });
@@ -322,6 +325,7 @@ export class ProjectFetcher {
         return failed({ reason: 'cancelled' });
       }
       const on = await this.#o.port.isOnline(f.holder);
+      if (!on) { this.#parked.add(job); this.startNextQueued(); } else if (!this.#copying()) this.#parked.delete(job);
       emit({ type: 'progress', job, phase: on ? 'checking' : 'waiting', bytesDone: 0, bytesTotal: 0, holderName: this.#o.port.nameOf(f.holder) });
       await new Promise<void>((r) => { const t = setTimeout(r, this.#o.retryMs ?? 2000); ctl.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
     }
@@ -331,7 +335,7 @@ export class ProjectFetcher {
     emit({ type: 'done', job, folder: dest, syncing, held: [] });
   }
   private startNextQueued(): void {
-    if (this.#stopping || this.#jobs.size > 0) return;
+    if (this.#stopping || this.#copying()) return;
     // WHY a loop: one entry that cannot start must not hold back the ones behind it
     for (let next = this.#queue.shift(); next; next = this.#queue.shift()) {
       try { this.resumeJob(next); return; } catch (cause) { reportFailure({ what: 'continue a waiting project copy', cause, where: 'mesh.fetch' }); }
@@ -544,7 +548,7 @@ export class ProjectFetcher {
           }
           if (b.reason === 'offline' || b.reason === 'no-answer') { waited = true; if (await this.waitForHolder(job, chat, f, ctl, startedAt, shown.done, shown.total, emit)) continue; result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop(); }
           // WHY busy and no-room go back to waiting once a copy has been under way (or resumed): the holder is occupied or short of room for now, and the partial is worth keeping; only final answers end the copy
-          if ((b.reason === 'busy' || b.reason === 'no-room') && (o.resumed || o.queued || waited)) {
+          if ((b.reason === 'busy' && (o.resumed || o.queued || waited)) || (b.reason === 'no-room' && (o.resumed || waited))) {
             // WHY a bound and a back-off: a holder that stays busy (or short of room) for an hour is not coming right; the copy then ends with THAT reason (not "offline") and cleans up. Meanwhile it asks less and less often (5 s up to 60 s).
             busySince ??= this.now();
             if (this.now() - busySince > (this.#o.busyMaxMs ?? 3600_000)) { result = b.reason === 'busy' ? { reason: 'busy' } : { reason: 'holder-no-space', needBytes: b.need, freeBytes: b.free }; throw new Stop(); }
@@ -673,15 +677,22 @@ export class ProjectFetcher {
    */
   private async waitForHolder(job: string, chat: string, f: FetchFacts, ctl: AbortController, startedAt: number, done: number, total: number, emit: (e: FetchEvent) => void, delayMs?: number): Promise<boolean> {
     const every = delayMs ?? this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? 7 * 24 * 3600_000;
-    emit({ type: 'progress', job, phase: 'waiting', bytesDone: done, bytesTotal: total, holderName: this.#o.port.nameOf(f.holder) });
+    // WHY an empty name once the device is back: the window then says the copy waits for its turn, not for the device
+    const say = (name: string | null): void => emit({ type: 'progress', job, phase: 'waiting', bytesDone: done, bytesTotal: total, holderName: name });
+    say(this.#o.port.nameOf(f.holder));
+    // while it waits for its device this copy holds nobody back
+    this.#parked.add(job); this.startNextQueued();
+    let back = false;
     for (;;) {
       if (ctl.signal.aborted) return false;
-      if (this.now() - startedAt > maxAge) return false;
+      if (!back && this.now() - startedAt > maxAge) return false;
       await pause(every, ctl.signal);
       if (ctl.signal.aborted) return false;
       let on: { online: string[]; offlineCount: number };
       try { on = await this.#o.port.holders(chat); } catch (cause) { reportFailure({ what: 'look for the device that has a project being copied', cause, where: 'mesh.fetch' }); continue; }
-      if (on.online.includes(f.holder)) return true;
+      const here = on.online.includes(f.holder);
+      if (here && !this.#copying()) { this.#parked.delete(job); return true; }
+      if (here !== back) { back = here; say(here ? '' : this.#o.port.nameOf(f.holder)); }
     }
   }
 
@@ -752,12 +763,12 @@ export class ProjectFetcher {
             await this.writeJournal((j) => j.filter((x) => x.job !== e.job));        // the entry is dropped; the folder is left alone
             continue;
           }
-          const note = e.renamed || e.abandoned ? null : await readPartial(path.join(e.temp, PARTIAL_STATE));
-          if (note && fresh) {
+          // WHY also with nothing downloaded yet: the person asked for this copy, and only they may give it up
+          if (!e.renamed && !e.abandoned && fresh) {
             const entry = e as Waiting;
             // one copy per chat, and one at a time: the others wait (they stay in the journal and are not removed)
             if ([...this.#jobs.values()].some((j) => j.chat === entry.chat) || this.#queue.some((q) => q.chat === entry.chat)) continue;
-            if (this.#jobs.size > 0 || this.#queue.length > 0) this.wait(entry); else this.resumeJob(entry);
+            if (this.#copying() || this.#queue.length > 0) this.wait(entry); else this.resumeJob(entry);
             resumed++;
             continue;                                                         // stays in the journal until it finishes
           }

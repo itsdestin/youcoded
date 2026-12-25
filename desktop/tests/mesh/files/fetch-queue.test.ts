@@ -137,3 +137,65 @@ describe('"Is this the same project?" answered yes while another project is copy
     expect(end(r, jobOf(b))).toMatchObject({ type: 'done' }); expect(joined).toHaveLength(1);
   }, 90_000);
 });
+
+describe('nothing a person asked for is lost or held up', () => {
+  it('quit before any data arrived: it continues at the next launch', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x');
+    let held = true; r.drop.push((k) => held && k === 'fetch.chunk');
+    const s = await r.fetcher.start(CHAT);
+    await until(() => r.sent.some((m) => m.kind === 'fetch.chunk'));
+    r.fetcher.suspendAll(); await r.fetcher.idle();
+    held = false; r.events.length = 0;
+    const next = r.newFetcher(); expect(await next.sweep()).toMatchObject({ resumed: 1, removed: 0 });
+    await until(() => !!end(r, jobOf(s)), 60_000);
+    expect(end(r, jobOf(s))).toMatchObject({ type: 'done' });
+  }, 90_000);
+
+  it('a quit in the middle of "the same project" combines at the next launch, without asking again', async () => {
+    let together = false; let joined = 0;
+    const r = await jobRig({}, { joinExisting: async () => { joined++; return { done: async () => together, leave: async () => undefined }; } }, { retryMs: 20 });
+    r.world.write('A', 'a.txt', 'x');
+    r.port.chatFolder = async () => r.homeB; fs.writeFileSync(path.join(r.homeB, 'mine.txt'), 'mine');
+    const s = await r.fetcher.start(CHAT, 'combine'); await until(() => joined === 1);
+    r.fetcher.suspendAll(); await r.fetcher.idle();
+    together = true; r.events.length = 0;
+    const next = r.newFetcher(); await next.sweep();
+    await until(() => !!end(r, jobOf(s)));
+    expect(end(r, jobOf(s))).toMatchObject({ type: 'done' }); expect(joined).toBe(2);
+    await next.idle(); expect(journal(r)).toEqual([]);
+  }, 90_000);
+
+  it('the first one\'s computer goes off: the second goes ahead; the first carries on when it is back and nothing else copies', async () => {
+    let off = false;
+    const { r, a, b, go } = await twoPresses({ retryMs: 20 }, (rig) => {
+      // the two projects are on two computers: only the first one's goes off
+      const holders = rig.port.holders;
+      rig.port.holders = async (chat) => (chat === CHAT && off ? { online: [], offlineCount: 1 } : holders(chat));
+      const begin = rig.client.begin.bind(rig.client);
+      rig.client.begin = async (...x: Parameters<typeof begin>) => (x[1] === 'p1' && off ? { ok: false as const, reason: 'offline' as const } : begin(...x));
+      const download = rig.client.download.bind(rig.client); let n = 0;
+      rig.client.download = async (...x: Parameters<typeof download>) => { if (++n > 1) return download(...x); off = true; return { ok: false as const, reason: 'cut' as const }; };
+    });
+    go(); await until(() => !!end(r, b), 60_000);
+    expect(end(r, b)).toMatchObject({ type: 'done' }); expect(end(r, a)).toBeUndefined();
+    expect(of(r, a).at(-1)).toMatchObject({ type: 'progress', phase: 'waiting' });
+    off = false; await until(() => !!end(r, a), 60_000);
+    expect(end(r, a)).toMatchObject({ type: 'done' });
+    await r.fetcher.idle(); expect(journal(r)).toEqual([]);
+  }, 120_000);
+
+  it('two different projects that want one folder name: the second is asked "same project?" when it is pressed; "no" puts it beside', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x'); await second(r);
+    r.chats.set(B, { ...(r.chats.get(B) as object), folder: '/another-computer/work' } as never);
+    let held = true; r.drop.push((k) => held && k === 'fetch.chunk');
+    const a = await r.fetcher.start(CHAT);
+    const fa = await r.fetcher.facts(CHAT); const fb = await r.fetcher.facts(B);
+    expect(fb.ok && fa.ok && fb.facts.destination === fa.facts.destination).toBe(true);
+    expect(fb).toMatchObject({ facts: { existing: true } });
+    expect(await r.fetcher.start(B)).toEqual({ ok: false, failure: { reason: 'destination-exists' } });
+    const b = await r.fetcher.start(B, 'apart');
+    held = false; await until(() => !!end(r, jobOf(b)), 60_000);
+    expect(end(r, jobOf(a))).toMatchObject({ type: 'done' }); expect(end(r, jobOf(b))).toMatchObject({ type: 'done' });
+    expect(new Set(r.registered.map((x) => x.folder)).size).toBe(2);
+  }, 120_000);
+});
