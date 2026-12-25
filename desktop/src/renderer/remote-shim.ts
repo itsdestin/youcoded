@@ -412,6 +412,7 @@ function isAndroidLocal(): boolean {
 const MAX_QUEUE = 256;
 /** How long a request waits, and so how long a queued message has someone waiting. Keep them equal. */
 const REQUEST_TIMEOUT_MS = 30_000;
+const PROJECT_PRESS_TIMEOUT_MS = 3 * 60_000;
 /** Queued while down, with timestamps: anything older than the request timeout is dropped at flush, so an
  * action the caller was told failed cannot run minutes later. */
 let pendingSendQueue: { data: string; at: number }[] = [];
@@ -2330,6 +2331,9 @@ export function installShim(): void {
     // the Android app's own screen, the backend's owner, gets the real answers.
     mesh: {
       ...shared.mesh,
+      // WHY longer than the usual 30 s: the other computer's answer can be in line behind a copy on a slow link, and the press keeps waiting for it (main/mesh/files/fetch.ts askMaxMs)
+      fetchProjectFacts: (req: unknown) => invoke('mesh:fetch-project-facts', req, { timeoutMs: PROJECT_PRESS_TIMEOUT_MS }),
+      fetchProject: (req: unknown) => invoke('mesh:fetch-project', req, { timeoutMs: PROJECT_PRESS_TIMEOUT_MS }),
       state: () => invoke('mesh:state').then((r: any) => (r && typeof r === 'object' && typeof r.on === 'boolean' ? r : { on: false }), () => ({ on: false })),
       notices: () => invoke('mesh:notices').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no notices
       chats: (chatId?: string) => invoke('mesh:chats', chatId ? { chatId } : undefined).then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no chats from other devices

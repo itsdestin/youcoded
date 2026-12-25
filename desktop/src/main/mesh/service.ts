@@ -299,6 +299,8 @@ const SIDE_FILES_ANSWER_MS = 30_000;
 const UNDO = 'u-';
 /** How long after start a waiting project says nothing while the relay has not yet said who is on. */
 const SETTLE_MS = 5_000;
+/** A device that sent a piece or an answer this recently is on, whatever a late presence answer says. */
+const HEARD_MS = 5_000;
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
 const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 /** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
@@ -4518,7 +4520,12 @@ export class MeshService {
         for (const d of list) on.add(d);
         ok = true;
       }
-    } catch { /* benign: the relay did not answer in time; the screen shows what the same-wifi path knows and "last on" for the rest, and the 30-day offer waits (presenceOkSince is cleared below) */ }
+    } catch {
+      /* benign: the 30-day offer waits (presenceOkSince is cleared below) */
+      // WHY the kept list and not "nobody": a late answer is a busy link (it can sit behind a copy's pieces), and says nothing about who is off. The relay's own notices keep this list.
+      for (const d of this.#base?.peersOn?.() ?? []) on.add(d);
+    }
+    for (const d of this.roster.activeDevices()) { const h = toHex(d.deviceId); if (this.#fetchClient?.sendingUs(h, HEARD_MS)) on.add(h); }
     this.#presenceOkSince = ok ? (this.#presenceOkSince ?? this.now()) : null;
     on.delete(toHex(this.id.deviceId));
     if (ok) this.seen.reachedRelay(RELAY_KEEPS_MS);

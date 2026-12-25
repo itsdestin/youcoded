@@ -213,7 +213,8 @@ export class ProjectFetcher {
     if (cannot) return { ok: false, failure: { reason: 'holder-cannot-share', ...(!cannot.r.ok && 'why' in cannot.r && cannot.r.why ? { why: cannot.r.why } : {}) } };
     const heard = answers.some((a) => !a.r.ok && (a.r.reason === 'no-project' || a.r.reason === 'not-shared' || a.r.reason === 'no-such-chat'));
     // every device that is on said "not here" or did not answer
-    if (!heard) return fail('holder-offline');
+    // WHY 'busy' for one that is still sending: it is plainly on, only its answer did not get through
+    if (!heard) return fail(online.some((h) => this.#o.client.sendingUs(h)) ? 'busy' : 'holder-offline');
     return fail('no-holder');
   }
 
