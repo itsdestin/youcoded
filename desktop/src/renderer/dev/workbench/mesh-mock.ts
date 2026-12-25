@@ -273,7 +273,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
       claudeModels: ['sonnet', 'opus', 'opus[1m]'], nativeModels: { providers: [], catalog: [] }, agyModels: [], defaults: { effort: 'medium', fast: false },
     } }),
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
-    otherProjects: async () => (awayParam() ? AWAY_PROJECTS : []),
+    otherProjects: async () => (!awayParam() ? [] : new URLSearchParams(location.search).has('long')
+      ? AWAY_PROJECTS.map((p) => (p.available ? p : { ...p, name: 'Family photo book for the thirtieth anniversary', devices: [{ name: 'Upstairs office desktop computer', online: false }] }))
+      : AWAY_PROJECTS),
     fetchProjectFacts: async (req) => {
       if (req.chatId?.startsWith('project:')) return { ok: true, facts: { ...COPY_FACTS, chat: req.chatId, name: 'Tax return 2026', holderName: 'Laptop', holderNames: ['Laptop'] } };
       const c = copyParam();

@@ -30,6 +30,8 @@ export const PROJECTS: readonly ScreenEntry[] = [
   pr('projects/switcher', 'dialog'),
   { ...pr('projects/switcher#away', 'dialog'), params: { mesh: 'flow', away: 'some' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects/switcher#away-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'some', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
+  { ...pr('projects/switcher#away-long', 'dialog'), params: { mesh: 'flow', away: 'some', long: '1' }, mark: 'projects/switcher', waitMs: 800 },
+  { ...pr('projects/switcher#away-long-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'some', long: '1', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects/switcher#away-coming', 'dialog'), params: { mesh: 'flow', away: 'coming' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects/switcher#away-coming-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { mesh: 'flow', away: 'coming', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
   { ...pr('projects/switcher#away-queued', 'dialog'), params: { mesh: 'flow', away: 'queued' }, mark: 'projects/switcher', waitMs: 800 },
