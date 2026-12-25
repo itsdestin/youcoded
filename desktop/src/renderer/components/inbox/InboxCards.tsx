@@ -8,7 +8,7 @@ import { toolWords } from '../ask-card/tool-words';
 import { OWN_WORDS } from '../ask-question-normalize';
 import { PermissionAsk } from '../tool-card/PermissionAsk';
 import { asString } from '../../utils/tool-input';
-import { Card, CardTools, QuietButton, StoryFacts, WayOn, WhereLine } from './InboxParts';
+import { Card, CardTools, QuietButton, StoryFacts, WayOn, WhereLine, WritingStory } from './InboxParts';
 import type { NeedsYou, Snoozed, Stopped, Working } from './inbox-drawing';
 
 function look(item: NeedsYou): { icon: Glyph; tone: PillTone; status: string } {
@@ -26,7 +26,7 @@ export function ClosedCard({ item, onOpen }: { item: NeedsYou; onOpen: () => voi
         <span className="min-w-0 flex-1 text-sm leading-5 font-semibold text-fg">{item.title}</span>
         <span className="h-5 flex items-center"><Pill tone={tone} dot>{status}</Pill></span>
       </span>
-      <WhereLine project={item.project} more={item.chat} last={`About ${item.story.takes.split('.')[0]}`} />
+      <WhereLine project={item.project} more={item.chat} last={item.story.takes && `About ${item.story.takes.split('.')[0]}`} />
     </button>
   );
 }
@@ -34,7 +34,7 @@ export function ClosedCard({ item, onOpen }: { item: NeedsYou; onOpen: () => voi
 export function OpenCard({ item, reveal, snoozing }: { item: NeedsYou; reveal?: boolean; snoozing?: boolean }) {
   const { icon, tone, status } = look(item);
   const tools = <CardTools tone={tone} status={status} chat={item.chat} snoozing={snoozing} />;
-  const story = <StoryFacts story={item.story} chat={item.chat} project={item.project} />;
+  const story = item.writing ? <WritingStory /> : <StoryFacts story={item.story} chat={item.chat} project={item.project} saved={item.saved} />;
   if (item.kind === 'permission') {
     return (
       <Card reveal={reveal}>

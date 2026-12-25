@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Menu, MenuItem, Pill, SectionLabel, Tooltip } from '../ui';
 import type { PillTone } from '../ui/Pill';
+import BrailleSpinner from '../BrailleSpinner';
 import { ChatIcon } from '../Icons';
 import { AskFacts } from '../ask-card/AskCard';
 import { KindIcon } from '../ask-card/glyphs';
@@ -49,14 +50,19 @@ export function WhereLine({ project, more, last }: { project: string; more: stri
   );
 }
 
-export function StoryFacts({ story, chat, project }: { story: Story; chat: string; project: string }) {
+export function StoryFacts({ story, chat, project, saved }: { story: Story; chat: string; project: string; saved?: boolean }) {
   return (
     <div className="inbox-story">
       <AskFacts rows={[{ name: 'Why', value: story.why }, { name: 'Now', value: story.now }]} />
       <div className="tapered-rule" />
-      <AskFacts rows={[{ name: 'Holds up', value: story.holds }, { name: 'Takes', value: story.takes }, { name: 'Chat', value: `${chat}, in ${project}` }]} />
+      <AskFacts rows={[...(story.holds ? [{ name: 'Holds up', value: story.holds }] : []), ...(story.takes ? [{ name: 'Takes', value: story.takes }] : []), { name: 'Chat', value: `${chat}, in ${project}${saved ? '. It closed with YouCoded. Your answer opens it again.' : ''}` }]} />
     </div>
   );
+}
+
+/** Holds the background's place, so the choices below do not jump when it arrives. */
+export function WritingStory() {
+  return <div className="inbox-story inbox-writing text-sm text-fg-2" role="status"><BrailleSpinner size="sm" />Writing the background…</div>;
 }
 
 /** What happens next, with its one button at the end of the line. */

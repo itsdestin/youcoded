@@ -180,6 +180,7 @@ const INBOX: readonly ScreenEntry[] = (['a', 'c'] as const).flatMap((l) => {
   const seen: Record<string, string> = l === 'c' ? { inboxTab: 'manager' } : {};
   return [
     inbox(l, 'main', 'waiting'),
+    ...['writing', 'thin', 'saved'].map((s) => inbox(l, s, 'waiting', { inboxState: s })),
     inbox(l, 'delete', 'waiting', { inboxState: 'photos' }),
     { ...inbox(l, 'delete-always', 'waiting', { inboxState: 'photos' }), open: ['Always allow'] },
     inbox(l, 'edit', 'waiting', { inboxState: 'budget' }),

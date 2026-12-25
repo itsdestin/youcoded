@@ -19,6 +19,7 @@
 .inbox-story { margin-bottom: 10px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--canvas) 70%, transparent); }
 .inbox-story > .ask-panel { background: none; }
 .inbox-story > .tapered-rule { margin: 0 10px; }
+.inbox-story.inbox-writing { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 82px; }
 .inbox-way-on { display: flex; align-items: center; gap: 12px; min-height: 45px; padding: 8px 8px 8px 12px; }
 .ask-panel + .inbox-way-on { margin-top: 10px; }
 .inbox-row .coarse-hit { margin-block: -4px; }

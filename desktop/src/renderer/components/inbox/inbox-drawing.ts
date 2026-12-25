@@ -13,14 +13,14 @@ const param = (name: string) => (typeof location === 'undefined' ? null : new UR
 /** `?inbox=`: `a` keeps the manager open beside the list, `c` puts its message box under one column. */
 export const inboxLayout = (): 'a' | 'c' => (param('inbox') === 'c' ? 'c' : 'a');
 /** `?inboxState=`: which moment is drawn. */
-export type InboxState = 'main' | 'photos' | 'budget' | 'snooze' | 'stopped' | 'away' | 'clear';
+export type InboxState = 'main' | 'writing' | 'thin' | 'saved' | 'photos' | 'budget' | 'snooze' | 'stopped' | 'away' | 'clear';
 export const inboxState = (): InboxState => (param('inboxState') as InboxState | null) ?? 'main';
 /** `?inboxTab=`: `manager` opens the manager where it starts closed, `notes` and `notes-more` show its notes. */
 export const inboxTab = () => param('inboxTab');
 
-/** Everything a person needs who remembers nothing. Required, so no card can leave one out. */
-export interface Story { why: string; now: string; holds: string; takes: string }
-interface Base { id: string; job: string; project: string; chat: string; title: string; waited: string; story: Story }
+/** Everything a person needs who remembers nothing. `holds` and `takes` are shown only where the chat really said so. */
+export interface Story { why: string; now: string; holds?: string; takes?: string }
+interface Base { /** Its background is still being written. */ writing?: true; /** Asked before the app closed. */ saved?: true; id: string; job: string; project: string; chat: string; title: string; waited: string; story: Story }
 interface Option { label: string; leads: string; suggested?: true }
 export type NeedsYou =
   | (Base & { kind: 'question'; options: Option[] })
@@ -92,7 +92,11 @@ const BUDGET: NeedsYou = {
 
 /** Back after five weeks: the same work, with everything that was still going on long since stopped to wait. */
 const AWAY: NeedsYou[] = [{ ...PHONE, waited: '5w' }, { ...WELCOME, waited: '5w' }, { ...PHOTOS, waited: '5w' }, { ...ISSUE, waited: '4w' }];
-export const needsYou = (state: InboxState): NeedsYou[] => (state === 'away' ? AWAY : state === 'clear' || state === 'stopped' ? [] : [PHONE, WELCOME, PHOTOS, ISSUE, BUDGET]);
+export const needsYou = (state: InboxState): NeedsYou[] => (state === 'away' ? AWAY
+  : state === 'writing' ? [{ ...PHONE, writing: true, waited: '1m' }, WELCOME, PHOTOS, ISSUE, BUDGET]
+  : state === 'thin' ? [{ ...PHONE, story: { why: PHONE.story.why, now: PHONE.story.now } }, WELCOME, PHOTOS, ISSUE, BUDGET]
+  : state === 'saved' ? [{ ...PHONE, saved: true, waited: '3d' }, { ...WELCOME, saved: true, waited: '3d' }]
+  : state === 'clear' || state === 'stopped' ? [] : [PHONE, WELCOME, PHOTOS, ISSUE, BUDGET]);
 
 /** What the manager last said, for where its conversation is folded away. */
 export const managerLine = (state: InboxState): string => ({
@@ -119,7 +123,7 @@ const WORKING: Working[] = [
   { chat: 'Plant reminders', project: 'Garden planner', doing: 'Building the watering calendar', time: '22m' },
   { chat: 'Recipe import', project: 'Cookbook', doing: 'Reading recipe 26 of 40', time: '35m' },
 ];
-export const working = (state: InboxState): Working[] => (state === 'away' || state === 'stopped' ? []
+export const working = (state: InboxState): Working[] => (state === 'away' || state === 'stopped' || state === 'saved' ? []
   : state === 'clear' ? [{ chat: 'Sign-up page', project: 'Garden planner', doing: 'Finishing without a phone number box', time: '2m' }, { chat: 'Welcome email', project: 'Garden planner', doing: 'Putting in the short draft', time: '2m' }, ...WORKING] : WORKING);
 
 export interface Snoozed { title: string; chat: string; project: string; back: string }
