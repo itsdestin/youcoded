@@ -2730,6 +2730,7 @@ export class MeshService {
           link: { sendLive: () => false },
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
+        releaseGone: () => this.releaseGone(),
         // WHY claimed first: refused while the project's old folder still works; a moved or deleted one gives up the record
         joinExisting: async (folder, projectId) => { await this.claimId(ids, projectId, path.resolve(folder)); return this.joinExisting(projectId, path.resolve(folder)); },
         markedFolder: (project) => this.markedFolder(project),
@@ -2739,8 +2740,8 @@ export class MeshService {
     });
     const client = this.#fetchClient;
     const onThisDevice = async (id: string): Promise<boolean> => {
-      if (this.#listedProjects().some((h) => h.id === id)) return true;
-      const at = await ids.folderOf(id); return at !== null && (await projectFolderIsHere(at));
+      // WHY the folder and not the registration: a project whose folder was deleted stays registered while the app runs, and must be offered again (only ever offered: a person's press fetches)
+      const at = this.#listedProjects().find((h) => h.id === id)?.folder ?? (await ids.folderOf(id)); return at !== null && (await projectFolderIsHere(at));
     };
     if (home) this.#otherProjects = new OtherProjects({
       file: path.join(this.dir, 'files', 'other-projects.json'),
@@ -2859,6 +2860,11 @@ export class MeshService {
       }
     }
   }
+  /** Before a person's copy: a project whose folder is gone lets go of its running registration, which would otherwise hold its own old place against the copy. It stays on record, and is taken up again if the folder returns. */
+  private async releaseGone(): Promise<void> {
+    await this.recheckAbsent();
+    for (const a of [...this.#absent.values()]) if (a.told === 'missing' && this.heldAt(a.folder)) await this.unshareFolder(a.folder);
+  }
   private foldsNames(): boolean { return process.platform === 'win32' || process.platform === 'darwin'; }
   private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }
   /** The shared project at this REAL folder (compared the way this disk compares names), or null. */
@@ -2950,6 +2956,7 @@ export class MeshService {
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
+      this.#absent.delete(projectId);   // wherever it is now, it is no longer missing
       if (stop) { await fs.promises.rm(this.stopRecord(projectId), { force: true }); if (stop.folder) setMeshStopped(stop.folder, false); }
     } catch (e) {
       // WHY undone: a project that failed to start must not stay half-registered (a later attempt would find it "shared" and a restart would take it up again)
