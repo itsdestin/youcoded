@@ -79,6 +79,8 @@ export interface FetcherPort {
   joinExisting?(folder: string, projectId: string): Promise<{ done(): Promise<boolean>; leave(): Promise<void> }>;
   /** The folders this device already syncs as projects (a copy may never land inside one or around one). */
   syncedFolders(): string[];
+  /** Stop counting a project whose folder is gone as synced here, before looking where a copy goes. */
+  releaseGone?(): Promise<void>;
   /** The one folder on this device's project list that carries this project's mark (null: none, or more than one). */
   markedFolder?(project: string): Promise<string | null>;
   /** Put a reason code on the project's list of sync problems (the folder is the finished copy). */
@@ -149,6 +151,7 @@ export class ProjectFetcher {
   /** What a fetch of this chat's project would do, or why it cannot be done. Changes nothing on this device. */
   async facts(chat: string, signal?: AbortSignal, beside = false): Promise<{ ok: true; facts: FetchFacts } | { ok: false; failure: FetchFailure }> {
     const folder = await this.#o.port.chatFolder(chat);
+    await this.#o.port.releaseGone?.();
     if (folder === 'no-such-chat') return fail('chat-not-found');
     if (!folder) return fail('no-folder');
     // WHY the recorded folder goes through the alias first: a project copied here earlier lives at this device's own place for it
