@@ -80,10 +80,24 @@ export function forgetUnconfirmedSend(sendId: string): void { storage()?.removeI
 /** The message was delivered, and this window had put its words back in the box: InputBar empties the box if it still holds exactly those words and files. */
 export const LATE_DELIVERED_EVENT = 'youcoded:late-delivered-text';
 
+// Every window of the app shares the saved list and several can show one chat (the buddy mirror). Only one of them finds the
+// record, and the words may be in another's box, so it passes the arrival on. Written and removed at once: only the telling matters.
+const TOLD = 'youcoded:message-arrived';
+/** Puts the arrival to this window's message box. A send still on its way here keeps the box: it may hold the same words typed again on purpose. */
+function toBox(r: UnconfirmedSend): void {
+  if (!sendsOnTheirWay.has(r.sendId)) window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId: r.sessionId, text: r.box, paths: [...r.paths] } }));
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e: StorageEvent) => {
+    if (e.key !== TOLD || !e.newValue) return;
+    try { toBox(JSON.parse(e.newValue) as UnconfirmedSend); } catch { /* benign: not one of ours */ }
+  });
+}
+
 /**
  * THIS MESSAGE ARRIVED: the chat shows its line or queue row, the computer says it has it, or its answer came after all.
- * Once per message: without a record there is nothing left to do. A send still on its way keeps what is in the box (it may be
- * the same words typed again on purpose); it finds its record gone and hands nothing back.
+ * Once per message: without a record there is nothing left to do. A window still waiting for the answer finds the record
+ * gone and hands nothing back.
  */
 export function messageArrived(sendId: string): void {
   // (one row looked up, not the list: every line of history that carries a number asks)
@@ -91,8 +105,11 @@ export function messageArrived(sendId: string): void {
   const r = allUnconfirmedSends().find((x) => x.sendId === sendId);
   if (!r) return;
   forgetUnconfirmedSend(sendId);
-  if (sendsOnTheirWay.has(sendId) || typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId: r.sessionId, text: r.box, paths: [...r.paths] } }));
+  const s = storage();
+  if (!s) return;
+  s.setItem(TOLD, JSON.stringify(r));
+  s.removeItem(TOLD);
+  toBox(r);
 }
 /** False once the message arrived (or was settled some other way). */
 export function isUnconfirmed(sendId: string): boolean { return !!storage()?.getItem(PREFIX + sendId); }

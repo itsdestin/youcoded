@@ -108,6 +108,44 @@ for (const kind of ['claude', 'native'] as const) {
   });
 }
 
+// Two windows of the app share the saved list and BOTH hear the chat's line; whichever hears it first takes the record. The box under test is the window that holds the words; the other is a second copy of the code.
+describe('two windows on one chat', () => {
+  /** What a browser gives windows that share storage: a write in one is told to the others, a moment later. */
+  function shareStorage() {
+    const set = window.localStorage.setItem.bind(window.localStorage);
+    window.localStorage.setItem = (k: string, v: string) => { set(k, v); queueMicrotask(() => window.dispatchEvent(Object.assign(new Event('storage'), { key: k, newValue: v }))); };
+  }
+  async function otherWindow() {
+    vi.resetModules();
+    const events = await import('../../src/renderer/state/transcript-event-actions');
+    /** it hears the line first; what it tells its own screen stays on its own screen */
+    return (sendId: string) => act(async () => {
+      const real = window.dispatchEvent.bind(window);
+      const own = vi.spyOn(window, 'dispatchEvent').mockImplementation((e) => (e.type === 'youcoded:late-delivered-text' ? true : real(e)));
+      events.eventToAction({ type: 'user-message', sessionId: 's', uuid: 'u1', timestamp: 1, data: { text: 'continue', sendId } } as never, {} as never);
+      own.mockRestore();
+      await settle();
+    });
+  }
+  it('the other window hears the line first: this window still empties its box', async () => {
+    shareStorage(); const c = computer(); show('native'); const hears = await otherWindow();
+    c.answer = 'lost'; await type('continue'); await enter(); c.answer = 'ok';
+    await vi.waitFor(() => expect(box().value).toBe('continue'));
+    await hears(c.ids[0]);
+    await vi.waitFor(() => expect(box().value).toBe(''));
+    await enter();
+    expect(c.ran).toEqual(['continue']);
+  });
+  it('the other window hears the line while this one still waits for its answer: the words never come back', async () => {
+    shareStorage(); const c = computer(); show('native'); const hears = await otherWindow();
+    c.answer = 'held'; await type('continue'); await enter();
+    await hears(c.ids[0]);
+    await act(async () => { c.release(); await settle(); }); await wait();
+    expect(box().value).toBe('');
+    expect(c.ran).toEqual(['continue']);
+  });
+});
+
 it('claude: words a Stop hands back are not taken for an arrival', async () => {
   const c = computer(); show('claude'); c.answer = 'lost'; await type('continue'); await enter();
   await arrives('claude', c.ids[0], { takenBack: true });
