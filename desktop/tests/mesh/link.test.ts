@@ -60,7 +60,9 @@ describe('link: delivery', () => {
     for (let i = 0; i < 15; i++) all.push(put('names', i));
     for (let i = 0; i < 15; i++) all.push(put('live', i));
     open();
-    await Promise.all(all); await settle();
+    await Promise.all(all);
+    await vi.waitFor(() => expect(devs.B.got.length).toBeGreaterThanOrEqual(45), { timeout: 30_000 });   // a fixed pause is too short on a busy machine
+    await settle();
     const lanes = devs.B.got.map((t) => t.split(' ')[0]);
     expect(lanes.length).toBe(45);
     // while all three have something left, every four in a row carry all three

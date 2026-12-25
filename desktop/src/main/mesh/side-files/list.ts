@@ -92,6 +92,9 @@ export function validKey(runtime: RuntimeKind, key: string): boolean {
 /** Only a `.jsonl` file grows by being added to. Everything else may be rewritten in place, so whether ours may be replaced is decided by which versions theirs grew from (lineage.ts). */
 export const isRewritable = (key: string): boolean => !key.endsWith('.jsonl');
 
+/** A helper's own work: its conversation, its report and what names it. These travel before anything else, and are added under a running chat. */
+export const isHelperWork = (key: string): boolean => /^(?:side\/(?:.*\/)?subagents\/|helper\/|report\/|own\/delegations\.json$)/.test(key);
+
 interface Found { list: SideList; /** files that are part of the chat but cannot travel (name, depth, count) */ skipped: number; runtime: RuntimeKind }
 async function add(out: Found, key: string, file: string): Promise<void> {
   if (out.list.has(key)) return;       // WHY the first one wins: the chat's own folder is looked at first

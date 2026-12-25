@@ -13,7 +13,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { readRange, type Entry } from './bundle';
-import { safeName, safeFolder, validKey, isRewritable, exists, entries, attachmentFolder, attachmentName, NOT_KEPT, type SideList } from './list';
+import { safeName, safeFolder, validKey, isRewritable, isHelperWork, exists, entries, attachmentFolder, attachmentName, NOT_KEPT, type SideList } from './list';
 import { keepAside } from './aside';
 import { versionOfFile, type Lineage } from './lineage';
 import { isHelperHeader } from './helper-header';
@@ -46,6 +46,10 @@ export interface Guard {
   blocked(): boolean;
   /** Asked instead of `blocked` for a file that is not there yet: a running program holds no such file, so adding it loses nothing. */
   blockedNew?(): boolean;
+  /** Asked for a helper's work by a fetch that is paying what a move owes: a running program is no reason to hold it back. */
+  helper?(): boolean;
+  /** A file of a helper's work was just written. */
+  placed?(key: string): void;
   /** a program this app did not start has the chat open */
   elsewhere?(): Promise<boolean>;
   /** test seam: before each write */
@@ -113,12 +117,12 @@ async function realFolders(base: string, dir: string): Promise<boolean> {
 }
 
 /** Rename `temp` over `to`, if our file is still what it was when it was compared. */
-async function swap(to: string, temp: string, have: fs.Stats | null, guard?: Guard): Promise<'placed' | 'failed' | 'busy'> {
+async function swap(to: string, temp: string, have: fs.Stats | null, guard?: Guard, grows = false): Promise<'placed' | 'failed' | 'busy'> {
   if (!guard) { await fsp.rename(temp, to); return 'placed'; }
   await guard.before?.(to);
   if (await guard.elsewhere?.()) return 'busy';
   // WHY synchronous from the last question to the rename: a program is started by this same thread, so nothing can start between them. Each is one small disk call.
-  if (have ? guard.blocked() : (guard.blockedNew ?? guard.blocked)()) return 'busy';
+  if (have && !grows ? guard.blocked() : (guard.blockedNew ?? guard.blocked)()) return 'busy';
   let now: fs.Stats | null = null;
   try { now = fs.lstatSync(to); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   if (now?.size !== have?.size || now?.mtimeMs !== have?.mtimeMs) return 'failed';
@@ -142,7 +146,8 @@ async function put(c: ChatPlace, key: string, temp: string, to: string, past: st
     const size = (await fsp.stat(temp)).size;
     // theirs is ours, or only the first part of ours: nothing of theirs would be lost
     if (size <= have.size && (await startsWith(to, temp, size))) return out('same');
-    if (have.size === 0 || (size > have.size && (await startsWith(temp, to, have.size)))) return out(await swap(to, temp, have, guard));
+    // WHY `grows`: every line of ours is in theirs, so a program that has written nothing of its own to it loses nothing (one that has, no longer matches)
+    if (have.size === 0 || (size > have.size && (await startsWith(temp, to, have.size)))) return out(await swap(to, temp, have, guard, isHelperWork(key) && !!guard?.helper));
     return setAside();
   }
   if (ours === theirs) return out('same');
@@ -369,7 +374,11 @@ export async function place(c: ChatPlace, w: Where, keys: string[], recs: Recs, 
       // WHY a deletion is remembered with the version deleted: a later change made on another device is new work, and comes
       if (rec?.del && rec.v === await versionOfFile(key, source)) continue;
       if (here && equal(rec?.m, kept)) continue;
-      if (((guard.blockedNew && !here) ? guard.blockedNew() : guard.blocked()) || !(await realFolders(to.base, path.dirname(to.file)))) { left++; continue; }
+      // WHY a helper's work is let in under a running chat: it is not there yet, or only grows (`put`); anything of ours that differs stays
+      const helper = isHelperWork(key) ? guard.helper : undefined;
+      const guardOf: Guard = helper ? { ...guard, blockedNew: helper } : guard;
+      const grows = !!helper && !isRewritable(key);
+      if (((guardOf.blockedNew && (!here || grows)) ? guardOf.blockedNew() : guardOf.blocked()) || !(await realFolders(to.base, path.dirname(to.file)))) { left++; continue; }
       const temp = await tempFor(c, to.file);
       try {
         // the helper notes are edited for this device, so they get a copy of their own
@@ -378,8 +387,9 @@ export async function place(c: ChatPlace, w: Where, keys: string[], recs: Recs, 
         // WHY today's date: the runtime's own clean-up of old files does not take it at once
         const today = new Date(); await fsp.utimes(temp, today, today);
         const past = isRewritable(key) ? await c.lineage.observe(c.chat, key, await versionOfFile(key, source)) : [];
-        const r = await put(c, key, temp, to.file, past, (ours) => (rec?.v && rec.v !== ours ? [rec.v] : []), runsHere ? 'ours' : 'incoming', guard);
+        const r = await put(c, key, temp, to.file, past, (ours) => (rec?.v && rec.v !== ours ? [rec.v] : []), runsHere ? 'ours' : 'incoming', guardOf);
         if (r.outcome === 'busy' || r.outcome === 'failed') { left++; continue; }
+        if (r.outcome === 'placed' && isHelperWork(key)) guard.placed?.(key);
         const took = r.outcome === 'placed' || (r.outcome === 'same' && !r.newer);
         const now = await fsp.lstat(to.file);
         recs[key] = { m: pair(await fsp.stat(source)), ...(took ? { r: pair(now), ...(isRewritable(key) ? { v: await versionOfFile(key, to.file) } : {}) } : { r: rec?.r, v: rec?.v }) };
