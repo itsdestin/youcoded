@@ -4,7 +4,7 @@
 // settles once. The channel table's peer door is tested separately in tests/mesh/peer-channels-parity.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from './support/store/fixtures';
 import { createPublish } from '../../src/main/publish';
 import { SessionRecords } from '../../src/main/session-record';
@@ -54,6 +54,16 @@ async function setup() {
 const pushes = (p: { subscribe(l: { onPush?(x: { type: string; payload: unknown }): void }): () => void }): Array<{ type: string; payload: unknown }> => { const got: Array<{ type: string; payload: unknown }> = []; p.subscribe({ onPush: (x) => got.push(x) }); return got; };
 
 describe('watching a chat that runs on another device', () => {
+  // The relay drops a silent (frozen, sleeping) computer only when somebody asks, so a waiting view has to ask.
+  it('while B waits on a computer that does not answer, B keeps asking who is on', async () => {
+    const { A, B, version } = await setup();
+    const host = A.svc.status().deviceId;
+    await A.svc.stop(); // still listed by the in-memory relay, and answering nothing
+    const asked = vi.spyOn(B.svc, 'devicesOnline');
+    B.svc.watchChat(host, version);
+    await W.until(() => asked.mock.calls.length >= 3, 'B asks again and again', 120_000);
+  }, 120_000);
+
   it('B is filled from A and then receives the reply stream, in order', async () => {
     const { A, B, app, version } = await setup();
     const proxy = B.svc.watchChat(A.svc.status().deviceId, version);
