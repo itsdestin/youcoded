@@ -1,4 +1,4 @@
-// The figure beside "Save old chats in full": what this computer stores now for chats that only that switch keeps.
+// The figure beside "Keep helpers’ work from old chats": what this computer stores now for chats that only that switch keeps.
 // A chat used in the last 30 days is kept on every computer anyway, so its files are not counted.
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
