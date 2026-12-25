@@ -19,7 +19,8 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
     }
 
     static let types: [String] = [
-        "android:get-about", "android:get-paired-devices",
+        "android:get-about", "android:backend-state", "android:retry-backend", "android:show-start-failure", "android:setup-finished",
+        "android:save-last-chat", "android:forget-last-chat", "android:get-paired-devices",
         "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
         "android:tailscale-status", "android:open-tailscale", "android:take-shared", "android:share-file",
         "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
@@ -61,6 +62,21 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
         switch type {
         case "android:get-about":
             reply(id, ["version": AppPaths.appVersion, "build": AppPaths.buildNumber])
+
+        // The iPhone app loads the page only once its assistant is up, keeps no copy of the last chat and has its own
+        // failure screen: there is nothing to do for these.
+        case "android:backend-state":
+            reply(id, ["state": "ready"])
+        case "android:retry-backend":
+            reply(id, true)
+        case "android:show-start-failure":
+            reply(id, true)
+        case "android:setup-finished":
+            reply(id, true)
+        case "android:save-last-chat":
+            reply(id, true)
+        case "android:forget-last-chat":
+            reply(id, true)
 
         case "android:get-paired-devices":
             reply(id, ["devices": readDevices()])

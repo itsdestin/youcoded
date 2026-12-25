@@ -45,10 +45,10 @@ afterEach(() => { cleanup(); delete (window as any).YouCodedHost; delete (window
 describe('what is kept', () => {
   it('only the chat on screen, with nothing in it that can run', async () => {
     const { capture } = await load();
-    drawApp(['hello'], '<script>1</script><iframe src="x"></iframe><img src="blob:abc" onerror="x()"><a href="javascript:x()">link</a><div class="screen-view">Settings</div>');
+    drawApp(['hello'], '<script>1</script><iframe src="x"></iframe><img src="blob:abc" onerror="x()"><a href="javascript:x()">link</a><div class="screen-view">Settings</div><div data-conversation-status="tailscale-off">Tailscale notice</div>');
     const html = capture.buildSavedChat(chat)!;
     expect(html).toContain('hello');
-    for (const never of ['another chat', '<script', '<iframe', 'blob:', 'onerror', 'javascript:', 'Settings']) expect(html).not.toContain(never);
+    for (const never of ['another chat', '<script', '<iframe', 'blob:', 'onerror', 'javascript:', 'Settings', 'Tailscale notice']) expect(html).not.toContain(never);
   });
   it('no panel lying over the chat, and nothing typed into other fields', async () => {
     const { capture } = await load();

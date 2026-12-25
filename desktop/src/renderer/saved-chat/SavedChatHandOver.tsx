@@ -5,7 +5,8 @@ import type { InputBarHandle } from '../components/InputBar';
 import { addToStoredDraft, conversationOf } from '../components/composer-draft-recovery';
 import { announce } from '../utils/announce';
 import { isPastTabId, openPastChat, pastTabId, type PastChat } from '../state/past-chat-reader';
-import { anotherChatOnScreen, hasAndroidHost } from '../android-local-bridge';
+import { anotherChatOnScreen } from '../android-local-bridge';
+import { drawsBeforeBackend } from '../phone-backend';
 import { saveLastChat } from './capture';
 import { endSavedChat, holdReadersPlace, savedChatHeld, savedChatIs, savedConversation, takenOver, useSavedChatShown } from './saved-chat';
 
@@ -40,7 +41,7 @@ export function SavedChatHandOver({ sessionId, sessions, chatView, listed, noCha
   useEffect(() => anotherChatOnScreen(), [sessionId]);
 
   useEffect(() => {
-    if (!hasAndroidHost()) return undefined;
+    if (!drawsBeforeBackend()) return undefined;
     const leave = () => {
       const { sessionId: id, sessions: list, chatView: chat } = now.current;
       if (document.visibilityState === 'hidden' && id && chat && !document.getElementById('last-chat')) saveLastChat({ sessionId: id, conversation: conversationIdOf(id, list) });
