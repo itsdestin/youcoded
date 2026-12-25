@@ -1752,7 +1752,7 @@ export class MeshService {
   async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; press?: string }): Promise<string> {
     this.preferChat(chat);
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
-    const row = (await this.chats()).find((r) => r.chatId === chat);
+    const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     const signIn = row ? await moveHost()?.signInRefusal?.(row.runtime) : null;
     if (signIn) throw new Error(`${signIn}: this device cannot run this chat`);
     // the last moment a Cancel counts: once the entry is written the chat is this device's (a chat that already is goes on to say so)
@@ -1878,7 +1878,7 @@ export class MeshService {
       open: async (chat, windowId, endedSessionId, wanted) => activeMeshUi()?.openChat(chat, windowId ?? undefined, endedSessionId, wanted, true),
       swap: (windowId, ended, sessionId) => meshWatcher()?.endedInto?.(windowId, ended, sessionId),
       runsHere: (chat) => moveHost()?.hasSession(chat) ?? false, finished: () => this.#closedForGood,
-      paired: async (chat) => stillPaired(await this.chats(), chat, (h) => this.isMember(h)),
+      paired: async (chat) => stillPaired(await this.chats(chat), chat, (h) => this.isMember(h)),
       after: (ms, fn) => this.#clock.setTimeout(fn, ms), log: (e, f) => this.o.log(e, f ?? {}),
     });
     // WHY a note on disk and a start-up pass: a kill between learning of the move and ending the session must still end it (move-follow.ts)
@@ -1962,7 +1962,7 @@ export class MeshService {
   /** True for a chat that has a claim and not one line anywhere (started from another device, never typed in). */
   async nothingSaid(chat: string): Promise<boolean> {
     await this.chatFeedPoke();
-    return (await this.chats()).find((r) => r.chatId === chat)?.empty === true;
+    return (await this.chats(chat)).find((r) => r.chatId === chat)?.empty === true;
   }
   private deviceName(hex: string): string | null { return this.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   /** Chats whose session here is being ended because they run elsewhere now -> the name to say. */
@@ -2043,7 +2043,7 @@ export class MeshService {
       offer: async (chat) => {
         const copy = this.#copyAnswers.get(chat);
         if (copy !== undefined) { this.#copyAnswers.delete(chat); return copy; }
-        const row = (await this.chats()).find((r) => r.chatId === chat);
+        const row = (await this.chats(chat)).find((r) => r.chatId === chat);
         // assistant chats only: a Claude Code chat's models are the same names on every device
         if (!row || !byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false })) return undefined;
         const offer = await moveHost()?.offer?.();
@@ -2052,7 +2052,7 @@ export class MeshService {
       },
       ready: async (chat, fin, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);   // before the row is read: it is what gives an empty chat its folder and model here
-        const row = (await this.chats()).find((r) => r.chatId === chat);
+        const row = (await this.chats(chat)).find((r) => r.chatId === chat);
         if (!row || row.deleted) return 'chat-not-found';
         if (wish.copy) { this.#copyAnswers.set(chat, await this.#copyStep(chat, wish.copy)); return 'project-missing'; }
         // WHY here, before the hand-over: an old copy of this chat that will not end would fail the start AFTER the chat had moved, so the person was told "Something went wrong" about a move that happened
@@ -2141,7 +2141,7 @@ export class MeshService {
       },
       take: async (chat, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
-        const ran = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
+        const ran = (await this.chats(chat)).find((r) => r.chatId === chat)?.hostDevice;
         if (ran) await this.#side?.owe(chat, ran);
         try { await this.takeOver(chat, { reason: 'chip', knowing: true, ...(wish.press ? { press: wish.press } : {}) }); } catch (e) {
           const off = this.presses.refusal(wish.press); if (off) return { ok: false, reason: off };
@@ -2200,7 +2200,7 @@ export class MeshService {
     const again = !!ahead && ahead.doneAt !== undefined && ahead.passing && ahead.tries < SIDE_AHEAD_TRIES && this.now() - ahead.since < SIDE_AHEAD_LIMIT_MS;
     const first = !ahead;
     if (!ahead || again) {
-      const from = (await this.chats()).find((r) => r.chatId === chat)?.hostDevice;
+      const from = (await this.chats(chat)).find((r) => r.chatId === chat)?.hostDevice;
       if (!from || from === toHex(this.id.deviceId) || !this.#side) return true;
       const next = { press, wanted, since: ahead?.since ?? this.now(), started: this.now(), tries: (ahead?.tries ?? 0) + 1, doneAt: undefined as number | undefined, ok: false, passing: false, gone: Promise.resolve(), stop: new AbortController() };
       next.gone = this.#side.prefetchSideFiles(chat, from, next.stop.signal)
@@ -2251,7 +2251,7 @@ export class MeshService {
    * WHY before: after the takeover the chat is this device's; a refusal then would leave it running nowhere.
    */
   async talkOnlyPreflight(chat: string, pick?: { model: string; provider: string | null }): Promise<'chat-not-found' | StartRefusal | null> {
-    const row = (await this.chats()).find((r) => r.chatId === chat);
+    const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     if (!row || row.deleted) return 'chat-not-found';
     const app = moveHost(); if (!app) return 'cannot-start';
     return (await app.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(pick ?? await this.#chatModel(chat, row)), talkOnly: true })) ?? null;
@@ -2262,7 +2262,7 @@ export class MeshService {
    * a chat that is talk-only gets the talk-only start while its project is missing here, and the "files are back" note ONCE (then `talk-only off`, written by `after`) when the project is here. Null: nothing special.
    */
   async windowStartPlan(chat: string, projectHere: boolean): Promise<{ talkOnly: true; note: string } | { talkOnly: false; note: string; after: () => Promise<void> } | { refuse: true } | null> {
-    const row = (await this.chats()).find((r) => r.chatId === chat);
+    const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     if (!row) return null;   // a chat the Mesh does not know: an ordinary start, nothing changes
     if (!row.logicalVersions?.some((v) => v.main && v.talkOnly)) return projectHere ? null : { refuse: true };   // WHY: never the home folder with every tool (reviewer round 5); the screens offer "Continue on this device"
     return projectHere ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(chat, false) } : { talkOnly: true, note: talkOnlyNote(null) };
@@ -2311,7 +2311,7 @@ export class MeshService {
 
   /** Can this device run an assistant chat on its own model (or on `pick`)? `unknown`: not an assistant chat, or its model is not known here yet. */
   async bindingHere(chat: string, pick?: { providerId: string; modelId: string }, version?: string): Promise<{ state: 'ok'; binding: { providerId: string; modelId: string } } | { state: 'missing' | 'unknown' }> {
-    const row = (await this.chats()).find((r) => r.chatId === chat);
+    const row = (await this.chats(chat)).find((r) => r.chatId === chat);
     const app = moveHost();
     if (!row || !byKind(row.runtime, { 'claude-code': false, native: true, antigravity: false }) || !app?.nativeBinding) return { state: 'unknown' };
     const want = pick ? { model: pick.modelId, provider: pick.providerId } : await this.#chatModel(chat, row, version);
@@ -2322,7 +2322,7 @@ export class MeshService {
 
   /** A Claude Code chat whose model Claude Code here would not take: the person is asked for one before anything moves. */
   async claudeModelMissing(chat: string): Promise<boolean> {
-    const row = (await this.chats()).find((r) => r.chatId === chat); const app = moveHost();
+    const row = (await this.chats(chat)).find((r) => r.chatId === chat); const app = moveHost();
     if (!row || row.runtime !== 'claude-code' || !app?.claudeModelHere) return false;
     const { model } = await this.#chatModel(chat, row);
     return !!model && !(await app.claudeModelHere(model, await this.localProjectFolder(row.project)));
@@ -2491,7 +2491,7 @@ export class MeshService {
       app: () => moveHost(),
       why: (c, reason) => { this.#noStart.set(c, reason); this.o.log('start-refused', { chat: c.slice(-8), why: reason.slice(0, 160) }); },
       factsOf: async (c) => {
-        const row = (await this.chats()).find((r) => r.chatId === c); if (!row) return null;
+        const row = (await this.chats(c)).find((r) => r.chatId === c); if (!row) return null;
         const fresh = row.empty ? this.#fresh.get(c) : undefined;
         return { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, ...(await this.#chatModel(c, row)), ...(fresh ? { fresh } : {}) };
       },
@@ -2693,14 +2693,14 @@ export class MeshService {
       port: {
         projectOfChat: async (chat) => {
           if (chat.startsWith(PROJECT_REF)) return this.#listedProjects().find((h) => h.id === chat.slice(PROJECT_REF.length)) ?? 'no-project';
-          const row = (await this.chats()).find((r) => r.chatId === chat);
+          const row = (await this.chats(chat)).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
           return this.heldContaining(await realOrResolved(await ids.resolve(row.project))) ?? 'not-shared';
         },
         // WHY the folder is not counted among the shared ones: it would always overlap itself. Nothing is written; the verdict is the one the request would get.
         heldRefusal: async (chat, held) => {
-          const row = (await this.chats()).find((r) => r.chatId === chat); if (!row) return null;
+          const row = (await this.chats(chat)).find((r) => r.chatId === chat); if (!row) return null;
           const v = await this.shareVerdict(await realOrResolved(held.folder), row, { ownShared: true });
           return v.ok ? null : cannotShareWhy(v.why);
         },
@@ -2709,7 +2709,7 @@ export class MeshService {
         usedAt: (folder) => this.o.folderUsedAt?.(folder),
         counts: async (folder) => this.o.folderCounts?.(folder),
         unsharedOfChat: async (chat) => {
-          const row = (await this.chats()).find((r) => r.chatId === chat);
+          const row = (await this.chats(chat)).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
           // WHY the chat's own record, resolved the same way as everywhere else (a copy kept at another path): never a path that came over the wire
@@ -2767,7 +2767,7 @@ export class MeshService {
         stopsSeen: (project, folder) => this.stopsSeen(project, projectNameOf(folder)),
         switchOnAgain: async (project, folder, at) => { await this.switchOnAgain(project, projectNameOf(folder), at); },
         stopAgain: (project, folder, byName) => this.stopAgain(project, byName ? projectNameOf(folder) : undefined),
-        chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
+        chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats(chat)).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
           const online = new Set(await this.devicesOnline());
           let host: string | null = null;
