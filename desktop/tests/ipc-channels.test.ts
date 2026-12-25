@@ -948,12 +948,12 @@ describe('office:* channel parity', () => {
   // Comments on an open document go through its editor: main asks the window, the window answers
   // and says when a comment changed. Like the quit prompt, desktop only — the remote
   // client and the phone have no Office editors to ask.
-  it('the live-comments handshake is carried by preload and main, and by no other host', () => {
+  it('the live-comments handshake is carried by preload, main and the phone bridge', () => {
     const comments = readSourceFile(path.join(__dirname, '../src/main/office/office-comments.ts'));
     for (const ch of ['office:comments-request', 'office:comments-answer', 'office:comments-changed']) {
       expect(preload).toContain(`'${ch}'`);
       expect(comments).toContain(`'${ch}'`);
-      expect(shim).not.toContain(`'${ch}'`);
+      expect(shim).toContain(`'${ch}'`);
     }
   });
 

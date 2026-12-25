@@ -7,7 +7,8 @@ import { renameReplacing } from '../artifacts/cas-write';
 import { noteOwnWrite } from '../artifacts/project-watcher';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { log } from '../logger';
-import { acceptHeldRecovery, beforeBinReplaced, beginRecovery, closeRecovery, discardHeldRecovery, discardRecovery, loadRecovery, markRecoverySaved, recordChanges, recoveryCandidates, recoveryRev } from './office-recovery';
+import { acceptHeldRecovery, beforeBinReplaced, beginRecovery, closeRecovery, discardHeldRecovery, discardRecovery, discardRecoveryOwnedBy, loadRecovery, markRecoverySaved, passOnRecovery, recordChanges, recoveryCandidates, recoveryRev } from './office-recovery';
+import { forgetPhoneRecord, isPhoneSession, phoneRecordSettled, recordForPhone, takePhoneRecord } from './office-phone-record';
 import type { createSessions, OfficeSession } from './office-sessions';
 import { convert as realConvert, exportFormatFor, exportParams, FORMAT, formatFor, pdfFontData as realPdfFontData, printParams, X2T_TIMEOUT_MS, X2tError } from './x2t';
 
@@ -39,6 +40,7 @@ const MSG = {
   notADocument: "Office couldn't save this file.",
   binTooLarge: 'This document has grown too large for Office to save.',
   closing: 'Office is closing.',
+  notContinued: 'Your computer no longer has what it needs to save this. Copy your changes somewhere safe, then open the file again.',
   restored: 'This file was restored from a kept version, so Office is reloading it.',
   copyRefused: "Office can't save a copy there. Choose another folder.",
   copyNothing: 'There are no changes to save a copy of yet.',
@@ -109,6 +111,7 @@ export async function drainSession(s: OfficeSession, capMs = CLOSE_DRAIN_MS): Pr
   abortOf(s).abort();
   // After the drain: the journal goes if the file holds every edit, else is kept for the next open.
   await closeRecovery(s);
+  await phoneRecordSettled(s);
 }
 
 // One command at a time per document: a second save must not replace Editor.bin while x2t reads it.
@@ -337,14 +340,61 @@ export function createOfficeCommands(deps: {
     await convert(deps.root, source, editorBin(s), FORMAT.bin, jobsBase(s), abortOf(s).signal);
     const raw = await fsp.readFile(editorBin(s));
     const b64: string | Uint8Array = asBytes ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : raw.toString('base64');
-    // The editor now holds the file on disk: saves resume.
+    // The editor now holds the file on disk: saves resume, into the file itself.
     replaced.delete(s);
+    s.continues = undefined;
     if (deps.onOpened) {
       // A failed "opened" version must not stop the open. Awaited on purpose: it must be written before any save can
       // replace the file.
       await deps.onOpened(s).catch((e) => log('WARN', 'Office', 'onOpened failed', { error: String(e) }));
     }
+    await recordForPhone(s);
     return b64;
+  }
+
+  // A phone's editor still holds a document whose session ended: this one is made ready for that editor's saves. The file
+  // may hold someone else's work by now, and is then left alone (saveBeside).
+  async function continueFrom(s: OfficeSession, token: string): Promise<string> {
+    await authorize(s);
+    const stamp = await takePhoneRecord(s, token);
+    if (!stamp) throw userError(MSG.notContinued);
+    await fsp.rm(editorBin(s), { force: true });
+    const now = await fsp.stat(s.path);
+    s.knownStamp = stamp;
+    s.continues = { token, changed: now.size !== stamp.size || now.mtimeMs !== stamp.mtimeMs };
+    replaced.delete(s);
+    // This session may end unsaved too, so what the old one kept follows the editor, not the token.
+    await passOnRecovery(s.path, token, s.token);
+    await recordForPhone(s);
+    return 'ok';
+  }
+
+  /** What the ended session kept is in a file now. */
+  async function continued(s: OfficeSession): Promise<void> {
+    if (s.continues!.token === s.token) { markRecoverySaved(s, binRev.get(s) ?? 0); return; } // this session's own journal and record go on
+    await discardRecoveryOwnedBy(s.path, s.token);
+    forgetPhoneRecord(s.continues!.token);
+  }
+
+  async function saveBeside(s: OfficeSession): Promise<string> {
+    const c = s.continues!;
+    // The copy is a file like any other: someone may have opened, changed or removed it since.
+    if (c.copy) {
+      const now = await fsp.stat(c.copy).catch(() => null); // benign: gone, so the next save makes a new one
+      if (!now || !c.copyStamp || now.size !== c.copyStamp.size || now.mtimeMs !== c.copyStamp.mtimeMs || deps.sessions.inUse(await fsp.realpath(c.copy))) c.copy = undefined;
+    }
+    if (!c.copy) {
+      const { dir, name, ext } = path.parse(s.path);
+      for (let n = 1; !c.copy; n++) {
+        const target = path.join(dir, `${name} (copy from phone${n > 1 ? ` ${n}` : ''})${ext}`);
+        if (!(await fsp.lstat(target).then(() => true, () => false))) c.copy = target;
+      }
+    }
+    await saveCopyFile(s, c.copy);
+    const written = await fsp.stat(c.copy).catch(() => null); // benign: no stamp, so the next save makes a new one
+    c.copyStamp = written ? { size: written.size, mtimeMs: written.mtimeMs } : undefined;
+    await continued(s);
+    return `copy:${path.basename(c.copy)}`;
   }
 
   async function writeEditorBin(s: OfficeSession, data: Buffer, rev: number): Promise<string> {
@@ -375,8 +425,14 @@ export function createOfficeCommands(deps: {
     // bridge.js then opens the file.
     if (!r) throw userError(MSG.refused, true);
     replaced.delete(s);
+    s.continues = undefined;
     // Keep the current file as a version, so recovered edits never cost outside changes.
     if (deps.onOpened) await deps.onOpened(s).catch((e) => log('WARN', 'Office', 'onOpened failed', { error: String(e) }));
+    if (isPhoneSession(s)) {
+      const st = await fsp.stat(s.path).catch(() => null); // benign: no stamp, so a later return is refused, not guessed
+      s.knownStamp = st ? { size: st.size, mtimeMs: st.mtimeMs } : undefined;
+      await recordForPhone(s);
+    }
     return r;
   }
 
@@ -386,6 +442,7 @@ export function createOfficeCommands(deps: {
     await authorize(s);
     const fmt = formatFor(s.path);
     if (fmt === null) throw userError(MSG.unsupportedSave);
+    if (s.continues?.changed) return saveBeside(s);
     const dir = path.dirname(s.path);
     // The saved file keeps the original's permissions.
     const orig = await fsp.stat(s.path).catch((e: NodeJS.ErrnoException) => {
@@ -400,6 +457,11 @@ export function createOfficeCommands(deps: {
     await sweepStaleSaveDirs(dir, base);
     // Read only when a version will use it. A file changed outside is always kept before overwriting.
     const changedOutside = !!orig && !!s.knownStamp && (orig.size !== s.knownStamp.size || orig.mtimeMs !== s.knownStamp.mtimeMs);
+    // A phone has no Versions to go back to, and may have been asleep when the file changed.
+    if (changedOutside && isPhoneSession(s)) {
+      s.continues = { token: s.continues?.token ?? s.token, changed: true };
+      return saveBeside(s);
+    }
     let before: Buffer | null = null;
     if (deps.onSaved && (changedOutside || (deps.wantsBefore?.(s) ?? true))) {
       before = await fsp.readFile(s.path).catch((e: NodeJS.ErrnoException) => {
@@ -437,6 +499,8 @@ export function createOfficeCommands(deps: {
       s.knownStamp = written ? { size: written.size, mtimeMs: written.mtimeMs } : undefined;
       // The file now holds these edits.
       markRecoverySaved(s, binRev.get(s) ?? 0);
+      await recordForPhone(s);
+      if (s.continues) await continued(s);
     } catch (e) {
       if (isClosing(s)) throw userError(MSG.closing, true);
       throw e;
@@ -474,7 +538,7 @@ export function createOfficeCommands(deps: {
   function dispatch(s: OfficeSession, cmd: string, args: Record<string, unknown>): Promise<unknown> {
     switch (cmd) {
       case 'open_file':
-        return enqueueOther(s, () => openFile(s, args.bytes === true));
+        return enqueueOther(s, () => (typeof args.resume === 'string' ? continueFrom(s, args.resume) : openFile(s, args.bytes === true)));
       case 'write_editor_bin': {
         const data = editorBinBytes(args.data, binMax);
         if (data === null) throw userError(MSG.refused);
@@ -493,6 +557,7 @@ export function createOfficeCommands(deps: {
         if (!Array.isArray(changes) || !changes.every((c) => typeof c === 'string') || (d !== null && !Number.isInteger(d))) throw userError(MSG.refused);
         if (changes.reduce((n: number, c: string) => n + c.length, 0) > binMax) throw userError(MSG.refused);
         recordChanges(s, changes, d as number | null);
+        void recordForPhone(s); // a picture just inserted
         return Promise.resolve('ok');
       }
       case 'recovery_begin':

@@ -1,6 +1,7 @@
 // How a family file writes one table entry (separate from channel-table.ts to avoid an import cycle). Add the
 // rows to `ChannelTypes` in shared/backend-contract.ts first; the handler returns a plain value and BOTH
 // doors run it.
+import type { PhoneDoors } from '../office/office-phone-door';
 import type { ChannelCtx, ChannelDef, ChannelTypes } from '../../shared/backend-contract';
 import type { RemoteNativeRuntime } from '../create-runtime';
 import type { CreateSessionDeps } from '../dev-tools';
@@ -44,6 +45,8 @@ interface RemoteServices {
   /** A live page-socket event to THIS phone only, never queued. 'backed-up' = it stopped reading, so close that
    *  page socket, not the phone's connection. */
   pageSocketPush(event: PageSocketEvent): PushResult;
+  /** This phone as an Office window of its own, and where its editors are served (office-phone-door.ts). */
+  office?(): { sender: DesktopSender; doors: PhoneDoors; device: string; peer: string };
   /** True when this phone said it reads binary answer frames; otherwise answer in base64. */
   acceptsBinary?(): boolean;
   /** For the read-only admin channels. */

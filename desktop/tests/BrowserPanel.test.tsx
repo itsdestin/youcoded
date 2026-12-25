@@ -428,6 +428,19 @@ describe('Browser panel', () => {
     await waitFor(() => expect(b.bridge.input).toHaveBeenCalledWith('s1', expect.objectContaining({ type: 'wheel', dx: 0, dy: 100 })));
   });
 
+  it('a finger held on the picture opens the menu without clicking the page on release', () => {
+    const b = installBrowserBridge();
+    setBrowserState(browserState());
+    render(<BrowserPanel sessionId="s1" />);
+    act(() => b.pushFrame('s1'));
+    const img = screen.getByRole('img');
+    img.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 400, right: 640, bottom: 400, x: 0, y: 0, toJSON() {} });
+    fireEvent.pointerDown(img, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 100 });
+    fireEvent.contextMenu(img, { clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(img, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 100 });
+    expect(b.bridge.input.mock.calls.filter(([, ev]: any) => ev.type === 'click')).toEqual([]);
+  });
+
   it('maps keys and picture points the way the page needs them', () => {
     const k = (key: string, m: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => keyEventFor({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...m });
     expect(k('é')).toEqual({ type: 'text', text: 'é' });

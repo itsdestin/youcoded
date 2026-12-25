@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // EditorFrame as the editor's host: opens the document in main, frames the editor on the document's
 // own origin, relays requests and answers, and decides when to save.
+import { setConnectionMode } from '../../src/renderer/platform';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
@@ -1013,6 +1014,21 @@ describe('a change made outside Office to the open file', () => {
     expect(bridge.open).toHaveBeenCalledTimes(1);
     rerender(<EditorFrame file={FILE} />);
     await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
+  });
+
+  it('on a phone has the editor finish a half-typed cell first, and stays when that was a change', async () => {
+    setConnectionMode('remote');
+    try {
+      const { bridge, changed } = outsideBridge();
+      const { fromEditor } = await mountFrame();
+      fromEditor({ type: 'yc:office-loaded' });
+      await changed();
+      expect(bridge.open).toHaveBeenCalledTimes(1);
+      fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
+      fromEditor({ type: 'yc:office-journaled' });
+      await settle();
+      expect(bridge.open).toHaveBeenCalledTimes(1);
+    } finally { setConnectionMode('local'); }
   });
 
   // The reloaded document may have been read before this second write, so it has to be looked at again.

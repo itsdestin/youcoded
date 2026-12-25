@@ -5,6 +5,7 @@
 //   window → main   office:comments-changed token
 // If it cannot answer, a change is kept in order and retried (written to the file if the editor closes);
 // a read falls back to the file. Desktop only.
+import { phoneWindows } from './office-phone-door';
 import { randomBytes } from 'node:crypto';
 import { webContents } from 'electron';
 import { log } from '../logger';
@@ -194,7 +195,7 @@ export async function flushOfficeComments(capMs = 3_000): Promise<void> {
 export function registerOfficeComments(ipc: Ipc): void {
   router = createOfficeComments({
     sessions: () => getOfficeSessions(),
-    windowFor: (id) => webContents.fromId(id) ?? null,
+    windowFor: (id) => phoneWindows.get(id) ?? webContents.fromId(id) ?? null,
     ipc,
     onChanged: (realPath) => nudgeDocumentComments(realPath),
   });

@@ -63,7 +63,7 @@ function selectionCopyText(): string {
 // keep it out of `textContent`. `select-text` opts back in (a file name that is a button).
 const CHROME = 'button, .select-none';
 
-function isChrome(el: Element): boolean {
+export function isChrome(el: Element): boolean {
   const chrome = el.closest(CHROME);
   if (!chrome) return false;
   const optIn = el.closest('.select-text');

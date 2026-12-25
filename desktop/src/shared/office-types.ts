@@ -29,11 +29,16 @@ export interface OfficeVersion {
 
 /** The token and sealed origin of an opened document; frame `${origin}/index.html`. `recoverOffer`: edits kept from last
  *  time for a file that changed since. */
-export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true; readOnly?: true } | { ok: false; message: string };
+export type OfficeOpen = { ok: true; token: string; origin: string; recoverOffer?: true; readOnly?: true;
+  /** A paired phone: the computer's port that serves this document's editor. remote-office.ts turns it into `origin` and `page`. */
+  phone?: { port: number; base: string; key: string }; page?: string } | { ok: false; message: string };
 
 export interface OfficeStatus {
   /** False when this build carries no Office add-on (e.g. a platform without a bundle yet). */
   available: boolean;
+  /** A paired phone: where it can fetch the editor ahead of time (remote-office.ts makes the address). */
+  phone?: { port: number; base: string } | null;
+  editorOrigin?: string;
   recent: OfficeFile[];
   /** Office files in the project of the focused conversation. partial: the list is not all of them — still being
    *  read (ask again), or cut because the project is too large. */
@@ -65,7 +70,9 @@ export interface OfficeBridge {
   /** A document this window has open was replaced. A restore: the editor holding `token` must reopen the file, and
    *  main refuses its saves until it does. `outside`: another program or the assistant wrote it; reload only an
    *  untouched document. Optional: only hosts with Office send it. */
-  onChanged?(cb: (p: { path: string; token: string; outside?: boolean }) => void): () => void;
+  /** `renewed`: a phone's editor went on after its session ended and must open afresh; the words are the same.
+   *  `copiedAs`: the file had changed meanwhile, so that editor's version went beside it under this name. */
+  onChanged?(cb: (p: { path: string; token: string; outside?: boolean; renewed?: boolean; copiedAs?: string }) => void): () => void;
   /** "Save a copy…" after a failed save: `check` (can it succeed), `save` (asks where, never touches the original), `again`
    *  (rewrite that copy if the bytes changed), 'release' (the editor kept after a restore was let go). */
   saveCopy(token: string, mode: 'check' | 'save' | 'again' | 'release', editorBin?: string | Uint8Array | ArrayBuffer): Promise<OfficeSaveCopyResult>;

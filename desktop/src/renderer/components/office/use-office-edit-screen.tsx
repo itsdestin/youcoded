@@ -7,7 +7,8 @@ import type { ActiveArtifactHandle } from '../artifact-views/ActiveArtifactView'
 import { OFFICE_PAGE_ID } from '../../../shared/pages-types';
 import { isOfficeEditable, officeFileFor } from './office-files';
 import { flushOffice, inlineCopyFor, openDoc } from './office-store';
-import { officeAvailableNow, useOfficeAvailable } from './office-availability';
+import { officeAvailableNow, useOfficeAvailable, useOfficeHere } from './office-availability';
+import { isRemoteMode } from '../../platform';
 import { VersionsDialog } from './OfficeVersionsDialog';
 
 export function useOfficeEditScreen(
@@ -40,8 +41,8 @@ export function officeHeaderAction(
   beforeOpen?: () => void,
 ): { title: string; glyph: React.ReactNode; onClick: () => void } | null {
   if (!absolutePath || !isOfficeEditable(absolutePath)) return null;
-  // Availability, not the namespace: window.claude.office exists on remote and phone too.
-  if (!officeAvailableNow()) return null;
+  // Availability, not the namespace: window.claude.office exists on a phone too, which has no Office page.
+  if (!officeAvailableNow() || isRemoteMode()) return null;
   return {
     title: 'Open in Office',
     // The Office page's own icon, so the button reads as "go to Office".
@@ -64,7 +65,7 @@ export function officeHeaderAction(
 /** A file panel's "Earlier versions" for an Office file (Office keeps its own). `open` is null for other
  *  files or where the editors cannot run. */
 export function useOfficeVersions(absolutePath: string | null | undefined, onRestored: () => void): { open: (() => void) | null; dialog: React.ReactNode } {
-  const available = useOfficeAvailable();
+  const available = useOfficeHere();
   // The file asked about, so switching files closes the window.
   const [shownFor, setShownFor] = useState<string | null>(null);
   const target = absolutePath && available && isOfficeEditable(absolutePath) ? absolutePath : null;

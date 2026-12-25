@@ -9,6 +9,7 @@ import { NewCommentPopover } from './NewCommentPopover';
 import { ContextMenu } from '../context-menu/ContextMenu';
 import { buildContextMenu, type MenuEntry } from '../context-menu/build-menu';
 import { useQuoteMarks, ACTIVE_CLASSES, segmentsRect } from './use-quote-marks';
+import { lastPressWasTouch } from '../../touch-press';
 import { useDocComments } from '../../state/doc-comments-store';
 import { isSummaryChipRef, type ComposeRef } from '../context-menu/compose-ref';
 
@@ -50,15 +51,6 @@ interface Props {
   projectRoot?: string;
 }
 
-// Touch has no hover: a tap goes straight to the comment. Tracked per pointerdown because one
-// device can have both (touchscreen laptop).
-let lastPointerWasTouch = false;
-if (typeof document !== 'undefined') {
-  document.addEventListener('pointerdown', (e) => { lastPointerWasTouch = e.pointerType === 'touch'; }, true);
-}
-// A long-press selection gives no mouseup: the menu opens once the selection stops changing.
-const TOUCH_SELECTION_SETTLE_MS = 500;
-
 export function ReadingHighlights({ containerRef, path, onOpenComments, selectionMenu: selectionMenuOn = true, popoverOnTouch = false, projectRoot }: Props) {
   // No `addComment` here: build-menu.ts's "Add comment" writes to the store itself.
   const {
@@ -98,7 +90,7 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
     // A quote spanning several text nodes has several <mark>s; each opens the same card.
     for (const [id, segs] of marks) for (const mark of segs) {
       const enter = () => {
-        if (lastPointerWasTouch) return; // no hover card on touch
+        if (lastPressWasTouch()) return; // no hover card on touch
         // Mid-reply, another highlight must not swap the card out.
         if (engagedRef.current) return;
         clearCloseTimer();
@@ -109,7 +101,7 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
         }, HOVER_OPEN_MS);
       };
       const leave = () => {
-        if (lastPointerWasTouch) return; // a tapped card closes explicitly, not on synthetic mouseleave
+        if (lastPressWasTouch()) return; // a tapped card closes explicitly, not on synthetic mouseleave
         clearOpenTimer();
         scheduleClose();
       };
@@ -118,7 +110,7 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
         clearOpenTimer();
         clearCloseTimer();
         // A narrow view has no marker rail, so a tap pins the hover card.
-        if (popoverOnTouch && lastPointerWasTouch) {
+        if (popoverOnTouch && lastPressWasTouch()) {
           setHoveredId(id);
           setCardRect(segmentsRect(segs));
           setTouchOpened(true);
@@ -210,18 +202,6 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
       const rect = lastRectOf(range);
       setSelectionMenu({ x: rect.right, y: rect.bottom + 4, entries, range: range.cloneRange() });
     };
-    // Touch: wait for the long-press selection and handle drags to settle.
-    let settleTimer: number | null = null;
-    const onSelectionChange = () => {
-      if (!lastPointerWasTouch) return;
-      if (settleTimer) window.clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(() => {
-        // A long-press can also fire `contextmenu`, which opens this same menu: don't stack.
-        if (document.querySelector('[role="menu"]')) return;
-        openForSelection();
-      }, TOUCH_SELECTION_SETTLE_MS);
-    };
-    document.addEventListener('selectionchange', onSelectionChange);
     // Only a mouseup whose drag STARTED inside this viewer.
     let downInside = false;
     // Left button only: a right-click's mouseup would open this menu beside the real one.
@@ -229,14 +209,14 @@ export function ReadingHighlights({ containerRef, path, onOpenComments, selectio
     const onMouseUp = (e: MouseEvent) => {
       if (e.button !== 0 || !downInside) return;
       downInside = false;
+      // A finger's selection gets its menu from the app-wide one (use-touch-selection.ts).
+      if (lastPressWasTouch()) return;
       // A tick later: the selection (a double-click's word-select) may not be final at mouseup.
       queueMicrotask(openForSelection);
     };
     document.addEventListener('mousedown', onMouseDown);
     document.addEventListener('mouseup', onMouseUp);
     return () => {
-      if (settleTimer) window.clearTimeout(settleTimer);
-      document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('mouseup', onMouseUp);
     };

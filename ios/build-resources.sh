@@ -27,7 +27,7 @@ fi
 
 if [ "$SKIP_WEB" = 0 ] || [ ! -f "$BUILD/Resources/web/index.html" ]; then
   say "building the page"
-  (cd "$DESKTOP" && npm run build:web)
+  (cd "$DESKTOP" && YC_CSP_PHONE_APP=1 npm run build:web)  # app-csp.ts: may show a paired computer's Office editor
   [ -f "$DESKTOP/dist/renderer/index.html" ] || { echo "[ios] the page build produced no dist/renderer/index.html" >&2; exit 1; }
   rm -rf "$BUILD/Resources/web"
   cp -R "$DESKTOP/dist/renderer" "$BUILD/Resources/web"

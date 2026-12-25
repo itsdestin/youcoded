@@ -160,6 +160,8 @@ export function Tooltip({ text, placement = 'top', children }: TooltipProps) {
         close();
         return;
       }
+      // Pressing the control again puts a shown hint away: it may be about to leave the screen.
+      setOpen(false);
       if (!armed) return;
       pressStart.current = { x: e.clientX, y: e.clientY };
       cancelTimer();

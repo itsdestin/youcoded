@@ -1,0 +1,81 @@
+name: iPhone touch bench
+
+# Press-and-hold text selection on a simulated iPhone, in Safari and an app-style web view (ios/touchlab).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-touchlab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: ${{ matrix.tests }} on a simulated iPhone (${{ matrix.mac }})
+    # Any one of these is an answer. The newer Macs are faster but often all busy.
+    strategy:
+      fail-fast: false
+      matrix: { mac: [macos-15, macos-26], tests: [TouchTests, OfficeTests] }
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 75
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install
+        run: |
+          curl -sL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/tools"
+          cd desktop && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Start the page
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          (cd desktop && VITE_WORKBENCH=1 VITE_SHOOT=1 npx vite build --outDir "$RUNNER_TEMP/page" --emptyOutDir --logLevel error)
+          nohup node ios/touchlab/server.mjs "$RUNNER_TEMP/page" > "$RUNNER_TEMP/shots/server.log" 2>&1 &
+          sleep 2; curl -sf "http://127.0.0.1:5400/?mode=workbench" | head -c 300
+      - name: Start the Office editors
+        if: matrix.tests == 'OfficeTests'
+        run: |
+          cd desktop && node scripts/fetch-office.mjs --required && npx tsc -p tsconfig.json
+          # Only its path is read here; without one it downloads the whole program.
+          mkdir -p node_modules/electron/dist && printf electron > node_modules/electron/path.txt && touch node_modules/electron/dist/electron
+          N=1; for FILE in "Garden plan.docx" "Garden budget.xlsx" "Garden talk.pptx"; do
+            YC_OFFICE_PORT=$((4720+N)) nohup node scripts/office-workbench-server.mjs > "$RUNNER_TEMP/shots/office$N.log" 2>&1 &
+            YC_OFFICE_PORT=$((4720+N)) PHONE_OFFICE_PORT=$((6400+N)) nohup node ../ios/touchlab/office.mjs > "$RUNNER_TEMP/shots/phone$N.log" 2>&1 &
+            nohup node ../ios/touchlab/server.mjs "$RUNNER_TEMP/page" $((5400+N)) "$FILE" > "$RUNNER_TEMP/shots/page$N.log" 2>&1 &
+            N=$((N+1)); done
+          for P in 4721 4722 4723 6401 6402 6403; do for i in $(seq 40); do curl -s -o /dev/null "http://127.0.0.1:$P/index.html" && break; sleep 1; done; done
+          curl -sf http://127.0.0.1:6401/index.html | grep -c yc-phone
+          for F in Garden%20plan.docx Garden%20budget.xlsx Garden%20talk.pptx; do curl -sf "http://127.0.0.1:4721/fixtures/$F" | wc -c; done
+      - name: Hold and drag
+        run: |
+          X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"; [ -z "$X" ] || sudo xcode-select -s "$X"
+          xcodebuild -version
+          cd ios/touchlab && "$RUNNER_TEMP/tools/xcodegen/bin/xcodegen" generate
+          NAME="$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+ Pro Max' | sort -V | tail -1)"; echo "on $NAME"
+          SIGN=(CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM=)
+          xcodebuild build-for-testing -quiet -project TouchLab.xcodeproj -scheme TouchLab -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/dd" ONLY_ACTIVE_ARCH=NO "${SIGN[@]}" 2>&1 | grep -E "error:|FAILED" || true
+          # Without this a simulated iPhone keeps its own keyboard down.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          # Started and warmed up first: the first start of Safari is slower than a test will wait.
+          ID="$(xcrun simctl list devices available | grep -F "$NAME (" | tail -1 | grep -oE '[0-9A-F-]{36}')"
+          xcrun simctl boot "$ID" || true; xcrun simctl bootstatus "$ID" -b | tail -1
+          xcrun simctl openurl "$ID" "http://127.0.0.1:5400/?mode=workbench&child=1&scenario=default&who=warm" || true
+          set -o pipefail
+          TEST_RUNNER_SHOTS="$RUNNER_TEMP/shots" xcodebuild test-without-building -project TouchLab.xcodeproj -scheme TouchLab \
+            -destination "platform=iOS Simulator,id=$ID" -derivedDataPath "$RUNNER_TEMP/dd" -parallel-testing-enabled NO -only-testing:TouchLabUITests/${{ matrix.tests }} 2>&1 | tee "$RUNNER_TEMP/shots/xcodebuild.log" | grep -E "LAB|error:|Test Case|\*\* " 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: always()
+        with:
+          name: touchlab-${{ matrix.mac }}-${{ matrix.tests }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
