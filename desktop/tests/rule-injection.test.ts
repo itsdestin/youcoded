@@ -322,6 +322,38 @@ describe('path-triggered injection', () => {
       await fs.rm(root, { recursive: true, force: true, maxRetries: 10 });
     }
   });
+  it.each([['Read', false], ['Write', true]] as const)('nested instructions on disk reach the model through a %s', async (name, beforeRunning) => {
+    const cwd = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'nested-turn-')));
+    try {
+      await fs.mkdir(path.join(cwd, 'pkg'));
+      await fs.writeFile(path.join(cwd, 'pkg', 'CLAUDE.md'), 'NESTED_FROM_DISK');
+      const file = path.join(cwd, 'pkg', 'a.ts');
+      const seen: any[] = [];
+      const tool = fakeTool(name, { permissionSubject: (a: any) => a.file_path });
+      const model = scriptedModel([stream(toolCallChunk('c', name, { file_path: file }), finishChunk('tool-calls')),
+        stream(...textChunks('end', 'ok'), finishChunk('stop'))], seen);
+      const session = new HarnessSession(makeOpts({ cwd, tools: [tool], decide: async () => ALLOW,
+        triggers: await buildTriggerIndex(cwd) }), async () => model as any);
+      await session.send('go');
+      expect(JSON.stringify(seen[1])).toContain('NESTED_FROM_DISK');
+      expect((tool as any).calls).toHaveLength(beforeRunning ? 0 : 1);
+    } finally {
+      await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10 });
+    }
+  });
+
+  it('Stop ends a turn that is waiting on a folder that never answers', async () => {
+    let asked!: () => void;
+    const waiting = new Promise<void>((resolve) => { asked = resolve; });
+    const stuck: TriggerIndex = { match: () => [], prepare: () => { asked(); return new Promise(() => {}); } };
+    const { session, events } = run(stuck, TWO_STEP);
+    const turn = session.send('go');
+    await waiting;
+    session.interrupt();
+    await turn;
+    expect(events.at(-1)?.type).toBe('user-interrupt');
+  });
+
   it('a matched trigger reaches the model as a MESSAGE', async () => {
     const { session, seen } = run(always({ id: 'r1', source: '.claude/rules/api.md', body: 'Always validate input.' }), TWO_STEP);
     await session.send('go');

@@ -10,22 +10,23 @@ const fullContent = (t: PathTrigger, budget: number) =>
 // fitInjection may fit *only* a notice; that is not guidance for a later write.
 const noticeOnly = (content: string) => /<project-rule source="[^"]*">\n\s*\[\.\.\.truncated/.test(content);
 
-/** Post-read and pre-write selection share this subject check and exact-body dedupe.
-*  Non-path tool subjects are never file paths. */
+/** The file paths these calls name. Non-path tool subjects are never file paths. */
+export function touchedPaths(calls: readonly PathCall[], byName: ReadonlyMap<string, NativeTool>, nonPath: ReadonlySet<string>): string[] {
+  return calls.flatMap((call) => {
+    const tool = nonPath.has(call.toolName) ? undefined : byName.get(call.toolName);
+    const parsed = tool && parseToolArgs(tool, call.input);
+    return (parsed?.success && tool!.permissionSubject(parsed.data)) || [];
+  });
+}
+
+/** Post-read and pre-write selection share this subject check and exact-body dedupe. */
 export function pendingRules(calls: readonly PathCall[], index: TriggerIndex | undefined,
   byName: ReadonlyMap<string, NativeTool>, budget: number, nonPath: ReadonlySet<string>,
   injected: Set<string>, retained: Set<string>): PathTrigger[] {
   if (!index) return [];
   const pending: PathTrigger[] = [];
   const seen = new Set<string>();
-  for (const call of calls) {
-    if (nonPath.has(call.toolName)) continue;
-    const tool = byName.get(call.toolName);
-    if (!tool) continue;
-    const parsed = parseToolArgs(tool, call.input);
-    if (!parsed.success) continue;
-    const subject = tool.permissionSubject(parsed.data);
-    if (!subject) continue;
+  for (const subject of touchedPaths(calls, byName, nonPath)) {
     for (const rule of index.match(subject)) {
       if (seen.has(rule.id) || injected.has(rule.id)) continue;
       seen.add(rule.id);

@@ -5,7 +5,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from '../../logger';
-import { mapLimit } from '../../map-limit';
 import { expandImports, importRoots } from './instruction-imports';
 
 export interface PathTrigger {
@@ -19,6 +18,8 @@ export interface PathTrigger {
 export interface TriggerIndex {
   /** Triggers the path activates, LEAST specific first, so the most specific is read last. */
   match(touchedPath: string): PathTrigger[];
+  /** Looks for nested instruction files on the way to these paths. `match` knows only what this has found. */
+  prepare?(touchedPaths: readonly string[]): Promise<void>;
   /** The `.claude/rules` files this chat can actually load, for the context pop-up. */
   rules?: ReadonlyArray<{ path: string; globs: string[] }>;
 }
@@ -26,74 +27,73 @@ export interface TriggerIndex {
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'];
 // Not this project's instructions (a dependency's CLAUDE.md must not be injected).
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', 'target', 'vendor', 'coverage']);
-// Reaches a monorepo's packages/<name>/src/<area> while staying cheap.
-const MAX_DEPTH = 4;
-
-interface NestedHit { dir: string; file: string }
 
 /** existsSync's async twin: true for anything at `p` (file or directory). */
 async function exists(p: string): Promise<boolean> {
   try { await fs.promises.access(p); return true; } catch { return false; }
 }
 
-/** Folders looked at together: enough to matter, few enough not to swamp libuv's small thread pool. */
-const WALK_CONCURRENCY = 8;
-
-/** null when the folder cannot be listed. */
-async function listFolder(dir: string): Promise<fs.Dirent[] | null> {
-  // benign: an unlisted folder has no subfolders to visit, and its own files are still asked for by name
-  try { return await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return null; }
+/** The folder's instruction file. AGENTS.md wins over CLAUDE.md, as in prompt-assembly. */
+async function instructionFileIn(dir: string): Promise<string | undefined> {
+  const paths = INSTRUCTION_FILES.map((name) => path.join(dir, name));
+  const there = await Promise.all(paths.map(exists));
+  return paths.find((_, i) => there[i]);
 }
 
-/** The folder's instruction file, judged from its listing: one read per folder, where asking for each
- *  name took seconds in a big Home folder before the chat could send. */
-async function instructionFileIn(dir: string, entries: fs.Dirent[] | null): Promise<string | undefined> {
-  // AGENTS.md wins over CLAUDE.md, as in prompt-assembly.
-  for (const name of INSTRUCTION_FILES) {
-    const p = path.join(dir, name);
-    const entry = entries?.find((e) => e.name === name);
-    if (entry && !entry.isSymbolicLink()) return p;
-    // The disk decides what a listing cannot: a link (maybe broken), another letter case (a match on
-    // Mac and Windows), or a folder that would not list.
-    const unsure = !entries || !!entry || entries.some((e) => e.name.toLowerCase() === name.toLowerCase());
-    if (unsure && await exists(p)) return p;
-  }
-  return undefined;
+async function isRealFolder(dir: string): Promise<boolean> {
+  // benign: a folder that cannot be looked at has no instructions to give
+  try { return (await fs.promises.lstat(dir)).isDirectory(); } catch { return false; }
 }
 
-interface Folder { dir: string; file?: string; children: Folder[] }
+/** Nested instruction files, looked for only on the way to a path the work touches. Never search the tree
+ *  up front: a chat's folder can be the whole home folder, with internet drives inside it. */
+class NestedInstructions {
+  private readonly found = new Map<string, PathTrigger>();
+  private readonly looking = new Map<string, Promise<void>>();
+  constructor(private readonly root: string) {}
 
-function subfolders(dir: string, entries: fs.Dirent[] | null): Folder[] {
-  return (entries ?? [])
-    .filter((e) => e.isDirectory() && !SKIP_DIRS.has(e.name) && !e.name.startsWith('.'))
-    .map((e) => ({ dir: path.join(dir, e.name), children: [] }));
-}
-
-async function findNestedInstructions(root: string): Promise<NestedHit[]> {
-  // Depth 1 = children of root, so the root's own file is never collected.
-  const top = subfolders(root, await listFolder(root));
-  let level = top;
-  for (let depth = 1; depth <= MAX_DEPTH && level.length; depth++) {
-    await mapLimit(level, WALK_CONCURRENCY, async (folder) => {
-      const entries = await listFolder(folder.dir);
-      folder.file = await instructionFileIn(folder.dir, entries);
-      if (depth < MAX_DEPTH) folder.children = subfolders(folder.dir, entries);
-    });
-    level = level.flatMap((folder) => folder.children);
-  }
-  // Parent before its children, siblings in listing order.
-  const found: NestedHit[] = [];
-  const collect = (folders: Folder[]): void => {
-    for (const { dir, file, children } of folders) {
-      if (file) found.push({ dir, file });
-      collect(children);
+  /** Folders from just below the root down to `abs`, broad to narrow. The root's own file is in the system prompt. */
+  private foldersTo(abs: string): string[] {
+    const rel = path.relative(this.root, abs);
+    if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return [];
+    const folders: string[] = [];
+    let dir = this.root;
+    for (const name of rel.split(path.sep)) {
+      if (SKIP_DIRS.has(name) || name.startsWith('.')) break;
+      folders.push(dir = path.join(dir, name));
     }
-  };
-  collect(top);
-  return found;
+    return folders;
+  }
+
+  async lookAlong(abs: string): Promise<void> {
+    for (const dir of this.foldersTo(abs)) {
+      // A linked folder is not followed: it can lead outside the project.
+      if (!this.found.has(dir) && !await isRealFolder(dir)) return;
+      await this.lookIn(dir);
+    }
+  }
+
+  /** Only a hit is remembered, so a file added during the chat is picked up. */
+  private lookIn(dir: string): Promise<void> {
+    if (this.found.has(dir)) return Promise.resolve();
+    let look = this.looking.get(dir);
+    if (!look) {
+      look = (async () => {
+        const file = await instructionFileIn(dir);
+        const hit = file && await readTrigger(this.root, file, 'instructions');
+        if (hit) this.found.set(dir, hit);
+      })().catch((err) => log('WARN', 'PathTriggers', 'could not read nested instructions', { dir, error: String(err) })).finally(() => this.looking.delete(dir));
+      this.looking.set(dir, look);
+    }
+    return look;
+  }
+
+  along(abs: string): PathTrigger[] {
+    return this.foldersTo(abs).flatMap((dir) => this.found.get(dir) ?? []);
+  }
 }
 
-async function readTrigger(cwd: string, dir: string, file: string, kind: string): Promise<{ dir: string; trigger: PathTrigger } | null> {
+async function readTrigger(cwd: string, file: string, kind: string): Promise<PathTrigger | null> {
   let body: string;
   try { body = (await fs.promises.readFile(file, 'utf8')).trim(); } catch { return null; }
   // An empty file is not a trigger.
@@ -104,7 +104,7 @@ async function readTrigger(cwd: string, dir: string, file: string, kind: string)
     const { files } = await expandImports({ path: file, full: body }, { trusted: false, roots: await importRoots(cwd, file), seen });
     body = [body, ...files.map((f) => `<imported source="${path.relative(cwd, f.path)}">\n${f.full.trim()}\n</imported>`)].join('\n\n');
   }
-  return { dir, trigger: { id: `${kind}:${file}`, source: path.relative(cwd, file), body } };
+  return { id: `${kind}:${file}`, source: path.relative(cwd, file), body };
 }
 
 /** Expand `{a,b}` (nested allowed) into plain globs, as rule authors expect from
@@ -320,25 +320,16 @@ async function findRules(cwd: string): Promise<OwnedRule[]> {
 }
 
 export async function buildTriggerIndex(cwd: string): Promise<TriggerIndex> {
-  const scoped: Array<{ dir: string; trigger: PathTrigger }> = [];
-  for (const { dir, file } of await findNestedInstructions(cwd)) {
-    const hit = await readTrigger(cwd, dir, file, 'instructions');
-    if (hit) scoped.push(hit);
-  }
-
+  const nested = new NestedInstructions(path.resolve(cwd));
   const rules = await findRules(cwd);
 
   return {
     rules: rules.map((r) => ({ path: r.file, globs: r.globs })),
+    async prepare(touchedPaths) {
+      await Promise.all(touchedPaths.map((p) => nested.lookAlong(path.resolve(cwd, p))));
+    },
     match(touchedPath: string): PathTrigger[] {
       const abs = path.resolve(cwd, touchedPath);
-      const nested = scoped
-        // Separator matters: packages/api must not match packages/api-client.
-        .filter((n) => abs === n.dir || abs.startsWith(n.dir + path.sep))
-        // Shortest path first = least specific first (see TriggerIndex.match).
-        .sort((a, b) => a.dir.length - b.dir.length)
-        .map((n) => n.trigger);
-
       // Globs are relative to the folder that OWNS the rule; outside it never matches.
       const matchedRules = rules.filter(r => {
         const rel = path.relative(r.owner, abs).split(path.sep).join('/');
@@ -347,7 +338,7 @@ export async function buildTriggerIndex(cwd: string): Promise<TriggerIndex> {
       }).map(r => r.trigger);
 
       // Rules first: a nested instruction file is more specific, so it reads last.
-      return [...matchedRules, ...nested];
+      return [...matchedRules, ...nested.along(abs)];
     },
   };
 }

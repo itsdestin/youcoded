@@ -153,7 +153,7 @@ import type { ShellRegistry } from './shell-registry';
 import type { RunningCalls } from './askpass/running-calls';
 import type { AdminPasswordServiceLike } from './admin-password-service';
 import { type SkillCatalog } from './skills/skill-catalog';
-import { pendingRules, deliverRules } from './injection/rule-delivery';
+import { pendingRules, deliverRules, touchedPaths } from './injection/rule-delivery';
 import type { PathTrigger } from './injection/path-triggers';
 import type { TriggerIndex } from './injection/path-triggers';
 import { retainedRuleMessages } from './injection/retained-rule-visibility';
@@ -918,6 +918,19 @@ export class HarnessSession extends EventEmitter {
         toolPreparing: { toolCallId: prep.toolCallId, toolName: prep.toolName, chars: prep.chars, cleared: true },
       });
     }
+  }
+
+  /** Must finish before pendingPathTriggers. Stop ends the wait: a folder on an internet drive can take
+   *  long to answer. */
+  private async findPathTriggers(calls: ToolCall[]): Promise<void> {
+    const signal = this.abort?.signal;
+    const paths = touchedPaths(calls, this.toolByName, NON_PATH_SUBJECT_TOOLS);
+    if (!paths.length || !this.opts.triggers?.prepare || signal?.aborted) return;
+    let stop = (): void => {};
+    const stopped = new Promise<void>((resolve) => { stop = resolve; });
+    signal?.addEventListener('abort', stop, { once: true });
+    try { await Promise.race([this.opts.triggers.prepare(paths), stopped]); }
+    finally { signal?.removeEventListener('abort', stop); }
   }
 
   /** Rules go in as history, never into the system prompt (cache prefix). */
@@ -1811,8 +1824,10 @@ export class HarnessSession extends EventEmitter {
           }
           if (isFileEditTool(call.toolName) &&
               !this.interrupted && !this.abort.signal.aborted) {
-            const newlyRelevant = this.pendingPathTriggers([call]);
+            await this.findPathTriggers([call]);
+            const newlyRelevant = this.interrupted || this.abort.signal.aborted ? [] : this.pendingPathTriggers([call]);
             if (newlyRelevant.length) {
+              await this.findPathTriggers(step.toolCalls.slice(0, i)); // the calls already run are delivered below
               // New rules are shown once, then the model decides again, even if shortened to fit.
               supersedeToolGroup(step.toolCalls, i, resultParts, resultOrigins,
                 data => this.emitEvent('tool-result', data), (rem, text) => this.toolResultPart(rem, text),
@@ -1913,6 +1928,7 @@ export class HarnessSession extends EventEmitter {
         }
         this.modelHistory.append({ role: 'tool', content: resultParts }, [...resultOrigins]);
         // After the results, before the next step.
+        await this.findPathTriggers(step.toolCalls);
         this.injectPathTriggers(step.toolCalls);
         await this.absorbBackgroundResults();
         if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', meter.abandoned()); return; }
