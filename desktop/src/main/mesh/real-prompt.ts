@@ -3,7 +3,7 @@
 import type { RuntimeKind } from './store/chain';
 import type { ChatStore } from './store';
 import { stoppedTurnEnd } from './store/file-messages';
-import { writtenByYouCoded } from '../../shared/mesh-chat-kind';
+import { byKind, writtenByYouCoded } from '../../shared/mesh-chat-kind';
 
 type Parsed = { type?: unknown; isMeta?: unknown; isSidechain?: unknown; isCompactSummary?: unknown; data?: { toolUseId?: unknown }; message?: { content?: unknown } };
 const parseLine = (line: Uint8Array): Parsed | null => {
@@ -24,19 +24,10 @@ function isPromptObject(runtime: RuntimeKind, o: Parsed): boolean {
   return true;
 }
 
-/** The tool-call ids a parsed line opens and the ones it answers (Claude Code: `tool_use` / `tool_result` blocks of any assistant / user line, so `server_tool_use` is ignored; native: `tool-use` / `tool-result` lines carrying `data.toolUseId`). */
-function toolIds(runtime: RuntimeKind, o: Parsed): { opens: string[]; answers: string[] } {
-  const opens: string[] = []; const answers: string[] = [];
-  if (writtenByYouCoded(runtime)) {
-    const id = o.data?.toolUseId;
-    if (typeof id === 'string') { if (o.type === 'tool-use') opens.push(id); else if (o.type === 'tool-result') answers.push(id); }
-  } else if (Array.isArray(o.message?.content)) {
-    for (const b of o.message!.content as Array<{ type?: unknown; id?: unknown; tool_use_id?: unknown }>) {
-      if (b?.type === 'tool_use' && typeof b.id === 'string') opens.push(b.id);
-      else if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string') answers.push(b.tool_use_id);
-    }
-  }
-  return { opens, answers };
+/** The tool-call ids a parsed Antigravity line opens and answers (`tool-use` / `tool-result` lines); no other kind's are asked. */
+function toolIds(o: Parsed): { opens: string[]; answers: string[] } {
+  const id = o.data?.toolUseId;
+  return typeof id === 'string' ? { opens: o.type === 'tool-use' ? [id] : [], answers: o.type === 'tool-result' ? [id] : [] } : { opens: [], answers: [] };
 }
 /** WHY a big line is parsed UNLESS it is known bookkeeping (review F4; an earlier version skipped unless it looked like a message, which fails open: a key order nobody expected meant a tool call or its result was missed, and the cut came out wrong or the move was refused for ever).
  *  A line over 64 KiB is nearly always a tool result, a long reply or an attachment. It is left unparsed only when its own top-level type says it is bookkeeping: a type that starts the line (`{"type":"file-history-snapshot"`, queue-operation, last-prompt, mode, permission-mode, summary, titles, api-request...),
@@ -50,16 +41,17 @@ function mightMatter(line: Uint8Array): boolean {
 }
 const MIGHT_MATTER = /tool_use|tool_result|tool-use|tool-result|"type"\s*:\s*"user(-message)?"/;
 
-/** The number of lines to keep so the copy ends with its last real user prompt that comes after every tool call has its result (0: none). One forward walk in batches.
- *  WHY every call needs its result, with no adjacency (review): the line before a prompt is usually bookkeeping (a snapshot, a queue line), assistant content is one block per line, and calls can run in parallel, so "the previous line
- *  is an open call" almost never fires. A cut after a prompt that still has an unanswered call anywhere before it would carry a call with no result.
- *  WHY an early orphan call (one that never gets a result) keeps every later prompt out: the cut then stays at the last prompt before it. Nothing is lost: the rest of the chat stays in the old host's copy (the other version).
+/** The number of lines to keep so the copy ends with its last real user prompt (0: none). One forward walk in batches.
+ *  WHY a tool call with no result does not hold a message back for Claude Code or the built-in assistant: both resume such a history (Claude Code leaves the call out of what it sends: test-conpty/probe-resume-endings.mjs; history-rebuild.ts
+ *  writes a "completion unknown" result), and leaving the message behind took the person's last words out of the chat they were reading.
+ *  WHY it still does for Antigravity: that its program accepts one is not verified. There the rest stays in the old host's copy.
  *  WHY lines that are not here (evicted) are skipped, treated as "nothing open": the walk starts at the first held line; throwing would leave a chat with an evicted head unable to be taken over for ever.
  *  WHY the walk gives the loop back every few milliseconds: it can cover a whole chat on the main process. */
 export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, runtime: RuntimeKind, carried = 0): Promise<number> {
   const head = await store.head(local) as { lines: number; evictedLines?: number };
   const total = head.lines; const BATCH = 256;
   const open = new Set<string>(); let best = 0; let sliceStart = Date.now(); let past = carried <= 0;
+  const mends = byKind(runtime, { 'claude-code': true, native: true, antigravity: false });
   for (let from = head.evictedLines ?? 0; from < total; from += BATCH) {
     const got = await store.read(local, 0, from, Math.min(total, from + BATCH));
     if (got === 'evicted') throw new Error('checking');
@@ -70,8 +62,7 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
       // a cheap look at the text first; most lines are neither a prompt nor carry a tool block, and a line is parsed once for both questions
       if (!mightMatter(line)) continue;
       const o = parseLine(line); if (!o) continue;
-      const ids = toolIds(runtime, o);
-      for (const id of ids.opens) open.add(id); for (const id of ids.answers) open.delete(id);
+      if (!mends) { const ids = toolIds(o); for (const id of ids.opens) open.add(id); for (const id of ids.answers) open.delete(id); }
       if (open.size === 0 && isPromptObject(runtime, o)) best = from + i + 1;
       if (Date.now() - sliceStart > 8 || line.byteLength > 1_000_000) { await new Promise<void>((r) => setImmediate(r)); sliceStart = Date.now(); }
     }
@@ -85,7 +76,7 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
  *  2. Else it is kept through the LATEST of: what the current holder was HANDED when it took the chat (`handed`), the last confirmed reply, a stopped turn that ends the copy, and the person's LAST REAL MESSAGE.
  *     So a question always comes along and an unfinished reply never does. If the old holder finishes that reply later, it comes back as the labelled second version, like any late lines.
  * WHY the message even while a reply was being written: in the file it looks like a message stopped before anything came back, and leaving it behind put the person's own words on no screen (the old device then shows
- * the new one's chat). Claude Code sends nothing by itself on resume (test-conpty/probe-resume-endings.mjs). A message after a tool call that never got its result stays behind (keepThroughLastPrompt).
+ * the new one's chat). Claude Code sends nothing by itself on resume (test-conpty/probe-resume-endings.mjs). For Antigravity a message after a tool call that never got its result stays behind (keepThroughLastPrompt).
  * WHY whole ranges and no looking for a turn's end inside them (two-computer runs, two losses): each guess at where a finished turn ends cut off something the person had seen. 0 = nothing to continue.
  */
 export async function pointToKeep(store: Pick<ChatStore, 'read' | 'head' | 'replyEnds'>, local: Buffer, runtime: RuntimeKind, o: { handed: number | null }): Promise<number> {
