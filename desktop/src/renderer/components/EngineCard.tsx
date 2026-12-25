@@ -57,6 +57,8 @@ const CHIP_WORDS: Record<string, string> = { cuda: 'NVIDIA', rocm: 'AMD', metal:
 // use: docs/engine-dependencies.md, "ROCm vs Vulkan, measured".
 const OPTIONAL_BACKENDS = new Set<string>(['rocm']);
 
+import { localSettingsDraft, EngineSettingsInCard, EngineSettingsWindow } from './LocalSettingsDraft';
+
 export default function EngineCard({ showDetails = false }: { showDetails?: boolean }) {
   const [status, setStatus] = useState<EngineStatusView | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -90,6 +92,9 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
   useScreenOpen('settings/assistant/local/engine-advanced', () => setAdvancedOpen(true));
+  const draft = localSettingsDraft();
+  const [draftWindowOpen, setDraftWindowOpen] = useState(false);
+  useScreenOpen('settings/assistant/local/engine-settings', () => setDraftWindowOpen(true));
 
   const [setupOpen, setSetupOpen] = useState(false);
   const [prereqs, setPrereqs] = useState<EnginePrereqs | null>(null);
@@ -324,6 +329,9 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           </div>
           {factLine && <p className="text-3xs text-fg-muted" data-testid="engine-fact-line">{factLine}</p>}
         </div>
+        {draft?.engine === 'window' && showDetails && status.installed && (
+          <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setDraftWindowOpen(true)}>Settings</Button>
+        )}
         {status.state === 'not-installed' && (
           <Button
             size="sm"
@@ -403,8 +411,12 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
       )}
       <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
 
+      {draft && <EngineSettingsWindow d={draft} open={draftWindowOpen} onClose={() => setDraftWindowOpen(false)} screen="settings/assistant/local/engine-settings" />}
+      {draft && draft.engine === 'card' && showDetails && status.installed && (
+        <><ScreenMark name="settings/assistant/local/engine-advanced" /><EngineSettingsInCard d={draft} /></>
+      )}
       {/* Only once installed. */}
-      {showDetails && status.installed && (
+      {!draft && showDetails && status.installed && (
         <div className="mt-2.5 space-y-1.5">
           {/* Recommended builds only; optional ones are inside Advanced. */}
           {recommendedOptions.map(backendOptionRow)}

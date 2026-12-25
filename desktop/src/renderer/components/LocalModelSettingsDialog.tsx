@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CARD_LEVEL_1, FieldError, Callout, AnchorTip, Toggle, TextInput, Select, SettingRow, Dialog, FoldRow } from './ui';
 import type { ModelSettingsWrite, StoredModelSettings } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
+import { localSettingsDraft, ModelSettingsDraft, draftModelSubtitle } from './LocalSettingsDraft';
 
 
 // How often an open dialog re-asks main. Settable so tests need not wait.
@@ -98,6 +99,14 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
 
   const gpuValue = settings ? (settings.gpuLayers === 'auto' ? 'auto' : String(settings.gpuLayers)) : 'auto';
 
+  const draft = localSettingsDraft();
+  if (draft) {
+    return (
+      <Dialog open={open} onClose={onClose} title="Model settings" subtitle={draftModelSubtitle(draft, name)} size="document" layer={3} screen="settings/assistant/local/model-settings">
+        <ModelSettingsDraft d={draft} name={name} />
+      </Dialog>
+    );
+  }
   // Layer 3: above Model Providers. `panel` width fits title, hint and Select.
   return (
     // The screen mark waits for the first load.
