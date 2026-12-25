@@ -704,22 +704,47 @@ describe('SessionManager', () => {
     expect(manager.getPtySize(info.id)).toEqual({ cols: 100, rows: 30 });
   });
 
-  it('lends the width to a watching phone and gives back what the window or visitor wants now', () => {
-    const info = manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false, cols: 120, rows: 30 });
-    const sizes = () => mockWorker.send.mock.calls.map((c: any) => c[0]).filter((m: any) => m.type === 'resize').map((m: any) => `${m.cols}x${m.rows}`);
-    mockWorker.send.mockClear();
-    manager.lendWidth(info.id, null);                       // nothing lent: nothing to give back
-    manager.lendWidth(info.id, 39); manager.lendWidth(info.id, 500);   // too narrow, wider than the window
-    expect(sizes()).toEqual([]);
-    manager.lendWidth(info.id, 50); manager.lendWidth(info.id, null);
-    expect(sizes()).toEqual(['50x30', '120x30']);
-    // a size set while lent wins, and giving back then changes nothing
-    mockWorker.send.mockClear();
-    manager.lendWidth(info.id, 50); manager.resizeSession(info.id, 100, 40); manager.lendWidth(info.id, null);
-    expect(sizes()).toEqual(['50x30', '100x40']);
-    mockWorker.send.mockClear();
-    manager.lendWidth(info.id, 60); manager.lendWidth(info.id, null);
-    expect(sizes()).toEqual(['60x40', '100x40']);
+  describe('a watching phone’s width', () => {
+    /** A 120x30 session; `screen` prints what the program would, `sizes` is every resize since. */
+    function lending(first = '\x1b[?1049h') {
+      const info = manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false, cols: 120, rows: 30 });
+      const onMessage = mockWorker.on.mock.calls.filter((c: any) => c[0] === 'message').at(-1)![1];
+      const screen = (data: string) => onMessage({ type: 'data', data });
+      screen(first);
+      mockWorker.send.mockClear();
+      const sizes = () => mockWorker.send.mock.calls.map((c: any) => c[0]).filter((m: any) => m.type === 'resize').map((m: any) => `${m.cols}x${m.rows}`);
+      return { id: info.id, screen, sizes, lend: (cols: number | null) => manager.lendWidth(info.id, cols) };
+    }
+    it('lends it in full screen and gives back what the window or visitor wants now', () => {
+      const t = lending();
+      t.lend(null); t.lend(39); t.lend(500);              // nothing lent; too narrow; wider than the window
+      expect(t.sizes()).toEqual([]);
+      t.lend(50); t.lend(null);
+      expect(t.sizes()).toEqual(['50x30', '120x30']);
+      // a size set while lent wins: giving back changes nothing, and going full screen again does not re-fit
+      mockWorker.send.mockClear();
+      t.lend(50); manager.resizeSession(t.id, 100, 40); t.screen('\x1b[?1049l\x1b[?1049h'); t.lend(null);
+      expect(t.sizes()).toEqual(['50x30', '100x40']);
+      mockWorker.send.mockClear();
+      t.lend(60); t.lend(null);
+      expect(t.sizes()).toEqual(['60x40', '100x40']);
+    });
+    it('in the older mode nothing is resized; a program that goes full screen while looked at is fitted then', () => {
+      const t = lending('$ ');
+      t.lend(50); t.lend(60); t.lend(null);
+      expect(t.sizes()).toEqual([]);
+      t.lend(50); t.screen('text\x1b[?10'); t.screen('49h');   // the code split between two chunks
+      expect(t.sizes()).toEqual(['50x30']);
+    });
+    it('leaving full screen resizes nothing; the width is still given back once the looking stops', () => {
+      const t = lending();
+      t.lend(50); t.screen('\x1b[?1049l'); t.lend(90);      // an editor, or a switch to the older mode; the phone turns
+      expect(t.sizes()).toEqual(['50x30']);
+      t.screen('\x1b[?1049h');
+      expect(t.sizes()).toEqual(['50x30', '90x30']);
+      t.screen('\x1b[?1049l'); t.lend(null);
+      expect(t.sizes()).toEqual(['50x30', '90x30', '120x30']);
+    });
   });
 
   // Terminal flow control: the renderer's "parsed N characters" and "a terminal re-attached" reach the
