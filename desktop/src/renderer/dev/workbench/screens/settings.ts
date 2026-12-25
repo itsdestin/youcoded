@@ -220,7 +220,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/sync/remove-backend', 'dialog'),
   settings('settings/remote', 'dialog'),
   { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access on' } }], mark: 'settings/remote' },
-  { ...settings('settings/remote#off', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' } },
+  { ...settings('settings/remote#off', 'dialog'), mark: 'settings/remote', params: { remote: 'off' } },
   { ...settings('settings/remote#turned-on', 'dialog'), newIn: 'after' as const, mark: 'settings/remote', params: { remote: 'off' }, open: [{ do: 'click', target: { role: 'button', label: 'Turn on and show QR code' } }] },
   { ...settings('settings/remote#devices', 'dialog'), params: { remoteDevices: 'paired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   { ...settings('settings/remote#devices-expired', 'dialog'), params: { remoteDevices: 'expired' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
@@ -257,7 +257,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Phone-app-only rows (SettingsBody draws Connect to Desktop where isAndroid()).
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
-  { ...settings('settings/android/connect-desktop#manual', 'dialog'), newIn: 'after' as const, mark: 'settings/android/connect-desktop', params: { platform: 'android' }, open: ['Enter manually', { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }] },
+  { ...settings('settings/android/connect-desktop#manual', 'dialog'), mark: 'settings/android/connect-desktop', params: { platform: 'android' }, open: ['Enter manually', { do: 'type', target: { role: 'textbox', label: 'Remote access password' }, text: 'correct-horse-9' }] },
   // Page-level marks, so a before side without the card can still be captured.
   { ...settings('settings/assistant/cloud#android-chatgpt', 'dialog', 'sign-in'), params: { platform: 'android', chatgpt: 'signed-out' } },
   { ...settings('settings/assistant/cloud#remote-chatgpt', 'dialog', 'sign-in'), params: { connection: 'remote', chatgpt: 'signed-out' } },
