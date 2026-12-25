@@ -384,7 +384,7 @@ export class RemoteChats {
       // WHY a slow second phase (Mesh live check: after the other device restarted, one open tab stayed dead for good while another came back by itself): the device is
       // often back BEFORE the person has resumed the chat on it, so the first few quick looks all say "not open there" and used to end the watching for good. The window now says "not connected" after the quick
       // looks (as before) but keeps looking every few seconds, so the tab comes back whenever the chat is resumed there, whether it resumes under the same conversation or a new one.
-      let lastReason = '';
+      let lastReason = ''; const since = Date.now();
       const fast = this.#d.repointTries ?? 6; const total = fast + (this.#d.repointSlowTries ?? 60);
       for (let i = 0; i < total; i++) {
         if (this.#by.get(e.sessionId) !== e) return;   // closed meanwhile
@@ -409,7 +409,7 @@ export class RemoteChats {
           return;
         }
         // these three cannot change by waiting: this device now runs it (its own flow handles that), nothing to show, or the mesh is off
-        if (r.reason === 'runs-here' || r.reason === 'no-such-chat' || r.reason === 'not-available') { this.giveUpRepoint(e, r.reason); return; }
+        if (r.reason === 'runs-here' || r.reason === 'no-such-chat' || r.reason === 'not-available') { this.#d.info?.(`watch re-point: answered after ${Date.now() - since} ms`); this.giveUpRepoint(e, r.reason); return; }
         // WHY the reason is logged when it changes (Mesh live check: a tab that never came back left no trace of why): words only, once per distinct reason.
         if (r.reason !== lastReason) { lastReason = r.reason; this.#d.log?.(`watch re-point: not yet (${r.reason})`); }
         await new Promise((res) => setTimeout(res, i < fast ? (this.#d.repointWaitMs ?? 800) : (this.#d.repointSlowWaitMs ?? 10_000)));
