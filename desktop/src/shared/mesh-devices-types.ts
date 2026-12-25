@@ -470,7 +470,7 @@ export interface MeshChannelTypes {
   'mesh:stale-answer': { request: { device: string; remove: boolean }; response: MeshAck | MeshRemoveResult };
   'mesh:notices': { request: void; response: MeshNotice[] };
   'mesh:notices-ack': { request: { keys: string[] }; response: MeshAck };
-  'mesh:chats': { request: void; response: MeshChatFact[] };
+  'mesh:chats': { request: { chatId?: string } | void; response: MeshChatFact[] };
   'mesh:open-chat': { request: { chatId: string; look?: boolean }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
   'mesh:unsent': { request: MeshUnsentRequest; response: MeshUnsentRow[] };
@@ -536,7 +536,8 @@ export interface MeshBridge {
   /** These have been shown to the person (their `keys`): they are not listed again. */
   ackNotices(keys: string[]): Promise<MeshAck>;
   /** Where each chat runs and whether it is here (the Resume list). Empty while the Mesh is off or this device has no second device. */
-  chats(): Promise<MeshChatFact[]>;
+  /** Every chat; with `chatId`, only that one (much cheaper). */
+  chats(chatId?: string): Promise<MeshChatFact[]>;
   /** Show a chat that runs on another device that is on, in this window. */
   /** `look`: the window shows the chat by itself (after a move), so a chat closed meanwhile is not started again. */
   openChat(chatId: string, look?: boolean): Promise<MeshOpenChatResult>;
