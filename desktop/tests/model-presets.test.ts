@@ -520,7 +520,7 @@ describe('model-presets — MTP drafting for models whose file carries the heads
 
   it('turns MTP on in the section of a model that has the heads, and only that model', () => {
     const file = renderPresetFile({ ...base, modelIds: ['qwen-mtp', 'gemma-plain'], mtpModelIds: mtp, speculative: true });
-    expect(section(file, 'qwen-mtp')).toEqual(['spec-type = draft-mtp', 'spec-draft-n-max = 3']);
+    expect(section(file, 'qwen-mtp')).toEqual(['spec-type = draft-mtp', 'spec-draft-n-max = 2']);
     // A model without the heads refuses to LOAD with spec-type draft-mtp, so it
     // must get no MTP line — and, on all defaults, no section at all.
     expect(section(file, 'gemma-plain')).toBeNull();
@@ -545,7 +545,7 @@ describe('model-presets — MTP drafting for models whose file carries the heads
       ...base, modelIds: ['qwen-mtp'], mtpModelIds: mtp, speculative: true,
       settings: { 'qwen-mtp': { ...DEFAULTS, contextLength: 65536 } },
     });
-    expect(section(file, 'qwen-mtp')).toEqual(['ctx-size = 65536', 'spec-type = draft-mtp', 'spec-draft-n-max = 3']);
+    expect(section(file, 'qwen-mtp')).toEqual(['ctx-size = 65536', 'spec-type = draft-mtp', 'spec-draft-n-max = 2']);
   });
 
   it('leaves a held section exactly as the running engine read it', () => {

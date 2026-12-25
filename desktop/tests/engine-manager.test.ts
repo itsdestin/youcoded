@@ -140,9 +140,9 @@ describe('EngineManager — on a temp home', () => {
       await (mgr as any).refreshMtpModels();
       (mgr as any).writeModelPresets();
       const file = presetText();
-      expect(file).toMatch(/\[qwen-heads-Q8_0\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect(file).toMatch(/\[qwen-heads-Q8_0\]\nspec-type = draft-mtp\nspec-draft-n-max = 2/);
       expect(file).not.toMatch(/\[gemma-plain-Q8_0\]/);
-      expect(file).toMatch(/\[qwen-moe-heads-Q6_K\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect(file).toMatch(/\[qwen-moe-heads-Q6_K\]\nspec-type = draft-mtp\nspec-draft-n-max = 2/);
       expect([...(mgr as any).spawnConfig().mtpModelIds].sort()).toEqual(['qwen-heads-Q8_0', 'qwen-moe-heads-Q6_K']);
     });
 
@@ -165,7 +165,7 @@ describe('EngineManager — on a temp home', () => {
       (mgr as any).writeModelPresets();
       expect([...(mgr as any).spawnConfig().mtpModelIds])
         .toEqual(['qwen-split-UD-Q4_K_XL-00001-of-00002']);
-      expect(presetText()).toMatch(/\[qwen-split-UD-Q4_K_XL-00001-of-00002\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect(presetText()).toMatch(/\[qwen-split-UD-Q4_K_XL-00001-of-00002\]\nspec-type = draft-mtp\nspec-draft-n-max = 2/);
     });
 
     it('finds the heads of a model that sits in a folder whose name is not its file name', async () => {
