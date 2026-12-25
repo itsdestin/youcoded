@@ -232,6 +232,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       listProject: async (folder) => { const undo = await listSharedFolder(folder); if (undo) projectsNowChanged(); return undo && (() => { undo(); projectsNowChanged(); }); },
       listedFolders: () => listPickerFolders().map((f) => f.path),
       folderUsedAt: (folder) => folderUsedAt(readFolders()).get(pathKey(folder)),
+      folderCounts: async (folder) => (await import('../artifacts/projects-index')).countsForPeer(folder),
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
       onPresenceChange: () => tellPresence?.(),
