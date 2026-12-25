@@ -190,6 +190,7 @@ describe('sending from a watching device', () => {
   });
   it('a host that cannot be reached is a refusal with the text kept, never "unavailable" (which would type into a terminal that is not there)', async () => {
     const x = await world();
+    x.host.carrier.setOnline(false);   // (the relay no longer lists it: a computer it does list is waited for instead)
     x.proxy.hostPresence(false);
     const r = await x.rc.queueAction(HOST_SESSION, enqueue('s-off') as any);
     expect(r.status).toBe('rejected');

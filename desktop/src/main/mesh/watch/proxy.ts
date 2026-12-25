@@ -24,7 +24,7 @@ import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
 import { PUT_LIMITS } from './policy';
 import { clampUploadName } from '../../../shared/upload-name';
-import { needsProgram } from './needs-program';
+import { isTypedMessage, needsProgram } from './needs-program';
 import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody, type StatusBody } from './wire';
 import { TERM_PROTO, type ScreenBody } from './wire';
 import { applyScreenPatch, type WatchScreen } from '../../../shared/watch-screen';
@@ -49,6 +49,8 @@ export interface ClientOptions {
   snapTimeoutMs?: number;
   /** Heartbeats missed before the host counts as offline. */
   missBeats?: number;
+  /** Is that computer connected right now (the relay's word)? Absent = unknown: nothing is held for it. */
+  reachable?: (hostDevice: string) => boolean;
   /** Test hook / seam: a protocol number to claim instead of this build's own (to prove version fallback). */
   proto?: number;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -75,6 +77,10 @@ const CLEAR_EXTRA_WAIT_MS = 20_000;
 const START_EXTRA_WAIT_MS = 6_000;
 /** How long after the running computer last said it is starting a chat its "not ready yet" answers are still that start: its own limit (move-follow.ts START_LIMIT_MS) and some. */
 const STARTING_REMEMBERED_MS = 70_000;
+/** How long a message is held for a computer that is there but has not answered. */
+const HOLD_MS = 30_000;
+/** Refusals made before anything ran there, that a fresh look at the chat cures. */
+const PASSING: readonly string[] = ['stale', 'not-watching', 'host-restarted'];
 const SENDS: readonly string[] = ['native:send', 'session:claude-control', 'session:queue-action'];
 const newCallId = (): string => `c${Date.now().toString(36)}-${(++callSeq).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -196,7 +202,7 @@ export class SessionProxy {
     this.#awaitingSnapTimer?.cancel();
     const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion, ...this.#asking() });
     // no answer in time (or the link could not send): the host is not reachable now. Say so, and keep listening for its heartbeat to ask again.
-    this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#o.snapTimeoutMs ?? 5000) : 0);
+    this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#held ? HOLD_MS : this.#o.snapTimeoutMs ?? 5000) : 0);
   }
   close(): void {
     if (this.#state === 'closed') return;
@@ -406,17 +412,42 @@ export class SessionProxy {
     const clear = channel === 'native:clear' || (channel === 'session:claude-control' && p?.kind === 'command' && p.command === 'clear') || (channel === 'session:queue-action' && p?.action?.kind === 'clear');
     return (this.#o.callTimeoutMs ?? 8000) + (clear ? CLEAR_EXTRA_WAIT_MS : 0) + (SENDS.includes(channel) ? START_EXTRA_WAIT_MS : 0);
   }
+  #held: Promise<void> | null = null;
+  /** Keep a message while the view catches up with its computer (the screen says it is connecting). `fresh`: ask again even though the view looks fine. */
+  #hold(fresh = false): Promise<void> {
+    if (this.#held) return this.#held;
+    this.#sending = true;
+    // (a snapshot already on its way is waited for, not asked for twice)
+    const ask = fresh || this.#state !== 'connecting';
+    const held = (this.#held = Promise.resolve().then(() => this.#reopen(HOLD_MS + 1000, ask)).finally(() => { this.#held = null; this.#sending = false; }));
+    return held;
+  }
+
   /** Ask again and wait for the answer. WHY a long wait: the other device starts the chat's program before it answers. */
-  #reopen(waitMs: number): Promise<void> {
+  #reopen(waitMs: number, ask = true): Promise<void> {
     return new Promise((resolve) => {
       const done = (): void => { this.#onStarting = null; off(); timer.cancel(); resolve(); };
       const off = this.subscribe({ onState: (s) => { if (s !== 'connecting') done(); } });
       let timer = this.#c.clock.setTimeout(done, waitMs);
       this.#onStarting = (): void => { timer.cancel(); timer = this.#c.clock.setTimeout(done, waitMs); };
-      this.ask();
+      if (ask) this.ask();
+      else {
+        this.#awaitingSnapTimer?.cancel();
+        this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, HOLD_MS);
+      }
     });
   }
+  /** WHY held and not refused (live, a slow link): a message to a computer that is there waits for the view to catch up; it is refused only when that computer says no, or stays silent. */
   async #call(channel: string, payload: unknown): Promise<SendResult> {
+    const message = isTypedMessage(channel, payload);
+    const there = (): boolean => !!this.#o.reachable?.(this.hostDevice);
+    if (message && (this.#state === 'connecting' || this.#state === 'host-offline') && there()) await this.#hold();
+    let r = await this.#once(channel, payload);
+    if (message && r.state === 'not-sent' && PASSING.includes(r.reason) && there()) { await this.#hold(true); r = await this.#once(channel, payload); }
+    if (message && r.state === 'not-sent') this.#o.log?.('watch-not-sent', { why: r.reason });
+    return r;
+  }
+  async #once(channel: string, payload: unknown): Promise<SendResult> {
     // the device said it could not serve the chat (its program did not start then): typing asks again, which starts it, and then the message goes
     if (this.#state === 'gone' || this.#state === 'not-hosted') {
       this.#sending = needsProgram(channel, payload);

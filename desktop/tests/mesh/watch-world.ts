@@ -64,7 +64,7 @@ export class FakeChatHost implements HostSessionPort {
   }
 }
 
-export interface WatchDev { name: string; id: DeviceIdentity; hex: string; link: Link; carrier: MemoryCarrier; watching: ReturnType<typeof startWatching>; roster: RosterStore; chat: FakeChatHost; members: Set<string>; framesSeen: string[] }
+export interface WatchDev { name: string; id: DeviceIdentity; hex: string; link: Link; carrier: MemoryCarrier; watching: ReturnType<typeof startWatching>; roster: RosterStore; chat: FakeChatHost; members: Set<string>; framesSeen: string[]; /** ms each watching frame takes to reach this device */ lag: number; due: number }
 
 export async function watchWorld(names: string[], o: { stranger?: boolean } = {}) {
   const hub = new MemoryHub();
@@ -89,12 +89,18 @@ export async function watchWorld(names: string[], o: { stranger?: boolean } = {}
     const link = new Link({
       identity: ids[n], setId, carrier, meshDir: dir, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
       counter: { get: () => 0, set: async () => {} },
-      onFrame: async (f) => { framesSeen.push(f.header.kind); if (f.group === GROUP_WATCH) await devs[n].watching.onFrame(f); },
+      onFrame: async (f) => { framesSeen.push(f.header.kind); if (f.group !== GROUP_WATCH) return;
+        const d = devs[n];
+        if (!d.lag && !d.due) { await d.watching.onFrame(f); return; }
+        // a slow link: every frame arrives `lag` ms late, in the order sent
+        const due = Math.max(clock.now() + d.lag, d.due); d.due = due;
+        clock.setTimeout(() => { if (d.due === due) d.due = 0; void d.watching.onFrame(f); }, due - clock.now());
+      },
     });
     await link.start([]);
-    watching = startWatching({ link, port: chat, isMember: (d) => members.has(d), nameOf: (d) => names.find((x) => hexOf(x) === d) ?? d.slice(0, 6), clock, bootId: `boot-${n}-1`, appVersion: '1.0.0', beatMs: 1000 });
+    watching = startWatching({ link, port: chat, isMember: (d) => members.has(d), nameOf: (d) => names.find((x) => hexOf(x) === d) ?? d.slice(0, 6), clock, bootId: `boot-${n}-1`, appVersion: '1.0.0', beatMs: 1000, client: { reachable: (h) => carrier.peersOn().includes(h) } });
     chat.publishTo = (v, s, p) => watching.router.publish(v, s, p);
-    devs[n] = { name: n, id: ids[n], hex: hexOf(n), link, carrier, watching, roster, chat, members, framesSeen };
+    devs[n] = { name: n, id: ids[n], hex: hexOf(n), link, carrier, watching, roster, chat, members, framesSeen, lag: 0, due: 0 };
   }
   return { hub, clock, devs, ids, secret, setId, hexOf };
 }

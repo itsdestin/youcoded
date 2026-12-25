@@ -224,15 +224,16 @@ describe('typing and permission answers from a watcher', () => {
     const p = await watch(w);
     await w.devs.other.watching.client.watch(w.devs.host.hex, V).open();   // other joins ...
     w.devs.host.watching.router.dropDevice(w.devs.other.hex);              // ... then is dropped
-    const q = w.devs.other.watching.client.proxy(V)!;
-    expect(await q.sendText('hi', 's2')).toMatchObject({ state: 'not-sent', reason: 'not-watching' });
+    // (the call itself, as sent: this device's own view would ask to watch again first, and a member may)
+    expect(await rawCall(w, w.devs.other.watching.client.proxy(V)!, 'session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's2' }, 'other')).toMatchObject({ reason: 'not-watching' });
+    expect(w.devs.host.chat.calls).toEqual([]);
     expect(p.state).toBe('live');
   });
 });
 
 /** Send a call frame exactly as a watcher would, with any channel and payload, and wait for the host's answer. */
-async function rawCall(w: Awaited<ReturnType<typeof setup>>, p: import('../../src/main/mesh/watch/proxy').SessionProxy, channel: string, payload: unknown) {
-  const watcher = w.devs.watcher;
+async function rawCall(w: Awaited<ReturnType<typeof setup>>, p: import('../../src/main/mesh/watch/proxy').SessionProxy, channel: string, payload: unknown, who = 'watcher') {
+  const watcher = w.devs[who];
   const out = new Promise<unknown>((resolve) => {
     const orig = watcher.watching.client.onFrame.bind(watcher.watching.client);
     watcher.watching.client.onFrame = (f) => {
@@ -284,6 +285,159 @@ describe('replays, restarts and stale calls', () => {
     const p = await watch(w);
     w.devs.host.chat.hosted.set(V, 'claim-2');
     expect(await p.sendText('hi', 's3')).toMatchObject({ state: 'not-sent', reason: 'host-changed' });
+  });
+});
+
+// Live run (p15): a computer catching up over a slow link heard the running one seconds late; a message typed then was refused though that computer was there all along.
+describe('a slow link to a computer that is there', () => {
+  /** Move time in beats until the send answers. */
+  const answered = async <T>(w: Awaited<ReturnType<typeof setup>>, p: Promise<T>): Promise<T> => {
+    let done = false; void p.finally(() => { done = true; });
+    for (let i = 0; i < 90 && !done; i++) { await w.clock.advance(1_000); await settle(); }
+    expect(done, 'the send answered').toBe(true);
+    return p;
+  };
+  const sends = (w: Awaited<ReturnType<typeof setup>>) => w.devs.host.chat.calls.filter((c) => c.channel === 'native:send').length;
+
+  it('a view that calls it offline holds the message and sends it once', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.watcher.lag = 12_000;
+    await w.clock.advance(10_000); await settle();
+    expect(p.state).toBe('host-offline');
+    const r = await answered(w, p.nativeSend('hello', [], 's1'));
+    expect(r).toMatchObject({ state: 'sent' });
+    expect(sends(w)).toBe(1);
+  });
+
+  it('beats heard several seconds late do not make a message too old to take', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    // (the delay grows a beat at a time, so the view never calls it offline)
+    for (let lag = 2_000; lag <= 12_000; lag += 2_000) { w.devs.watcher.lag = lag; await w.clock.advance(3_000); await settle(); }
+    expect(p.state).toBe('live');
+    const r = await answered(w, p.nativeSend('hello', [], 's2'));
+    expect(r).toMatchObject({ state: 'sent' });
+    expect(sends(w)).toBe(1);
+  });
+
+  it('a running computer that restarted and forgot this view is asked again, and takes the message once', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    const h = w.devs.host;
+    const { startWatching } = await import('../../src/main/mesh/watch');
+    h.watching.stop();
+    h.watching = startWatching({ link: h.link, port: h.chat, isMember: () => true, clock: w.clock, bootId: 'boot-host-2', appVersion: '1', beatMs: 1000 });
+    const r = await answered(w, p.nativeSend('hello', [], 's3'));
+    expect(r).toMatchObject({ state: 'sent' });
+    expect(sends(w)).toBe(1);
+  });
+
+  /** The view has gone "offline" behind a slow link, and can be let catch up. */
+  const behind = async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.watcher.lag = 12_000;
+    await w.clock.advance(10_000); await settle();
+    expect(p.state).toBe('host-offline');
+    return { w, p };
+  };
+  const words = (w: Awaited<ReturnType<typeof setup>>) => w.devs.host.chat.calls.map((c) => (c.payload as { text?: string }).text);
+  const restart = async (w: Awaited<ReturnType<typeof setup>>, boot: string) => {
+    const h = w.devs.host;
+    const { startWatching } = await import('../../src/main/mesh/watch');
+    h.watching.stop();
+    h.watching = startWatching({ link: h.link, port: h.chat, isMember: () => true, clock: w.clock, bootId: boot, appVersion: '1', beatMs: 1000 });
+  };
+
+  it('two messages typed while held arrive once each, in the order typed', async () => {
+    const { w, p } = await behind();
+    const [a, b] = await answered(w, Promise.all([p.nativeSend('first', [], 'o1'), p.nativeSend('second', [], 'o2')]));
+    expect([a.state, b.state]).toEqual(['sent', 'sent']);
+    await w.clock.advance(60_000); await settle();
+    expect(words(w)).toEqual(['first', 'second']);
+  });
+
+  it('the same message pressed twice while held is taken once by the running computer', async () => {
+    const { w, p } = await behind();
+    const { SendLedger, withSendLedger } = await import('../../src/main/mesh/watch/send-ledger');
+    const chat = w.devs.host.chat;
+    const taken: unknown[] = [];
+    const take = chat.call.bind(chat);
+    chat.onCall = () => ({ status: 'sent' });
+    const counted = { call: async (...x: Parameters<typeof take>) => { taken.push(x[3]); return take(...x); } };
+    chat.call = (withSendLedger(counted as never, () => 'native:c', new SendLedger('')) as unknown as typeof counted).call;
+    await answered(w, Promise.all([p.nativeSend('hello', [], 'd1'), p.nativeSend('hello', [], 'd1')]));
+    expect(taken).toHaveLength(1);
+  });
+
+  it('a reply lost after the running computer took the message is not a reason to send it again', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.host.chat.onCall = () => { w.devs.host.carrier.passFilter = () => 'drop'; return { status: 'sent' }; };
+    const r = await answered(w, p.nativeSend('hello', [], 'l1'));
+    expect(r).toMatchObject({ state: 'not-sent', reason: 'no-answer' });
+    w.devs.host.carrier.passFilter = null;
+    await w.clock.advance(60_000); await settle();
+    expect(sends(w)).toBe(1);
+  });
+
+  it('a running computer restarted between the two tries, and again while the message is held, takes it once', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    await restart(w, 'boot-host-2');
+    w.devs.watcher.lag = 3_000;   // the refusal and the fresh look take a while
+    const sending = p.nativeSend('hello', [], 'r1');
+    await settle(); await w.clock.advance(4_000); await settle();
+    expect(sends(w)).toBe(0);
+    await restart(w, 'boot-host-3');
+    const r = await answered(w, sending);
+    await w.clock.advance(60_000); await settle();
+    // (one retry only: a computer that forgot the view twice gets the words handed back, never two copies)
+    expect([r.state, sends(w)]).toEqual(r.state === 'sent' ? ['sent', 1] : ['not-sent', 0]);
+    if (r.state === 'not-sent') expect(r.keepText).toBe(true);
+  });
+
+  it('closing the view while a message is held drops it: it never goes', async () => {
+    const { w, p } = await behind();
+    const sending = p.nativeSend('never mind', [], 'c1');
+    await settle(); p.close();
+    expect(await answered(w, sending)).toMatchObject({ state: 'not-sent', reason: 'closed' });
+    await w.clock.advance(60_000); await settle();
+    expect(sends(w)).toBe(0);
+  });
+
+  it('a chat that moves away while a message is held does not get it here', async () => {
+    const { w, p } = await behind();
+    const sending = p.nativeSend('hello', [], 'm1');
+    await settle(); w.devs.host.chat.hosted.delete(V);
+    expect(await answered(w, sending)).toMatchObject({ state: 'not-sent', reason: expect.stringMatching(/^(not-hosted|host-changed)$/) });
+    expect(sends(w)).toBe(0);
+  });
+
+  it('a typed message may arrive late; a Stop or an approval that late is refused', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    await w.clock.advance(10_000);   // ten beats on the host, none of them named by the calls below
+    for (const [channel, payload] of [['session:claude-control', { kind: 'stop' }], ['permission:respond', { requestId: 'q', decision: ALLOW.decision }], ['session:claude-control', { kind: 'command', command: 'clear' }], ['session:queue-action', { action: { kind: 'remove', itemId: 'i' } }]] as const) {
+      const r = await rawCall(w, p, channel, payload); await settle();
+      expect(r, channel).toMatchObject({ reason: 'stale' });
+    }
+    const r = await rawCall(w, p, 'native:send', { text: 'late words', attachments: [], sendId: 'late-1' }); await settle();
+    expect((r as { reason?: string }).reason).toBeUndefined();
+    expect(sends(w)).toBe(1);
+    await w.clock.advance(30_000);
+    expect(await rawCall(w, p, 'native:send', { text: 'too late', attachments: [], sendId: 'late-2' })).toMatchObject({ reason: 'stale' });
+  });
+
+  it('one that stays silent is given up on after a while, with the words kept', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.watcher.lag = 600_000;
+    await w.clock.advance(10_000); await settle();
+    const r = await answered(w, p.nativeSend('hello', [], 's4'));
+    expect(r).toMatchObject({ state: 'not-sent', reason: 'host-offline', keepText: true });
+    expect(sends(w)).toBe(0);
   });
 });
 

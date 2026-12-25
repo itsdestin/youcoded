@@ -354,6 +354,26 @@ describe('a program that is up but cannot take a line yet', () => {
   }, 180_000);
 });
 
+describe('a message held for a computer whose answers are late', () => {
+  it('is refused, and starts nothing, when the chat was closed there meanwhile', async () => {
+    const x = await setup('claude-code');
+    const view = await x.watch();
+    x.dev.A.carrier.passFilter = () => 'drop';   // nothing from A reaches B for a while
+    await W.elapse(20_000, 1_000);
+    expect(view.proxy.state).toBe('host-offline');
+    let answer: { state: string; reason?: string } | undefined;
+    void onDevice('B', () => view.proxy.queueAction({ kind: 'identity' })).then((r) => { answer = r as never; });
+    await W.elapse(2_000, 500);
+    const up = x.a.running()[0]; const open = x.a.app.instanceOf!(up)!; await x.a.destroy(up);
+    await x.on('A', () => x.dev.A.svc.userClosedChat(x.chat, open));
+    x.dev.A.carrier.passFilter = null;
+    await onDevice('B', async () => view.proxy.ask());
+    for (let i = 0; i < 120 && answer === undefined; i++) await W.elapse(1_000, 250);
+    expect(answer?.state).toBe('not-sent');
+    expect(x.a.running()).toEqual([]);
+  }, 180_000);
+});
+
 describe('a person\'s act lasts only as long as the screen shows it under way', () => {
   /** B clicks while A cannot be reached; returns once B's view has said so. */
   async function clickOutOfReach(x: Awaited<ReturnType<typeof setup>>) {

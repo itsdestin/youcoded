@@ -1752,6 +1752,7 @@ export class MeshService {
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
       isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
       nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
+      client: { reachable: (hex) => !!(this.#pathCarrier ?? this.#base)?.peersOn?.().includes(hex) },
     });
     this.startMoverNow(link);
     // events of the chats this device runs reach the devices watching them
