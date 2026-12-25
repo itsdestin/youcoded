@@ -108,6 +108,8 @@ import { usePromptDetector } from './hooks/usePromptDetector';
 import { markBootReady } from './boot-ready';
 import { startsOnSetup } from './phone-backend';
 import { tellSetupFinished } from './android-local-bridge';
+import { endSavedChat } from './saved-chat/saved-chat';
+import { SavedChatHandOver } from './saved-chat/SavedChatHandOver';
 import { decideFirstRun } from './state/first-run-launch';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { useRemoteAttentionSync } from './hooks/useRemoteAttentionSync';
@@ -509,6 +511,7 @@ function AppInner() {
     return decideFirstRun(fr?.getState ? () => fr.getState() : undefined, (needsSetup) => {
       setIsFirstRun(needsSetup);
       if (!needsSetup && startsOnSetup()) tellSetupFinished();
+      if (needsSetup) endSavedChat();
       markBootReady(); // the Android app's loading screen gives way (boot-ready.ts); a second call is harmless
     });
   }, []);
@@ -2210,6 +2213,7 @@ function AppInner() {
     // etc.) because artifact operations may eventually consume chat/theme context.
     <ArtifactProvider store={artifactStore}>
     <div className={`app-shell flex w-screen h-full text-fg ${getPlatform() === 'android' && currentViewMode === 'terminal' ? '' : 'bg-canvas'}`}>
+      <SavedChatHandOver sessionId={sessionId} sessions={sessions} chatView={currentViewMode === 'chat'} listed={sessionListLoaded && !remoteCatchingUp} noChat={sessionListLoaded && !remoteCatchingUp && !pastTab && sessions.length === 0 && !phoneOpeningLastChat} select={handleSelectSession} box={inputBarRef} />
           {/* Mount-only: listens for chat:export-snapshot from main, serializes
               ChatState, and sends the snapshot back for remote-browser hydration. */}
       {/* Mount-only: announces channels the remote WS server doesn't bridge

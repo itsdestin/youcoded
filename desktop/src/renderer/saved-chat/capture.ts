@@ -1,0 +1,77 @@
+// The Android app's private copy of the chat last on screen, drawn at the next opening while the real page starts
+// (index.html draws it, saved-chat.ts runs it). Plain markup only: nothing in it can run.
+import { keepLastChat } from '../android-local-bridge';
+import { lastComputer } from '../last-computer';
+import { expandDraftTokens } from '../components/context-menu/compose-ref';
+
+/** Which assistant the copy came from. index.html works this out the same way and ignores a copy from elsewhere. */
+export function savedPlace(): string {
+  const c = lastComputer();
+  return c ? `${c.host}:${c.port}` : 'phone';
+}
+
+/** Past this the oldest messages are left out: the copy is read before the first paint. */
+const MAX_CHARS = 1_200_000;
+const NOT_THE_CHAT = 'script, noscript, canvas, video, audio, object, embed, iframe, frame, .screen-view, .xterm, [role="dialog"], [role="tooltip"], [data-file-drop-highlight]';
+
+const attributesOf = (el: Element, keep: (name: string) => boolean): Record<string, string> =>
+  Object.fromEntries([...el.attributes].filter((a) => keep(a.name)).map((a) => [a.name, a.value]));
+
+/** The chat on screen as one element's markup, or null when there is nothing worth keeping. */
+export function buildSavedChat(chat: { sessionId: string; conversation: string }): string | null {
+  const root = document.getElementById('root');
+  const shown = root?.querySelector<HTMLElement>(`[data-chat-session-id="${CSS.escape(chat.sessionId)}"]`);
+  const entries = shown ? [...shown.querySelectorAll('.timeline-entry')] : [];
+  const scroller = shown?.querySelector<HTMLElement>('.chat-scroll');
+  if (!root || !scroller || entries.length === 0) return null;
+
+  // Where the reader is: the end, or the topmost message in view and how far above the edge it starts.
+  const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  const top = scroller.getBoundingClientRect().top;
+  const first = entries.findIndex((e) => e.getBoundingClientRect().bottom > top);
+  const offset = first >= 0 ? Math.round(entries[first].getBoundingClientRect().top - top) : 0;
+
+  const page = root.cloneNode(true) as HTMLElement;
+  if (!atEnd && first >= 0) page.querySelectorAll(`[data-chat-session-id="${CSS.escape(chat.sessionId)}"] .timeline-entry`)[first]?.setAttribute('data-saved-top', String(offset));
+  // Typed words live in the box's value, which markup does not carry. Sent form: the copy cannot draw reference chips.
+  const box = root.querySelector<HTMLTextAreaElement>('.input-bar-container textarea');
+  const boxCopy = page.querySelector<HTMLTextAreaElement>('.input-bar-container textarea');
+  if (box && boxCopy) { boxCopy.textContent = expandDraftTokens(box.value); boxCopy.removeAttribute('disabled'); }
+
+  page.querySelectorAll('[data-chat-session-id]').forEach((el) => { if (el.getAttribute('data-chat-session-id') !== chat.sessionId) el.remove(); });
+  page.querySelectorAll(NOT_THE_CHAT).forEach((el) => el.remove());
+  page.querySelectorAll('[data-screen-open]').forEach((el) => el.removeAttribute('data-screen-open'));
+  page.querySelectorAll('*').forEach((el) => {
+    for (const a of [...el.attributes]) {
+      if (/^on/i.test(a.name) || a.name === 'autofocus' || a.name === 'aria-live' || (/^(href|src|srcset|action|formaction|xlink:href)$/i.test(a.name) && /^\s*(javascript|blob):/i.test(a.value))) el.removeAttribute(a.name);
+    }
+  });
+
+  const holder = document.createElement('div');
+  holder.id = 'last-chat';
+  holder.dataset.place = savedPlace();
+  holder.dataset.session = chat.sessionId;
+  holder.dataset.conversation = chat.conversation;
+  // The look: attributes and values the page's styles read from <html> and <body>, and the theme's own style sheets.
+  const look = (name: string) => name === 'style' || name === 'class' || name.startsWith('data-');
+  holder.dataset.html = JSON.stringify(attributesOf(document.documentElement, look));
+  holder.dataset.body = JSON.stringify(attributesOf(document.body, look));
+  document.head.querySelectorAll('style[id]').forEach((s) => { const c = document.createElement('style'); c.textContent = s.textContent; holder.append(c); });
+  page.removeAttribute('id');
+  page.className = 'last-chat-page';
+  holder.append(page);
+
+  let html = holder.outerHTML;
+  while (html.length > MAX_CHARS) {
+    const left = [...page.querySelectorAll('.timeline-entry')];
+    if (left.length < 2) return null;
+    left.slice(0, Math.ceil(left.length / 3)).forEach((e) => e.remove());
+    html = holder.outerHTML;
+  }
+  return html;
+}
+
+export function saveLastChat(chat: { sessionId: string; conversation: string }): void {
+  const html = buildSavedChat(chat);
+  if (html) keepLastChat(html);
+}

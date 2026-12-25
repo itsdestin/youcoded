@@ -95,6 +95,11 @@ export const showStartFailure = (): void => { void invokeAndroidHost('android:sh
 /** Setup just ended: the app asks for notifications now, not over setup. */
 export const tellSetupFinished = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:setup-finished').catch(() => {}); };
 
+/** The private copy of the chat last on screen (saved-chat/), kept in the app's own files. */
+export const keepLastChat = (html: string): void => { if (hasAndroidHost()) void invokeAndroidHost('android:save-last-chat', { html }).catch(() => {}); };
+/** A chat was closed, a computer was left or an account signed out: its words must not stay behind. */
+export const forgetLastChat = (): void => { if (hasAndroidHost()) void invokeAndroidHost('android:forget-last-chat').catch(() => {}); };
+
 /** Fired when a "needs you" alert was tapped. */
 export const OPEN_SESSION_NUDGE = 'youcoded:android-open-session';
 

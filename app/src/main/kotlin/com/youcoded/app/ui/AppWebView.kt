@@ -18,6 +18,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import com.youcoded.app.BuildConfig
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.bridge.LastChat
 import com.youcoded.app.bridge.ShareInbox
 import com.youcoded.app.runtime.PairedDeviceStore
 import java.io.File
@@ -90,6 +91,7 @@ object AppWebView {
             val assetLoader = WebViewAssetLoader.Builder()
                 .setDomain(PAGE_HOST)
                 .addPathHandler("/assets/", PageAssetsHandler(WebViewAssetLoader.AssetsPathHandler(context)))
+                .addPathHandler("/last-chat/") { lastChat(context, host) }
                 .addPathHandler("/shared/") { id -> sharedFile(id) }
                 .build()
             webViewClient = object : WebViewClient() {
@@ -161,6 +163,14 @@ object AppWebView {
             if (type != null) response.mimeType = type
             return response
         }
+    }
+
+    /** The saved copy of the last chat (index.html asks for it while it loads), or 404. */
+    private fun lastChat(context: Context, host: HostJsBridge): WebResourceResponse {
+        val copy = if (host.hasPendingSession()) null else LastChat.read(context)
+        val headers = mapOf("Cache-Control" to "no-store")
+        return if (copy == null) WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers, "".byteInputStream())
+        else WebResourceResponse("text/html", "utf-8", 200, "OK", headers, copy.byteInputStream())
     }
 
     /** A file another app shared, for a page connected to a computer to upload. Only ids the app just handed out. */

@@ -34,7 +34,13 @@ const UNREACHABLE_MESSAGE = `${CANT_REACH_COMPUTER} YouCoded will keep trying.`;
 export const UNREACHABLE_AFTER_SLOW_MS = 15_000;
 export const UNREACHABLE_AFTER_RECONNECTING_MS = 20_000;
 
-export function ConnectionStrip({ sessionId, conversationStatus, waitingForComputer, filling, onRefresh, onUsePhoneOnly, ownBackend, noDraft }: ConnectionStripProps) {
+export function ConnectionStrip(props: ConnectionStripProps) {
+  // An unfilled chat shows the same "Catching up" as a reconnect.
+  return <ConnectionBand {...props} empty={useSessionIsEmpty(props.sessionId)} />;
+}
+
+/** The band itself, for a place with no chats loaded (the saved copy, saved-chat/). */
+export function ConnectionBand({ empty, conversationStatus, waitingForComputer, filling, onRefresh, onUsePhoneOnly, ownBackend, noDraft }: Omit<ConnectionStripProps, 'sessionId'> & { empty: boolean }) {
   // "Up to date" only after a transition out of restoring/incomplete, never an initial `complete`.
   const [status, setStatus] = useState<'reconnecting' | 'restoring' | 'incomplete' | 'up-to-date' | null>(null);
   const prevRef = useRef<ConversationStatus | undefined>(undefined);
@@ -52,8 +58,6 @@ export function ConnectionStrip({ sessionId, conversationStatus, waitingForCompu
     }
     setStatus(conversationStatus ?? null);
   }, [conversationStatus]);
-  // An unfilled chat shows the same "Catching up" as a reconnect.
-  const empty = useSessionIsEmpty(sessionId);
   // "Slow" only when nothing more specific shows.
   const live = status ?? (filling && empty ? 'restoring' : waitingForComputer ? 'slow' : null);
   // Time the silence while slow or reconnecting.

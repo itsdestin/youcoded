@@ -90,6 +90,8 @@ export interface InputBarHandle {
   /** Empties a "/" search after its command was picked from the list. Anything else in the box, and attached files, stay. */
   clearSlashSearch: () => void;
   clearLoneSlash: () => void;
+  /** The saved copy's box gives way to this one (saved-chat/): its words, its cursor, and whether they were already sent. */
+  takeOver: (from: import('../saved-chat/saved-chat').TakenOver) => void;
   // Queue edits check the live draft before taking ownership; initialInput is one-shot.
   /** True when the composer holds typed words or attached files. */
   hasDraft: () => boolean;
@@ -447,6 +449,21 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       draftsRef.current.delete(id);
       clearRecoveryDraft(`composer:${id}`);
       if (id === sessionId) movedDraftFromRef.current = id;
+    },
+    takeOver: ({ text: words, send: sendNow, focus }) => {
+      const el = inputRef.current;
+      if (words !== null) {
+        const next = tokenizeComposeRefs(words);
+        setText(next);
+        if (el) el.value = next;
+      }
+      if (el && focus) { el.focus({ preventScroll: true }); el.setSelectionRange(focus.start, focus.end); }
+      if (!sendNow) return;
+      // After the words are committed. Anything that refuses a send refuses this one too and leaves them in the box.
+      requestAnimationFrame(() => {
+        sendRef.current();
+        if (disabled && inputRef.current?.value.trim()) announce(`Your message wasn’t sent. ${disabledReason}`);
+      });
     },
     returnToDraft: (id, words, files) => returnToDraftRef.current(id, words, files),
     addShared: (id, words, files) => {

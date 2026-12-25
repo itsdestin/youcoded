@@ -6,6 +6,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { markBootReady } from './boot-ready';
 import FirstRunView from './components/FirstRunView';
 import { askPhoneBackend } from './android-local-bridge';
+import { createPortal } from 'react-dom';
+import { ConnectionBand } from './components/ConnectionStrip';
+import { useVisualViewport } from './hooks/useVisualViewport';
+import { leaveSavedChat, returnSentToBox, savedChatNoticeSlot, useSavedChatShown } from './saved-chat/saved-chat';
 import { drawsBeforeBackend, onPhoneBackend, phoneBackend, startsOnSetup } from './phone-backend';
 import { Button, ErrorState, FieldError, TextInput } from './components/ui';
 import { BrandWordmark } from './components/brand/BrandLockup';
@@ -287,6 +291,15 @@ function SetupFirst() {
 type SavedKey = 'pending' | 'none' | 'connecting' | Trouble;
 
 /** Owns connection state before the app exists. Once connected the app stays through drops. */
+/** The saved copy of the last chat stands in for this screen: what the screen would say goes above its message box. */
+function SavedChatGate({ trouble, ownBackend, onUsePhoneOnly }: { trouble: boolean; ownBackend: boolean; onUsePhoneOnly?: () => void }) {
+  useVisualViewport();
+  // Nothing sends by itself after a wait this long, so the words are the person's again.
+  useEffect(() => { if (trouble) returnSentToBox(); }, [trouble]);
+  const slot = savedChatNoticeSlot();
+  return slot ? createPortal(<ConnectionBand empty={false} ownBackend={ownBackend} conversationStatus={trouble ? 'reconnecting' : undefined} onUsePhoneOnly={onUsePhoneOnly} />, slot) : null;
+}
+
 export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   isAndroid: boolean;
   loadShim: () => Promise<RemoteGateShim>;
@@ -368,6 +381,14 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     return () => clearTimeout(timer);
   }, [returning, tailscaleOff]);
 
+  const savedChat = useSavedChatShown();
+  const [phoneSlow, setPhoneSlow] = useState(false);
+  useEffect(() => {
+    if (!savedChat || connected || returning) { setPhoneSlow(false); return; }
+    const timer = setTimeout(() => setPhoneSlow(true), COMPUTER_SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [savedChat, connected, returning]);
+
   // Is there a computer to go back to? The Android app itself knows, so this does not wait for the phone's assistant.
   useEffect(() => {
     if (!isAndroid || !shim || !(connected || drawsBeforeBackend()) || resume !== 'pending') return;
@@ -437,6 +458,11 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     if (!shim) return;
     await shim.connect(password);
   }, [shim]);
+
+  if (savedChat && !loadFailed && !((connected || hasConnectedOnce) && resume === 'none')) {
+    const toComputer = typeof resume === 'object';
+    return <SavedChatGate ownBackend={!toComputer} trouble={toComputer ? tailscaleOff || computerSlow || !!computerTrouble : phoneSlow} onUsePhoneOnly={toComputer ? () => { leaveSavedChat(); void choosePhoneOnly(); } : undefined} />;
+  }
 
   // Android: going back to the last computer, before the app shows anything.
   if (isAndroid && shim && typeof resume === 'object') {

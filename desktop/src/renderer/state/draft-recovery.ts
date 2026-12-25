@@ -170,3 +170,9 @@ function putWithRoom(store: Storage, key: string, record: string, room: number):
   }
   store.setItem(key, record);
 }
+
+/** Leaves words for a chat of a computer this page is not connected to. They last as long as any draft for a computer does:
+ *  until the app closes. */
+export function leaveDraftAt(place: string, key: string, draft: RecoveryDraft): void {
+  try { window.sessionStorage.setItem(`${PREFIX}${encodeURIComponent(place)}:${key}`, JSON.stringify({ v: 1, at: Date.now(), draft })); } catch { /* benign: storage that refuses drafts holds none for any chat */ }
+}

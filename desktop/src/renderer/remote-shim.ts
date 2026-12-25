@@ -39,7 +39,7 @@ import { startsOnSetup } from './phone-backend';
 import { ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
-import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
+import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink, forgetLastChat } from './android-local-bridge';
 import type { SharedFile, SharedIn } from './hooks/use-shared-into-app';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
@@ -1650,6 +1650,7 @@ export async function disconnectFromHost(): Promise<void> {
   // getWsUrl() falls back to localhost:9901.
   targetUrl = null;
   localStorage.removeItem('youcoded-remote-target');
+  forgetLastChat();
   // The person chose to leave: don't return at next launch.
   forgetLastComputer();
   preservePlatform = false;
@@ -2425,7 +2426,7 @@ export function installShim(): void {
       status: () => invoke('chatgpt:status'),
       signIn: () => invoke('chatgpt:sign-in'),
       cancelSignIn: () => invoke('chatgpt:cancel-sign-in'),
-      signOut: () => invoke('chatgpt:sign-out'),
+      signOut: () => { forgetLastChat(); return invoke('chatgpt:sign-out'); },
     },
     // The browser round-trip lives on the desktop: supported:false hides the button. Invokes exist for parity.
     openrouter: {
@@ -2445,7 +2446,7 @@ export function installShim(): void {
       ...shared.antigravity,
       signIn: () => invoke('antigravity:sign-in'),
       cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
-      signOut: () => invoke('antigravity:sign-out'),
+      signOut: () => { forgetLastChat(); return invoke('antigravity:sign-out'); },
     },
     // The computer's probe: that is where sessions run.
     claudeCode: {

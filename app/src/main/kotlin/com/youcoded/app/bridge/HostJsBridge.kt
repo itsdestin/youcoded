@@ -86,6 +86,8 @@ class HostJsBridge(
             "android:retry-backend" -> { main.post { ui.retryBackend() }; reply(id, true) }
             "android:show-start-failure" -> { main.post { ui.showStartFailure() }; reply(id, true) }
             "android:setup-finished" -> { main.post { ui.setupFinished() }; reply(id, true) }
+            "android:save-last-chat" -> { LastChat.save(context, p.getString("html")); reply(id, true) }
+            "android:forget-last-chat" -> { LastChat.forget(context); reply(id, true) }
             "android:get-paired-devices" -> reply(id, JSONObject().put("devices", readDevices()))
             "android:save-paired-device" -> {
                 val host = p.optString("host"); val port = p.optInt("port", 9900)
@@ -220,6 +222,9 @@ class HostJsBridge(
     /** Session whose "needs you" alert was tapped, until the page collects it. */
     @Volatile private var pendingSession: String? = null
 
+    /** A tapped alert opens its own chat, so the last one is not drawn first. */
+    fun hasPendingSession(): Boolean = pendingSession != null
+
     /** An alert was tapped: remember the session and nudge the page (which may not be loaded yet, hence the memory). */
     fun openSession(sessionId: String) {
         pendingSession = sessionId
@@ -282,7 +287,7 @@ class HostJsBridge(
         private const val DEVICES = "paired_devices"
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
-            "android:get-about", "android:backend-state", "android:retry-backend", "android:show-start-failure", "android:setup-finished", "android:get-paired-devices",
+            "android:get-about", "android:backend-state", "android:retry-backend", "android:show-start-failure", "android:setup-finished", "android:save-last-chat", "android:forget-last-chat", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files", "android:save-text-file",
             "android:tailscale-status", "android:open-tailscale", "android:share-file",
             "android:take-pending-session", "android:take-shared", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
