@@ -16,11 +16,13 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
     var typing=w.AscCommon.g_inputContext, away=typing.preventVirtualKeyboard;
     if(away) typing.preventVirtualKeyboard=function(){ if(cell?!window.__ycKeyboard:!(held||picking)) return away.apply(this,arguments); };
     /* After every autosave the editor takes the caret back, which raises the keyboard over the app's own panel or after the
-       person closed it. So it may take it only with the keyboard up, or just after a touch, a key or the app's own request. */
+       person closed it. With no keyboard up and no touch, key or request just before, it takes the caret read-only, which
+       raises none. It must still take it: a tap on a page raises the keyboard only when the box already has the caret. */
     var area=typing.HtmlArea, used=0;
     if(area&&/[?&]phone=1/.test(location.search)){ var take=area.focus;
       ['touchstart','touchend','keydown'].forEach(function(k){ d.addEventListener(k,function(){ used=Date.now(); },{capture:true,passive:true}); });
-      area.focus=function(){ if(window.__ycKeyboard||Date.now()-Math.max(used,window.__ycFocusAsked||0)<1500) return take.apply(area,arguments); }; }
+      area.focus=function(){ var quiet=!area.readOnly&&!window.__ycKeyboard&&Date.now()-Math.max(used,window.__ycFocusAsked||0)>1500;
+        if(quiet) area.readOnly=true; take.apply(area,arguments); if(quiet) setTimeout(function(){ area.readOnly=false; },1); }; }
     function text(){ try{ return (a.asc_GetSelectedText&&a.asc_GetSelectedText())||''; }catch(e){ return ''; } }
     function hide(){ if(later){clearTimeout(later);later=null;} if(bar){bar.remove();bar=null;} }
     /* Text documents can say whether a point is on the picked words; elsewhere, picked words count as under the finger. */
