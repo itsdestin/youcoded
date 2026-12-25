@@ -60,6 +60,7 @@ export interface MeshFailure {
     | 'code-closed'       // the other device closed it ('closed': used up, timed out or too many wrong tries)
     | 'busy'              // the other device is busy with other pairings
     | 'declined'          // the other device's person said no
+    | 'no-room'           // the computer the chat would run on lacks the disk space; `detail`: bytes free there
     | 'declined-here'     // this device's person said no
     | 'meeting-ended'     // the other device ended the pairing before it finished
     | 'cannot-reach'      // the relay could not be reached to start
@@ -105,6 +106,8 @@ export interface MeshFailure {
   back?: string;
   /** With `here`: the chat that stayed on this device with nothing running; the screen offers to try again. */
   stayed?: string;
+  /** `no-room`: the computer that lacks it, when that is not this one. */
+  on?: string;
 }
 
 export interface MeshHoldings { chats: number; projects: number | null }

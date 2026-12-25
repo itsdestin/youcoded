@@ -16,6 +16,15 @@ describe("a start that meets a window's own start of the same conversation", () 
     expect(await host.startSession({ chat: 'claude-code:c1', sessionId: 'c1', cwd: '/', runtime: 'claude-code', model: null, provider: null })).toBe(comesUp);
     expect(createSession).not.toHaveBeenCalled();
   });
+  // what broke (review): the move looked done while the chat ran nowhere
+  it('a window start still not up when the wait ends is reported as a failed start, and nothing of its own is started', async () => {
+    bindMeshHost({ sessionIdForChat: () => null, chatIdForSession: () => null } as never);
+    const createSession = vi.fn(async () => ({ id: 'second' }));
+    const host = makeMoveHost({ startingFor: () => true, createSession, newChatWaitMs: 500 } as unknown as MoveHostDeps);
+    expect(await host.startSession({ chat: 'claude-code:c1', sessionId: 'c1', cwd: '/', runtime: 'claude-code', model: null, provider: null })).toBe(false);
+    expect(host.startFailure?.('claude-code:c1')).toBe('A window on this device was already starting this chat.');
+    expect(createSession).not.toHaveBeenCalled();
+  });
 });
 
 // The app's real start gate under both callers: what is counted is programs launched.

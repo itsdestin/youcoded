@@ -116,6 +116,9 @@ import { Eraser, eraseFlag } from './version-erase';
 import type { MoveHostApp } from './move-bridge';
 import type { ChatStore } from './store';
 import { listSide } from './side-files/list';
+import { freeBytesNear } from './files/fetch-place';
+import { isDiskFull } from './store/storeutil';
+import { noRoomWords } from '../../renderer/utils/notice-words';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { KIND_WHERE, parseWhere, whereBody } from './direct/where';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_HEADS, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
@@ -214,6 +217,8 @@ export interface MeshServiceOptions {
   setOfOne?: boolean;
   /** TEST SEAM: the door the app's own chat files are written through when a chat is placed for "Continue here" (a fault-injecting one for crash tests). Never set by the app. */
   chatFs?: Fs;
+  /** TEST SEAM: the room free near a path. Default: the real statfs. */
+  freeBytes?: (near: string) => Promise<number>;
   /** TEST SEAM: is a session of this chat open on this device? Default: the app's own answer (`meshHost().sessionIdForChat`). A transcript file is never replaced while it is. */
   chatInUse?: (chat: string) => boolean;
   /** Called after this device took a chat over and the chat's transcript is in the app's folder, ready for the app's own runtime to resume (data only: a screen or the app's session starter listens). Never given chat text. */
@@ -444,6 +449,8 @@ export type RemoteCopy = { ok: true; facts?: FetchFacts; job?: string; event?: F
 
 /** How long a quit waits for a project's sync round that is under way. */
 const QUIT_ROUND_MS = 300;
+/** Room left over after a chat that moves in: the store's new lines, journals, what the estimate misses. */
+const ROOM_SPARE = 64 * 1024 * 1024;
 /** The name of one of YouCoded's own projects (stopped and recorded by name too), from any device's path to it. */
 function projectNameOf(folder: string): string | undefined {
   const [name, parent, root] = folder.split(/[\\/]/).filter(Boolean).reverse();
@@ -558,7 +565,41 @@ export class MeshService {
   /** Chats this device's log says another device runs, or that need "Continue here" first: a session of one open here takes no message, however it was started. */
   readonly #shut = new Set<string>();
   /** Chats placed here in a NEW file while a session had them open: that session writes a file nothing reads, so it asks first (and is then restarted). */
-  readonly #oldSession = new Set<string>();
+  readonly #oldSession = new Map<string, string | null>();
+  private markOld(chat: string): void { const app = meshHost(); const s = app?.sessionIdForChat(chat); this.#oldSession.set(chat, (s ? app!.instanceOf?.(s) : null) ?? null); }
+  /** WHY the open is compared: a program started since the mark was made runs on the placed file, so nothing is held or asked while it comes up. */
+  private isOld(chat: string): boolean {
+    if (!this.#oldSession.has(chat)) return false;
+    const was = this.#oldSession.get(chat); const app = meshHost(); const s = app?.sessionIdForChat(chat); const now = s ? app!.instanceOf?.(s) : null;
+    // (while lines still wait to be placed, a new open resumed the old file too)
+    if (!was || !now || was === now || this.#hostWaiting.has(chat)) return true;
+    this.#oldSession.delete(chat);
+    return false;
+  }
+  /** Chats whose copy could not be written for lack of room here -> the bytes that were free. */
+  readonly #noRoom = new Map<string, number>();
+  noRoomFor(chat: string): number | undefined { return this.#noRoom.get(chat); }
+  private async noteNoRoom(chat: string, cause: unknown): Promise<void> { if (isDiskFull(cause)) this.#noRoom.set(chat, (await this.freeNear(chat)) ?? NaN); }
+  private freeNear(chat: string): Promise<number | null> {
+    const root = this.o.chatRoots?.find((r) => r.runtime === kindOfChatId(chat))?.dir ?? this.dir;
+    return (this.o.freeBytes ?? freeBytesNear)(root).then((n) => (Number.isFinite(n) ? n : null), () => null /* benign: unreadable: never a reason to refuse */);
+  }
+  /** The bytes free here when they are too few for a chat of this size to move in; null when there is room or it cannot be told. */
+  private async tooLittleRoom(chat: string, size: MoveWish['size']): Promise<number | null> {
+    if (!size) return null;
+    const free = await this.freeNear(chat);
+    if (free === null) return null;
+    const held = (await this.#side?.mirrorBytes(chat)) ?? 0;
+    return free < size.chat + Math.max(0, size.side - held) + ROOM_SPARE ? free : null;
+  }
+  private async weigh(chat: string): Promise<MoveWish['size'] | null> {
+    try {
+      const file = this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, this.o.chatRoots ?? [], chat));
+      if (!file) return null;
+      const side = [...(await listSide({ chat, roots: this.o.chatRoots ?? [], file })).list.values()].reduce((n, f) => n + f.size, 0);
+      return { chat: (await fs.promises.stat(file)).size, side: side + ((await this.#side?.mirrorBytes(chat, 'att')) ?? 0) };
+    } catch { return null; /* benign: an unknown size never blocks a move */ }
+  }
   readonly #pressed = new Set<string>();
   readonly #endOwed = new Set<string>();   // chats this device stopped hosting whose session it has not yet been told to end (noteHostRow)
   readonly #movedAway = new Set<string>();
@@ -1581,13 +1622,14 @@ export class MeshService {
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
       try { r = await becomeHost({ localFolder: (c) => this.localProjectFolder(c), replyRunning: (c) => moveHost()?.replyRunning(c) ?? false, fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); this.#chatFile.follow(j.chat, j.dest); }, inUse: (c) => this.chatInUse(c), pressed: this.#pressed.has(chat), working: (c) => this.#chatFile.fileFor(c) }, chat); }
-      catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
+      catch (cause) { await this.noteNoRoom(chat, cause); this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
+      this.#noRoom.delete(chat);
       // (a session left open on a file the chat has moved past takes nothing until the chat is placed for it)
-      if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); if (this.openHere(chat)) this.#oldSession.add(chat); this.o.log('host-place-waiting', {}); return; }
+      if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); if (this.openHere(chat)) this.markOld(chat); this.o.log('host-place-waiting', {}); return; }
       this.#hostWaiting.delete(chat); this.#hostSettled.set(chat, key);
       if (r.outcome === 'nothing-said') { this.#oldSession.delete(chat); await this.#feed?.rebind(chat); this.o.onChatsChange?.(); return; }
-      if (r.outcome === 'placed' && (r.beside || r.staleSession) && this.openHere(chat)) this.#oldSession.add(chat);
+      if (r.outcome === 'placed' && (r.beside || r.staleSession) && this.openHere(chat)) this.markOld(chat);
       if ((r.outcome === 'placed' || r.outcome === 'already-placed') && r.beside) {
         await this.#chatFile.record(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'), chat, r.file, this.now());
       }
@@ -1941,6 +1983,12 @@ export class MeshService {
       // WHY one second try and no more: what may pass by itself does; `ensureRunning` runs one start per chat at a time
       const ok = await go() || await go();
       if (ok) { this.clearStartFailed(chat); return { ok: true }; }
+      const full = this.#noRoom.get(chat);
+      if (full !== undefined) {
+        // (kept here as "this device"; the answer goes to another computer, so it names this one)
+        await this.noteStartFailed(chat, noRoomWords(full), from);
+        return { ok: false, reason: 'cannot-start', detail: noRoomWords(full, this.deviceName(toHex(this.id.deviceId)) ?? this.o.deviceName) };
+      }
       const detail = this.#noStart.get(chat) ?? moveHost()?.startFailure?.(chat) ?? thrown ?? 'No session appeared on this device in time.';
       await this.noteStartFailed(chat, detail, from);
       return { ok: false, reason: 'cannot-start', detail };
@@ -1967,12 +2015,14 @@ export class MeshService {
       },
       startUnderWay: (chat) => this.#starting.has(chat),
       replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
+      replyWhy: (chat) => moveHost()?.replyWhy?.(chat) ?? '',
       messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
       providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
       savedProvider: (chat) => this.#providers.get(chat),
       modeOf: (chat) => moveHost()?.modeOf?.(chat) ?? null,
       // WHY the feed is poked first (in finalTranscriptOf): whatever the program wrote to the chat's file must be in the store before the last line is named
       finalOf: (chat) => this.handOverCopy(chat),
+      sizeOf: (chat) => this.weigh(chat),
       endSession: async (chat) => { const r = (await moveHost()?.endSession(chat)) ?? { windowId: null }; if (r.sessionId !== undefined) this.sessionClosed(chat); return r; },
       handOver: async (chat, to, fin, mode) => {
         const entry = await this.hostChange.handOver(chat, to, fin, mode);
@@ -2025,8 +2075,10 @@ export class MeshService {
           if (press) press.can = question;
         }
         if (!fin) return null;
+        const free = await this.tooLittleRoom(chat, wish.size);
+        if (free !== null) { this.#copyAnswers.set(chat, String(free)); return 'no-room'; }
         // (a copy left open here is closed when the chat arrives; a reply it is still writing is waited for)
-        if (moveHost()?.hasSession(chat) && moveHost()!.replyRunning(chat)) return 'reply-running';
+        if (moveHost()?.hasSession(chat) && moveHost()!.replyRunning(chat)) { this.o.log('move-reply-running', { chat: chat.slice(-8), why: moveHost()!.replyWhy?.(chat) ?? '' }); return 'reply-running'; }
         for (const until = this.now() + HELD_WAIT_MS; !(await this.hostChange.holds(chat, fin));) {
           if (this.now() >= until) return 'chat-arriving';
           await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
@@ -2470,7 +2522,7 @@ export class MeshService {
     // WHY not the followed file while the session here is an old one, or the handed-over lines are still waiting to be placed (which survives a restart, unlike that note):
     // its lines are a side copy, and handing them over put them in the main chat's place, over newer messages
     await this.placeIfHost(chat);
-    const fed = this.#oldSession.has(chat) || this.#hostWaiting.has(chat) ? null : await this.finalTranscriptOf(chat);
+    const fed = this.isOld(chat) || this.#hostWaiting.has(chat) ? null : await this.finalTranscriptOf(chat);
     const rep = this.#rep; const store = this.#repStore; if (!rep || !store) return fed;
     const d = await this.hostChange.decision(chat); const entry = d.versions[d.main]?.hostEntry;
     const named = entry ? await this.hostChange.named(chat, entry) : undefined;
@@ -2510,7 +2562,7 @@ export class MeshService {
     if (this.#newer.has(chat)) return { why: 'update' };
     const to = this.#mover?.sendHeld(chat) ?? this.#ending.get(chat) ?? null;
     if (to !== null) return to ? { why: 'moving', to } : { why: 'closed' };
-    if (!this.#shut.has(chat) && !(this.#oldSession.has(chat) && this.chatInUse(chat))) return null;
+    if (!this.#shut.has(chat) && !(this.isOld(chat) && this.chatInUse(chat))) return null;
     // WHY: right after a move "Continue this chat here?" would offer to undo what the person just did, so for a while the move's own answer stands. Never for an old program still running here (#oldSession): its waiting messages must stay held.
     const left = this.#oldSession.has(chat) ? undefined : this.#left.get(chat);
     return left && this.now() - left.at < SLOW_LINK_MS ? { why: 'moving', to: left.to } : { why: 'closed' };
@@ -3924,7 +3976,7 @@ export class MeshService {
         const dec = await this.hostChange.decision(chat); const host = dec.versions[dec.main]?.host; const self = toHex(this.id.deviceId);
         const elsewhere = typeof host === 'string' && host !== 'pending' && host !== self;
         return {
-          losing: elsewhere || this.#oldSession.has(chat), file: this.#chatFile.fileFor(chat), working: app.replyRunning(chat) || app.messageWaiting(chat),
+          losing: elsewhere || this.isOld(chat), file: this.#chatFile.fileFor(chat), working: app.replyRunning(chat) || app.messageWaiting(chat),
           // the same end and watch tab as a chat that moved away (move-follow.ts)
           end: async () => {
             const ended = await app.endSession(chat); this.#oldSession.delete(chat);

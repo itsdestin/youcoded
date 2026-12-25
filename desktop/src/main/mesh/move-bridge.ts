@@ -35,6 +35,8 @@ export interface MoveHostApp {
   hasSession(chat: string): boolean;
   /** Is a reply being written in this chat's live session right now (the computer's own record of the session, not a window's guess)? */
   replyRunning(chat: string): boolean;
+  /** Why it counts as running, for the log. */
+  replyWhy?(chat: string): string;
   /** End this chat's live session cleanly (its background commands and helpers stop with it). Resolves the window that showed it (null: none or not known). Nothing is thrown when no session exists. */
   endSession(chat: string): Promise<{ windowId: number | null; /** the session that ended (the window's old tab) */ sessionId?: string }>;
   /** Could this device start the chat by itself? Reads only: null = yes. WHY here and not in the Mesh: only the app knows which providers are signed in and which models are installed. */
