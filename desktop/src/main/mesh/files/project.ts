@@ -38,7 +38,7 @@ import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { MAYBE_GENERATED, generatedAmong } from './generated';
 import { KEYNOTE_MARKS, isKeynoteBytes, keynotesOnDisk } from './keynote';
 import type { BulkPace, PaceTicket } from '../bulk-pace';
-import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { cannotTravel, neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, windowsName, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -123,6 +123,8 @@ export interface ProjectOptions {
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
   /** This device cannot write some file names (Windows, the default there; see inbound.ts windowsCannotWrite). A test passes true. */
   windowsNames?: boolean;
+  /** Whether one of the person's other devices runs Windows (then a name it cannot write is worth saying). */
+  windowsPeer?: () => boolean;
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
@@ -511,7 +513,9 @@ export class MeshProject {
   private async observeHere(head: string | null): Promise<void> {
     if (!head) return;
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
-    await this.here.observe((await this.entriesOf(head)).keys());
+    const names = [...(await this.entriesOf(head)).keys()];
+    await this.here.observe(names);
+    this.noteWindowsName(names);
   }
   private async seenHere(rels: string[]): Promise<void> {
     await this.rootStill(); await this.gone(() => ensureDirOne(this.meshDir));
@@ -983,12 +987,12 @@ export class MeshProject {
     return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
   }
   /** What needs the person's attention, for a screen to read later (review S2): a reason code, the file when there is one, and when. Memory only; no sentence. */
-  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; at: number; since: number }>();
+  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; to?: string; at: number; since: number }>();
   // WHY a callback on a real change only: the screens ask again when the list changes (service.onProjectAttention); a repeat of the same note must not wake them.
   /** `device` (the first 8 hex digits of another device's id) is for entries about a device, never a file: screens must not show it as a file name. */
-  noteAttention(reason: string, file?: string, device?: string): void {
+  noteAttention(reason: string, file?: string, device?: string, to?: string): void {
     const k = `${reason}|${file ?? device ?? ''}`; if (this.attention.has(k)) return;
-    this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), at: Date.now(), since: this.now() });
+    this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), ...(to ? { to } : {}), at: Date.now(), since: this.now() });
     const wait = SHOWN_ONLY_AFTER_MS[reason];
     if (wait === undefined) { this.o.onAttention?.(); return; }
     // WHY a timer: nothing else changes when the wait ends, and the screens only look again when told
@@ -996,9 +1000,17 @@ export class MeshProject {
   }
   clearAttention(reasonPrefix: string, file?: string): void { let n = 0; for (const k of [...this.attention.keys()]) if (k.startsWith(reasonPrefix) && (file === undefined || k.endsWith(`|${file}`))) { this.attention.delete(k); n++; } if (n) this.o.onAttention?.(); }
   /** The list as it is now, with no look at the folder or the history (status() runs git, which fails while the folder is away). */
-  attentionNow(): Array<{ reason: string; path?: string; device?: string; at: number }> {
+  attentionNow(): Array<{ reason: string; path?: string; device?: string; to?: string; at: number }> {
     const t = this.now();
     return [...this.attention.values()].filter((a) => t - a.since >= (SHOWN_ONLY_AFTER_MS[a.reason] ?? 0)).map(({ since: _since, ...a }) => a);
+  }
+  /** Says which one file a Windows device cannot save. WHY only when there is exactly one: the screen for many is not decided. */
+  private noteWindowsName(names: string[]): void {
+    const bad = !this.windowsNames && this.o.windowsPeer?.() ? names.filter(windowsCannotWrite) : [];
+    const only = bad.length === 1 ? bad[0] : null;
+    if (only !== null && this.attention.has(`windows-name|${only}`)) return;
+    if ([...this.attention.keys()].some((k) => k.startsWith('windows-name|'))) this.clearAttention('windows-name');
+    if (only !== null) this.noteAttention('windows-name', only, undefined, windowsName(only, names));
   }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }

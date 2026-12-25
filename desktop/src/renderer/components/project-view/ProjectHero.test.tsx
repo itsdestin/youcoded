@@ -219,7 +219,7 @@ describe('ProjectHero on desktop', () => {
     });
     fireEvent.click(screen.getByLabelText('Sync status: Sync paused'));
     expect(screen.queryByText('Stop syncing')).toBeNull();
-    expect(screen.getByText('Sync stopped. Each device keeps its copy.')).toBeTruthy();
+    expect(screen.getByText('Sync paused. Each device keeps its copy.')).toBeTruthy();
     fireEvent.click(screen.getByText('Enable sync'));
     expect(props.onTurnOnSync).toHaveBeenCalled();
   });

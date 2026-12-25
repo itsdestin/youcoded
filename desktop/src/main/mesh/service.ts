@@ -2838,6 +2838,10 @@ export class MeshService {
       members: () => this.roster.activeDevices().map((d) => ({ id: toHex(d.deviceId), name: d.name })).filter((d) => d.id !== selfHex),
       online: () => this.devicesOnline(),
       list: (h) => client.list(h),
+      goneFrom: async (id) => {
+        const at = this.#listedProjects().find((h) => h.id === id)?.folder ?? (await ids.folderOf(id));
+        return at !== null && !(await projectFolderIsHere(at)) ? at : null;
+      },
       size: async (h, ref) => { const r = await client.ask(h, ref); return r.ok ? (r.info.bytes ?? 0) + (r.info.largeBytes ?? 0) : null; },
       hidden: async (p) => {
         // WHY a project only removed from THIS device stays listed: turning it on here is the person's act that brings it back
@@ -3030,7 +3034,7 @@ export class MeshService {
       setMeshStopped(space.root, false);
     }
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)), ...(seedRoot ? { seedRoot: true } : {}) } });
+    const p = files.register(space, { projectId, extra: { onAttention: () => { this.#tellAttention(); this.lookAtProjects(); }, oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)), windowsPeer: () => this.roster.activeDevices().some((d) => d.platform === 'win32' && toHex(d.deviceId) !== toHex(this.id.deviceId)), ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       await p.init();
@@ -3154,14 +3158,14 @@ export class MeshService {
   }
   /** What needs a person, for EVERY registered project, running or absent (folder renamed away, history lost ...). Reason codes are a closed list: file-over-limit, project-root-gone:<missing|unreadable|empty|other|history-gone>,
    *  update-never-arrived (with `device`, not `path`), transfer-stopped, large-deletion, file-kept-changing, trash-failed, history-rebuilt, repair-postponed. Memory only; a restart starts empty and the next look refills what still applies. */
-  async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }>> {
+  async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; to?: string; at: number }> }>> {
     const ids = this.#projectIds; if (!ids) return [];
     // WHY the running ones too: a project registered by a path that does not record an id (a test, an old start) is still a registered project
     const known = new Map<string, string>(await ids.all().catch(() => [] as Array<[string, string]>) /* benign: reported at start; the projects it named are in #unsynced */); for (const h of this.#listedProjects()) if (!known.has(h.id)) known.set(h.id, h.folder);
     for (const [id, folder] of this.#unsynced) if (!known.has(id)) known.set(id, folder);
-    const out: Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> = [];
+    const out: Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; to?: string; at: number }> }> = [];
     for (const [id, folder] of known) {
-      const list = new Map<string, { reason: string; path?: string; device?: string; at: number }>();
+      const list = new Map<string, { reason: string; path?: string; device?: string; to?: string; at: number }>();
       const running = this.#listedProjects().find((h) => h.id === id);
       if (running) for (const a of running.project.attentionNow()) list.set(`${a.reason}|${a.path ?? a.device ?? ''}`, a);
       // WHY only while it is not running: a hand copy of its folder is refused under the same id, and the original is fine
