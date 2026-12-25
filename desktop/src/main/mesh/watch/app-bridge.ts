@@ -50,6 +50,8 @@ export interface MeshHostApp {
   instanceOf?(sessionId: string): string | null;
   /** This session's terminal screen as drawn (for the look-only view on another device), or null when it has none. */
   terminalScreen?(sessionId: string): (WatchScreen & { gen: number }) | null;
+  /** A watching device's narrow screen wants this width; null gives it back (session-manager.ts). */
+  lendWidth?(sessionId: string, cols: number | null): void;
   /** Run a table channel for a peer (only `peerAllowed` entries run; see channel-table.ts). */
   call(peer: PeerContext, channel: string, payload: unknown): Promise<unknown>;
   /** When this session was started on this device. */

@@ -74,7 +74,7 @@ export function DoneStrip({ view, onRetrySwitch, onDismiss }: { view: CopyView; 
 }
 
 export function StoppedStrip({ view }: { view: CopyView }) {
-  return <StatusStrip tone="idle"><span data-copy-strip="stopped">{C.stopped(view.holderName ?? 'the other device')}</span></StatusStrip>;
+  return <StatusStrip tone="idle"><span data-copy-strip="stopped">{C.stopped(view.holderName || 'the other device')}</span></StatusStrip>;
 }
 
 export function FailedNotice({ view, onRetry, onDismiss, onReport }: { view: CopyView; onRetry?: () => void; onDismiss: () => void; onReport: () => void }) {

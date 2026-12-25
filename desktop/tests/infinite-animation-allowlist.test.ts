@@ -10,11 +10,6 @@ import { RENDERER, readStripped, assertScopeIsPopulated, assertPatternMatches } 
 // Deliberately NOT swept: index.html, default-mascot-paint.css, runtime theme CSS.
 // SMOOTH_OK is a decision list: entries are gated some other way and look worse stepped.
 const SMOOTH_OK: Record<string, string> = {
-  'comp-twinkle': 'theme companion SVG — visibility-gated with the scene',
-  'comp-spin': 'theme companion SVG — 26s period, visibility-gated with the scene',
-  'comp-pulse': 'theme companion SVG — visibility-gated with the scene',
-  'comp-bob': 'theme companion SVG — visibility-gated with the scene',
-  'mascot-comp-float': 'theme companion float — visibility-gated with the scene',
   'model-load-sweep': 'bounded by the model load (two sites: .model-load-track::after, .model-load-finalize::after), and disabled by Reduced Effects + prefers-reduced-motion',
   'boot-spin': 'bounded by the remote boot gate; ends when the app loads',
 };
@@ -167,7 +162,6 @@ describe('every infinite animation is stepped, or in SMOOTH_OK with a reason', (
   it('finds the known smooth set in the real tree (non-vacuity)', () => {
     // These are smooth on purpose; if the sweep stops seeing them it is blind, not clean.
     const names = new Set(smooth.map((f) => f.name));
-    expect(names.has('comp-twinkle')).toBe(true);
     expect(names.has('model-load-sweep')).toBe(true);
   });
 

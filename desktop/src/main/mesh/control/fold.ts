@@ -10,7 +10,7 @@ import type { SignedEntry } from '../crypto/roster';
 import { MAX_SEEN } from '../crypto/roster';
 import { createHash } from 'node:crypto';
 import type { ClaimBody, FlagBody, ParsedBody, RenamedBody, SegmentBody, SettingBody, SummaryBody } from './entries';
-import { SETTING_FIELDS, fieldFits, type SettingValue } from './settings';
+import { SETTING_FIELDS, fieldFits, tokensOf, type SettingValue } from './settings';
 
 export interface ParsedEntry { entry: SignedEntry; idHex: string; seenHex: string[]; body: ParsedBody | null }
 
@@ -143,6 +143,8 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
     if (SETTING_FIELDS[f].merge === 'sticky') {
       const yes = idx.filter((i) => (c.list[i].body as SettingBody).value === true);
       settings[f] = yes.length > 0; settingsAt[f] = Math.min(...(yes.length > 0 ? yes : idx).map((i) => foldAt(c.list[i].entry.at)));
+    } else if (SETTING_FIELDS[f].merge === 'union') {
+      settings[f] = [...new Set(idx.flatMap((i) => tokensOf((c.list[i].body as SettingBody).value as string)))].sort().join(' '); settingsAt[f] = Math.max(...idx.map((i) => foldAt(c.list[i].entry.at)));
     } else { const w = latest(c, idx, true)!; settings[f] = body<SettingBody>(w)!.value as SettingValue; settingsAt[f] = foldAt(c.list[w].entry.at); }
   }
 

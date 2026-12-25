@@ -16,6 +16,8 @@ export interface CopyView {
   /** the project's name (from the confirmation, or from the folder the copy ended in) */
   name: string | null;
   failure?: MeshFetchFailure;
+  /** behind another copy: not started */
+  queued?: boolean;
   /** files that run programs and were NOT applied (they wait for a yes that is not designed yet) */
   held: string[];
   /** the folder the project now has on this device, once done */
@@ -60,7 +62,7 @@ export function noteCopyEvent(e: MeshFetchEvent): void {
     // WHY the bytes never go back: while waiting the engine repeats the last real numbers, and a late event from before a wait must not make the bar jump to 0
     const keep = prev && prev.job === e.job && prev.phase !== 'done' && prev.phase !== 'stopped' && prev.phase !== 'failed';
     const done = keep && e.bytesTotal === prev.bytesTotal ? Math.max(prev.bytesDone, e.bytesDone) : e.bytesDone;
-    views.set(e.chat, { chat: e.chat, job: e.job, phase: e.phase, bytesDone: done, bytesTotal: e.bytesTotal || (keep ? prev.bytesTotal : 0), holderName: e.holderName ?? prev?.holderName ?? m?.holderName ?? null, name: prev?.name ?? m?.name ?? null, held: [] });
+    views.set(e.chat, { chat: e.chat, job: e.job, phase: e.phase, bytesDone: done, bytesTotal: e.bytesTotal || (keep ? prev.bytesTotal : 0), holderName: e.holderName ?? prev?.holderName ?? m?.holderName ?? null, name: prev?.name ?? m?.name ?? null, held: [], ...(e.queued ? { queued: true } : {}) });
   } else if (e.type === 'done') {
     views.set(e.chat, { chat: e.chat, job: e.job, phase: 'done', bytesDone: prev?.bytesTotal ?? 0, bytesTotal: prev?.bytesTotal ?? 0, holderName: prev?.holderName ?? m?.holderName ?? null, name: m?.name ?? prev?.name ?? baseName(e.folder), held: e.held, folder: e.folder, switching: 'waiting-reply' });
   } else {
@@ -73,7 +75,7 @@ export function noteCopyEvent(e: MeshFetchEvent): void {
 export function beginCopy(chat: string, job: string, bytesTotal: number): void {
   // WHY a finished state of this very job is kept (live run 9): a refusal can reach the window BEFORE the answer to "start" does; starting over as "preparing" would paint over it and the person would never see why nothing happened
   const prev = views.get(chat);
-  if (prev && prev.job === job && (prev.phase === 'failed' || prev.phase === 'stopped' || prev.phase === 'done')) return;
+  if (prev && prev.job === job && (prev.queued || prev.phase === 'failed' || prev.phase === 'stopped' || prev.phase === 'done')) return;
   views.set(chat, { chat, job, phase: 'preparing', bytesDone: 0, bytesTotal, holderName: meta.get(chat)?.holderName ?? null, name: meta.get(chat)?.name ?? null, held: [] });
   emit();
 }

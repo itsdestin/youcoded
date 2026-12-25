@@ -68,3 +68,19 @@ describe('a watched chat that is started again on its device', () => {
     expect(x.lines(7).at(-1)).toEqual({ sessionId: 'run-1', text: 'back' });
   });
 });
+
+// a third computer: the chat moved on to another one. The window is told which tab takes the old one's place, so the box (and a message waiting in it) goes along.
+describe('a watched chat that moved to another computer', () => {
+  it('the reopened tab is named as the replacement of the old one', async () => {
+    const w = await watchWorld(['host', 'watcher']);
+    const host = w.devs.host;
+    host.chat.hosted.set('chat-1', 'claim-1'); host.chat.running.set('chat-1', { sessionId: 'run-1', instance: 'a' });
+    const sent: Array<{ channel: string; args: any[] }> = []; const asked: unknown[][] = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args: args as any[] }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen: async (...a) => { asked.push(a); return { ok: true, sessionId: 'run-9' }; } });
+    bindRemoteChats(rc);
+    const showing = rc.show(w.devs.watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
+    host.watching.router.chatMoved('chat-1'); await settle(); await settle();
+    expect(asked[0]?.[2]).toBe('run-1');
+    expect(sent.find((m) => m.channel === IPC.SESSION_DESTROYED)?.args).toEqual(['run-1', 0, 'run-9']);
+  });
+});

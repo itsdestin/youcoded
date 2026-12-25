@@ -31,20 +31,20 @@ describe('session channels: what is in the table and who may call it', () => {
   it('every session, naming and transcript request name in the contract has an entry, except the desktop window plumbing left for its own group', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && !NOT_YET.has(v));
-    // 22 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse
+    // 23 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint terminal-looked menu-lock browse
     //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
     // +1: resume-mode (the Resume screen's Skip permissions switch shows what will happen).
     // +1: note-send-refused (one log line when a press of Send goes nowhere).
     // +2 (Mesh): session:handed-over and session:watch-state.
-    expect(names.length).toBe(32); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    expect(names.length).toBe(33); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
   it('a phone may use exactly what it could before plus set-flag and Welcome back; the window-only ones stay computer-only', () => {
     const entries = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && !NOT_YET.has(d.name));
     const refused = entries.filter((d) => d.desktopOnly || d.remoteAllowed === false).map((d) => d.name).sort();
-    expect(refused).toEqual(['session:note-send-refused', 'session:selected', 'session:terminal-ack', 'session:terminal-ready', 'session:terminal-repaint']);
+    expect(refused).toEqual(['session:note-send-refused', 'session:selected', 'session:terminal-ack', 'session:terminal-looked', 'session:terminal-ready', 'session:terminal-repaint']);
   });
 
   it('a phone asking for the refused ones gets what it always got: silence', async () => {

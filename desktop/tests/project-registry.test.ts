@@ -50,7 +50,9 @@ describe('project registry store — I/O', () => {
     ensureProjectEntry(personal, { name: 'good', repoName: 'r' });
     fs.writeFileSync(path.join(dir(), 'bad.json'), '{ not json');
     write('future.json', { schemaVersion: 999, name: 'future', repoName: 'r' });
-    expect((await readProjectRegistry(personal)).map(e => e.name).sort()).toEqual(['good']);
+    write('ancient.json', { schemaVersion: 0, name: 'ancient', repoName: 'r' });
+    // a newer version is read, not refused (mesh/PROTOCOL.md)
+    expect((await readProjectRegistry(personal)).map(e => e.name).sort()).toEqual(['future', 'good']);
   });
 
   it('setProjectDisplayName updates displayName + bumps updatedAt, preserving state', async () => {

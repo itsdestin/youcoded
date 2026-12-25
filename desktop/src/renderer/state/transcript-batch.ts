@@ -7,6 +7,7 @@ import type { TranscriptEvent } from '../../shared/types';
 import type { SessionLive } from '../../shared/session-live-types';
 import { setMediaJobs } from './media-jobs-store';
 import { takeBackStopped } from './take-back';
+import { forgetUnconfirmedSend } from './unconfirmed-sends';
 
 // One call per frame, so the store notifies once.
 type DispatchBatch = (actions: ChatAction[]) => void;
@@ -51,6 +52,8 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
       return;
     case 'queue':
       takeBackStopped(sessionId, live.queue);
+      // a Claude Code line carries no send number: the running computer's queue says which sends are now lines, or rows on screen
+      for (const s of [...(live.bound ?? []), ...live.queue]) if (s.sendId) forgetUnconfirmedSend(s.sendId);
       deps.batcher.push({ type: 'QUEUE_SYNCED', sessionId, queue: live.queue, ...(live.bound ? { bound: live.bound } : {}), ...(live.sending ? { sending: live.sending, at: now() } : {}) });
       return;
     case 'model':

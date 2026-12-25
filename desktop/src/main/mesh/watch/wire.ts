@@ -69,7 +69,8 @@ export interface ResultBody { callId: string; ok: boolean; refusal?: string; jso
 /** One piece of an upload. `callId` of its answer is `<uploadId>:<index>`. `sha256` and `total` (bytes) describe the WHOLE file and must be the same in every piece. `data` is base64. */
 export interface PutBody { uploadId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; name: string; index: number; of: number; total: number; sha256: string; data: string }
 
-export interface TermBody { version: string; on: boolean; ack: number; full: boolean }
+/** `cols`: the width a narrow screen would like the terminal; the running computer decides. */
+export interface TermBody { version: string; on: boolean; ack: number; full: boolean; cols?: number }
 export interface ScreenBody { version: string; hostEntry: string; seq: number; json: string }
 export type Body = TermBody | ScreenBody | StatusBody | AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody | PutBody;
 /** Encoders return CborValue (no undefined keys are written: the canonical encoder skips them, but we omit them anyway). */
@@ -106,7 +107,7 @@ export function parseBody(kind: string, body: unknown): Body {
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), json: jsonText(m.json, 'json', MAX_STATUS_JSON) };
       case K_term: 
         if (typeof m.on !== 'boolean' || typeof m.full !== 'boolean') throw new MeshCryptoError('malformed', kind);
-        return { version: idText(m.version, 'version'), on: m.on, ack: asUint(m.ack, 'ack'), full: m.full };
+        return { version: idText(m.version, 'version'), on: m.on, ack: asUint(m.ack, 'ack'), full: m.full, ...(m.cols === undefined ? {} : { cols: asUint(m.cols, 'cols') }) };
       case K_screen: 
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), seq: asUint(m.seq, 'seq'), json: jsonText(m.json, 'json') };
       case K_put: 

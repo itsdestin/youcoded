@@ -21,7 +21,7 @@ const sentence = (f: MeshProjectFile): string => {
 };
 
 /** WHY a span, not a button: it sits inside rows and cards that are themselves buttons. */
-function BigControl({ file, size }: { file: AwayFile; size: 'card' | 'row' | 'chip' }) {
+function BigControl({ file, size, onStop }: { file: AwayFile; size: 'card' | 'row' | 'chip'; /** what Stop does when this is not a file */ onStop?: () => void }) {
   const box = size === 'card' ? 'w-11 h-11' : size === 'row' ? 'w-[22px] h-[22px]' : 'w-4 h-4';
   const glyph = size === 'card' ? 18 : size === 'row' ? 13 : 10;
   const stop = size === 'card' ? 16 : size === 'row' ? 9 : 7;
@@ -32,6 +32,7 @@ function BigControl({ file, size }: { file: AwayFile; size: 'card' | 'row' | 'ch
   const press = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (coming && onStop) { onStop(); return; }
     void (coming ? stopProjectFile : getProjectFile)(file);
   };
   return (
@@ -75,12 +76,12 @@ export function BigCorner({ file }: { file: AwayFile }) {
 }
 
 /** A row's right end: size, then the control, last on the line. */
-export function BigEnd({ file }: { file: AwayFile }) {
+export function BigEnd({ file, onStop }: { file: AwayFile; onStop?: () => void }) {
   if (!movable(file)) return null;
   return (
     <span className="shrink-0 flex items-center gap-2 -my-1">
-      <span className="text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span>
-      <BigControl file={file} size="row" />
+      {file.size > 0 && <span className="text-2xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span>}
+      <BigControl file={file} size="row" onStop={onStop} />
     </span>
   );
 }
@@ -91,11 +92,11 @@ export function BigChipEnd({ file }: { file: AwayFile }) {
 }
 
 /** The file screen's body until the file is here. */
-export function BigViewer({ file }: { file: AwayFile }) {
+export function BigViewer({ file, onStop }: { file: AwayFile; onStop?: () => void }) {
   return (
     <div className="h-full flex flex-col items-center justify-center gap-2 px-4">
       {movable(file)
-        ? <><BigControl file={file} size="card" /><span className="text-xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span></>
+        ? <><BigControl file={file} size="card" onStop={onStop} />{file.size > 0 && <span className="text-xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span>}</>
         : sentence(file)
           ? <Callout compact tone={file.state === 'cant-now' ? 'info' : 'warning'} className="w-full max-w-md">{sentence(file)}</Callout>
           : <span className="text-xs text-fg-muted tabular-nums">{formatFileSize(file.size)}</span>}

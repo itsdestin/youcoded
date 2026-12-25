@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 beforeEach(()=>Object.defineProperty(window,'localStorage',{value:queueBrowserStorage(),configurable:true}));
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
-import { pendingQueueSend } from '../src/renderer/state/pending-queue-send';
+import { reusableSend } from '../src/renderer/state/unconfirmed-sends';
 import { announce } from '../src/renderer/utils/announce';
 vi.mock('../src/renderer/utils/announce',()=>({announce:vi.fn()}));
 afterEach(()=>{delete(window as any).claude;window.localStorage.clear();vi.mocked(announce).mockClear();});
@@ -39,17 +39,17 @@ describe('host queued Claude submission',()=>{
   sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(requests).toHaveLength(1));
   sendToClaudeCode(outgoing);await vi.waitFor(()=>expect(requests).toHaveLength(2));
   const ids=requests.map(r=>r.payload.sendId);
-  releases.forEach(r=>r());await vi.waitFor(()=>expect(pendingQueueSend('rapid')).toBeUndefined());
+  releases.forEach(r=>r());await vi.waitFor(()=>expect(reusableSend(true,'rapid','x',[])).toBeUndefined());
   expect(new Set(ids).size).toBe(2);
  });
  it('persists an uncertain enqueue across renderer reload and retries the identical root epoch send ID and files',async()=>{
   const requests:any[]=[];const action=vi.fn(async(_sid:string,a:any)=>{if(a.kind==='identity')return{status:'identity',identity:{queueId:'original-root',sendEpoch:'original-epoch'}};requests.push(structuredClone(a));if(requests.length===1)throw Error('lost ack');return{status:'queued'};});
   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
   const outgoing={sessionId:'s',provider:'claude' as const,ptyText:'exact',content:'display',paths:['/tmp/image'],dispatch:vi.fn()};sendToClaudeCode(outgoing);
-  await vi.waitFor(()=>expect(requests).toHaveLength(1));expect(pendingQueueSend('s','exact',['/tmp/image'])?.payload.sendEpoch).toBe('original-epoch');
+  await vi.waitFor(()=>expect(requests).toHaveLength(1));expect(reusableSend(true,'s','exact',['/tmp/image'])?.request?.payload.sendEpoch).toBe('original-epoch');
   vi.resetModules();const reloaded=await import('../src/renderer/state/submit-outgoing');reloaded.sendToClaudeCode(outgoing);
   await vi.waitFor(()=>expect(requests).toHaveLength(2));expect(requests[1]).toEqual(requests[0]);expect(action.mock.calls.filter(([,a])=>a.kind==='identity')).toHaveLength(1);
-  await vi.waitFor(()=>expect(pendingQueueSend('s','exact',['/tmp/image'])).toBeUndefined());
+  await vi.waitFor(()=>expect(reusableSend(true,'s','exact',['/tmp/image'])).toBeUndefined());
  });
  it('a different message is not held back by an earlier unconfirmed one, which is then settled by asking the queue',async()=>{
   // A lost first answer must not make the phone refuse every other message.
@@ -60,11 +60,11 @@ describe('host queued Claude submission',()=>{
    enqueues.push(a);if(enqueues.length===1)throw Error('lost ack');return{status:'queued'};});
   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'first',content:'first',paths:[],dispatch:vi.fn()});
-  await vi.waitFor(()=>expect(pendingQueueSend('s','first',[])).toBeDefined());
+  await vi.waitFor(()=>expect(reusableSend(true,'s','first',[])).toBeDefined());
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'second',content:'second',paths:[],dispatch:vi.fn()});
   await vi.waitFor(()=>expect(enqueues.map(e=>e.payload.originalText)).toEqual(['first','second']));
   await vi.waitFor(()=>expect(lookups).toBe(1));
-  expect(pendingQueueSend('s','first',[])).toBeUndefined();     // the queue had it: forgotten, nothing restored
+  expect(reusableSend(true,'s','first',[])).toBeUndefined();     // the queue had it: forgotten, nothing restored
  });
  it('an earlier message the queue never got comes back to the empty message box, and only then is forgotten',async()=>{
   const action=vi.fn(async(_sid:string,a:any)=>{
@@ -74,16 +74,16 @@ describe('host queued Claude submission',()=>{
   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
   const { settleSavedQueueSends, RESTORE_UNSENT_EVENT }=await import('../src/renderer/state/submit-outgoing');
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'lost words',content:'lost words',paths:[],dispatch:vi.fn()});
-  await vi.waitFor(()=>expect(pendingQueueSend('s','lost words',[])).toBeDefined());
+  await vi.waitFor(()=>expect(reusableSend(true,'s','lost words',[])).toBeDefined());
   let boxEmpty=false;const restored:string[]=[];
   const listener=(e:Event)=>{const d=(e as CustomEvent).detail;if(!boxEmpty)return;restored.push(d.text);d.restored=true;};
   window.addEventListener(RESTORE_UNSENT_EVENT,listener);
   try{
    await settleSavedQueueSends();
-   expect(pendingQueueSend('s','lost words',[])).toBeDefined();  // box busy: kept, never lost
+   expect(reusableSend(true,'s','lost words',[])).toBeDefined();  // box busy: kept, never lost
    boxEmpty=true;await settleSavedQueueSends();
    expect(restored).toEqual(['lost words']);
-   expect(pendingQueueSend('s','lost words',[])).toBeUndefined();
+   expect(reusableSend(true,'s','lost words',[])).toBeUndefined();
   }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,listener);}
  });
  it('with no answer from the computer, a saved send is left exactly as it was',async()=>{
@@ -91,9 +91,9 @@ describe('host queued Claude submission',()=>{
   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
   const { settleSavedQueueSends }=await import('../src/renderer/state/submit-outgoing');
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'kept',content:'kept',paths:[],dispatch:vi.fn()});
-  await vi.waitFor(()=>expect(pendingQueueSend('s','kept',[])).toBeDefined());
+  await vi.waitFor(()=>expect(reusableSend(true,'s','kept',[])).toBeDefined());
   await settleSavedQueueSends();
-  expect(pendingQueueSend('s','kept',[])).toBeDefined();
+  expect(reusableSend(true,'s','kept',[])).toBeDefined();
  });
  it.each([
   ['a computer older than the lookup', { status: 'rejected', message: 'Invalid queue action.' }],
@@ -105,13 +105,13 @@ describe('host queued Claude submission',()=>{
   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
   const { settleSavedQueueSends, RESTORE_UNSENT_EVENT }=await import('../src/renderer/state/submit-outgoing');
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'maybe sent',content:'maybe sent',paths:[],dispatch:vi.fn()});
-  await vi.waitFor(()=>expect(pendingQueueSend('s','maybe sent',[])).toBeDefined());
+  await vi.waitFor(()=>expect(reusableSend(true,'s','maybe sent',[])).toBeDefined());
   const restored:string[]=[];const listener=(e:Event)=>{const d=(e as CustomEvent).detail;restored.push(d.text);d.restored=true;};
   window.addEventListener(RESTORE_UNSENT_EVENT,listener);
   try{
    await settleSavedQueueSends();
    expect(restored).toEqual([]);
-   expect(pendingQueueSend('s','maybe sent',[])).toBeDefined();
+   expect(reusableSend(true,'s','maybe sent',[])).toBeDefined();
   }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,listener);}
  });
  it('never falls back to CR or creates a pending transcript bubble after an uncertain enqueue',async()=>{
@@ -150,8 +150,8 @@ describe('host queued Claude submission',()=>{
   }finally{vi.useRealTimers();}
  });
  it('an unreadable saved send never blocks later messages in the conversation',async()=>{
-  window.localStorage.setItem('youcoded:pending-queue-send:s:broken','{not json');
-  window.localStorage.setItem('youcoded:pending-queue-send:s:odd',JSON.stringify({kind:'enqueue',queueId:'root'}));
+  window.localStorage.setItem('youcoded:unconfirmed-send:broken','{not json');
+  window.localStorage.setItem('youcoded:unconfirmed-send:odd',JSON.stringify({kind:'enqueue',queueId:'root'}));
   const action=vi.fn(async(_sid:string,a:any)=>a.kind==='identity'?{status:'identity',identity:{queueId:'root',sendEpoch:'epoch'}}:{status:'queued',identity:{queueId:'root',sendEpoch:'epoch'},itemId:'item',sendId:a.payload.sendId});
   (window as any).claude={session:{queue:{action},sendInput:vi.fn()}};
   sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'still works',content:'still works',paths:[],dispatch:vi.fn()});

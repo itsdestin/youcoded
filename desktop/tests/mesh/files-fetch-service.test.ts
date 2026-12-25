@@ -12,6 +12,7 @@ import { ccProjectSlug } from '../../src/main/slug-encoding';
 import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
 import { MeshProject } from '../../src/main/mesh/files/project';
 import { serviceWorld } from './service-world';
+import { liveStops } from '../../src/main/mesh/control/settings';
 import { tmp } from './helpers';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -67,6 +68,23 @@ describe('copy a chat\'s project through two real services', () => {
     await live(() => fs.existsSync(path.join(dest, 'later.txt')), 'a later edit on A reaches B');
     fs.writeFileSync(path.join(dest, 'back.txt'), 'edit on B\n');
     await live(() => fs.existsSync(path.join(folderA, 'back.txt')), 'an edit on B reaches A (two-way, no divergence)');
+  });
+
+  it('a stopped project is offered to a device without it like one never synced, and the press switches it on for the device that had it', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup();
+    await A.svc.shareFolder(folderA);
+    await A.svc.stopFolder(folderA, true);
+    expect(A.svc.projectShared(folderA)).toBe(false);
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    expect((await settle(B.svc.fetchProjectFacts(CHAT), 'the question')).ok).toBe(true);
+    await A.svc.reconcileSyncedProjects();
+    expect(A.svc.projectShared(folderA)).toBe(false);   // asking changes nothing
+    expect((await settle(B.svc.fetchProject(CHAT), 'the press')).ok).toBe(true);
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+    expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    await A.svc.reconcileSyncedProjects();
+    expect(A.svc.projectShared(folderA)).toBe(true);
   });
 
   it('removed, then moved by hand: Enable sync finds the folder by its mark and uses it, with no second copy', async () => {
@@ -137,7 +155,30 @@ describe('copy a chat\'s project through two real services', () => {
     expect([events.find((e) => e.type === 'failed'), B.svc.projectShared(dest)]).toEqual([undefined, true]);
     // stopped on every device: not listed
     await A.svc.stopFolder(folderA, true);
-    await live(async () => (await B.svc.otherProjects()).length === 0 && (await B.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).stopped === true, 'the stop reaches B');
+    await live(async () => (await B.svc.otherProjects()).length === 0 && liveStops(await B.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).length > 0, 'the stop reaches B');
+  });
+
+  it.each(['never had it', 'had it, then deleted the folder'])('a stopped project leaves the list on a device that %s, and comes back once it is on again', async (how) => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup();
+    await A.svc.shareFolder(folderA);
+    const rows = await settle(B.svc.otherProjects(), 'the list');
+    expect(rows).toHaveLength(1);
+    if (how !== 'never had it') {
+      const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+      await settle(B.svc.fetchProject(rows[0].chatId), 'the start');
+      await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+      const dest = await B.svc.localProjectFolder(folderA);
+      await B.svc.stopFolder(dest, true);
+      fs.rmSync(dest, { recursive: true, force: true });
+    } else await A.svc.stopFolder(folderA, true);
+    const stops = async () => liveStops(await B.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).length;
+    await live(async () => (await stops()) > 0 && (await B.svc.otherProjects()).length === 0, 'it leaves the list');
+    // A must have heard of the stop before its press can lift it
+    await live(async () => liveStops(await A.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).length > 0, 'A hears the stop');
+    await A.svc.reconcileSyncedProjects();
+    expect(await A.svc.syncAgain(folderA)).toBe(true);
+    await live(async () => (await B.svc.otherProjects()).length === 1, 'it is listed again');
   });
 
   it('a copy that fails for a project listed here but not running yet leaves it on the list (only what a request added is undone)', async () => {

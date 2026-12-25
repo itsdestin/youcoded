@@ -71,20 +71,22 @@ function Space({ need, free, where }: { need: number; free: number; where?: stri
 }
 
 /** The confirmation (Q-4 "one card"): where the project is, why it has to be copied, what stays behind, that it stays in sync, the room it needs, two stacked buttons. Only facts the engine reports. */
-export function CopyConfirmCard({ facts, busy, waiting, canCancel = false, error, onGo, onCancel, onRetry, where }: { /** the other device's name when the chat is being sent there */ where?: string; canCancel?: boolean; facts: MeshFetchFacts; busy: boolean; waiting: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
+export function CopyConfirmCard({ facts, busy, waiting, canCancel = false, error, onGo, onCancel, onRetry, where, holders, sizing = false, offHint }: { /** the sizes are not known yet: no size box, and nothing to press */ sizing?: boolean; /** why it cannot be pressed: the other device is off */ offHint?: string; /** the other device's name when the chat is being sent there */ where?: string; /** who has the files, when the caller knows better than the facts */ holders?: string[]; canCancel?: boolean; facts: MeshFetchFacts; busy: boolean; waiting: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
   // the size block above already says how much is free, once
   const f = error ? copyFailure(error.reason === 'not-enough-space' ? { ...error, freeBytes: undefined } : error, facts.holderName) : null;
   return (
     <OneJobCard actions={(<>
-      <Button variant="primary" onClick={onGo} disabled={busy || (!facts.enough && !facts.approx)}>{CW.go}</Button>
+      {(() => {
+        const go = <Button variant="primary" onClick={onGo} disabled={busy || sizing || !!offHint || (!facts.enough && !facts.approx)}>{CW.go}</Button>;
+        return offHint ? <Tooltip text={offHint} placement="bottom" anchorToParent>{go}</Tooltip> : go;
+      })()}
       <Button variant="secondary" onClick={onCancel} disabled={busy && !waiting && !canCancel}>{CW.cancel}</Button>
     </>)}>
       <OneJobText>
-        <p>{CW.missing(facts.holderName ?? CW.anotherDevice, where)} {CW.why(where ? `on ${where}` : undefined)}</p>
-        {facts.staysTotal > 0 && <p>{CW.stays(where ? facts.holderName ?? undefined : undefined)}</p>}
+        <p>{CW.missing(facts.name, holders ?? (facts.holderNames?.length ? facts.holderNames : [facts.holderName ?? CW.anotherDevice]), where)}</p>
         <p>{CW.after}</p>
       </OneJobText>
-      <Space need={facts.needBytes} free={facts.freeBytes} where={where} />
+      {!sizing && <Space need={facts.needBytes} free={facts.freeBytes} where={where} />}
       {waiting && <StatusStrip tone="busy">{stuckWords.downloading}</StatusStrip>}
       {/* WHY Try again on every notice here: the app's red notice always carries an action, and trying again (asking the engine once more) is the true one for a refusal this early */}
       {/* WHY not when the sizes are an estimate (U4): the engine does not refuse on an estimate, so neither does the card; the real size decides while copying */}
