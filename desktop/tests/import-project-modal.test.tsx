@@ -29,6 +29,7 @@ describe('the enable-sync window', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Move and sync' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Unable to turn on sync.');
     expect(onDone).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /^(Enable sync|Move and sync)$/ })).toBeNull();   // one button to go on with
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith('/h/YouCoded/Projects/p'));
     expect(importProject).toHaveBeenLastCalledWith('/h/YouCoded/Projects/p', 'p');

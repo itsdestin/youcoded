@@ -114,7 +114,7 @@ describe('copy a chat\'s project through two real services', () => {
     await live(async () => { await A.svc.reconcileSyncedProjects(); return !A.svc.projectShared(folderA); }, 'the holder lets it go');
   });
 
-  it.each(['pressed together', 'pressed after the first was heard', 'and then the other too'])('two devices turn a stopped project on, %s: one Cancel does not stop it for the other', async (how) => {
+  it.each(['pressed together', 'pressed after the first was heard', 'and then the other too', 'while the other is still in line'])('two devices turn a stopped project on, %s: one Cancel does not stop it for the other', async (how) => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
     const off = { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [], all: [] }) };
     const { A, B } = await setup({}, off, ['A', 'B', 'C']);
@@ -140,9 +140,16 @@ describe('copy a chat\'s project through two real services', () => {
     vi.spyOn(MeshProject.prototype, 'adoptWholeBundle').mockImplementation(async function (this: MeshProject, ...args) { held++; await gate; return adopt.apply(this, args); });
     const bJob = await settle(B.svc.fetchProject(CHAT), 'B\'s press');
     if (how === 'pressed after the first was heard') await live(async () => liveStops(await C.svc.settingsOf(key)).length === 0, 'C hears B switched it on');
+    // C's turn comes only after B has given up: its second look at the stops (the first is the press) is held until then
+    let cTurn = (): void => {};
+    if (how === 'while the other is still in line') {
+      const gateC = new Promise<void>((r) => { cTurn = r; }); let looks = 0;
+      const see = C.svc.stopsSeen.bind(C.svc);
+      vi.spyOn(C.svc, 'stopsSeen').mockImplementation(async (...a) => { if (++looks === 2) await gateC; return see(...a); });
+    }
     const cJob = await settle(C.svc.fetchProject(CHAT), 'C\'s press');
     if (!bJob.ok || !cJob.ok) throw new Error('not started');
-    await W.until(() => held === (how === 'and then the other too' ? 2 : 1), 'the files have arrived', 120_000);
+    await W.until(() => held >= (how === 'and then the other too' ? 2 : 1), 'the files have arrived', 120_000);
     await W.until(() => false, 'the two hear of each other', 2_000, 500).catch(() => undefined);
     B.svc.cancelFetch(bJob.job);
     if (how === 'and then the other too') C.svc.cancelFetch(cJob.job);
@@ -150,6 +157,7 @@ describe('copy a chat\'s project through two real services', () => {
     const ended = (d: 'B' | 'C') => events[d].find((e) => e.type === 'done' || e.type === 'failed');
     await W.until(() => !!ended('B'), 'B ends', 120_000);
     expect(ended('B')?.type).toBe('failed');
+    if (how === 'while the other is still in line') { await live(async () => liveStops(await C.svc.settingsOf(key)).length > 0, 'C hears B gave up'); cTurn(); }
     if (how === 'and then the other too') {
       await W.until(() => !!ended('C'), 'C ends', 120_000);
       await live(async () => liveStops(await A.svc.settingsOf(key)).length > 0, 'stopped again');

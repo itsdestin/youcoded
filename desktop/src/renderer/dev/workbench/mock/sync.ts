@@ -107,6 +107,11 @@ export function createSyncMocks(ctx: MockContext) {
         const held = st.spaces.find((x: { id: string }) => x.id === 'project:youcoded');
         return { ...st, enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x !== held && x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }] };
       }
+      // `waiting`: the other device is off and this one is waiting for it to join
+      if (syncSwitch === 'waiting') {
+        const held = st.spaces.find((x: { id: string }) => x.id === 'project:youcoded');
+        return { ...st, enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }], waiting: [{ folder: held!.root, device: 'Laptop' }] };
+      }
       // one project's other states, on the project shown first
       if (syncSwitch === 'notsynced') return { ...st, spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), recentEvents: events };
       if (syncSwitch === 'stopped') return { ...st, spaces: st.spaces.map((x: { id: string; state: string }) => (x.id === 'project:youcoded' ? { ...x, state: 'stopped' } : x)), recentEvents: events };
@@ -115,6 +120,12 @@ export function createSyncMocks(ctx: MockContext) {
       if (syncSwitch === 'oversize') return { ...st, recentEvents: events, oversize: [{ spaceId: 'personal', files: ['Conversations/claude/transcripts/youcoded-dev/84ee31a9.jsonl', 'Conversations/claude/transcripts/youcoded-dev/b4c2255f.jsonl'] }], oversizeLimitMb: 50 };
       return { ...st, recentEvents: events };
     };
+  }
+  // `&turnon=fail`: Enable sync on a stopped project fails to turn sync back on.
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('turnon') === 'fail') {
+    const answer = syncSpaces.status;
+    syncSpaces.status = async (q?: { sourcePath?: string }) => ({ ...(await answer()), staysPut: !!q?.sourcePath });
+    (syncSpaces as { importProject?: unknown }).importProject = async (sourcePath: string) => ({ ok: false, error: 'Unable to turn on sync.', path: sourcePath });
   }
   // The legacy rclone half. Hand-written because the catch-all's `[]` is truthy and `status.syncedCategories.length`
   // then crashes the whole app.

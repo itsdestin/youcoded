@@ -125,6 +125,30 @@ describe('a stopped project synced again', () => {
     expect(everAsked).toBe(false);
   }, 600_000);
 
+  it('one side changed and that device goes off: no question, it shows as waited for, and joins when it is back', async () => {
+    const { A, B, ra, rb, reboot } = await pair();
+    await stopBoth(A, B, ra, rb);
+    write(rb, 'new.txt', 'new on B\n');
+    let off = false;   // B has said what it has, and has done nothing about A's yet
+    const proto = MeshProject.prototype as unknown as { integrateLocked(...a: unknown[]): Promise<unknown> };
+    const real = proto.integrateLocked;
+    const spy = vi.spyOn(proto, 'integrateLocked').mockImplementation(async function (this: { root: string }, ...a: unknown[]) { return !off && this.root === fs.realpathSync(rb) ? { updated: false, copies: [] } : real.apply(this, a); });
+    await A.svc.syncAgain(ra);
+    await W.until(async () => { await look(B); return B.svc.projectShared(rb); }, 'B shares it', 60_000, 1000);
+    const asked = async () => (await A.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
+    await W.until(async () => { await B.svc.sharedProject(rb)?.pump(); await A.svc.sharedProject(ra)?.pump(); return Object.keys((await A.svc.sharedProject(ra)!.status()).peers).length > 0; }, 'A has heard of B', 60_000, 1000);
+    expect(A.svc.waitingProjects()).toEqual([]);   // B is on
+    await W.stop('B'); off = true;
+    let everAsked = false;
+    await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); everAsked ||= await asked(); return false; }, 'a long while', 60_000, 2000).catch(() => undefined);
+    expect(everAsked).toBe(false);
+    expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: 'B' }]);
+    spy.mockRestore();
+    const back = await reboot('B');
+    await W.until(async () => { await look(back); await A.svc.sharedProject(ra)?.pump(); await back.svc.sharedProject(rb)?.pump(); everAsked ||= await asked(); return fs.existsSync(path.join(ra, 'new.txt')); }, 'joined', 120_000, 500);
+    expect([everAsked, A.svc.waitingProjects()]).toEqual([false, []]);
+  }, 600_000);
+
   it('a press that fails to share leaves the project stopped', async () => {
     const { A, B, ra, rb } = await pair();
     await stopBoth(A, B, ra, rb);

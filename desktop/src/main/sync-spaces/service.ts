@@ -586,6 +586,7 @@ export async function syncSpacesStatus(asked?: { sourcePath: string; name: strin
     mesh: meshEntries(byName),
     // Shared with other devices and failing to save here, over and over.
     failing: deviceSync?.failing?.() ?? [],
+    waiting: deviceSync?.waiting?.() ?? [],
     // Removed projects and where their GitHub backup is (Backup & Sync lists them).
     removed: [...removedNames].sort().map((name) => ({
       name,
@@ -791,7 +792,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; waiting?(): Array<{ folder: string; device: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });

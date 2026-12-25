@@ -1696,8 +1696,8 @@ export class MeshProject {
       const take = since === 'join' ? await this.hist.joinKeeping(head!, tip) : tip;
       if (head && bases.length === 0 && this.state.rejoin) { /* joined against an empty base */ }
       else if (since === 'join') { /* joined keeping this device's files */ }
-      // this device changed nothing since the stop: the other one joins, and its joined version arrives next. No time limit: it is asked about here once the other says it is not joining either, or is off
-      else if (since === 'theirs' && this.theyWait.get(sender) !== head && (!this.o.online || this.o.online(sender))) { this.tellWaiting(sender, tip, head!); continue; }
+      // this device changed nothing since the stop: the other one joins, and its joined version arrives next. No time limit, and no question while the other is off: it is asked about only once the other says it is not joining either
+      else if (since === 'theirs' && this.theyWait.get(sender) !== head) { this.tellWaiting(sender, tip, head!); continue; }
       // WHY an unrelated tip is only a divergence while it is that device's CURRENT one (review S1, three devices): a device that rebuilt says hello with its brand-new root and then moves on to the joined history; marking the stale root diverged shut out every later tip of that device for good.
       // A device that says it is rebuilding right now is waited for the same way: it takes ours in first, and its next tip is related.
       else if (head && bases.length === 0 && this.waitsForRebuild(sender, tip)) continue;
@@ -2087,6 +2087,8 @@ export class MeshProject {
   /** Which tip of each device this one is not joining by itself, and which of ours each says the same of. In memory: a hello says it again. */
   private readonly waitingOn = new Map<string, string>();
   private readonly theyWait = new Map<string, string>();
+  /** The devices this one is waiting on that are off: nothing of theirs can arrive until they are back. */
+  waitingForOff(): string[] { return [...this.waitingOn.keys()].filter((p) => !this.state.diverged?.[p] && !!this.o.online && !this.o.online(p)); }
   private tellWaiting(peer: string, tip: string, head: string): void {
     if (this.waitingOn.get(peer) === tip) return;
     this.waitingOn.set(peer, tip);

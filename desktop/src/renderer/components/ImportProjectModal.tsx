@@ -72,19 +72,21 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
       if (r?.ok) {
         if (moveWarnings.current.length) { setDoneWarnings(moveWarnings.current); setDonePath(r.path); }
         else onDone(r.path);
-      } else if (r?.path) {
-        setFailed({ path: r.path, error: r.error });
+      } else if (r?.path || failed) {
+        // The box is the only way on once it shows, so a later refusal is said in it too.
+        setFailed({ path: r?.path ?? folder, error: r?.error ?? 'Unable to turn on sync.' });
       } else {
         setError(r?.error ?? 'Could not move the folder');
       }
     } catch (err: any) {
       if (cancelledRef.current) return;
-      setError(plainMessage(err));
+      if (failed) setFailed({ path: folder, error: plainMessage(err) });
+      else setError(plainMessage(err));
     } finally {
       inFlightRef.current = false;
       if (!cancelledRef.current) setBusy(false);
     }
-  }, [name, busy, folder, onDone]);
+  }, [name, busy, folder, failed, onDone]);
 
   // Shown only before the move.
   // WHY not for paired devices: their projects travel between them without GitHub sync, so the line would be false
@@ -115,9 +117,9 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
         </OneJobCard>
       ) : (
         <OneJobCard actions={<>
-          <Button onClick={() => void confirm()} disabled={busy || !name.trim() || staysPut === null}>
+          {!failed && <Button onClick={() => void confirm()} disabled={busy || !name.trim() || staysPut === null}>
             {staysPut ? 'Enable sync' : busy ? 'Moving…' : 'Move and sync'}
-          </Button>
+          </Button>}
           <Button variant="secondary" onClick={dismiss} disabled={busy}>Cancel</Button>
         </>}>
           <div>
