@@ -797,7 +797,9 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       tabHistory.push(`${i}: ${live().map((d) => `${d} tab=${app[d].tab} open=${app[d].open} wants=${app[d].wants} on=${online(d)}${app[d].wasStuck ? ' stuck' : ''}`).join(' | ')}`);
       told = null; exited = null;
       // (what an already-killed app throws on its way out is not a finding: it is about to be started again from its disk)
-      await step(s).catch((e: unknown) => { if (!dead.size || e instanceof Broken) throw e; }); await revive();
+      await step(s).catch((e: unknown) => { if (!dead.size || e instanceof Broken) throw e; }); const restarted = dead.size > 0; await revive();
+      // WHY: a computer just started again catches up on its own within a minute; checked sooner it only looks behind
+      if (restarted) await W.elapse(60_000);
       const quietNow = s.settle && await settle();
       if (!quietNow) await W.quiet();
       await revive();
