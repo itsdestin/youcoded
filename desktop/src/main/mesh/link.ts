@@ -348,6 +348,8 @@ export class Link {
   }
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean; /** something its sender repeats by itself: left out when this device's share is used up */ /** with `yields`: see keepForLater */ keep?: string; yields?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
+    // WHY asked before sealing: a message that has to wait is sealed again when its turn comes, and sealing thousands of waiting ones at every look froze the app for a quarter of a second at a time
+    if (a.yields && !this.budget.hasMessageRoom() && !(a.to && this.#o.carrier.directPeer?.(a.to.toString('hex')))) { if (a.keep) this.keepForLater(a.keep, a); return false; }
     try {
       const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, lane: 'live', resolve: () => {}, reject: () => {} });
       const secret = this.#o.secrets().get(gen) as Buffer;
