@@ -430,6 +430,38 @@ describe('a slow link to a computer that is there', () => {
     expect(await rawCall(w, p, 'native:send', { text: 'too late', attachments: [], sendId: 'late-2' })).toMatchObject({ reason: 'stale' });
   });
 
+  /** The running computer's upload folder: what arrived, whole. */
+  const folder = (w: Awaited<ReturnType<typeof setup>>) => {
+    const saved: { name: string; bytes: Buffer }[] = [];
+    (w.devs.host.chat as unknown as { saveUpload: unknown }).saveUpload = async (_p: unknown, _v: string, name: string, bytes: Buffer) => { saved.push({ name, bytes }); return { path: `/uploads/${name}` }; };
+    return saved;
+  };
+  /** A message with one file, as the window sends it: the file, then the words that name it. */
+  const withFile = async (w: Awaited<ReturnType<typeof setup>>, p: Awaited<ReturnType<typeof watch>>, bytes: Buffer) => {
+    const up = await answered(w, p.uploadFile('shot.png', bytes));
+    if (up.state !== 'sent') return up;
+    return answered(w, p.nativeSend('look', [up.path], 'f1'));
+  };
+  it.each([['one piece', 2_000], ['three pieces', 500_000]])('a message with a file of %s goes through a view that calls it offline, the file once', async (_n, size) => {
+    const { w, p } = await behind();
+    const saved = folder(w);
+    const bytes = Buffer.alloc(size, 7);
+    expect(await withFile(w, p, bytes)).toMatchObject({ state: 'sent' });
+    await w.clock.advance(60_000); await settle();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].bytes.equals(bytes)).toBe(true);
+    expect(sends(w)).toBe(1);
+  });
+
+  it('a file whose pieces name beats heard several seconds late is taken, once', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    const saved = folder(w);
+    for (let lag = 2_000; lag <= 12_000; lag += 2_000) { w.devs.watcher.lag = lag; await w.clock.advance(3_000); await settle(); }
+    expect(await withFile(w, p, Buffer.alloc(500_000, 3))).toMatchObject({ state: 'sent' });
+    expect(saved).toHaveLength(1);
+  });
+
   it('one that stays silent is given up on after a while, with the words kept', async () => {
     const w = await setup();
     const p = await watch(w);
