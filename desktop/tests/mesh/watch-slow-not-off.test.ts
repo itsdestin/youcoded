@@ -1,7 +1,7 @@
 // A watched chat on a slow link: heartbeats and the first picture arrive late while the other device is on (the relay says so, or it is sending us something).
 // It is never called offline then; the view stays loading until the picture or a beat arrives. A device that is neither is offline as before.
 import { describe, expect, it, vi } from 'vitest';
-import { K, parseBody, WatchClient } from '../../src/main/mesh/watch';
+import { K, WatchClient } from '../../src/main/mesh/watch';
 import { ManualClock } from './watch-world';
 
 vi.setConfig({ testTimeout: 60_000 });

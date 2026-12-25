@@ -26,7 +26,7 @@ describe('a move', () => {
   it('keeps asking the running device while it is sending, and gives up once it is silent', async () => {
     const asks: unknown[] = []; let sending = true;
     let done: { ok: boolean; reason?: string } | undefined;
-    void mover(() => sending, asks).move(HERE, 'claude-code:x', { check: true }).then((r) => { done = r as never; });
+    void mover(() => sending, asks).move(HERE, 'claude-code:x', true).then((r) => { done = r as never; });
     await new Promise((r) => setTimeout(r, 250));
     expect(done).toBeUndefined();
     sending = false;
