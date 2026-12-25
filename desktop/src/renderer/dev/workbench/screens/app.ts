@@ -21,7 +21,7 @@ export const APP: readonly ScreenEntry[] = [
   // The same over a native session's TodoWrite list.
   { name: 'dev/open-tasks#native', tags: ['dev'], mark: 'chat/open-tasks', params: { tasks: 'native' } },
   // The phone's start-up screens and notices (GatePractice.tsx, ToastPractice.tsx).
-  ...(['connecting', 'unreachable', 'tab', 'login'] as const).map((g) => ({
+  ...(['connecting', 'tailscale-off', 'unreachable', 'tab', 'login'] as const).map((g) => ({
     name: `dev/gate#${g}`, tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, params: { gate: g },
   })),
   // The browser page's password screen after the computer said no (GatePractice.tsx): too many wrong passwords, a refusal for another
@@ -34,6 +34,7 @@ export const APP: readonly ScreenEntry[] = [
   })),
   { name: 'dev/gate#login-expired', tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, params: { gate: 'login-expired' }, newIn: 'after' as const },
   { name: 'dev/gate#tailscale', tags: ['dev', 'narrow', 'error-state'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { gate: 'tailscale' }, waitMs: 3000, newIn: 'after' as const },
+  { name: 'dev/gate#slow', tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, params: { gate: 'connecting' }, waitMs: 4500 },
   ...(['lost', 'password'] as const).map((t) => ({
     name: `dev/toast#${t}`, tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { toast: t },
   })),

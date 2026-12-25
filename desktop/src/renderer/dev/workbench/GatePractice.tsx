@@ -11,9 +11,9 @@ import { TAILSCALE_ONLY_MESSAGE } from '../../../shared/cleartext-hosts';
 // answers are new or changed and no picture reached them): 'login-too-many' and 'login-refused' are a password typed and answered
 // with a refusal (the entry types it and presses Connect), 'login-expired' is a saved sign-in the computer timed out after 90 days.
 // 'tailscale': the Android app going back to a saved computer whose address is not a Tailscale one; it never connects and says why.
-type Gate = 'connecting' | 'unreachable' | 'tab' | 'login' | 'login-too-many' | 'login-refused' | 'login-expired' | 'tailscale';
+type Gate = 'connecting' | 'tailscale-off' | 'unreachable' | 'tab' | 'login' | 'login-too-many' | 'login-refused' | 'login-expired' | 'tailscale';
 const isLogin = (g: Gate) => g === 'login' || g.startsWith('login-');
-const GATES: readonly Gate[] = ['connecting', 'unreachable', 'tab', 'login', 'login-too-many', 'login-refused', 'login-expired', 'tailscale'];
+const GATES: readonly Gate[] = ['connecting', 'tailscale-off', 'unreachable', 'tab', 'login', 'login-too-many', 'login-refused', 'login-expired', 'tailscale'];
 
 /** What a refused sign-in rejects with in the real shim (remote-shim.ts signInError): the reason rides on `signInFailure`. */
 const refusal = (reason: string) => Object.assign(new Error('Authentication failed'), { signInFailure: { kind: 'refused', reason } });
@@ -30,6 +30,7 @@ function fakeShim(gate: Gate): RemoteGateShim {
     // The phone's own runtime "connects" at once, which is what the Android gate waits for before it tries its computer.
     onConnectionStateChange(cb) { if (gate !== 'tab' && !isLogin(gate)) setTimeout(() => cb('connected' as never), 0); },
     retryLocalBridge() {},
+    retryLocalBridgeNow() {},
     startSavedKeySignIn() { return false; },
     retrySavedKeyNow() {},
     stopSavedKeySignIn() {},
@@ -62,7 +63,7 @@ export default function GatePractice() {
       const host = next === 'tailscale' ? '192.168.1.20' : 'home-pc.example.invalid';
       rememberLastComputer(host, 7842);
       try {
-        (window as any).claude.android = { getPairedDevices: async () => ({ devices: [{ name: 'Home PC', host, port: 7842, password: 'practice' }] }) };
+        (window as any).claude.android = { tailscaleStatus: async () => ({ on: next !== 'tailscale-off' }), getPairedDevices: async () => ({ devices: [{ name: 'Home PC', host, port: 7842, password: 'practice' }] }) };
       } catch { /* the gate then finds no saved computer and the picture fails its mark check, loudly */ }
     }
     setGate(next);

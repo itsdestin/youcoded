@@ -33,6 +33,9 @@ export function noteDraftConversation(chatId: string, conversationId: string | u
   if (saved) writeRecoveryDraft(`composer:${chatId}`, { ...saved, conversation: conversationId });
 }
 
+/** The saved conversation behind an open chat, once known. */
+export const conversationOf = (chatId: string): string | undefined => conversations.get(chatId);
+
 /** A conversation was reopened as `chatId`: hand `move` every draft left under an earlier id of it. */
 export function bringBackDrafts(conversationId: string, chatId: string, move: (from: string, to: string) => void): void {
   noteDraftConversation(chatId, conversationId);

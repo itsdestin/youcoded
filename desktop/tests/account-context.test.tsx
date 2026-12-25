@@ -79,6 +79,7 @@ describe("AccountProvider", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("starts signed-out, then signs in once the device-code flow completes (pending poll, then complete)", async () => {
@@ -115,9 +116,11 @@ describe("AccountProvider", () => {
     it("deleteAccount success clears signedIn + user", async () => {
       const m = await mount({ deleteAccount: vi.fn().mockResolvedValue({ ok: true }) });
       expect(m.text("state")).toBe("in");
+      const phone = vi.fn(); vi.stubGlobal("YouCodedHost", { invoke: phone });
       await m.click("del");
       expect(m.text("state")).toBe("out");
       expect(m.text("user")).toBe("");
+      expect(phone.mock.calls.some((c) => c.includes("android:forget-last-chat"))).toBe(true);
     });
 
     // WHY: a pre-migration or 90-day-idle token leaves the client locally "signed in" while every call 401s; main clears the
@@ -138,10 +141,12 @@ describe("AccountProvider", () => {
 
     it("deleteAccount failure throws and leaves state unchanged (no optimistic clear)", async () => {
       const m = await mount({ deleteAccount: vi.fn().mockResolvedValue({ ok: false, message: "server error" }) });
+      const phone = vi.fn(); vi.stubGlobal("YouCodedHost", { invoke: phone });
       await m.click("del");
       expect(m.text("err")).toBe("server error");
       expect(m.text("state")).toBe("in");
       expect(m.text("user")).toBe("u");
+      expect(phone.mock.calls.some((c) => c.includes("android:forget-last-chat"))).toBe(false);
     });
   });
 

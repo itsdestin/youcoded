@@ -227,6 +227,7 @@ val buildBackend = tasks.register<Exec>("buildBackend") {
     val out = layout.buildDirectory.dir("backend").get().asFile
     val assetsOut = layout.buildDirectory.dir("backend-assets").get().asFile
     inputs.file(script)
+    inputs.file(file("runtime/bundle-backend.mjs"))
     inputs.file(file("runtime/preserve-npm-legal.py"))
     inputs.dir(File(repoRoot, "desktop/src/main"))
     inputs.dir(File(repoRoot, "desktop/src/shared"))
@@ -235,7 +236,6 @@ val buildBackend = tasks.register<Exec>("buildBackend") {
     inputs.dir(File(repoRoot, "desktop/src/renderer"))
     inputs.file(File(repoRoot, "desktop/package.json"))
     inputs.file(File(repoRoot, "desktop/scripts/install-hooks.js"))
-    inputs.file(File(repoRoot, "desktop/scripts/prune-renderer-tsc.mjs"))
     inputs.file(File(repoRoot, "desktop/tsconfig.json"))
     inputs.file(File(repoRoot, "desktop/package-lock.json"))
     outputs.dir(assetsOut)

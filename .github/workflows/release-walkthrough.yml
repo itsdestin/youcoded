@@ -3,12 +3,12 @@
 # Linux tests the nightly build; Windows and Mac install the real installers silently and walk the same steps.
 name: Release walk-through
 on:
-  # WHY (Destin, 2026-12-13): the full walk-through (~$0.13 to $0.21 per computer, three computers, $2 cap each) runs every night on its own, on the newest
-  # successful master builds, so a break shows up the morning after the change that caused it. 09:30 UTC is two hours after
-  # the nightly Desktop CI run (07:23) whose prepared app it tests (that artifact is kept for only one day). Schedules run
-  # only from the default branch, so this starts after merge; nothing below depends on a branch name.
+  # Linux every night, all three computers on Mondays (~$0.13 to $0.21 per computer, $2 cap each). 09:30 UTC is two hours
+  # after the nightly Desktop CI run (07:23) whose prepared app it tests (that artifact is kept for only one day). Mondays use
+  # the installers Desktop Test Build makes at 05:10. Schedules run only from the default branch.
   schedule:
-    - cron: '30 9 * * *'
+    - cron: '30 9 * * 0,2-6'
+    - cron: '30 9 * * 1'
   workflow_dispatch:
     inputs:
       run:
@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   # Which Windows/Mac installers to test. A manual run keeps its own input. A scheduled run takes the newest SUCCESSFUL
-  # master Desktop Test Build (those are started by hand, not nightly, and their installers are kept 7 days); with none
+  # master Desktop Test Build (one runs every Monday, others by hand; installers are kept 7 days); with none
   # in that window the jobs below fall back to the latest published release, exactly as a blank manual input does.
   pick:
     name: Pick the installers to test
@@ -87,6 +87,7 @@ jobs:
   windows:
     name: Windows — install, then walk-through
     needs: pick
+    if: github.event_name != 'schedule' || github.event.schedule == '30 9 * * 1'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -122,6 +123,7 @@ jobs:
   mac:
     name: Mac — install, then walk-through
     needs: pick
+    if: github.event_name != 'schedule' || github.event.schedule == '30 9 * * 1'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7

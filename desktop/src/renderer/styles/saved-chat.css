@@ -1,0 +1,10 @@
+/* The Android app's saved copy of the last chat (index.html, saved-chat/): over the app until the live chat is drawn. */
+#last-chat { position: fixed; inset: 0; z-index: 2147483000; background: var(--canvas); color: var(--fg); isolation: isolate; }
+/* Worked out again here: <html>'s own value never sees the copy's bar grow, and its notice would lie over the chat. */
+#last-chat { --bottom-chrome-total: calc(var(--bottom-chrome-height, 5rem) + var(--vvp-offset, 0px)); }
+#last-chat > .last-chat-page { height: 100%; }
+#last-chat .last-chat-page > div { animation: none; }
+/* The live box is see-through over a layer the app draws its words on; the copy has only the box. */
+#last-chat .input-bar-textarea { color: var(--fg); }
+#last-chat .jump-to-bottom { display: none; }
+.last-chat--leaving { opacity: 0; transition: opacity 120ms linear; pointer-events: none; }

@@ -40,10 +40,10 @@ class RuntimeInstaller(private val context: Context) {
     /** True when files/ already matches this build (the common, instant case). */
     fun isCurrent(): Boolean = stampFile.isFile && stampFile.readText() == stamp() && File(backend, "dist/main/headless/headless-main.js").isFile
 
-    /** Lay everything out. Safe to repeat: each step replaces what it owns. [progress] gets plain sentences. */
-    fun install(progress: (String) -> Unit) {
+    /** Lay everything out. Safe to repeat: each step replaces what it owns. [progress] gets 0..100. */
+    fun install(progress: (Int) -> Unit) {
         val startedAt = System.currentTimeMillis() // logged at the end: how long an update keeps the user on this screen
-        progress("Setting up YouCoded…")
+        progress(0)
         listOf(bin, lib, File(usr, "libexec/git-core"), etc, home, tmp, userData).forEach { it.mkdirs() }
 
         // Libraries and the loader: usr/lib/<soname> → native-lib folder.
@@ -63,27 +63,57 @@ class RuntimeInstaller(private val context: Context) {
         // git runs its own subcommands as git-core/git. (usr/bin/claude is the launcher, from binmap.)
         link(File(nativeLibDir, "libgit.so"), File(usr, "libexec/git-core/git"))
 
-        progress("Unpacking tools…")
         File(etc, "ssl/certs").mkdirs()
         copyAsset("runtime/ca-certificates.crt", File(etc, "ssl/certs/ca-certificates.crt"))
-        // Start share/ empty: two icu versions left by an update crash the backend.
-        clearDir(File(usr, "share"))
-        untarGz(context.assets.open("runtime/share.tgz"), File(usr, "share"))
-
         val staging = File(files, "backend.new")
-        installBackend(staging, progress)
-        // node-pty's native part is a library in the native-lib folder; Node loads it from the real path.
-        val ptyDir = File(staging, "node_modules/node-pty/build/Release").apply { mkdirs() }
-        File(nativeLibDir, "libptynode.so").copyTo(File(ptyDir, "pty.node"), overwrite = true)
-        backend.deleteRecursively()
+        // Two archives, two threads: nothing in one depends on the other, and the person waits for both.
+        inParallel(
+            {
+                // Start share/ empty: two icu versions left by an update crash the backend.
+                clearDir(File(usr, "share"))
+                untarGz(context.assets.open("runtime/share.tgz"), File(usr, "share"))
+            },
+            {
+                staging.deleteRecursively()
+                untarGz(context.assets.open("backend.tgz").counting(progress), staging, stopAt = "legal")
+                // node-pty's native part is a library in the native-lib folder; Node loads it from the real path.
+                val ptyDir = File(staging, "node_modules/node-pty/build/Release").apply { mkdirs() }
+                File(nativeLibDir, "libptynode.so").copyTo(File(ptyDir, "pty.node"), overwrite = true)
+            },
+        )
+        // Moved aside, not deleted: an older version's thousands of files take seconds to remove (removeLeftovers).
+        if (backend.exists() && !backend.renameTo(File(files, "$OLD_BACKEND${System.currentTimeMillis()}"))) backend.deleteRecursively()
         if (!staging.renameTo(backend)) throw IllegalStateException("Could not move the assistant into place.")
 
         stampFile.writeText(stamp())
         Log.i(TAG, "runtime laid out in ${System.currentTimeMillis() - startedAt} ms for ${stamp()}")
     }
 
-    /** Remove what a failed unpack left half-written. */
-    fun discardPartialInstall() { File(files, "backend.new").deleteRecursively() }
+    /** Remove what a failed unpack left half-written, and any replaced copy: the next try needs the room. */
+    fun discardPartialInstall() { File(files, "backend.new").deleteRecursively(); removeLeftovers() }
+
+    /** Delete the copies updates replaced. Slow, so it runs once the assistant is up. */
+    fun removeLeftovers() { files.listFiles { f -> f.name.startsWith(OLD_BACKEND) }?.forEach { it.deleteRecursively() } }
+
+    /** Reports how much of this archive has been read. available() is its whole size, before the first read. */
+    private fun InputStream.counting(progress: (Int) -> Unit): InputStream {
+        val total = available().coerceAtLeast(1)
+        return object : java.io.FilterInputStream(this) {
+            private var read = 0L
+            private var last = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { n ->
+                if (n > 0) read += n
+                val now = (read * 100 / total).toInt().coerceAtMost(100)
+                if (now != last) { last = now; progress(now) }
+            }
+        }
+    }
+
+    private fun inParallel(vararg jobs: () -> Unit) {
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        jobs.map { job -> kotlin.concurrent.thread { runCatching(job).onFailure { failures.add(it) } } }.forEach { it.join() }
+        failures.peek()?.let { throw it }
+    }
 
     /** The environment every backend process (and everything it starts) runs with. */
     fun environment(extra: Map<String, String>): Map<String, String> = buildMap {
@@ -143,76 +173,34 @@ class RuntimeInstaller(private val context: Context) {
         context.assets.open(name).use { input -> to.outputStream().use { input.copyTo(it) } }
     }
 
-    /**
-     * Unpacks backend.tgz. When ./.deps-stamp matches the installed copy, move its dependencies over and
-     * stop at the first dependency entry (build-backend.sh orders the archive).
-     */
-    private fun installBackend(staging: File, progress: (String) -> Unit) {
-        staging.deleteRecursively()
-        staging.mkdirs()
-        val root = staging.canonicalPath + File.separator
-        val keptStamp = File(backend, "node_modules/$DEPS_STAMP_FILE").takeIf { it.isFile }?.readText()?.trim()
-        TarArchiveInputStream(GZIPInputStream(context.assets.open("backend.tgz").buffered(1 shl 16), 1 shl 16)).use { tar ->
-            var entry = tar.nextEntry
-            val stamp = if (entry != null && entry.name.removePrefix("./") == ".deps-stamp") tar.readBytes().toString(Charsets.UTF_8).trim() else null
-            val reuse = stamp != null && stamp == keptStamp && File(backend, "node_modules").isDirectory && File(backend, "legal").isDirectory
-            progress(if (reuse) "Updating the assistant…" else "Unpacking the assistant…")
-            if (reuse) {
-                // The old copy moves into the new layout before anything is written; a crash now just means a full unpack next time.
-                if (!File(backend, "node_modules").renameTo(File(staging, "node_modules")) || !File(backend, "legal").renameTo(File(staging, "legal"))) {
-                    throw IllegalStateException("Could not keep the assistant's existing files.")
-                }
-            }
-            if (stamp != null) entry = tar.nextEntry
-            while (entry != null) {
-                val name = entry.name.removePrefix("./")
-                val isDeps = name == "node_modules" || name == "legal" || name.startsWith("node_modules/") || name.startsWith("legal/")
-                // The dependencies come last in the archive, so with a kept copy there is nothing more to read.
-                if (reuse && isDeps) break
-                extractEntry(tar, entry, File(staging, name), root, staging)
-                entry = tar.nextEntry
-            }
-            // Written only after a full unpack of the dependencies, so a half-written copy is never trusted.
-            if (!reuse && stamp != null) File(staging, "node_modules/$DEPS_STAMP_FILE").writeText(stamp)
-        }
-    }
-
-    private fun extractEntry(tar: TarArchiveInputStream, entry: org.apache.commons.compress.archivers.tar.TarArchiveEntry, out: File, root: String, dest: File) {
-        if (!out.canonicalPath.startsWith(root) && out.canonicalPath != dest.canonicalPath) return
-        when {
-            entry.isDirectory -> out.mkdirs()
-            entry.isSymbolicLink -> { out.parentFile?.mkdirs(); out.delete(); android.system.Os.symlink(entry.linkName, out.path) }
-            else -> {
-                out.parentFile?.mkdirs()
-                out.outputStream().buffered(1 shl 16).use { tar.copyTo(it, 1 shl 16) }
-                if (entry.mode and 0b001_001_001 != 0) out.setExecutable(true, false)
-            }
-        }
-    }
-
-    /** Extract a .tar.gz, keeping symlinks and the executable bit; refuses entries that escape [dest]. */
-    private fun untarGz(input: InputStream, dest: File) {
-        dest.mkdirs()
-        val root = dest.canonicalPath + File.separator
-        TarArchiveInputStream(GZIPInputStream(input.buffered())).use { tar ->
-            while (true) {
-                val entry = tar.nextEntry ?: break
-                val out = File(dest, entry.name)
-                if (!out.canonicalPath.startsWith(root) && out.canonicalPath != dest.canonicalPath) continue
-                when {
-                    entry.isDirectory -> out.mkdirs()
-                    entry.isSymbolicLink -> { out.parentFile?.mkdirs(); out.delete(); android.system.Os.symlink(entry.linkName, out.path) }
-                    else -> {
-                        out.parentFile?.mkdirs()
-                        out.outputStream().use { tar.copyTo(it) }
-                        if (entry.mode and 0b001_001_001 != 0) out.setExecutable(true, false)
+    companion object {
+        /**
+         * Extract a .tar.gz, keeping symlinks and the executable bit; refuses entries that escape [dest]. Reading ends at
+         * the top-level folder [stopAt] (the archive's last part).
+         */
+        fun untarGz(input: InputStream, dest: File, stopAt: String? = null) {
+            dest.mkdirs()
+            val root = dest.canonicalPath + File.separator
+            TarArchiveInputStream(GZIPInputStream(input.buffered(1 shl 16), 1 shl 16)).use { tar ->
+                while (true) {
+                    val entry = tar.nextEntry ?: break
+                    val name = entry.name.removePrefix("./")
+                    if (stopAt != null && name.substringBefore('/') == stopAt) break
+                    val out = File(dest, name)
+                    if (!out.canonicalPath.startsWith(root) && out.canonicalPath != dest.canonicalPath) continue
+                    when {
+                        entry.isDirectory -> out.mkdirs()
+                        entry.isSymbolicLink -> { out.parentFile?.mkdirs(); out.delete(); android.system.Os.symlink(entry.linkName, out.path) }
+                        else -> {
+                            out.parentFile?.mkdirs()
+                            out.outputStream().use { tar.copyTo(it, 1 shl 16) }
+                            if (entry.mode and 0b001_001_001 != 0) out.setExecutable(true, false)
+                        }
                     }
                 }
             }
         }
-    }
 
-    companion object {
         /** True when a start failed for lack of room: the system said so, or there is next to none left. */
         fun isOutOfSpace(error: Throwable?, usableBytes: Long): Boolean =
             usableBytes < 32L * 1024 * 1024 ||
@@ -226,7 +214,6 @@ class RuntimeInstaller(private val context: Context) {
         private fun versionKey(name: String): List<Int> = name.split('.').map { it.toIntOrNull() ?: 0 }
 
         private const val TAG = "RuntimeInstaller"
-        /** Inside the unpacked node_modules: the fingerprint of the dependencies it holds (see installBackend). */
-        private const val DEPS_STAMP_FILE = ".youcoded-deps-stamp"
+        private const val OLD_BACKEND = "backend.old-"
     }
 }

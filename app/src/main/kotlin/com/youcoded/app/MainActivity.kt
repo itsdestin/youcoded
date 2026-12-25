@@ -62,10 +62,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.youcoded.app.bridge.HostJsBridge
 import com.youcoded.app.runtime.BackendLog
 import com.youcoded.app.runtime.BackendService
 import com.youcoded.app.runtime.RuntimeInstaller
+import com.youcoded.app.runtime.SetupState
 import com.youcoded.app.runtime.openSystemScreen
 import com.youcoded.app.ui.AppWebView
 import com.youcoded.app.ui.BrandLoadingScreen
@@ -74,15 +77,18 @@ import com.youcoded.app.ui.QrScannerOverlay
 import com.youcoded.app.ui.theme.AppTheme
 
 /**
- * The one screen: a starting view, then the shared page. The backend does the work; this hosts the
- * page and what needs a screen (QR, mic prompt, file picker, back). The WebView survives configuration
- * changes; a backend restart reloads it with the new token.
+ * The one screen: the shared page, loaded at once while the backend starts beside it. The backend does the work; this
+ * hosts the page and what needs a screen (QR, mic prompt, file picker, back). The page survives configuration changes and
+ * backend restarts: it reconnects by itself.
  */
 class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     private var webView: WebView? = null
-    private var loadedToken: String? = null
-    /** The page has drawn something real (see Page). Until then the brand loading screen covers it. */
+    /** Setup was finished on this phone: until then the page itself shows a start failure, among setup's choices. */
+    private val setupDone = mutableStateOf(true)
+    /** The page asked for the failure screen (its details and bug report) while setup is unfinished. */
+    private val failureAsked = mutableStateOf(false)
+    /** The page has drawn something real (see Page). Until then the logo covers it. */
     private val pageReady = mutableStateOf(false)
     /** Raised when the page's process dies: Compose then builds a new WebView and loads it again. */
     private val pageGeneration = mutableIntStateOf(0)
@@ -136,25 +142,22 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         current = this
         openSessionFrom(intent)
         BackendService.start(applicationContext)
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        setupDone.value = SetupState.finished(RuntimeInstaller(applicationContext).home)
+        // Not over setup: the first thing a new person sees is setup itself (setupFinished asks).
+        if (setupDone.value) askForNotifications()
+        lifecycleScope.launch { BackendService.state.collect { host.backendChanged(HostJsBridge.backendJson(it)) } }
         setContent {
             AppTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val state by BackendService.state.collectAsStateWithLifecycle()
-                    val s0 = state
-                    // The assistant restarting under a loaded page reloads it: cover it and say so, rather than blink.
-                    LaunchedEffect(s0 is BackendService.State.Starting) {
-                        if (s0 is BackendService.State.Starting && loadedToken != null) pageReady.value = false
-                    }
-                    // The page loads UNDER the loading screen, which fades only on pageReady, so no half-drawn frames show.
-                    val covered = !pageReady.value && s0 !is BackendService.State.Failed
-                    if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        // One call for Ready and Starting: a call in each would swap the page's holder on every restart.
-                        when (val s = state) {
-                            is BackendService.State.Failed -> Failed(s.message, s.outOfSpace)
-                            else -> key(pageGeneration.intValue) { Page(s as? BackendService.State.Ready) }
+                    val failed = state as? BackendService.State.Failed
+                    if (failed == null) failureAsked.value = false
+                    val covered = !pageReady.value && (failed == null || !setupDone.value)
+                    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                        // The page stays under the failure screen, so a draft in it survives Try again.
+                        key(pageGeneration.intValue) { Page() }
+                        if (failed != null && (setupDone.value || failureAsked.value)) {
+                            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Failed(failed.message, failed.outOfSpace) }
                         }
                         showQr.value?.let { done ->
                             QrScannerOverlay(
@@ -165,7 +168,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                     }
                     // Outside the padded box: the brand screen fills the whole display, behind the status and navigation bars.
                     AnimatedVisibility(visible = covered, enter = EnterTransition.None, exit = fadeOut(tween(180))) {
-                        Starting(if (s0 is BackendService.State.Starting) s0.message else "Starting the assistant…")
+                        Cover()
                     }
                 }
             }
@@ -193,11 +196,11 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         }
     }
 
-    /** The page. Kept while the backend restarts (it reconnects by itself); reloaded when the token changes. */
+    /** The page. Loaded once, without waiting for the backend; it connects when the backend is up. */
     @Composable
-    private fun Page(ready: BackendService.State.Ready?) {
+    private fun Page() {
         AndroidView(modifier = Modifier.fillMaxSize(), factory = {
-            // After the failure screen the kept page still sits in its old holder, and Android refuses a second parent.
+            // A kept page may still sit in its old holder, and Android refuses a second parent.
             webView?.also { (it.parent as? android.view.ViewGroup)?.removeView(it) }
                 ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home, { cb ->
                     pendingFiles?.onReceiveValue(null)
@@ -206,7 +209,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                         pendingFiles?.onReceiveValue(null); pendingFiles = null
                         sayNoFilePicker()
                     }
-                }, ::withStorageAccess, ::replaceDeadPage).also { webView = it }
+                }, ::withStorageAccess, ::replaceDeadPage).also { webView = it; loadPage(it) }
         })
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
@@ -246,31 +249,32 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                     webView?.evaluateJavascript("window.__ycImeOffset&&window.__ycImeOffset($dp,true)", null)
                 }
         }
-        // Ask the page whether it is ready (it sets window.__ycBootReady once the app or a sign-in/trouble screen is up,
-        // App.tsx / remote-gate.tsx). Polled, not a bridge message: it is one boolean read every 150 ms only while the
-        // loading screen shows. Twenty seconds at most, so a page that never says so is never hidden for good.
-        LaunchedEffect(ready?.token) {
-            if (ready == null || pageReady.value) return@LaunchedEffect
+        // The page sets window.__ycBootReady once it has drawn something real (boot-ready.ts). Polled, not a bridge message:
+        // one boolean read, only while the logo shows. Twenty seconds at most, so a page that never says so is not hidden for good.
+        LaunchedEffect(Unit) {
             val started = System.currentTimeMillis()
             while (!pageReady.value) {
-                delay(150)
-                // The address check: after a restart the old page is still there, already "ready", until the new one loads.
-                webView?.evaluateJavascript("!!window.__ycBootReady && location.search.includes('bridgeToken=${ready.token}')") { if (it == "true") pageReady.value = true }
+                webView?.evaluateJavascript("!!window.__ycBootReady") { if (it == "true" && !pageReady.value) {
+                    pageReady.value = true
+                    android.util.Log.i("MainActivity", "page drawn ${System.currentTimeMillis() - started} ms after it was asked for")
+                } }
+                delay(30)
                 if (System.currentTimeMillis() - started > 20_000) pageReady.value = true
             }
         }
-        LaunchedEffect(ready?.token) {
-            if (ready != null && ready.token != loadedToken) {
-                loadedToken = ready.token
-                host.expectedToken = ready.token
-                AppWebView.backendPort = ready.port // WHY: the wall's loopback address is exempt from the router only on this exact port (task 20)
-                val view = webView
-                if (view != null) {
-                    // Saved look settings are per address: copy them from the old file:// page first. Always opens the
-                    // page, even if the copy fails.
-                    LegacyStorageMigration.prepare(applicationContext, view) { view.loadUrl(AppWebView.pageUrl(ready.port, ready.token)) }
-                }
-            }
+    }
+
+    private fun loadPage(view: WebView) {
+        host.expectedToken = BackendService.pageToken
+        val port = BuildConfig.BRIDGE_PORT
+        AppWebView.backendPort = port // the wall's loopback address is exempt from the router only on this exact port
+        // Saved look settings are per address: copy them from the old file:// page first. Always opens the page, even if the copy fails.
+        LegacyStorageMigration.prepare(applicationContext, view) { view.loadUrl(AppWebView.pageUrl(port, BackendService.pageToken, setup = !setupDone.value)) }
+    }
+
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -289,7 +293,6 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
         dead.destroy()
         if (webView !== dead) return true
         webView = null
-        loadedToken = null
         pageReady.value = false
         pageGeneration.intValue++
         return true
@@ -297,10 +300,10 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     private val pageRebuilds = com.youcoded.app.runtime.RebuildLimit()
 
-    /** The brand loading screen (ui/BrandLoading.kt). Dark status-bar icons while it shows, so they read on the lavender;
+    /** The logo over a page that has not drawn yet (ui/BrandLoading.kt). Dark status-bar icons while it shows, so they read on the lavender;
      *  the page sets its own once it loads, so the previous setting is put back when this screen goes. */
     @Composable
-    private fun Starting(message: String) {
+    private fun Cover() {
         val view = LocalView.current
         DisposableEffect(Unit) {
             val bars = WindowCompat.getInsetsController(window, view)
@@ -309,7 +312,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             bars.isAppearanceLightNavigationBars = true
             onDispose { bars.isAppearanceLightStatusBars = wasLight.first; bars.isAppearanceLightNavigationBars = wasLight.second }
         }
-        BrandLoadingScreen(message)
+        BrandLoadingScreen()
     }
 
     /** Start failure: a plain sentence claiming no cause, details folded, Try again and Report bug. */
@@ -385,6 +388,15 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     // --- HostJsBridge.Ui ---------------------------------------------------------------------------------
 
     override fun evaluate(js: String) { webView?.evaluateJavascript(js, null) }
+
+    override fun backendState() = HostJsBridge.backendJson(BackendService.state.value)
+    override fun retryBackend() = BackendService.start(applicationContext, restart = true)
+    override fun showStartFailure() { failureAsked.value = true }
+    override fun setupFinished() {
+        if (setupDone.value) return
+        setupDone.value = true
+        askForNotifications()
+    }
 
     override fun scanQr(done: (String?) -> Unit) {
         showQr.value?.invoke(null)

@@ -52,9 +52,10 @@ describe('Deliverables card in the bubble', () => {
       [send('send1', ['/p/report.md']), bash('bash1')],
     );
     const card = screen.getByTestId('deliverables-card');
-    // Nothing after it in the bubble; only the reply's copy button, which floats in the corner and takes no room.
-    expect(card.nextElementSibling?.matches('[data-reply-copy]')).toBe(true);
+    // Nothing after it in the bubble; only the keyboard's Read aloud button, which floats in the corner and takes no room.
+    expect(card.nextElementSibling?.matches('[data-read-reply]')).toBe(true);
     expect(card.nextElementSibling?.nextElementSibling).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy reply' })).toBeNull();
     expect(screen.queryByText(/Sent a file/)).toBeNull();        // no ToolCard was drawn for the call
     expect(screen.getByText(/perf\.mjs/)).toBeInTheDocument();  // the Bash card still renders
     expect(card.compareDocumentPosition(screen.getByText(/perf\.mjs/)) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();

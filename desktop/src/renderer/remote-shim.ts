@@ -35,10 +35,11 @@ import { NOT_CONNECTED } from './utils/notice-words';
 import { droppedByComputerNotice } from './saved-computer-notices';
 import { openTab } from './utils/open-tab';
 import { setThemeFilesBase } from './themes/theme-file-address';
-import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
+import { startsOnSetup } from './phone-backend';
+import { ANDROID_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
-import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
+import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink, forgetLastChat } from './android-local-bridge';
 import type { SharedFile, SharedIn } from './hooks/use-shared-into-app';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
@@ -1357,6 +1358,7 @@ function fallBackToLocalRuntime(reason: string): void {
   targetUrl = null;
   localStorage.removeItem('youcoded-remote-target');
   localStorage.removeItem('youcoded-remote-token');
+  forgetLastChat(true);
   forgetLastComputer();
   forgetConversationPhase();
   // Mode changes with capabilities, on the local runtime's auth:ok.
@@ -1550,6 +1552,7 @@ let localRetryTimer: ReturnType<typeof setTimeout> | null = null;
 export function retryLocalBridgeNow(): void {
   if (localRetryTimer) { clearTimeout(localRetryTimer); localRetryTimer = null; }
   localRetryCount = 0;
+  if (targetUrl || connectionState === 'connected' || connectionState === 'authenticating') return;
   connect('android-local', false).catch(() => retryLocalBridge());
 }
 
@@ -1592,6 +1595,9 @@ function disconnect(): void {
   }
 }
 
+/** Which connectToHost is current: two can be out to the same address. */
+let hostAttempt = 0;
+
 /** Connect to a remote desktop, disconnecting the current host. No Tailscale pre-check: the phone's backend
  * has no `tailscale` program, and an unreachable computer already fails the connect. */
 export async function connectToHost(host: string, port: number, password: string): Promise<void> {
@@ -1610,6 +1616,7 @@ export async function connectToHost(host: string, port: number, password: string
 
   // localStorage is written only after auth succeeds.
   targetUrl = `ws://${host}:${port}/ws`;
+  const attempt = ++hostAttempt;
   preservePlatform = true;
 
   try {
@@ -1627,6 +1634,8 @@ export async function connectToHost(host: string, port: number, password: string
         'queued messages on connectToHost failure fallback');
       pendingSendQueue = [];
     }
+    // Left for the phone, or tried again, meanwhile: that choice already connects, and its address must stand.
+    if (attempt !== hostAttempt) throw err;
     targetUrl = null;
     preservePlatform = false;
     localStorage.removeItem('youcoded-remote-target');
@@ -1637,6 +1646,7 @@ export async function connectToHost(host: string, port: number, password: string
 
 /** Leave the remote desktop and reconnect to the local bridge. */
 export async function disconnectFromHost(): Promise<void> {
+  hostAttempt++;
   const { setConnectionMode } = await import('./platform');
 
   disconnect();
@@ -1650,6 +1660,7 @@ export async function disconnectFromHost(): Promise<void> {
   // getWsUrl() falls back to localhost:9901.
   targetUrl = null;
   localStorage.removeItem('youcoded-remote-target');
+  forgetLastChat(true);
   // The person chose to leave: don't return at next launch.
   forgetLastComputer();
   preservePlatform = false;
@@ -1812,7 +1823,8 @@ export function installShim(): void {
   getIncognito: shared.getIncognito,
   setIncognito: shared.setIncognito,
     // Conservative until auth:ok says more.
-    capabilities: { ...REMOTE_SCREEN_CAPABILITIES },
+    // The Android app draws setup before its own assistant can say what it offers.
+    capabilities: { ...(startsOnSetup() ? ANDROID_LOCAL_CAPABILITIES : REMOTE_SCREEN_CAPABILITIES) },
     protocolVersion: 0,
     // Always null: the label describes the local dev instance.
     devLabel: null,
@@ -2424,7 +2436,7 @@ export function installShim(): void {
       status: () => invoke('chatgpt:status'),
       signIn: () => invoke('chatgpt:sign-in'),
       cancelSignIn: () => invoke('chatgpt:cancel-sign-in'),
-      signOut: () => invoke('chatgpt:sign-out'),
+      signOut: () => { forgetLastChat(true); return invoke('chatgpt:sign-out'); },
     },
     // The browser round-trip lives on the desktop: supported:false hides the button. Invokes exist for parity.
     openrouter: {
@@ -2444,7 +2456,7 @@ export function installShim(): void {
       ...shared.antigravity,
       signIn: () => invoke('antigravity:sign-in'),
       cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
-      signOut: () => invoke('antigravity:sign-out'),
+      signOut: () => { forgetLastChat(true); return invoke('antigravity:sign-out'); },
     },
     // The computer's probe: that is where sessions run.
     claudeCode: {

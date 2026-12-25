@@ -1,6 +1,9 @@
 name: Desktop Test Build
 
 on:
+  # Fresh installers of master for the Monday walk-through (release-walkthrough.yml); without them it would test the last release.
+  schedule:
+    - cron: '10 5 * * 1'
   workflow_dispatch:
     inputs:
       base:

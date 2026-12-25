@@ -33,14 +33,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Runs the desktop backend headless in Node: lays out programs, starts it with a fresh token, restarts
+ * Runs the desktop backend headless in Node: lays out programs, starts it with this run's token, restarts
  * it with backoff, and as a foreground service keeps it alive with the screen off.
  */
 class BackendService : Service() {
 
     sealed interface State {
-        data class Starting(val message: String) : State
-        data class Ready(val port: Int, val token: String) : State
+        /** [percent]: how far unpacking is, null when there is nothing to unpack. */
+        data class Starting(val percent: Int? = null) : State
+        data object Ready : State
         data class Failed(val message: String, val outOfSpace: Boolean = false) : State
     }
 
@@ -110,7 +111,7 @@ class BackendService : Service() {
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         setKeepAwake(false)
         scope.cancel()
-        _state.value = State.Starting("Stopped")
+        _state.value = State.Starting()
         super.onDestroy()
     }
 
@@ -119,16 +120,16 @@ class BackendService : Service() {
      * screen would never show.
      */
     private suspend fun runLoop(gen: Int) {
-        var pauseMs = 1_000L
-        var words = "Starting the assistant…"
+        // The first restart is immediate; one that keeps failing backs off, so it cannot drain the battery.
+        var pauseMs = 0L
         while (gen == generation) {
             val becameReady: Boolean
             try {
                 if (!installer.isCurrent()) installer.install { _state.value = State.Starting(it) }
                 writeResolvConf()
                 val started = System.currentTimeMillis()
-                becameReady = runBackendOnce(gen, words)
-                if (System.currentTimeMillis() - started > 60_000) pauseMs = 1_000L
+                becameReady = runBackendOnce(gen)
+                if (System.currentTimeMillis() - started > 60_000) pauseMs = 0L
             } catch (e: Exception) {
                 Log.e(TAG, "backend failed to start", e)
                 val full = RuntimeInstaller.isOutOfSpace(e, installer.files.usableSpace)
@@ -139,10 +140,9 @@ class BackendService : Service() {
             }
             if (gen != generation) return
             if (!becameReady) return // Failed is on screen; Retry starts a new generation
-            words = "Restarting the assistant…"
-            _state.value = State.Starting(words)
+            _state.value = State.Starting()
             delay(pauseMs)
-            pauseMs = (pauseMs * 2).coerceAtMost(30_000L)
+            pauseMs = (pauseMs * 2).coerceIn(1_000L, 30_000L)
         }
     }
 
@@ -152,13 +152,13 @@ class BackendService : Service() {
             .getOrNull().orEmpty()
 
     /** One run of the backend. True when it became ready before it exited. */
-    private fun runBackendOnce(gen: Int, words: String): Boolean {
-        _state.value = State.Starting(words)
+    private fun runBackendOnce(gen: Int): Boolean {
+        _state.value = State.Starting()
         // WHY: a new backend process assumes the app is off screen; forget what the old one was told so the first
         // status call resends "on screen" (otherwise finished sessions stay counted as done until the app is left and reopened).
         foregroundGate.reset()
         val port = BuildConfig.BRIDGE_PORT
-        val token = randomHex(32)
+        val token = pageToken
         val hostName = "youcoded-host-${packageName}"
         if (hostServer == null) hostServer = HostSocketServer(hostName, ::handleHostCall).also { it.start() }
 
@@ -174,7 +174,7 @@ class BackendService : Service() {
             // Where picked files are copied, so their cards can show the picture (attachment-read.ts).
             "YOUCODED_ATTACHMENTS_DIR" to attachmentRoot(this).path,
         ))
-        val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
+        val launchedAt = System.currentTimeMillis() // logged when ready: how long the page waits for it
         // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
         val key = SecretKeyStore.key(applicationContext) // null: left out of the line below
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
@@ -198,7 +198,8 @@ class BackendService : Service() {
                 if (line.startsWith("YOUCODED_HEADLESS_READY") && gen == generation) {
                     ready = true
                     Log.i(TAG, "backend ready in ${System.currentTimeMillis() - launchedAt} ms")
-                    _state.value = State.Ready(port, token)
+                    _state.value = State.Ready
+                    scope.launch { installer.removeLeftovers() }
                 }
             }
         }
@@ -345,8 +346,14 @@ class BackendService : Service() {
         private const val NOTIFICATION_ID = 1
         const val ACTION_RESTART = "com.youcoded.app.RESTART_BACKEND"
 
-        private val _state = MutableStateFlow<State>(State.Starting("Starting YouCoded…"))
+        private val _state = MutableStateFlow<State>(State.Starting())
         val state: StateFlow<State> = _state
+
+        /**
+         * The secret the page and the backend share: one per app process, made before either exists, so the page can load
+         * while the backend starts and keeps working when it restarts. Held in memory only.
+         */
+        val pageToken: String by lazy { randomHex(32) }
 
         fun start(context: Context, restart: Boolean = false) {
             val intent = Intent(context, BackendService::class.java)

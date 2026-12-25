@@ -1,6 +1,7 @@
 // "Am I signed in to my YouCoded account?" React context over window.claude.account.
 // The main process owns the token; it never crosses into the renderer.
 
+import { forgetLastChat } from '../android-local-bridge';
 import React, {
   createContext,
   useCallback,
@@ -192,6 +193,7 @@ export function AccountProvider({
     // Bump first so an in-flight sign-in poll can't flip back to signed-in.
     signInEpoch.current += 1;
     try {
+      forgetLastChat(true);
       await window.claude.account.signOut();
     } catch (err) {
       console.warn("account.signOut() failed; clearing local state anyway", err);
@@ -229,6 +231,7 @@ export function AccountProvider({
       await reloadFromStore();
       throw new Error(res.message ?? "couldn't delete account");
     }
+    forgetLastChat(true);
     setSignedIn(false);
     setUser(null);
   }, [reloadFromStore]);

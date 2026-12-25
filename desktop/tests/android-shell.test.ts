@@ -63,9 +63,9 @@ describe('Android builds tell the truth about themselves', () => {
 
   it('never hands Compose a page view that still has its old holder', () => {
     // Android throws "child already has a parent". Compose does not free the view when it drops a holder,
-    // and a second Page() call (one per assistant state) is a second holder.
+    // and a second Page() call is a second holder.
     const activity = read('app', 'src', 'main', 'kotlin', 'com', 'youcoded', 'app', 'MainActivity.kt');
-    expect(activity.match(/(?<!fun )\bPage\((?!\))/g)).toHaveLength(1);
+    expect(activity.match(/(?<!fun )\bPage\(/g)).toHaveLength(1);
     expect(activity).toMatch(/\(it\.parent as\? android\.view\.ViewGroup\)\?\.removeView\(it\)/);
   });
 });

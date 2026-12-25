@@ -4,24 +4,32 @@
 // imports it dynamically so the desktop bundle never evaluates it.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { markBootReady } from './boot-ready';
+import FirstRunView from './components/FirstRunView';
+import { askPhoneBackend } from './android-local-bridge';
+import { createPortal } from 'react-dom';
+import { ConnectionBand } from './components/ConnectionStrip';
+import { useVisualViewport } from './hooks/useVisualViewport';
+import { holdSending, leaveSavedChat, returnSentToBox, savedChatNoticeSlot, useSavedChatShown } from './saved-chat/saved-chat';
+import { drawsBeforeBackend, onPhoneBackend, phoneBackend, startsOnSetup } from './phone-backend';
 import { Button, ErrorState, FieldError, TextInput } from './components/ui';
 import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
+import { openTailscale, useTailscaleOff } from './hooks/useTailscaleOff';
 import { savedPasswordRefusedNotice, signInFailureText } from './saved-computer-notices';
 
 /** The shell of every pre-app screen: sign-in screens wear setup's brand look. */
-function GateShell({ children, loading = false }: { children: React.ReactNode; loading?: boolean }) {
+function GateShell({ children, loading = false, low = false }: { children: React.ReactNode; loading?: boolean; /** The phone app: sits where setup's choices do. */ low?: boolean }) {
   // A screen that asks something tells the Android app the page is ready, so its loading screen
   // gives way; a "connecting…" screen leaves it covering.
   useEffect(() => { if (!loading) markBootReady(); }, [loading]);
   return (
     <div className="brand-surface absolute inset-0">
       <div className="scroll-mask absolute inset-0 overflow-y-auto">
-        <div className="brand-stage">
+        <div className={`brand-stage${low ? ' brand-stage--phone' : ''}`}>
           <BrandWordmark size="clamp(40px, min(8vh, 14vw), 64px)" tagline="stack" />
-          <div className="flex flex-col items-center gap-4 w-full max-w-sm">{children}</div>
+          <div className="brand-stage-body flex flex-col items-center gap-4 w-full max-w-sm">{children}</div>
         </div>
       </div>
     </div>
@@ -54,6 +62,7 @@ export interface RemoteGateShim {
   connect(passwordOrToken: string, isToken?: boolean): Promise<string>;
   onConnectionStateChange(cb: (state: RemoteConnectionState) => void): void;
   retryLocalBridge(): void;
+  retryLocalBridgeNow(): void;
   startSavedKeySignIn(listener: (e: SavedKeySignInEvent) => void): boolean;
   retrySavedKeyNow(): void;
   stopSavedKeySignIn(): void;
@@ -178,7 +187,7 @@ function GateConnecting({ label }: { label: string }) {
 
 /** The saved key is signing in. No password box. Also the Android app returning to its last
 *  computer (`computerName` set; the way out is the phone). */
-function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerName, otherLabel = 'Enter password instead' }: {
+function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerName, tailscaleOff = false, slow = false, onOpenTailscale, otherLabel = 'Enter password instead' }: {
   /** 'paused': the computer is holding off password checks for a while. */
   trouble: Trouble | 'paused' | null;
   /** "Try now" was pressed and that attempt has not finished. */
@@ -187,14 +196,38 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
   onPassword: () => void;
   /** The saved computer's own name, when the Android app is going back to it. */
   computerName?: string;
+  /** Android only: the phone itself says Tailscale is off, so no attempt can succeed. */
+  tailscaleOff?: boolean;
+  /** Still trying after COMPUTER_SLOW_AFTER_MS: offer the way out before the attempt gives up. */
+  slow?: boolean;
+  onOpenTailscale?: () => void;
   otherLabel?: string;
 }) {
+  if (tailscaleOff) {
+    return (
+      <GateShell low={!!computerName}>
+        <GateCard heading="Tailscale is off on this phone" line={`Turn it on to reach ${computerName}. YouCoded connects by itself once it’s on.`} role="status">
+          <GateButton main onClick={onOpenTailscale}>Open Tailscale</GateButton>
+          <GateButton onClick={onPassword}>{otherLabel}</GateButton>
+        </GateCard>
+      </GateShell>
+    );
+  }
+  if (!trouble && slow) {
+    return (
+      <GateShell low={!!computerName}>
+        <GateCard heading={`Still trying to reach ${computerName}…`} line="Check that it’s on, YouCoded is open, and Tailscale is on there too." role="status">
+          <GateButton onClick={onPassword}>{otherLabel}</GateButton>
+        </GateCard>
+      </GateShell>
+    );
+  }
   if (!trouble) return <GateConnecting label={computerName ? `Connecting to ${computerName}…` : 'Connecting to your computer…'} />;
   const heading = attempting ? 'Trying to connect…'
     : trouble === 'paused' ? `${computerName} isn’t taking sign-ins right now`
       : computerName ? `Can't reach ${computerName}` : signInFailureText({ kind: trouble }).replace(/\.$/, '');
   return (
-    <GateShell>
+    <GateShell low={!!computerName}>
       <GateCard heading={heading} line="It keeps trying by itself every few seconds." role="status">
         <GateButton main onClick={onTryNow} disabled={attempting}>Try again</GateButton>
         {/* The saved key is kept: a reload tries it once more. */}
@@ -209,6 +242,9 @@ interface SavedComputer { name: string; host: string; port: number; password: st
 
 /** Retry delays by attempt; the last repeats. */
 const COMPUTER_RETRY_MS = [5_000, 10_000, 20_000, 30_000];
+const COMPUTER_SLOW_AFTER_MS = 4_000;
+/** Longer than the app's own limit (SavedChatHandOver). */
+const APP_NEVER_CAME_MS = 25_000;
 
 /** The last-used computer if still listed. Never throws. */
 async function findLastComputer(): Promise<SavedComputer | null> {
@@ -246,10 +282,27 @@ function BootSpinner({ label }: { label: string }) {
   );
 }
 
+/** The Android app before setup is finished: setup itself, drawn while the assistant starts. App draws it again once
+ *  connected, and carries on from here (components/first-run/early-setup.ts). */
+function SetupFirst() {
+  useEffect(() => markBootReady(), []);
+  return <div className="h-screen flex flex-col bg-canvas"><FirstRunView beforeBackend onComplete={() => {}} /></div>;
+}
+
 /** `pending` until the shim has loaded; then whether a saved key is being tried, and how it went. */
 type SavedKey = 'pending' | 'none' | 'connecting' | Trouble;
 
 /** Owns connection state before the app exists. Once connected the app stays through drops. */
+/** The saved copy of the last chat stands in for this screen: what the screen would say goes above its message box. */
+function SavedChatGate({ trouble, ownBackend, onUsePhoneOnly }: { trouble: boolean; ownBackend: boolean; onUsePhoneOnly?: () => void }) {
+  useVisualViewport();
+  // The phone's own assistant only starts slowly: a sent message still goes by itself.
+  const stuck = trouble && !ownBackend;
+  useEffect(() => { holdSending(stuck); if (stuck) returnSentToBox(); }, [stuck]);
+  const slot = savedChatNoticeSlot();
+  return slot ? createPortal(<ConnectionBand empty={false} ownBackend={ownBackend} noDraft={ownBackend} conversationStatus={trouble ? 'reconnecting' : undefined} onUsePhoneOnly={onUsePhoneOnly} />, slot) : null;
+}
+
 export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   isAndroid: boolean;
   loadShim: () => Promise<RemoteGateShim>;
@@ -267,7 +320,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   const [slow, setSlow] = useState(false);
   // Android only: returning to the last computer. The app waits for the answer, or it would
   // show the phone's own conversations and could send a message to the wrong place.
-  const [resume, setResume] = useState<'pending' | 'none' | SavedComputer>(isAndroid ? 'pending' : 'none');
+  const [resume, setResume] = useState<'pending' | 'none' | SavedComputer>(isAndroid && !startsOnSetup() ? 'pending' : 'none');
   const [computerTrouble, setComputerTrouble] = useState<'unreachable' | 'paused' | null>(null);
   const [computerAttempting, setComputerAttempting] = useState(false);
   const computerRetry = useRef<{ timer: ReturnType<typeof setTimeout> | null; n: number; cancelled: boolean }>({ timer: null, n: 0, cancelled: false });
@@ -314,13 +367,44 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     const { forgetLastComputer } = await import('./last-computer');
     forgetLastComputer();
     setResume('none');
-  }, []);
+    // Lets go of an attempt still waiting on the computer, which would hold the phone's own connection back until it gave up.
+    await shim?.disconnectFromHost().catch(() => { /* benign: the phone's assistant is not up yet, and the shim keeps trying */ });
+  }, [shim]);
 
   useEffect(() => () => { const t = computerRetry.current.timer; if (t) clearTimeout(t); }, []);
 
-  // The phone's own runtime answered: is there a computer to go back to?
+  const returning = typeof resume === 'object' ? resume : null;
+  const tailscaleOff = useTailscaleOff(!!returning && !!shim, () => {
+    if (!returning || !shim) return;
+    setComputerTrouble(null);
+    void tryComputer(shim, returning);
+  });
+  const [computerSlow, setComputerSlow] = useState(false);
   useEffect(() => {
-    if (!isAndroid || !shim || !connected || resume !== 'pending') return;
+    if (!returning || tailscaleOff) { setComputerSlow(false); return; }
+    const timer = setTimeout(() => setComputerSlow(true), COMPUTER_SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [returning, tailscaleOff]);
+
+  const savedChat = useSavedChatShown();
+  const [phoneSlow, setPhoneSlow] = useState(false);
+  useEffect(() => {
+    if (!savedChat || connected || returning) { setPhoneSlow(false); return; }
+    const timer = setTimeout(() => setPhoneSlow(true), COMPUTER_SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [savedChat, connected, returning]);
+
+  // The app under the copy lifts it. One that broke, or never got that far, must not stay hidden behind a picture.
+  const appShown = (connected || hasConnectedOnce) && resume === 'none';
+  useEffect(() => {
+    if (!savedChat || !appShown) return undefined;
+    const timer = setTimeout(leaveSavedChat, APP_NEVER_CAME_MS);
+    return () => clearTimeout(timer);
+  }, [savedChat, appShown]);
+
+  // Is there a computer to go back to? The Android app itself knows, so this does not wait for the phone's assistant.
+  useEffect(() => {
+    if (!isAndroid || !shim || !(connected || drawsBeforeBackend()) || resume !== 'pending') return;
     void findLastComputer().then((c) => {
       if (!c) { setResume('none'); return; }
       setResume(c);
@@ -351,12 +435,19 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         setNotice(reason === 'replaced' ? OTHER_TAB_NOTICE : reason === 'unsupported-version' ? OLD_PAGE_NOTICE : reason === 'expired' ? DEVICE_EXPIRED_NOTICE : KEY_REFUSALS.has(reason) ? KEY_REFUSED_NOTICE : null);
       });
       setShim(s);
-      // Android: the local bridge may not be listening yet; retry with backoff.
+      // The phone's own assistant. The Android app says when it is up, so nothing knocks before that; it says so again
+      // after every restart, and the page then connects at once instead of on its next try.
       if (isAndroid) {
-        s.connect('android-local', false).catch((err) => {
-          console.error('Android auto-connect failed:', err);
-          s.retryLocalBridge();
-        });
+        if (drawsBeforeBackend()) {
+          const connectWhenReady = () => { if (phoneBackend().state === 'ready') s.retryLocalBridgeNow(); };
+          onPhoneBackend(connectWhenReady);
+          askPhoneBackend();
+        } else {
+          s.connect('android-local', false).catch((err) => {
+            console.error('Android auto-connect failed:', err);
+            s.retryLocalBridge();
+          });
+        }
         setSavedKey('none');
         return;
       }
@@ -370,6 +461,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     }).catch((err) => {
       // A shim that failed to load would leave "Loading YouCoded" for good.
       console.error('[remote-gate] could not start the page', err);
+      leaveSavedChat();
       setLoadFailed(true);
     });
     // Once per page: the shim is a module singleton.
@@ -381,6 +473,11 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
     await shim.connect(password);
   }, [shim]);
 
+  if (savedChat && !loadFailed && !appShown) {
+    const toComputer = typeof resume === 'object';
+    return <SavedChatGate ownBackend={!toComputer} trouble={toComputer ? tailscaleOff || computerSlow || !!computerTrouble : phoneSlow} onUsePhoneOnly={toComputer ? () => { leaveSavedChat(); void choosePhoneOnly(); } : undefined} />;
+  }
+
   // Android: going back to the last computer, before the app shows anything.
   if (isAndroid && shim && typeof resume === 'object') {
     return (
@@ -388,6 +485,9 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         trouble={computerTrouble}
         attempting={computerAttempting && !!computerTrouble}
         computerName={resume.name}
+        tailscaleOff={tailscaleOff}
+        slow={computerSlow}
+        onOpenTailscale={openTailscale}
         otherLabel="Use this phone only"
         onTryNow={() => { void tryComputer(shim, resume); }}
         onPassword={() => { void choosePhoneOnly(); }}
@@ -412,6 +512,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
       </div>
     );
   }
+  if (isAndroid && shim && startsOnSetup()) return <SetupFirst />;
   if (!shim || savedKey === 'pending') return <BootSpinner label="Loading YouCoded" />;
 
   // Android never shows the password screen. Do not mount App before auth completes: calls made
