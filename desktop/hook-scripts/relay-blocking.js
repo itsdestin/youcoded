@@ -8,10 +8,10 @@ const net = require('net');
 // WHY no shared-name fallback: no private socket name means do nothing (full reason in relay.js).
 const PIPE_NAME = process.env.CLAUDE_DESKTOP_PIPE;
 if (!PIPE_NAME) process.exit(0);
-// 2h30m: longer than the app's 2h hold (hook-relay.ts APP_HOLD_MS), shorter than the settings.json
-// hook timeout (10800s), which if it fired would give no decision and leave questions waiting forever.
+// 21d30m: longer than the app's 21d hold (hook-relay.ts APP_HOLD_MS), shorter than the settings.json
+// hook timeout (1818000s), which if it fired would give no decision and leave questions waiting forever.
 // Keep them unequal. Pinned by permission-timeout-margins.test.ts.
-const TIMEOUT_MS = parseInt(process.env.CLAUDE_RELAY_TIMEOUT || '9000000', 10);
+const TIMEOUT_MS = parseInt(process.env.CLAUDE_RELAY_TIMEOUT || '1816200000', 10);
 
 let input = '';
 process.stdin.setEncoding('utf8');

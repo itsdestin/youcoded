@@ -134,7 +134,7 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
     }, stats);
   }
 
-  // 3h, above the relay's 2h30m: Claude Code's timeout kills a hook with no decision.
+  // 21d1h, above the relay's 21d30m: Claude Code's timeout kills a hook with no decision.
   // Pinned by tests/permission-timeout-margins.test.ts.
   if (!settings.hooks['PermissionRequest']) {
     settings.hooks['PermissionRequest'] = [];
@@ -145,7 +145,7 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
 
   upsert(settings.hooks['PermissionRequest'], isAppBlockingRelay, {
     matcher: '',
-    hooks: [{ type: 'command', command: expectedBlockingCmd, timeout: 10800 }],
+    hooks: [{ type: 'command', command: expectedBlockingCmd, timeout: 1818000 }],
   }, stats);
 
   // --- Auto-titling hook ---

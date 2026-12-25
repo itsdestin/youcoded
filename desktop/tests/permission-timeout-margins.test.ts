@@ -23,16 +23,16 @@ const desktopCcSeconds = () => literal('desktop/scripts/install-hooks.js', /comm
 const desktopHold = () => literal('desktop/src/main/hook-relay.ts', /APP_HOLD_MS = ([\d_]+)/);
 
 describe('permission-ask timeout tiers', () => {
-  it('the app hold is 2h', () => {
-    expect(desktopHold()).toBe(7_200_000);
+  it('the app hold is three weeks', () => {
+    expect(desktopHold()).toBe(21 * 86_400_000);
   });
 
-  it('the relay backstop is 2h30m', () => {
-    expect(desktopRelay()).toBe(9_000_000);
+  it('the relay backstop is 30 minutes later', () => {
+    expect(desktopRelay()).toBe(21 * 86_400_000 + 30 * 60_000);
   });
 
-  it("Claude Code's hook timeout is 3h", () => {
-    expect(desktopCcSeconds()).toBe(10_800);
+  it("Claude Code's hook timeout is an hour later than the hold", () => {
+    expect(desktopCcSeconds()).toBe(21 * 86_400 + 3_600);
   });
 
   it('each clock fires strictly before the next, with a real margin', () => {

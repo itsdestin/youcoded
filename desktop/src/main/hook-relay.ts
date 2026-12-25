@@ -62,10 +62,10 @@ export class HookOwnerGate {
   }
 }
 
-// Ask timeouts, keep the margins: app hold 2h < relay backstop 2h30m < Claude Code hook
-// timeout 3h. If CC's fires first there is NO decision and AskUserQuestion waits forever.
+// Ask timeouts, keep the margins: app hold 21d < relay backstop 21d30m < Claude Code hook timeout 21d1h, all under
+// setTimeout's 2^31 ms. If CC's fires first there is NO decision and AskUserQuestion waits forever.
 // Pinned by tests/permission-timeout-margins.test.ts. Machine sleep stretches the hold.
-const APP_HOLD_MS = 7_200_000;
+const APP_HOLD_MS = 1_814_400_000;
 
 /** Why a held ask ended without a user decision (rides as payload._reason). */
 type PermissionExpiryReason = 'app-timeout' | 'hook-closed';
@@ -115,13 +115,15 @@ export class HookRelay extends EventEmitter {
   private armHold(requestId: string, sessionId: string): void {
     this.holdTimers.set(requestId, setTimeout(() => {
       this.holdTimers.delete(requestId);
-      const hours = Math.round(this.holdMs / 3_600_000);
+      const days = this.holdMs >= 172_800_000;
+      const span = Math.round(this.holdMs / (days ? 86_400_000 : 3_600_000));
+      const unit = `${days ? 'day' : 'hour'}${span === 1 ? '' : 's'}`;
       // The nested { decision } shape is required by relay-blocking.js. The model reads
       // the message verbatim.
       const delivered = this.respond(requestId, {
         decision: {
           behavior: 'deny',
-          message: `YouCoded auto-denied this request after ${hours} hour${hours === 1 ? '' : 's'} with no response — ask again if it is still needed.`,
+          message: `YouCoded auto-denied this request after ${span} ${unit} with no response — ask again if it is still needed.`,
         },
       });
       // respond() removes the entry before 'close', so app endings emit their own reason —

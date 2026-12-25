@@ -393,7 +393,7 @@ export function permissionCases(state: ChatState, action: ChatAction, next: Chat
           break;
         }
         if (heldHere && action.reason === 'app-timeout') {
-          // The app's own 2h hold answered with a deny.
+          // The app's own three-week hold answered with a deny.
           toolCalls.set(id, {
             ...tool,
             status: 'failed',
