@@ -17,7 +17,7 @@ import { isHiddenPath } from '../hidden-files';
 import { ActiveArtifactView } from '../../artifact-views/ActiveArtifactView';
 import type { ActiveArtifactHandle, CommentsHeaderState } from '../../artifact-views/ActiveArtifactView';
 import { useArtifactContent } from '../../artifact-views/useArtifactContent';
-import { useUnsavedGuard } from '../../artifact-views/UnsavedChangesDialog';
+import { UnsavedChangesDialog, useUnsavedGuard } from '../../artifact-views/UnsavedChangesDialog';
 import { ArtifactThumbnail } from '../../ArtifactThumbnail';
 import { fileTypeGroup, fileTypeLabel } from '../../../../shared/artifacts/categorization';
 import type { FileTypeGroup } from '../../../../shared/artifacts/categorization';
@@ -34,6 +34,7 @@ import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { usePhoneLayout } from '../../../hooks/use-phone-layout';
 import { PhoneFilePage } from '../PhoneFilePage';
 import { officeFileFor } from '../../office/office-files';
+import { discardOffice } from '../../office/office-store';
 import { Button } from '../../ui';
 
 // Internal files are relative to the project.
@@ -1170,6 +1171,8 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
   // A paired phone, never a narrow window of the computer's own app: its editor lacks what the phone's bar asks for.
   const phoneNow = usePhoneLayout() && isRemoteMode();
   const [leaving, setLeaving] = useState(false);
+  const [askLeave, setAskLeave] = useState(false);
+  const leaveWanted = useRef(false);
   // Held while editing: turning the phone would swap the page, and the open editor with it.
   const layout = useRef(phoneNow);
   if (!editState.editing && !leaving) layout.current = phoneNow;
@@ -1220,10 +1223,22 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
     const { editing } = editState;
     // An Office file saves on the way out and stays if that fails; other files ask, as everywhere.
     const back = () => {
+      if (!editing || !editState.autosaves) { handleClose(); return; }
       // Again while it still saves (the computer is out of reach): ask whether to leave without the last changes.
-      if (editing && editState.autosaves) { if (saving) guardUnsaved(leave, true); else { setLeaving(true); void save().then((ok) => { if (ok) handleClose(); else setLeaving(false); }); } return; }
-      handleClose();
+      if (leaving) { setAskLeave(true); return; }
+      leaveWanted.current = true;
+      setLeaving(true);
+      void save().then((ok) => { if (ok && leaveWanted.current) leave(); else setLeaving(false); });
     };
+    const leaveDialog = askLeave && (
+      <UnsavedChangesDialog
+        fileName={filename}
+        // A save is under way already and leaves by itself; one that failed meanwhile is asked for again.
+        onSave={() => { setAskLeave(false); if (!leaving) back(); }}
+        onDiscard={() => { setAskLeave(false); leaveWanted.current = false; discardOffice(absPath); viewRef.current?.cancelEdit(); leave(); }}
+        onCancel={() => { setAskLeave(false); leaveWanted.current = false; setLeaving(false); }}
+      />
+    );
     return (
       <PhoneFilePage
         title={filename}
@@ -1266,6 +1281,7 @@ function ArtifactDetail({ artifact, project, artifactDispatch: dispatch, initial
         )}
       >
         {unsavedDialog}
+        {leaveDialog}
         <div className={`h-full min-h-0 ${leaving && !editing ? 'invisible' : ''}`}>{viewer}</div>
       </PhoneFilePage>
     );

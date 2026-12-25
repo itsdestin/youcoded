@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,7 @@ vi.mock('../../src/main/logger', () => ({ log: vi.fn() }));
 
 import { createOfficeCommands, drainSession } from '../../src/main/office/office-commands';
 import { keepPhoneRecordsIn } from '../../src/main/office/office-phone-record';
-import { keepRecoveryIn, resetRecoveryForTests } from '../../src/main/office/office-recovery';
+import { keepRecoveryIn, offerRecovery, resetRecoveryForTests } from '../../src/main/office/office-recovery';
 import { createSessions } from '../../src/main/office/office-sessions';
 import { FORMAT } from '../../src/main/office/x2t';
 
@@ -107,6 +107,19 @@ describe('a phone whose session ended while its editor was open', () => {
     expect(await text('Plan.docx')).toBe('newer work');
     await sessions.close(s.token);
     expect(await readdir(journals)).toEqual([]);
+  });
+
+  it('offers, and never replays by itself, typing done after its version went into a copy', async () => {
+    const s = await sessions.open(file, -1);
+    await run(s.token, 'open_file', {});
+    await run(s.token, 'recovery_begin', { docType: 'word' });
+    await run(s.token, 'save_changes', { changes: ['a'], deleteIndex: null });
+    await writeFile(file, 'newer work');
+    await run(s.token, 'write_editor_bin', { data: b64('phone words') });
+    await run(s.token, 'save_file', {});
+    await run(s.token, 'save_changes', { changes: ['b'], deleteIndex: null });
+    await sessions.close(s.token);
+    expect(await offerRecovery(await realpath(file))).toBe(true);
   });
 
   it('keeps the unsaved typing another editor left behind', async () => {

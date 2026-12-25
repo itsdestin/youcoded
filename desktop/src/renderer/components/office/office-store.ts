@@ -139,6 +139,11 @@ export function flushOffice(path: string): Promise<FlushResult> {
   return flushers.get(path)?.() ?? Promise.resolve({ ok: true });
 }
 
+/** The person chose to leave without this file's last changes: its kept copy of them goes too. */
+export function discardOffice(path: string): void {
+  void discarders.get(path)?.();
+}
+
 /** Save every editor that may hold this file under any spelling (a linked folder, other capitals or slashes),
  *  before main copies what is on disk. Matched by name: saving a namesake too is harmless. */
 export async function flushOfficeSpellings(path: string): Promise<FlushResult> {

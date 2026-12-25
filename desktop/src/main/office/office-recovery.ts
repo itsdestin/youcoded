@@ -63,7 +63,10 @@ async function settled(file: string): Promise<boolean> {
   return ok;
 }
 async function writeInfo(j: Journal, s: OfficeSession): Promise<void> {
-  const info = { owner: s.token, path: s.path, docType: j.docType, savedRev: j.savedRev, file: await fileStamp(s.path) };
+  // A phone types on over a file that changed under it: the edits belong to the file it knew, so they are offered over the
+  // newer one, never replayed into it.
+  const file = s.senderId < 0 && s.knownStamp ? s.knownStamp : await fileStamp(s.path);
+  const info = { owner: s.token, path: s.path, docType: j.docType, savedRev: j.savedRev, file };
   await fsp.writeFile(path.join(j.dir, 'info.json.part'), JSON.stringify(info));
   await fsp.rename(path.join(j.dir, 'info.json.part'), path.join(j.dir, 'info.json'));
 }
@@ -355,7 +358,7 @@ export async function passOnRecovery(file: string, from: string, to: string): Pr
 
 /** Discarding on purpose; this session stops journaling too. */
 export async function discardRecovery(s: OfficeSession): Promise<void> {
-  if (!root || s.continues) return; // it journals nothing itself: what is there is someone else's
+  if (!root || (s.continues && s.continues.token !== s.token)) return; // it journals nothing itself: what is there is someone else's
   const j = journals.get(s.path);
   if (j && j.owner !== s.token) return;
   journals.delete(s.path);

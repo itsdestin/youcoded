@@ -340,9 +340,13 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     s.requested = true;
     s.requestSeq += 1;
     s.askedAt = Date.now();
+    armRequestLimit();
+    post({ type: 'yc:office-save' });
+  };
+  const armRequestLimit = () => {
+    const s = save.current;
     if (s.requestTimer) clearTimeout(s.requestTimer);
     s.requestTimer = setTimeout(() => { s.requestTimer = 0; failRequested("Office didn't finish saving this file."); }, isRemoteMode() ? PHONE_REQUESTED_SAVE_LIMIT_MS : REQUESTED_SAVE_LIMIT_MS);
-    post({ type: 'yc:office-save' });
   };
   const armAutosave = () => {
     if (keptRef.current) return;  // kept after a restore: nothing is saved to the file
@@ -617,7 +621,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     return onDocumentReplaced(token, (outside, renewed) => {
       if (outside) {
         if ((!isRemoteMode() && file.kind !== 'spreadsheet') || phaseRef.current !== 'open' || busyWithChanges()) { followOutsideChange(token, renewed); return; }
-        void finishTyping().then(() => { if (mountedRef.current && openedRef.current?.token === token) followOutsideChange(token, renewed); });
+        void finishTyping().then((finished) => { if (finished && mountedRef.current && openedRef.current?.token === token) followOutsideChange(token, renewed); });
         return;
       }
       const s = save.current;
@@ -884,6 +888,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         save.current.handOverMs = Date.now() - save.current.askedAt;
         save.current.askedAt = 0;
       }
+      // A large document may take minutes to leave a phone; its upload has a limit of its own.
+      if (m.cmd === 'write_editor_bin' && isRemoteMode() && save.current.requestTimer) { clearTimeout(save.current.requestTimer); save.current.requestTimer = 0; }
       if (m.cmd === 'recovery_load') recoveringRef.current = true;
       const saving = isSaveCmd(m.cmd);
       // The request this hand-over answers: the one current when it arrived.
@@ -943,7 +949,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         if (!mountedRef.current) return;
         // Nor one for a document this editor let go of (restored, or reopened on a new token).
         if (replacedRef.current || keptRef.current || openedRef.current?.token !== opened.token) return;
-        if (m.cmd === 'write_editor_bin') save.current.handedOverSeq = seq;
+        if (m.cmd === 'write_editor_bin') { save.current.handedOverSeq = seq; if (isRemoteMode() && save.current.requested) armRequestLimit(); }
         if (saving) {
           recoveringRef.current = false;
           save.current.drainPending = false;

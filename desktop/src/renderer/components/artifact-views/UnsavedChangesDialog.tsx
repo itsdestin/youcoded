@@ -6,7 +6,7 @@ import type { ActiveArtifactHandle } from './ActiveArtifactView';
 import { registerDirtyEditorGuard, registerOfficeEditFlush, unregisterDirtyEditorGuard, unregisterOfficeEditFlush } from './dirty-editor-guard';
 import { Button, CARD_LEVEL_1, Dialog } from '../ui';
 
-function UnsavedChangesDialog({
+export function UnsavedChangesDialog({
   fileName,
   onSave,
   onDiscard,
@@ -54,15 +54,13 @@ export function useUnsavedGuard(
   fileName: string,
   /** The editor lives inside the Projects screen. */
   inProjects = false
-): { guard: (action: () => void, ask?: boolean) => void; dialog: React.ReactNode } {
+): { guard: (action: () => void) => void; dialog: React.ReactNode } {
   const [pending, setPending] = useState<(() => void) | null>(null);
   const pendingRef = useRef<(() => void) | null>(null);
   pendingRef.current = pending;
 
-  /** `ask`: a save is already under way and may not end, so the person chooses instead of waiting again. */
-  const guard = useCallback((action: () => void, ask = false) => {
+  const guard = useCallback((action: () => void) => {
     const h = handleRef.current;
-    if (ask && h?.editing) { setPending(() => action); return; }
     // Office saves itself, but leaving inside autosave's 3 s window would drop the last edits:
     // leave only once saved.
     if (h?.autosaves && h.editing) { void h.saveEdit().then((ok) => { if (ok) action(); }); return; }
