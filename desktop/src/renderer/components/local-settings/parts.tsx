@@ -4,7 +4,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { AnchorTip, Button, CARD_LEVEL_1, Dialog, SectionLabel, Select, SettingRow, TextInput } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 
-function ResetIcon() {
+export function ResetIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 8a5 5 0 1 0 1.6-3.7" />
@@ -64,12 +64,13 @@ export function Choice({ label, value, options, onChange, wide = false, disabled
   );
 }
 
-/** A number box that may be left empty ("use the default"). Text is kept as typed; the caller reads it on change. */
-export function NumberField({ label, text, placeholder, onText, min, max, step, disabled = false }: {
-  label: string; text: string; placeholder: string; onText: (t: string) => void; min: number; max: number; step: number; disabled?: boolean;
+/** A number box that may be left empty ("use the default"). Plain text, so a half-typed or wrong entry stays visible
+ *  for the caller to judge; a `type="number"` box reports those as empty. */
+export function NumberField({ label, text, placeholder, onText, invalid, disabled = false }: {
+  label: string; text: string; placeholder: string; onText: (t: string) => void; invalid: boolean; disabled?: boolean;
 }) {
   return (
-    <TextInput size="sm" type="number" inputMode="decimal" aria-label={label} placeholder={placeholder} value={text} min={min} max={max} step={step}
+    <TextInput size="sm" inputMode="decimal" aria-label={label} aria-invalid={invalid || undefined} placeholder={placeholder} value={text}
       disabled={disabled} onChange={(e) => onText(e.target.value)} className="w-full sm:w-28" />
   );
 }

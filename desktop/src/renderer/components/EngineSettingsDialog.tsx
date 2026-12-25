@@ -82,6 +82,7 @@ export function EngineSettingsDialog({ open, onClose, contextSize, speed, onAppl
 
   // The engine re-reads these three without a restart; every other setting needs a fresh start.
   const restarts = (Object.keys(patch) as (keyof Tuning)[]).some((k) => k !== 'contextSize' && k !== 'sleepIdleMinutes' && k !== 'chunk');
+  const drop = () => { discard(); setApplyError(null); };
   const requestClose = () => { if (busy) return; if (count > 0) setClosing(true); else onClose(); };
   const isDefault = (k: keyof Tuning) => cur[k] === DEFAULTS[k];
   const resetTo = <K extends keyof Tuning>(k: K) => () => set(k, DEFAULTS[k]);
@@ -109,7 +110,7 @@ export function EngineSettingsDialog({ open, onClose, contextSize, speed, onAppl
     <>
       <Dialog open={open} onClose={requestClose} title="Engine settings" subtitle={subtitle} size="document" layer={3} busy={busy}
         screen="settings/assistant/local/engine-settings"
-        footer={applyLine({ count, busy, effect: restarts ? 'Apply restarts the engine.' : 'Apply reloads the models in use.', onApply: () => void apply(), onDiscard: discard })}>
+        footer={applyLine({ count, busy, effect: restarts ? 'Apply restarts the engine.' : 'Apply reloads the models in use.', onApply: () => void apply(), onDiscard: drop })}>
         <div ref={top} className="space-y-1.5" data-testid="engine-settings">
           {applyError && (
             <Callout tone="danger" title="Nothing was changed">
@@ -184,7 +185,7 @@ export function EngineSettingsDialog({ open, onClose, contextSize, speed, onAppl
         <WaitingChangesPrompt busy={busy}
           what={`${count} ${count === 1 ? 'change' : 'changes'} for every model ${count === 1 ? 'is' : 'are'} waiting. ${restarts ? 'Applying restarts the engine, which unloads every model.' : 'Applying reloads the models in use.'}`}
           onApply={() => void apply().then((ok) => { setClosing(false); if (ok) onClose(); })}
-          onDiscard={() => { discard(); setClosing(false); onClose(); }}
+          onDiscard={() => { drop(); setClosing(false); onClose(); }}
           onKeep={() => setClosing(false)} />
       )}
     </>

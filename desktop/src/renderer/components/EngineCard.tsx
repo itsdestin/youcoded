@@ -6,6 +6,7 @@ import { BugReportPopup, type ReportContext } from './development/BugReportPopup
 import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../shared/engine-types';
 // Shared so every place that shows a rejected bridge call strips it the same way.
 import { plainMessage } from '../utils/ipc-error';
+import { EngineSettingsDialog } from './EngineSettingsDialog';
 import { useScreenOpen } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
@@ -57,7 +58,6 @@ const CHIP_WORDS: Record<string, string> = { cuda: 'NVIDIA', rocm: 'AMD', metal:
 // use: docs/engine-dependencies.md, "ROCm vs Vulkan, measured".
 const OPTIONAL_BACKENDS = new Set<string>(['rocm']);
 
-import { EngineSettingsDialog } from './EngineSettingsDialog';
 
 export default function EngineCard({ showDetails = false }: { showDetails?: boolean }) {
   const [status, setStatus] = useState<EngineStatusView | null>(null);
@@ -198,6 +198,21 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   const speed = status.speed;
 
   /** One function for both places so the two rows cannot drift. */
+  // Drawn where the button that started it is: on the card, or in the settings window while that is open.
+  const activity = (
+    <>
+      {busy && progress?.kind === 'download' && (
+        <p className="mt-2 text-3xs text-fg-dim">
+          Downloading… {mb(progress.receivedBytes)}{progress.totalBytes ? ` of ${mb(progress.totalBytes)}` : ''}
+        </p>
+      )}
+      {busy && (progress?.kind === 'verify' || progress?.kind === 'unpack') && (
+        <p className="mt-2 text-3xs text-fg-dim">{progress.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
+      )}
+      {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error.message} onRetry={error.retry} />}
+    </>
+  );
+
   const backendOptionRow = (opt: BackendOption) => {
     const optional = OPTIONAL_BACKENDS.has(opt.backend);
     const build = BACKEND_WORDS[opt.backend] ?? opt.backend;
@@ -348,15 +363,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           {engineProblem}
         </Callout>
       )}
-      {busy && progress?.kind === 'download' && (
-        <p className="mt-2 text-3xs text-fg-dim">
-          Downloading… {mb(progress.receivedBytes)}{progress.totalBytes ? ` of ${mb(progress.totalBytes)}` : ''}
-        </p>
-      )}
-      {busy && (progress?.kind === 'verify' || progress?.kind === 'unpack') && (
-        <p className="mt-2 text-3xs text-fg-dim">{progress.kind === 'verify' ? 'Verifying download…' : 'Unpacking…'}</p>
-      )}
-      {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error.message} onRetry={error.retry} />}
+      {!settingsOpen && activity}
       {updateAvailable && !busy && (
         <p className="mt-2 text-3xs text-fg-dim">
           A newer engine ({status.pinnedVersion}) is available. Newer engines can run
@@ -426,6 +433,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
         <EngineSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} contextSize={status.contextSize} speed={speed}
           onApplied={(next) => { if (next) setStatus(next as EngineStatusView); }}>
           {optionalOptions.map(backendOptionRow)}
+          {activity}
           <SettingRow
             variant="item"
             title="Engine build"

@@ -9,7 +9,7 @@ import { plainMessage } from '../utils/ipc-error';
 import { isRemoteMode } from '../platform';
 import { formatGb } from '../../shared/format-bytes';
 import {
-  ApplyClearance, Choice, CONTEXT_CHOICES, contextWords, Group, NumberField, ResetAllRow, TunedRow,
+  ApplyClearance, Choice, ResetIcon, CONTEXT_CHOICES, contextWords, Group, NumberField, ResetAllRow, TunedRow,
   useWaitingChanges, WaitingChangesPrompt,
 } from './local-settings/parts';
 import { applyLine } from './local-settings/ApplyLine';
@@ -81,6 +81,16 @@ function layerChoices(layerCount: number | null, stored: number | 'auto'): { val
   return out;
 }
 
+/** What a reply box's text means: empty is "the model's own value". */
+function readReply(k: ReplyKey, text: string): number | null | 'invalid' {
+  const t = text.trim();
+  if (t === '') return null;
+  const limit = REPLY_LIMITS[k];
+  const n = Number(t);
+  if (!/^\d*\.?\d+$/.test(t) || n < limit.min || n > limit.max || (limit.whole && !Number.isInteger(n))) return 'invalid';
+  return n;
+}
+
 function rate(n: number | null): string { return n == null ? '—' : `${Math.round(n)} tokens`; }
 
 /** `stale`: a setting was saved since `latest`, so it is the "before" figure and there is no "now" yet. */
@@ -118,6 +128,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
   const [facts, setFacts] = useState<ModelSettingsFacts | null>(null);
   const [engineFacts, setEngineFacts] = useState<EngineSettingsFacts | null>(null);
   const [everyModelContext, setEveryModelContext] = useState<number | null>(null);
+  const [guessAheadOff, setGuessAheadOff] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'apply' | 'undo' | 'test' | null>(null);
@@ -163,13 +174,18 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
     // Polled: there is no push.
     const timer = setInterval(read, POLL.ms);
     void api.settingsFacts?.(modelId).then((f) => { if (alive) setFacts(f); }).catch(() => { /* benign: the controls fall back to limits that fit any model */ });
-    const engine = (window.claude.engine ?? {}) as unknown as { settingsFacts?: () => Promise<EngineSettingsFacts | null>; status?: () => Promise<{ contextSize?: number } | null> };
+    const engine = (window.claude.engine ?? {}) as unknown as { settingsFacts?: () => Promise<EngineSettingsFacts | null>; status?: () => Promise<{ contextSize?: number; speed?: { speculative?: boolean } } | null> };
     void engine.settingsFacts?.().then((f) => { if (alive) setEngineFacts(f); }).catch(() => { /* benign: the header then names no computer */ });
-    void engine.status?.().then((s) => { if (alive && typeof s?.contextSize === 'number') setEveryModelContext(s.contextSize); }).catch(() => { /* benign: the row then names no value */ });
+    void engine.status?.().then((s) => {
+      if (!alive) return;
+      if (typeof s?.contextSize === 'number') setEveryModelContext(s.contextSize);
+      setGuessAheadOff(s?.speed?.speculative === false);
+    }).catch(() => { /* benign: the row then names no value */ });
     return () => { alive = false; clearInterval(timer); };
   }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const clearDrafts = () => { discard(); setTexts({}); setFlagsText(null); };
+  const clearDrafts = () => { discard(); setTexts({}); setFlagsText(null); setApplyError(null); };
+  const badNumber = REPLY_KEYS.some((k) => texts[k] !== undefined && readReply(k, texts[k]!) === 'invalid');
 
   const write = async (kind: 'apply' | 'undo', call: () => Promise<StoredModelSettings | null>): Promise<boolean> => {
     setApplyError(null);
@@ -210,7 +226,11 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
     }
   };
 
-  const requestClose = () => { if (count > 0 && busy === null) setClosing(true); else if (busy === null) onClose(); };
+  // A speed test runs for minutes and finishes in main either way, so it never holds the window open.
+  const requestClose = () => {
+    if (busy === 'apply' || busy === 'undo') return;
+    if (count > 0 || badNumber) setClosing(true); else onClose();
+  };
 
   const subtitle = isRemoteMode() && engineFacts?.computerName ? `${name} \u00b7 on ${engineFacts.computerName}` : name;
   const off = busy !== null;
@@ -246,20 +266,18 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       const text = texts[k] ?? (current[k] == null ? '' : String(current[k]));
       const onText = (t: string) => {
         setTexts((cur) => ({ ...cur, [k]: t }));
-        if (t.trim() === '') { set(k, null); return; }
-        const n = Number(t);
-        // Out of range or not a number: the box keeps the text, the setting keeps its last good value.
-        if (!Number.isFinite(n) || n < limit.min || n > limit.max || (limit.whole && !Number.isInteger(n))) return;
-        set(k, n);
+        const n = readReply(k, t);
+        // A wrong entry changes nothing: the saved value stays in force and Apply is held until it is fixed.
+        if (n === 'invalid') set(k, saved![k]);
+        else set(k, n);
       };
-      const n = text.trim() === '' ? null : Number(text);
-      const bad = n !== null && (!Number.isFinite(n) || n < limit.min || n > limit.max || (!!limit.whole && !Number.isInteger(n)));
+      const bad = readReply(k, text) === 'invalid';
       const row = REPLY_ROWS[k];
       return (
         <TunedRow key={k} title={row.title} tip={row.tip} disabled={off}
           description={bad ? <span className="text-destructive-fg">Use {limit.whole ? 'a whole number' : 'a number'} from {limit.min} to {limit.max}.</span> : row.description}
           changed={!isDefault(k)} defaultWords="the model's own value" onReset={resetTo(k)}
-          control={<NumberField label={row.title} text={text} onText={onText} disabled={off} min={limit.min} max={limit.max} step={row.step}
+          control={<NumberField label={row.title} text={text} onText={onText} invalid={bad} disabled={off}
             placeholder={own ? `Own \u00b7 ${own[k]}` : 'Model\u2019s own'} />} />
       );
     };
@@ -299,11 +317,11 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
 
         <Group title="Speed">
           {facts?.canDraftAhead && (
-            <TunedRow title="How far to guess ahead" disabled={off}
+            <TunedRow title="How far to guess ahead" disabled={off || guessAheadOff}
               tip="How many words this model's own guesser tries at a time. Further can help code and slow ordinary chat. It changes speed only, never the words."
-              description="Further can speed up code and slow ordinary chat."
+              description={guessAheadOff ? 'Guess ahead is off in Engine settings, so this does nothing.' : 'Further can speed up code and slow ordinary chat.'}
               changed={!isDefault('draftAhead')} defaultWords={String(defaultAhead)} onReset={resetTo('draftAhead')}
-              control={<Choice label="How far to guess ahead" disabled={off} value={String(ahead)} options={aheadOptions}
+              control={<Choice label="How far to guess ahead" disabled={off || guessAheadOff} value={String(ahead)} options={aheadOptions}
                 onChange={(v) => set('draftAhead', Number(v) === defaultAhead ? null : Number(v))} />} />
           )}
           {api.speedTest && (
@@ -362,15 +380,22 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
                 engine checks it before it is saved.
               </AnchorTip>
             </p>
-            <TextInput id={`flags-${modelId}`} aria-label="Extra engine flags" size="sm" placeholder="e.g. --mlock" disabled={off}
-              value={flagsText ?? current.extraFlags}
-              onChange={(e) => { setFlagsText(e.target.value); set('extraFlags', e.target.value); }}
-              className="w-full mt-1.5" />
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <div className="flex-1 min-w-0">
+                <TextInput id={`flags-${modelId}`} aria-label="Extra engine flags" size="sm" placeholder="e.g. --mlock" disabled={off}
+                  value={flagsText ?? current.extraFlags}
+                  onChange={(e) => { setFlagsText(e.target.value); set('extraFlags', e.target.value); }}
+                  className="w-full" />
+              </div>
+              {!isDefault('extraFlags') && (
+                <Button variant="ghost" size="icon" disabled={off} onClick={resetTo('extraFlags')} aria-label="Reset extra engine flags to empty"><ResetIcon /></Button>
+              )}
+            </div>
           </div>
         </Group>
 
         <ResetAllRow disabled={off || FIELDS.every(isDefault)} onReset={() => { for (const k of FIELDS) set(k, DEFAULT_MODEL_FIELDS[k] as never); setTexts({}); setFlagsText(null); }} />
-        <ApplyClearance show={count > 0} />
+        <ApplyClearance show={count > 0 || badNumber} />
       </div>
     );
   };
@@ -381,7 +406,11 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       <Dialog open={open} onClose={requestClose} title="Model settings" subtitle={subtitle} size="document" layer={3} busy={busy === 'apply' || busy === 'undo'}
         // The screen mark waits for the first load.
         screen={settings ? 'settings/assistant/local/model-settings' : undefined}
-        footer={applyLine({ count, busy: busy === 'apply', effect: `Apply reloads ${name}.`, onApply: () => void apply(), onDiscard: clearDrafts })}>
+        footer={applyLine({
+          // A wrong number alone still shows the line: it is the only place that says why nothing can be applied.
+          count: count || (badNumber ? 1 : 0), busy: busy === 'apply', effect: `Apply reloads ${name}.`,
+          blocked: badNumber ? 'Fix the number marked in red first.' : null, onApply: () => void apply(), onDiscard: clearDrafts,
+        })}>
         {readError && !settings && <FieldError as="p">{readError}</FieldError>}
         {!settings && !readError && <p className="text-3xs text-fg-muted">Loading settings…</p>}
         {body()}

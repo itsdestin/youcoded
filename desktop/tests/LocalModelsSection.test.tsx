@@ -503,11 +503,37 @@ describe('fields main computes', () => {
       expect((screen.getByLabelText('Top-p') as HTMLInputElement).value).toBe('0.25');
     });
 
-    it('a number outside its range is never sent', async () => {
+    it('a number outside its range is never sent, not even the part typed on the way to it', async () => {
       await openSettings(SETTINGS);
-      fireEvent.change(screen.getByLabelText('Top-p'), { target: { value: '7' } });
-      expect(screen.getByText('Use a number from 0 to 1.')).toBeTruthy();
-      expect(screen.queryByTestId('settings-apply-line')).toBeNull();
+      const box = screen.getByLabelText('Top-k');
+      // Typed a key at a time: "25" is in range, "250" is not.
+      fireEvent.change(box, { target: { value: '2' } });
+      fireEvent.change(box, { target: { value: '25' } });
+      fireEvent.change(box, { target: { value: '250' } });
+      expect(screen.getByText('Use a whole number from 0 to 200.')).toBeTruthy();
+      expect(screen.getByText('Fix the number marked in red first.')).toBeTruthy();
+      expect((screen.getByText('Apply').closest('button') as HTMLButtonElement).disabled).toBe(true);
+      await flip('Keep loaded');
+      expect((screen.getByText('Apply').closest('button') as HTMLButtonElement).disabled).toBe(true);
+      // Fixed, it goes with everything else.
+      fireEvent.change(box, { target: { value: '40' } });
+      await press('Apply');
+      expect(window.claude.models.setSettings).toHaveBeenCalledWith(COMPLETE.id, { topK: 40, keepLoaded: true });
+    });
+
+    it('a half-typed number is wrong, not a silent return to the default', async () => {
+      await openSettings({ ...SETTINGS, topK: 40 });
+      fireEvent.change(screen.getByLabelText('Top-k'), { target: { value: '4-' } });
+      expect(screen.getByText('Use a whole number from 0 to 200.')).toBeTruthy();
+      expect(window.claude.models.setSettings).not.toHaveBeenCalled();
+    });
+
+    it('the window can be closed while a speed test runs', async () => {
+      await openSettings(SETTINGS, undefined, { speedTest: vi.fn(() => new Promise(() => {})) });
+      await press('Run test');
+      expect(screen.getByText('Testing…')).toBeTruthy();
+      await flip('Close Model settings');
+      expect(screen.queryByTestId('model-settings')).toBeNull();
     });
 
     it('a read already IN FLIGHT cannot undo what was just applied', async () => {

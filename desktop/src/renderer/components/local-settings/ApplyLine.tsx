@@ -7,8 +7,10 @@ import { OverlayPanel } from '../overlays/Overlay';
  * The Apply line, for a `Dialog`'s `footer`. Floats over the foot of the list so no row moves when it appears.
  * Null while nothing is waiting.
  */
-export function applyLine({ count, effect, busy, onApply, onDiscard }: {
+export function applyLine({ count, effect, busy, blocked = null, onApply, onDiscard }: {
   count: number; effect: string; busy: boolean; onApply: () => void; onDiscard: () => void;
+  /** Why Apply is off, shown in place of `effect`. */
+  blocked?: string | null;
 }): React.ReactNode {
   if (count === 0) return null;
   return (
@@ -19,11 +21,11 @@ export function applyLine({ count, effect, busy, onApply, onDiscard }: {
         style={{ borderRadius: 'var(--radius-lg)' }}>
         <span className="min-w-0 flex flex-wrap gap-x-1.5">
           <span className="whitespace-nowrap font-medium">{busy ? 'Checking with the engine…' : `${count} ${count === 1 ? 'change' : 'changes'} waiting.`}</span>
-          {!busy && <span className="whitespace-nowrap opacity-80">{effect}</span>}
+          {!busy && <span className="whitespace-nowrap opacity-80">{blocked ?? effect}</span>}
         </span>
         <span className="flex items-center gap-1.5 ml-auto shrink-0">
           <Button variant="on-accent-outline" size="sm" disabled={busy} onClick={onDiscard}>Discard</Button>
-          <Button variant="on-accent-solid" size="sm" disabled={busy} onClick={onApply}>Apply</Button>
+          <Button variant="on-accent-solid" size="sm" disabled={busy || blocked !== null} onClick={onApply}>Apply</Button>
         </span>
       </OverlayPanel>
     </div>

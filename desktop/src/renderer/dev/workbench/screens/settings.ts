@@ -118,7 +118,6 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/local/model-settings#phone', 'dialog', 'narrow'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Keep loaded' } }], viewport: { width: 390, height: 844 } },
   settings('settings/assistant/local/engine-settings', 'dialog'),
   { ...settings('settings/assistant/local/engine-settings#waiting', 'dialog'), params: { localSettings: 'tuned' }, open: [{ do: 'click', target: { role: 'switch', label: 'Guess ahead' } }] },
-  // Review drawings (LocalSettingsDraft.tsx); removed with it.
   settings('settings/assistant/cloud/claude-code/sign-out', 'dialog'),
   settings('settings/assistant/cloud/antigravity/sign-out', 'dialog'),
   { ...settings('settings/assistant/cloud/antigravity/remove-plugin', 'dialog') },

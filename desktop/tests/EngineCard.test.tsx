@@ -162,7 +162,7 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
         }),
       },
     };
-    const { getByText, queryByText } = render(<EngineCard showDetails />);
+    const { getByText, queryByText, getByTestId } = render(<EngineCard showDetails />);
     await flush();
     // ROCm is an optional build in the settings window, under Advanced.
     await waitFor(() => expect(getByText('Settings')).toBeTruthy());
@@ -171,6 +171,8 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
     await waitFor(() => expect(getByText('Switch')).toBeTruthy());
     await act(async () => { fireEvent.click(getByText('Switch')); });
     await waitFor(() => expect(getByText(REFUSAL)).toBeTruthy());
+    // In the window the button is in, not on the card behind it.
+    expect(getByTestId('engine-settings').contains(getByText(REFUSAL))).toBe(true);
     // Asserted as an absence too: a substring match on the sentence would pass
     // with the whole wrapper still glued to the front of it.
     expect(queryByText(/invoking remote method/)).toBeNull();
