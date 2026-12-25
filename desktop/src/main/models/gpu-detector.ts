@@ -17,6 +17,8 @@ const MIN_DEDICATED_VRAM_BYTES = 2 * GB;
 // Driver junk.
 const MAX_PLAUSIBLE_VRAM_BYTES = 1024 * GB;
 
+export interface EngineHardware { platform: string; arch: string; gfxTarget: string | null }
+
 const NULL_GPU: GpuInfo = { name: null, totalVramBytes: null, vendor: null, gfxTarget: null };
 
 export function parseNvidiaSmiMemory(stdout: string): number | null {
@@ -206,21 +208,36 @@ function readLinuxVendor(): GpuVendor | null {
   }
 }
 
-function readLinuxGfxTarget(): string | null {
-  // No kfd (amdkfd not loaded) = unknown target, so ROCm is not offered.
+/** Every GPU's gfx target, in node order (node 0 is the CPU). */
+function readKfdGfxTargets(): string[] {
+  // No kfd (amdkfd not loaded) = unknown target.
   const base = '/sys/class/kfd/kfd/topology/nodes';
   let nodes: string[] = [];
-  try { nodes = fs.readdirSync(base); } catch { return null; }
-  // Numeric sort so "first GPU" is stable; node 0 is the CPU.
+  try { nodes = fs.readdirSync(base); } catch { return []; }
   const ordered = nodes.filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(a) - Number(b));
+  const found: string[] = [];
   for (const node of ordered) {
     try {
       const v = parseKfdGfxTargetVersion(fs.readFileSync(`${base}/${node}/properties`, 'utf8'));
       const name = v === null ? null : gfxTargetName(v);
-      if (name) return name; // lowest-numbered GPU wins
+      if (name) found.push(name);
     } catch { /* unreadable node — skip. */ }
   }
-  return null;
+  return found;
+}
+
+/** The one chip this computer's graphics is, for choosing an engine built for it. Null whenever that is
+ *  not certain: two different AMD chips, an NVIDIA card (whose engine must not be swapped), no kfd. */
+export function soleGfxTarget(vendor: GpuVendor | null, targets: readonly string[]): string | null {
+  if (vendor !== 'amd' || targets.length === 0) return null;
+  return targets.every((t) => t === targets[0]) ? targets[0] : null;
+}
+
+/** What the engine choice depends on. Synchronous (a few sysfs reads): it is needed before the first
+ *  install, where detectGpu() may not have run. */
+export function engineHardware(): EngineHardware | null {
+  if (process.platform !== 'linux') return null;
+  return { platform: process.platform, arch: process.arch, gfxTarget: soleGfxTarget(readLinuxVendor(), readKfdGfxTargets()) };
 }
 
 async function detectWindows(): Promise<GpuInfo> {
@@ -290,7 +307,8 @@ async function detectLinux(): Promise<GpuInfo> {
   // Read vendor first: the VRAM branches return early, and an AMD laptop chip that
   // lost its vendor would never be offered ROCm.
   const vendor = readLinuxVendor();
-  const gfxTarget = vendor === 'amd' ? readLinuxGfxTarget() : null;
+  // Lowest-numbered GPU wins.
+  const gfxTarget = vendor === 'amd' ? (readKfdGfxTargets()[0] ?? null) : null;
   const smi = await readNvidiaSmiVram();
   if (smi != null && smi >= MIN_DEDICATED_VRAM_BYTES) {
     // nvidia-smi wins even if sysfs named another card (hybrid laptops).

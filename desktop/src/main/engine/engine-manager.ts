@@ -5,10 +5,11 @@ import { EventEmitter } from 'events';
 import * as path from 'path';
 import * as fs from 'fs';
 import { NativeHome } from '../native-home';
-import { EngineAcquisition, InstalledEngine, EngineInstallDeferred } from './engine-acquisition';
+import { EngineAcquisition, InstalledEngine, EngineInstallDeferred, EngineAssetError } from './engine-acquisition';
+import { OwnEngine } from './own-engine';
 import { EngineSupervisor, SLEEP_IDLE_SECONDS, requestModelId } from './engine-supervisor';
 import type { EngineSpawnConfig } from './engine-supervisor';
-import { ENGINE_VERSION, pickAsset, defaultBackend } from './engine-pin';
+import { ENGINE_VERSION, pickAsset, defaultBackend, assetVersion, isOwnVersion } from './engine-pin';
 import type { EngineAsset } from './engine-pin';
 import {
   readEngineConfig, updateEngineConfig, updateEngineSpeed, removeModelSettings,
@@ -43,6 +44,7 @@ import { scanGgufCache, scanLocalDownloads, scanLocalDownloadsAsync, isComplete,
 import { parseGgufName, quantDescription } from '../models/quant-parser';
 import { stripSplitSuffix } from '../../shared/gguf-split';
 import { detectGpu, backendOptions, gpuDeviceName } from '../models/gpu-detector';
+import type { EngineHardware } from '../models/gpu-detector';
 import type { GpuVendor } from '../../shared/model-manager-types';
 import { checkRocmPrereqs } from './rocm-prereqs';
 import { healInterruptedMove, interruptedMoveIds } from '../models/add-vision';
@@ -116,6 +118,8 @@ function deviceNameOf(inst: InstalledEngine | null): string | null | undefined {
 // deleteModel: how long to wait for the engine to release a model (its process exits in ~150 ms,
 // measured), and how hard a remove retries a busy file.
 const RELEASE_WAIT_MS = 10_000;
+/** How long a fallback waits for a streaming reply before switching anyway. */
+const CRASH_SWAP_WAIT_MS = 10 * 60_000;
 /** How old a scan of the added folders may be before a plain reader (Settings opening, a send) asks for a new
  *  one. Long enough that one open of Settings is one scan; short enough that the next open is current. */
 const FOLDER_READ_MAX_AGE_MS = 3_000;
@@ -125,8 +129,12 @@ const DELETE_RETRY_MS = 250;
 /** Background attempts at one pin whose build would not start, before giving up on it. */
 const AUTO_BOOT_TRIES = 2;
 
+/** The supervisor's own wording for an engine that never came up. */
+const START_FAILURE = /exited during startup|did not start within|could not be launched/;
+
 export class EngineManager extends EventEmitter {
   private acquisition: EngineAcquisition;
+  private readonly own: OwnEngine;
   private supervisor: EngineSupervisor | null = null;
   private supervisorBinary: string | null = null;
   private installing = false;
@@ -149,6 +157,8 @@ export class EngineManager extends EventEmitter {
       fetchImpl?: typeof fetch;
       supervisorOpts?: Record<string, unknown>;
       probeChip?: () => Promise<MachineChip>;
+      /** What this computer is, for choosing our own build. Absent = always the standard engine. */
+      hardware?: () => EngineHardware | null;
       /** Test seam: the verification load's cap. */
       loadProbeTimeoutMs?: number;
       /** Test seams for the settings-apply wait. */
@@ -179,8 +189,11 @@ export class EngineManager extends EventEmitter {
     this.loadTimes = new LoadTimes(path.join(path.dirname(presetFilePath(home.root)), 'load-times.json'));
     // status() is synchronous and pull-only, so acquisition fills a missing device list in the background
     // and this callback pushes it; otherwise the "runs on" line stays wrong until some unrelated event.
+    const engineRoot = path.join(userDataDir, 'engine');
+    this.own = new OwnEngine(engineRoot, opts.hardware ?? (() => null));
     this.acquisition = new EngineAcquisition(
-      path.join(userDataDir, 'engine'), opts.fetchImpl, () => this.emit('status-changed'),
+      engineRoot, opts.fetchImpl, () => this.emit('status-changed'), undefined, undefined,
+      (version) => this.own.rank(version),
     );
   }
 
@@ -470,7 +483,8 @@ export class EngineManager extends EventEmitter {
       lastReply: this.lastReply,
       installed: inst !== null,
       installedVersion: inst?.version ?? null,
-      pinnedVersion: ENGINE_VERSION,
+      // The version THIS computer should be on, so the card offers an update only when one applies.
+      pinnedVersion: this.own.targetVersion(inst?.backend ?? cfg.backend ?? defaultBackend(process.platform)),
       backend: inst?.backend ?? null,
       state: inst === null ? 'not-installed' : supState,
       errorMessage: supState === 'error'
@@ -587,8 +601,7 @@ export class EngineManager extends EventEmitter {
     if (wasRunning) {
       const inst = this.currentInstall();
       if (inst) {
-        await this.rebuildSupervisor(inst);
-        await this.supervisor!.ensureRunning();
+        await this.startEngine(inst);
       }
     }
     this.emit('status-changed');
@@ -798,8 +811,8 @@ export class EngineManager extends EventEmitter {
       }
       const { asset, backend } = sel;
       let bootedBackend: EngineBackend = backend;
-      let installed: InstalledEngine;
-      try {
+      let installed = await this.installOwn(backend, onProgress, opts.beforeReveal);
+      if (!installed) try {
         installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
       } catch (bootErr) {
         // One CPU retry when Vulkan won't start (no/old driver, headless). Never on a background update:
@@ -826,6 +839,29 @@ export class EngineManager extends EventEmitter {
     }
   }
 
+  /** Our build, where this computer gets it. Null = install the standard one instead. Throws when the
+   *  engine already in place should simply stay: a failure that may pass, with a good engine working. */
+  private async installOwn(
+    backend: EngineBackend, onProgress: (p: EngineInstallProgress) => void, beforeReveal?: () => boolean,
+  ): Promise<InstalledEngine | null> {
+    const asset = this.own.asset(backend);
+    if (!asset) return null;
+    const had = this.currentInstall();
+    this.lastBootFailed = false;
+    try {
+      // Its own 'error' event is held back: a standard install may follow, and only that one's outcome counts.
+      return await this.installAndVerify(asset, (p) => { if (p.kind !== 'error') onProgress(p); }, beforeReveal);
+    } catch (e) {
+      if (e instanceof EngineInstallDeferred) throw e;
+      if (this.lastBootFailed) this.own.block();
+      else if (e instanceof EngineAssetError) this.own.badDownload();
+      this.lastBootFailed = false;
+      const good = had !== null && (had.version === ENGINE_VERSION || isOwnVersion(had.version));
+      if (good && this.own.asset(backend)) throw e;
+      return null;
+    }
+  }
+
   /** Install an asset and prove it runs, else undo. install() marks it complete before anything executes it
    *  and installed() prefers the pin, so an unrunnable build would replace a working one. The supervisor is
    *  dropped too: verifyBoot pointed it at the deleted binary. */
@@ -835,10 +871,14 @@ export class EngineManager extends EventEmitter {
   ): Promise<InstalledEngine> {
     // Discard only what THIS call created: install() is idempotent, and a transient boot failure
     // must not delete a build that has been working.
-    const dir = this.acquisition.installDir(ENGINE_VERSION, asset.backend);
+    const dir = this.acquisition.installDir(assetVersion(asset), asset.backend);
     const preexisting = fs.existsSync(path.join(dir, '.complete'));
     const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
+      // Ours answers /health on the processor alone if its Vulkan part will not load: that is not a start.
+      if (asset.requiresGfx && !installed.devices?.some((d) => d.isGpu)) {
+        throw new Error('The engine found no graphics chip.');
+      }
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
@@ -862,14 +902,15 @@ export class EngineManager extends EventEmitter {
     try {
       const inst = this.currentInstall();
       if (!inst) return;                          // no engine yet — first install stays a user action
-      if (inst.version === ENGINE_VERSION) return; // already current
+      const target = this.own.targetVersion(inst.backend);
+      if (inst.version === target) return;        // already current
       if (this.installing) return;                 // a manual install is already running
       // Swapping stops the engine and unloads its model; if a restored session already started it,
       // the next launch updates.
       if (this.supervisor && this.supervisor.status() !== 'stopped') return;
       // Cap: a build that downloads but will not start here would be fetched again at every launch.
       // The Update button still installs it on request.
-      const failures = await this.readAutoFailures();
+      const failures = await this.readAutoFailures(target);
       if (failures >= AUTO_BOOT_TRIES) return;
       // Chats run on the old engine during the download; only the swap is closed, behind swapGate. Idleness
       // is decided at the last moment: a chat started meanwhile would be killed, so the swap is declined
@@ -879,7 +920,8 @@ export class EngineManager extends EventEmitter {
         beforeReveal: () => {
           if (this.startsPending > 0) return false;
           if (this.supervisor && this.supervisor.status() !== 'stopped') return false;
-          this.swapGate = new Promise<void>((resolve) => { releaseGate = resolve; });
+          // Asked twice when ours will not start and the standard one follows: one gate for both.
+          this.swapGate ??= new Promise<void>((resolve) => { releaseGate = resolve; });
           return true;
         },
       });
@@ -890,7 +932,7 @@ export class EngineManager extends EventEmitter {
     } catch {
       // Swallowed: unattended work must not raise errors. install() already emitted 'error' progress.
       // Only a failed START counts toward the cap, not offline or a postponed swap.
-      if (this.lastBootFailed) await this.writeAutoFailures(await this.readAutoFailures() + 1);
+      if (this.lastBootFailed) await this.writeAutoFailures(await this.readAutoFailures(ENGINE_VERSION) + 1);
     } finally {
       this.swapGate = null;
       releaseGate();
@@ -901,11 +943,12 @@ export class EngineManager extends EventEmitter {
     return path.join(this.userDataDir, 'engine', 'auto-update-failures.json');
   }
 
-  /** Failed background starts of the CURRENT pin (another pin's count reads 0). */
-  private async readAutoFailures(): Promise<number> {
+  /** Failed background starts of `version` (another version's count reads 0). Only the standard pin
+   *  is ever written: our own build's failures are OwnEngine's. */
+  private async readAutoFailures(version: string): Promise<number> {
     try {
       const j = JSON.parse(await fs.promises.readFile(this.autoFailuresFile(), 'utf8'));
-      return j?.version === ENGINE_VERSION && typeof j.count === 'number' ? j.count : 0;
+      return j?.version === version && typeof j.count === 'number' ? j.count : 0;
     } catch { return 0; }
   }
 
@@ -1046,13 +1089,17 @@ export class EngineManager extends EventEmitter {
       ...(this.opts.supervisorOpts ?? {}),
     });
     this.supervisorBinary = installed.binaryPath;
+    this.supervisorVersion = installed.version;
     // A brand-new supervisor has never been running, whatever the old one was.
     this.lastSupervisorState = null;
     // Fan out supervisor transitions so the EngineCard tracks crash/idle live.
     this.supervisor.on('status-changed', () => {
       void this.notePresetInForce();
+      // The router itself crashed three times.
+      if (this.supervisor?.status() === 'error') void this.abandonOwn();
       this.emit('status-changed');
     });
+    this.supervisor.on('model-exit', (e: { modelId: string; code: number }) => this.noteModelExit(e));
     // A model the engine refuses at startup loses its preset section and never gets a router row,
     // so this event is the only place its failure shows.
     this.supervisor.on('preset-model-rejected', (e: { modelId: string; message: string }) => {
@@ -1087,6 +1134,65 @@ export class EngineManager extends EventEmitter {
     });
   }
 
+  private supervisorVersion: string | null = null;
+  /** Set while ours is being swapped out for the standard engine. */
+  private abandoning: Promise<void> | null = null;
+
+  /** Start the engine; if ours will not start, move to the standard one and start that. */
+  private async startEngine(inst: InstalledEngine): Promise<string> {
+    if (this.abandoning) { await this.abandoning; inst = this.currentInstall() ?? inst; }
+    await this.rebuildSupervisor(inst);
+    try {
+      return await this.supervisor!.ensureRunning();
+    } catch (e: any) {
+      // Not during an install: its test boot has its own fallback.
+      if (this.installing || !isOwnVersion(this.supervisorVersion ?? '') || !START_FAILURE.test(e?.message ?? '')) throw e;
+      const failed = this.supervisorVersion;
+      await this.abandonOwn();
+      const next = this.currentInstall();
+      if (!next || next.version === failed) throw e;
+      await this.rebuildSupervisor(next);
+      return this.supervisor!.ensureRunning();
+    }
+  }
+
+  /** A model process of ours dying again and again. Too little memory or a bad model file is not the engine. */
+  private noteModelExit({ modelId, code }: { modelId: string; code: number }): void {
+    if (code === 0 || !isOwnVersion(this.supervisorVersion ?? '')) return;
+    const reason = engineLoadReason(this.supervisor?.loadFailureOutput() ?? '', modelId);
+    const kind = reason ? classifyLoadFailure({ status: 500, routerMessage: 'failed to load', engineReason: reason }).kind : null;
+    if (kind === 'memory' || kind === 'permanent') return;
+    if (this.own.noteCrash()) void this.abandonOwn();
+  }
+
+  /** Give up on this version of ours and serve the standard engine: the spare on disk, else a download. */
+  private abandonOwn(): Promise<void> {
+    if (this.abandoning) return this.abandoning;
+    const version = this.supervisorVersion;
+    if (this.installing || !version || !isOwnVersion(version)) return Promise.resolve();
+    this.abandoning = (async () => {
+      // A reply still streaming from another model is not cut off.
+      const deadline = Date.now() + CRASH_SWAP_WAIT_MS;
+      while (this.supervisor?.busy() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
+      this.own.block(version);
+      if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* already dead */ } }
+      this.supervisor = null;
+      this.supervisorBinary = null;
+      const spare = this.currentInstall();
+      if (spare && !isOwnVersion(spare.version) && spare.backend === 'vulkan') {
+        this.acquisition.discard({ ...spare, dir: this.acquisition.installDir(version, 'vulkan') });
+      } else {
+        // Starts wait for the download rather than run the engine that just failed.
+        let release: () => void = () => {};
+        this.swapGate = new Promise<void>((resolve) => { release = resolve; });
+        try { await this.install({ auto: true }); } catch { /* offline: ours stays until the next launch */ }
+        finally { this.swapGate = null; release(); }
+      }
+      this.emit('status-changed');
+    })().finally(() => { this.abandoning = null; });
+    return this.abandoning;
+  }
+
   /** Best-effort per-model unload — used when the last session bound to a model
    *  goes away (frees its memory immediately, ahead of the 5-min sleep). */
   async unloadModel(modelId: string): Promise<void> {
@@ -1109,7 +1215,7 @@ export class EngineManager extends EventEmitter {
   async loadModel(modelId: string): Promise<void> {
     const inst = this.currentInstall();
     if (!inst) throw new Error('The local engine is not installed yet.');
-    await this.rebuildSupervisor(inst);
+    await this.startEngine(inst);
     await this.supervisor!.ensureServable(modelId);
     await this.supervisor!.loadModel(modelId, this.slotPins.slotFor(modelId)); // the spare slot: never a chat's reading
   }
@@ -1183,7 +1289,7 @@ export class EngineManager extends EventEmitter {
     await this.rebuildSupervisor(inst);
     this.supervisor!.resetStrikes();
     await this.supervisor!.stop();
-    await this.supervisor!.ensureRunning();
+    await this.startEngine(inst);
   }
 
   registryHook(): LocalEngineHook {
@@ -1194,8 +1300,7 @@ export class EngineManager extends EventEmitter {
         if (!inst) {
           throw new Error('Local models need a one-time engine install — open Settings → Providers and press Install.');
         }
-        await this.rebuildSupervisor(inst);
-        return this.supervisor!.ensureRunning();
+        return this.startEngine(inst);
       },
       ensureServable: async (modelId: string) => this.ensureServable(modelId),
       recordReply: (timings) => this.recordReply(timings),
@@ -1259,8 +1364,7 @@ export class EngineManager extends EventEmitter {
       const inst = this.currentInstall();
       // No engine: no live number and no slot count (unknown, not zero).
       if (!inst) return { contextLength: resolveEffectiveContext(null, null), totalSlots: null };
-      await this.rebuildSupervisor(inst);
-      await this.supervisor!.ensureRunning();
+      await this.startEngine(inst);
       // /props is at ROOT, not /v1; not trackedFetch, so no idle-clock bump. A bare one reports n_ctx 0.
       // Name the model only when `GET /models` says `loaded` (measured on b10665, router mode): naming an
       // unloaded or sleeping one AUTOLOADS it, blocking with no timeout and maybe evicting a live chat's model.
@@ -1313,7 +1417,7 @@ export class EngineManager extends EventEmitter {
   }
 
   private async setBackendUnguarded(backend: EngineBackend): Promise<void> {
-    const asset = pickAsset(process.platform, process.arch, backend);
+    const asset = this.own.asset(backend) ?? pickAsset(process.platform, process.arch, backend);
     if (!asset) {
       throw new Error(`That backend is not available for this platform (${process.platform}/${process.arch}).`);
     }
@@ -1329,7 +1433,7 @@ export class EngineManager extends EventEmitter {
     if (previous) await updateEngineConfig(this.home, { backend: previous });
     // Read BEFORE the idempotent install(). Same question install() asks: a marker without its binary
     // is not usable and gets reinstalled, so it does not count as pre-existing.
-    const preexisting = this.usableInstallExists(this.acquisition.installDir(ENGINE_VERSION, asset.backend));
+    const preexisting = this.usableInstallExists(this.acquisition.installDir(assetVersion(asset), asset.backend));
     const installed = await this.acquisition.install(asset, onProgress);
 
     // 1. What does the build say it can run on?

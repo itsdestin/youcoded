@@ -204,6 +204,12 @@ export function rejectedPresetModel(engineOutput: string): string | null {
   return null;
 }
 
+/** The router's own report of each model process that ended (status 0 = an ordinary unload). */
+export function modelExits(engineOutput: string): { modelId: string; code: number }[] {
+  return [...engineOutput.matchAll(/instance name=(.+) exited with status (-?\d+)/g)]
+    .map((m) => ({ modelId: m[1], code: Number(m[2]) }));
+}
+
 /** The engine's OWN sentence, log prefix removed; shown to the user as `lastLoadError`.
  *  Quoted, never paraphrased or replaced with a guessed cause. */
 export function presetErrorLine(engineOutput: string): string {
@@ -561,12 +567,19 @@ export class EngineSupervisor extends EventEmitter {
     let outputTail = '';
     this.engineLog?.begin(child.spawnargs ?? []);
     this.recentOutput = '';
+    let partLine = '';
     const collect = (buf: Buffer) => {
       const text = buf.toString('utf8');
+      const lines = (partLine + text).split('\n');
+      partLine = lines.pop() ?? '';
       outputTail = (outputTail + text).slice(-MAX_OUTPUT_TAIL);
       // Longer tail: a failed LOAD prints its reason here while the router's 500 gives none.
       this.recentOutput = (this.recentOutput + text).slice(-RECENT_OUTPUT_MAX);
       this.engineLog?.write(buf);
+      // Only while serving: a stop takes its model processes with it.
+      if (this.state === 'running' && !this.intentionalShutdown) {
+        for (const exit of modelExits(lines.join('\n'))) this.emit('model-exit', exit);
+      }
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
