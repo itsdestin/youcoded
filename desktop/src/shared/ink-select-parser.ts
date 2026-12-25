@@ -629,6 +629,17 @@ function findBodyStart(lines: string[], firstOptionLine: number): number {
   return floor;
 }
 
+/** `row` is visibly the rest of the sentence above it: it starts like no new line does (lower case, or a "/command"). */
+function isTail(above: string, row: string): boolean {
+  return /^[a-z/]/.test(row) && runsOn(above);
+}
+
+/** Is the row above unfinished? A blank row or a box edge ends a sentence too. */
+function runsOn(above: string): boolean {
+  const t = stripAnsi(above).trim();
+  return t !== '' && !PROMPT_BOUNDARY.test(t) && !/[.?!:)]$/.test(t);
+}
+
 /**
  * A title from the lines above the first option. TITLE_OVERRIDES are matched against the prompt's own body only, never the
  * whole screen: stale or conversation text would title every later menu.
@@ -657,10 +668,14 @@ function extractTitle(
     if (nearbyText.includes(keyword)) return title;
   }
   for (let i = firstOptionLine - 1; i >= searchStart; i--) {
-    const clean = stripAnsi(lines[i]).trim();
+    let clean = stripAnsi(lines[i]).trim();
     if (!clean) continue;
     if (clean.endsWith('?') || clean.endsWith(':')) {
       return clean.replace(/[:?]$/, '').trim() + (clean.endsWith('?') ? '?' : '');
+    }
+    // WHY not a wrapped tail: a paragraph's last row is short too ("/autocompact."), and naming the card by it takes the words out of the body
+    if (i > searchStart && isTail(lines[i - 1], clean)) {
+      do clean = stripAnsi(lines[--i]).trim(); while (i > searchStart && runsOn(lines[i - 1]));
     }
     if (clean.length >= 3 && clean.length <= 80) return clean;
   }
@@ -690,11 +705,13 @@ function extractDescription(
     if (!clean) { if (descLines.length) breakNext = true; continue; }
     // Skip side borders and short decorative runs inside the box
     if (/^[─┌┐└┘│╭╮╯╰┬┴├┤┼╔╗╚╝║═━]+$/.test(clean)) continue;
-    // Skip the line that became the title (avoid duplication)
-    if (clean.replace(/[:?]$/, '').trim() === title.replace(/[:?]$/, '').trim()) continue;
+    const wrapped = !breakNext && i > bodyStart && isTail(lines[i - 1], clean);
+    // Skip the line that became the title (avoid duplication), never the tail of a sentence that began above it
+    if (!wrapped && clean.replace(/[:?]$/, '').trim() === title.replace(/[:?]$/, '').trim()) continue;
     // Skip footer instructions (e.g., "Enter to confirm - Esc to cancel")
     if (/enter to confirm/i.test(clean)) continue;
-    const isPathStart = /^(\/|~\/|[A-Za-z]:\\)/.test(clean);
+    // A slash command that wrapped onto its own row is a word of the sentence, not a folder
+    const isPathStart = /^(\/|~\/|[A-Za-z]:\\)/.test(clean) && !(wrapped && /^\/[a-z][a-z-]*(?![\w\/-])/.test(clean));
     const startsCapital = /^[A-Z]/.test(clean);
     let sep = ' ';
     if (breakNext) sep = '\n\n';
