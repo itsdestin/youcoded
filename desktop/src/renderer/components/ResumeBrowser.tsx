@@ -1055,15 +1055,16 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   useEffect(() => {
     const row = open ? takeWanted(sessions) : null;
     if (!row) return;
+    if (row.confirmed && row.mesh) { void handleMeshContinue({ kind: 'offline', fact: row.mesh }); return; }
     // (a chat this device runs whose project is not here gets the offer a press of its Resume gives)
     if (row.mesh && row.missingProject && row.mesh.runtime !== 'antigravity' && resumeRoute(row.mesh) === 'normal') setOffer({ target: { chatId: row.mesh.chatId }, rowId: row.sessionId });
     else void handleMeshResume(row);
   }, [open, sessions, wantedTick]);
   // the press being waited on; closing its popup stops it
   const meshPress = useRef(stopFlag());
-  const handleMeshContinue = async () => {
+  const handleMeshContinue = async (given?: MeshPrompt) => {
     const mine = meshPress.current = stopFlag();
-    const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
+    const p = given ?? meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
     if (!p) return;
     // WHY shown: the row can leave the list while the popup is open (a quiet re-read); the press must not do nothing
     if (!s) { setMeshPrompt({ ...p, busy: false, failure: continueFailure({ reason: 'error' }, p.fact.deviceName) }); return; }
@@ -1951,7 +1952,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         </OverlayPanel>
       </div>
       {/* Mesh: the one popup for a chat whose device is off (chats-3 O-1 / D-2). Drawn only when asked, so with the Mesh off nothing of it exists. */}
-      <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => { meshPress.current.stopped = true; if (meshPrompt) holdPick(meshPrompt.fact.chatId, null); setMeshPrompt(null); }} />
+      <MeshPromptDialog prompt={meshPrompt} onContinue={() => { void handleMeshContinue(); }} onClose={() => { meshPress.current.stopped = true; if (meshPrompt) holdPick(meshPrompt.fact.chatId, null); setMeshPrompt(null); }} />
       {signInStop && <SignInHere missing={signInStop === 'claude-missing'} onClose={() => setSignInStop(false)} />}
       <TalkOnlyOfferFlow target={offer?.target ?? null} onClose={() => setOffer(null)}
         onStarted={() => { const id = offer?.rowId; if (wb && id) setLaunched((prev) => new Set(prev).add(id)); else onClose(); }}

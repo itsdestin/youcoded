@@ -2,7 +2,8 @@
 // the device it ran on was removed): the Resume list hides open chats, so the question is asked over the chat itself.
 import { useEffect, useRef, useState } from 'react';
 import { useWatchState } from '../../state/watch-state';
-import { MeshPromptDialog, continueFailure, type MeshPrompt } from '../MeshChatBits';
+import { MeshPromptDialog, continueFailure, resumeRoute, type MeshPrompt } from '../MeshChatBits';
+import { setElsewhereAsker, type ElsewhereQuestion } from './resume-elsewhere';
 import { resumeHere } from './MoveChat';
 import { markUpdateNeeded } from '../../state/update-needed-tabs';
 import { ResumeModelDialog } from '../ResumeModelDialog';
@@ -23,6 +24,12 @@ export default function ContinueAsk() {
   const [binding, setBinding] = useState<ModelBinding | null>(null);
   const [model, setModel] = useState<string | null>(null);
   useEffect(() => { setModelChooser((answer, claude) => { setBinding(null); setModel(null); setChoose(answer ? { answer, claude: !!claude } : null); }); return () => setModelChooser(null); }, []);
+  // a chat whose computer is off, pressed on another screen: asked here, over that screen
+  const [elsewhere, setElsewhere] = useState<(ElsewhereQuestion & { kind: 'offline' | 'away' }) | null>(null);
+  useEffect(() => {
+    setElsewhereAsker((q) => { const kind = resumeRoute(q.fact); if (kind !== 'offline' && kind !== 'away') return false; setElsewhere({ ...q, kind }); return true; });
+    return () => setElsewhereAsker(null);
+  }, []);
   // the press being waited on; Cancel stops it
   const press = useRef(stopFlag());
   // the press whose question went away because the chat arrived by another route
@@ -70,6 +77,9 @@ export default function ContinueAsk() {
   if (offer) {
     const { sessionId: tab, chatId } = offer;
     return <TalkOnlyOfferFlow target={{ chatId }} sessionId={tab} onClose={() => setOffer(null)} onStarted={(r) => { void restart(tab, chatId, r); }} onFailed={(failure) => reportContinueFailure(failure, 'ContinueAsk')} />;
+  }
+  if (elsewhere) {
+    return <MeshPromptDialog prompt={{ kind: elsewhere.kind, fact: elsewhere.fact }} onContinue={() => { setElsewhere(null); elsewhere.go(); }} onClose={() => { setElsewhere(null); elsewhere.cancel(); }} />;
   }
   if (!asked) return null;
   const { sessionId, prompt } = asked;
