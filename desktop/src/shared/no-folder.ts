@@ -8,6 +8,9 @@ export const NO_FOLDER_CWD = 'youcoded://no-folder';
  *  session header, strip pill and project card shows, so it reads as words. */
 export const NO_FOLDER_DIR_NAME = 'No folder';
 
+/** The id every device uses for "No folder" where the Mesh names a chat's project: each has its own at its own path. */
+export const NO_FOLDER_PROJECT_ID = 'no-folder';
+
 export function isNoFolderCwd(cwd: unknown): cwd is typeof NO_FOLDER_CWD {
   return cwd === NO_FOLDER_CWD;
 }

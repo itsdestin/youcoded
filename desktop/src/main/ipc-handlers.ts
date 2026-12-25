@@ -455,7 +455,8 @@ export function registerIpcHandlers(
       else if (t) { opts = { ...opts, contextNote: t.note }; afterStart = t.after; }
     }
     // A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts has WHY).
-    if ((opts.provider ?? 'claude') === 'claude' && opts.cwd && opts.cwd !== rawOpts.cwd && path.basename(opts.cwd) === NO_FOLDER_DIR_NAME) {
+    // (compared with the folder itself: a moved or resumed chat arrives already naming it)
+    if ((opts.provider ?? 'claude') === 'claude' && opts.cwd === path.join(app.getPath('userData'), NO_FOLDER_DIR_NAME)) {
       await trustAppOwnedFolder(opts.cwd);
       checkWindow();
     }
