@@ -276,7 +276,7 @@ export interface PresetFileInput {
  *  See docs/engine-dependencies.md. */
 const MTP_ENTRIES: readonly PresetEntry[] = [
   { key: 'spec-type', value: 'draft-mtp' },
-  { key: 'spec-draft-n-max', value: '3' },
+  { key: 'spec-draft-n-max', value: '2' },
 ];
 
 /** `[*]`'s value in the file on disk, or null. Lets a deferred global change stay deferred when
