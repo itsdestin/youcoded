@@ -19,7 +19,7 @@ export const PHONE_TOUCH_SCRIPT = `(function(){
        person closed it. With no keyboard up and no touch, key or request just before, it takes the caret read-only, which
        raises none. It must still take it: a tap on a page raises the keyboard only when the box already has the caret. */
     var area=typing.HtmlArea, used=0;
-    /* Android only: an iPhone raises no keyboard without a touch, and going read-only there stops the page redrawing. */
+    /* Android only: an iPhone raises no keyboard without a touch. */
     if(area&&w.AscCommon.AscBrowser.isAndroid&&/[?&]phone=1/.test(location.search)){ var take=area.focus;
       ['touchstart','touchend','keydown'].forEach(function(k){ d.addEventListener(k,function(){ used=Date.now(); },{capture:true,passive:true}); });
       area.focus=function(){ var quiet=!area.readOnly&&!window.__ycKeyboard&&Date.now()-Math.max(used,window.__ycFocusAsked||0)>1500;

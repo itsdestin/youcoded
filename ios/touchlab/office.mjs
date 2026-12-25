@@ -6,6 +6,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { PHONE_SCRIPT } = require("../../desktop/dist/main/office/office-phone-page.js");
 const { PHONE_TOUCH_SCRIPT } = require('../../desktop/dist/main/office/office-phone-touch.js');
+// A page closed mid-request must not end this server.
+process.on('uncaughtException', (e) => console.log('dropped', e.code || e));
+process.on('unhandledRejection', (e) => console.log('dropped', e?.code || e));
 let state = '{}', n = 0;
 const waiting = new Map();
 http.createServer(async (req, res) => {
