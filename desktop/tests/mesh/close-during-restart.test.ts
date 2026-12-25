@@ -187,7 +187,7 @@ it('the latest open of a chat is kept across a restart of the app', async () => 
   const failed: unknown[] = [];
   const one = createSessionOpens((s) => s, fileOpenStore(file, (e) => failed.push(e)));
   const open = one.instanceOf('chat-1'); one.instanceOf('chat-2'); one.forget('chat-2');
-  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': { open, said: 0, by: {} } }));
+  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': { open, said: 0, by: {}, act: expect.any(Number) } }));
   const two = createSessionOpens((s) => s, fileOpenStore(file, (e) => failed.push(e)));
   expect(await two.latest('chat-1')).toBe(open);
   two.restarting('chat-1', true); expect(two.instanceOf('chat-1')).toBe(open);   // a restart by a message
@@ -207,7 +207,7 @@ it('a damaged record counts as not closed, is replaced, and a new session\'s tem
   const open = opens.instanceOf('desk-1'); opens.said('desk-1', 'here');
   conversation = 'chat-1'; expect(opens.instanceOf('desk-1')).toBe(open);
   opens.ended('desk-1'); expect(opens.nameOf('desk-1')).toBe('chat-1');   // the window is told it with the end of the tab
-  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': { open, said: 1, by: { here: 1 } } }));
+  await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ 'chat-1': { open, said: 1, by: { here: 1 }, act: expect.any(Number) } }));
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

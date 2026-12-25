@@ -7,6 +7,8 @@ interface Press {
   mine: boolean;
   /** Where the chat was asked to go (only on the computer that asked). */
   to?: string;
+  /** When it was pressed (only on the computer that asked). */
+  at?: number;
   /** This computer has said it can run the chat this press hands it. */
   ready: boolean;
   dead: boolean;

@@ -41,9 +41,10 @@ export interface MeshHostApp {
   noteSaid?(sessionId: string, by: string): void;
   /** How many messages a person has sent in the session's open. */
   saidOf?(sessionId: string): number;
-  /** See session-opens.ts. */
-  takingOver?(chatId: string, from: string): void;
-  heirOf?(chatId: string, closed: readonly string[]): Promise<string | undefined>;
+  /** A person's press (at `act`) is about to start this chat here (session-opens.ts). */
+  takingOver?(chatId: string, act: number | null): void;
+  seenClose?(chatId: string, at: number): void;
+  outlived?(chatId: string, closedAt: readonly number[]): Promise<string | undefined>;
   usedSince?(chatId: string, open: string, seen: number, closer: string): Promise<boolean>;
   /** Which OPEN of a live session this is (a token minted when the session started; a restart or a re-open is a new one), or null. */
   instanceOf?(sessionId: string): string | null;
