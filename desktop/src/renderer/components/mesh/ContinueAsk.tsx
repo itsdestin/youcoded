@@ -8,7 +8,7 @@ import { ResumeModelDialog } from '../ResumeModelDialog';
 import { continueHereAsking, holdPick, setModelChooser, type ModelPick } from './model-ask';
 import type { ModelBinding } from '../../../shared/provider-types';
 import { confirmStarted } from './confirm-started';
-import { continueWhenArrived } from './continue-wait';
+import { continueWhenArrived, stopFlag } from './continue-wait';
 import { TalkOnlyOfferFlow } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
 import type { MeshContinueResult } from '../../../shared/mesh-devices-types';
@@ -23,7 +23,7 @@ export default function ContinueAsk() {
   const [model, setModel] = useState<string | null>(null);
   useEffect(() => { setModelChooser((answer, claude) => { setBinding(null); setModel(null); setChoose(answer ? { answer, claude: !!claude } : null); }); return () => setModelChooser(null); }, []);
   // the press being waited on; Cancel stops it
-  const press = useRef({ stopped: false });
+  const press = useRef(stopFlag());
   useEffect(() => window.claude.on.sessionLive?.((e) => {
     if (e.kind === 'mesh-update-needed') { markUpdateNeeded(e.sessionId); return; }
     if (e.kind !== 'mesh-needs-continue') return;
@@ -55,10 +55,10 @@ export default function ContinueAsk() {
   const chat = { chatId: prompt.fact.chatId };
   const fail = (failure: Parameters<typeof continueFailure>[0]) => setAsked({ sessionId, prompt: { ...prompt, busy: false, failure: continueFailure(failure, prompt.fact.deviceName) } });
   const go = async () => {
-    const mine = press.current = { stopped: false };
+    const mine = press.current = stopFlag();
     setAsked({ sessionId, prompt: { ...prompt, busy: true, failure: undefined } });
     const r = await continueWhenArrived(async (press) => continueHereAsking({ ...chat, press }).catch(() => undefined /* benign: said below as an unknown failure */), {
-      stopped: () => mine.stopped, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ chatId: chat.chatId, press, look }), handedOver: () => setAsked((a) => (a && !a.prompt.tooLate ? { ...a, prompt: { ...a.prompt, tooLate: true } } : a)),
+      flag: mine, cancel: (press, look) => window.claude.mesh?.cancelMove?.({ chatId: chat.chatId, press, look }), handedOver: () => setAsked((a) => (a && !a.prompt.tooLate ? { ...a, prompt: { ...a.prompt, tooLate: true } } : a)),
       // (a popup closed after the hand-over stays closed while the chat is finished)
       waiting: () => { if (!mine.stopped) setAsked((a) => a && { ...a, prompt: { ...a.prompt, busy: true, waiting: true, failure: undefined } }); },
     });
