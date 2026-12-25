@@ -110,7 +110,7 @@ export default function WatchedTerminal({ sessionId, visible, notice }: { sessio
         <div
           ref={box}
           onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8; }}
-          className={`absolute overflow-auto select-text text-fg ${state && state !== 'live' ? 'opacity-50' : ''}`}
+          className={`scroll-mask absolute overflow-auto select-text text-fg ${state && state !== 'live' ? 'opacity-50' : ''}`}
           style={{ top: 'var(--terminal-top-inset, 0px)', bottom: 'calc(var(--bottom-chrome-height, 5rem) + var(--input-edge-inset, 0px))', left: 'var(--terminal-side-inset, 0px)', right: 'var(--terminal-side-inset, 0px)' }}
         >
           <span ref={measure} aria-hidden className="absolute invisible" style={{ fontFamily: FONT, fontSize: base }}>0000000000</span>
