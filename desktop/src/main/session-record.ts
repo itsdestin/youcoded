@@ -982,7 +982,7 @@ export class SessionRecords {
 
   // --- folding events into live facts ---------------------------------------------------------
   // The dots are drawn from this summary, so each rule must reach the same answer as the renderer's chat reducer.
-  // Pinned by tests/session-record-shadow.test.ts, whose header lists what is deliberately not mirrored.
+  // Pinned by tests/session-attention.test.tsx, which feeds each event to both and compares after every step.
 
   private endTurn(rec: Rec, terminalTimestamp?: number): void {
     // chat-reducer endTurn(): turn over, attention back to ok, orphaned asks failed.

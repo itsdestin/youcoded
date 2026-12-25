@@ -71,7 +71,7 @@ var TOOL = {
 };
 
 // Notify the user (shared/notify-user.ts, card #232). This server only checks the input: the app reads the call itself. The wording is the
-// native tool's, pinned by tests/claude-code-mcp.test.ts.
+// native tool's, pinned by tests/tools-offered-to-claude-code.test.ts.
 var NOTIFY_TOOL_NAME = 'NotifyUser';
 var NOTIFY_LABEL_MAX = 24;
 
