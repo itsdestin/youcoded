@@ -140,7 +140,7 @@ export class SessionProxy {
   #expectSnap: string | null = null;
   #hostProto = 0;
   /** The look-only terminal: the screen as last heard, its frame number, and whether the host is being asked for it. */
-  #term: { screen: WatchScreen | null; rev: number; seq: number; on: boolean; asked: number; said: number; timer: Timer | null } = { screen: null, rev: 0, seq: 0, on: false, asked: 0, said: 0, timer: null };
+  #term: { cols?: number; screen: WatchScreen | null; rev: number; seq: number; on: boolean; asked: number; said: number; timer: Timer | null } = { screen: null, rev: 0, seq: 0, on: false, asked: 0, said: 0, timer: null };
   #awaitingSnapTimer: Timer | null = null;
   #beatTimer: Timer | null = null;
   #offlineTicks = 0;
@@ -286,12 +286,13 @@ export class SessionProxy {
    * The terminal view is open and visible (asked about again and again while it is) or has just gone. Answers what is held: `rev` moves when the screen does.
    * 'old' = the host's app cannot send it.
    */
-  terminal(on: boolean): { rev: number; screen: WatchScreen | null } | 'old' | 'offline' {
+  terminal(on: boolean, cols?: number): { rev: number; screen: WatchScreen | null } | 'old' | 'offline' {
     const t = this.#term;
     if (!on) { this.#stopTerm(); return { rev: t.rev, screen: t.screen }; }
     if (this.#state !== 'live') return 'offline';
     if (this.#hostProto < TERM_PROTO) return 'old';
     t.asked = this.#c.clock.now();
+    const widthChanged = t.cols !== cols; t.cols = cols;
     if (!t.on) {
       t.on = true; this.#sayTerm(true);
       t.timer = this.#c.clock.setInterval(() => {
@@ -299,13 +300,13 @@ export class SessionProxy {
         if (now - t.asked >= TERM_IDLE_MS) this.#stopTerm();
         else if (now - t.said >= TERM_AGAIN_MS && this.#state === 'live') this.#sayTerm(false);
       }, 1000);
-    }
+    } else if (widthChanged) this.#sayTerm(false);
     return { rev: t.rev, screen: t.screen };
   }
   #sayTerm(full: boolean): void {
     this.#term.said = this.#c.clock.now();
     if (full) this.#term.seq = 0;
-    this.out(K.term, { version: this.version, on: true, ack: this.#term.seq, full });
+    this.out(K.term, { version: this.version, on: true, ack: this.#term.seq, full, cols: this.#term.cols });
   }
   #stopTerm(): void {
     const t = this.#term;

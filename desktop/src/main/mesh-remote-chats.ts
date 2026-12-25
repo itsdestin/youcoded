@@ -539,10 +539,10 @@ if (r.state === 'sent') {
   }
 
   /** The look-only terminal of a watched chat: asked again and again while the view is visible (the asking is what keeps it coming). */
-  terminal(sessionId: string, on: boolean, since: number | null): MeshWatchTerminalResult {
+  terminal(sessionId: string, on: boolean, since: number | null, cols?: number): MeshWatchTerminalResult {
     const e = this.#by.get(sessionId);
     if (!e) return { ok: false, reason: 'none' };
-    const got = e.proxy.terminal(on);
+    const got = e.proxy.terminal(on, cols);
     if (got === 'old' || got === 'offline') return { ok: false, reason: got };
     return { ok: true, rev: got.rev, ...(got.screen && got.rev !== since ? { screen: got.screen } : {}) };
   }

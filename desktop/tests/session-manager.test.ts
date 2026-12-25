@@ -704,6 +704,88 @@ describe('SessionManager', () => {
     expect(manager.getPtySize(info.id)).toEqual({ cols: 100, rows: 30 });
   });
 
+  describe('a watching phone’s width', () => {
+    /** A 120x30 session; `screen` prints what the program would, `sizes` is every resize since. */
+    function lending(first = '\x1b[?1049h') {
+      const info = manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false, cols: 120, rows: 30 });
+      const onMessage = mockWorker.on.mock.calls.filter((c: any) => c[0] === 'message').at(-1)![1];
+      const screen = (data: string) => onMessage({ type: 'data', data });
+      screen(first);
+      mockWorker.send.mockClear();
+      const sizes = () => mockWorker.send.mock.calls.map((c: any) => c[0]).filter((m: any) => m.type === 'resize').map((m: any) => `${m.cols}x${m.rows}`);
+      return { id: info.id, screen, sizes, lend: (cols: number | null) => manager.lendWidth(info.id, cols) };
+    }
+    it('a visitor’s size is lent: ending the visit restores the window’s own', () => {
+      const t = lending();
+      manager.resizeSession(t.id, 138, 39);
+      manager.resizeSession(t.id, 50, 47, true);
+      manager.endVisit(t.id); manager.endVisit(t.id);
+      expect(t.sizes()).toEqual(['138x39', '50x47', '138x39']);
+      // no window ever sized it: back to what it was before the first visit
+      const u = lending();
+      manager.resizeSession(u.id, 50, 47, true); manager.resizeSession(u.id, 60, 40, true); manager.endVisit(u.id);
+      expect(u.sizes()).toEqual(['50x47', '60x40', '120x30']);
+    });
+    it('outside full screen, sleeping and returning resizes nothing until somebody here looks, then once', () => {
+      const t = lending('$ ');
+      manager.resizeSession(t.id, 138, 39);
+      manager.resizeSession(t.id, 50, 47, true);
+      mockWorker.send.mockClear();
+      for (let i = 0; i < 10; i++) { manager.endVisit(t.id); manager.resizeSession(t.id, 50, 47, true); }
+      expect(t.sizes()).toEqual([]);
+      manager.terminalLooked(t.id);                       // the visitor is still there
+      manager.endVisit(t.id);
+      expect(t.sizes()).toEqual([]);
+      manager.terminalLooked(t.id); manager.terminalLooked(t.id);
+      expect(t.sizes()).toEqual(['138x39']);
+    });
+    it('a plain shell tab gets its size back without anybody looking', () => {
+      const t = lending('$ ');
+      manager.getSession(t.id)!.provider = 'shell'; // a real shell needs its private start token
+      manager.resizeSession(t.id, 50, 47, true); manager.endVisit(t.id);
+      expect(t.sizes()).toEqual(['50x47', '120x30']);
+    });
+    it('a watching phone’s width sits on top of a visit, and each gives back only its own', () => {
+      const t = lending();
+      manager.resizeSession(t.id, 100, 47, true);
+      t.lend(50); t.lend(null);
+      expect(t.sizes()).toEqual(['100x47', '50x47', '100x47']);
+      mockWorker.send.mockClear();
+      t.lend(50); manager.endVisit(t.id); t.lend(null);
+      expect(t.sizes()).toEqual(['50x47', '50x30', '120x30']);
+    });
+    it('lends it in full screen and gives back what the window or visitor wants now', () => {
+      const t = lending();
+      t.lend(null); t.lend(39); t.lend(500);              // nothing lent; too narrow; wider than the window
+      expect(t.sizes()).toEqual([]);
+      t.lend(50); t.lend(null);
+      expect(t.sizes()).toEqual(['50x30', '120x30']);
+      // a size set while lent wins: giving back changes nothing, and going full screen again does not re-fit
+      mockWorker.send.mockClear();
+      t.lend(50); manager.resizeSession(t.id, 100, 40); t.screen('\x1b[?1049l\x1b[?1049h'); t.lend(null);
+      expect(t.sizes()).toEqual(['50x30', '100x40']);
+      mockWorker.send.mockClear();
+      t.lend(60); t.lend(null);
+      expect(t.sizes()).toEqual(['60x40', '100x40']);
+    });
+    it('in the older mode nothing is resized; a program that goes full screen while looked at is fitted then', () => {
+      const t = lending('$ ');
+      t.lend(50); t.lend(60); t.lend(null);
+      expect(t.sizes()).toEqual([]);
+      t.lend(50); t.screen('text\x1b[?10'); t.screen('49h');   // the code split between two chunks
+      expect(t.sizes()).toEqual(['50x30']);
+    });
+    it('leaving full screen resizes nothing; the width is still given back once the looking stops', () => {
+      const t = lending();
+      t.lend(50); t.screen('\x1b[?1049l'); t.lend(90);      // an editor, or a switch to the older mode; the phone turns
+      expect(t.sizes()).toEqual(['50x30']);
+      t.screen('\x1b[?1049h');
+      expect(t.sizes()).toEqual(['50x30', '90x30']);
+      t.screen('\x1b[?1049l'); t.lend(null);
+      expect(t.sizes()).toEqual(['50x30', '90x30', '120x30']);
+    });
+  });
+
   // Terminal flow control: the renderer's "parsed N characters" and "a terminal re-attached" reach the
   // PTY worker as 'ack' messages — that is the only thing that ever lifts its brake.
   it('relays terminal acknowledgements to the PTY worker', () => {

@@ -94,6 +94,12 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       const s = sessionOf(version);
       return s?.app.terminalScreen?.(s.sessionId) ?? null;
     },
+    lendWidth(version, cols) {
+      const s = sessionOf(version); const lend = s?.app.lendWidth?.bind(s.app);
+      if (!s || !lend) return null;
+      lend(s.sessionId, cols);
+      return () => lend(s.sessionId, null);
+    },
     async open(version) {
       const s = sessionOf(version);
       // WHY an INFO line either way (live bug: a stale tab on the other device could not be traced): which session answered, and whether this device knew the chat at all. Ids cut short, no chat words.

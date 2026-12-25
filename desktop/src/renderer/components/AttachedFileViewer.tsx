@@ -17,7 +17,7 @@ export function AttachedFileViewer() {
   return (
     <Dialog open onClose={() => showAttachedFile(null)} title={file.name} size="document" scrollBody={false} screen="chat/attached-file">
       {/* WHY a full-height box of its own: the viewers draw to their parent's height, and a scrolling popup body has none. It shrinks to the popup's cap. */}
-      <div className="h-dvh min-h-0 shrink overflow-auto">
+      <div className="scroll-mask h-dvh min-h-0 shrink overflow-auto">
         {file.error ? <ErrorState message={file.error} onRetry={() => file.retry?.()} /> : !file.path ? <CenterLoading what="file" /> : (
           <ViewerErrorBoundary key={file.path} path={file.path}>
             <Suspense fallback={<CenterLoading what="file" />}><Contents name={file.name} path={file.path} /></Suspense>
