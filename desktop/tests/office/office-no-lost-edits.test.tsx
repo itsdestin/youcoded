@@ -341,6 +341,27 @@ describe('quitting, closing or reloading with an Office document not saved yet',
     expect(setOtherUnsaved).toHaveBeenLastCalledWith([]);
   });
 
+  it('a sheet has its half-typed cell finished before anything decides there is nothing to save', async () => {
+    const sheet: OfficeFile = { ...FILE, path: '/home/you/budget.xlsx', name: 'budget.xlsx', kind: 'spreadsheet' };
+    withOffice();
+    act(() => openDoc(sheet));
+    const { container } = render(host(false));
+    const frame = () => container.querySelector('iframe[title="budget.xlsx"]') as HTMLIFrameElement;
+    await waitFor(() => expect(frame()?.getAttribute('src')).toBe('office://t1/index.html'));
+    const post = vi.spyOn(frame().contentWindow!, 'postMessage').mockImplementation(() => {});
+    const send = (data: unknown) => act(() => { window.dispatchEvent(new MessageEvent('message', { data, origin: 'office://t1', source: frame().contentWindow })); });
+    const { flushOffice } = await import('../../src/renderer/components/office/office-store');
+    let saved!: ReturnType<typeof flushOffice>;
+    await waitFor(() => { send({ type: 'yc:office-loaded' }); saved = flushOffice(sheet.path); expect(post).toHaveBeenCalledWith({ type: 'yc:office-journal' }, 'office://t1'); });
+    expect(post).not.toHaveBeenCalledWith({ type: 'yc:office-save' }, 'office://t1');
+    send({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } }); // the finished cell is a change
+    send({ type: 'yc:office-journaled' });
+    await waitFor(() => expect(post).toHaveBeenCalledWith({ type: 'yc:office-save' }, 'office://t1'));
+    send({ yc: 'rpc', id: 2, cmd: 'save_file', args: { data: '' } });
+    await act(async () => { await saved; });
+    expect(saveStateFor(sheet.path).phase).toBe('saved');
+  });
+
   it('still counts when its save failed', async () => {
     const { setOtherUnsaved, send } = await changed({ invoke: vi.fn(async (_t: string, cmd: string) => { if (cmd === 'save_file') throw new Error("Office doesn't have permission to save this file."); return null; }) });
     send({ yc: 'rpc', id: 2, cmd: 'save_file', args: { data: '' } });

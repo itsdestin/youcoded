@@ -403,28 +403,31 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if ((s.dirty || s.failed) && !s.saving && !s.requested) requestSave();
     });
   };
-  // Phone: a half-typed cell is no change yet, so the editor finishes it before anything judges whether there is one.
+  // A half-typed cell is no change yet, so the editor finishes it before anything judges whether there is one.
   const finishTyping = (): Promise<void> => new Promise((resolve) => {
     const done = () => { clearTimeout(cap); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
     const cap = setTimeout(done, 1_500);
     journalWaiters.current.push(done);
     post({ type: 'yc:office-journal' });
   });
-  const phoneFlush = async (capMs?: number): Promise<FlushResult> => {
-    if (!isRemoteMode()) return flush(capMs);
+  const flushTyping = async (capMs?: number): Promise<FlushResult> => {
+    if (!isRemoteMode()) {
+      if (originRef.current && phaseRef.current === 'open' && file.kind === 'spreadsheet') await finishTyping();
+      return flush(capMs);
+    }
     const say = () => { if (mountedRef.current && saveStateFor(file.path).note !== READ_ONLY) markNote(file.path, document.documentElement.dataset.remoteConnection === 'connected' ? 'Saving…' : 'Reconnecting. Your changes are still here.'); };
     say();
     const saying = setInterval(say, 1_000);
     if (originRef.current && phaseRef.current === 'open') await finishTyping();
     try { return await flush(PHONE_SAVE_WAIT_MS); } finally { clearInterval(saying); }
   };
-  const flushRef = useRef(phoneFlush);
-  flushRef.current = phoneFlush;
+  const flushRef = useRef(flushTyping);
+  flushRef.current = flushTyping;
     /** Ask the editor to save now. True only when it handed bytes over for THIS request; marking
    *  dirty makes a save already under way follow up, since its bytes may predate the newest typing. */
   const handOver = async (): Promise<boolean> => {
     const s = save.current;
-    post({ type: 'yc:office-finish-typing' }); // a phone's autosave leaves a half-typed cell open (office-phone-page.ts)
+    post({ type: 'yc:office-finish-typing' }); // a save alone leaves a half-typed cell open and out of the bytes
     if (keptRef.current) {
       // Kept after a restore: take the bytes and answer its save_file here; nothing reaches disk.
       s.requestSeq += 1;
@@ -473,7 +476,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   const journal = (): Promise<void> => {
     if (!originRef.current || phaseRef.current !== 'open' || replacedRef.current || keptRef.current) return Promise.resolve();
     const s = save.current;
-    if (s.dirty && !s.failed && !s.saving && !s.requested) requestSave();
+    if (s.dirty && !s.failed && !s.saving && !s.requested) { post({ type: 'yc:office-finish-typing' }); requestSave(); }
     const journaled = new Promise<void>((resolve) => {
       const done = () => { clearTimeout(t); journalWaiters.current = journalWaiters.current.filter((w) => w !== done); resolve(); };
       const t = setTimeout(done, 1_000);
@@ -674,7 +677,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     format: (op, value) => post({ type: 'yc:phone-format', op, value }),
     focus: () => { ref.current?.focus(); post({ type: 'yc:phone-format', op: 'focus' }); },
     // No Retry while kept after a restore: a save would undo the restore.
-    save: () => { const s = save.current; if (!keptRef.current && !s.saving && !s.requested) requestSave(); },
+    save: () => { const s = save.current; if (keptRef.current || s.saving || s.requested) return; post({ type: 'yc:office-finish-typing' }); requestSave(); },
     canSaveCopy: async () => {
       const b = officeBridge();
       const t = openedRef.current?.token;
