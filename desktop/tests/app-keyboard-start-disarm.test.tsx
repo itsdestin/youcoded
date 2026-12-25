@@ -95,4 +95,27 @@ describe('a chat start from the keyboard that leaves this window on the same cha
       await act(async () => { destroyed('elsewhere'); });   // the window it moved to owns it now
     })).toBe(false);
   });
+
+  it('stops waiting when a second press only finds the chat already waiting for Claude Code to install', async () => {
+    await mount(async () => agySession({ id: 'never' }), (c) => {
+      c.claudeCode = { ...c.claudeCode, status: async () => ({ state: 'not-installed' }), install: () => new Promise(() => {}) };
+    });
+    const press = async () => {
+      fireEvent.keyDown(window, { key: 'Enter' });
+      await act(async () => { void seam.props.onCreateSession('/p', false, 'm1', 'claude'); });
+      await frames();
+    };
+    await press();
+    await waitFor(() => expect(seam.props.sessions).toHaveLength(3));
+    const waiting = seam.props.activeSessionId;
+    await press();
+    expect(seam.props.activeSessionId).toBe(waiting);
+    expect(seam.props.sessions).toHaveLength(3);
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await act(async () => { seam.props.onSelectSession('one'); });
+    await frames();
+    expect(document.activeElement?.matches('textarea')).toBe(false);
+    expect(asked).not.toHaveBeenCalled();
+  });
 });

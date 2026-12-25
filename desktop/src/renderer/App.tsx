@@ -1507,12 +1507,13 @@ function AppInner() {
       // "not installed" is asked again, so an install done elsewhere a moment ago is not repeated.
       const cc = (window as any).claude?.claudeCode;
       try { missing = (await cc?.status?.())?.state === 'not-installed' && (await cc?.status?.({ refresh: true }))?.state === 'not-installed'; } catch { /* benign: a status that cannot be read counts as available, as everywhere else (availability.ts); the start below then reports its own failure */ }
-      if (epoch !== sessionEpochRef.current) return;
+      if (epoch !== sessionEpochRef.current) { stayedHere(); return; }
       // WHY one install at a time (review, 2026-12-08): with a chat open the start form is not what hides the button,
       // so a second press during a slow install started a second installer and then a second session.
       // Redesign 2026-12-09: the guard also covers an install whose tab was closed (the installer is still running).
       if (missing && (installingRef.current || installOnStart.installing)) {
         setStartingSession(false);
+        stayedHere();
         // A second press focuses the one "New session" tab already waiting, never adds another.
         const waiting = installOnStart.tab;
         if (waiting) setSessionId(waiting.tabId);
@@ -1536,9 +1537,10 @@ function AppInner() {
           if (!r || r.success === false) error = r?.error ?? '';
         } catch (e) { error = e instanceof Error ? e.message : ''; }
         installingRef.current = false;
-        if (epoch !== sessionEpochRef.current) return;
+        if (epoch !== sessionEpochRef.current) { stayedHere(); return; }
         setInstallingClaude(false);
         if (error !== null) {
+          stayedHere();
           setStartingSession(false);
           // The welcome screen brings the form back, as it was filled in, with the failure inside it.
           // WHY startArgs and not startArgsRef: another start may have replaced the ref during a long install.
