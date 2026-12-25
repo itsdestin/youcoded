@@ -129,7 +129,7 @@ export interface ProjectOptions {
   /** Test knob: the quarantine is left alone below this many bytes of its own (default 256 KiB). */
   tidyMinBytes?: number;
   /** Test knobs: the least time between progress answers (default 250 ms) and how long an unanswered piece waits for a late one (default 250 ms). */
-  ackMinMs?: number; ackLateMs?: number;
+  ackMinMs?: number; ackLateMs?: number; /** how long an unanswered update waits before it is sent again (default 20 s) */ resendMs?: number;
   now?: () => number;
   /** Test only: let the inner GitTransport run against a planted repository config. */
   unsafeRepoForTests?: boolean;
@@ -182,6 +182,8 @@ const WANT_SLOW_MS = 10 * 60_000;
 const RESEND_EVERY_MS = 20_000;
 /** A transfer that has heard nothing for this long is offered again from what the receiver last said it holds (a piece or an answer was lost, or the other device went away and came back). */
 const IDLE_RESEND_MS = 20_000;
+/** How often an unanswered update is sent again by itself before it is left to the next round or hello. */
+const RESENDS_UNANSWERED = 6;
 /** How many times a transfer may be started over because the receiver found it damaged before it is given up on loudly. */
 const MAX_RESTARTS = 3;
 /** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
@@ -203,7 +205,7 @@ const SHOWN_ONLY_AFTER_MS: Record<string, number> = {
 const STOPPED_RETRY_MS = 5 * 60_000;
 
 /** One bundle on its way to one device over the live lane (nothing of it is stored at the relay). `have` is what the receiver last said it holds, `inflight` what was sent and not yet confirmed. */
-interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; sha: Buffer; head: string; count: number; base: string | null; /** units (BUNDLE_UNIT) the receiver holds */ have: Set<number>; /** pieces under way, by first unit: their length in units and the room they hold (bulk-pace.ts) */ inflight: Map<number, { units: number; ticket?: PaceTicket }>; lastMove: number; restarts: number; /** `head` is only part of the way to our head (stepToward) */ step?: boolean; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean }
+interface Transfer { /** most pieces ever held at once (see onHave) */ best: number; id: Buffer; file: string; total: number; sha: Buffer; head: string; count: number; base: string | null; /** units (BUNDLE_UNIT) the receiver holds */ have: Set<number>; /** pieces under way, by first unit: their length in units and the room they hold (bulk-pace.ts) */ inflight: Map<number, { units: number; ticket?: PaceTicket }>; lastMove: number; restarts: number; /** `head` is only part of the way to our head (stepToward) */ step?: boolean; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean; /** sends again when no answer comes (watchSend) */ quiet?: ReturnType<typeof setTimeout>; unanswered?: number }
 const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
@@ -1557,7 +1559,7 @@ export class MeshProject {
       const t = this.out.get(sender);
       if (!t || !t.id.equals(h.bundle)) return false;                     // an answer about a bundle that was replaced or finished: nothing to do
       if (t.stopped) return false;
-      t.lastMove = this.now();
+      t.lastMove = this.now(); t.unanswered = 0;
       if (h.done) {
         this.stopReported.delete(sender);
         for (const p of t.inflight.values()) p.ticket?.arrived(); t.inflight.clear();
@@ -2151,6 +2153,19 @@ export class MeshProject {
         t.inflight.set(u, { units, ...(ticket ? { ticket } : {}) }); u += units;
       }
     } finally { await fh.close(); }
+    this.watchSend(peer, t);
+  }
+  /** WHY a timer of its own and not only the next round: a link that drops takes the pieces under way with it, and a round comes only with a saved file or a device coming or going. */
+  private watchSend(peer: string, t: Transfer): void {
+    clearTimeout(t.quiet);
+    t.quiet = setTimeout(() => {
+      void this.serial(async () => {
+        if (this.ackStopped || t.stopped || this.out.get(peer) !== t) return;
+        if (!this.o.peers().includes(peer)) return this.watchSend(peer, t);
+        if ((t.unanswered = (t.unanswered ?? 0) + 1) > RESENDS_UNANSWERED) return;
+        t.lastMove = this.now(); this.freeRoom(t); await this.sendPieces(peer, t);
+      }).catch((cause) => reportFailure({ what: 'send an update to another device again', cause, where: 'mesh.files', scope: this.o.projectId }));
+    }, this.o.resendMs ?? IDLE_RESEND_MS); t.quiet.unref?.();
   }
 
   // ---- copying the whole project to a device that has none ("copy this chat's project to this device") --------------------------------

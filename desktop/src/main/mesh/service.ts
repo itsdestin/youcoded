@@ -814,7 +814,7 @@ export class MeshService {
     // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
     await this.#link?.stop().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
     this.#unNet?.(); this.#unNet = null;
-    this.#files?.large.stop();
+    this.#files?.stop();
     await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
