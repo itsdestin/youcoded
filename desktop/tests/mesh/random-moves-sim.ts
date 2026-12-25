@@ -160,7 +160,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
   const names = NAMES.slice(0, seq.devices);
   const native = (seq.kind ?? (seq.seed % 2 ? 'native' : 'claude')) === 'native';
   const CHAT = `${native ? 'native' : 'claude-code'}:${SESSION}`;
-  const W = serviceWorld(names, { countFs: false });
+  const W = serviceWorld(names);
   // what the relay did, in order, for the report of a failure (times are the test's own clock; a device's clock is that plus its `skew`)
   const traffic: string[] = [];
   W.hub.watch = (what, from, to, group, note) => { traffic.push(`${W.clock.now()} ${what} ${from}->${to} ${group.slice(0, 12)} ${note}`); };
