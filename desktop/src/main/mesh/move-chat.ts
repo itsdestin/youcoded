@@ -187,14 +187,14 @@ const no = (id: string, reason: MoveRefusal, detail?: string): AnswerBody => { c
 /** One move of one chat to one computer, and every press that asked for it. */
 interface Giving {
   to: string;
-  joined: { press: string | undefined; asker: string }[];
+  joined: { press: string | undefined; asker: string; wish: MoveWish }[];
   /** The hand-over is written: no Cancel undoes it. */
   written?: true;
   /** It was stopped because nobody wanted it: a press arriving now starts its own. */
   over?: true;
   done?: Promise<AnswerBody>;
 }
-const oneGive = (to: string, press: string | undefined, asker: string): Giving => ({ to, joined: [{ press, asker }] });
+const oneGive = (to: string, wish: MoveWish, asker: string): Giving => ({ to, joined: [{ press: wish.press, asker, wish }] });
 
 export class ChatMover {
   readonly #o: MoverOptions;
@@ -353,15 +353,15 @@ export class ChatMover {
   }
   private async give(id: string, chat: string, to: string, check: boolean, wish: MoveWish, asker: string): Promise<AnswerBody> {
     // WHY a `check` takes no hold: it changes nothing, and a real move pressed while its answer is still out was refused as "busy"
-    if (check) return this.giving(id, chat, check, wish, oneGive(to, wish.press, asker));
+    if (check) return this.giving(id, chat, check, wish, oneGive(to, wish, asker));
     // WHY joined and not refused: two presses for one destination are one move, and both are answered when it is done
     let g = this.#giving.get(chat);
     if (g?.to === to && g.over) { await g.done; return this.give(id, chat, to, check, wish, asker); }
-    if (g?.to === to) g.joined.push({ press: wish.press, asker });
+    if (g?.to === to) g.joined.push({ press: wish.press, asker, wish });
     else {
       if (this.#busy.has(chat)) return no(id, 'busy');
       this.#busy.add(chat);
-      g = oneGive(to, wish.press, asker);
+      g = oneGive(to, wish, asker);
       this.#giving.set(chat, g);
       g.done = this.giving(id, chat, check, wish, g).finally(() => { this.#busy.delete(chat); this.#giving.delete(chat); this.#leaving.delete(chat); });
     }
@@ -415,14 +415,30 @@ export class ChatMover {
     const p = this.#o.port;
     const to = g.to;
     // WHY a model named WITH its provider stands: the asking device picked it because it lacks the chat's own
-    const w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
+    let w: MoveWish = wish.model && wish.prov ? wish : { ...wish, prov: p.providerOf(chat) ?? (await p.savedProvider?.(chat)) ?? wish.prov };
     // WHY silence from the target travels as 'error' with its word in `detail`: it is not a refusal (an older asker would read an unknown reason as "update needed")
     const refused = (why: MoveRefusal | 'offline' | 'no-answer'): AnswerBody => why === 'model-missing' || why === 'project-missing' ? no(id, why, this.#offers.get(chat)) : why === 'offline' || why === 'no-answer' ? no(id, 'error', why) : no(id, why);
     let fin = check ? null : await p.finalOf(chat);
     if (!check && !fin) return no(id, 'chat-checking');
     // WHY refused without `fresh`: a chat nothing has been said in has no file to resume, so the target could not start it and it would run on neither computer (only one that can be started new under its id moves)
     if (fin && fin.lines === 0 && !w.fresh) return no(id, 'error');
-    const first = await this.askReady(to, chat, fin, check, w);
+    // WHY another press's model: joined presses are one move, and a person who picked a model must not be told it is missing because the first press picked none, or a missing one
+    const tried = new Set<string | null>();
+    const another = (): MoveWish | undefined => g.joined.map((j) => j.wish).find((x) => x.model !== null && !tried.has(x.model) && !this.#presses.refusal(x.press));
+    const take = (x: MoveWish): void => { w = { ...w, model: x.model, prov: x.prov ?? w.prov }; };
+    const askModel = async (copy: FinalCopy | null): Promise<MoveRefusal | 'offline' | 'no-answer' | null> => {
+      for (;;) {
+        const mine = w.model === null ? another() : undefined; if (mine) take(mine);
+        const why = await this.askReady(to, chat, copy, check, w);
+        if (why !== 'model-missing') return why;
+        tried.add(w.model);
+        const next = another();
+        // (said at once, so a press arriving from here on starts its own move)
+        if (!next) { g.over = true; return why; }
+        take(next);
+      }
+    };
+    const first = await askModel(fin);
     if (first) return refused(first);
     if (check) { const num = this.newId(); bounded(this.#numbers, num, { chat, at: this.now() }); return { id, ok: true, num }; }
     const again = this.stays(chat); if (again) return no(id, again);
@@ -441,7 +457,7 @@ export class ChatMover {
       // the file is read to its end, now that nothing writes it
       const last = await p.finalOf(chat);
       if (!last) kept = 'chat-checking';
-      else if (finText(last) !== finText(fin!)) kept = await this.askReady(to, chat, last, false, w);
+      else if (finText(last) !== finText(fin!) || (w.model === null && another())) kept = await askModel(last);
       fin = last;
       // the last moment a Cancel counts: once the hand-over is written the chat has moved
       if (!kept) { kept = this.unwanted(g); if (kept) g.over = true; }
@@ -490,7 +506,8 @@ export class ChatMover {
     }
     if (a && a !== 'offline') return a.ok ? null : { reason: unsettled() ? 'chat-arriving' : a.reason as MoveRefusal, ...(a.detail ? { detail: a.detail } : {}) };
     if (!w.start || g.joined.some((j) => this.#presses.get(j.press)?.closed)) return null;
-    return { reason: 'error', detail: 'no-answer' };
+    // WHY two answers: the computer the chat went to is itself asking (and goes on to start it from its window); anyone else is told the truth about a chat that has moved
+    return g.joined.every((j) => j.asker === g.to) ? { reason: 'error', detail: 'no-answer' } : { reason: 'cannot-start' };
   }
 
   // ---------------------------------------------------------------- the target

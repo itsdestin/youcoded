@@ -133,9 +133,9 @@ describe('moving a chat to another device', () => {
     expect(await settle(a.move(B, CHAT))).toEqual({ ok: false, reason: 'cannot-start', detail: 'exited with code 1' });
     expect(w.host).toBe(B); expect(w.events).not.toContain('reopened');
   });
-  it('the new device silent after the hand-over: the chat has moved, and "no answer" is said after asking again', async () => {
+  it('the new device silent after the hand-over: the chat has moved, and after asking again it is said that the chat is not started there', async () => {
     const w = new World(); const a = w.add(A); w.add(B, { yours: () => new Promise(() => undefined) });
-    expect(await settle(a.move(B, CHAT), 300_000)).toEqual({ ok: false, reason: 'no-answer' });
+    expect(await settle(a.move(B, CHAT), 300_000)).toEqual({ ok: false, reason: 'cannot-start' });
     expect(w.host).toBe(B);
   });
   it('a check asks every question, closes and writes nothing', async () => {

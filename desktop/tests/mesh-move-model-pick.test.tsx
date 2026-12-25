@@ -132,6 +132,15 @@ describe('Cancel while a chat is on its way', () => {
     expect(mesh.cancelMove.mock.calls.every(([r]) => r.look === true)).toBe(true);
   });
 
+  it('once the hand-over is written the popup can be closed, and closing stops nothing', async () => {
+    mesh.cancelMove = vi.fn(async () => ({ ok: true, handedOver: true }));
+    const onClose = await start();
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /^cancel$/i })).toBeDisabled());
+    await press(/^close /i);
+    expect(onClose).toHaveBeenCalled();
+    expect(mesh.cancelMove.mock.calls.every(([r]) => r.look === true)).toBe(true);
+  });
+
   it('pressed at once, tells the engine which press to stop', async () => {
     mesh.cancelMove = vi.fn(async () => ({ ok: true, handedOver: false }));
     const onClose = await start();

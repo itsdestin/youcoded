@@ -212,6 +212,34 @@ describe('two presses for one destination, one withdrawn', () => {
   }, 300_000);
 });
 
+// The computer the chat goes to lacks its model. "Move to" picked none (or a missing one); "Continue here" picked one that is there.
+describe('two presses with different model choices', () => {
+  it.each([undefined, 'gone'])('the first choice %s: the second press\'s model is used, and both are answered yes', async (firstModel) => {
+    const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
+    await say(w, 'A', c, '«1»');
+    await W.until(async () => (await hostsSeen(w, c)).every((h) => h === 'A'), 'listed as A\'s', 60_000);
+    await W.inSync(60_000);
+    const serve = ChatMover.prototype.serve;
+    const models: string[] = [];
+    vi.spyOn(ChatMover.prototype, 'serve').mockImplementation(async function (this: ChatMover, from, a) {
+      if (a.role === 'ready' && !a.check) {
+        await new Promise<void>((d) => { W.clock.setTimeout(d, 5_000); });
+        models.push(a.mdl);
+      }
+      if (a.role === 'ready' && a.mdl !== 'haiku' && !a.check) { (this as unknown as { reply(to: string, x: object): void }).reply(from, { id: a.id, ok: false, reason: 'model-missing' }); return; }
+      return serve.call(this, from, a);
+    });
+    const told: string[] = [];
+    const move = (press: string, model?: string) => onDevice('A', () => w.dev.A.svc.moveChatTo(w.id('B'), c, false, model, { press })).then((r) => { told.push(r.ok ? 'ok' : r.reason); });
+    const all = [move('one', firstModel)];
+    await W.elapse(1_000, 100);
+    all.push(move('two', 'haiku'));
+    let done = false; const q = Promise.all(all).finally(() => { done = true; });
+    await W.until(() => done, 'both answered', 400_000, 500); await q; await W.elapse(10_000, 500);
+    expect([told, models.at(-1), NAMES.filter((x) => w.run[x].has(c))]).toEqual([['ok', 'ok'], 'haiku', ['B']]);
+  }, 300_000);
+});
+
 describe('two presses waiting for one fetch of the chat\'s files', () => {
   it('goes on while one of them still wants it, and stops when neither does', async () => {
     const w = await world(); const c = `claude-code:${randomUUID()}`; w.run.A.add(c);
@@ -274,9 +302,9 @@ describe('"Move to" whose start request is lost on the link', () => {
     const m = await moving({ answersFor: 40_000 });
     expect([m.told, m.running, m.starts, m.ids]).toEqual(['ok', ['B'], 1, 1]);
   }, 300_000);
-  it('that never arrives ends as "no answer"', async () => {
+  it('that never arrives ends as "could not start" there', async () => {
     const m = await moving({ requestsFor: 10 * 60_000 });
-    expect([m.told, m.running]).toEqual(['no-answer', []]);
+    expect([m.told, m.running]).toEqual(['cannot-start', []]);
   }, 300_000);
 });
 
