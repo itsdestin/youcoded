@@ -1,6 +1,6 @@
 // Where a chat with no finished reply may be cut: right after the person's last real prompt that has no unanswered tool call anywhere before it.
 import { describe, expect, it } from 'vitest';
-import { keepThroughLastPrompt } from '../../src/main/mesh/real-prompt';
+import { keepThroughLastPrompt, pointToKeep } from '../../src/main/mesh/real-prompt';
 import { L } from './combine-kit/lines';
 
 const nl = (o: object): Buffer => Buffer.from(JSON.stringify(o) + '\n');
@@ -42,6 +42,12 @@ describe('the cut for a chat with no finished reply', () => {
   });
   it('an early call that never gets a result keeps every later prompt out: the cut stays at the last prompt before it (the rest stays in the other copy)', async () => {
     expect(await keep([u1, call('orphan'), u2, L.assistantText('later', 'msg_2'), L.user('three')])).toBe(1);
+  });
+  it('a call left unanswered before a finished reply does not keep a later message out: it crosses with that reply anyway', async () => {
+    // (the program died mid-tool, the chat went on and finished a reply, then the person asked again)
+    const lines = [u1, call('orphan'), u2, L.assistantText('later', 'msg_2'), L.user('three')];
+    const s = { ...store(lines), replyEnds: async () => ({ confirmed: [3] }) };
+    expect(await pointToKeep(s as never, Buffer.alloc(0), 'claude-code', { handed: null })).toBe(5);
   });
   it('lines that are not held any more (evicted head) are skipped as "nothing open", not an error', async () => {
     const lines = [u1, call('a'), u2, u1];
