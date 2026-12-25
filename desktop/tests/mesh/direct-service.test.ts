@@ -149,7 +149,7 @@ describe('engine state: how each device is reached (`path`)', () => {
     A.svc.directCut(); B.svc.directCut();
     await W.until(async () => (await pathOfB()) === 'relay', 'back to relay when the link drops', 5_000);
     expect(pokes).toBeGreaterThan(mid);               // and when it dropped
-    relayOn = false;
+    relayOn = false; B.carrier.setOnline(false);
     await W.until(async () => (await pathOfB()) === 'offline', 'offline when nothing reaches it', 20_000);
   }, 120_000);
 });

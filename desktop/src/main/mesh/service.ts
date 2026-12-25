@@ -4528,23 +4528,19 @@ export class MeshService {
   isMember(devHex: string): boolean { return this.roster.activeDevices().some((d) => toHex(d.deviceId) === devHex); }
   /** Devices (hex ids) that are connected right now, over the relay or the same-wifi path. Each member is noted as just heard. WHY here: the Devices screen and the 30-day offer both need "who is on", and a device that has been connected for weeks has no recent 'on' event of its own. Never throws; a relay that cannot answer within 4 seconds is treated as not answering (and the offer then waits: presenceOkSince). */
   async devicesOnline(): Promise<string[]> {
-    const on = new Set<string>(this.#direct?.peerIds() ?? []);
     let ok = false;
     try {
-      if (this.#relay && this.#relay.state === 'ready') {
-        const r = this.#relay.presence();
+      if (this.#base?.askWhoIsOn && this.#base.connected) {
+        const r = this.#base.askWhoIsOn();
         r.catch(() => undefined /* benign: a late failure after the timeout below is already handled as "not answering" */);
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const list = await Promise.race([r, new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('presence timeout')), 4000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
-        for (const d of list) on.add(d);
+        await Promise.race([r, new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('presence timeout')), 4000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
         ok = true;
       }
     } catch {
-      /* benign: the 30-day offer waits (presenceOkSince is cleared below) */
-      // WHY the kept list and not "nobody": a late answer is a busy link (it can sit behind a copy's pieces), and says nothing about who is off. The relay's own notices keep this list.
-      for (const d of this.#base?.peersOn?.() ?? []) on.add(d);
+      /* benign: the 30-day offer waits (presenceOkSince is cleared below). A late answer is a busy link and says nothing about who is off: the list stands as it was */
     }
-    for (const d of this.roster.activeDevices()) { const h = toHex(d.deviceId); if (this.#fetchClient?.sendingUs(h, HEARD_MS)) on.add(h); }
+    const on = new Set(this.#onNow() ?? this.#direct?.peerIds() ?? []);
     this.#presenceOkSince = ok ? (this.#presenceOkSince ?? this.now()) : null;
     on.delete(toHex(this.id.deviceId));
     if (ok) this.seen.reachedRelay(RELAY_KEEPS_MS);
