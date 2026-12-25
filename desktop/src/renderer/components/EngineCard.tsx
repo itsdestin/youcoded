@@ -1,12 +1,12 @@
 // Local engine install/status card, shown in LocalModelsSection. Status is plain words, never glyphs.
 // Advanced expands in place with the row chevron, never a leading "›" text toggle.
 import { useEffect, useRef, useState } from 'react';
-import { AnchorTip, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError, FoldRow, Pill, SettingRow, TextInput, Toggle } from './ui';
+import { AnchorTip, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError, Pill, SettingRow } from './ui';
 import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../shared/engine-types';
 // Shared so every place that shows a rejected bridge call strips it the same way.
 import { plainMessage } from '../utils/ipc-error';
-import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { useScreenOpen } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
 
@@ -57,7 +57,7 @@ const CHIP_WORDS: Record<string, string> = { cuda: 'NVIDIA', rocm: 'AMD', metal:
 // use: docs/engine-dependencies.md, "ROCm vs Vulkan, measured".
 const OPTIONAL_BACKENDS = new Set<string>(['rocm']);
 
-import { localSettingsDraft, EngineSettingsInCard, EngineSettingsWindow } from './LocalSettingsDraft';
+import { EngineSettingsDialog } from './EngineSettingsDialog';
 
 export default function EngineCard({ showDetails = false }: { showDetails?: boolean }) {
   const [status, setStatus] = useState<EngineStatusView | null>(null);
@@ -86,15 +86,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
     return () => { loadAlive.current = false; offP(); offS(); };
   }, []);
 
-  // Re-syncs whenever the configured contextSize changes.
-  const [ctxDraft, setCtxDraft] = useState<number | null>(null);
-  useEffect(() => { if (status) setCtxDraft(status.contextSize); }, [status?.contextSize]);
-
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  useScreenOpen('settings/assistant/local/engine-advanced', () => setAdvancedOpen(true));
-  const draft = localSettingsDraft();
-  const [draftWindowOpen, setDraftWindowOpen] = useState(false);
-  useScreenOpen('settings/assistant/local/engine-settings', () => setDraftWindowOpen(true));
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useScreenOpen('settings/assistant/local/engine-settings', () => setSettingsOpen(true));
 
   const [setupOpen, setSetupOpen] = useState(false);
   const [prereqs, setPrereqs] = useState<EnginePrereqs | null>(null);
@@ -118,15 +111,6 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
     try { await startedHere(window.claude.engine.runInTerminal(command)); }
     catch (e: any) { setTerminalError(plainMessage(e)); }
     finally { setBusy(false); }
-  };
-
-  // Reverts an invalid value (< 1024 or NaN). setContext does not restart the engine.
-  const commitContext = async () => {
-    if (ctxDraft == null || !status) return;
-    const n = Math.floor(ctxDraft);
-    if (!Number.isFinite(n) || n < 1024) { setCtxDraft(status.contextSize); return; }
-    if (n === status.contextSize) return;
-    await run(() => window.claude.engine.setContext(n));
   };
 
   // main offers an option only once the matching chip and any needed software are found.
@@ -329,9 +313,6 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
           </div>
           {factLine && <p className="text-3xs text-fg-muted" data-testid="engine-fact-line">{factLine}</p>}
         </div>
-        {draft?.engine === 'window' && showDetails && status.installed && (
-          <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setDraftWindowOpen(true)}>Settings</Button>
-        )}
         {status.state === 'not-installed' && (
           <Button
             size="sm"
@@ -411,130 +392,47 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
       )}
       <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
 
-      {draft && <EngineSettingsWindow d={draft} open={draftWindowOpen} onClose={() => setDraftWindowOpen(false)} screen="settings/assistant/local/engine-settings" />}
-      {draft && draft.engine === 'card' && showDetails && status.installed && (
-        <><ScreenMark name="settings/assistant/local/engine-advanced" /><EngineSettingsInCard d={draft} /></>
-      )}
       {/* Only once installed. */}
-      {!draft && showDetails && status.installed && (
+      {showDetails && status.installed && (
         <div className="mt-2.5 space-y-1.5">
-          {/* Recommended builds only; optional ones are inside Advanced. */}
+          {/* Recommended builds only; optional ones are in the settings window. */}
           {recommendedOptions.map(backendOptionRow)}
 
-          <FoldRow
-            title="Advanced"
-            description={advancedOpen ? undefined : 'Speed settings, context length, where models are stored'}
-            open={advancedOpen}
-            onToggle={setAdvancedOpen}
-          >
-            <div className="space-y-1.5" data-testid="engine-advanced">
-              <ScreenMark name="settings/assistant/local/engine-advanced" />
-              {/* Both default ON; the switch is for ruling a feature out. */}
-              {speed && (<>
-              <SettingRow
-                variant="item"
-                title={(
-                  <span className="flex items-center gap-1">
-                    Speculative decoding
-                    <AnchorTip label="About speculative decoding" title="Speculative decoding" widthClass="w-72">
-                      The engine guesses several words ahead, then checks the guesses in
-                      one go. Replies that repeat earlier text — a file being edited, a
-                      quote — come back up to six times faster, and models that include
-                      their own guesser write ordinary replies faster too. The words are
-                      exactly what the model would have written anyway.
-                    </AnchorTip>
-                  </span>
-                )}
-                description="Faster replies, most of all when text repeats."
-                control={(
-                  <Toggle
-                    checked={speed.speculative}
-                    disabled={busy}
-                    aria-label="Speculative decoding"
-                    onChange={(next) => void run(() => window.claude.engine.setConfig({ speed: { speculative: next } }))}
-                  />
-                )}
-              />
-              <SettingRow
-                variant="item"
-                title={(
-                  <span className="flex items-center gap-1">
-                    Compress context memory
-                    <AnchorTip label="About context memory compression" title="Compress context memory" widthClass="w-72">
-                      Long conversations are kept in memory while a model works. Storing that
-                      memory at 8 bits instead of 16 halves what it takes, so a bigger model or
-                      a longer chat can fit. Long chats run somewhat slower with it on.
-                    </AnchorTip>
-                  </span>
-                )}
-                description="Halves the memory long chats use."
-                control={(
-                  <Toggle
-                    checked={speed.compressCache}
-                    disabled={busy}
-                    aria-label="Compress context memory"
-                    onChange={(next) => void run(() => window.claude.engine.setConfig({ speed: { compressCache: next } }))}
-                  />
-                )}
-              />
-              </>)}
+          {speed && (
+            <SettingRow
+              variant="item"
+              title="Engine settings"
+              description="Context length, sleep time, speed and memory, for every model."
+              control={<Button variant="secondary" size="sm" disabled={busy} onClick={() => setSettingsOpen(true)}>Settings</Button>}
+            />
+          )}
 
-              <SettingRow
-                variant="item"
-                title={(
-                  <span className="flex items-center gap-1">
-                    Context length
-                    <AnchorTip label="About context length" title="Context length" widthClass="w-72">
-                      How much of a conversation a model holds in mind at once. Longer costs
-                      memory: a 9&nbsp;GB model at 128k needs about 16&nbsp;GB more. This is the
-                      default for every model; a model&rsquo;s own Settings can override it.
-                    </AnchorTip>
-                  </span>
-                )}
-                description="Default for every model."
-                control={(
-                  <TextInput
-                    id="engine-context-size"
-                    aria-label="Context length"
-                    type="number"
-                    size="sm"
-                    min={1024}
-                    step={1024}
-                    value={ctxDraft ?? ''}
-                    disabled={busy}
-                    onChange={(e) => setCtxDraft(e.target.value === '' ? null : Number(e.target.value))}
-                    onBlur={() => void commitContext()}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitContext(); }}
-                    className="w-24"
-                  />
-                )}
-              />
-
-              {/* A change is held while a reply streams (up to ten minutes). Two sentences: with no reply in progress it lands a
-                  poll later. */}
-              {status.configApplyPending && (
-                <p className="text-3xs text-fg-muted" data-testid="engine-apply-pending">
-                  {status.configApplyWaitingForReply ? 'Applies after the current reply.' : 'Applying now…'}
-                </p>
-              )}
-              {/* The real failure from main: the setting call already succeeded. Nothing here can re-apply it, so the action is
-                  Report bug. */}
-              {status.configApplyError && (
-                <ErrorState mode="recoverable" variant="inline" message={status.configApplyError}
-                  onReportBug={() => setReportContext({ surface: 'Local engine settings' })} />
-              )}
-
-              {optionalOptions.map(backendOptionRow)}
-
-              <SettingRow
-                variant="item"
-                title="Engine build"
-                description={status.cacheDir}
-                value={`${status.installedVersion ?? '—'} · ${BACKEND_WORDS[status.backend ?? ''] ?? status.backend ?? ''}`}
-              />
-            </div>
-          </FoldRow>
+          {/* A change is held while a reply streams (up to ten minutes). Two sentences: with no reply in progress it lands a
+              poll later. */}
+          {status.configApplyPending && (
+            <p className="text-3xs text-fg-muted" data-testid="engine-apply-pending">
+              {status.configApplyWaitingForReply ? 'Applies after the current reply.' : 'Applying now…'}
+            </p>
+          )}
+          {/* The real failure from main: the setting call already succeeded. Nothing here can re-apply it, so the action is
+              Report bug. */}
+          {status.configApplyError && (
+            <ErrorState mode="recoverable" variant="inline" message={status.configApplyError}
+              onReportBug={() => setReportContext({ surface: 'Local engine settings' })} />
+          )}
         </div>
+      )}
+      {status.installed && speed && (
+        <EngineSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} contextSize={status.contextSize} speed={speed}
+          onApplied={(next) => { if (next) setStatus(next as EngineStatusView); }}>
+          {optionalOptions.map(backendOptionRow)}
+          <SettingRow
+            variant="item"
+            title="Engine build"
+            description={status.cacheDir}
+            value={`${status.installedVersion ?? '—'} · ${BACKEND_WORDS[status.backend ?? ''] ?? status.backend ?? ''}`}
+          />
+        </EngineSettingsDialog>
       )}
     </div>
   );

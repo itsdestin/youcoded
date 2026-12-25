@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import EngineCard from '../src/renderer/components/EngineCard';
+import { DEFAULT_ENGINE_SPEED } from '../src/shared/engine-types';
 
 function mountClaude(status: Record<string, unknown>, install = vi.fn(async () => status)) {
   (globalThis as any).window.claude = {
@@ -144,7 +145,7 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
 
   it('strips the IPC wrapper off a refused switch, leaving the sentence alone', async () => {
     const status = {
-      ...installed('b10665', 'b10665'),
+      ...installed('b10665', 'b10665'), speed: { ...DEFAULT_ENGINE_SPEED },
       backendOptions: [{ backend: 'rocm', label: 'Try ROCm (AMD) — usually slower in real use', state: 'ready' }],
     };
     (globalThis as any).window.claude = {
@@ -163,8 +164,9 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
     };
     const { getByText, queryByText } = render(<EngineCard showDetails />);
     await flush();
-    // ROCm is an optional build inside Advanced, which is shut by default.
-    await waitFor(() => expect(getByText('Advanced')).toBeTruthy());
+    // ROCm is an optional build in the settings window, under Advanced.
+    await waitFor(() => expect(getByText('Settings')).toBeTruthy());
+    await act(async () => { fireEvent.click(getByText('Settings')); });
     await act(async () => { fireEvent.click(getByText('Advanced')); });
     await waitFor(() => expect(getByText('Switch')).toBeTruthy());
     await act(async () => { fireEvent.click(getByText('Switch')); });

@@ -316,6 +316,7 @@ engine.setConfig#2 | engine:set-config {"sessionId":"s","id":"i","toEnd":true,"r
 engine.setContext#0 | engine:set-context {} wait 30000 | = | = | reject unsupported
 engine.setContext#1 | engine:set-context {"contextSize":"s0"} wait 30000 | = | = | reject unsupported
 engine.setContext#2 | engine:set-context {"contextSize":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+engine.settingsFacts | engine:settings-facts "<undefined>" wait 30000 | = | = | reject unsupported
 engine.status | engine:status "<undefined>" wait 30000 | = | = | reject unsupported
 firstRun.cancelAuth |  | "<undefined>" | "<undefined>" | "<undefined>"
 firstRun.connectLocalApp |  | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."} | {"ok":false,"message":"Setup runs on the computer itself."}
@@ -519,6 +520,15 @@ models.setSettings#2 | models:set-settings {"modelId":{"sessionId":"s","id":"i",
 models.settings#0 | models:settings {} wait 30000 | = | reject boom | reject unsupported
 models.settings#1 | models:settings {"modelId":"s0"} wait 30000 | = | reject boom | reject unsupported
 models.settings#2 | models:settings {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
+models.settingsFacts#0 | models:settings-facts {} wait 30000 | = | = | reject unsupported
+models.settingsFacts#1 | models:settings-facts {"modelId":"s0"} wait 30000 | = | = | reject unsupported
+models.settingsFacts#2 | models:settings-facts {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+models.speedTest#0 | models:speed-test {} wait 660000 | = | reject boom | reject unsupported
+models.speedTest#1 | models:speed-test {"modelId":"s0"} wait 660000 | = | reject boom | reject unsupported
+models.speedTest#2 | models:speed-test {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 660000 | = | reject boom | reject unsupported
+models.undoLastChange#0 | models:undo-last-change {} wait 30000 | = | reject boom | reject unsupported
+models.undoLastChange#1 | models:undo-last-change {"modelId":"s0"} wait 30000 | = | reject boom | reject unsupported
+models.undoLastChange#2 | models:undo-last-change {"modelId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | reject boom | reject unsupported
 modes.get | modes:get "<undefined>" wait 30000 | = | = | reject unsupported
 modes.set#0 | modes:set "<undefined>" wait 30000 | = | = | reject unsupported
 modes.set#1 | modes:set "s0" wait 30000 | = | = | reject unsupported

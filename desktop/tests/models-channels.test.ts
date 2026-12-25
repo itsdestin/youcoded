@@ -20,9 +20,9 @@ describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-    // 17 models + 9 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
+    // 20 models + 10 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
-    expect(names.length).toBe(52);
+    expect(names.length).toBe(56);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     for (const p of PUSHES) expect(findChannel(p)).toBeUndefined();
   });

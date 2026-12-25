@@ -4,10 +4,11 @@ import * as os from 'os';
 import * as path from 'path';
 import { NativeHome } from '../src/main/native-home';
 import {
-  readEngineConfig, updateEngineConfig, updateEngineSpeed, defaultCacheDir,
-  modelSettingsFor, DEFAULT_CONTEXT_SIZE, DEFAULT_MODEL_SETTINGS, updateModelFolders,
+  readEngineConfig, updateEngineConfig, updateEngineSettings, defaultCacheDir,
+  modelSettingsFor, DEFAULT_CONTEXT_SIZE, DEFAULT_MODEL_SETTINGS, updateModelFolders, migrateExtraFlags,
 } from '../src/main/engine/engine-config';
-import type { EngineBackend } from '../src/shared/engine-types';
+import { DEFAULT_MODEL_FIELDS } from '../src/shared/model-manager-types';
+import { DEFAULT_ENGINE_SPEED, type EngineBackend } from '../src/shared/engine-types';
 
 // An exhaustive Record, so adding an EngineBackend without adding it to engine-config's allowlist fails to
 // COMPILE; otherwise the choice silently reverts on the next launch.
@@ -64,42 +65,42 @@ describe('engine-config', () => {
 // ---------------------------------------------------------------------------
 describe('engine.speed', () => {
   it('is speculative ON and cache compression OFF when nothing has ever been saved', () => {
-    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: false });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compress: 'off', sleepIdleMinutes: 15, chunk: 'standard', parallel: null, threads: null, device: null });
   });
 
   it('a saved switch keeps the OTHER one at its default rather than changing it too', async () => {
-    await updateEngineSpeed(home, { speculative: false });
-    expect(readEngineConfig(home).speed).toEqual({ speculative: false, compressCache: false });
+    await updateEngineSettings(home, { speed: { speculative: false } });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: false, compress: 'off', sleepIdleMinutes: 15, chunk: 'standard', parallel: null, threads: null, device: null });
     // …and the same the other way round, from the file this time.
-    await updateEngineSpeed(home, { compressCache: true });
-    expect(readEngineConfig(home).speed).toEqual({ speculative: false, compressCache: true });
+    await updateEngineSettings(home, { speed: { compress: 'half' } });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: false, compress: 'half', sleepIdleMinutes: 15, chunk: 'standard', parallel: null, threads: null, device: null });
   });
 
   it('saving one switch does not write the other one\'s default into the file', async () => {
     // A default frozen into the file could never follow a later change of default.
-    await updateEngineSpeed(home, { speculative: false });
+    await updateEngineSettings(home, { speed: { speculative: false } });
     expect((home.readJson('config.json') as any).engine.speed).toEqual({ speculative: false });
   });
 
   it('a partial write does not replace the whole object on disk', async () => {
-    await updateEngineSpeed(home, { speculative: false, compressCache: false });
-    await updateEngineSpeed(home, { speculative: true });
+    await updateEngineSettings(home, { speed: { speculative: false, compress: 'off' } });
+    await updateEngineSettings(home, { speed: { speculative: true } });
     // Read the RAW file, not the defaulting reader: a reader that fills in a
     // missing key would hide the very loss this checks for.
     expect((home.readJson('config.json') as any).engine.speed)
-      .toEqual({ speculative: true, compressCache: false });
+      .toEqual({ speculative: true, compress: 'off' });
   });
 
   it('a switch written as something other than true/false reads as its default', async () => {
-    await home.writeJson('config.json', { v: 1, engine: { speed: { speculative: 'yes', compressCache: 1 } } });
-    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: false });
+    await home.writeJson('config.json', { v: 1, engine: { speed: { speculative: 'yes', compress: 1 } } });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compress: 'off', sleepIdleMinutes: 15, chunk: 'standard', parallel: null, threads: null, device: null });
     await home.writeJson('config.json', { v: 1, engine: { speed: 'fast' } });
-    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: false });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compress: 'off', sleepIdleMinutes: 15, chunk: 'standard', parallel: null, threads: null, device: null });
   });
 
   it('leaves the context length and cache dir alone', async () => {
     await updateEngineConfig(home, { contextSize: 65_536, cacheDir: '/models' });
-    await updateEngineSpeed(home, { compressCache: false });
+    await updateEngineSettings(home, { speed: { compress: 'off' } });
     const cfg = readEngineConfig(home);
     expect(cfg.contextSize).toBe(65_536);
     expect(cfg.cacheDir).toBe('/models');
@@ -115,6 +116,7 @@ describe('engine.models — per-model settings', () => {
     await updateEngineConfig(home, {
       models: {
         'gemma-4-E2B-it-Q8_0': {
+          ...DEFAULT_MODEL_FIELDS,
           contextLength: 16_384,
           keepLoaded: true,
           gpuLayers: 24,
@@ -124,6 +126,7 @@ describe('engine.models — per-model settings', () => {
       },
     });
     expect(readEngineConfig(home).models['gemma-4-E2B-it-Q8_0']).toEqual({
+      ...DEFAULT_MODEL_FIELDS,
       contextLength: 16_384,
       keepLoaded: true,
       gpuLayers: 24,
@@ -137,6 +140,7 @@ describe('engine.models — per-model settings', () => {
     // The whole object, not one field: a default that quietly became `true`
     // (keep loaded) or a number (gpu layers) changes how the engine runs.
     expect(readEngineConfig(home).models['half-written']).toEqual({
+      ...DEFAULT_MODEL_FIELDS,
       contextLength: 8_192,
       keepLoaded: false,
       gpuLayers: 'auto',
@@ -249,5 +253,30 @@ describe('engine-config: model folders (card #333)', () => {
   it('two changes made at once both land (merged inside the lock)', async () => {
     await Promise.all(['/m/1', '/m/2', '/m/3'].map((p) => updateModelFolders(home, (c) => ({ folders: [...c.folders, { path: p, name: p, seen: [] }], downloadFolder: c.downloadFolder }))));
     expect(readEngineConfig(home).modelFolders).toHaveLength(3);
+  });
+});
+
+describe('new settings fields', () => {
+  it('reads an out-of-range or wrong-type value as its default', async () => {
+    await home.writeJson('config.json', { v: 1, engine: {
+      speed: { compress: 'all', sleepIdleMinutes: 7, chunk: 'huge', parallel: 0, threads: -1, device: 4 },
+      models: { m: { draftAhead: 999, expertsOnCpu: 'yes', temperature: -1, topK: 1.5, topP: 2, minP: 'x', repeatPenalty: 99 } },
+    } });
+    const cfg = readEngineConfig(home);
+    expect(cfg.speed).toEqual(DEFAULT_ENGINE_SPEED);
+    expect(cfg.models.m).toEqual(DEFAULT_MODEL_SETTINGS);
+  });
+
+  it('moves a typed flag into its field once, and never drops one it cannot use', async () => {
+    await home.writeJson('config.json', { v: 1, engine: { models: {
+      m: { extraFlags: '--temp 0.5 --top-p 7 --mlock' },
+    } } });
+    await migrateExtraFlags(home, () => false);
+    const once = readEngineConfig(home).models.m;
+    expect(once.temperature).toBe(0.5);
+    expect(once.topP).toBeNull();
+    expect(once.extraFlags).toBe('--top-p 7 --mlock');
+    await migrateExtraFlags(home, () => false);
+    expect(readEngineConfig(home).models.m).toEqual(once);
   });
 });

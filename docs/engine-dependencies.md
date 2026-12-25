@@ -181,7 +181,11 @@ Exact router-mode arg list (no `-m`), b10665 / 2026-09-05:
 --models-dir <cacheDir> --models-max 2
 --no-cache-idle-slots       # 2026-11-07: keep each chat's reading (see below)
 [--spec-default]            # unless engine.speed.speculative === false
-[--cache-type-k q8_0]       # only when engine.speed.compressCache === true (off by default since b13146)
+[--cache-type-k q8_0]       # engine.speed.compress 'half' (default 'off' since b13146)
+[--cache-type-v q8_0]       # added by 'both'; not offered (CAN_COMPRESS_BOTH, see the V-cache bullet)
+[--parallel N --kv-unified] # engine.speed.parallel
+[--threads N]               # engine.speed.threads
+[--device <id>]             # engine.speed.device, an id from --list-devices
 --models-preset <NativeHome.root>/engine/models.ini
 ```
 **`-c` and `--sleep-idle-seconds` are NOT on the command line any more.** They moved
@@ -191,7 +195,7 @@ server-models.cpp) — a `-c` left here silently outranks, and so defeats, every
 per-model context length. The ONE case they come back is the recovery boot that has
 no usable preset file:
 ```
---sleep-idle-seconds 900 -c <contextSize>      # only when presetPath === null
+--sleep-idle-seconds <n|-1> -c <contextSize>   # only when presetPath === null
 ```
 <!-- verify: {"path": "youcoded/desktop/src/main/engine/engine-supervisor.ts", "contains": "models-preset"} -->
 - **`--models-dir <cacheDir>` is LOAD-BEARING.** It is what makes the router
@@ -345,7 +349,28 @@ no usable preset file:
     off** — verified with `-fa off -ctv q8_0`: `quantized V cache requires flash_attn to
     be enabled`, the model never loads. `-fa` is `auto`, so a CPU fallback or a GPU
     without FA support would break every local send. `-ctk q8_0 -fa off` boots fine
-    (also verified). `engine-supervisor.test.ts` pins the ABSENCE of `--cache-type-v`.
+    (also verified). `-fa auto` is decided per context at model load (`llama-context.cpp`),
+    so nothing can be checked in advance: compressing both halves stays refused. The
+    supervisor adds `--cache-type-v` only for compress `'both'`.
+- **Settings-window options (probed on b13146-vulkan, 2026-12-25, throwaway router,
+  Qwen3-0.6B).** `--parallel 4 --kv-unified`, `--threads`, `--device Vulkan0` and both
+  `--cache-type-* q8_0` start. `--parallel` alone turns the unified KV pool OFF and splits the
+  context between slots, so `--kv-unified` always rides with it: `-c 4096 --parallel 2
+  --kv-unified` reports `n_ctx 4096`, `total_slots 2`. `--parallel 0` exits 1. `--device
+  Bogus0` exits 1 with `invalid device: Bogus0`; a saved chip that is gone is dropped from the
+  command line (and the spawn retried without it) rather than leaving no engine.
+- **The router does NOT validate preset VALUES.** `temp = abc` and `ubatch-size = abc` start the
+  router; only an unknown KEY is fatal at startup. Ranges are checked by the app before a save.
+  The save-time dry run therefore catches bad option names and bad command-line values only.
+- **Settings keys in the preset.** Per model: `temp`, `top-k`, `top-p`, `min-p`,
+  `repeat-penalty`, `spec-draft-n-max` (only with `spec-type = draft-mtp`), `cpu-moe = 1`. In
+  `[*]`: `sleep-idle-seconds` (-1 = never) and `ubatch-size` 1024 / 2048 for reading size
+  (nothing at standard; `batch-size` already defaults to 2048, so it stays ≥ ubatch).
+  `probe-presets.mjs` asserts each reaches the model child (`temp` renders as `--temperature`).
+  A value set in the preset is the server's default; a request that sends its own wins.
+- **`[*]` changes apply with `?reload=1`:** editing `sleep-idle-seconds` or `ubatch-size`,
+  and removing the line, reached the model child's args with no restart. The app's own
+  whole-engine idle stop is `max(25 min, sleep + 10 min)`, and never with sleep off.
 - **`--jinja`** from day one so Phase 2 tool calling needs no process-shape change.
 - **The context length every model inherits is `[*] ctx-size` in the preset file** —
   the router writes each model child's command line from it (visible in `/models`
@@ -406,14 +431,20 @@ below PROBED on b10665, 2026-09-05.
   server-models.cpp). It does NOT strip `model`, `mmproj`, `alias`, `hf-repo`,
   `model-url`, `docker-repo` or `rpc` — so the app keeps its own reserved denylist, and
   `probe-presets.mjs` asserts every key on it is a real option on the pinned build
-  (47 today; the probe prints the count it checked, so this number cannot drift).
+  (59 today; the probe prints the count it checked, so this number cannot drift).
 - **The router's own command line merges OVER every preset**, so `cache-type-k` and
-  `cache-type-v` are settable-looking and would do nothing per model.
+  `cache-type-v` are settable-looking and would do nothing per model. The same holds for
+  `parallel`, `threads` and `device`, which are refused in the extra-options box.
 - **`GET /props?model=<id>` is REQUIRED to read a model's real context window.** Bare
   `/props` is the ROUTER's dummy and answers `n_ctx: 0` even while a model is loaded
   and serving. The id is a filename, so it is URL-encoded.
-- **A context change needs no restart** — write the file, then `GET /models?reload=1`.
-  A SPEED switch does need a fresh spawn (command-line flags).
+- **A context, sleep-time or reading-size change needs no restart** — write the file, then
+  `GET /models?reload=1`. Guess-ahead, compression, replies at once, threads and graphics
+  chip need a fresh spawn (command-line flags).
+- **A file's own reply values** are the GGUF keys `general.sampling.{temp,top_k,top_p,min_p,
+  penalty_repeat}` (llama.cpp `common.cpp`; applied only where the user set nothing).
+  `gguf-header.ts` reads them; with none, the maker's published values from the curated list
+  are written into the model's section, else the engine's 0.8 / 40 / 0.95 / 0.05 / 1.0.
 <!-- verify: {"path": "youcoded/desktop/src/main/engine/model-presets.ts", "contains": "models.ini"} -->
 
 ### Health / readiness (engine-supervisor readiness poll)

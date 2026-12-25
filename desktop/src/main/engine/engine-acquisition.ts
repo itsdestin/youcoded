@@ -487,7 +487,7 @@ export function isGpuDeviceName(name: string): boolean {
 
 /** Run the binary's `--list-devices`. Never throws: failures return `{ devices: [], error }`
  *  in the engine's own words. */
-async function listDevices(
+export async function listDevices(
   binaryPath: string, timeouts: DeviceProbeTimeouts = DEFAULT_PROBE_TIMEOUTS,
 ): Promise<{ devices: EngineDevice[]; error?: string }> {
   let stdout = '';

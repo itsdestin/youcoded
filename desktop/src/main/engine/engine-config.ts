@@ -4,8 +4,15 @@
 import * as path from 'path';
 import * as os from 'os';
 import { NativeHome } from '../native-home';
-import type { EngineBackend, EngineSpeedSettings } from '../../shared/engine-types';
-import type { StoredModelSettings, InstalledLocalModel } from '../../shared/model-manager-types';
+import { normaliseArgKey } from './model-presets';
+import {
+  DEFAULT_CONTEXT_SIZE, DEFAULT_ENGINE_SPEED, SLEEP_MINUTE_CHOICES, PARALLEL_LIMITS,
+  type EngineBackend, type EngineSpeedSettings,
+} from '../../shared/engine-types';
+import {
+  DEFAULT_MODEL_FIELDS, REPLY_LIMITS, DRAFT_AHEAD_LIMITS,
+  type StoredModelSettings, type InstalledLocalModel, type ModelSettings, type ReplySettings, type SpeedTestResult,
+} from '../../shared/model-manager-types';
 
 const FILE = 'config.json';
 
@@ -35,23 +42,47 @@ export interface ModelFolderConfig {
 // with thousands of files must not make that file huge; 500 models is far beyond any real folder.
 const MAX_SEEN_PER_FOLDER = 500;
 
-// A native chat opens with 13-19k tokens of instructions and tools, so 32k leaves too little room; 128k+
-// would allocate a huge KV cache. The Local Models fit verdicts use this number.
-export const DEFAULT_CONTEXT_SIZE = 65536;
-
-// Speculative decoding is ON: llama-server ignores a draft it has no model for.
-// Cache compression is OFF: on b13146 an 8-bit K cache makes long chats slower on the GPU builds measured
-// (CUDA/HIP convert it to f16 every step). The switch stays for machines short on memory.
-export const DEFAULT_ENGINE_SPEED: EngineSpeedSettings = { speculative: true, compressCache: false };
+export { DEFAULT_CONTEXT_SIZE };
 
 // Every field means "engine default", so no entry and this object behave identically.
 export const DEFAULT_MODEL_SETTINGS: StoredModelSettings = {
-  contextLength: null,
-  keepLoaded: false,
-  gpuLayers: 'auto',
-  extraFlags: '',
+  ...DEFAULT_MODEL_FIELDS,
   memoryWarningDismissed: null,
 };
+
+/** A model's reply settings, by field name. */
+export const REPLY_FIELDS = Object.keys(REPLY_LIMITS) as (keyof ReplySettings)[];
+
+/** The settings fields that change what the engine runs. */
+export const ENGINE_MODEL_FIELDS = Object.keys(DEFAULT_MODEL_FIELDS) as (keyof ModelSettings)[];
+
+export const cpuCores = (): number => os.availableParallelism?.() ?? os.cpus().length;
+
+const inRange = (v: unknown, min: number, max: number, whole?: boolean): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && (!whole || Number.isInteger(v));
+
+/** One model field as stored, or undefined when the value cannot be that field. The save path, the file read
+ *  and the extra-options migration all ask here, so they cannot disagree about what is valid. */
+export function modelFieldValue<K extends keyof ModelSettings>(key: K, v: unknown): ModelSettings[K] | undefined {
+  const out = (x: unknown) => x as ModelSettings[K] | undefined;
+  switch (key) {
+    case 'contextLength':
+      return out(v === null ? null : typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined);
+    case 'keepLoaded':
+    case 'expertsOnCpu':
+      return out(typeof v === 'boolean' ? v : undefined);
+    case 'gpuLayers':
+      return out(v === 'auto' ? v : typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined);
+    case 'extraFlags':
+      return out(typeof v === 'string' ? v : undefined);
+    case 'draftAhead':
+      return out(v === null || inRange(v, DRAFT_AHEAD_LIMITS.min, DRAFT_AHEAD_LIMITS.max, true) ? v : undefined);
+    default: {
+      const limit = REPLY_LIMITS[key as keyof ReplySettings];
+      return out(limit && (v === null || inRange(v, limit.min, limit.max, limit.whole)) ? v : undefined);
+    }
+  }
+}
 
 export function defaultCacheDir(homedir: string = os.homedir()): string {
   // llama.cpp's own default, so models pulled with llama-cli appear in YouCoded and vice versa.
@@ -62,13 +93,41 @@ export function defaultCacheDir(homedir: string = os.homedir()): string {
 // platform default. engine-config.test.ts enforces it.
 const BACKENDS: ReadonlySet<string> = new Set(['vulkan', 'cpu', 'metal', 'cuda', 'rocm']);
 
-/** A missing or malformed switch means "never chosen" and takes its default, not "off". */
-function readSpeed(raw: unknown): EngineSpeedSettings {
-  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+/** A missing, malformed or out-of-range value means "never chosen" and takes its default. */
+export function readSpeed(raw: unknown): EngineSpeedSettings {
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const d = DEFAULT_ENGINE_SPEED;
   return {
-    speculative: typeof s?.speculative === 'boolean' ? s.speculative : DEFAULT_ENGINE_SPEED.speculative,
-    compressCache: typeof s?.compressCache === 'boolean' ? s.compressCache : DEFAULT_ENGINE_SPEED.compressCache,
+    speculative: typeof s.speculative === 'boolean' ? s.speculative : d.speculative,
+    // `compressCache: true` is what older versions saved for 'half'.
+    compress: s.compress === 'off' || s.compress === 'half' || s.compress === 'both' ? s.compress
+      : s.compressCache === true ? 'half' : d.compress,
+    sleepIdleMinutes: s.sleepIdleMinutes === null ? null
+      : SLEEP_MINUTE_CHOICES.find((m) => m === s.sleepIdleMinutes) ?? d.sleepIdleMinutes,
+    chunk: s.chunk === 'large' || s.chunk === 'largest' ? s.chunk : d.chunk,
+    parallel: inRange(s.parallel, PARALLEL_LIMITS.min, PARALLEL_LIMITS.max, true) ? s.parallel : null,
+    threads: inRange(s.threads, 1, cpuCores(), true) ? s.threads : null,
+    device: typeof s.device === 'string' && /^[A-Za-z0-9_.:-]{1,40}$/.test(s.device) ? s.device : null,
   };
+}
+
+function readSpeedResult(raw: unknown): SpeedTestResult | null {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  if (!r || typeof r.at !== 'number' || !Number.isFinite(r.at)) return null;
+  const rate = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  return { at: r.at, readPerSecond: rate(r.readPerSecond), writePerSecond: rate(r.writePerSecond), memoryBytes: rate(r.memoryBytes) };
+}
+
+function readLastChange(raw: unknown): StoredModelSettings['lastChange'] {
+  const c = raw && typeof raw === 'object' ? (raw as { at?: unknown; before?: unknown }) : null;
+  if (!c || typeof c.at !== 'number' || !c.before || typeof c.before !== 'object') return undefined;
+  const before: Record<string, unknown> = {};
+  for (const key of ENGINE_MODEL_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(c.before, key)) continue;
+    const v = modelFieldValue(key, (c.before as Record<string, unknown>)[key]);
+    if (v !== undefined) before[key] = v;
+  }
+  return Object.keys(before).length > 0 ? { at: c.at, before: before as Partial<ModelSettings> } : undefined;
 }
 
 /** One model's stored settings, validated field by field: a bad value in this hand-editable file would
@@ -80,11 +139,8 @@ export function modelSettingsFor(
     ? (modelsSection as Record<string, unknown>) : null;
   const raw = models?.[modelId];
   const e = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
-  const ctx = typeof e?.contextLength === 'number' && Number.isFinite(e.contextLength) && e.contextLength > 0
-    ? Math.floor(e.contextLength) : null;
-  const layers = e?.gpuLayers === 'auto' ? 'auto' as const
-    : typeof e?.gpuLayers === 'number' && Number.isFinite(e.gpuLayers) && e.gpuLayers >= 0
-      ? Math.floor(e.gpuLayers) : DEFAULT_MODEL_SETTINGS.gpuLayers;
+  const fields = { ...DEFAULT_MODEL_FIELDS } as unknown as Record<string, unknown>;
+  for (const key of ENGINE_MODEL_FIELDS) fields[key] = modelFieldValue(key, e?.[key]) ?? DEFAULT_MODEL_FIELDS[key];
   // A dismissal without the context length it was made at is ignored, so the memory warning is asked again.
   const dismissed = e?.memoryWarningDismissed;
   const d = dismissed && typeof dismissed === 'object' ? (dismissed as Record<string, unknown>) : null;
@@ -92,10 +148,7 @@ export function modelSettingsFor(
     ? Math.floor(d.contextLength) : null;
   const dAt = typeof d?.at === 'number' && Number.isFinite(d.at) ? d.at : null;
   const out: StoredModelSettings = {
-    contextLength: ctx,
-    keepLoaded: e?.keepLoaded === true,
-    gpuLayers: layers,
-    extraFlags: typeof e?.extraFlags === 'string' ? e.extraFlags : DEFAULT_MODEL_SETTINGS.extraFlags,
+    ...(fields as unknown as ModelSettings),
     memoryWarningDismissed: dLen !== null && dAt !== null ? { at: dAt, contextLength: dLen } : null,
   };
   if (e?.pendingApply === true) out.pendingApply = true;
@@ -103,6 +156,14 @@ export function modelSettingsFor(
   // failed" line in the dialog, which reads as a bug rather than as silence.
   if (typeof e?.lastLoadError === 'string' && e.lastLoadError.trim()) out.lastLoadError = e.lastLoadError;
   if (e?.noMtp === true) out.noMtp = true;
+  const lastChange = readLastChange(e?.lastChange);
+  if (lastChange) out.lastChange = lastChange;
+  const test = e?.speedTest && typeof e.speedTest === 'object' ? (e.speedTest as Record<string, unknown>) : null;
+  const latest = readSpeedResult(test?.latest);
+  if (latest) {
+    const previous = readSpeedResult(test?.previous);
+    out.speedTest = { latest, ...(previous ? { previous } : {}), ...(test?.settingsChanged === true ? { settingsChanged: true as const } : {}) };
+  }
   return out;
 }
 
@@ -225,10 +286,10 @@ export async function updateEngineConfig(home: NativeHome, patch: Partial<Engine
   });
 }
 
-/** `pendingApply: false` and `lastLoadError: null` mean "remove"; an absent key means "leave alone". */
+/** `pendingApply: false` and `lastLoadError` / `lastChange: null` mean "remove"; an absent key means "leave alone". */
 export type ModelSettingsPatch =
-  Partial<Omit<StoredModelSettings, 'pendingApply' | 'lastLoadError'>>
-  & { pendingApply?: boolean; lastLoadError?: string | null };
+  Partial<Omit<StoredModelSettings, 'pendingApply' | 'lastLoadError' | 'lastChange'>>
+  & { pendingApply?: boolean; lastLoadError?: string | null; lastChange?: StoredModelSettings['lastChange'] | null };
 
 /** Merge a patch into ONE model's settings and return them. The merge happens under the file lock so two
  *  windows cannot lose each other's save, and the result is re-validated. */
@@ -250,6 +311,7 @@ export async function updateModelSettings(
     if (merged.pendingApply !== true) delete merged.pendingApply;
     if (typeof merged.lastLoadError !== 'string' || !merged.lastLoadError.trim()) delete merged.lastLoadError;
     if (merged.noMtp !== true) delete merged.noMtp;
+    if (!merged.lastChange) delete merged.lastChange;
     // A COMPUTED key, never `models[modelId] = …` on a fresh literal: model ids
     // are filenames, so `__proto__` is an id a user can create.
     const nextModels = { ...models, [modelId]: merged };
@@ -260,21 +322,91 @@ export async function updateModelSettings(
   return result;
 }
 
-/** Merge a PARTIAL speed patch under the file lock, so changing one switch never resets the other. */
-export async function updateEngineSpeed(
-  home: NativeHome, patch: Partial<EngineSpeedSettings>,
+/** Extra options that now have a per-model control. */
+const MOVED_FLAGS: ReadonlyMap<string, keyof ModelSettings> = new Map<string, keyof ModelSettings>([
+  ['temperature', 'temperature'], ['top-k', 'topK'], ['top-p', 'topP'], ['min-p', 'minP'],
+  ['repeat-penalty', 'repeatPenalty'], ['cpu-moe', 'expertsOnCpu'], ['spec-draft-n-max', 'draftAhead'],
+]);
+
+/** One model's extra options with every movable one taken out, or null when nothing moves. An option moves only
+ *  into an unset field with a valid value; anything else stays exactly as typed. */
+function movedFlags(entry: Record<string, unknown>, canDraftAhead: boolean): Record<string, unknown> | null {
+  if (typeof entry.extraFlags !== 'string') return null;
+  const groups: { flag: string | null; tokens: string[] }[] = [];
+  for (const token of entry.extraFlags.split(/\s+/).filter(Boolean)) {
+    if (token.startsWith('--')) groups.push({ flag: normaliseArgKey(token), tokens: [token] });
+    else if (groups.length > 0 && groups[groups.length - 1].tokens.length === 1) groups[groups.length - 1].tokens.push(token);
+    else groups.push({ flag: null, tokens: [token] });
+  }
+  const otherDrafter = groups.some((g) => g.flag === 'spec-type' && g.tokens[1] !== 'draft-mtp');
+  const next: Record<string, unknown> = { ...entry };
+  const moved = new Set<string>();
+  for (const [flag, field] of MOVED_FLAGS) {
+    const last = groups.filter((g) => g.flag === flag).pop();   // the engine takes the last one
+    if (!last) continue;
+    if (field === 'draftAhead' && (!canDraftAhead || otherDrafter)) continue;
+    const unset = field === 'expertsOnCpu' ? next[field] !== true : modelFieldValue(field, next[field]) == null;
+    if (!unset) continue;
+    const raw = last.tokens[1];
+    const value = field === 'expertsOnCpu'
+      ? (raw === undefined || raw === '1' || raw === 'true' ? true : undefined)
+      : raw !== undefined && raw.trim() !== '' ? modelFieldValue(field, Number(raw)) : undefined;
+    if (value === undefined) continue;
+    next[field] = value;
+    moved.add(flag);
+  }
+  if (moved.size === 0) return null;
+  next.extraFlags = groups.filter((g) => g.flag === null || !moved.has(g.flag)).flatMap((g) => g.tokens).join(' ');
+  return next;
+}
+
+/** Idempotent, under the config file lock, and writes nothing when there is nothing to move. */
+export async function migrateExtraFlags(home: NativeHome, canDraftAhead: (modelId: string) => boolean): Promise<void> {
+  const pending = (models: unknown) => (models && typeof models === 'object'
+    ? Object.entries(models as Record<string, any>).flatMap(([id, m]) => {
+      const next = m && typeof m === 'object' ? movedFlags(m, canDraftAhead(id)) : null;
+      return next ? [[id, next] as const] : [];
+    })
+    : []);
+  const cfg = home.readJson(FILE) as any;
+  if (pending(cfg?.engine?.models).length === 0) return;
+  await home.mutateJson(FILE, (cur) => {
+    const file = cur as any;
+    const moved = pending(file?.engine?.models);
+    if (moved.length === 0) return file;
+    // fromEntries, never assignment: an id may be `__proto__`.
+    file.engine = { ...file.engine, models: { ...file.engine.models, ...Object.fromEntries(moved) } };
+    return file;
+  });
+}
+
+/** The speed keys the user has actually set, never filled-in defaults: those would freeze into the file and an
+ *  untouched switch could not follow a later change of default. */
+function storedSpeed(raw: unknown): Partial<EngineSpeedSettings> {
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const read = readSpeed(s) as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(DEFAULT_ENGINE_SPEED)) if (key in s && read[key] === s[key]) out[key] = s[key];
+  if (!('compress' in out) && s.compressCache === true) out.compress = 'half';
+  return out as Partial<EngineSpeedSettings>;
+}
+
+/** One locked write for a whole every-model save. It also marks every speed test as taken before this change. */
+export async function updateEngineSettings(
+  home: NativeHome, patch: { contextSize?: number; speed?: Partial<EngineSpeedSettings> },
 ): Promise<void> {
   await home.mutateJson(FILE, (cur) => {
     const file = (cur && typeof cur === 'object' ? cur : { v: 1 }) as any;
     if (typeof file.v !== 'number') file.v = 1;
-    const engine = (file.engine ?? {}) as any;
-    // Only stored keys, never readSpeed()'s filled-in defaults: those would freeze into the file and an
-    // untouched switch could not follow a later change of default.
-    const stored: Partial<EngineSpeedSettings> = {};
-    const s = engine.speed && typeof engine.speed === 'object' ? engine.speed : {};
-    if (typeof s.speculative === 'boolean') stored.speculative = s.speculative;
-    if (typeof s.compressCache === 'boolean') stored.compressCache = s.compressCache;
-    file.engine = { ...engine, speed: { ...stored, ...patch } };
+    const engine = { ...(file.engine ?? {}) } as any;
+    if (patch.contextSize !== undefined) engine.contextSize = patch.contextSize;
+    if (patch.speed && Object.keys(patch.speed).length > 0) engine.speed = { ...storedSpeed(engine.speed), ...patch.speed };
+    if (engine.models && typeof engine.models === 'object') {
+      engine.models = Object.fromEntries(Object.entries(engine.models as Record<string, any>).map(([id, m]) => (
+        m?.speedTest ? [id, { ...m, speedTest: { ...m.speedTest, settingsChanged: true } }] : [id, m]
+      )));
+    }
+    file.engine = engine;
     return file;
   });
 }

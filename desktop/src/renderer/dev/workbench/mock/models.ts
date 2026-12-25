@@ -8,6 +8,8 @@ import type {
 import { services as servicesFixture } from '../fixtures/services';
 import { WORKBENCH_AGY_ROWS } from '../fixtures/agy-models';
 import { sameEndpoint } from '../../../../shared/endpoint-address';
+import { DEFAULT_MODEL_FIELDS, type ModelSettingsFacts } from '../../../../shared/model-manager-types';
+import { DEFAULT_CONTEXT_SIZE, DEFAULT_ENGINE_SPEED, type EngineSettingsFacts, type EngineSpeedSettings } from '../../../../shared/engine-types';
 import type { Ns, MockContext } from './context';
 import { createAccountMocks } from './accounts';
 import { createSystemMocks } from './system';
@@ -114,18 +116,33 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
     },
   };
   // One fixture per row state, with uneven byte counts to expose formatting bugs (gb() divides by 1024^3).
-  // Per-model settings as main STORES them: the four editable ones plus the dismissed memory warning, pending
-  // apply and last load error.
-  const DEFAULT_MODEL_SETTINGS: StoredModelSettings = {
-    contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '', memoryWarningDismissed: null,
-  };
+  // Per-model settings as main STORES them. `?localSettings=` picks the state the settings window opens in:
+  // `failed` (stopped loading after a change), `speed` (a test already run), `tuned` (values off their defaults).
+  const settingsState = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('localSettings');
+  const DEFAULT_MODEL_SETTINGS: StoredModelSettings = { ...DEFAULT_MODEL_FIELDS, memoryWarningDismissed: null };
   const modelSettings: Record<string, StoredModelSettings> = {
-    // One failed load, with a real llama-server line, so the dialog's red card is reachable.
-    'Qwen3.5-9B-Q8_0': {
-      contextLength: null, keepLoaded: false, gpuLayers: 'auto', extraFlags: '--tempp 0.6',
-      memoryWarningDismissed: null,
-      lastLoadError: "error: option '--tempp' not recognized in preset 'Qwen3.5-9B-Q8_0'",
-    },
+    'Qwen3.5-9B-Q8_0': settingsState === 'failed'
+      // A real engine line, and the change that preceded it, so the red box and its Undo are reachable.
+      ? {
+        ...DEFAULT_MODEL_SETTINGS, gpuLayers: 999,
+        lastChange: { at: Date.now() - 60_000, before: { gpuLayers: 'auto' } },
+        lastLoadError: 'ggml_vulkan: Device memory allocation of size 4294967296 failed.\nggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory',
+      }
+      : settingsState === 'speed'
+        ? {
+          ...DEFAULT_MODEL_SETTINGS, draftAhead: 3,
+          speedTest: {
+            latest: { at: Date.now() - 30_000, readPerSecond: 412, writePerSecond: 61, memoryBytes: 15_247_000_000 },
+            previous: { at: Date.now() - 600_000, readPerSecond: 398, writePerSecond: 49, memoryBytes: 15_247_000_000 },
+          },
+        }
+        : settingsState === 'tuned'
+          ? { ...DEFAULT_MODEL_SETTINGS, contextLength: 131072, draftAhead: 3, temperature: 0.4 }
+          : { ...DEFAULT_MODEL_SETTINGS },
+  };
+  const MODEL_FACTS: ModelSettingsFacts = {
+    layerCount: 41, maxContext: 262144, hasExperts: true, canDraftAhead: true, defaultDraftAhead: 2,
+    own: { temperature: 0.7, topK: 20, topP: 0.8, minP: 0, repeatPenalty: 1.05 },
   };
   // The folders the fake machine reads models from.
   const workbenchFolders: ModelFolderInfo[] = [
@@ -237,6 +254,22 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
       return engineStatus();
     },
     settings: async (modelId: string) => ({ ...(modelSettings[modelId] ?? DEFAULT_MODEL_SETTINGS) }),
+    settingsFacts: async (): Promise<ModelSettingsFacts> => ({ ...MODEL_FACTS }),
+    undoLastChange: async (modelId: string) => {
+      const cur = modelSettings[modelId] ?? DEFAULT_MODEL_SETTINGS;
+      const { lastChange, lastLoadError: _gone, ...rest } = cur;
+      modelSettings[modelId] = { ...rest, ...(lastChange?.before ?? {}) };
+      return { ...modelSettings[modelId] };
+    },
+    speedTest: async (modelId: string) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      const cur = modelSettings[modelId] ?? DEFAULT_MODEL_SETTINGS;
+      modelSettings[modelId] = {
+        ...cur,
+        speedTest: { latest: { at: Date.now(), readPerSecond: 412, writePerSecond: 61, memoryBytes: 15_247_000_000 }, previous: cur.speedTest?.previous },
+      };
+      return { ...modelSettings[modelId] };
+    },
     setSettings: async (modelId: string, patch: ModelSettingsWrite) => {
       const { dismissMemoryWarning, ...fields } = patch;
       const before = modelSettings[modelId] ?? DEFAULT_MODEL_SETTINGS;
@@ -325,7 +358,8 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
   };
   // Engine status (shared/engine-types.ts); the catch-all's `[]` renders "undefined · undefined". `stress` shows
   // it running with a ROCm switch offered; other scenarios show it stopped.
-  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
+  let speed: EngineSpeedSettings = settingsState === 'tuned' ? { ...DEFAULT_ENGINE_SPEED, parallel: 2 } : { ...DEFAULT_ENGINE_SPEED };
+  let contextSize = settingsState === 'tuned' ? 131072 : DEFAULT_CONTEXT_SIZE;
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // A change saved but not yet applied, and whether it waits on a reply.
@@ -341,7 +375,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
     installed: true, installedVersion: 'b10665', pinnedVersion: 'b10665', backend: currentBackend,
     // `refused` runs too: "running without model settings" only exists on a running engine.
     state: (activeScenario === 'stress' || activeScenario === 'refused' ? 'running' : 'stopped') as 'running' | 'stopped',
-    cacheDir: '/home/you/.cache/llama.cpp', contextSize: 32768, port: 8080,
+    cacheDir: '/home/you/.cache/llama.cpp', contextSize, port: 8080,
     deviceName: 'AMD Radeon 8060S Graphics',
     loadedModelsBytes: activeScenario === 'stress' ? 9_527_502_048 : 0,
     lastReply: activeScenario === 'stress' ? { promptPerSecond: 383, generatePerSecond: 16.4 } : null,
@@ -383,8 +417,12 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
     // No PTY: a fixture id in the real { sessionId } shape.
     runInTerminal: async () => ({ sessionId: 'shell-mock' }),
     // The real channel writes config.json and applies once no reply is streaming.
-    setConfig: async (patch: { contextSize?: number; speed?: Partial<typeof speed> }) => {
+    settingsFacts: async (): Promise<EngineSettingsFacts> => ({
+      devices: [{ id: 'Vulkan0', name: 'AMD Radeon 8060S Graphics' }], canCompressBoth: true, cores: 16, computerName: 'living-room-pc',
+    }),
+    setConfig: async (patch: { contextSize?: number; speed?: Partial<EngineSpeedSettings> }) => {
       if (patch?.speed) speed = { ...speed, ...patch.speed };
+      if (typeof patch?.contextSize === 'number') contextSize = patch.contextSize;
       configApplyPending = true;
       configApplyError = null;
       setTimeout(() => {
