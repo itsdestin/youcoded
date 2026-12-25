@@ -29,7 +29,7 @@ describe('the chip every project has', () => {
     expect(syncPillFor(root, { ...space({}), enabled: false })?.short).toBe('Only on this device');
   });
   it('does not say it for a project that may have copies elsewhere', () => {
-    expect(syncPillFor(root, space({ state: 'stopped' }))?.short).toBe('Not synced');
+    expect(syncPillFor(root, space({ state: 'stopped' }))?.short).toBe('Sync paused');
     expect(syncPillFor(root, { ...space({ remote: 'r' }), enabled: false })?.short).toBe('Sync off');
   });
 });
