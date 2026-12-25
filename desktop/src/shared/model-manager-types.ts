@@ -237,7 +237,13 @@ export interface ModelSettingsFacts {
   defaultDraftAhead: number;
   /** The reply values in force when a setting is left alone. */
   own: ReplySettings;
+  /** Estimated working memory at each of `CONTEXT_CHOICES`, at the compression in force; null when the file's header
+   *  cannot be read. `isUpperBound`: say "up to". */
+  contextMemory: { bytes: Record<number, number>; isUpperBound: boolean } | null;
 }
+
+/** The context lengths the settings lists offer. */
+export const CONTEXT_CHOICES = [16384, 32768, 65536, 131072, 262144] as const;
 
 /** A model's vision projector as the manifest records it. */
 export interface ManifestVisionFile {

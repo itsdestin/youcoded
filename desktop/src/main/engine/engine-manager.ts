@@ -33,7 +33,7 @@ import {
   keptCurrentEngine, BACKEND_WORD, LOAD_PROBE_TIMEOUT_MS, type LoadProbeFailure,
 } from './backend-switch-rules';
 import { SlotPins, slotField } from './slot-pins';
-import { contextLengthFor } from '../models/fit-estimator';
+import { contextLengthFor, kvCacheBytes } from '../models/fit-estimator';
 import { readManifest, removeManifest, markManifestComplete, isManifestComplete } from '../models/download-manifest';
 import { GgufHeaderCache, readLocalGgufHeader, localHeaderStamp, type GgufHeader } from '../models/gguf-header';
 import { MtpFallback } from './mtp-fallback';
@@ -63,7 +63,7 @@ import type {
   InstalledLocalModel, ModelSettings, ModelSettingsWrite, ModelSettingsFacts, ReplySettings, StoredModelSettings,
   ModelFolderInfo,
 } from '../../shared/model-manager-types';
-import { REPLY_LIMITS, DRAFT_AHEAD_LIMITS } from '../../shared/model-manager-types';
+import { REPLY_LIMITS, DRAFT_AHEAD_LIMITS, CONTEXT_CHOICES } from '../../shared/model-manager-types';
 
 /** What ProviderRegistry's local-engine branch consumes. */
 export interface LocalEngineHook {
@@ -905,7 +905,14 @@ export class EngineManager extends EventEmitter {
     if (!file) return null;
     const header = await this.localHeader(file);
     const maker = makerSamplingFor(file.fileName, header?.sampling);
+    const { compress } = readEngineConfig(this.home).speed;
+    const cache = { k: compress === 'off' ? 'f16' : 'q8_0', v: compress === 'both' ? 'q8_0' : 'f16' } as const;
+    const sized = header ? CONTEXT_CHOICES.map((n) => [n, kvCacheBytes(header, n, cache)] as const) : null;
     return {
+      contextMemory: sized && {
+        bytes: Object.fromEntries(sized.map(([n, kv]) => [n, kv.bytes])),
+        isUpperBound: sized.some(([, kv]) => kv.isUpperBound),
+      },
       layerCount: header?.blockCount ?? null,
       maxContext: header?.contextLength ?? null,
       hasExperts: (header?.expertCount ?? 0) > 0,

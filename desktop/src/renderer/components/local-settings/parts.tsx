@@ -144,5 +144,3 @@ export function useWaitingChanges<T extends object>(saved: T | null) {
 export function contextWords(tokens: number): string {
   return tokens % 1024 === 0 ? `${tokens / 1024}k` : `${tokens.toLocaleString()} tokens`;
 }
-
-export const CONTEXT_CHOICES = [16384, 32768, 65536, 131072, 262144] as const;

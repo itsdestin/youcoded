@@ -143,6 +143,7 @@ export function createModelMocks(ctx: MockContext, accounts: Pick<ReturnType<typ
   const MODEL_FACTS: ModelSettingsFacts = {
     layerCount: 41, maxContext: 262144, hasExperts: true, canDraftAhead: true, defaultDraftAhead: 2,
     own: { temperature: 0.7, topK: 20, topP: 0.8, minP: 0, repeatPenalty: 1.05 },
+    contextMemory: { bytes: { 16384: 1.1e9, 32768: 2.2e9, 65536: 4.4e9, 131072: 8.8e9, 262144: 17.6e9 }, isUpperBound: false },
   };
   // The folders the fake machine reads models from.
   const workbenchFolders: ModelFolderInfo[] = [

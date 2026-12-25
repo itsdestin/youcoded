@@ -4,10 +4,11 @@ import {
   DEFAULT_CONTEXT_SIZE, DEFAULT_ENGINE_SPEED, PARALLEL_LIMITS, SLEEP_MINUTE_CHOICES,
   type EngineChunk, type EngineCompress, type EngineSettingsFacts, type EngineSpeedSettings,
 } from '../../shared/engine-types';
+import { CONTEXT_CHOICES } from '../../shared/model-manager-types';
 import { plainMessage } from '../utils/ipc-error';
 import { isRemoteMode } from '../platform';
 import {
-  ApplyClearance, Choice, CONTEXT_CHOICES, contextWords, Group, ResetAllRow, TunedRow, useWaitingChanges,
+  ApplyClearance, Choice, contextWords, Group, ResetAllRow, TunedRow, useWaitingChanges,
   WaitingChangesPrompt,
 } from './local-settings/parts';
 import { applyLine } from './local-settings/ApplyLine';
@@ -141,7 +142,7 @@ export function EngineSettingsDialog({ open, onClose, contextSize, speed, onAppl
                   tip="How much of a long message the engine reads in one step. A larger size can read long messages sooner and uses more memory. It helps some models and slows others, so check with Test speed in a model's settings."
                   description="Long messages can be read sooner. Larger sizes use more memory."
                   changed={!isDefault('chunk')} defaultWords="Standard" onReset={resetTo('chunk')}
-                  control={<Choice label="Prompt chunk size" disabled={busy} value={cur.chunk}
+                  control={<Choice wide label="Prompt chunk size" disabled={busy} value={cur.chunk}
                     options={(Object.keys(CHUNK_WORDS) as EngineChunk[]).map((c) => ({ value: c, label: CHUNK_WORDS[c] }))} onChange={(v) => set('chunk', v as EngineChunk)} />} />
                 <TunedRow title="Chats at once" disabled={busy}
                   tip="How many chats a model keeps its place in at the same time. More chats keep their place instead of re-reading, but they share one context, so each gets a smaller share."
@@ -161,7 +162,7 @@ export function EngineSettingsDialog({ open, onClose, contextSize, speed, onAppl
                   tip="A conversation is kept in memory in two halves while a model works. Storing a half at 8 bits instead of 16 takes less memory, so a bigger model or a longer chat can fit. Long chats run somewhat slower with it on."
                   description="Fits a bigger model or longer chat. Long chats run slower."
                   changed={!isDefault('compress')} defaultWords="Off" onReset={resetTo('compress')}
-                  control={<Choice label="Compress context memory" disabled={busy} value={cur.compress} options={compressOptions} onChange={(v) => set('compress', v as EngineCompress)} />} />
+                  control={<Choice wide label="Compress context memory" disabled={busy} value={cur.compress} options={compressOptions} onChange={(v) => set('compress', v as EngineCompress)} />} />
                 {(devices.length > 1 || cur.device != null) && (
                   <TunedRow title="Graphics chip" disabled={busy}
                     tip="This computer has more than one graphics chip. Left alone the engine uses every chip it finds; choose one to keep models on the stronger chip."

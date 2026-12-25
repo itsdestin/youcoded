@@ -477,6 +477,21 @@ describe('fields main computes', () => {
       expect(screen.getByText('1 change waiting.')).toBeTruthy();
     });
 
+    it('each context choice says the memory it needs, as "up to" when that is only a ceiling', async () => {
+      const facts = (isUpperBound: boolean) => ({
+        settingsFacts: vi.fn().mockResolvedValue({
+          layerCount: 41, maxContext: 262144, hasExperts: false, canDraftAhead: false, defaultDraftAhead: 2,
+          own: { temperature: 0.8, topK: 40, topP: 0.95, minP: 0.05, repeatPenalty: 1 },
+          contextMemory: { bytes: { 131072: 8_800_000_000 }, isUpperBound },
+        }),
+      });
+      await openSettings({ ...SETTINGS, contextLength: 131072 }, undefined, facts(false));
+      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('128k \u00b7 about 8.8 GB'));
+      cleanup();
+      await openSettings({ ...SETTINGS, contextLength: 131072 }, undefined, facts(true));
+      await waitFor(() => expect(screen.getByLabelText('Context length for this model').textContent).toContain('128k \u00b7 up to 8.8 GB'));
+    });
+
     it('the speed test is off while changes wait, so it never measures the old settings', async () => {
       await openSettings(SETTINGS, undefined, { speedTest: vi.fn() });
       expect((screen.getByText('Run test').closest('button') as HTMLButtonElement).disabled).toBe(false);

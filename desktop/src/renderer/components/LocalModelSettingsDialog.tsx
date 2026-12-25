@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnchorTip, Button, Callout, CARD_LEVEL_1, Dialog, FieldError, SettingRow, Slider, TextInput, Toggle } from './ui';
 import {
-  DEFAULT_MODEL_FIELDS, DRAFT_AHEAD_LIMITS, REPLY_LIMITS,
+  CONTEXT_CHOICES, DEFAULT_MODEL_FIELDS, DRAFT_AHEAD_LIMITS, REPLY_LIMITS,
   type ModelSettings, type ModelSettingsFacts, type ReplySettings, type SpeedTestResult, type StoredModelSettings,
 } from '../../shared/model-manager-types';
 import type { EngineSettingsFacts } from '../../shared/engine-types';
@@ -9,7 +9,7 @@ import { plainMessage } from '../utils/ipc-error';
 import { isRemoteMode } from '../platform';
 import { formatGb } from '../../shared/format-bytes';
 import {
-  ApplyClearance, Choice, ResetIcon, CONTEXT_CHOICES, contextWords, Group, NumberField, ResetAllRow, TunedRow,
+  ApplyClearance, Choice, ResetIcon, contextWords, Group, NumberField, ResetAllRow, TunedRow,
   useWaitingChanges, WaitingChangesPrompt,
 } from './local-settings/parts';
 import { applyLine } from './local-settings/ApplyLine';
@@ -51,21 +51,21 @@ const FIELD_WORDS: Record<keyof ModelSettings, string> = {
   topK: 'Top-k', topP: 'Top-p', minP: 'Min-p', repeatPenalty: 'Repeat penalty',
 };
 
-function valueWords(key: keyof ModelSettings, value: unknown): string {
+function valueWords(key: keyof ModelSettings, value: unknown, layerCount: number | null): string {
   if (key === 'contextLength') return value == null ? 'the setting for every model' : contextWords(value as number);
-  if (key === 'gpuLayers') return value === 'auto' ? 'Auto' : value === 0 ? 'None' : (value as number) >= 999 ? 'All' : String(value);
+  if (key === 'gpuLayers') return value === 'auto' ? 'Auto' : value === 0 ? 'None' : (value as number) >= 999 ? (layerCount ? `All ${layerCount}` : 'All') : String(value);
   if (typeof value === 'boolean') return value ? 'on' : 'off';
   if (key === 'extraFlags') return value ? `"${String(value)}"` : 'nothing';
   return value == null ? 'the default' : String(value);
 }
 
 /** The sentence naming what the last save changed, for the box shown when the model then stops loading. */
-function lastChangeWords(st: StoredModelSettings): string | null {
+function lastChangeWords(st: StoredModelSettings, layerCount: number | null): string | null {
   const before = st.lastChange?.before;
   if (!before) return null;
   const parts = (Object.keys(before) as (keyof ModelSettings)[])
     .filter((k) => FIELDS.includes(k))
-    .map((k) => `${FIELD_WORDS[k]} from ${valueWords(k, before[k])} to ${valueWords(k, st[k])}`);
+    .map((k) => `${FIELD_WORDS[k]} from ${valueWords(k, before[k], layerCount)} to ${valueWords(k, st[k], layerCount)}`);
   return parts.length > 0 ? `You changed ${parts.join(', and ')}.` : null;
 }
 
@@ -97,20 +97,30 @@ function rate(n: number | null): string { return n == null ? '—' : `${Math.rou
 function SpeedTable({ latest, previous, stale }: { latest: SpeedTestResult; previous?: SpeedTestResult; stale: boolean }) {
   // Memory is only measurable for a model running on the processor; with no reading the column is left out.
   const memory = latest.memoryBytes != null || previous?.memoryBytes != null;
-  const line = (label: string, r: SpeedTestResult, tone: string) => (<>
-    <span className={tone}>{label}</span>
-    <span className={tone}>{rate(r.readPerSecond)}</span>
-    <span className={tone}>{rate(r.writePerSecond)}</span>
-    {memory && <span className={tone}>{r.memoryBytes == null ? '—' : formatGb(r.memoryBytes)}</span>}
-  </>);
+  const line = (label: string, r: SpeedTestResult, tone: string) => (
+    <tr className={tone}>
+      <th scope="row" className="pr-4 text-left font-normal whitespace-nowrap">{label}</th>
+      <td className="pr-4">{rate(r.readPerSecond)}</td>
+      <td className="pr-4">{rate(r.writePerSecond)}</td>
+      {memory && <td>{r.memoryBytes == null ? '—' : formatGb(r.memoryBytes)}</td>}
+    </tr>
+  );
   return (
-    <div className={`mt-1.5 grid ${memory ? 'grid-cols-4' : 'grid-cols-3'} gap-x-4 gap-y-0.5 text-2xs tabular-nums`} data-testid="speed-test-result">
-      <span />
-      <span className="text-fg-muted">Reads a second</span><span className="text-fg-muted">Writes a second</span>{memory && <span className="text-fg-muted">Memory</span>}
-      {stale
-        ? line('Before your last change', latest, 'text-fg-muted')
-        : <>{line('Now', latest, 'text-fg')}{previous && line('Before your last change', previous, 'text-fg-muted')}</>}
-    </div>
+    <table className="mt-1.5 text-2xs tabular-nums" data-testid="speed-test-result">
+      <thead>
+        <tr className="text-fg-muted text-left">
+          <td />
+          <th scope="col" className="pr-4 font-normal">Reads a second</th>
+          <th scope="col" className="pr-4 font-normal">Writes a second</th>
+          {memory && <th scope="col" className="font-normal">Memory</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {stale
+          ? line('Before your last change', latest, 'text-fg-muted')
+          : <>{line('Now', latest, 'text-fg')}{previous && line('Before your last change', previous, 'text-fg-muted')}</>}
+      </tbody>
+    </table>
   );
 }
 
@@ -246,11 +256,13 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
       if ((REPLY_KEYS as readonly string[]).includes(k)) setTexts((t) => ({ ...t, [k]: undefined }));
       if (k === 'extraFlags') setFlagsText(null);
     };
-    const changedWords = lastChangeWords(settings);
+    const changedWords = lastChangeWords(settings, facts?.layerCount ?? null);
 
+    const memory = facts?.contextMemory;
+    const sized = (n: number) => (memory?.bytes[n] ? `${contextWords(n)} \u00b7 ${memory.isUpperBound ? 'up to' : 'about'} ${formatGb(memory.bytes[n])}` : contextWords(n));
     const contextOptions = [
       { value: 'same', label: everyModelContext ? `Same as every model (${contextWords(everyModelContext)})` : 'Same as every model' },
-      ...CONTEXT_CHOICES.filter((n) => !facts?.maxContext || n <= facts.maxContext).map((n) => ({ value: String(n), label: contextWords(n) })),
+      ...CONTEXT_CHOICES.filter((n) => !facts?.maxContext || n <= facts.maxContext).map((n) => ({ value: String(n), label: sized(n) })),
     ];
     if (current.contextLength != null && !contextOptions.some((o) => o.value === String(current.contextLength))) {
       contextOptions.push({ value: String(current.contextLength), label: contextWords(current.contextLength) });
@@ -307,7 +319,8 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
 
         <TunedRow title="Context length" disabled={off}
           tip={<>How much of a conversation this model holds in mind at once. Longer costs memory. Left alone it follows the setting for every model.{facts?.maxContext ? ` This model supports up to ${contextWords(facts.maxContext)}.` : ''}</>}
-          description={current.contextLength == null ? 'Following the setting for every model.' : 'Set for this model only.'}
+          description={current.contextLength == null ? 'Following the setting for every model.'
+            : everyModelContext ? `Set for this model. Every other model uses ${contextWords(everyModelContext)}.` : 'Set for this model only.'}
           changed={!isDefault('contextLength')} defaultWords="same as every model" onReset={resetTo('contextLength')}
           control={<Choice wide label="Context length for this model" disabled={off} value={current.contextLength == null ? 'same' : String(current.contextLength)}
             options={contextOptions} onChange={(v) => set('contextLength', v === 'same' ? null : Number(v))} />} />
@@ -333,7 +346,7 @@ export function ModelSettingsDialog({ open, modelId, name, onClose }: { open: bo
                 : count > 0 ? 'Apply or discard your changes first, so the test measures what is in force.'
                   : busy === 'test' ? 'Running the same short task as every time. About a minute.'
                     : settings.speedTest?.settingsChanged ? 'Settings changed since the last test. Test again to compare.'
-                      : 'Runs the same short task each time, about a minute.'}
+                      : 'Runs the same short task each time, so results can be compared. About a minute.'}
               control={<Button variant="secondary" size="sm" disabled={off || count > 0} onClick={() => void runTest()}>
                 {busy === 'test' ? 'Testing\u2026' : settings.speedTest ? 'Test again' : 'Run test'}</Button>}
               below={settings.speedTest ? <SpeedTable latest={settings.speedTest.latest} previous={settings.speedTest.previous} stale={settings.speedTest.settingsChanged === true} /> : undefined} />
