@@ -333,7 +333,7 @@
     {"file": "native-home.ts", "fn": "NativeHome.readSessionLines", "call": "fs.readFileSync", "count": 1},
     {"file": "native-home.ts", "fn": "NativeHome.writeSessionArtifact", "call": "fs.mkdirSync", "count": 1},
     {"file": "native-home.ts", "fn": "NativeHome.writeSessionArtifact", "call": "fs.writeFileSync", "count": 1},
-    {"file": "no-folder.ts", "fn": "resolveNoFolderCwd", "call": "fs.mkdirSync", "count": 1},
+    {"file": "no-folder.ts", "fn": "ownNoFolder", "call": "fs.mkdirSync", "count": 1, "reason": "one mkdir of the app's own No folder, at a session start and where a No folder chat's place is read; on an existing folder it does nothing"},
     {"file": "perf-marks.ts", "fn": "perfMark", "call": "fs.appendFileSync", "count": 1},
     {"file": "performance-config.ts", "fn": "loadConfigSync", "call": "fs.readFileSync", "count": 1},
     {"file": "plugin-installer.ts", "fn": "copyDirSync", "call": "fs.copyFileSync", "count": 2, "reason": "plugin install copy, once per user-pressed Install; the second copy is a symlink that points inside the plugin"},
