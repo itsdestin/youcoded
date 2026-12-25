@@ -326,7 +326,10 @@ export class ChatMover {
       // WHY logged on both sides (and every ask at the other end): a question that went unanswered says which side lost it only when the two logs can be compared
       if (!a) { silent++; unheard++; said('move-ask-unanswered'); continue; }
       if (a.reason !== WORKING) { if (unheard) said('move-ask-answered-late'); return a; }
-      silent = 0; await this.delay(WORKING_STEP_MS);
+      silent = 0;
+      // WHY listened through the gap and not only slept: the answer is sent once, whenever the work ends
+      const sent = await this.listen(r.id, WORKING_STEP_MS);
+      if (sent && sent.reason !== WORKING) return sent;
     }
     if (sentOnce) said('move-ask-gave-up');
     return null;

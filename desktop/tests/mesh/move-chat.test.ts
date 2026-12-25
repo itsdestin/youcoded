@@ -77,6 +77,13 @@ describe('moving a chat to another device', () => {
     expect(w.events).toEqual(['ready 10', 'A closed', 'ready 12', 'hand-over at 12 mode auto', 'gone', 'started']);
     expect(w.host).toBe(B);
   });
+  it('an answer that comes between two asks is taken when it comes', async () => {
+    const w = new World(); const a = w.add(A); w.add(B, { yours: () => new Promise((done) => setTimeout(() => done({ ok: true }), 1_400)) });
+    let at: number | null = null; const from = Date.now();
+    void a.move(B, CHAT).then(() => { at = Date.now() - from; });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(at).toBe(1_400);
+  });
   it('asked by the device it is going to, the running device does the giving', async () => {
     const { w, b } = two();
     expect(await settle(b.move(B, CHAT))).toEqual({ ok: true });
