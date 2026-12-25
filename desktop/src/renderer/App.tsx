@@ -41,12 +41,11 @@ import { clearChatNotice, markChatClosed, markChatsOpen, markFailureSeen, notice
 import { raiseNotice, raiseCommandNotHere } from './state/raise-notice';
 import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand } from './state/claude-control';
-import { reportFailure } from './utils/report-failure';
 import { getWatchState, isWatchedChat, modeToShow, useWatchedNotice, useIsWatchedChat, useWatchState } from './state/watch-state';
 import { chooseAfterDestroyedHere } from './state/swap-tab';
 import { noteStarted, noteEnded, syncTabs, shareDraft, claimDraftForChat, keepDraftForChat } from './state/chat-draft';
 import { isUpdateNeededTab, clearUpdateNeeded } from './state/update-needed-tabs';
-import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
+import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, openMovedChat, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
 import { noteCarried } from './components/mesh/start-failed';
 import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
@@ -1792,13 +1791,7 @@ function AppInner() {
     return () => { if (typeof off === 'function') off(); else if (off) window.claude.off('session:handed-over', off as never); };
   }, [finishHandOver]);
   // "Open chat" on an old tab whose replacement was never named: open the chat where it runs now, then swap exactly as if main had named it.
-  openMovedChatRef.current = async (oldId: string, chat: string) => {
-    let r: Awaited<ReturnType<NonNullable<typeof window.claude.mesh>['openChat']>> | undefined;
-    try { r = await window.claude.mesh?.openChat?.(chat); } catch { r = undefined; }
-    if (r?.ok && r.sessionId) finishHandOver(oldId, r.sessionId);
-    else if (r && !r.ok && r.reason === 'id-clash') { /* the automatic open got there first: the chat IS open (one tab per chat), and that open swaps this tab out */ }
-    else reportFailure({ what: 'show the chat on the other device (open it from the Resume list)', cause: r && !r.ok ? r.reason : 'no answer', where: 'App.openMovedChat', show: 'toast' });
-  };
+  openMovedChatRef.current = (oldId: string, chat: string) => openMovedChat(chat, { openChat: async (c) => window.claude.mesh?.openChat?.(c), show: (id) => finishHandOver(oldId, id), showList: () => setResumeRequested(true) });
 
   // A chat that moved away from this window (MoveChat.followMove names both tabs; two-computer run 10): the two tabs become views of one draft, the old tab goes. Nothing is sent.
   useEffect(() => {
