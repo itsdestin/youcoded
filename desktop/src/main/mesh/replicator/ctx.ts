@@ -166,7 +166,8 @@ export interface RepCtx {
   recency(wire: Buffer): number;
   /** Re-judge a version against what every peer last said, and ask for what is missing. */
   reconsider(wire: Buffer): Promise<void>;
-  advertise(): void;
+  /** Tell the other devices what this device now holds of one version. `firstCopy`: it has just arrived here for the first time, so for an old chat it may wait a moment and go with others. */
+  advertise(wire: Buffer, firstCopy?: boolean): void;
   /** Record a sticky fault for this version: in memory and on disk. Never cleared by this module. */
   fault(wire: Buffer, reason: string): Promise<void>;
   /** The writer's own divergence: move the lines from `p` into a second version (selffork.ts). */
