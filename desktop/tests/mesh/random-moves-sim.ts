@@ -83,7 +83,7 @@ export type Step =
   | { k: 'wait'; d: number; settle: boolean };
 /** `skew`: how wrong each device's clock is, in ms (all 0: right clocks). */
 /** `both`: B already had the chat before pairing (the same lines, fewer or more). */
-export interface Sequence { /** left out: by the seed */ kind?: 'claude' | 'native'; seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[] }
+export interface Sequence { /** left out: by the seed */ kind?: 'claude' | 'native'; seed: number; devices: number; steps: Step[]; skew?: number[]; both?: 'same' | 'less' | 'more'; /** with `both`: the devices whose copy is closed when they pair */ shut?: string[]; /** a restarted computer is left a minute before the next step (see `judged`) */ patient?: boolean }
 const SKEWS = [0, 0, 90_000, -90_000, 3 * 3_600_000, -3 * 3_600_000, 2 * 86_400_000, -2 * 86_400_000];
 
 // mulberry32: the same numbers from the same seed on every machine
@@ -338,10 +338,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     },
     startSession: async (a) => {
       const d = who.getStore()!; if (app[d].fault === 'start' || app[d].fault === 'refuse' || app[d].fault === 'no-model') return false;
-      if (app[d].fault === 'slow-start') { app[d].fault = null; await vsleep(40_000); }
+      const slow = app[d].fault === 'slow-start'; if (slow) app[d].fault = null;
       if (app[d].fault === 'new-drops') drop(d);
       const f = await record(d, a.sessionId); if (!f) return false;
-      await resume(d, f); return true;
+      // (the app has the session from the moment it starts the program, so a slow one can already be ended)
+      await resume(d, f); if (slow) await vsleep(40_000); return true;
     },
   });
   bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT && here()?.open ? `app-${who.getStore()}` : null), chatIdForSession: (s: string) => (s.startsWith('app-') ? CHAT : null), instanceOf: () => (here()?.open ? `program-${here()!.program ?? 0}` : null),
@@ -532,8 +533,8 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       for (const f of fs.readdirSync(W.dirs[d], { recursive: true, encoding: 'utf8' })) if (path.basename(f) === 'LOCK') fs.rmSync(path.join(W.dirs[d], f), { force: true });
       shut(d); runs[d] = (runs[d] ?? 0) + 1; await boot(d); wasOff = true;
     }
-    // WHY: a computer just started again catches up on its own within a minute; checked sooner it only looks behind
-    if (restarted) await W.elapse(60_000);
+    // WHY only when asked (random-moves.test.ts): waiting hides what a person can do in the first moments, such as start a second program
+    if (restarted && seq.patient) await W.elapse(60_000);
   };
   /** A removed device goes on with its own chat as if it had no Mesh: at once, after a restart, and (`leave`) after leaving. */
   const outOfMesh = async (d: string, leave: boolean): Promise<void> => {
@@ -849,10 +850,11 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       trace?.(`--- final Continue here on ${d}`); exited = null; told = null; claim = null; lastPress = null;
       Object.assign(app[d], { open: false, replying: false });   // the window restarts the chat in its tab
       // WHY again while it is still arriving: the window goes on asking by itself for ten minutes (continue-wait.ts)
-      let r: { ok?: boolean; failure?: { reason: string } } | Error | null = null;
+      type Answer = { ok?: boolean; failure?: { reason: string } } | Error | null;
+      let r = null as Answer;
       for (let tries = 0; tries < 40; tries++) {
         await step({ k: 'continue', d: live().indexOf(d), settle: true }, true); await settle(); if (broke) throw broke;
-        r = lastPress as typeof r;
+        r = lastPress as Answer;
         if (!r || r instanceof Error || r.ok || !['chat-arriving', 'chat-checking'].includes(r.failure?.reason ?? '')) break;
         await W.elapse(15_000); Object.assign(app[d], { open: false, replying: false });
       }
