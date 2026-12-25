@@ -184,6 +184,8 @@ export function createMockShim(store: MockStore): Window['claude'] {
   };
   // Union with the impl keys, or a hand-written namespace missing from NAMESPACES is silently replaced by
   // an empty catch-all and returns `[]`.
+  // `?tailscale=off`: the phone says its Tailscale is off.
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('tailscale') === 'off') impls.android = { tailscaleStatus: async () => ({ on: false }) };
   applyFailSwitch(impls);
   applyStallSwitch(impls);
   for (const ns of new Set([...NAMESPACES, ...Object.keys(impls)])) {

@@ -9,11 +9,13 @@ on-phone proof: `youcoded-dev/docs/active/plans/2026-10-14-android-clean-rebuild
 ```
 Android app (one APK)
 ├─ Kotlin shell  app/src/main/kotlin/com/youcoded/app/
-│   MainActivity        the one screen: "starting…", then the WebView; QR scanner, mic prompt, file picker, back
+│   MainActivity        the one screen: the WebView, loaded at once while the backend starts beside it; QR scanner, mic prompt, file picker, back
 │   ui/AppWebView        WebView on https://appassets.androidplatform.net/assets/web/index.html?bridgeToken=…&bridgePort=… (WebViewAssetLoader; file access off; LegacyStorageMigration copies the old file:// settings once)
 │   bridge/HostJsBridge  window.YouCodedHost: the page's phone-only calls (voice, saved computers, QR, back, version)
 │   runtime/BackendService  foreground service: lays out programs, starts/restarts node, resolv.conf, wake lock
 │   runtime/RuntimeInstaller files/usr symlinks into the native-lib folder; unpacks backend.tgz
+│   runtime/SetupState      was setup finished? read from the backend's own files, to choose the first screen
+│   bridge/LastChat         the private copy of the chat last on screen
 │   runtime/HostSocketServer the backend's calls to the phone (open a link, keep awake, notify, status: live counts + "needs you" alerts from desktop/src/main/background-status.ts)
 ├─ WebView: the shared React page, remote-shim in "android-local" mode → ws://localhost:<port>, token sign-in
 └─ node desktop/dist/main/headless/headless-main.js  (the desktop backend, Electron replaced by a stand-in)
@@ -46,7 +48,9 @@ verifies and applies them, `alpine-musl-patches.py refresh` updates the set from
 due — so the phone's libc carries the same security fixes as Alpine's `musl` package; before 2026-11-10 it silently lacked them) and then
 `patch-musl.py`, `ycshim.c`, `yc-open.c`, node-pty cross-built, and Claude Code's official
 `linux-arm64-musl` package. `build-backend.sh` (Gradle `buildBackend`) packs the desktop backend
-(`backend.tgz`, production dependencies, other platforms' native builds removed).
+(`backend.tgz`): `bundle-backend.mjs` joins the backend and nearly all its packages into a few files, one per entry point.
+Only node-pty, koffi and pdfjs-dist stay as folders. A new worker file must be added to its `ENTRIES`
+(guard `desktop/tests/android-backend-bundle.test.ts`).
 Exact Alpine APK versions are not pinned by `pins.env`: the build records and locks its actual
 selection, retains per-APK metadata and original musl inputs, and preserves npm legal files.
 See [Android redistribution](android-redistribution.md) for the source/notices release gate and
@@ -97,14 +101,31 @@ is copied from the native-lib folder) · `home/` (HOME: `~/.claude`, conversatio
 backend's userData; `backend.log` is the backend's console) · `tmp/` (TMPDIR). `RuntimeInstaller` rebuilds the
 links whenever the app version or the native-lib folder changes.
 
-**Updates keep the dependencies (2026-11-01).** `backend.tgz` starts with `./.deps-stamp` (a fingerprint of `node_modules/` +
-`legal/`, ~15,400 of its ~17,000 files) and ends with those two folders. When the stamp matches
-`backend/node_modules/.youcoded-deps-stamp`, `RuntimeInstaller.installBackend` moves the existing copy into the new layout and
-stops reading at the first dependency entry ("Updating the assistant…"); otherwise it unpacks everything ("Unpacking the
-assistant…"). Before: ~10.7 s on a Galaxy Z Flip7 after every update. logcat `RuntimeInstaller` "runtime laid out in N ms" and
-`BackendService` "backend ready in N ms" time the two loading screens. Phone sessions also start Claude Code with
+**Unpacking.** `backend.tgz` is about 260 files; the legal notices come last in it and are not unpacked. `share.tgz` and
+`backend.tgz` unpack side by side into new folders, which then replace the old ones; the old backend is moved aside and
+deleted once the new one is up. logcat: `RuntimeInstaller` "runtime laid out in N ms", `BackendService` "backend ready in N ms",
+`MainActivity` "page drawn N ms after it was asked for".
+
+Phone sessions also start Claude Code with
 `--messaging-socket-path` (one socket per session in `tmp/`): Android's `/data` is owned by the system account, so Claude
 Code's own socket-folder check always failed and printed "Cross-session messaging is off".
+
+## Opening
+
+Nothing waits for the backend before drawing. The app loads the page and starts the backend together, tells the page
+`starting` (with an unpacking percent), `ready` or `failed` (`system:backend`, `android:backend-state`; page side
+`renderer/phone-backend.ts`), and the page connects when it hears `ready`. The logo covers the page until `window.__ycBootReady`.
+A backend restart leaves the page where it is; the first restart is immediate, repeated ones back off.
+
+- **Setup not finished** (`setup=1` in the page address): the gate draws setup straight away. What is opened or pressed before
+  sign-in can start is kept in `components/first-run/early-setup.ts` and runs by itself; a failed start is said on setup.
+  Notifications are asked for once setup ends.
+- **Otherwise, the last chat**: when the app is left, `renderer/saved-chat/capture.ts` keeps one inert copy of the chat on
+  screen (`no_backup/last-chat.html`). `index.html` draws it before the app's code is read; `saved-chat.ts` runs its message box; `SavedChatHandOver.tsx`
+  lifts it when the live chat is drawn, keeping the reading place, the words and a message already sent. Words typed in it make
+  the app open that chat and no other. Deleted when a chat closes, a computer is left or an account signs out. Not drawn for a
+  tapped alert, or when it came from another computer than the one being returned to.
+- **No copy**: the logo, then the live chat. Returning to a computer with no copy shows the gate's own cards (`remote-gate.tsx`).
 
 ## Developing
 

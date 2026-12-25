@@ -18,6 +18,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
 import com.youcoded.app.BuildConfig
 import com.youcoded.app.bridge.HostJsBridge
+import com.youcoded.app.bridge.LastChat
 import com.youcoded.app.bridge.ShareInbox
 import com.youcoded.app.runtime.PairedDeviceStore
 import java.io.File
@@ -90,6 +91,7 @@ object AppWebView {
             val assetLoader = WebViewAssetLoader.Builder()
                 .setDomain(PAGE_HOST)
                 .addPathHandler("/assets/", PageAssetsHandler(WebViewAssetLoader.AssetsPathHandler(context)))
+                .addPathHandler("/last-chat/") { lastChat(context, host) }
                 .addPathHandler("/shared/") { id -> sharedFile(id) }
                 .build()
             webViewClient = object : WebViewClient() {
@@ -134,7 +136,7 @@ object AppWebView {
         }
     }
 
-    /** The backend's port, set by MainActivity once it is ready (null before). The wall listens on this plus [WALL_PORT_OFFSET]. */
+    /** The backend's port, set by MainActivity before the page loads (null before). The wall listens on this plus [WALL_PORT_OFFSET]. */
     @Volatile var backendPort: Int? = null
 
     /** MUST equal WALL_PORT_OFFSET in desktop/src/main/wall/wall-http-server.ts (a desktop test reads this file and pins it). */
@@ -144,8 +146,9 @@ object AppWebView {
     const val PAGE_HOST = "appassets.androidplatform.net"
     const val PAGE_ORIGIN = "https://$PAGE_HOST"
 
-    fun pageUrl(port: Int, token: String): String =
-        "$PAGE_ORIGIN/assets/web/index.html?bridgeToken=$token&bridgePort=$port"
+    /** [setup]: nobody has finished setup on this phone, so the page draws setup without waiting for the backend. */
+    fun pageUrl(port: Int, token: String, setup: Boolean): String =
+        "$PAGE_ORIGIN/assets/web/index.html?bridgeToken=$token&bridgePort=$port" + if (setup) "&setup=1" else ""
 
     /** Serves only paths under web/ (no ".."), and gives the file types the page's scripts and workers need their correct names. */
     private class PageAssetsHandler(private val inner: WebViewAssetLoader.PathHandler) : WebViewAssetLoader.PathHandler {
@@ -160,6 +163,14 @@ object AppWebView {
             if (type != null) response.mimeType = type
             return response
         }
+    }
+
+    /** The saved copy of the last chat (index.html asks for it while it loads), or 404. */
+    private fun lastChat(context: Context, host: HostJsBridge): WebResourceResponse {
+        val copy = if (host.hasPendingSession()) null else LastChat.read(context)
+        val headers = mapOf("Cache-Control" to "no-store")
+        return if (copy == null) WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers, "".byteInputStream())
+        else WebResourceResponse("text/html", "utf-8", 200, "OK", headers, copy.byteInputStream())
     }
 
     /** A file another app shared, for a page connected to a computer to upload. Only ids the app just handed out. */

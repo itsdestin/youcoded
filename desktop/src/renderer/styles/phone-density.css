@@ -45,13 +45,6 @@
   }
 }
 
-/* A hidden time leaves the copy button on a last card too (globals.css). Touch only: a pointer shows it on hover. */
-@media (max-width: 639.98px) and (hover: none) {
-  html:not([data-mode^="buddy"]) .timeline-entry[data-time-mark="tap"]:not([data-time-shown]) .assistant-bubble:has(> [data-reply-copy="card"]) {
-    padding-bottom: 2rem;
-  }
-}
-
 /* 7. No chat scrollbar on a phone (it shifts text as it appears). Touch only: a narrow computer window keeps its bar. */
 @media (max-width: 639.98px) and (pointer: coarse), (max-width: 639.98px) and (hover: none) {
   html:not([data-mode^="buddy"]) .chat-scroll {

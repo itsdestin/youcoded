@@ -1,5 +1,7 @@
 // Dev-only: installs a fake window.claude so the real renderer boots with no Electron or remote server.
 
+import { setEarlySetup } from '../../components/first-run/early-setup';
+import { setPhoneBackend } from '../../phone-backend';
 import { markTerminalLayout } from '../../device';
 import { createStore } from './mock-store';
 import { createMockShim } from './mock-shim';
@@ -65,6 +67,16 @@ function declarePlatform(): void {
   markTerminalLayout();
 }
 
+/** `?phoneBackend=starting|full|failed`: the Android app's setup before its assistant is up. 'starting' has a choice pressed. */
+function presetPhoneBackend(): void {
+  const pin = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('phoneBackend');
+  if (!pin) return;
+  setEarlySetup({ waiting: true });
+  if (pin === 'starting') setEarlySetup({ pressed: 'claude' });
+  setPhoneBackend(pin === 'starting' ? { state: 'starting', percent: 62 }
+    : { state: 'failed', outOfSpace: pin === 'full', detail: 'Error: Cannot find module ./headless-app.js' });
+}
+
 export function installMock(): void {
   if ((window as any).claude) return;
   declarePlatform();
@@ -74,6 +86,7 @@ export function installMock(): void {
   // Read by the toolbar to reseed without the app's providers.
   (window as any).__workbenchStore = store;
   (window as any).claude = createMockShim(store);
+  presetPhoneBackend();
   // Fake socket only with `?signedIn=1`. `?autoplay=0` keeps it, so the lobby's Challenge button lands on
   // Jake rather than a real room.
   if (isWorkbenchFakeParty()) {

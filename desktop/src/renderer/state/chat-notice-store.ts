@@ -2,6 +2,7 @@
 // another and is still there when you return. A small store, not App state: only the visible
 // strip reads it, and the code that raises notices has no prop path.
 
+import { forgetLastChat } from '../android-local-bridge';
 import type { SessionChatState } from './chat-types';
 import { isTurnBusy } from '../hooks/useStreamingGate';
 
@@ -68,6 +69,7 @@ const closedChats = new Set<string>();
  *  reuses its id). */
 export function markChatClosed(sessionId: string): void {
   closedChats.add(sessionId);
+  forgetLastChat();
   clearChatNotice(sessionId);
   dropUnseenFailure(sessionId);
 }

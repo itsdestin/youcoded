@@ -106,6 +106,10 @@ import { useBlockedSend } from './hooks/useBlockedSend';
 import { buildOutgoingMessage } from './components/outgoing-message';
 import { usePromptDetector } from './hooks/usePromptDetector';
 import { markBootReady } from './boot-ready';
+import { startsOnSetup } from './phone-backend';
+import { tellSetupFinished } from './android-local-bridge';
+import { endSavedChat } from './saved-chat/saved-chat';
+import { SavedChatHandOver } from './saved-chat/SavedChatHandOver';
 import { decideFirstRun } from './state/first-run-launch';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { useRemoteAttentionSync } from './hooks/useRemoteAttentionSync';
@@ -481,7 +485,7 @@ function AppInner() {
   const [isFirstRun, setIsFirstRun] = useState<boolean | null>(null); // null = loading
   // Finishing setup is the only thing that owes a tour (guide-state.ts). The runtime and model are read again: the new-chat
   // form mounted during setup still holds the default from before setup chose one.
-  const handleFirstRunComplete = useCallback((reopened?: boolean) => { if (!reopened) armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
+  const handleFirstRunComplete = useCallback((reopened?: boolean) => { if (!reopened) armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); tellSetupFinished(); }, []);
   const [tourOpen, setTourOpen] = useState(false);
   useEffect(() => { if (isFirstRun === false && isGuidePending()) setTourOpen(true); }, [isFirstRun]);
 
@@ -506,6 +510,8 @@ function AppInner() {
     const fr = window.claude?.firstRun;
     return decideFirstRun(fr?.getState ? () => fr.getState() : undefined, (needsSetup) => {
       setIsFirstRun(needsSetup);
+      if (!needsSetup && startsOnSetup()) tellSetupFinished();
+      if (needsSetup) endSavedChat();
       markBootReady(); // the Android app's loading screen gives way (boot-ready.ts); a second call is harmless
     });
   }, []);
@@ -2177,7 +2183,7 @@ function AppInner() {
   const gamePaneKept = useKeptPane(gamesFull ? null : gameElement);
   const activeGamePane = gamePaneKept.slot;
   // Still loading first-run check
-  if (isFirstRun === null) {
+  if (isFirstRun === null && !startsOnSetup()) {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
     // chrome mounts, so on Light/Crème the old bg-gray-950 was a black flash.
     // WHY a loading line (webkit-code W2): this was an empty box, so a slow phone showed a blank screen for several seconds.
@@ -2185,7 +2191,7 @@ function AppInner() {
   }
 
   // First-run mode — show setup UI instead of normal app
-  if (isFirstRun) {
+  if (isFirstRun !== false) {
     return (
       <div className="h-screen flex flex-col bg-canvas">
         <FirstRunView onComplete={handleFirstRunComplete} />
@@ -2207,6 +2213,7 @@ function AppInner() {
     // etc.) because artifact operations may eventually consume chat/theme context.
     <ArtifactProvider store={artifactStore}>
     <div className={`app-shell flex w-screen h-full text-fg ${getPlatform() === 'android' && currentViewMode === 'terminal' ? '' : 'bg-canvas'}`}>
+      <SavedChatHandOver sessionId={sessionId} sessions={sessions} chatView={currentViewMode === 'chat'} listed={sessionListLoaded && !remoteCatchingUp} noChat={sessionListLoaded && !remoteCatchingUp && !pastTab && sessions.length === 0 && !phoneOpeningLastChat} select={handleSelectSession} box={inputBarRef} />
           {/* Mount-only: listens for chat:export-snapshot from main, serializes
               ChatState, and sends the snapshot back for remote-browser hydration. */}
       {/* Mount-only: announces channels the remote WS server doesn't bridge

@@ -165,4 +165,9 @@ describe('keyboard offset: the Android app (sends the final height once; the pag
     expect(root().getPropertyValue('--kb-offset')).toBe('');
     expect((window as any).__ycImeOffset).toBeUndefined();
   });
+
+  it('a keyboard opened before this mounts (over the saved last chat) counts at once', () => {
+    (window as any).__ycImeNow = 280;
+    try { renderHook(() => useVisualViewport()); expect(root().getPropertyValue('--kb-offset')).toBe('280px'); } finally { delete (window as any).__ycImeNow; }
+  });
 });
