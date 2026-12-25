@@ -102,13 +102,11 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
           </div>
         </div>
         <div className="text-xs text-fg-2 leading-relaxed">{draft.instruction}</div>
-        {/* Said before Turn on, so a reminder is not expected to ring (notifications are not built yet). */}
-        <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. It runs only while YouCoded is open and the computer is on. What each run did is listed under Pages, Automations.</p>
       </div>
 
+      {/* Directly under what the job is: Turn on is pinned, so a choice below the fold could be missed. */}
       <section className="flex flex-col gap-2">
         <SectionLabel>Permissions</SectionLabel>
-        <p className="text-2xs text-fg-muted">{NO_CONNECTED_SERVICES}</p>
         <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`}>
           <div className={`${CARD_LEVEL_2} flex flex-col py-1`}>
             {draft.tools.map((t) => (
@@ -139,6 +137,10 @@ function CheckBody({ draft, onChange }: { draft: AutomationSummary; onChange: (d
           </div>
         </div>
       </section>}
+
+      {/* Said before Turn on, so a reminder is not expected to ring (notifications are not built yet). */}
+      <p className="text-xs text-fg-muted leading-relaxed">It can’t send you a notification yet. It runs only while YouCoded is open and the computer is on. What each run did is listed under Pages, Automations.</p>
+      <p className="text-xs text-fg-muted leading-relaxed">{NO_CONNECTED_SERVICES}</p>
     </div>
   );
 }
