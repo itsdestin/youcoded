@@ -23,6 +23,7 @@ import { createSessionNamer } from './session-namer';
 import { NamingSettings } from './naming-settings';
 import { ModelCatalog } from './providers/model-catalog';
 import { EngineManager } from './engine/engine-manager';
+import { engineHardware } from './models/gpu-detector';
 import { ModelManager } from './models/model-manager';
 import { SessionStore } from './harness/session-store';
 import { NativeSessionHost } from './harness/native-session-host';
@@ -192,7 +193,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const contextSettings = new ContextSettingsStore(nativeHome);
   const secretsStore = new SecretsStore(userDataDir, platform.secretStorage);
   // The local engine. ENGINE_PORT is shifted in dev so the two apps never share one llama-server.
-  const engineManager = new EngineManager(nativeHome, userDataDir, ENGINE_PORT);
+  const engineManager = new EngineManager(nativeHome, userDataDir, ENGINE_PORT, { hardware: engineHardware });
   // Brings an installed engine up to the pinned version (never a first install); else the
   // on-disk version is served forever and newer models look broken.
   void engineManager.autoUpdateOnLaunch();

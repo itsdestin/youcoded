@@ -68,7 +68,7 @@ const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedRe
   // --- Writes outside the model folder --------------------------------------
   // Files the app does not manage or clean up (`log-prompts-dir` records what is typed).
   ['log-file', 'writes'], ['log-prompts-dir', 'writes'], ['slot-save-path', 'writes'],
-  ['lookup-cache-dynamic', 'writes'],
+  ['lookup-cache-dynamic', 'writes'], ['cache-disk', 'writes'],
 
   // --- Starts other programs -------------------------------------------------
   // These give the engine tools, shells or binaries to run.
@@ -78,7 +78,7 @@ const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedRe
 
   // --- Opens a way in for something that is not YouCoded ---------------------
   // These serve or forward files and requests.
-  ['media-path', 'exposes'], ['path', 'exposes'], ['ui-mcp-proxy', 'exposes'],
+  ['media-path', 'exposes'], ['path', 'exposes'], ['ui-mcp-proxy', 'exposes'], ['service-sock', 'exposes'],
 
   // --- Breaks the app's own connection to the model --------------------------
   // Both reach the model process: it would answer 401 (`api-key-file`) or 404 (`api-prefix`).
@@ -276,7 +276,7 @@ export interface PresetFileInput {
  *  See docs/engine-dependencies.md. */
 const MTP_ENTRIES: readonly PresetEntry[] = [
   { key: 'spec-type', value: 'draft-mtp' },
-  { key: 'spec-draft-n-max', value: '3' },
+  { key: 'spec-draft-n-max', value: '2' },
 ];
 
 /** `[*]`'s value in the file on disk, or null. Lets a deferred global change stay deferred when

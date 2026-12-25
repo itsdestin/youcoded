@@ -8,7 +8,7 @@ export function wasTrimmed(ctx: SessionContext): boolean {
   return !!(
     ctx.projectInstructions?.truncated
     || ctx.projectInstructionFiles?.some(f => f.truncated)
-    || ctx.skillsOffered === false
+    || (ctx.skillsOffered === false && ctx.skills && ctx.skills.length > 0)
     || (ctx.droppedMcpServers && ctx.droppedMcpServers.length > 0)
   );
 }

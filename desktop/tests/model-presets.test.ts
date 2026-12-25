@@ -233,9 +233,9 @@ describe('model-presets — alias normalisation and the reserved list', () => {
       'engine-wide': 2, // cache-type-k/-v — the app sets them for every model on the router CLI
       network: 18,     // anything that fetches: hf-*, model-url, docker-repo, mmproj-url, 11 model presets
       remote: 1,       // rpc — the model's work leaves the computer
-      writes: 4,       // log-file, log-prompts-dir, slot-save-path, lookup-cache-dynamic
+      writes: 5,       // log-file, log-prompts-dir, slot-save-path, lookup-cache-dynamic
       runs: 6,         // tools, tools-runtime, agent, the two mcp-servers-*, video-ffmpeg-dir
-      exposes: 3,      // media-path, path, ui-mcp-proxy
+      exposes: 4,      // media-path, path, ui-mcp-proxy
       connection: 2,   // api-key-file, api-prefix
     });
   });
@@ -520,7 +520,7 @@ describe('model-presets — MTP drafting for models whose file carries the heads
 
   it('turns MTP on in the section of a model that has the heads, and only that model', () => {
     const file = renderPresetFile({ ...base, modelIds: ['qwen-mtp', 'gemma-plain'], mtpModelIds: mtp, speculative: true });
-    expect(section(file, 'qwen-mtp')).toEqual(['spec-type = draft-mtp', 'spec-draft-n-max = 3']);
+    expect(section(file, 'qwen-mtp')).toEqual(['spec-type = draft-mtp', 'spec-draft-n-max = 2']);
     // A model without the heads refuses to LOAD with spec-type draft-mtp, so it
     // must get no MTP line — and, on all defaults, no section at all.
     expect(section(file, 'gemma-plain')).toBeNull();
@@ -545,7 +545,7 @@ describe('model-presets — MTP drafting for models whose file carries the heads
       ...base, modelIds: ['qwen-mtp'], mtpModelIds: mtp, speculative: true,
       settings: { 'qwen-mtp': { ...DEFAULTS, contextLength: 65536 } },
     });
-    expect(section(file, 'qwen-mtp')).toEqual(['ctx-size = 65536', 'spec-type = draft-mtp', 'spec-draft-n-max = 3']);
+    expect(section(file, 'qwen-mtp')).toEqual(['ctx-size = 65536', 'spec-type = draft-mtp', 'spec-draft-n-max = 2']);
   });
 
   it('leaves a held section exactly as the running engine read it', () => {

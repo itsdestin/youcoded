@@ -26,7 +26,7 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 }));
 
 import * as prereq from '../src/main/prerequisite-installer';
-import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS } from '../src/main/first-run';
+import { FirstRunManager, CLAUDE_FIRST_RUN_TIMEOUT_MS, flushFirstRunWrites } from '../src/main/first-run';
 
 const SCRATCH_HOME = join(tmpdir(), `first-run-node-test-home-${process.pid}`);
 const m = vi.mocked(prereq);
@@ -48,7 +48,11 @@ beforeEach(() => {
   m.installGit.mockImplementation(async () => { gitInstalled = true; return { success: true }; });
   m.installNode.mockResolvedValue({ success: true });
 });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+// WHY the flush: state saves are queued in the background; one landing during the removal fails it (ENOTEMPTY).
+afterEach(async () => {
+  await flushFirstRunWrites();
+  rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
 
 describe('setup installs Git for everyone and Node.js on demand', () => {
   it('a machine with no Claude sign-in gets Git only, and Node.js is skipped', async () => {

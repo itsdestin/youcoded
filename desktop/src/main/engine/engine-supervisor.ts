@@ -204,6 +204,23 @@ export function rejectedPresetModel(engineOutput: string): string | null {
   return null;
 }
 
+/** The router's own report of each model process that ended (status 0 = an ordinary unload). */
+export function modelExits(engineOutput: string): { modelId: string; code: number }[] {
+  return [...engineOutput.matchAll(/instance name=(.+) exited with status (-?\d+)/g)]
+    .map((m) => ({ modelId: m[1], code: Number(m[2]) }));
+}
+
+/** Did the router itself kill this model's process (unloaded while loading, or slow to leave)? Its exit
+ *  report reads "status 1" then too, exactly like a crash. */
+export function wasForceKilled(engineOutput: string, modelId: string): boolean {
+  const lines = engineOutput.split(/\r?\n/);
+  const exit = `instance name=${modelId} exited`;
+  const last = lines.map((l) => l.includes(exit)).lastIndexOf(true);
+  const from = lines.slice(0, Math.max(last, 0)).map((l) => l.includes(exit)).lastIndexOf(true) + 1;
+  return lines.slice(from, last < 0 ? undefined : last)
+    .some((l) => l.includes('force-killing') && l.includes(`name=${modelId} `));
+}
+
 /** The engine's OWN sentence, log prefix removed; shown to the user as `lastLoadError`.
  *  Quoted, never paraphrased or replaced with a guessed cause. */
 export function presetErrorLine(engineOutput: string): string {
@@ -336,6 +353,8 @@ function isAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }  // benign: gone, or not ours
 }
 
+export const STOPPED_WHILE_STARTING = 'The local engine was stopped while it was starting.';
+
 export class EngineSupervisor extends EventEmitter {
   /** Per-start password: the port is fixed and local, so otherwise any web page or program could use the model.
    *  Passed by environment, not the command line other users can read. The port stays fixed for the reaper. */
@@ -457,7 +476,7 @@ export class EngineSupervisor extends EventEmitter {
       return await this.attemptStart({});
     } catch (err) {
       // WHY: a stop during startup is not a bad-preset failure; never retry into a new spawn.
-      if (this.stopRequestedDuringStart) throw err;
+      if (this.stopRequestedDuringStart || this.intentionalShutdown) throw err;
       const output = this.lastStartupOutput;
       const rejected = rejectedPresetModel(output);
       if (rejected !== null && this.presetSections.has(rejected)) {
@@ -516,7 +535,7 @@ export class EngineSupervisor extends EventEmitter {
     if (this.stopRequestedDuringStart) {
       this.state = 'stopped';
       this.emit('status-changed');
-      throw new Error('The local engine was stopped while it was starting.');
+      throw new Error(STOPPED_WHILE_STARTING);
     }
 
     const speed = cfg.speed ?? {};
@@ -561,12 +580,19 @@ export class EngineSupervisor extends EventEmitter {
     let outputTail = '';
     this.engineLog?.begin(child.spawnargs ?? []);
     this.recentOutput = '';
+    let partLine = '';
     const collect = (buf: Buffer) => {
       const text = buf.toString('utf8');
+      const lines = (partLine + text).split('\n');
+      partLine = lines.pop() ?? '';
       outputTail = (outputTail + text).slice(-MAX_OUTPUT_TAIL);
       // Longer tail: a failed LOAD prints its reason here while the router's 500 gives none.
       this.recentOutput = (this.recentOutput + text).slice(-RECENT_OUTPUT_MAX);
       this.engineLog?.write(buf);
+      // Only while serving: a stop takes its model processes with it.
+      if (this.state === 'running' && !this.intentionalShutdown) {
+        for (const exit of modelExits(lines.join('\n'))) this.emit('model-exit', exit);
+      }
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
@@ -615,6 +641,8 @@ export class EngineSupervisor extends EventEmitter {
     this.emit('status-changed');
     // start() reads this to see whether the preset was at fault.
     this.lastStartupOutput = outputTail;
+    // We ended it: its exit says nothing about the engine.
+    if (this.intentionalShutdown) throw new Error(STOPPED_WHILE_STARTING);
     if (exitedDuringStartup) {
       // The child's own output names the cause; stay non-committal only if it was silent.
       const detail = outputTail.trim();

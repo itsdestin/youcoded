@@ -44,4 +44,11 @@ describe('the whole row opens the panel', () => {
     expect(screen.getByText(/were left out/)).toBeInTheDocument();
     expect(screen.getByRole('button').className).toContain('border-amber-700/40');
   });
+
+  it('stays calm when the skill list was withheld but there are no skills', () => {
+    const none: SessionContext = { ...fits, skillsOffered: false, skills: [] };
+    render(<SessionContextBanner context={none} onOpen={vi.fn()} />);
+    expect(screen.queryByText(/were left out/)).toBeNull();
+    expect(screen.getByText(/Started with/)).toBeInTheDocument();
+  });
 });
