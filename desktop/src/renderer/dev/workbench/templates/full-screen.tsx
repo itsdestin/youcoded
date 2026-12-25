@@ -1,0 +1,26 @@
+/**
+ * @name Full screen
+ * @kind surface template
+ * @job Something too big to sit beside the chat. It opens from a button at the left of the top bar.
+ * @picture template/full-screen
+ * @instead A popup over the chat, a second title inside the screen, or a filled Back button
+ * @surfaces library, projects
+ * @dont dont/side-panel-and-full-screen
+ */
+import type { ReactNode } from 'react';
+import { ScreenBand } from '../../../components/ScreenBand';
+import { usePhonePlaces } from '../../../components/header/phone-place-nav';
+
+export function FullScreen({ active, title, icon, onBack, onSettings, children }: { active: 'pages' | 'projects' | null; title: string; icon: ReactNode; onBack: () => void; onSettings: () => void; children: ReactNode }) {
+  const phone = usePhonePlaces();
+  return (
+    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phone ? ' phone-page' : ''}`}>
+      <ScreenBand settingsOpen={false} onToggleSettings={onSettings} active={active} icon={icon} title={title} onBack={onBack} />
+      <div className="screen-body flex-1 min-h-0 flex">
+        <main className="screen-pane screen-pane--frame flex-1 min-w-0 flex flex-col overflow-hidden rounded-xl bg-canvas">
+          <div className="scroll-mask flex-1 min-h-0 overflow-y-auto flex flex-col">{children}</div>
+        </main>
+      </div>
+    </div>
+  );
+}

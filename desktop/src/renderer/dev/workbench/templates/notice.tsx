@@ -1,0 +1,52 @@
+/**
+ * @name Notice and error box
+ * @kind surface template
+ * @job Tells someone about a problem, a warning or a fact, with what they can do about it inside the box.
+ * @picture template/notice
+ * @instead A hand-made tinted box, red words, or buttons outside the box
+ * @surfaces settings/sync#auth-error, marketplace/detail/install#failed, settings/performance
+ * @dont dont/notice
+ */
+import { Button, Callout, ErrorState } from '../../../components/ui';
+
+export function InfoNotice({ onRestart }: { onRestart: () => void }) {
+  return (
+    <Callout tone="info" actions={<Button size="sm" onClick={onRestart}>Restart now</Button>}>
+      Restart YouCoded to finish updating.
+    </Callout>
+  );
+}
+
+export function WarningNotice({ onShow }: { onShow: () => void }) {
+  return (
+    <Callout tone="warning" actions={<Button size="sm" onClick={onShow}>Show conversations</Button>}>
+      3 conversations are too big to sync, so they stay on this computer.
+    </Callout>
+  );
+}
+
+export function ErrorNotice({ onRetry }: { onRetry: () => void }) {
+  return <ErrorState message="Your calendar couldn’t be loaded because the server didn’t answer." onRetry={onRetry} />;
+}
+
+/** `details` is the raw failure text. It never goes in the sentence. */
+export function ErrorWithDetailsNotice({ details, onRetry }: { details: string; onRetry: () => void }) {
+  return <ErrorState message="The backup didn’t finish. Your last backup is still safe." details={details} onRetry={onRetry} />;
+}
+
+/** Only when nothing is known about the cause. */
+export function UnknownErrorNotice({ onReportBug, onDiagnose }: { onReportBug: () => void; onDiagnose: () => void }) {
+  return (
+    <ErrorState title="This page couldn’t be opened" explainer="Everything saved in it is still there."
+      onReportBug={onReportBug} onDiagnose={onDiagnose} />
+  );
+}
+
+/** The slim box, inside the card or menu it is about. */
+export function SlimNotice({ onFix }: { onFix: () => void }) {
+  return (
+    <Callout compact tone="warning" actions={<Button size="sm" onClick={onFix}>Choose folder</Button>}>
+      This folder has moved.
+    </Callout>
+  );
+}

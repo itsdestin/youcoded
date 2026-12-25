@@ -13,6 +13,7 @@ import { PROJECTS } from './projects';
 import { PAGES } from './pages';
 import { APP } from './app';
 import { TOUR } from './tour';
+import { TEMPLATES } from './templates';
 
 export type { ScreenEntry } from './types';
 
@@ -24,4 +25,5 @@ export const SCREENS: readonly ScreenEntry[] = [
   ...PAGES,
   ...APP,
   ...TOUR,
+  ...TEMPLATES,
 ];
