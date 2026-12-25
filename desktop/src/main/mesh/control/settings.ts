@@ -25,8 +25,8 @@ export interface SettingSpec {
   oneOf?: readonly string[];
   /** A choice this build does not know is kept as UNREADABLE instead of being ignored: ignoring it would let an earlier, looser value apply. */
   keepUnreadable?: boolean;
-  /** 'newest': the edit made later wins (concurrent edits: the later signed time, then the lower id). 'sticky': once any device says true, it is true for good (a stop, a removal, a delete never un-happens by a stale edit). */
-  merge: 'newest' | 'sticky';
+  /** 'union': a set of one-word tokens, only ever added to (each entry carries the new ones). 'newest': the edit made later wins (concurrent edits: the later signed time, then the lower id). 'sticky': once any device says true, it is true for good (a stop, a removal, a delete never un-happens by a stale edit). */
+  merge: 'newest' | 'sticky' | 'union';
 }
 
 /** Claude Code's effort levels (the same list the picker offers). */
@@ -50,6 +50,9 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   description: { scope: 'project', type: 'text', max: 200, allowEmpty: true, multiline: true, merge: 'newest' },
   stopped: { scope: 'project', type: 'bool', merge: 'sticky' },
   removed: { scope: 'project', type: 'bool', merge: 'sticky' },
+  // WHY tokens and not true/false: every Stop adds its own token; "sync it again" lifts only the tokens its maker has SEEN, so a stop made at the same time still holds
+  stops: { scope: 'project', type: 'text', max: 4000, merge: 'union' },
+  onAgain: { scope: 'project', type: 'text', max: 4000, merge: 'union' },
   // the whole set's switch for the relay holding messages for devices that are off ("Enable cloud caching?"); every device applies it, so it reads the same everywhere
   cloudCaching: { scope: 'set', type: 'bool', merge: 'newest' },
   // what the super-host says about itself to the others (super-host-projects.ts SuperHostStatus, JSON)
@@ -69,6 +72,12 @@ export const projectKey = (name: string): string => `${RECORD_PREFIX}project:${n
 /** The record that stops one project by its shared id (a folder outside YouCoded Projects, which has no name record). */
 export const STOP_BY_ID = 'id:';
 export const stopKey = (projectId: string): string => projectKey(`${STOP_BY_ID}${projectId}`);
+export const tokensOf = (v: SettingValue | string[] | undefined): string[] => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(' ').filter(Boolean) : []);
+/** The stops of a project record that nobody has lifted. `stopped: true` is the older one-way stop, token '0'. */
+export function liveStops(s: Record<string, SettingValue>): string[] {
+  const lifted = new Set(tokensOf(s.onAgain));
+  return [...new Set([...tokensOf(s.stops), ...(s.stopped === true ? ['0'] : [])])].filter((t) => !lifted.has(t));
+}
 /** The one record that belongs to the whole set of devices (not to a chat, tag or project). */
 export const SET_PREFS_KEY = `${RECORD_PREFIX}set:prefs`;
 /** What a key holds: 'chat' for a chat id, the record kind for a record key, null for a malformed record key. */

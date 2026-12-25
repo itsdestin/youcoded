@@ -52,9 +52,8 @@ export function syncDotFor(folderPath: string, status: SyncStatusData | null): S
   const space = findSpaceFor(folderPath, status);
   // first: a shared project need not be in GitHub sync at all, and a failing save outranks what that says
   if (failingSave(folderPath, status)) return { color: 'red', label: "Sync isn't working — open Manage projects" };
-  if (!space) return { color: 'gray', label: 'Only on this computer' };
-  // A stopped project is detached on every device: never an error.
-  if (space.state === 'stopped') return { color: 'gray', label: 'Sync stopped' };
+  // a stopped project is offered and turned on like one never synced, so it reads the same
+  if (!space || space.state === 'stopped') return { color: 'gray', label: 'Only on this computer' };
   // WHY before anything about GitHub sync: these travel between the devices without it
   if ('mesh' in space) return { color: 'green', label: 'Syncs across your devices' };
   // WHY no mark at all for paired devices: "Sync is turned off" would be false (their projects travel without GitHub sync), and nothing here knows more
@@ -74,8 +73,7 @@ export function syncPillFor(folderPath: string, status: SyncStatusData | null): 
   if (dot.color === 'green') return { tone: 'ok', short: 'Synced', detail: dot.label };
   if (dot.color === 'red') return { tone: 'danger', short: 'Sync problem', detail: dot.label };
   const space = findSpaceFor(folderPath, status);
-  if (!space) return { tone: 'neutral', short: 'Not synced', detail: dot.label };
-  if (space.state === 'stopped') return { tone: 'neutral', short: 'Sync stopped', detail: dot.label };
+  if (!space || space.state === 'stopped') return { tone: 'neutral', short: 'Not synced', detail: dot.label };
   return { tone: 'neutral', short: 'Sync off', detail: dot.label };
 }
 

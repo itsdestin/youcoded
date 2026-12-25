@@ -183,7 +183,7 @@ describe('the one-time import', () => {
     expect(sides.A.wrote).toBe(0); expect(sides.B.wrote).toBe(0);
     expect(before.a + before.b).toBeGreaterThan(0);
     expect(await W.devs.A.svc.settingsOf(tagKey('tag_old'))).toEqual(await W.devs.B.svc.settingsOf(tagKey('tag_old')));
-    expect(await W.devs.A.svc.settingsOf(projectKey('old-proj'))).toMatchObject({ stopped: true, displayName: 'Old project' });
+    expect(await W.devs.A.svc.settingsOf(projectKey('old-proj'))).toMatchObject({ stops: '0', displayName: 'Old project' });
   }, 180_000);
 });
 

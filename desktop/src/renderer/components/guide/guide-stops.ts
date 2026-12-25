@@ -26,7 +26,6 @@ export interface GuideStop {
   /** `data-guide-anchor` values, tried in order. */
   anchor?: string | string[];
   action?: GuideAction;
-  pose: 'welcome' | 'inquisitive';
 }
 
 export const GUIDE_STOPS: readonly GuideStop[] = [
@@ -35,14 +34,12 @@ export const GUIDE_STOPS: readonly GuideStop[] = [
     // No ring: the buddy beside the bubble is the one talking.
     text: 'Hi, I’m your buddy. I’ll show you around the app. Skip any time, and find me again under Settings, Help & feedback.',
     screen: 'welcome',
-    pose: 'welcome',
   },
   {
     id: 'sessions',
     text: 'A session is one conversation with the assistant, working in one folder. Pick the folder and the model here, then start the session; each session gets its own tab along the top.',
     screen: 'welcome-form',
     anchor: 'new-session-form',
-    pose: 'inquisitive',
   },
   {
     id: 'tags',
@@ -52,21 +49,18 @@ export const GUIDE_STOPS: readonly GuideStop[] = [
     anchor: 'tags-notes',
     // Offered only while the chip is on screen.
     action: { kind: 'click-anchor', anchor: 'tags-notes', label: 'Open them' },
-    pose: 'inquisitive',
   },
   {
     id: 'projects',
     text: 'Any folder you keep coming back to can be a project. The assistant keeps its instructions, memories and conversations together, so you never start from zero there.',
     screen: 'projects',
     anchor: ['add-project', 'project-hero'],
-    pose: 'inquisitive',
   },
   {
     id: 'files',
     text: 'Files the assistant makes show up here, and beside each conversation. Open, edit or send any of them.',
     screen: 'projects',
     anchor: ['files-tab', 'projects-empty'],
-    pose: 'inquisitive',
   },
   {
     // Same words as the Permissions modes card (backup-warning-copy.ts).
@@ -74,28 +68,24 @@ export const GUIDE_STOPS: readonly GuideStop[] = [
     text: BACKUP_WARNING,
     screen: 'projects',
     anchor: ['files-tab', 'projects-empty'],
-    pose: 'inquisitive',
   },
   {
     id: 'models',
     text: 'The account you signed in with is what answers you, and it is already set up. If you ever want a different AI service, or one that runs free on your own computer, you add it here.',
     screen: 'settings:cloud',
     anchor: 'providers',
-    pose: 'inquisitive',
   },
   {
     id: 'themes',
     text: 'Make it yours: pick a theme here. Browse marketplace, just below, has more themes and plugins made by other people.',
     screen: 'settings:appearance',
     anchor: 'theme-grid',
-    pose: 'inquisitive',
   },
   {
     id: 'help',
     text: 'Help, bug reports, the community and this tour all live here. That’s the tour — enjoy.',
     screen: 'settings:help',
     anchor: 'help-popup',
-    pose: 'welcome',
   },
 ];
 

@@ -21,7 +21,6 @@ export default function GuideTipHost({ busy }: Props) {
     <GuideBubble
       eyebrow="Tip"
       label="Tip"
-      pose="inquisitive"
       buttons={[
         { label: 'Got it', role: 'next', onClick: dismissTip },
         { label: 'Stop showing tips', onClick: stopAllTips },

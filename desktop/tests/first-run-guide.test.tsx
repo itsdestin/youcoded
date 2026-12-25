@@ -23,13 +23,6 @@ for (const target of [globalThis, window]) {
   Object.defineProperty(target, 'localStorage', { value: localStorageShim, configurable: true, writable: true });
 }
 
-// The bubble renders the theme's mascot, which needs the theme context; the
-// mascot is not what these tests pin.
-vi.mock('../src/renderer/components/Icons', () => ({
-  ThemeMascot: () => <span data-testid="mascot" />,
-  WelcomeAppIcon: () => null,
-}));
-
 import {
   armGuideForFreshInstall, bumpCounter, guideDoneAt, isGuidePending, markGuideDone,
   resetGuideState, setTipsArmed, tipSeen, tipsArmed,
@@ -129,8 +122,8 @@ describe('GuideTipHost', () => {
 });
 
 const STOPS: GuideStop[] = [
-  { id: 'a', text: 'First stop.', screen: 'welcome', pose: 'welcome' },
-  { id: 'b', text: 'Second stop.', screen: 'projects', anchor: 'nothing-here', pose: 'inquisitive' },
+  { id: 'a', text: 'First stop.', screen: 'welcome' },
+  { id: 'b', text: 'Second stop.', screen: 'projects', anchor: 'nothing-here' },
 ];
 
 describe('the nine stops', () => {

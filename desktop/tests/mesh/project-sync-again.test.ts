@@ -1,0 +1,158 @@
+// A stopped project can sync again, only by a person's press (owner, Q-70 "again"): on every device that had it, and a stop the presser had not seen still wins.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
+import { liveStops, stopKey } from '../../src/main/mesh/control/settings';
+import os from 'node:os';
+import { readProjectRegistry } from '../../src/main/sync-spaces/project-registry';
+import { setDeviceSyncProjects, startSyncSpaces, stopSyncSpaces, syncSpacesImportProject, syncSpacesStopProject } from '../../src/main/sync-spaces/service';
+import { serviceWorld } from './service-world';
+import { tmp } from './helpers';
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { await W?.stopAll(); });
+const ID = 'proj-L';
+const read = (root: string, f: string): string => fs.readFileSync(path.join(root, f), 'utf8');
+const write = (root: string, f: string, text: string): void => { fs.writeFileSync(path.join(root, f), text); };
+const marked = (): string => {
+  const d = path.join(tmp('again-'), 'projL'); fs.mkdirSync(path.join(d, '.youcoded', 'mesh-files'), { recursive: true });
+  write(d, '.youcoded/mesh-files/owner', `mesh-files\nproject: ${ID}\n`); write(d, 'app.py', 'start\n');
+  return d;
+};
+async function pair() {
+  W = serviceWorld(['A', 'B'], { files: true });
+  const lists: Record<string, { on: string[]; off: string[]; all: string[] }> = { A: { on: [], off: [], all: [] }, B: { on: [], off: [], all: [] } };
+  const extra = (n: string) => ({ oldSyncTwoWay: () => false, syncedProjects: async () => lists[n] });
+  const A = await W.boot('A', extra('A')); const B = await W.boot('B', extra('B'));
+  await A.svc.createSet(); await W.pair('A', 'B');
+  await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+  const ra = marked(); const rb = marked();
+  await A.svc.shareFolder(ra);
+  await (B.svc as unknown as { joinExisting(id: string, folder: string): Promise<unknown> }).joinExisting(ID, rb); await B.svc.shareFolder(rb);
+  write(ra, 'first.txt', 'from A\n');
+  await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return fs.existsSync(path.join(rb, 'first.txt')); }, 'combined', 120_000, 500);
+  const reboot = async (n: 'A' | 'B') => { const d = await W.boot(n, extra(n)); await d.svc.reconcileSyncedProjects(); return d; };
+  return { A, B, ra, rb, lists, reboot };
+}
+type Dev = Awaited<ReturnType<typeof pair>>['A'];
+const look = (d: Dev): Promise<void> => d.svc.reconcileSyncedProjects();
+const stopped = async (d: Dev): Promise<boolean> => liveStops(await d.svc.settingsOf(stopKey(ID))).length > 0;
+/** Both devices have heard of B's Stop and let the project go. */
+async function stopBoth(A: Dev, B: Dev, ra: string, rb: string): Promise<void> {
+  await B.svc.stopFolder(rb, true);
+  await W.until(() => stopped(A), 'A hears the stop', 60_000);
+  await look(A);
+  expect([A.svc.projectShared(ra), B.svc.projectShared(rb)]).toEqual([false, false]);
+}
+const shared = (A: Dev, B: Dev, ra: string, rb: string) => W.until(async () => { await look(A); await look(B); return A.svc.projectShared(ra) && B.svc.projectShared(rb); }, 'both share it again', 120_000, 1000);
+
+describe('a stopped project synced again', () => {
+  it('one press shares it on both; what each changed meanwhile is left alone and asked about', async () => {
+    const { A, B, ra, rb } = await pair();
+    await stopBoth(A, B, ra, rb);
+    write(ra, 'app.py', 'changed on A\n'); write(rb, 'app.py', 'changed on B\n');
+    await look(A); await look(B);
+    expect(A.svc.projectShared(ra)).toBe(false);   // nothing comes back by itself
+    expect(await A.svc.syncAgain(ra)).toBe(true);
+    await shared(A, B, ra, rb);
+    const asked = async (d: Dev) => (await d.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
+    await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return (await asked(A)) || (await asked(B)); }, 'asked "same project?"', 120_000, 500);
+    expect([read(ra, 'app.py'), read(rb, 'app.py')]).toEqual(['changed on A\n', 'changed on B\n']);
+  }, 600_000);
+
+  it('the button\'s own call (Enable sync in the window) on a folder outside YouCoded: it moves like a new one and both share it again', async () => {
+    const home = tmp('home-'); const spy = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    try {
+      const { A, B, ra, rb } = await pair();
+      await stopBoth(A, B, ra, rb);
+      await startSyncSpaces(async () => [], () => undefined);
+      // as boot-hook.ts wires them
+      setDeviceSyncProjects({ turnOn: (f) => A.svc.shareFolder(f, { chosen: true }), reconcile: () => A.svc.reconcileSyncedProjects(), stopped: async (f) => (await A.svc.stoppedProjectAt(f)) !== null, again: (f) => A.svc.syncAgain(f) });
+      const moved = path.join(home, 'YouCoded', 'Projects', 'projL');
+      expect(await syncSpacesImportProject(ra, 'projL', [])).toMatchObject({ ok: true, path: moved });
+      await shared(A, B, moved, rb);
+      expect(await stopped(A)).toBe(false);
+    } finally { setDeviceSyncProjects(null); await stopSyncSpaces(); spy.mockRestore(); }
+  }, 600_000);
+
+  it('a device that was off while it was switched on again takes it up when it is back', async () => {
+    const { A, B, ra, rb, reboot } = await pair();
+    await stopBoth(A, B, ra, rb);
+    await W.stop('B');
+    await A.svc.syncAgain(ra);
+    const again = await reboot('B');
+    await shared(A, again, ra, rb);
+  }, 600_000);
+
+  it('a device that was off for the stop and the switch-on never stops', async () => {
+    const { A, ra, rb, reboot } = await pair();
+    await W.stop('B');
+    await A.svc.stopFolder(ra, true); await A.svc.syncAgain(ra);
+    const B = await reboot('B');
+    await shared(A, B, ra, rb);
+    expect(await stopped(B)).toBe(false);
+  }, 600_000);
+
+  it('pressed on both at once', async () => {
+    const { A, B, ra, rb } = await pair();
+    await stopBoth(A, B, ra, rb);
+    expect(await Promise.all([A.svc.syncAgain(ra), B.svc.syncAgain(rb)])).toEqual([true, true]);
+    await shared(A, B, ra, rb);
+  }, 600_000);
+
+  it('a stop the presser had not seen wins, on both', async () => {
+    const { A, B, ra, rb } = await pair();
+    await stopBoth(A, B, ra, rb);
+    await B.svc.setSetting(stopKey(ID), 'stops', 'abc123');   // a second Stop made on B, not yet heard by A
+    await A.svc.switchOnAgain(ID);
+    await W.until(async () => (await stopped(A)) && (await stopped(B)), 'both know the later stop', 60_000);
+    await look(A); await look(B);
+    expect([A.svc.projectShared(ra), B.svc.projectShared(rb)]).toEqual([false, false]);
+  }, 600_000);
+
+  it('quit right after the press: the next start finishes it', async () => {
+    const { A, B, ra, rb, reboot } = await pair();
+    await stopBoth(A, B, ra, rb);
+    await A.svc.switchOnAgain(ID);
+    await W.stop('A');
+    const again = await reboot('A');
+    await shared(again, B, ra, rb);
+  }, 600_000);
+
+  it('stopped, renamed by hand, restarted: still off', async () => {
+    const { A, B, ra, rb, lists, reboot } = await pair();
+    await stopBoth(A, B, ra, rb);
+    await W.stop('A'); fs.renameSync(ra, `${ra}-renamed`); lists.A = { on: [`${ra}-renamed`], off: [], all: [`${ra}-renamed`] };
+    const again = await reboot('A');
+    expect(again.svc.projectShared(`${ra}-renamed`)).toBe(false);
+  }, 600_000);
+
+  it('a removed device: its stop is lifted by the press on a device that stayed', async () => {
+    const { A, B, ra, rb } = await pair();
+    await stopBoth(A, B, ra, rb);
+    await A.svc.removeDevice(B.svc.status().deviceId);
+    await A.svc.syncAgain(ra);
+    await look(A);
+    expect([A.svc.projectShared(ra), await stopped(A)]).toEqual([true, false]);
+  }, 600_000);
+});
+
+describe('one of YouCoded\'s own projects (stopped by name)', () => {
+  it('Stop also goes under the shared id; Enable sync on it lifts the stop without moving the folder', async () => {
+    const home = tmp('home-'); const spy = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const folder = path.join(home, 'YouCoded', 'Projects', 'projL'); fs.mkdirSync(folder, { recursive: true });
+    const personal = path.join(home, 'YouCoded', 'Personal');
+    let stoppedById: string[] = []; const again: string[] = [];
+    await startSyncSpaces(async () => [], () => undefined);
+    try {
+      setDeviceSyncProjects({ turnOn: async () => undefined, reconcile: async () => undefined, stop: async (_f, _everywhere, tokens) => { stoppedById = tokens ?? []; return true; }, stopped: async () => true, again: async (f) => { again.push(f); return true; } });
+      expect(await syncSpacesStopProject('projL')).toEqual({ ok: true });
+      const [was] = await readProjectRegistry(personal);
+      expect([was.state, stoppedById]).toEqual(['stopped', was.stops]);
+      expect(await syncSpacesImportProject(folder, 'projL', [])).toMatchObject({ ok: true, path: folder });
+      const [now] = await readProjectRegistry(personal);
+      expect([now.state, now.onAgain, again]).toEqual(['active', was.stops, [folder]]);
+    } finally { setDeviceSyncProjects(null); await stopSyncSpaces(); spy.mockRestore(); }
+  }, 60_000);
+});

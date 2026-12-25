@@ -59,7 +59,7 @@ if (__buddyMode === 'buddy-mascot' || __buddyMode === 'buddy-chat' || __buddyMod
   document.documentElement.setAttribute('data-mode', __buddyMode);
 }
 
-// Mirror visibility onto <html> so CSS keyframe loops can pause (mascot.css).
+// Mirror visibility onto <html> so CSS keyframe loops can pause.
 const syncDocHidden = () => {
   document.documentElement.setAttribute(
     'data-doc-hidden',

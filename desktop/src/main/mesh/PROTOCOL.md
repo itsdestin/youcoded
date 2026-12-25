@@ -22,7 +22,7 @@ Every member holds the same chat key. A `must` can keep an older device from act
 
 ## Stopping a folder outside YouCoded Projects
 
-It has no project name record, so "Stop syncing" writes the sticky setting `stopped` under `rec:project:id:<project id>`; every device that has that id stops it and sets its history aside. "Remove" stops the removing device only and writes nothing: the project then counts as not on that device until a person there chooses to sync it again. Another device's request to share a project that is stopped or removed here is refused.
+It has no project name record, so "Stop syncing" adds a random token to the setting `stops` under `rec:project:id:<project id>` (for one of YouCoded's own projects also under its name, the same token); every device that has that id stops it and sets its history aside. A person's "sync it again" adds the tokens it has SEEN to `onAgain`; both settings only grow (merge "union"), and a project is stopped while a token in `stops` is not in `onAgain`, so a stop the presser had not seen wins. Every device that had stopped then shares it again with a fresh history. (`stopped: true` is the older one-way form, token `0`.) "Remove" stops the removing device only and writes nothing: the project then counts as not on that device until a person there chooses to sync it again. Another device's request to share a project that is removed here is refused; a stopped one is offered like one never synced, and is shared only once the asker's `onAgain` has arrived.
 
 A folder that starts syncing on a device (however it came to) is put on that device's project list at the same moment.
 

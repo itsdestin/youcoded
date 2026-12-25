@@ -41,11 +41,6 @@ describe('perpetual animations are frame-budgeted', () => {
   // reason. An entry here is a decision, not an oversight — adding one should
   // take the same thought as quantizing the animation instead.
   const ANIMATION_EXCEPTIONS: Record<string, string> = {
-    'comp-twinkle': 'theme companion SVG — visibility-gated with the scene',
-    'comp-spin': 'theme companion SVG — 26s period, visibility-gated with the scene',
-    'comp-pulse': 'theme companion SVG — visibility-gated with the scene',
-    'comp-bob': 'theme companion SVG — visibility-gated with the scene',
-    'mascot-comp-float': 'theme companion float — visibility-gated with the scene',
     'buddy-breathe': 'buddy window is alwaysOnTop so visibilitychange never fires, and quantizing breathing is visible; accepted cost of an opt-in feature',
     'model-load-sweep': 'bounded by the model load, and already disabled by Reduced Effects + prefers-reduced-motion',
   };
@@ -53,7 +48,7 @@ describe('perpetual animations are frame-budgeted', () => {
   it('sweeps every stylesheet for unbudgeted infinite animations', () => {
     // Replaces three-by-name spot checks with an actual sweep, so a NEW
     // infinite keyframe in any stylesheet has to be a deliberate decision.
-    const sheets = ['globals.css', 'mascot.css', 'buddy.css'];
+    const sheets = ['globals.css', 'buddy.css'];
     const offenders: string[] = [];
     for (const sheet of sheets) {
       const css = readCss('styles', sheet);
@@ -85,14 +80,6 @@ describe('perpetual animations are frame-budgeted', () => {
     expect(kf, '@keyframes model-load-sweep not found').toBeTruthy();
     expect(kf![0]).toMatch(/translateX\(/);
     expect(kf![0]).not.toMatch(/\bleft:/);
-  });
-
-  it('pauses mascot motion when the document is hidden', () => {
-    // Rig loops are exempt from steps() only because they stop when unseen. The interval must reset its
-    // timestamp on resume, or stepSpring takes the hidden time as one dt (ast-grep:
-    // mascot-rig-pauses-when-hidden).
-    const mascotCss = readCss('styles', 'mascot.css');
-    expect(mascotCss).toMatch(/data-doc-hidden[^{]*\{[^}]*animation-play-state:\s*paused/);
   });
 });
 

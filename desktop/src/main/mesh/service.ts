@@ -86,7 +86,7 @@ import { INTERNAL_PROJECT_IDS, PERSONAL_FILES_ID, PERSONAL_PAGES_ID } from './fi
 import { containedIn } from './entry-copy';
 import { askEverything, pickCarried } from './carried-mode';
 import { carryWaiting } from './waiting-words';
-import { cleanedSetting, projectKey, stopKey, UNREADABLE } from './control/settings';
+import { cleanedSetting, liveStops, projectKey, stopKey, tokensOf, UNREADABLE } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, SET_PREFS_KEY, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -232,6 +232,8 @@ export interface MeshServiceOptions {
   listProject?: (folder: string) => Promise<(() => void) | null>;
   /** The folders on this device's project list. */
   listedFolders?: () => string[];
+  /** When the person last used a folder (ms), for the project list on their other devices. */
+  folderUsedAt?: (folder: string) => number | undefined;
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
   appVersion?: string;
   /** Project files over the mesh (mesh/files). Passed ONLY by boot-hook.ts in test mode; it also needs `env.YOUCODED_MESH_FILES === '1'` and the replicator flag, so nothing exists otherwise. */
@@ -440,6 +442,11 @@ export type RemoteCopy = { ok: true; facts?: FetchFacts; job?: string; event?: F
 
 /** How long a quit waits for a project's sync round that is under way. */
 const QUIT_ROUND_MS = 300;
+/** The name of one of YouCoded's own projects (stopped and recorded by name too), from any device's path to it. */
+function projectNameOf(folder: string): string | undefined {
+  const [name, parent, root] = folder.split(/[\\/]/).filter(Boolean).reverse();
+  return parent === 'Projects' && root === 'YouCoded' ? name : undefined;
+}
 
 export class MeshService {
   readonly dir: string;
@@ -2617,6 +2624,7 @@ export class MeshService {
         },
         projectById: (id) => this.#listedProjects().find((h) => h.id === id) ?? null,
         allProjects: () => this.#listedProjects(),
+        usedAt: (folder) => this.o.folderUsedAt?.(folder),
         unsharedOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
@@ -2631,8 +2639,8 @@ export class MeshService {
           const marked = await this.markedIdFor(v.real, ids);
           if (marked && 'duplicate' in marked) return { refusal: 'cannot-share' as const, why: 'overlaps-shared-project' as const };
           const id = marked ? marked.id : await ids.previewFor(v.real);
-          // stopped or removed here: another device's ask does not bring it back
-          if (await this.readStop(id)) return { refusal: 'cannot-share' as const, why: cannotShareWhy('stopped-here') };
+          // removed here: another device's ask does not bring it back. A STOPPED one is offered like one never synced: only the person's Enable sync lifts the stop (and `share` waits for that)
+          if ((await this.readStop(id))?.removed) return { refusal: 'cannot-share' as const, why: cannotShareWhy('stopped-here') };
           return { id, folder: v.real, name: path.basename(v.real) };
         },
         // WHY no watcher yet: the first round would send the whole history and compete with the copy being cut for this very request; the watcher starts once the copy is kept (keep)
@@ -2642,7 +2650,11 @@ export class MeshService {
           if (await ids.lookup(real)) this.#addedByRequest.delete(this.foldKey(real)); else this.#addedByRequest.add(this.foldKey(real));
           // WHY remembered BEFORE anything is written: what this request creates is the only thing its undo may remove (a history that was already there stays)
           if (!this.#madeByRequest.has(this.foldKey(real))) this.#madeByRequest.set(this.foldKey(real), await this.existingHidden(real));
+          const stopped = (await this.readStop(id)) !== null || (await this.stoppedById(id));
+          // WHY waited for: the asking device's "sync it again" record can arrive a moment after its request
+          for (let n = 0; stopped && n < 50 && (await this.stoppedById(id)); n++) await new Promise<void>((r) => setTimeout(r, 200));
           await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
+          if (stopped) await this.dropStop(id, real);
           const h = this.heldAt(folder); if (!h) throw new Error('the folder was not shared'); return h;
           } catch (e) { await this.removeMadeByRequest(real); throw e; }
         },
@@ -2669,6 +2681,7 @@ export class MeshService {
       },
       log: this.o.log,
       port: {
+        switchOnAgain: async (project, folder) => { await this.switchOnAgain(project, projectNameOf(folder)); },
         chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
           const online = new Set(await this.devicesOnline());
@@ -2707,12 +2720,13 @@ export class MeshService {
       hidden: async (p) => {
         // WHY a project only removed from THIS device stays listed: turning it on here is the person's act that brings it back
         const stop = await this.readStop(p.id);
-        if ((stop && !stop.removed) || (await onThisDevice(p.id)) || (await this.settingsOf(stopKey(p.id))).stopped === true) return true;
+        // WHY the mark is looked for: a stopped folder the person has since deleted is not on this device, and must be listed again once the project is on again
+        if ((stop && !stop.removed && (await readMeshMarkerId(stop.folder ?? '')) === p.id) || (await onThisDevice(p.id)) || (await this.stoppedById(p.id))) return true;
         // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
         const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
         if (parent !== 'Projects' || root !== 'YouCoded') return false;
         const s = await this.settingsOf(projectKey(name));
-        return s.stopped === true || s.removed === true;
+        return liveStops(s).length > 0 || s.removed === true;
       },
     });
     if (home) this.#superProjects = new SuperHostProjects({
@@ -2874,7 +2888,7 @@ export class MeshService {
     // WHY: a project removed here, or stopped by its id, is shared again only when a person on this device asks for it. A stop by NAME is left to the lists (a renamed folder is switched on again); another
     // device's request is refused for any stop before it gets here (unsharedOfChat)
     const stop = await this.readStop(projectId);
-    if (!chosen && (stop?.removed || (await this.settingsOf(stopKey(projectId))).stopped === true)) throw new Error('project-stopped-here');
+    if (!chosen && (stop?.removed || (await this.stoppedById(projectId)))) throw new Error('project-stopped-here');
     // WHY first of all: the older sync keeps its history in the same hidden place; a folder it manages (or one inside or above such a folder) is never shared by both
     if (await this.oldSyncClaims(space.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
     // WHY the identity checked again here: the folder was looked at a moment ago (the sharing check); a folder replaced by a link or by another folder since must not be registered
@@ -3133,12 +3147,12 @@ export class MeshService {
   #reconciling: Promise<void> = Promise.resolve();
   /** Stop keeping a folder outside YouCoded Projects in step. `everywhere` (the Stop syncing button) records it under the project's shared id, so every device that has the project stops; Remove stops this device only.
    *  WHY not the name, as for YouCoded's own projects: an outside folder can share its name with one of those, and a stop by name is for good. */
-  async stopFolder(folder: string, everywhere: boolean): Promise<boolean> {
+  async stopFolder(folder: string, everywhere: boolean, tokens: string[] = []): Promise<boolean> {
     if (!this.#projectIds) return false;
     const real = await realOrResolved(folder);
     const id = (await this.#projectIds.lookup(real)) ?? this.heldAt(real)?.id;
     if (id === undefined || INTERNAL_PROJECT_IDS.has(id)) return false;
-    if (everywhere) await this.setSetting(stopKey(id), 'stopped', true);
+    if (everywhere && (tokens.length || !(await this.stoppedById(id)))) await this.setSetting(stopKey(id), 'stops', (tokens.length ? tokens : [randomBytes(8).toString('hex')]).join(' '));
     const run = this.#reconciling.then(() => this.stopHere(real, !everywhere));
     this.#reconciling = run.catch(() => undefined); // benign: the caller gets the failure from `run`
     await run;
@@ -3152,7 +3166,7 @@ export class MeshService {
     const before = id === null ? null : await this.readStop(id);
     const first = id !== null && !before;
     // a stop for every device outranks an earlier Remove here
-    if (first || (before?.removed && !removed)) { await fs.promises.mkdir(path.dirname(this.stopRecord(id!)), { recursive: true }); await writeFileDurable(this.stopRecord(id!), Buffer.from(JSON.stringify({ folder: real, removed }))); }
+    if (first || (before?.removed && !removed)) { await fs.promises.mkdir(path.dirname(this.stopRecord(id!)), { recursive: true }); await writeFileDurable(this.stopRecord(id!), Buffer.from(JSON.stringify({ id, folder: real, removed, seen: tokensOf((await this.settingsOf(stopKey(id!))).onAgain) }))); }
     // WHY forgotten as well as let go: a registered id is shared again at the next start
     if (this.heldAt(real) || (await ids.lookup(real))) { await this.unshareFolder(real); await ids.forget(real); }
     // WHY the history is set aside (never deleted) when a project is stopped: sync switched on again would otherwise save everything removed meanwhile as removals and send them.
@@ -3161,13 +3175,50 @@ export class MeshService {
     // a removed folder added again is a plain, unsynced folder, not a "Sync stopped" one
     if (id !== null) setMeshStopped(real, (await this.readStop(id))?.removed !== true);
   }
+  private async stoppedById(id: string): Promise<boolean> { return liveStops(await this.settingsOf(stopKey(id))).length > 0; }
+  private async dropStop(id: string, folder: string): Promise<void> {
+    await fs.promises.rm(this.stopRecord(id), { force: true });
+    setMeshStopped(await realOrResolved(folder), false);
+  }
+  /**
+   * A person's "sync it again" (only ever a press): lifts the stops THIS device has seen, under the project's shared id and, for one of YouCoded's own, its name. A stop it has not
+   * seen stays, and wins. Every device that had stopped takes the project up again at its next look (`reconcileNow`). False: it was not stopped.
+   */
+  async switchOnAgain(id: string, name?: string): Promise<boolean> {
+    const byName = name === undefined ? [] : liveStops(await this.settingsOf(projectKey(name)));
+    const seen = [...new Set([...liveStops(await this.settingsOf(stopKey(id))), ...byName])];
+    const note = await this.readStop(id);
+    if (seen.length === 0 && !(note && !note.removed)) return false;
+    const lift = (seen.length ? seen : [randomBytes(8).toString('hex')]).join(' ');
+    await this.setSetting(stopKey(id), 'onAgain', lift);
+    if (name !== undefined && byName.length) await this.setSetting(projectKey(name), 'onAgain', lift);
+    return true;
+  }
+  /** The stopped project in this folder, or null. */
+  async stoppedProjectAt(folder: string): Promise<string | null> {
+    const id = (await readMeshMarkerId(folder)) ?? (await this.#projectIds?.lookup(await realOrResolved(folder))) ?? null;
+    if (id === null) return null;
+    const note = await this.readStop(id);
+    if (note?.removed) return null;
+    const name = projectNameOf(folder);
+    return note || (await this.stoppedById(id)) || (name !== undefined && liveStops(await this.settingsOf(projectKey(name))).length > 0) ? id : null;
+  }
+  /** Enable sync pressed on the stopped project in this folder. False: it was not stopped. */
+  async syncAgain(folder: string): Promise<boolean> {
+    const id = await this.stoppedProjectAt(folder); if (id === null) return false;
+    await this.switchOnAgain(id, projectNameOf(folder));
+    // WHY the note goes last: a quit in between leaves it, and the next look takes the project up (`takeUpAgain`)
+    await this.shareFolder(folder, { chosen: true });
+    await this.dropStop(id, folder);
+    return true;
+  }
   /** One empty file per project the person stopped syncing, named by project id. WHY by id: the "stopped" record names a folder, and the folder can be renamed. */
   /** Was the project in this folder removed from this device? Its hidden mark is still there, but the person may add it and switch sync on again. */
   async removedProjectAt(folder: string): Promise<boolean> {
     const id = await readMeshMarkerId(folder);
     return id !== null && (await this.readStop(id))?.removed === true;
   }
-  private readStop(id: string): Promise<{ folder: string; removed: boolean } | null> {
+  private readStop(id: string): Promise<{ folder: string; removed: boolean; seen?: string[] } | null> {
     return fs.promises.readFile(this.stopRecord(id), 'utf8').then(
       (t) => { try { const j = JSON.parse(t) as { folder?: unknown; removed?: unknown }; return { folder: typeof j.folder === 'string' ? j.folder : '', removed: j.removed === true }; } catch { return { folder: '', removed: true }; /* benign: a note that cannot be read is taken as the stronger one (Remove): only a person shares the project again */ } },
       // WHY not thrown: one note that cannot be opened must not keep every other project from starting
@@ -3202,6 +3253,7 @@ export class MeshService {
     const { on, off, all = [], unsure, damaged = [] } = await this.o.syncedProjects();
     // WHY not while a "stopped" record cannot be read: a stopped project must never come back by itself
     if (!unsure) await this.restoreUnlisted(this.#projectIds, [...on, ...all], off);
+    await this.takeUpAgain(off);
     // the record names its folder, so a stop goes on showing after a restart
     const records = path.dirname(this.stopRecord('x'));
     for (const n of await fs.promises.readdir(records).catch(() => [] as string[]) /* benign: nothing was ever stopped */) {
@@ -3210,7 +3262,7 @@ export class MeshService {
     }
     // WHY `off` holds only folders whose record says the person pressed Stop syncing (or Remove): nothing else may take a project off the list
     const stopped = [...off];
-    for (const [id, at] of await this.#projectIds.all()) if (!INTERNAL_PROJECT_IDS.has(id) && (await this.settingsOf(stopKey(id))).stopped === true) stopped.push(at);
+    for (const [id, at] of await this.#projectIds.all()) if (!INTERNAL_PROJECT_IDS.has(id) && (await this.stoppedById(id))) stopped.push(at);
     for (const folder of stopped) await this.stopHere(folder);
     await this.followMoved(this.#projectIds);
     await this.markDamaged(damaged);
@@ -3220,16 +3272,30 @@ export class MeshService {
       if (unsure && !(await this.#projectIds.lookup(await realOrResolved(folder)))) continue;
       // WHY: a stopped project moved by hand to a listed place would be set aside and shared again at every look
       const marked = await readMeshMarkerId(folder);
-      // WHY the folder is compared: a stop by name whose record file was lost is still known from this device's own note; a renamed folder is switched on again, as before
+      // WHY the note counts wherever the folder is now: renaming a stopped project by hand must not switch it on again. Only a person's Enable sync does (`takeUpAgain`)
       const stop = marked ? await this.readStop(marked) : null;
       if (stop?.removed) continue;
-      if (stop && stop.folder === await realOrResolved(folder)) { setMeshStopped(stop.folder, true); continue; }
-      if (marked && (await this.settingsOf(stopKey(marked))).stopped === true) { setMeshStopped(await realOrResolved(folder), true); continue; }
+      if (stop || (marked && (await this.stoppedById(marked)))) { setMeshStopped(await realOrResolved(folder), true); continue; }
       // one project that cannot be shared must not keep the others out
       await this.shareFolder(folder).catch(async (cause) => {
         const id = await readMeshMarkerId(folder); if (id) { this.#unsynced.set(id, folder); this.#tellAttention(); }
         reportFailure({ what: 'keep a synced project in step with the other devices (the next start tries again)', cause, where: 'mesh.service' });
       });
+    }
+  }
+  /** Projects this device stopped that the person has since switched on again (on any device): shared again from here. Its old history stays set aside, so copies that changed meanwhile are asked about, never merged by themselves. */
+  private async takeUpAgain(off: string[]): Promise<void> {
+    const records = path.dirname(this.stopRecord('x'));
+    for (const n of await fs.promises.readdir(records).catch(() => [] as string[] /* benign: nothing was ever stopped */)) {
+      const note = await fs.promises.readFile(path.join(records, n), 'utf8').then((t) => JSON.parse(t) as { id?: string; folder: string; removed?: boolean; seen?: string[] }).catch(() => null /* benign: unreadable stays stopped */);
+      const id = note && !note.removed ? note.id ?? (await readMeshMarkerId(note.folder)) : null;
+      if (!note || !id || off.some((f) => path.resolve(f) === path.resolve(note.folder))) continue;
+      const s = await this.settingsOf(stopKey(id));
+      if (liveStops(s).length > 0 || !tokensOf(s.onAgain).some((t) => !(note.seen ?? []).includes(t))) continue;
+      const folder = (await readMeshMarkerId(note.folder)) === id ? note.folder : await this.markedFolder(id);
+      if (!folder) continue;
+      try { await this.shareFolder(folder); await this.dropStop(id, note.folder); }
+      catch (cause) { reportFailure({ what: 'sync a project again after it was switched back on (the next start tries again)', cause, where: 'mesh.service' }); }
     }
   }
   /** A synced folder the person moved by hand, still on the list, goes on syncing from where it is now. */
@@ -3673,6 +3739,11 @@ export class MeshService {
     if (field === 'permissionMode' && cur === UNREADABLE && (value === askEverything('claude') || value === askEverything('native'))) return false;
     // WHY a sticky field is never written back to false: once a stop, a removal or a delete is in the log it stays (settings.ts), and a write of false would only add an entry that loses
     if (SETTING_FIELDS[field].merge === 'sticky' && cur === true) return false;
+    if (SETTING_FIELDS[field].merge === 'union') {
+      const have = new Set(tokensOf(cur)); const add = tokensOf(value).filter((t) => !have.has(t));
+      if (add.length === 0) return false;
+      value = add.join(' ');
+    }
     await log.setting(key, field, value, at, keepAt);
     return true;
   }
