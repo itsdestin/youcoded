@@ -9,19 +9,20 @@ import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
+import { openTailscale, useTailscaleOff } from './hooks/useTailscaleOff';
 import { savedPasswordRefusedNotice, signInFailureText } from './saved-computer-notices';
 
 /** The shell of every pre-app screen: sign-in screens wear setup's brand look. */
-function GateShell({ children, loading = false }: { children: React.ReactNode; loading?: boolean }) {
+function GateShell({ children, loading = false, low = false }: { children: React.ReactNode; loading?: boolean; /** The phone app: sits where setup's choices do. */ low?: boolean }) {
   // A screen that asks something tells the Android app the page is ready, so its loading screen
   // gives way; a "connecting…" screen leaves it covering.
   useEffect(() => { if (!loading) markBootReady(); }, [loading]);
   return (
     <div className="brand-surface absolute inset-0">
       <div className="scroll-mask absolute inset-0 overflow-y-auto">
-        <div className="brand-stage">
+        <div className={`brand-stage${low ? ' brand-stage--phone brand-stage--low' : ''}`}>
           <BrandWordmark size="clamp(40px, min(8vh, 14vw), 64px)" tagline="stack" />
-          <div className="flex flex-col items-center gap-4 w-full max-w-sm">{children}</div>
+          <div className="brand-stage-body flex flex-col items-center gap-4 w-full max-w-sm">{children}</div>
         </div>
       </div>
     </div>
@@ -196,7 +197,7 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
 }) {
   if (tailscaleOff) {
     return (
-      <GateShell>
+      <GateShell low={!!computerName}>
         <GateCard heading="Tailscale is off on this phone" line={`Turn it on to reach ${computerName}. YouCoded connects by itself once it’s on.`} role="status">
           <GateButton main onClick={onOpenTailscale}>Open Tailscale</GateButton>
           <GateButton onClick={onPassword}>{otherLabel}</GateButton>
@@ -206,7 +207,7 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
   }
   if (!trouble && slow) {
     return (
-      <GateShell>
+      <GateShell low={!!computerName}>
         <GateCard heading={`Still trying to reach ${computerName}…`} line="Check that it’s on, YouCoded is open, and Tailscale is on there too." role="status">
           <GateButton onClick={onPassword}>{otherLabel}</GateButton>
         </GateCard>
@@ -218,7 +219,7 @@ function SavedKeyScreen({ trouble, attempting, onTryNow, onPassword, computerNam
     : trouble === 'paused' ? `${computerName} isn’t taking sign-ins right now`
       : computerName ? `Can't reach ${computerName}` : signInFailureText({ kind: trouble }).replace(/\.$/, '');
   return (
-    <GateShell>
+    <GateShell low={!!computerName}>
       <GateCard heading={heading} line="It keeps trying by itself every few seconds." role="status">
         <GateButton main onClick={onTryNow} disabled={attempting}>Try again</GateButton>
         {/* The saved key is kept: a reload tries it once more. */}
@@ -234,7 +235,6 @@ interface SavedComputer { name: string; host: string; port: number; password: st
 /** Retry delays by attempt; the last repeats. */
 const COMPUTER_RETRY_MS = [5_000, 10_000, 20_000, 30_000];
 const COMPUTER_SLOW_AFTER_MS = 4_000;
-const TAILSCALE_RECHECK_MS = 1_000;
 
 /** The last-used computer if still listed. Never throws. */
 async function findLastComputer(): Promise<SavedComputer | null> {
@@ -344,27 +344,18 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
 
   useEffect(() => () => { const t = computerRetry.current.timer; if (t) clearTimeout(t); }, []);
 
-  // With Tailscale off an attempt hangs its full time limit, so the phone is asked while it runs. `on: null`
-  // (the phone would not say) never claims it is off.
-  const [tailscaleOff, setTailscaleOff] = useState(false);
-  const [computerSlow, setComputerSlow] = useState(false);
   const returning = typeof resume === 'object' ? resume : null;
-  useEffect(() => {
+  const tailscaleOff = useTailscaleOff(!!returning && !!shim, () => {
     if (!returning || !shim) return;
-    let live = true;
-    let wasOff = false;
-    const check = async () => {
-      const on = await Promise.resolve((window as any).claude?.android?.tailscaleStatus?.()).then((s: any) => s?.on, () => null);
-      if (!live) return;
-      setTailscaleOff(on === false);
-      if (wasOff && on === true) { setComputerTrouble(null); void tryComputer(shim, returning); }
-      wasOff = on === false;
-    };
-    void check();
-    const poll = setInterval(() => { void check(); }, TAILSCALE_RECHECK_MS);
-    const slowTimer = setTimeout(() => setComputerSlow(true), COMPUTER_SLOW_AFTER_MS);
-    return () => { live = false; clearInterval(poll); clearTimeout(slowTimer); };
-  }, [returning, shim, tryComputer]);
+    setComputerTrouble(null);
+    void tryComputer(shim, returning);
+  });
+  const [computerSlow, setComputerSlow] = useState(false);
+  useEffect(() => {
+    if (!returning || tailscaleOff) { setComputerSlow(false); return; }
+    const timer = setTimeout(() => setComputerSlow(true), COMPUTER_SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [returning, tailscaleOff]);
 
   // The phone's own runtime answered: is there a computer to go back to?
   useEffect(() => {
@@ -438,7 +429,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         computerName={resume.name}
         tailscaleOff={tailscaleOff}
         slow={computerSlow}
-        onOpenTailscale={() => { void (window as any).claude?.android?.openTailscale?.(); }}
+        onOpenTailscale={openTailscale}
         otherLabel="Use this phone only"
         onTryNow={() => { void tryComputer(shim, resume); }}
         onPassword={() => { void choosePhoneOnly(); }}

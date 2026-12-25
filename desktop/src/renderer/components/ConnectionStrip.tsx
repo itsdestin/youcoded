@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StatusStrip, Button } from './ui';
 import { isAndroid } from '../platform';
+import { openTailscale, useTailscaleOff } from '../hooks/useTailscaleOff';
 import { useSessionIsEmpty } from '../state/chat-context';
 
 export type ConversationStatus = 'reconnecting' | 'restoring' | 'incomplete' | 'complete';
@@ -64,7 +65,11 @@ export function ConnectionStrip({ sessionId, conversationStatus, waitingForCompu
     const t = window.setTimeout(() => setUnreachable(true), silent === 'slow' ? UNREACHABLE_AFTER_SLOW_MS : UNREACHABLE_AFTER_RECONNECTING_MS);
     return () => window.clearTimeout(t);
   }, [silent !== null]); // eslint-disable-line react-hooks/exhaustive-deps -- slow and reconnecting share ONE clock: it restarts only when the silence ends
-  const shown = silent && unreachable && !ownBackend ? 'unreachable' : live;
+  const tailscaleOff = useTailscaleOff(silent !== null && !ownBackend, () => {
+    // Infinity: replaces an attempt already in flight, which began with Tailscale off and would hang.
+    void import('../remote-shim').then((m) => m.checkConnectionAfterWake(Infinity));
+  });
+  const shown = silent && !ownBackend && tailscaleOff ? 'tailscale-off' : silent && unreachable && !ownBackend ? 'unreachable' : live;
   if (!shown) return null;
 
   return (
@@ -76,6 +81,20 @@ export function ConnectionStrip({ sessionId, conversationStatus, waitingForCompu
           action={<Button size="sm" onClick={onRefresh}>Refresh</Button>}
         >
           This conversation may be out of date.
+        </StatusStrip>
+      ) : shown === 'tailscale-off' ? (
+        <StatusStrip
+          tone="warn"
+          detail={noDraft ? 'YouCoded reconnects by itself once it’s on.' : 'Your draft is kept. YouCoded reconnects by itself once it’s on.'}
+          actionBelow
+          action={
+            <div className="flex flex-col gap-2 w-full">
+              <Button size="sm" className="w-full justify-center" onClick={openTailscale}>Open Tailscale</Button>
+              {onUsePhoneOnly && isAndroid() && <Button size="sm" variant="secondary" className="w-full justify-center" onClick={onUsePhoneOnly}>Use this phone only</Button>}
+            </div>
+          }
+        >
+          Tailscale is off on this phone.
         </StatusStrip>
       ) : shown === 'unreachable' ? (
         // A computer that is off is exactly when "Use this phone only" helps.
