@@ -536,6 +536,7 @@ export const IPC = {
   // a visiting browser's own narrow calls: the bar over a chat that did not start here (ipc/mesh.ts)
   MESH_VISIT_RECORD: 'mesh:visit-record',
   MESH_VISIT_TRY_AGAIN: 'mesh:visit-try-again',
+  MESH_VISIT_STARTED: 'mesh:visit-started',
   MESH_VISIT_SEND_BACK: 'mesh:visit-send-back',
   MESH_OPEN_CHAT: 'mesh:open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',

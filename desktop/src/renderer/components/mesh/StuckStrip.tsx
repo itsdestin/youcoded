@@ -31,13 +31,18 @@ export function StuckStrip({ sessionId, stuck }: { sessionId: string; stuck: Cha
     finally { setBusy(false); }
   };
   // the same start again; the watched copy stays until the program is up (App.tsx youcoded:resume-here)
+  // a visit's own form of confirmStarted: the computer checks the chat really started, and says so if it did not
+  const confirmVisit = async (chat: string) => {
+    const r = await window.claude.mesh?.visitStarted?.(chat);
+    if (r && !r.ok && r.failure.reason !== 'cancelled') reportContinueFailure(r.failure, 'StuckStrip.tryAgain');
+  };
   const tryAgain = async () => {
     if (!chatId) return;
     setBusy(true);
     try {
       const r = isRemoteMode() ? await window.claude.mesh?.visitTryAgain?.(chatId) : await window.claude.mesh?.continueHere({ chatId });
       if (r && !r.ok) { if (r.failure.reason !== 'cancelled') reportContinueFailure(r.failure, 'StuckStrip.tryAgain'); }
-      else if (r?.resume) { const { sessionId: chat, resume } = r; if (await resumeHere(chat, resume, sessionId)) { setChatStuck(sessionId, null); if (!isRemoteMode()) confirmStarted({ chatId }, chat); } }
+      else if (r?.resume) { const { sessionId: chat, resume } = r; if (await resumeHere(chat, resume, sessionId)) { setChatStuck(sessionId, null); if (isRemoteMode()) void confirmVisit(chatId); else confirmStarted({ chatId }, chat); } }
     } catch (cause) { console.warn("[mesh] couldn't start the chat:", cause instanceof Error ? cause.message : cause); reportContinueFailure({ reason: 'error' }, 'StuckStrip.tryAgain'); }
     finally { setBusy(false); }
   };

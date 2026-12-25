@@ -633,6 +633,9 @@ mesh.visitRecord#2 | invoke mesh:visit-record {"chatId":{"sessionId":"s","id":"i
 mesh.visitSendBack#0 | invoke mesh:visit-send-back {"chatId":"<undefined>"} | = | = | =
 mesh.visitSendBack#1 | invoke mesh:visit-send-back {"chatId":"s0"} | = | = | =
 mesh.visitSendBack#2 | invoke mesh:visit-send-back {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+mesh.visitStarted#0 | invoke mesh:visit-started {"chatId":"<undefined>"} | = | = | =
+mesh.visitStarted#1 | invoke mesh:visit-started {"chatId":"s0"} | = | = | =
+mesh.visitStarted#2 | invoke mesh:visit-started {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
 mesh.visitTryAgain#0 | invoke mesh:visit-try-again {"chatId":"<undefined>"} | = | = | =
 mesh.visitTryAgain#1 | invoke mesh:visit-try-again {"chatId":"s0"} | = | = | =
 mesh.visitTryAgain#2 | invoke mesh:visit-try-again {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =

@@ -1,5 +1,5 @@
 // What a visit (a browser or phone on Remote access) may do about a chat that did not start on this computer: read THAT chat's record, "Try again" and "Send back".
-// It has its own three calls, which take the chat and nothing else. Every general Mesh call stays closed to it.
+// It has its own four calls, which take the chat and nothing else. Every general Mesh call stays closed to it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findChannel, serveRemoteChannel } from '../../src/main/ipc/channel-table';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
@@ -68,17 +68,30 @@ describe('a visit and a chat that did not start here', () => {
     expect((await visit(IPC.MESH_VISIT_SEND_BACK, extra)).payload).toEqual(NOTHING);
     expect(ui.moveChat).toHaveBeenCalledTimes(1);
   });
-  it('these three are the only Mesh calls a visit can reach', () => {
-    const open = Object.values(IPC).filter((n) => n.startsWith('mesh:') && findChannel(n) && findChannel(n)!.remoteAllowed !== false && !findChannel(n)!.desktopOnly);
-    expect(open.sort()).toEqual([IPC.MESH_VISIT_RECORD, IPC.MESH_VISIT_SEND_BACK, IPC.MESH_VISIT_TRY_AGAIN].sort());
+  it('confirms a restart once, only for the visitor whose own press got it', async () => {
+    const { ui } = world();
+    ui.continueHere.mockResolvedValueOnce({ ok: true, sessionId: 'conv', resume: {} } as never);
+    const chat = { chatId: 'claude-code:stuck', startedSession: 'other' };
+    expect((await visit(IPC.MESH_VISIT_STARTED, chat)).payload).toEqual(NOTHING); // nothing pressed yet
+    await visit(IPC.MESH_VISIT_TRY_AGAIN, chat);
+    expect((await visit(IPC.MESH_VISIT_STARTED, chat, { who: -6 })).payload).toEqual(NOTHING);
+    expect((await visit(IPC.MESH_VISIT_STARTED, { chatId: 'claude-code:fine' })).payload).toEqual(NOTHING);
+    await visit(IPC.MESH_VISIT_STARTED, chat);
+    expect(ui.continueHere).toHaveBeenLastCalledWith({ chatId: 'claude-code:stuck', startedSession: 'conv' });
+    expect((await visit(IPC.MESH_VISIT_STARTED, chat)).payload).toEqual(NOTHING);
+    expect(ui.continueHere).toHaveBeenCalledTimes(2);
   });
-  it('every general Mesh call stays closed to it, a paired device may not use these three, and they answer no window', async () => {
+  it('these four are the only Mesh calls a visit can reach', () => {
+    const open = Object.values(IPC).filter((n) => n.startsWith('mesh:') && findChannel(n) && findChannel(n)!.remoteAllowed !== false && !findChannel(n)!.desktopOnly);
+    expect(open.sort()).toEqual([IPC.MESH_VISIT_RECORD, IPC.MESH_VISIT_STARTED, IPC.MESH_VISIT_SEND_BACK, IPC.MESH_VISIT_TRY_AGAIN].sort());
+  });
+  it('every general Mesh call stays closed to it, a paired device may not use these, and they answer no window', async () => {
     const { ui } = world();
     for (const name of [IPC.MESH_STATE, IPC.MESH_CHATS, IPC.MESH_OPEN_CHAT, IPC.MESH_NOTICES, IPC.MESH_MOVE_FACTS, IPC.MESH_CONTINUE_HERE, IPC.MESH_MOVE_CHAT]) {
       expect(findChannel(name)!.remoteAllowed, name).toBe(false);
       expect((await visit(name, { chatId: 'claude-code:stuck', to: 'lap' })).payload, name).toMatchObject({ unsupported: true });
     }
-    for (const name of [IPC.MESH_VISIT_RECORD, IPC.MESH_VISIT_TRY_AGAIN, IPC.MESH_VISIT_SEND_BACK]) {
+    for (const name of [IPC.MESH_VISIT_RECORD, IPC.MESH_VISIT_STARTED, IPC.MESH_VISIT_TRY_AGAIN, IPC.MESH_VISIT_SEND_BACK]) {
       expect((await visit(name, { chatId: 'claude-code:stuck' }, { peer: true })).payload, name).toMatchObject({ peerRefused: true });
       expect(await findChannel(name)!.handler({ chatId: 'claude-code:stuck' } as never, { door: 'desktop' } as never)).toEqual(name === IPC.MESH_VISIT_RECORD ? null : NOTHING);
     }

@@ -51,7 +51,7 @@ const ROWS: Table = {
   'mesh:remove': { full: { devices: ['d'] }, other: { devices: ['d2'] } },
   'mesh:stale-answer': { full: { device: 'd', remove: true }, other: { device: 'd2', remove: false } },
   'mesh:notices-ack': { full: { keys: ['k'] }, other: { keys: ['k2'] } },
-  'mesh:visit-record': visited, 'mesh:visit-try-again': visited, 'mesh:visit-send-back': visited,
+  'mesh:visit-record': visited, 'mesh:visit-try-again': visited, 'mesh:visit-started': visited, 'mesh:visit-send-back': visited,
   'mesh:open-chat': { full: { chatId: 'c', look: true }, other: { chatId: 'c2', look: false } },
   'mesh:continue-here': {
     full: { press: 'p1', chatId: 'c', version: 'v', talkOnly: true, restricted: true, startedSession: 's', binding: pick, model: 'sonnet' },

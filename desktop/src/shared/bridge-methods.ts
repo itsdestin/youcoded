@@ -52,6 +52,7 @@ export function bridgeMethods(wire: BridgeWire) {
       cancelMove: (req: Req<'mesh:cancel-move'>) => call('mesh:cancel-move', req),
       visitRecord: (chatId: string) => call('mesh:visit-record', { chatId }),
       visitTryAgain: (chatId: string) => call('mesh:visit-try-again', { chatId }, MOVE),
+      visitStarted: (chatId: string) => call('mesh:visit-started', { chatId }, MOVE),
       visitSendBack: (chatId: string) => call('mesh:visit-send-back', { chatId }, MOVE),
       newChatOffer: (device: string) => call('mesh:new-chat-offer', { device }),
       startChatOn: (req: Req<'mesh:new-chat-start'>) => call('mesh:new-chat-start', req, MOVE),

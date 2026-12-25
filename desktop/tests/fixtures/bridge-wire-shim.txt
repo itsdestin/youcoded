@@ -590,6 +590,9 @@ mesh.visitRecord#2 | mesh:visit-record {"chatId":{"sessionId":"s","id":"i","toEn
 mesh.visitSendBack#0 | mesh:visit-send-back {} wait 120000 | = | = | reject unsupported
 mesh.visitSendBack#1 | mesh:visit-send-back {"chatId":"s0"} wait 120000 | = | = | reject unsupported
 mesh.visitSendBack#2 | mesh:visit-send-back {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 120000 | = | = | reject unsupported
+mesh.visitStarted#0 | mesh:visit-started {} wait 120000 | = | = | reject unsupported
+mesh.visitStarted#1 | mesh:visit-started {"chatId":"s0"} wait 120000 | = | = | reject unsupported
+mesh.visitStarted#2 | mesh:visit-started {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 120000 | = | = | reject unsupported
 mesh.visitTryAgain#0 | mesh:visit-try-again {} wait 120000 | = | = | reject unsupported
 mesh.visitTryAgain#1 | mesh:visit-try-again {"chatId":"s0"} wait 120000 | = | = | reject unsupported
 mesh.visitTryAgain#2 | mesh:visit-try-again {"chatId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 120000 | = | = | reject unsupported

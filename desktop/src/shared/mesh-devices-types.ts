@@ -476,6 +476,7 @@ export interface MeshChannelTypes {
   'mesh:chats': { request: { chatId?: string } | void; response: MeshChatFact[] };
   'mesh:visit-record': { request: { chatId: string }; response: Pick<MeshChatFact, 'chatId' | 'startFailed'> | null };
   'mesh:visit-try-again': { request: { chatId: string }; response: MeshContinueResult };
+  'mesh:visit-started': { request: { chatId: string }; response: MeshContinueResult };
   'mesh:visit-send-back': { request: { chatId: string }; response: MeshMoveResult };
   'mesh:open-chat': { request: { chatId: string; look?: boolean }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
@@ -546,6 +547,7 @@ export interface MeshBridge {
   chats(chatId?: string): Promise<MeshChatFact[]>;
   visitRecord?(chatId: string): Promise<Pick<MeshChatFact, 'chatId' | 'startFailed'> | null>;
   visitTryAgain?(chatId: string): Promise<MeshContinueResult>;
+  visitStarted?(chatId: string): Promise<MeshContinueResult>;
   visitSendBack?(chatId: string): Promise<MeshMoveResult>;
   /** Show a chat that runs on another device that is on, in this window. */
   /** `look`: the window shows the chat by itself (after a move), so a chat closed meanwhile is not started again. */
