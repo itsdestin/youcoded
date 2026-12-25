@@ -72,6 +72,8 @@ export class MeshFilesTransport {
   projectHolding(file: string): MeshProject | null { return [...this.projects.values()].find((p) => path.resolve(p.o.space.root) === path.resolve(file) || within(p.o.space.root, file) !== null) ?? null; }
   /** The registered project whose folder this is. */
   projectAt(folder: string): MeshProject | null { const at = path.resolve(folder); return [...this.projects.values()].find((p) => path.resolve(p.o.space.root) === at) ?? null; }
+  /** The mesh stops: nothing of a project's is answered or sent again afterwards. */
+  stop(): void { this.large.stop(); for (const p of this.projects.values()) p.dropAcks(); }
   unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) { this.byProjectId.delete(p.o.projectId); p.dropAcks(); this.large.drop(p.o.projectId); } this.projects.delete(space.id); }
 
   // ---- frames ------------------------------------------------------------------------------------------------------------------
