@@ -120,6 +120,18 @@ describe('the next opening', () => {
   });
 });
 
+describe('a notice in the copy', () => {
+  it('sits between the chips and the message box, as in the live bar, and the frame makes room for it', async () => {
+    const first = await load(); drawApp(['hello']);
+    document.querySelector('.input-bar-container')!.insertAdjacentHTML('afterbegin', '<div class="chips"></div>');
+    const el = openAgain(first.capture.buildSavedChat(chat))!;
+    const slot = (await load()).saved.savedChatNoticeSlot()!;
+    expect(slot.previousElementSibling?.className).toBe('chips');
+    expect(slot.nextElementSibling?.contains(box(el))).toBe(true);
+    expect(readFileSync('src/renderer/styles/saved-chat.css', 'utf8')).toMatch(/#last-chat \{ --bottom-chrome-total: calc\(var\(--bottom-chrome-height/);
+  });
+});
+
 describe('a message sent from the copy', () => {
   const open = async () => { const first = await load(); drawApp(['hello']); const el = openAgain(first.capture.buildSavedChat(chat))!; return el; };
   it('shows in the chat even when sent before the app has loaded', async () => {

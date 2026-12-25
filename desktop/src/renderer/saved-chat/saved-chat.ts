@@ -63,12 +63,12 @@ export function returnSentToBox(): void {
   refreshSend();
 }
 
-/** Where the gate's notice goes: above the copy's message box. */
+/** Where the gate's notice goes: directly above the copy's message box, under the chips, as in InputBar. */
 export function savedChatNoticeSlot(): HTMLElement | null {
   const bar = holder()?.querySelector('.input-bar-container');
   if (!bar) return null;
   let slot = bar.querySelector<HTMLElement>(':scope > .last-chat-notice');
-  if (!slot) { slot = document.createElement('div'); slot.className = 'last-chat-notice'; bar.prepend(slot); }
+  if (!slot) { slot = document.createElement('div'); slot.className = 'last-chat-notice'; bar.insertBefore(slot, [...bar.children].find((c) => c.contains(box())) ?? null); }
   return slot;
 }
 
