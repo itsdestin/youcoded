@@ -448,7 +448,7 @@ const sessionEntries: MainChannelDef[] = [
   // Desktop only: a visitor's screen is not somebody at the computer.
   defineChannel({
     name: IPC.TERMINAL_LOOKED, kind: 'on', desktopOnly: true, refusal: { kind: 'silent' },
-    handler: ({ sessionId, looking }, ctx) => { if (ctx.sender) ops().sessionManager.terminalLooked(ctx.sender.id, sessionId, looking === true); },
+    handler: ({ sessionId }) => { ops().sessionManager.terminalLooked(sessionId); },
   }),
   // WHY a channel: the window's console never reaches desktop.log. Only a known reason is written, never message text.
   defineChannel({

@@ -733,14 +733,11 @@ describe('SessionManager', () => {
       mockWorker.send.mockClear();
       for (let i = 0; i < 10; i++) { manager.endVisit(t.id); manager.resizeSession(t.id, 50, 47, true); }
       expect(t.sizes()).toEqual([]);
-      manager.terminalLooked(1, t.id, true); manager.terminalLooked(1, t.id, false); // the visitor is still there
+      manager.terminalLooked(t.id);                       // the visitor is still there
       manager.endVisit(t.id);
       expect(t.sizes()).toEqual([]);
-      manager.terminalLooked(1, t.id, true); manager.terminalLooked(1, t.id, false); manager.terminalLooked(1, t.id, true);
+      manager.terminalLooked(t.id); manager.terminalLooked(t.id);
       expect(t.sizes()).toEqual(['138x39']);
-      // already being looked at when the visitor leaves: at once
-      manager.resizeSession(t.id, 50, 47, true); manager.endVisit(t.id);
-      expect(t.sizes()).toEqual(['138x39', '50x47', '138x39']);
     });
     it('a plain shell tab gets its size back without anybody looking', () => {
       const t = lending('$ ');

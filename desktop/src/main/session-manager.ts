@@ -283,8 +283,6 @@ export class SessionManager extends EventEmitter {
 
   /** Current PTY size per session, so a headless copy wraps text at the same width. */
   private readonly ptySizes = new Map<string, { cols: number; rows: number }>();
-  /** window -> the terminal somebody is looking at in it. */
-  private readonly lookedAt = new Map<number, string>();
   getPtySize(id: string): { cols: number; rows: number } | null { return this.ptySizes.get(id) ?? null; }
 
   /** Read the folder's default permission mode before a start (claude-start-mode.ts). Never throws. */
@@ -900,20 +898,18 @@ export class SessionManager extends EventEmitter {
    * The last visitor stopped looking: back to the window's own size. WHY not yet for Claude Code outside full screen:
    * each new width prints its history again, so a sleeping phone would pile up repeats. It waits for a look here.
    */
-  endVisit(id: string): void {
+  endVisit(id: string, looked = false): void {
     const session = this.sessions.get(id);
     if (!session?.visit) return;
-    session.visitOver = session.info.provider === 'claude' && !session.fullScreen && ![...this.lookedAt.values()].includes(id);
+    session.visitOver = !looked && session.info.provider === 'claude' && !session.fullScreen;
     if (session.visitOver) return;
     session.visit = undefined; session.widthLent = true;   // so it is sent even with no width to lend
     this.sendWidth(id, session, session.fullScreen ? session.wantsWidth : undefined);
   }
 
-  /** A window's word that `id` is (not) on screen in front of somebody. */
-  terminalLooked(windowId: number, id: string, looking: boolean): void {
-    if (!looking) { if (this.lookedAt.get(windowId) === id) this.lookedAt.delete(windowId); return; }
-    this.lookedAt.set(windowId, id);
-    if (this.sessions.get(id)?.visitOver) this.endVisit(id);
+  /** A window's word that somebody is looking at `id`: a size still waiting for that goes back. */
+  terminalLooked(id: string): void {
+    if (this.sessions.get(id)?.visitOver) this.endVisit(id, true);
   }
 
   /** WHY only full screen: there a new width redraws one screen. Outside it Claude Code prints its history again, doubling it. */
