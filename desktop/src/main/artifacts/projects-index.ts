@@ -13,7 +13,8 @@ import { isAbsoluteRecorded } from './write-authorization';
 import { discoverProjectFiles, discoveredFileRecord } from './project-file-discovery';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import { readFolders, homeIsAppPrivate, withoutPrivateHome, type SavedFolder } from '../saved-folders';
-import { isRemovedFromLists } from '../folders-service';
+import { folderUsedAt, isRemovedFromLists } from '../folders-service';
+import { pathKey } from '../saved-folders';
 import { getManagedRoots } from '../sync-spaces/service';
 import { pastChatsByProject } from '../mesh-lists';
 import { projectChatSlugs } from '../project-conversations';
@@ -93,6 +94,7 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }, visit =
   saved = saved.filter((f) => !isRemovedFromLists(f.path, savedOnly));
   const indexProjects = await listProjects(CLAUDE_DIR);
   const projects = buildSavedFolderProjects(saved, indexProjects);
+  const used = folderUsedAt(savedOnly);
 
   // Global session scan, so only on request.
   let convBySlug: Map<string, number> | null = null;
@@ -131,6 +133,7 @@ export async function listProjectsIndex(opts?: { withCounts?: boolean }, visit =
     const missing = await fs.promises.access(p.path).then(() => false, () => true);
     return {
       ...p,
+      ...(used.has(pathKey(p.path)) ? { usedAt: used.get(pathKey(p.path)) } : {}),
       ...(missing ? { missing: true } : {}),
       stats: { ...p.stats, artifactCount },
       ...(fileCount !== undefined ? { fileCount } : {}),

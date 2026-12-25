@@ -210,13 +210,13 @@ describe('ProjectHero on desktop', () => {
     await vi.waitFor(() => expect(stopProject).toHaveBeenCalledWith('mesh:/home/d/proj'));
   });
 
-  // A stopped project never offers Stop again.
-  it('hides Stop syncing once the project is already stopped, and offers to turn sync on as for one never synced', () => {
+  // A stopped project reads and is turned on like one never synced.
+  it('once stopped it reads Not synced, offers Turn on sync, and never Stop syncing', () => {
     const { props } = renderHero({
       canRemove: false,
       sync: { dot: { color: 'gray' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: true },
     });
-    fireEvent.click(screen.getByLabelText('Sync status: Sync stopped'));
+    fireEvent.click(screen.getByLabelText('Sync status: Not synced'));
     expect(screen.queryByText('Stop syncing')).toBeNull();
     fireEvent.click(screen.getByText('Turn on sync'));
     expect(props.onTurnOnSync).toHaveBeenCalled();

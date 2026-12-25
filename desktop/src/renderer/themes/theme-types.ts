@@ -98,7 +98,7 @@ type ThemeMascot = Partial<Record<MascotVariant, string>> & {
 /** A scene companion: a flourish SVG beside the mascot; lengths are fractions of its size.
 *  A TOP-LEVEL manifest key, not inside `mascot`: older apps' asset resolvers crash on a
 *  non-string there. */
-export interface MascotCompanion {
+interface MascotCompanion {
   /** Relative asset path (resolved to theme-asset:// like other assets). */
   asset: string;
   /** Width as a fraction of the mascot's rendered size. */

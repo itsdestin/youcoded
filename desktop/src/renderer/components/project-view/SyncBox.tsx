@@ -5,7 +5,6 @@ import { Button, ErrorState } from '../ui';
 export type SyncBoxState =
   | { kind: 'synced'; onSyncNow: (() => void) | null; onStop: (() => void) | null }
   | { kind: 'failed'; detail: string | null; again: boolean; onRetry: (() => void) | null; onStop: (() => void) | null; onReport: () => void; onDiagnose: () => void }
-  | { kind: 'stopped'; onTurnOn: () => void }
   | { kind: 'off'; onOpenSettings: () => void }
   | { kind: 'not-synced'; onTurnOn: () => void };
 
@@ -19,8 +18,6 @@ function Line({ text, action, onClick }: { text: string; action: string; onClick
 }
 
 export function SyncBox({ state }: { state: SyncBoxState }) {
-  // the same button and window as a project that never synced
-  if (state.kind === 'stopped') return <Line text="Sync stopped. Each device keeps its copy." action="Turn on sync" onClick={state.onTurnOn} />;
   if (state.kind === 'off') return <Line text="Sync is turned off." action="Open Settings" onClick={state.onOpenSettings} />;
   if (state.kind === 'not-synced') return <Line text="Only on this device." action="Turn on sync" onClick={state.onTurnOn} />;
   if (state.kind === 'synced') {

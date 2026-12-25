@@ -10,8 +10,9 @@ import { CopyConfirmCard, CopyOfferButton, TalkOnlyOffer, hintFor } from './Talk
 
 type Facts = { kind: 'loading' } | { kind: 'ok'; facts: MeshFetchFacts } | { kind: 'no'; failure: MeshFetchFailure };
 
-export function SendAwayOffer({ chatId, to, name, from, onWithoutFiles, onCopying, onClose }: {
-  chatId: string; to: string; /** the device the chat is going to */ name: string; /** this device, as the confirmation names where the project is */ from: string;
+export function SendAwayOffer({ chatId, to, name, from, selfName, onWithoutFiles, onCopying, onClose }: {
+  chatId: string; to: string; /** the device the chat is going to */ name: string; /** the device the chat is on, as the confirmation names it */ from: string;
+  /** this device's own name, so the confirmation says "this device" for it */ selfName?: string;
   onWithoutFiles: () => void; /** the copy started on the other device */ onCopying: (copy: { name: string }) => void; onClose: () => void;
 }) {
   const [facts, setFacts] = useState<Facts>({ kind: 'loading' });
@@ -25,6 +26,11 @@ export function SendAwayOffer({ chatId, to, name, from, onWithoutFiles, onCopyin
     void window.claude.mesh?.fetchProjectFacts?.({ chatId, to }).then((r) => { if (live) setFacts(r.ok ? { kind: 'ok', facts: { ...r.facts, holderName: from } } : { kind: 'no', failure: r.failure }); }, no);
     return () => { live = false; };
   }, [chatId, to, from, asked]);
+
+  // the device being sent to answers with everyone who has the project, this device among them by name
+  const holders = facts.kind === 'ok' && facts.facts.holderNames?.length
+    ? facts.facts.holderNames.map((n) => (n === selfName ? 'this device' : n)).sort((a, b) => Number(b === 'this device') - Number(a === 'this device'))
+    : [from.startsWith('this ') ? 'this device' : from];
 
   const reload = (): void => { setError(undefined); setAsked((n) => n + 1); };
   const copy = async (existing?: 'combine' | 'apart'): Promise<void> => {
@@ -47,7 +53,7 @@ export function SendAwayOffer({ chatId, to, name, from, onWithoutFiles, onCopyin
   if (step === 'confirm' && facts.kind === 'ok') {
     return (
       <Dialog open onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">
-        <CopyConfirmCard where={name} facts={facts.facts} busy={busy} waiting={false} error={error} onGo={() => void copy()} onCancel={onClose} onRetry={reload} />
+        <CopyConfirmCard where={name} holders={holders} facts={facts.facts} busy={busy} waiting={false} error={error} onGo={() => void copy()} onCancel={onClose} onRetry={reload} />
       </Dialog>
     );
   }

@@ -61,6 +61,21 @@ describe('a stopped project synced again', () => {
     expect([read(ra, 'app.py'), read(rb, 'app.py')]).toEqual(['changed on A\n', 'changed on B\n']);
   }, 600_000);
 
+  it('the button\'s own call (Enable sync in the window) on a folder outside YouCoded: it moves like a new one and both share it again', async () => {
+    const home = tmp('home-'); const spy = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    try {
+      const { A, B, ra, rb } = await pair();
+      await stopBoth(A, B, ra, rb);
+      await startSyncSpaces(async () => [], () => undefined);
+      // as boot-hook.ts wires them
+      setDeviceSyncProjects({ turnOn: (f) => A.svc.shareFolder(f, { chosen: true }), reconcile: () => A.svc.reconcileSyncedProjects(), stopped: async (f) => (await A.svc.stoppedProjectAt(f)) !== null, again: (f) => A.svc.syncAgain(f) });
+      const moved = path.join(home, 'YouCoded', 'Projects', 'projL');
+      expect(await syncSpacesImportProject(ra, 'projL', [])).toMatchObject({ ok: true, path: moved });
+      await shared(A, B, moved, rb);
+      expect(await stopped(A)).toBe(false);
+    } finally { setDeviceSyncProjects(null); await stopSyncSpaces(); spy.mockRestore(); }
+  }, 600_000);
+
   it('a device that was off while it was switched on again takes it up when it is back', async () => {
     const { A, B, ra, rb, reboot } = await pair();
     await stopBoth(A, B, ra, rb);

@@ -88,7 +88,7 @@ interface ProjectHeroProps {
 }
 
 // lucide-style chevron-down (matches prototype IC.chevDown).
-function ChevronDown({ size = 18 }: { size?: number }) {
+export function ChevronDown({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
       stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -247,9 +247,7 @@ export function ProjectHero({
             onDiagnose: syncMenu.choose(() => setReport({ surface: 'Projects sync', diagnose: true, ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
           },
         }
-    : sync.spaceId && sync.stopped
-      ? { short: 'Sync stopped', tone: 'text-fg-dim', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }
-    : sync.spaceId
+    : sync.spaceId && !sync.stopped
       // The global switch lives in Settings.
       ? { short: 'Sync off', tone: 'text-fg-dim', box: { kind: 'off', onOpenSettings: syncMenu.choose(() => window.dispatchEvent(new CustomEvent('youcoded:open-sync'))) } }
       // Same wording as the project switcher's pill.

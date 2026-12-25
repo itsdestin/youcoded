@@ -232,6 +232,8 @@ export interface MeshServiceOptions {
   listProject?: (folder: string) => Promise<(() => void) | null>;
   /** The folders on this device's project list. */
   listedFolders?: () => string[];
+  /** When the person last used a folder (ms), for the project list on their other devices. */
+  folderUsedAt?: (folder: string) => number | undefined;
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
   appVersion?: string;
   /** Project files over the mesh (mesh/files). Passed ONLY by boot-hook.ts in test mode; it also needs `env.YOUCODED_MESH_FILES === '1'` and the replicator flag, so nothing exists otherwise. */
@@ -2616,6 +2618,7 @@ export class MeshService {
         },
         projectById: (id) => this.#listedProjects().find((h) => h.id === id) ?? null,
         allProjects: () => this.#listedProjects(),
+        usedAt: (folder) => this.o.folderUsedAt?.(folder),
         unsharedOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
@@ -2711,7 +2714,8 @@ export class MeshService {
       hidden: async (p) => {
         // WHY a project only removed from THIS device stays listed: turning it on here is the person's act that brings it back
         const stop = await this.readStop(p.id);
-        if ((stop && !stop.removed) || (await onThisDevice(p.id)) || (await this.stoppedById(p.id))) return true;
+        // WHY the mark is looked for: a stopped folder the person has since deleted is not on this device, and must be listed again once the project is on again
+        if ((stop && !stop.removed && (await readMeshMarkerId(stop.folder ?? '')) === p.id) || (await onThisDevice(p.id)) || (await this.stoppedById(p.id))) return true;
         // WHY the name too: YouCoded's own projects are stopped and removed by name, which a device that is off cannot have told us itself
         const [name, parent, root] = p.folder.split(/[\\/]/).filter(Boolean).reverse();
         if (parent !== 'Projects' || root !== 'YouCoded') return false;

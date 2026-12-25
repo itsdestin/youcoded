@@ -52,7 +52,7 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
         />
         {/* Launch in new window — hidden on platforms without multi-window support, and in the buddy (`viewer`), which
             owns no window to launch from and ignored the switch */}
-        {detachAvailable && !viewer && (
+        {detachAvailable && !viewer && !form.away && (
           <div className="flex items-center justify-between">
             {/* Sentence case; the same words in aria-label, titles and hints. */}
             <label className="text-xs font-medium text-fg-muted">Launch in new window</label>
@@ -72,10 +72,10 @@ export function SessionMenuFooter({ form, showNewForm, closeForm, openNewForm, c
           variant={willSkip ? 'danger' : 'primary'}
           size="lg"
           onClick={onCreate}
-          disabled={form.nb.nativeCreateBlocked}
+          disabled={form.blocked}
           className="w-full py-1.5"
         >
-          {willSkip ? 'Create (dangerous)' : 'Create session'}
+          {form.away?.busy ? 'Creating…' : willSkip ? 'Create (dangerous)' : 'Create session'}
         </Button>
       </div>
     ) : phone ? null : (

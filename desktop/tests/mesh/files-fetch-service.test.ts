@@ -158,6 +158,29 @@ describe('copy a chat\'s project through two real services', () => {
     await live(async () => (await B.svc.otherProjects()).length === 0 && liveStops(await B.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).length > 0, 'the stop reaches B');
   });
 
+  it.each(['never had it', 'had it, then deleted the folder'])('a stopped project leaves the list on a device that %s, and comes back once it is on again', async (how) => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const { A, B } = await setup();
+    await A.svc.shareFolder(folderA);
+    const rows = await settle(B.svc.otherProjects(), 'the list');
+    expect(rows).toHaveLength(1);
+    if (how !== 'never had it') {
+      const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+      await settle(B.svc.fetchProject(rows[0].chatId), 'the start');
+      await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+      const dest = await B.svc.localProjectFolder(folderA);
+      await B.svc.stopFolder(dest, true);
+      fs.rmSync(dest, { recursive: true, force: true });
+    } else await A.svc.stopFolder(folderA, true);
+    const stops = async () => liveStops(await B.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).length;
+    await live(async () => (await stops()) > 0 && (await B.svc.otherProjects()).length === 0, 'it leaves the list');
+    // A must have heard of the stop before its press can lift it
+    await live(async () => liveStops(await A.svc.settingsOf(`rec:project:id:${rows[0].chatId.slice('project:'.length)}`)).length > 0, 'A hears the stop');
+    await A.svc.reconcileSyncedProjects();
+    expect(await A.svc.syncAgain(folderA)).toBe(true);
+    await live(async () => (await B.svc.otherProjects()).length === 1, 'it is listed again');
+  });
+
   it('a copy that fails for a project listed here but not running yet leaves it on the list (only what a request added is undone)', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x\n');
     const { A, B } = await setup(); await A.svc.shareFolder(folderA);

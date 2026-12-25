@@ -44,14 +44,14 @@ type FetchReason =
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface FetchFailure { reason: FetchReason; /** with `holder-cannot-share`: why, from a closed list (fetch-wire CANNOT_SHARE_WHY); never a path */ why?: CannotShareWhy; /** with `held-files`: the files that execute and need a yes (at most 20) */ paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
-  | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number; /** with `waiting`: the other device's name */ holderName?: string | null }
+  | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number; /** with `waiting`: the other device's name */ holderName?: string | null; /** behind another copy: not started */ queued?: true }
   | { type: 'done'; job: string; folder: string; /** continuous sync was switched on for it */ syncing: boolean; /** files that execute and were NOT applied (they wait for the person's yes) */ held: string[] }
   | { type: 'failed'; job: string; failure: FetchFailure };
 
 /** Everything the confirmation shows. `enough` is false when the room free is less than the room needed. */
 export interface FetchFacts {
   /** a folder is already where the copy would go: the person is asked whether it is the same project */ existing?: boolean;
-  holder: string; holderName: string | null; project: string; name: string; destination: string; /** the folder as the other device has it (what the chat records) */ sourceFolder: string; tip: string;
+  holder: string; holderName: string | null; /** every device that is on and has the project, the one copied from first */ holderNames?: string[]; project: string; name: string; destination: string; /** the folder as the other device has it (what the chat records) */ sourceFolder: string; tip: string;
   files: number; bytes: number; historyBytes: number; stays: Stay[]; staysTotal: number; staysCut: boolean;
   needBytes: number; freeBytes: number; enough: boolean;
   /** The sizes are an estimate (the project is not shared on the other device yet): `enough` false then only means "may not fit", and the copy is not refused on it (the real size decides when it is known). */
@@ -153,7 +153,7 @@ export class ProjectFetcher {
     if (present && this.#o.port.syncedFolders().some((f) => path.resolve(f) === path.resolve(local))) return fail('already-here');
     const found = await this.findHolder(chat, signal);
     if (!found.ok) return found;
-    const { holder, info } = found;
+    const { holder, holders, info } = found;
     if (info.historyBytes! + info.bytes! > FETCH_MAX_BYTES) return fail('too-large', { bytes: info.historyBytes! + info.bytes!, maxBytes: FETCH_MAX_BYTES });
     // WHY the destination is NOT the folder the chat names: the chat names the folder as it is on the other device; this device's copy goes to the same place RELATIVE to its own home
     // WHY the mark is looked for first: a folder the person moved would otherwise get a second copy at the old place, and edits in the moved one would stay there
@@ -177,13 +177,13 @@ export class ProjectFetcher {
     // what is shown includes the large files where they are fetched by themselves (a computer). WHY `enough` does not: they follow the copy and wait for room on their own
     const needBytes = copyBytes + (this.#o.autoLarge === false ? 0 : Math.ceil((info.largeBytes ?? 0) * 1.1));
     return { ok: true, facts: {
-      ...(existing ? { existing } : {}), holder, holderName: this.#o.port.nameOf(holder), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
+      ...(existing ? { existing } : {}), holder, holderName: this.#o.port.nameOf(holder), holderNames: holders.map((h) => this.#o.port.nameOf(h)).filter((n): n is string => !!n), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
       stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= copyBytes, approx: info.approx === true,
     } };
   }
 
   /** Ask every device that is on. Several that name different projects are never chosen between. */
-  private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; info: InfoBody } | { ok: false; failure: FetchFailure }> {
+  private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; holders: string[]; info: InfoBody } | { ok: false; failure: FetchFailure }> {
     const { online, offlineCount, host } = await this.#o.port.holders(chat);
     const round = () => Promise.all(online.map(async (h) => ({ h, r: await this.#o.client.ask(h, chat, signal) })));
     const answers = await this.whileBusy(round, (all) => !all.some((a) => a.r.ok) && all.some((a) => !a.r.ok && a.r.reason === 'busy'), signal);
@@ -193,7 +193,7 @@ export class ProjectFetcher {
       // WHY a fixed rule and not "refuse when they differ": several devices may each have their own copy of the folder. The one the chat runs on (or last ran on) is the person's own answer; else a device that
       // already shares it; else the first one by the list's stable order (`online` is in that order, the chat's device first).
       const pick = yes.find((y) => y.h === host) ?? yes.find((y) => y.r.info.shared === true) ?? yes[0];
-      return { ok: true, holder: pick.h, info: pick.r.info };
+      return { ok: true, holder: pick.h, holders: [pick.h, ...yes.filter((y) => y !== pick).map((y) => y.h)], info: pick.r.info };
     }
     // WHY a named holder refusal beats "off": a device that IS on and says "this project holds a secret" is the answer the person needs
     if (answers.some((a) => !a.r.ok && a.r.reason === 'no-room')) return fail('holder-no-space');
@@ -253,7 +253,7 @@ export class ProjectFetcher {
   }
   /** WHY also told: the window (also one opened later) draws what was last said about a job, and the job's chat is learnt from it. */
   private tell(e: Waiting): void {
-    this.#o.emit({ type: 'progress', job: e.job, phase: e.pressed ? 'preparing' : 'waiting', bytesDone: 0, bytesTotal: e.pressed ? 0 : e.bytes, ...(e.pressed ? { holderName: this.#o.port.nameOf(e.holder) } : {}) });
+    this.#o.emit({ type: 'progress', job: e.job, phase: e.pressed ? 'preparing' : 'waiting', queued: true, bytesDone: 0, bytesTotal: e.pressed ? 0 : e.bytes, ...(e.pressed ? { holderName: this.#o.port.nameOf(e.holder) } : {}) });
   }
   /**
    * Run a job. WHY every end is guarded here: whatever happens inside (a journal write that rejects, a bug), the person gets exactly ONE `done` or `failed` and nothing escapes as an unhandled rejection.

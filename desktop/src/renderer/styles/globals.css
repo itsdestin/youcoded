@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "./buddy.css";
-@import "./mascot.css";
 @import "./motion.css";
 @import "./float-chrome.css";
 @import "./scroll-mask.css"; /* One scroll fade for every screen. */

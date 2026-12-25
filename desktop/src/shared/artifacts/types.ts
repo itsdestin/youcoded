@@ -80,6 +80,8 @@ export interface CentralIndexProject {
   // A local folder's description, overlaid at list time from saved folders. A synced project's arrives on the syncSpaces
   // status instead, and the hero prefers that one.
   description?: string | null;
+  // When the person last used the folder (ms); set at list time, absent when unknown. The project list is sorted by it.
+  usedAt?: number;
   // The project's folder is not on disk any more; set at list time ("Folder missing").
   missing?: boolean;
 }

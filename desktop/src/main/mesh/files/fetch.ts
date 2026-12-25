@@ -59,6 +59,8 @@ export interface HolderPort {
   projectById(id: string): HeldProject | null;
   /** Every project this device shares (a kept copy is looked for in each). */
   allProjects(): HeldProject[];
+  /** When the person last used this folder here (ms), if known. */
+  usedAt?(folder: string): number | undefined;
   /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
   /** For a project that IS shared here: would the share guard still allow sharing it for this chat? Null when yes; else why not (the same answer the later request gets). Writes nothing. */
   heldRefusal?(chat: string, held: HeldProject): Promise<CannotShareWhy | null>;
@@ -154,7 +156,7 @@ export class FetchHolder {
     if (kind === KIND_FETCH_LIST) {
       const b = parseListBody(f.body);
       // WHY every paired device (they are all the person's own): a shared project is listed everywhere and can be turned on from any of them
-      const projects = this.#o.port.allProjects().map((h) => ({ id: h.id, name: h.name, folder: h.folder }));
+      const projects = this.#o.port.allProjects().map((h) => ({ id: h.id, name: h.name, folder: h.folder, used: this.#o.port.usedAt?.(h.folder) }));
       this.send(sender, KIND_FETCH_LISTED, listedBody({ id: b.id, projects }));
       return;
     }

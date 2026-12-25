@@ -337,7 +337,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId, { only: 'view' }); }} onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   if (needsProject && !toHere && step.kind === 'ask' && step.facts) {
     const chat = step.facts.chatId;
-    return <SendAwayOffer chatId={chat} to={target.id} name={target.name} from={fromHere ? `this ${deviceNoun()}` : fromName} onClose={onClose}
+    return <SendAwayOffer chatId={chat} to={target.id} name={target.name} from={fromHere ? `this ${deviceNoun()}` : fromName} selfName={devices.find((d) => d.isThis)?.name} onClose={onClose}
       onWithoutFiles={() => { without.current = true; setChosen(true); confirm(); }}
       onCopying={({ name }) => { picked.current = binding ?? undefined; const go = attempt(model ?? undefined); onClose(); void followCopyThere({ chat, to: target.id, name, sessionId }).then((done) => { if (done) void go().then((r) => { if (r === 'retry') startPending(sessionId, go); setSwitching(chat, undefined); }); }); }} />;
   }

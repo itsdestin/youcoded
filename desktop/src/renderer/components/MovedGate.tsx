@@ -1,4 +1,3 @@
-import { AppIcon, ThemeMascot } from './Icons';
 import { Button } from './ui';
 
 // Shown when another device took over a session: the local CC session is destroyed but its
@@ -17,7 +16,6 @@ interface Props {
 export default function MovedGate({ device, onExit, onResume, canResume = true }: Props) {
   return (
     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-canvas px-6">
-      <ThemeMascot small={false} variant="idle" fallback={AppIcon} className="w-16 h-16 text-fg-dim mb-6" />
       <p className="text-sm text-fg font-medium mb-6">
         This session was taken over on {device ?? 'another device'}.
       </p>

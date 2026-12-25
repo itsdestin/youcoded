@@ -67,10 +67,11 @@ export class OtherProjects {
     const out = new Map<string, MeshOtherProject>();
     for (const m of members) for (const x of kept[m.id] ?? []) {
       if (await this.p.hidden(x)) continue;
-      const row = out.get(x.id) ?? { chatId: `${PROJECT_REF}${x.id}`, name: x.name || path.basename(x.folder), devices: [], bytes: null, available: false };
+      const row = out.get(x.id) ?? { chatId: `${PROJECT_REF}${x.id}`, name: x.name || path.basename(x.folder), devices: [], bytes: null, available: false, usedAt: null };
       row.devices.push({ name: m.name, online: online.has(m.id) });
       row.available ||= online.has(m.id);
       row.bytes ??= x.bytes ?? null;
+      if (x.used) row.usedAt = Math.max(row.usedAt ?? 0, x.used);
       out.set(x.id, row);
     }
     return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
