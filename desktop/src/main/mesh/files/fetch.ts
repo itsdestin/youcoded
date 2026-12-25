@@ -592,6 +592,7 @@ export interface ClientOptions {
 export interface ResumeState { have: Set<number>; chunk?: number; save(have: ReadonlySet<number>, chunk: number): Promise<void> }
 export type DownloadResult = { ok: true } | { ok: false; reason: 'cut' | 'cancelled' | 'verify-failed' | 'disk'; };
 
+const UNPACED_BYTES = 4096;
 export class FetchClient {
   readonly #o: ClientOptions;
   readonly #infos = new Map<string, (b: InfoBody) => void>();
@@ -691,7 +692,8 @@ export class FetchClient {
     // WHY read again every turn: the window follows the path. About 32 pieces in flight on a same-wifi link (the relay's allowance does not apply there); the moment the link is gone the next turn asks for no more than 6, so nothing new is asked beyond what the relay can pace. Pieces already asked still arrive (or are asked again after their wait); `got` never lets one count twice.
     const winNow = (): number => this.#o.link.directTo?.(to) === true ? (this.#o.directWindow ?? 32) : (this.#o.window ?? 6);
     // PROTOCOL.md "Files and live messages": how many bytes are under way follows the link's speed, so how big a piece is follows it too
-    const pace = this.#o.link.pace?.('in', to);
+    // WHY not a tiny one: pacing limits the bytes queued on the way. A few dozen bytes queue nothing, but waited seconds for room behind other copies (a moving chat's empty file list)
+    const pace = total > UNPACED_BYTES ? this.#o.link.pace?.('in', to) : undefined;
     // Progress is counted in units. Without a pace a piece is always one unit (the size a half-finished copy started with); with one, a piece is 1 or more units.
     const before = resume?.chunk ?? this.chunkBytes; const largest = pace ? this.chunkBytes : before;
     const unit = pace ? Math.min(largest, PIECE_SIZES.find((u) => total / u <= MAX_PARTS) ?? largest) : before;

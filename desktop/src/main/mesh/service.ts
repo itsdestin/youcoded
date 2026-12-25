@@ -2047,6 +2047,9 @@ export class MeshService {
         if (a && a.wanted.has(press) && [...a.wanted].every((p) => this.presses.refusal(p))) { a.stop.abort(); this.#sideAhead.delete(chat); }
       },
       yours: async (chat, entry, from, wish) => {
+        // WHY timed step by step: how long an arrival takes, and where, can only be read on two real computers
+        let at = this.now(); const took: Record<string, number> = {};
+        const step = (name: string): void => { took[name] = this.now() - at; at = this.now(); };
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
         await this.#side?.owe(chat, from);
         for (const until = this.now() + HELD_WAIT_MS; !(await this.hostChange.decision(chat)).isReady(entry);) {
@@ -2056,8 +2059,9 @@ export class MeshService {
         // WHY waited out: 'pending' is copies still being compared (this device writes some of those comparisons itself), not "someone else's"
         await this.onControlChanged(chat);
         for (const until = this.now() + HELD_WAIT_MS; (await hostNow(chat)) === 'pending' && this.now() < until;) await new Promise<void>((done) => { this.#clock.setTimeout(done, NEWS_STEP_MS); });
-        const at = await hostNow(chat);
-        if (at !== selfHex) return { ok: false, reason: at === 'pending' ? 'chat-checking' : 'stale' };
+        const holder = await hostNow(chat);
+        if (holder !== selfHex) return { ok: false, reason: holder === 'pending' ? 'chat-checking' : 'stale' };
+        step('newsMs');
         this.#takeOvers++;
         try {
           await this.#endStaleSession(chat);
@@ -2066,7 +2070,9 @@ export class MeshService {
           await this.onControlChanged(chat);
           // a move is a person's press: a copy left open here must not keep the chat waiting for it to close
           if (this.hostStatus(chat)?.outcome === 'waiting') await this.placeForPress(chat);
+          step('readyMs');
           const inPlace = await this.sideFilesBeforeStart(chat, SIDE_FILES_ANSWER_MS, { entry, from });
+          step('sideFilesMs');
           // WHY the "can you run it" yes is counted from now: the asker asks again, and that start is still the one it expects
           if (!inPlace && wish.start) return { ok: false, reason: 'chat-checking' };
           // WHY only for a press this device said yes to and that still lives: a hand-over nobody is waiting on must not start a program (the chat starts when opened). Said `ok`: it HAS moved, and a close after that only ends it
@@ -2074,8 +2080,10 @@ export class MeshService {
           if (!wish.start || !press?.ready || press.closed) return { ok: true };
           // (a later press on a third device may have taken it on while its files were looked at)
           if ((await hostNow(chat)) !== selfHex) return { ok: false, reason: 'stale' };
-          return await startUnlessClosed(chat, from, wish);
-        } finally { this.#takeOvers--; }
+          const r = await startUnlessClosed(chat, from, wish);
+          step('startMs');
+          return r;
+        } finally { this.#takeOvers--; this.o.log('move-arrive-steps', { chat: chat.slice(-8), ...took }); }
       },
       take: async (chat, wish) => {
         if (wish.fresh) this.#fresh.set(chat, wish.fresh);
