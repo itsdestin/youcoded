@@ -3,12 +3,14 @@
 // z-40, the SCREEN layer shared with Marketplace and Library: screens sit BELOW every L1-L4
 // overlay, so a toast or context menu stays visible. Do not raise it; fix the overlay instead.
 import { useMeshPaired } from '../mesh/use-mesh-paired';
+import { useAwayProjects } from '../../state/away-projects';
+import { dismissCopy, ensureCopyFeed, getCopy, useCopyVersion } from '../../state/project-copy';
 import WallpaperBackdrop from '../WallpaperBackdrop';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
 import { announceFailed } from '../../utils/announce';
-import React, { useMemo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useMemo, useCallback, useEffect, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useOnRemoteReconnect } from '../../hooks/useOnRemoteReconnect';
@@ -77,6 +79,9 @@ import { featureWorks } from '../../feature-gate';
 import { getCapabilities } from '../../platform';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Tooltip } from '../ui';
+
+const AwayProjectPage = lazy(() => import('../mesh/AwayProject').then((m) => ({ default: m.AwayProjectPage })));
+const AwayProjectWindow = lazy(() => import('../mesh/AwayProject').then((m) => ({ default: m.AwayProjectWindow })));
 
 interface ProjectViewProps {
   // cwd of the focused conversation: Project View re-homes to its project on every open.
@@ -274,6 +279,33 @@ export function ProjectView(props: ProjectViewProps) {
   const [hostSyncStatus, setSyncStatus] = useState<SyncStatusData | null>(null);
   // paired devices: no "Sync is turned off" marks (sync-dot-state.ts). null = not answered yet, treated as paired so the false line never flashes
   const paired = useMeshPaired();
+  // Projects only on the other devices. The screens that open one load only for paired devices.
+  const [awayTick, setAwayTick] = useState(0);
+  const noneHere = indexLoaded && projects.length === 0;
+  const awayOn = projectViewOpen && paired === true;
+  const away = useAwayProjects(awayOn, switcherOpen || noneHere, awayTick);
+  const [awayPick, setAwayPick] = useState<string | null>(null);
+  const shownAway = away?.find((p) => p.chatId === awayPick) ?? away?.[0] ?? null;
+  const [awayWindow, setAwayWindow] = useState<string | null>(null);
+  const copies = useCopyVersion();
+  useEffect(() => { if (awayOn) ensureCopyFeed(); }, [awayOn]);
+  // A finished copy is a project here now; a stopped one just goes back to how it was.
+  useEffect(() => {
+    let done = false;
+    for (const p of away ?? []) {
+      const phase = getCopy(p.chatId)?.phase;
+      if (phase === 'done') { done = true; dismissCopy(p.chatId); }
+      else if (phase === 'stopped') dismissCopy(p.chatId);
+    }
+    if (!done) return;
+    setAwayTick((t) => t + 1);
+    void window.claude.artifacts.listProjectsIndex({ withCounts: true }).then((res: any) => {
+      if (!res?.ok) return;
+      setProjects(res.projects);
+      setActiveProject((prev) => prev ?? res.projects[0] ?? null);
+    }, () => { /* benign: the computer also announces the change, which reloads the list */ });
+    void (window.claude as any).syncSpaces?.status?.().then((st: SyncStatusData) => setSyncStatus(st), () => { /* benign: the same announcement reloads it */ });
+  }, [copies, away]);
   const syncStatus = useMemo(() => (hostSyncStatus ? { ...hostSyncStatus, meshPaired: paired !== false } : null), [hostSyncStatus, paired]);
   // "Add a project" popup.
   const [addOpen, setAddOpen] = useState(false);
@@ -698,7 +730,12 @@ export function ProjectView(props: ProjectViewProps) {
         <div className="scroll-mask flex-1 min-h-0 flex flex-col max-sm:overflow-y-auto sm:overflow-hidden">
           {/* No projects at all: the explainer replaces hero and tabs. */}
           {/* Empty until the list answers, to avoid a flash of the wrong layout. */}
-          {!indexLoaded && !indexFailed ? null : indexLoaded && projects.length === 0 ? (
+          {/* A paired device with none of its own waits to hear what the others have. */}
+          {(!indexLoaded && !indexFailed) || (noneHere && (paired === null || away === null)) ? null : noneHere && shownAway ? (
+            <Suspense fallback={null}>
+              <AwayProjectPage project={shownAway} copy={getCopy(shownAway.chatId)} onSwitch={() => setSwitcherOpen(true)} onTurnOn={() => setAwayWindow(shownAway.chatId)} onAdd={handleAddProject} />
+            </Suspense>
+          ) : noneHere ? (
             <ProjectsEmptyCard onAdd={handleAddProject} />
           ) : (
           <>
@@ -904,14 +941,21 @@ export function ProjectView(props: ProjectViewProps) {
       {switcherOpen && (
         <ProjectSwitcher
           projects={projects}
-          activeId={activeProject?.id ?? null}
+          activeId={activeProject?.id ?? shownAway?.chatId ?? null}
           onSelect={(p) => { setActiveProject(p); setSwitcherOpen(false); }}
           onClose={() => setSwitcherOpen(false)}
           onAddProject={handleAddProject}
           onDeleteProject={(p) => setDeletingProject(p)}
           syncStatus={syncStatus}
+          away={away ?? []}
+          onOpenAway={(a) => { setSwitcherOpen(false); setAwayPick(a.chatId); setAwayWindow(a.chatId); }}
         />
       )}
+
+      {(() => {
+        const project = awayWindow ? away?.find((p) => p.chatId === awayWindow) : undefined;
+        return project && <Suspense fallback={null}><AwayProjectWindow project={project} onClose={() => setAwayWindow(null)} /></Suspense>;
+      })()}
 
       {/* Remove confirm. It never deletes the folder or the user's files. */}
       {deletingProject && (() => {

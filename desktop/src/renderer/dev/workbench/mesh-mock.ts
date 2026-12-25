@@ -166,6 +166,17 @@ function copyEvent(state: string): MeshFetchEvent | null {
   return null;
 }
 const copyListeners = new Set<(e: MeshFetchEvent) => void>();
+/** Projects only on the other devices: `?away=some` (one can be turned on, one's device is off), `coming` (the first one's copy is part way), `queued` (it waits its turn). */
+const awayParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('away'));
+const AWAY_PROJECTS = [
+  { chatId: 'project:tax', name: 'Tax return 2026', devices: [{ name: 'Laptop', online: true }], bytes: 2_576_980_378, available: true },
+  { chatId: 'project:photos', name: 'Photo book', devices: [{ name: 'Living room Mac mini', online: false }], bytes: null, available: false },
+];
+const awayEvent = (): MeshFetchEvent | null => {
+  const v = awayParam();
+  if (v !== 'coming' && v !== 'queued') return null;
+  return { type: 'progress', job: 'wb-away', chat: 'project:tax', phase: v === 'coming' ? 'downloading' : 'waiting', bytesDone: v === 'coming' ? 1.2 * GB : 0, bytesTotal: v === 'coming' ? 2.4 * GB : 0, holderName: v === 'coming' ? 'Laptop' : null };
+};
 /** The practice chat's tab list entry for the copy screens: wb-1 shows the chat `wb-copy`, running without its project. */
 export function withCopyChat<T extends { id: string }>(list: T[]): T[] {
   const c = copyParam();
@@ -262,7 +273,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
       claudeModels: ['sonnet', 'opus', 'opus[1m]'], nativeModels: { providers: [], catalog: [] }, agyModels: [], defaults: { effort: 'medium', fast: false },
     } }),
     startChatOn: async () => ({ ok: true, chatId: 'claude:new' }),
-    fetchProjectFacts: async () => {
+    otherProjects: async () => (awayParam() ? AWAY_PROJECTS : []),
+    fetchProjectFacts: async (req) => {
+      if (req.chatId?.startsWith('project:')) return { ok: true, facts: { ...COPY_FACTS, chat: req.chatId, name: 'Tax return 2026', holderName: 'Laptop', holderNames: ['Laptop'] } };
       const c = copyParam();
       if (c === 'off') return { ok: false, failure: { reason: 'holder-offline', holderName: 'Desktop' } };
       if (c === 'nospace') return { ok: true, facts: { ...COPY_FACTS, needBytes: 3 * GB, freeBytes: GB, enough: false } };
@@ -299,7 +312,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     noteSwitched: async () => ({ ok: true }),
     cancelFetchProject: async () => { for (const l of copyListeners) l(copyEvent('stopped')!); return { ok: true }; },
     onFetchProjectEvent: (cb) => { copyListeners.add(cb); return () => { copyListeners.delete(cb); }; },
-    fetchProjectActive: async () => { const e = copyEvent(copyParam() ?? ''); return { jobs: e ? [e] : [] }; },
+    fetchProjectActive: async () => { const e = awayEvent() ?? copyEvent(copyParam() ?? ''); return { jobs: e ? [e] : [] }; },
     continueHere: async (req) => {
       if (watchParam === 'busy') return new Promise<MeshContinueResult>(() => undefined);
       // `?project=missing`: the chat's project is not on this device, so a plain "Continue here" is refused as project-missing (the popup shows), and the popup's own button (talkOnly) starts the chat here

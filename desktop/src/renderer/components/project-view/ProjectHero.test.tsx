@@ -210,14 +210,15 @@ describe('ProjectHero on desktop', () => {
     await vi.waitFor(() => expect(stopProject).toHaveBeenCalledWith('mesh:/home/d/proj'));
   });
 
-  // A stopped project is a permanent tombstone — never re-offer the action.
-  it('hides Stop syncing once the project is already stopped', () => {
+  // A stopped project reads and is turned on like one never synced.
+  it('once stopped it reads Not synced, offers Turn on sync, and never Stop syncing', () => {
     renderHero({
       canRemove: false,
       sync: { dot: { color: 'gray' }, spaceId: 'project:proj', lastSynced: null, errorMessage: null, stopped: true },
     });
-    fireEvent.click(screen.getByLabelText('Sync status: Sync stopped'));
+    fireEvent.click(screen.getByLabelText('Sync status: Not synced'));
     expect(screen.queryByText('Stop syncing')).toBeNull();
+    expect(screen.getByText('Turn on sync')).toBeTruthy();
   });
 
   // The red state must surface the ENGINE's message, never a hardcoded guess
