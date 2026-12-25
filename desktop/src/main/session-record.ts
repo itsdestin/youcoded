@@ -10,6 +10,7 @@
 //
 // Electron-free on purpose: create-runtime builds it (pinned by tests/create-runtime.test.ts).
 import { randomBytes } from 'crypto';
+import { isDeepStrictEqual } from 'util';
 import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
 import type { BrowserPrompt } from '../shared/browser-types';
@@ -257,6 +258,8 @@ interface Rec {
   compacting: { id: string; startedAt?: number } | null;
   /** Tool calls of the running turn that have started and not finished; the stuck check is off while one runs. */
   runningTools: Map<string, string>;
+  /** The running tools' inputs, to know which kept ask a result settles. */
+  runningInputs: Map<string, unknown>;
   /** Claude Code has run a hook for this session: its startup dialogs are behind it (the screens' "initialized" gate). */
   started: boolean;
   /** The computer's own "may be stuck" reading for this turn, as last published. */
@@ -343,6 +346,12 @@ export class SessionRecords {
   addSummaryListener(listener: (sessionId: string) => void): () => void {
     this.extraSummaryListeners.add(listener);
     return () => { this.extraSummaryListeners.delete(listener); };
+  }
+  /** Every recorded event, after it was folded in: an ask can change without the summary changing. */
+  private noteListeners = new Set<(sessionId: string, type: string, payload: unknown) => void>();
+  addNoteListener(listener: (sessionId: string, type: string, payload: unknown) => void): () => void {
+    this.noteListeners.add(listener);
+    return () => { this.noteListeners.delete(listener); };
   }
   private fireSummary(sessionId: string): void {
     try { this.summaryListener?.(sessionId); } catch (err) { console.warn('[session-record] summary listener failed:', String(err)); }
@@ -554,7 +563,7 @@ export class SessionRecords {
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Map(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, unreadableSince: null, alerts: 0, browserAsk: null, mediaAsk: null, mediaJobs: [], hookPermissionMode: null, modelEverLoaded: false,
+      runningTools: new Map(), runningInputs: new Map(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, unreadableSince: null, alerts: 0, browserAsk: null, mediaAsk: null, mediaJobs: [], hookPermissionMode: null, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -604,6 +613,9 @@ export class SessionRecords {
     rec.facts.lastActivityAt = at;
     this.fold(rec, type, payload);
     this.announceIfChanged(sessionId, rec);
+    for (const l of this.noteListeners) {
+      try { l(sessionId, type, payload); } catch (err) { console.warn('[session-record] note listener failed:', String(err)); }
+    }
     // A password ask is announced and re-announced by the broker; the ring never holds its command line.
     if (type === 'hook:event' && asObject(payload).type === 'PasswordRequest') return seq;
     const bytes = estimateSize(payload);
@@ -848,6 +860,17 @@ export class SessionRecords {
   }
 
   /** Every ask still waiting, as the full events (cards can be drawn from them). */
+  /** Open asks with whether Claude Code has let go of each. A helper's kept ask is over with the turn, as in askCount. */
+  askEntries(sessionId: string): Array<{ event: unknown; expired: boolean }> {
+    const rec = this.records.get(sessionId);
+    if (!rec) return [];
+    return [...rec.asks.values()]
+      .filter((a) => !(a.fromAgent && a.expired && !rec.facts.working))
+      .map((a) => ({ event: a.event, expired: a.expired }));
+  }
+  passwordAsksOf(sessionId: string): string[] { return [...(this.records.get(sessionId)?.passwordAsks ?? [])]; }
+  /** The most recently started tool still without a result. */
+  runningToolOf(sessionId: string): string | undefined { return [...(this.records.get(sessionId)?.runningTools.values() ?? [])].pop() || undefined; }
   openAsks(sessionId: string): unknown[] {
     const rec = this.records.get(sessionId);
     return rec ? [...rec.asks.values()].map((a) => a.event) : [];
@@ -989,6 +1012,7 @@ export class SessionRecords {
     rec.facts.working = false;
     rec.facts.attention = 'ok';
     rec.runningTools.clear();
+    rec.runningInputs.clear();
     // "May be stuck" cannot outlive its turn, whoever said it (the computer's reading, or a window's relay of it).
     rec.stuck = false;
     if (rec.facts.reportedAttention === 'stuck') rec.facts.reportedAttention = null;
@@ -1135,8 +1159,11 @@ export class SessionRecords {
         // A started tool is "running" until its result lands, which switches the stuck check off.
         if (typeof d.toolUseId === 'string' && d.toolUseId) {
           if (ev.type === 'tool-use') this.noteNotify(rec, ev, d);
-          if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.set(d.toolUseId, typeof d.toolName === 'string' ? d.toolName : ''); }
-          else {
+          if (ev.type === 'tool-use') {
+            if (rec.runningTools.size < OPEN_ASKS_MAX) { rec.runningTools.set(d.toolUseId, typeof d.toolName === 'string' ? d.toolName : ''); rec.runningInputs.set(d.toolUseId, d.toolInput); }
+          } else {
+            this.settleKeptAsk(rec, rec.runningTools.get(d.toolUseId), rec.runningInputs.get(d.toolUseId));
+            rec.runningInputs.delete(d.toolUseId);
             // It asked again on a card and that was answered: no red "Needs your answer" afterwards.
             if (rec.runningTools.get(d.toolUseId) === 'AskUserQuestion' && !d.isError) this.endAnswer(rec.reply);
             rec.runningTools.delete(d.toolUseId);
@@ -1195,6 +1222,16 @@ export class SessionRecords {
         return;
       default:
         return;
+    }
+  }
+
+  /** A kept ask was answered in Claude Code's own menu: the tool it was about has a result now. */
+  private settleKeptAsk(rec: Rec, toolName: string | undefined, input: unknown): void {
+    if (!toolName) return;
+    for (const [id, a] of rec.asks) {
+      if (!a.expired) continue;
+      const p = asObject(asObject(a.event).payload);
+      if (p.tool_name === toolName && isDeepStrictEqual(p.tool_input, input)) { rec.asks.delete(id); return; }
     }
   }
 
