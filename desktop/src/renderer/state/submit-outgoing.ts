@@ -16,7 +16,7 @@ import { SEND_CHECK_EVENT } from './send-reconcile';
 import { runPending, optimisticScreen } from './pending-action';
 import { requestClaudeControl } from './claude-control';
 import { screenInputBlock } from './pty-input-gate';
-import { reusableSend, saveUnconfirmedSend, forgetUnconfirmedSend, allUnconfirmedSends, type UnconfirmedSend } from './unconfirmed-sends';
+import { reusableSend, saveUnconfirmedSend, forgetUnconfirmedSend, allUnconfirmedSends, type UnconfirmedSend, messageArrived, isUnconfirmed, sendsOnTheirWay, LATE_DELIVERED_EVENT } from './unconfirmed-sends';
 import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
@@ -114,9 +114,6 @@ function readyQueueIdentity(sessionId: string): Promise<ConversationQueueReply> 
   return wait;
 }
 
-// WHY: identical text is valid new intent while a previous send awaits its acknowledgement.
-// Only settled-unknown persisted requests are retry candidates; reload intentionally resets this set.
-const inFlightQueueSends = new Set<string>();
 /** Watching another device's chat: a reply that says the host did NOT take the message tells the strip above the box (watch-not-sent.ts); the words stay in the box. Ordinary replies carry no `notSent`. */
 const noteIfNotSent = (sessionId: string, r: unknown): void => { const n = (r as { notSent?: { reason?: unknown } } | null)?.notSent; if (n && typeof n.reason === 'string') noteNotSent(sessionId, n.reason); };
 async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> {
@@ -129,7 +126,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // WHY (run 19, rig F7: Enter on the old tab after its session had ended, before the watch tab was named, lost the words): a tab the engine has ended has no session to take a message. The ordinary "no queue, use the terminal" fallback below would write to a session
     // that no longer exists, and the bubble would say sent. It is refused like any send in a chat that is moving: the words go back in the box (they follow the tab to its replacement) with the usual sentence.
     if (isGone(o.sessionId)) throw new QueueSendNotice(isUpdateNeededTab(o.sessionId) ? SEND_HELD_BACK['update-needed'] : CHAT_COULDNT_TAKE_MESSAGE, false, true);
-    request=reusableSend(true,o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends)?.request;
+    request=reusableSend(true,o.sessionId,o.originalText??o.ptyText,o.paths)?.request;
     // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
     // 'queue' transport keeps the terminal's retry Enter away from it. Confirmed by identity (QUEUE_SYNCED `bound`).
@@ -153,7 +150,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // (saved again on a resend: the time its number may be reused runs from the last try)
     saveUnconfirmedSend({sessionId:o.sessionId,sendId:request.payload.sendId,sent:request.payload.originalText,box:request.payload.originalText,paths:request.payload.attachments,request});
     rememberMySend(request.payload.sendId,request.payload.originalText,request.payload.attachments); // a Stop may hand these words back
-    activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
+    activeSendId=request.payload.sendId; sendsOnTheirWay.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
     if (result.status === 'queued' && result.duplicate) undraw(); // the running device had it already: the chat shows its one copy
     if (result.status === 'queued') {clearNotSent(o.sessionId);forgetUnconfirmedSend(request.payload.sendId);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
@@ -173,7 +170,10 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
     // A settled failure is already a recovery candidate, even while the notice module loads.
-    if(activeSendId){inFlightQueueSends.delete(activeSendId);activeSendId=undefined;}
+    const left=activeSendId;
+    if(activeSendId){sendsOnTheirWay.delete(activeSendId);activeSendId=undefined;}
+    // the chat showed the message while its answer was still out: nothing is handed back and there is nothing to warn about
+    if(left&&!isUnconfirmed(left)){undraw();return;}
     const unsupported=error as {code?:unknown;channel?:unknown};
     if(allowLegacyFallback&&unsupported?.code==='REMOTE_UNSUPPORTED'&&unsupported.channel==='session:queue-action'){undraw();sendToClaudeLegacy(o,sendId);return;}
     undraw();
@@ -195,7 +195,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     if (definite) noteSendRefused(error.moving ? 'chat-moving' : 'host-refused', o.sessionId);
     if (definite) { putWordsBack({ sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: o.paths }); if (request) forgetUnconfirmedSend(request.payload.sendId); }
     else window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths] } }));
-  } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
+  } finally { if(activeSendId)sendsOnTheirWay.delete(activeSendId); }
 }
 
 
@@ -260,21 +260,22 @@ function assertNativeChannel(provider: SessionProvider | undefined): void {
   if (!sendsThroughNativeChannel(provider)) throw new Error(`sendToNative: ${String(provider)} has no native:send transport`);
 }
 
-const inFlightNativeSends = new Set<string>();
 /** For a chat another computer runs, the number stays with the words until that computer confirms them (state/unconfirmed-sends.ts). */
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   if (!isWatchedChat(o.sessionId)) return sendNativeAs(o, o.sendId ?? newSendId());
-  const again = o.sendId ? undefined : reusableSend(false, o.sessionId, o.ptyText, o.paths, inFlightNativeSends)?.sendId;
+  const again = o.sendId ? undefined : reusableSend(false, o.sessionId, o.ptyText, o.paths)?.sendId;
   const sendId = o.sendId ?? again ?? newSendId();
   // the earlier try's "didn't send" bubble goes: this is the same message
   if (again) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId });
   saveUnconfirmedSend({ sessionId: o.sessionId, sendId, sent: o.ptyText, box: o.originalText ?? o.ptyText, paths: [...o.paths] });
-  inFlightNativeSends.add(sendId);
+  sendsOnTheirWay.add(sendId);
   try {
     const out = await sendNativeAs(o, sendId);
     if (out.status === 'sent' || out.status === 'queued') forgetUnconfirmedSend(sendId);
+    // the chat showed the message while its answer was still out: it is sent, whatever the answer said
+    else if (!isUnconfirmed(sendId)) { clearNotSent(o.sessionId); return { status: 'sent', sendId }; }
     return out;
-  } finally { inFlightNativeSends.delete(sendId); }
+  } finally { sendsOnTheirWay.delete(sendId); }
 }
 
 async function sendNativeAs(o: OutgoingSend, sendId: string): Promise<NativeOutcome> {
@@ -453,12 +454,12 @@ export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
     for (const { sessionId, request } of allUnconfirmedSends()) {
       if (!request) continue;
       if (onlySessionId && sessionId !== onlySessionId) continue;
-      if (inFlightQueueSends.has(request.payload.sendId)) continue;
+      if (sendsOnTheirWay.has(request.payload.sendId)) continue;
       let reply: any;
       try { reply = await queue.action(sessionId, { kind: 'lookup', queueId: request.queueId, sendId: request.payload.sendId }); }
       catch { continue; } // no answer: ask again next time
       if (reply?.status === 'lookup' && reply.found && reply.identity?.sendEpoch === request.payload.sendEpoch) {
-        forgetUnconfirmedSend(request.payload.sendId);
+        messageArrived(request.payload.sendId);
         continue;
       }
       // WHY keep on any other answer: 'unavailable' is also what a conversation whose queue the computer has
@@ -477,18 +478,14 @@ export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
   return settling;
 }
 
-const deliveredAfterAll = (sessionId: string, text: string, paths: string[]): void => { window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId, text, paths: [...paths] } })); };
-
 async function settleUnconfirmedNativeSends(onlySessionId?: string): Promise<void> {
   const ask = (window.claude?.session as { sendOutcomes?: (s: string, i: string[]) => Promise<{ outcomes?: Record<string, string> } | undefined> } | undefined)?.sendOutcomes;
-  const open: UnconfirmedSend[] = allUnconfirmedSends().filter((r) => !r.request && (!onlySessionId || r.sessionId === onlySessionId) && !inFlightNativeSends.has(r.sendId));
+  const open: UnconfirmedSend[] = allUnconfirmedSends().filter((r) => !r.request && (!onlySessionId || r.sessionId === onlySessionId) && !sendsOnTheirWay.has(r.sendId));
   if (!ask || !open.length) return;
   for (const r of open) {
     let outcome: string | undefined;
     try { outcome = (await ask(r.sessionId, [r.sendId]))?.outcomes?.[r.sendId]; } catch { continue; } // benign: no answer, ask again next time
-    if (outcome !== 'received') continue;
-    forgetUnconfirmedSend(r.sendId);
-    deliveredAfterAll(r.sessionId, r.box, r.paths);
+    if (outcome === 'received') messageArrived(r.sendId);
   }
 }
 
@@ -554,17 +551,12 @@ export function sendAgain(args: {
 }
 
 // ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
-/** The host of a chat this window only watches confirmed a send AFTER this window had given up waiting and put the words back in the box: they are delivered. InputBar listens and empties the box if it still holds exactly those words. */
-export const LATE_DELIVERED_EVENT = 'youcoded:late-delivered-text';
+export { LATE_DELIVERED_EVENT };
 // The late answer IS the computer saying it took the message (mesh-remote-chats.ts onLate reads it first). WHY nothing is asked again: on the slow link that made it late, a question can be refused as too old.
 if (typeof window !== 'undefined') {
   onLateDelivered((sessionId, sendIds) => {
     clearNotSent(sessionId);
     window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
-    for (const r of allUnconfirmedSends()) {
-      if (r.sessionId !== sessionId || !sendIds.includes(r.sendId)) continue;
-      forgetUnconfirmedSend(r.sendId);
-      deliveredAfterAll(sessionId, r.box, r.paths);
-    }
+    for (const id of sendIds) messageArrived(id);
   });
 }
