@@ -158,6 +158,12 @@ describe('starting a new chat on another device', () => {
     expect(app.resumed[0].opts.cwd).toBe(NO_FOLDER_CWD);
   }, 120_000);
 
+  it('Runs on with "No folder" asks that device to start in its own No folder', async () => {
+    const { B, app, a } = await setup();
+    expect(await settled(B.svc.newChats!.start(a, REQUEST, wish()))).toMatchObject({ ok: true });
+    expect(app.started[0].opts).toMatchObject({ name: 'No folder', cwd: NO_FOLDER_CWD });
+  }, 120_000);
+
   it.each([1, 2, 3, 4])('moved %i time(s) with nothing said, it takes messages where it runs, and the first words are one copy on both', async (moves) => {
     const { A, B, app, a, folder } = await setup();
     expect(await settled(B.svc.newChats!.start(a, REQUEST, wish({ project: folder })))).toMatchObject({ ok: true });

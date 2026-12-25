@@ -62,6 +62,13 @@ describe('a chat with no project moves between two real devices', () => {
     const own = { sessionId: SESSION, name: 'first question', projectSlug: ccProjectSlug(bNone), projectPath: aNone, lastModified: 1, size: 1, provider: 'claude' as const };   // as this device's own scan reads the moved file
     expect((await withMeshChats(Promise.resolve([own]))).find((r) => r.sessionId === SESSION)).toMatchObject({ projectPath: bNone });
 
+    // Resume on B: the list hands over the path the chat records (A's); the start gate's own three questions
+    const ui = new MeshDevicesUi(B.svc);
+    expect(await ui.chatElsewhere('claude-code', SESSION)).toBeNull();
+    expect(await ui.localFolder(aNone)).toBe(bNone);
+    const plan = await ui.startPlanFor('claude-code', SESSION, fs.existsSync(bNone));
+    expect(plan && ('refuse' in plan || plan.talkOnly)).toBeFalsy();
+
     // and back: B wrote a turn in ITS No folder, A takes the chat again and runs it in its own
     fs.appendFileSync(path.join(B.claudeDir, ccProjectSlug(bNone), `${SESSION}.jsonl`), Buffer.concat([cc.user('second question', { sessionId: SESSION, cwd: bNone }), cc.block('c2', 'end_turn', 'text', { sessionId: SESSION }), nl({ type: 'system', subtype: 'turn_duration', durationMs: 7 })]));
     await B.svc.chatFeedPoke();
@@ -74,4 +81,29 @@ describe('a chat with no project moves between two real devices', () => {
     expect(starts.at(-1)).toEqual({ talkOnly: undefined, cwd: aNone });
   });
 
+
+  it('"Continue here" from a computer that is switched off starts it in this device\'s No folder', async () => {
+    W = serviceWorld(['alice', 'bob']);
+    const A = await W.boot('alice', { files: { env: { YOUCODED_MESH_FILES: '1' } } }); const B = await W.boot('bob', { files: { env: { YOUCODED_MESH_FILES: '1' } } });
+    await A.svc.createSet(); await W.pair('alice', 'bob');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const aNone = path.join(A.dir, 'No folder'); const bNone = path.join(B.dir, 'No folder');
+    const file = path.join(A.claudeDir, ccProjectSlug(aNone), `${SESSION}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.concat([cc.user('first question', { sessionId: SESSION, cwd: aNone }), cc.block('c1', 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.lines === 3 && (await B.svc.localProjectFolder(aNone)) === bNone, 'B holds the chat', 30_000);
+    await W.stop('alice');
+    await W.until(async () => !(await B.svc.devicesOnline()).includes(A.svc.status().deviceId), 'B sees A off', 120_000);
+    fs.rmSync(bNone, { recursive: true, force: true });
+    bindMoveHost({
+      hasSession: () => false, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
+      endSession: async () => ({ windowId: 7 }), canStart: async () => null, signInRefusal: async () => null,
+      startSession: async () => true,
+    } satisfies MoveHostApp);
+    // the answer is what the window then resumes: this device's folder, with its file where that resume looks
+    const r = await W.during(new MeshDevicesUi(B.svc).continueHere({ chatId: CHAT }), 'Continue here answers');
+    expect(r).toMatchObject({ ok: true, sessionId: SESSION, resume: { projectPath: bNone, projectSlug: ccProjectSlug(bNone) } });
+    expect(fs.existsSync(path.join(B.claudeDir, ccProjectSlug(bNone), `${SESSION}.jsonl`))).toBe(true);
+  });
 });
