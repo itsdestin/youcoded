@@ -87,6 +87,18 @@ describe('when side files are asked for', () => {
     expect((await A.fetchSideFiles(NATIVE_CHAT, B_HEX)).ok).toBe(true);
   }, 60_000);
 
+  it('a move does not wait behind an attached-files fetch whose computer never answers', async () => {
+    const C_HEX = 'c'.repeat(32);
+    const w = world(); const slow = { askWaitMs: 5_000, askTries: 3, pieceWaitMs: 100, pieceTries: 2 };
+    const B = w.device(B_HEX, w.b, { client: slow }); const c = home(); claudeChat(c); w.device(C_HEX, c);
+    let asked = 0; w.l.ends.set(A_HEX, () => { asked++; });                  // on, and silent
+    void B.fetchAttached(CC_CHAT);
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    const t0 = Date.now();
+    expect((await B.fetchSideFiles(CC_CHAT, C_HEX)).ok).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(4_000);
+  }, 60_000);
+
   it('a move goes on without the files when the old computer is off, and they arrive later without touching newer ones', async () => {
     const w = world(); const B = w.device(B_HEX, w.b);
     w.l.off.add(A_HEX); w.chats[0].host = B_HEX;                        // the chat was continued here
