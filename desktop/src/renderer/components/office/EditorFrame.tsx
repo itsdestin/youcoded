@@ -424,6 +424,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
    *  dirty makes a save already under way follow up, since its bytes may predate the newest typing. */
   const handOver = async (): Promise<boolean> => {
     const s = save.current;
+    post({ type: 'yc:office-finish-typing' }); // a phone's autosave leaves a half-typed cell open (office-phone-page.ts)
     if (keptRef.current) {
       // Kept after a restore: take the bytes and answer its save_file here; nothing reaches disk.
       s.requestSeq += 1;

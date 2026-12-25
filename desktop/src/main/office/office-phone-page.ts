@@ -1,9 +1,13 @@
-// What a phone's editor page runs before the editor: it finishes a half-typed cell before a save is judged, gives slides the
+// What a phone's editor page runs before the editor: it finishes a half-typed cell when the person saves, gives slides the
 // whole screen, and carries out YouCoded's own formatting bar (components/office/PhoneFormatBar.tsx).
 export const PHONE_SCRIPT = `(function(){
   function find(w){ try { var a=(w.Asc&&w.Asc.editor)||w.editor; if(a&&a.asc_registerCallback) return a; for(var i=0;i<w.frames.length;i++){var r=find(w.frames[i]); if(r) return r;} } catch(e){} return null; }
-  window.addEventListener('message',function(e){ var t=e.data&&e.data.type; if(e.source!==window.parent||(t!=='yc:office-journal'&&t!=='yc:office-save')) return;
-    var a=find(window); if(a&&a.asc_closeCellEditor) try{a.asc_closeCellEditor();}catch(x){} });
+  /* Save and Save a copy first ask for a half-typed cell to be finished. An autosave is office-save alone: the
+     editor would close the cell being typed in, and the next letter would replace what it holds. */
+  window.addEventListener('message',function(e){ var t=e.data&&e.data.type; if(e.source!==window.parent||!/^yc:office-(journal|save|finish-typing)$/.test(t)) return;
+    var a=find(window); if(!a||!a.asc_closeCellEditor) return;
+    if(t!=='yc:office-save') try{a.asc_closeCellEditor();}catch(x){}
+    else if(a.wb&&a.wb.isCellEditMode){ a.asc_closeCellEditor=function(){ return true; }; setTimeout(function(){ delete a.asc_closeCellEditor; },0); } });
   /* A laptop or tablet keeps the editor as the computer shows it. */
   if(!/[?&]phone=1/.test(location.search)) return;
   /* Documents: YouCoded's own formatting bar. sdkjs reports what is under the caret through callbacks. */

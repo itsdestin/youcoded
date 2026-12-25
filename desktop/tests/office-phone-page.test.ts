@@ -34,3 +34,33 @@ describe('PHONE_SCRIPT, a double tap on a cell', () => {
     expect(pressed).not.toHaveBeenCalled();
   });
 });
+
+describe('PHONE_SCRIPT, a cell being typed in', () => {
+  const say = (type: string) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { type } }));
+  function sheet() {
+    const closed = vi.fn(() => true);
+    class Api { wb = { isCellEditMode: true }; asc_registerCallback() {} asc_closeCellEditor() { return closed(); } }
+    const api = new Api();
+    window.history.replaceState(null, '', '/');
+    Object.assign(window, { Asc: { editor: api } });
+    new Function(PHONE_SCRIPT)();
+    // The editor closes the cell itself on every save (sdkjs asc_Save), in the same message.
+    window.addEventListener('message', (e) => { if (e.data.type === 'yc:office-save') api.asc_closeCellEditor(); }, { once: true });
+    return { api, closed };
+  }
+
+  it('stays open through an autosave, and can be closed again afterwards', async () => {
+    const { api, closed } = sheet();
+    say('yc:office-save');
+    expect(closed).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 5));
+    api.asc_closeCellEditor();
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['yc:office-journal', 'yc:office-finish-typing'])('is finished by %s', (type) => {
+    const { closed } = sheet();
+    say(type);
+    expect(closed).toHaveBeenCalled();
+  });
+});
