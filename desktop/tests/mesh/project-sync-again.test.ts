@@ -153,7 +153,9 @@ describe('a stopped project synced again', () => {
     expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: '' }]);
     const early = vi.spyOn(A.svc as unknown as { now(): number }, 'now').mockReturnValue(0);
     expect(A.svc.waitingProjects()).toEqual([]);
+    expect(A.svc.whoIsOn()).toBe('starting');
     early.mockRestore();
+    expect(A.svc.whoIsOn()).toBe('unknown');
     A.carrier.setOnline(true);
     expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: 'B' }]);
     spy.mockRestore();

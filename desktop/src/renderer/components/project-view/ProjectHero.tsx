@@ -2,12 +2,12 @@
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
 import { SyncProblemMark } from '../mesh/SyncProblems';
-import { copyWords } from '../mesh/mesh-words';
 import { announce, announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
 import { getCapabilities } from '../../platform';
-import { ONLY_HERE, type SyncDot } from '../sync-dot-state';
+import { ONLY_HERE, waitingSentence, type SyncDot } from '../sync-dot-state';
+import { useReach } from '../mesh/reach';
 
 // Computed live in ProjectView, not the stored stats.artifactCount.
 interface HeroStats {
@@ -199,6 +199,7 @@ export function ProjectHero({
 
   // Stop syncing asks first: it detaches every device and keeps local copies.
   const [confirmingStop, setConfirmingStop] = useState(false);
+  useReach(); // the waiting sentence is drawn again when the network comes or goes
   useEffect(() => { setConfirmingStop(false); }, [project.path]);
   const commitStop = async () => {
     setConfirmingStop(false);
@@ -251,7 +252,7 @@ export function ProjectHero({
           },
         }
     : sync.waitingFor != null
-      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: sync.waitingFor ? copyWords.waitingDetail(sync.waitingFor) : '', onStop } }
+      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: waitingSentence(sync.waitingFor), onStop } }
     // Same words as the project switcher's chip.
     : sync.stopped
       ? { short: 'Not synced', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }

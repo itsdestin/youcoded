@@ -11,8 +11,8 @@ import type { NewSessionFormState } from '../NewSessionForm';
 import { NO_FOLDER_CWD } from '../../../shared/no-folder';
 import { deviceNoun } from '../../platform';
 import { MonitorIcon, PhoneIcon } from './MonitorIcon';
-import { deviceLabel, failureWords } from './mesh-words';
-import { useNoConnection } from './no-connection';
+import { deviceLabel, failureWords, watchWords } from './mesh-words';
+import { useReach } from './reach';
 
 const HERE = '';
 /** How long one press keeps trying while the other device is briefly busy or connecting. */
@@ -170,7 +170,7 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   }, [device]);
 
   const { setAway } = form;
-  const noConnection = useNoConnection();
+  const reach = useReach();
   const ready = !!wish;
   const skips = !!wish && wish.mode === 'bypass';
   useEffect(() => {
@@ -181,7 +181,7 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
   const icon = (phone: boolean) => <span className="flex w-3 h-3 shrink-0">{phone ? <PhoneIcon /> : <MonitorIcon />}</span>;
   const options = [
     { value: HERE, label: `This ${deviceNoun()}`, icon: icon(deviceNoun() === 'phone') },
-    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online && !noConnection }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') })),
+    ...others.map((d) => ({ value: d.id, label: deviceLabel({ name: d.name, isThis: false, offline: !d.online && reach === 'known' }), disabled: !d.online && d.id !== device, icon: icon(d.platform === 'android') })),
   ];
   const offer = state.kind === 'ok' ? state.offer : null;
   const usable = (kind: MeshNewChatWish['kind']) => !!offer?.kinds.some((k) => k.kind === kind && !k.refusal);
@@ -191,6 +191,8 @@ export default function RunsOn({ form, children }: { form: NewSessionFormState; 
       {others.length ? (
         <div>
           <label className="text-xs font-medium text-fg-muted mb-1 block">Runs on</label>
+          {/* above the list: the open list would cover a line under it */}
+          {reach === 'offline' && others.some((d) => !d.online) && <p className="text-2xs text-fg-muted mb-1">{watchWords.offlineHere}</p>}
           <Select size="sm" className="w-full" aria-label="Runs on" options={options} value={device} onChange={pick} disabled={busy} escapeHost />
         </div>
       ) : null}

@@ -213,8 +213,10 @@ export function createMeshMock(variant: string | null): MeshBridge {
   const bigRow = (state: MeshProjectFile['state'], done = 0): MeshProjectFile => ({ path: new URLSearchParams(search).get('bigpath') ?? 'survey-scans.pdf', size: 48_000_000, state, done, hasOld: big === 'newer', ...(state === 'cant-now' ? { from: 'Desktop' } : {}), ...(state === 'no-room' ? { need: 28_000_000, free: 20_000_000 } : {}) });
   let bigNow = big ? bigRow(({ get: 'not-here', coming: 'downloading', newer: 'downloading', waiting: 'cant-now', full: 'no-room' } as const)[big as 'get'] ?? 'not-here', big === 'coming' || big === 'newer' ? 30_000_000 : 0) : null;
   let pending = noticesFor(variant);
+  // `?reach=unknown` = this device cannot tell who is on (with `?network=offline` it has no network; without, the server is not answering)
+  const unknown = new URLSearchParams(search).get('reach') === 'unknown';
   return {
-    state: async () => s,
+    state: async () => (unknown ? { ...s, whoIsOn: 'unknown' as const, devices: (s.devices ?? []).map((d) => (d.isThis ? d : { ...d, online: false, path: 'offline' as const, lastSeenMs: d.lastSeenMs ?? NOW - 40 * 60_000 })) } : s),
     watchedFiles: async () => ({ ok: false as const }),
     // the look-only terminal of a watched chat (`?mesh=watch`; `&watchTerm=fit` shows the phone's other width)
     watchTerminal: async (req) => ({ ok: true as const, rev: 1, ...(req.on && req.since !== 1 ? { screen: watchedScreen() } : {}) }),

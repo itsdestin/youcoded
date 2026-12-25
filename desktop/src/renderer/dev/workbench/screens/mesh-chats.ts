@@ -36,6 +36,9 @@ const LIST: readonly ScreenEntry[] = [
   // the popup after Resume session, for a device that is off, and for a chat only an off device holds (opened by the practice build; tests/mesh-chats-resume.test.tsx and the journey click it for real)
   T('chat/resume/mesh-offline', { viewport: DESK }),
   T('chat/resume/mesh-offline#phone', { viewport: PHONE, mark: 'chat/resume/mesh-offline' }),
+  T('chat/resume/mesh-offline#nonet', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown', network: 'offline' } }),
+  T('chat/resume/mesh-offline#nonet-phone', { viewport: PHONE, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown', network: 'offline' } }),
+  T('chat/resume/mesh-offline#noserver', { viewport: DESK, mark: 'chat/resume/mesh-offline', params: { ...params(), reach: 'unknown' } }),
   T('chat/resume/mesh-away', { viewport: DESK }),
   T('chat/resume/mesh-away#phone', { viewport: PHONE, mark: 'chat/resume/mesh-away' }),
   // a chat only an off device holds: the middle says it is not here yet; a chat arriving: the line with the bar and the real numbers

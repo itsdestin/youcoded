@@ -110,7 +110,7 @@ export function createSyncMocks(ctx: MockContext) {
       // `waiting`: the other device is off and this one is waiting for it to join
       if (syncSwitch === 'waiting') {
         const held = st.spaces.find((x: { id: string }) => x.id === 'project:youcoded');
-        return { ...st, enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }], waiting: [{ folder: held!.root, device: 'Laptop' }] };
+        return { ...st, enabled: false, recentEvents: [], spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), mesh: [{ ...held, remote: null, lastSyncAt: null, mesh: true }], waiting: [{ folder: held!.root, device: new URLSearchParams(location.search).get('reach') === 'unknown' ? '' : 'Laptop' }] };
       }
       // one project's other states, on the project shown first
       if (syncSwitch === 'notsynced') return { ...st, spaces: st.spaces.filter((x: { id: string }) => x.id !== 'project:youcoded'), recentEvents: events };

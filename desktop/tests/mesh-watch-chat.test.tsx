@@ -15,6 +15,7 @@ import { MeshWatchStripGate, forgetMeshAnswer } from '../src/renderer/components
 import { applyWatchState, resetWatchStates } from '../src/renderer/state/watch-state';
 import { noteNotSent, resetNotSent } from '../src/renderer/state/watch-not-sent';
 import { noteEnded, noteStarted } from '../src/renderer/state/chat-draft';
+import { resetReach } from '../src/renderer/components/mesh/reach';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import type { MeshContinueResult, MeshDeviceRow, MeshState } from '../src/shared/mesh-devices-types';
 
@@ -40,7 +41,7 @@ const statusData = { usage: null, updateStatus: null, announcement: null, contex
 const watch = (state: string, hostDevice = 'phone') => act(() => { applyWatchState({ sessionId: SID, hostDevice, version: 'ab12', state }); });
 
 beforeEach(() => {
-  forgetMeshAnswer(); resetWatchStates(); resetNotSent(); asked.length = 0; resumeRequests.length = 0; resumeStarts = true; window.addEventListener('youcoded:resume-here', onResumeRequest);
+  forgetMeshAnswer(); resetReach(); resetWatchStates(); resetNotSent(); asked.length = 0; resumeRequests.length = 0; resumeStarts = true; window.addEventListener('youcoded:resume-here', onResumeRequest);
   mesh = on([DESKTOP, PHONE, LAPTOP]);
   moveFacts = async () => ({ ok: true, facts: { chatId: 'c1', targetName: 'Desktop', chatIsHere: false, projectNotShared: false, targetRefuses: null, replyRunning: false, runtime: 'claude-code' } });
   continueHere = async (v) => { asked.push(v); return placed; };
@@ -288,5 +289,43 @@ describe('with the Mesh off nothing new is loaded eagerly', () => {
     expect(gate).toMatch(/lazy\(\(\) => import\('\.\/WatchChat'\)/);
     expect(gate).not.toMatch(/^import .*WatchChat/m);
     for (const f of ['components/StatusBar.tsx', 'components/InputBar.tsx', 'App.tsx']) expect(src(f), f).not.toMatch(/mesh\/WatchChat|MonitorIcon|DevicesViews/);
+  });
+});
+
+// Nothing may call a device off while this device cannot tell: no network (the system's own word), a server that does not answer, or the first moments after launch.
+describe('when this device cannot tell who is on', () => {
+  const strip = () => render(<MeshWatchStripGate sessionId={SID} />);
+  const bar = () => render(<StatusBar statusData={statusData} provider="claude" sessionId={SID} model={{ kind: 'native', modelId: 'm1', label: 'Model One' } as never} />);
+  const HERE = 'This device is offline right now.';
+  const noNetwork = () => vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('no network: the bar above the box names this device, not the other one', async () => {
+    noNetwork(); mesh = on([DESKTOP, LAPTOP], { whoIsOn: 'unknown' });
+    watch('host-offline', 'laptop'); strip();
+    expect(await screen.findByText(HERE)).toBeInTheDocument();
+    expect(screen.queryByText('Laptop is offline.')).toBeNull();
+  });
+  it('server not answering: only "Waiting", and this device is not blamed', async () => {
+    mesh = on([DESKTOP, LAPTOP], { whoIsOn: 'unknown' });
+    watch('host-offline', 'laptop'); strip();
+    expect(await screen.findByText('Waiting')).toBeInTheDocument();
+    expect(screen.queryByText(HERE)).toBeNull();
+    expect(screen.queryByText('Laptop is offline.')).toBeNull();
+  });
+  it('just after launch: nothing is said', async () => {
+    mesh = on([DESKTOP, LAPTOP], { whoIsOn: 'starting' });
+    watch('host-offline', 'laptop'); strip();
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByText(/offline|Waiting/)).toBeNull();
+  });
+  it('no network: the device menu drops "(offline)" and says why once, under the list title', async () => {
+    noNetwork(); mesh = on([DESKTOP, PHONE, LAPTOP], { whoIsOn: 'unknown' });
+    bar();
+    fireEvent.click((await screen.findByText('This computer')).closest('[data-device-chip]')!);
+    const menu = await screen.findByRole('menu');
+    expect(await within(menu).findByText(HERE)).toBeInTheDocument();
+    expect(within(menu).queryByText(/\(offline\)/)).toBeNull();
+    expect(within(menu).getAllByText(HERE)).toHaveLength(1);
   });
 });

@@ -202,13 +202,14 @@ export class MeshDevicesUi {
     const inSet = svc.inSet() && !svc.removedHere();
     const online = new Set(inSet ? await svc.devicesOnline() : []);
     const unusable: Set<string> = new Set([...(svc.unusableDevices?.() ?? []), ...(svc.newerDevices?.() ?? [])]);
+    const who = svc.whoIsOn();
     const rows = this.rows(online).rows.map((r): MeshDeviceRow => (unusable.has(r.id) && !r.isThis ? { ...r, updateNeeded: true } : r));
     return {
       on: true, inSet, relay: st.relay,
       // WHY cleared here: a successful pairing is what ends "pair again" (key-loss.ts); the first state read that finds the device in a set drops the flag and the marker
       ...(inSet ? (clearNeedsRepairIfPaired(), {}) : needsRepairNow() ? { needsRepair: true } : {}),
-      devices: inSet ? (svc.knowsWhoIsOn() ? rows : rows.map(({ unreachableMs: _unknown, ...r }): MeshDeviceRow => r)) : [],
-      ...(inSet && !svc.knowsWhoIsOn() ? { noConnection: true as const } : {}),
+      devices: inSet ? (who === 'known' ? rows : rows.map(({ unreachableMs: _unknown, ...r }): MeshDeviceRow => r)) : [],
+      ...(inSet && who !== 'known' ? { whoIsOn: who } : {}),
       // WHY behind the same gate as the 30-day offer: at start-up nobody has been heard yet, and a device that is about to hear them must not be told to pair again
       ...(inSet && svc.disconnectedTooLong() && this.offerGateOpen() ? { pairAgain: 'away' as const } : {}),
       ...(inSet ? { cloudCaching: await svc.cloudCaching() } : {}),

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RunsOn, { fitTo } from '../src/renderer/components/mesh/RunsOn';
 import { useNewSessionForm } from '../src/renderer/components/NewSessionForm';
+import { resetReach } from '../src/renderer/components/mesh/reach';
 
 const offer = {
   projects: [{ path: '/home/sam/garden', name: 'garden' }, { path: '/home/sam/recipes', name: 'recipes' }],
@@ -18,6 +19,7 @@ const local = vi.fn();
 const started = vi.fn();
 
 beforeEach(() => {
+  resetReach();
   devices = [row('me', 'Desk', { isThis: true }), row('lap', 'Laptop'), row('old', 'Attic', { online: false })];
   mesh = {
     state: vi.fn(async () => ({ on: true, inSet: true, devices })),
@@ -124,5 +126,17 @@ describe('Runs on', () => {
   it('keeps the picked project when that device has one of the same name', () => {
     expect(fitTo(offer, 'recipes', { runtime: 'claude', alias: 'opus' })).toEqual({ project: '/home/sam/recipes', choice: { runtime: 'claude', alias: 'opus' } });
     expect(fitTo(offer, 'nowhere', { runtime: 'antigravity' })).toEqual({ project: '/home/sam/garden', choice: { runtime: 'claude', alias: 'sonnet' } });
+  });
+});
+
+describe('Runs on with no network', () => {
+  it('says once why a greyed device cannot be picked, and calls no device offline', async () => {
+    vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    mesh.state.mockResolvedValue({ on: true, inSet: true, devices, whoIsOn: 'unknown' });
+    await mount();
+    expect(screen.getByText('This device is offline right now.')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Runs on' })); });
+    expect(screen.getByRole('option', { name: 'Attic' }).getAttribute('aria-disabled')).toBe('true');
+    vi.restoreAllMocks();
   });
 });
