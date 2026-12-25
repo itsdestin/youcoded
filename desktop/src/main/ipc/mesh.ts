@@ -10,11 +10,12 @@ import type { MeshWatchTerminalResult } from '../../shared/mesh-watch-types';
 import { IPC } from '../../shared/backend-contract';
 import { activeMeshUi, meshOffState, setMeshPushSink } from '../mesh/active';
 import type { MeshDevicesUi } from '../mesh/devices-ui';
+import type { MeshChatFact } from '../../shared/mesh-devices-types';
 import fs from 'fs';
 import path from 'path';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
-import { remoteChats } from '../mesh-remote-chats';
+import { PHONE_VIEW, remoteChats } from '../mesh-remote-chats';
 import { MAX_UPLOAD_BYTES } from '../upload-store';
 import { originalFileName } from '../../shared/upload-name';
 import type { MeshUploadResult, MeshWatchCallResult } from '../../shared/mesh-watch-types';
@@ -29,6 +30,19 @@ const moveReq = (r: { chatId?: unknown; version?: unknown; sessionId?: unknown; 
 const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { reason: 'off' } };
 /** Run `fn` on the service's screen layer, or answer `off` when the Mesh is not running. */
 const live = <T, O>(fn: (ui: MeshDevicesUi) => T | Promise<T>, off: O): T | O | Promise<T> => { const ui = activeMeshUi(); return ui ? fn(ui) : off; };
+
+// THE ONE EXCEPTION for a visiting browser (Destin: "i want full parity"): the bar over a chat that did not start here. On a computer with no window of its own, a visitor's tabs include the
+// watched copy of such a chat, so it may read that one chat's record and press its two buttons, "Try again" and "Send back". Nothing else: never the list, another chat, or another device.
+/** The record, only for a chat the visitor has open as a watched tab and that did not start here. */
+async function stuckForVisit(chatId: unknown): Promise<MeshChatFact | null> {
+  const ui = activeMeshUi();
+  if (!ui || typeof chatId !== 'string' || !remoteChats()?.infosFor(PHONE_VIEW).some((s) => s.chatId === chatId)) return null;
+  return (await ui.chatFacts(chatId))?.find((f) => f.chatId === chatId && f.startFailed) ?? null;
+}
+/** Exactly what every other refused call answers, so a screen of any version treats it as it always has. */
+const refused = (name: string) => ({ ok: false, error: `This feature isn't available over remote access yet (${name}).`, unsupported: true });
+/** Chats a visitor pressed "Try again" on: the window then asks whether the program came up, after the record's tab may have gone. */
+const visitorTried = new Set<string>();
 
 export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_STATE, kind: 'handle', remoteAllowed: false, handler: (_p, ctx) => { setMeshPushSink(ctx.desktop?.sendToWindows); return live((ui) => ui.state(), meshOffState()); } }),
@@ -46,7 +60,15 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_UNSENT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.unsent({ version: String(req?.version ?? ''), ...(typeof req?.drop === 'string' ? { drop: req.drop } : {}) }), []) }),
   defineChannel({ name: IPC.MESH_DELETE_SECOND_VERSION, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.deleteSecondVersion(String(req?.chatId ?? ''), String(req?.version ?? '')), OFF) }),
   defineChannel({ name: IPC.MESH_RESUME_SECOND_VERSION, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.resumeSecondVersion(String(req?.chatId ?? ''), String(req?.version ?? ''), { model: req?.model, binding: req?.binding }), OFF) }),
-  defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.continueHere({ chatId: typeof req?.chatId === 'string' ? req.chatId : undefined, version: typeof req?.version === 'string' ? req.version : undefined, ...(req?.talkOnly === true ? { talkOnly: true } : {}), ...(req?.restricted === true ? { restricted: true } : {}), ...(typeof req?.startedSession === 'string' ? { startedSession: req.startedSession } : {}), ...(picked(req?.binding) ? { binding: picked(req?.binding) } : {}), ...(typeof req?.model === 'string' ? { model: req.model } : {}), ...pressOf(req) }), OFF) }),
+  defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle',
+    remoteGuard: async (req) => {
+      const chat = typeof req?.chatId === 'string' ? req.chatId : '';
+      if (typeof req?.startedSession === 'string' && visitorTried.has(chat)) return undefined;
+      if (!(await stuckForVisit(chat))) return refused(IPC.MESH_CONTINUE_HERE);
+      visitorTried.add(chat); return undefined;
+    },
+    remotePayload: (req) => ({ chatId: req.chatId, ...(typeof req.startedSession === 'string' ? { startedSession: req.startedSession } : {}) }),
+    handler: (req) => live((ui) => ui.continueHere({ chatId: typeof req?.chatId === 'string' ? req.chatId : undefined, version: typeof req?.version === 'string' ? req.version : undefined, ...(req?.talkOnly === true ? { talkOnly: true } : {}), ...(req?.restricted === true ? { restricted: true } : {}), ...(typeof req?.startedSession === 'string' ? { startedSession: req.startedSession } : {}), ...(picked(req?.binding) ? { binding: picked(req?.binding) } : {}), ...(typeof req?.model === 'string' ? { model: req.model } : {}), ...pressOf(req) }), OFF) }),
   // "Copy this chat's project to this device": window-only like the rest (a visiting browser or phone is refused). The progress / done / failed event (IPC.MESH_FETCH_PROJECT_EVENT) has no entry here, like every main -> window event.
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => { const c = typeof req?.chatId === 'string' ? req.chatId : ''; const v = typeof req?.version === 'string' ? req.version : undefined; if (typeof req?.to === 'string') return ui.fetchProjectFacts(c, v, req.to); return v === undefined ? ui.fetchProjectFacts(c) : ui.fetchProjectFacts(c, v); }, OFF) }),
   // Sync problems (owner deck project-copy-3 Q-1): window-only; the change push (IPC.MESH_SYNC_PROBLEMS_CHANGED) has no entry here, like every main -> window event.
@@ -71,7 +93,11 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_CANCEL, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.cancelFetchProject(typeof req?.job === 'string' ? req.job : ''), { ok: false }) }),
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
-  defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
+  defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle',
+    // "Send back" only: to the computer it came from, never one the visitor names
+    remoteGuard: async (req) => { const from = (await stuckForVisit(req?.chatId))?.startFailed?.from; return from && req?.to === from.id ? undefined : refused(IPC.MESH_MOVE_CHAT); },
+    remotePayload: (req) => ({ chatId: req.chatId, to: req.to }),
+    handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_CANCEL_MOVE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.cancelMove({ ...moveReq(req), ...(req?.look === true ? { look: true } : {}) }), OFF) }),
   // A new chat that runs on another device. Window-only like the rest; what arrives is checked again here and by the other device (mesh/watch/policy.ts).
   defineChannel({ name: IPC.MESH_NEW_CHAT_OFFER, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.newChatOffer(String(req?.device ?? '')), { ok: false as const, reason: 'off' as const }) }),
@@ -109,7 +135,10 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_BATTERY_ASK_SHOWN_SET, kind: 'handle', remoteAllowed: false, handler: async ({ shown }) => { await (await import('../mesh/battery')).writeBatteryAskShown((await import('electron')).app.getPath('userData'), shown !== false); return { ok: true }; } }),
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
   // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.
-  defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async (req) => (await live((ui) => ui.chatFacts(typeof req?.chatId === 'string' ? req.chatId : undefined), null)) ?? [] }),
+  defineChannel({ name: IPC.MESH_CHATS, kind: 'handle',
+    remoteGuard: async (req) => ((await stuckForVisit(req?.chatId)) ? undefined : refused(IPC.MESH_CHATS)),
+    remoteReply: (facts) => (facts as MeshChatFact[]).map((f) => ({ chatId: f.chatId, startFailed: f.startFailed })),
+    handler: async (req) => (await live((ui) => ui.chatFacts(typeof req?.chatId === 'string' ? req.chatId : undefined), null)) ?? [] }),
   defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId, look }, ctx) => live(async (ui) => {
     const r = await ui.openChat(String(chatId ?? ''), ctx.sender?.id, undefined, undefined, look === true);
     // WHY an INFO line (live bug: a window was left empty after a move and nothing said why): the named result, no chat words

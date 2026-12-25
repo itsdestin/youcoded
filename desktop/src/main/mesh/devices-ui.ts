@@ -5,7 +5,7 @@
 // method (openPairingViaRelay, hostPairingDecide, joinWithCode, joinDecide, removeDevice) and reports what came back.
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
-// the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+// the last preview for that device showed, and that ipc/mesh.ts refuses a visiting browser all but the bar over a chat that did not start here.
 import { randomBytes } from 'crypto';
 import { wordsDoneFlag } from './waiting-words';
 import { newChatWish } from './watch/policy';
