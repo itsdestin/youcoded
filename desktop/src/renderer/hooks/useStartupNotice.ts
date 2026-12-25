@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isAndroid } from '../platform';
 import { clearChatNotice } from '../state/chat-notice-store';
-import { useFirstMessagePending } from '../state/past-chat-reader';
+import { useStartingPresses } from '../state/past-chat-reader';
 import { raiseNotice } from '../state/raise-notice';
 import { useUnreadableStartupDialog } from '../state/startup-dialog-store';
 import { STARTUP_QUESTION, STARTUP_SLOW, STARTUP_OFFLINE } from '../utils/notice-words';
@@ -10,7 +10,7 @@ import { onBufferReady } from './terminal-registry';
 /** Terminal SILENCE before the slow notice (a working start keeps drawing). A cold Node start on a slow phone can be
  *  silent for several seconds. */
 export const START_SLOW_MS = 6000;
-export const START_SLOW_ANDROID_MS = 15000;
+const START_SLOW_ANDROID_MS = 15000;
 const KEY = 'startup';
 
 /**
@@ -45,7 +45,7 @@ export function useStartupNotice(sessionId: string | null, openTerminal: (sessio
   }, [slow]);
 
   // Sending puts a chat's notice away; a message sent now only waits, so the reason is still true and comes back.
-  const waiting = useFirstMessagePending(sessionId ?? '');
+  const presses = useStartingPresses();
   const open = useRef(openTerminal);
   open.current = openTerminal;
   const heading = unreadable?.heading;
@@ -57,5 +57,5 @@ export function useStartupNotice(sessionId: string | null, openTerminal: (sessio
       actions: [{ label: asking ? 'Answer in terminal view' : 'Check terminal view', primary: true, onClick: () => open.current(sessionId) }],
     });
     return () => clearChatNotice(sessionId, KEY);
-  }, [sessionId, asking, heading, slow, offline, waiting]);
+  }, [sessionId, asking, heading, slow, offline, presses]);
 }

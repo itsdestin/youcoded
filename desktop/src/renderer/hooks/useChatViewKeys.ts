@@ -67,7 +67,10 @@ export function useChatViewKeys({ sessionId, sessions, registry, currentViewMode
       switch (s.provider) {
         case 'native': window.claude.native.interrupt(s.activeSessionId); return;
         // Claude: the CLI's native Escape, which also cancels a running tool.
-        case 'claude': case undefined: stopClaudeTurn(s.activeSessionId); return;
+        case 'claude': case undefined:
+          // Before it has started there is no turn to stop, and Escape would decline a startup question.
+          if (registry.get().started.has(s.activeSessionId)) stopClaudeTurn(s.activeSessionId);
+          return;
         case 'shell': return; // the terminal view already forwards Escape to the shell itself
         // The Stop button's own function (agy is slow to act); nothing when idle.
         case 'antigravity': {

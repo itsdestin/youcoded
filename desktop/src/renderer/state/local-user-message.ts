@@ -21,8 +21,10 @@ export function localUserMessage(session: SessionChatState, action: LocalUserAct
   }
   // A queue send that falls back to the terminal path announces the same send again.
   if (action.sendId && session.timeline.some(e => e.kind === 'user' && e.sendId === action.sendId && !e.sendRefused)) {
-    // A noTurn bubble gets its turn when the real send arrives.
-    return action.type === 'USER_PROMPT' && !action.noTurn && !session.isThinking ? { ...session, isThinking: true } : session;
+    // A noTurn bubble gets its turn when the real send arrives, and its time: stale-sends.ts counts from the send.
+    if (action.type !== 'USER_PROMPT' || action.noTurn || session.isThinking) return session;
+    return { ...session, isThinking: true, timeline: session.timeline.map((e) => (e.kind === 'user' && e.sendId === action.sendId && e.pending
+      ? { ...e, message: { ...e.message, timestamp: action.timestamp } } : e)) };
   }
   // noTurn: nothing is running yet.
   if (action.type === 'USER_PROMPT' && action.noTurn) {

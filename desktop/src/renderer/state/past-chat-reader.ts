@@ -87,9 +87,17 @@ export function claimFirstMessage(conversationId: string, tabId: string): void {
   tabListeners.forEach((l) => l());
 }
 
+// Counts presses that a starting chat held or refused: each one put its notice away (hooks/useStartupNotice.ts).
+let startingPresses = 0;
+export function noteStartingPress(): void { startingPresses += 1; tabListeners.forEach((l) => l()); }
+export function useStartingPresses(): number {
+  return useSyncExternalStore((l) => { tabListeners.add(l); return () => { tabListeners.delete(l); }; }, () => startingPresses, () => 0);
+}
+
 /** A chat that is open but still starting: its first Send waits here until it is ready. One at a time: false when one is
  *  already waiting. */
 export function holdForStartingChat(tabId: string, conversationId: string, message: HeldMessage): boolean {
+  noteStartingPress();
   if (byTab.has(tabId)) return false;
   holdFirstMessage(conversationId, message);
   claimFirstMessage(conversationId, tabId);

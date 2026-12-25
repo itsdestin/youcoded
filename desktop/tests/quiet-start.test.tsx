@@ -18,7 +18,7 @@ vi.mock('../src/renderer/components/TerminalView', async (importOriginal) => {
 });
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
-import { resetHeldMessages } from '../src/renderer/state/past-chat-reader';
+import { peekFirstMessage, resetHeldMessages } from '../src/renderer/state/past-chat-reader';
 import { setUnreadableStartupDialog } from '../src/renderer/state/startup-dialog-store';
 import { START_SLOW_MS } from '../src/renderer/hooks/useStartupNotice';
 
@@ -28,6 +28,7 @@ beforeAll(async () => { await import('../src/renderer/App'); }, 120_000);
 describe('a chat whose assistant is still starting (whole app)', () => {
   let app: BusyApp;
   let id = '';
+  let lost: (p: { sessionId: string; draftMoved: boolean }) => void = () => {};
   const box = () => document.querySelector<HTMLTextAreaElement>('#root textarea.input-bar-textarea')!;
   const text = () => document.getElementById('root')!.textContent ?? '';
   const bubbles = (words: string) => [...document.querySelectorAll('#root .chat-pane')].map((p) => (p.textContent ?? '').split(words).length - 1).reduce((a, b) => a + b, 0);
@@ -49,7 +50,8 @@ describe('a chat whose assistant is still starting (whole app)', () => {
       // No host queue: the terminal is the only way out, so every write is seen.
       // The whole namespace is replaced: one member cannot be written through the shim's proxy.
       beforeMount: (claude) => {
-        const { session } = claude;
+        const { session, detach } = claude;
+        claude.detach = new Proxy({}, { get: (_t, k: string) => (k === 'onOwnershipLost' ? (cb: typeof lost) => { lost = cb; return () => {}; } : detach[k]) });
         claude.session = new Proxy({}, { get: (_t, k: string) => (k === 'queue' || k === 'control' ? undefined : k === 'sendInput' ? sendInput : session[k]) });
       },
     });
@@ -103,8 +105,47 @@ describe('a chat whose assistant is still starting (whole app)', () => {
     await send('waiting with a question up');
     expect(text()).toContain('Answer in terminal view');
     expect(typed()).toEqual([]);
+    await send('and a second one'); // refused, which also puts the notice away
+    expect(text()).toContain('Answer in terminal view');
     await started();
     expect(text()).not.toContain('Answer in terminal view');
+  });
+
+  it('never calls a waiting message "not sure this was sent", also right after a long wait ends', async () => {
+    await send('patient words');
+    await app.wait(45_000);
+    expect(text()).not.toContain('Not sure this was sent');
+    await started();
+    await app.wait(8_000);
+    expect(typed().filter((t) => t.includes('patient words'))).toHaveLength(1);
+    expect(text()).not.toContain('Not sure this was sent');
+  });
+
+  it('Escape in the chat types nothing: it would decline a startup question', async () => {
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(typed()).toEqual([]);
+    await started();
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); });
+    expect(typed()).toEqual(['\x1b']);
+  });
+
+  it('a command picked from the "/" list waits too', async () => {
+    await act(async () => { fireEvent.change(box(), { target: { value: '/compact' } }); });
+    await app.wait(200);
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+    await app.wait(300);
+    expect(typed()).toEqual([]);
+    expect(bubbles('/compact')).toBe(1);
+    await started();
+    await app.wait(500);
+    expect(typed().filter((t) => t.includes('/compact'))).toHaveLength(1);
+  });
+
+  it('a chat moved to another window takes its waiting message along and leaves none here', async () => {
+    await send('come with me');
+    expect((window as any).__youcodedMovingDraft(id).text).toBe('come with me');
+    await act(async () => { lost({ sessionId: id, draftMoved: true }); });
+    expect(peekFirstMessage(id)).toBeUndefined();
   });
 
   it('mentions a slow start only after silence', async () => {

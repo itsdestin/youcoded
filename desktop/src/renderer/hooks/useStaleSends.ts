@@ -2,6 +2,7 @@
 // A poll, not a timer per send, so reloaded and refilled bubbles are seen too.
 import { useEffect } from 'react';
 import { useChatDispatch, useChatStore } from '../state/chat-context';
+import { peekFirstMessage } from '../state/past-chat-reader';
 import { dueStaleSends } from '../state/stale-sends';
 
 const CHECK_EVERY_MS = 5_000;
@@ -20,7 +21,7 @@ export function useStaleSends(): void {
       const now = Date.now();
       if (now - shownAt < SHOWN_GRACE_MS) return;
       for (const [sessionId, session] of store.getState()) {
-        const messageIds = dueStaleSends(session.timeline, now);
+        const messageIds = dueStaleSends(session.timeline, now, peekFirstMessage(sessionId)?.sendId);
         if (messageIds.length) dispatch({ type: 'SENDS_STALE', sessionId, messageIds, now });
       }
     };

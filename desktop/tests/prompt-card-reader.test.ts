@@ -206,3 +206,14 @@ describe('PromptCardReader', () => {
     expect(h.deps.show).toHaveBeenCalledTimes(1);
   });
 });
+
+it('a question caught half redrawn when its card was due still gets the card, though nothing more is drawn', () => {
+  const { r, deps, st, advance } = setup();
+  r.scan();
+  st.screen = 'half a redraw';
+  advance(PROMPT_DEBOUNCE_MS);
+  expect(deps.show).not.toHaveBeenCalled();
+  st.screen = RESUME;
+  advance(DISMISS_DEBOUNCE_MS + PROMPT_DEBOUNCE_MS);
+  expect(deps.show).toHaveBeenCalledTimes(1);
+});

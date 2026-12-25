@@ -28,7 +28,8 @@ import { guardDirtyEditor, guardProjectEditor } from './components/artifact-view
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { PageSummary } from '../shared/pages-types';
-import { claimFirstMessage, takeFirstMessage, holdForStartingChat, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { newSendId } from './state/send-ids';
+import { claimFirstMessage, takeFirstMessage, holdForStartingChat, noteStartingPress, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
 import { sendWaitingOffScreen } from './state/waiting-send';
@@ -645,7 +646,7 @@ function AppInner() {
     if (!canPtySend(registry.find(sid), chatStore.getState().get(sid))) return false;
     if (notifyIfPtyBlocked(sid)) return false;
     // Nothing listens yet: the text would be lost, or land in a startup question.
-    if (!registry.get().started.has(sid)) { raiseNotice(sid, 'warn', 'still-starting', STILL_STARTING); return false; }
+    if (!registry.get().started.has(sid)) { raiseNotice(sid, 'warn', 'still-starting', STILL_STARTING); noteStartingPress(); return false; }
     sendClaudeCommand(sid, text, notice);
     return true;
   }, [notifyIfPtyBlocked]);
@@ -1064,7 +1065,12 @@ function AppInner() {
   }, [takeFirstList]);
 
   useWindowOwnershipFeed({ registry, firstPages, setSessionId, setMyWindowId, setWindowDirectory, setLeaderWindowId,
-    onChatLeft: (sid, draftMoved) => { forgetPendingSwitch(sid); inputBarRef.current?.releaseDraft(sid, draftMoved); },
+    onChatLeft: (sid, draftMoved) => {
+      forgetPendingSwitch(sid);
+      inputBarRef.current?.releaseDraft(sid, draftMoved);
+      const waiting = takeFirstMessage(sid); // went along with the draft (composer-draft-recovery movingDraft), or stays here as one
+      if (waiting && !draftMoved) returnWords(sid, waiting);
+    },
     onWordsArrived: (sid, words, paths) => returnWords(sid, { words, paths }) });
 
   // Flush and reload session state when connection mode changes (local ↔ remote).
@@ -1166,6 +1172,18 @@ function AppInner() {
     return refusedWhileDisconnected(!!draft && (draft.text.trim() !== '' || draft.attachments.length > 0));
   }, []);
 
+  // Something chosen from the list while the chat is still starting waits like a typed message does. False = not starting.
+  const holdPick = (sid: string, text: string, fromSearch: boolean): boolean => {
+    const chat = registry.find(sid);
+    if (!chat || !isClaudeCode(chat.provider) || registry.get().started.has(sid)) return false;
+    const sendId = newSendId();
+    if (holdForStartingChat(sid, chat.resumeSessionId ?? sid, { words: text, paths: [], sendId })) {
+      dispatch({ type: 'USER_PROMPT', sessionId: sid, content: text, timestamp: Date.now(), sendId, noTurn: true });
+      if (fromSearch) inputBarRef.current?.clearSlashSearch();
+    } else raiseNotice(sid, 'warn', 'still-starting', STILL_STARTING);
+    return true;
+  };
+
   const slashCallbacks = useMemo<DispatcherCallbacks>(() => ({
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStore.getState().get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
@@ -1195,6 +1213,7 @@ function AppInner() {
       // reading one also asks for newer limits.
       const offlineOk = isAgy ? isAgyUsageCard(entry.name) : runsWithoutConnection(entry.name, () => getUsageSnapshot(sessionId) !== null);
       if (!hint && !offlineOk && listPressRefused()) return;
+      if (!offlineOk && holdPick(sessionId, entry.name, drawerSearchMode)) return;
       // WHY only a "/" search: there the box holds just the search. From the compass it holds the person's own message.
       if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
@@ -1228,7 +1247,9 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
-      if (!runsWithoutConnection(skill.prompt, () => getUsageSnapshot(sessionId) !== null) && listPressRefused()) return;
+      if (!runsWithoutConnection(skill.prompt, () => getUsageSnapshot(sessionId) !== null)) {
+        if (listPressRefused() || holdPick(sessionId, skill.prompt, drawerSearchMode)) return;
+      }
       if (drawerSearchMode) inputBarRef.current?.clearSlashSearch();
 
       // A skill whose prompt is a slash command goes through the dispatcher. Not gated on `handled`: a prompt naming another
