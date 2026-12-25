@@ -8,10 +8,11 @@ import os from 'node:os';
 import { readProjectRegistry } from '../../src/main/sync-spaces/project-registry';
 import { setDeviceSyncProjects, startSyncSpaces, stopSyncSpaces, syncSpacesImportProject, syncSpacesStatus, syncSpacesStopProject } from '../../src/main/sync-spaces/service';
 import { serviceWorld } from './service-world';
+import { MeshProject } from '../../src/main/mesh/files/project';
 import { tmp } from './helpers';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); await W?.stopAll(); });
 const ID = 'proj-L';
 const read = (root: string, f: string): string => fs.readFileSync(path.join(root, f), 'utf8');
 const write = (root: string, f: string, text: string): void => { fs.writeFileSync(path.join(root, f), text); };
@@ -89,10 +90,11 @@ describe('a stopped project synced again', () => {
     for (const f of ['app.py', 'first.txt', 'new.txt']) expect([f, fs.existsSync(path.join(rb, f)) && read(rb, f)]).toEqual([f, fs.existsSync(path.join(ra, f)) && read(ra, f)]);
   }, 600_000);
 
-  it('one was off for the last changes, so the two differed at the Stop: asked within a minute, not after ten', async () => {
+  // (`changed`: neither lacks a file of the other's, so both first leave the join to the other)
+  it.each([['added', 'late.txt'], ['changed', 'app.py']])('one was off for the last changes (a file %s), so the two differed at the Stop: both ask', async (_how, file) => {
     const { A, ra, rb, reboot } = await pair();
     await W.stop('B');
-    write(ra, 'late.txt', 'only A has this\n'); await A.svc.sharedProject(ra)?.pump();
+    write(ra, file, 'only A has this\n'); await A.svc.sharedProject(ra)?.pump();
     await A.svc.stopFolder(ra, true);
     const B = await reboot('B');
     await W.until(async () => { await look(B); return !B.svc.projectShared(rb); }, 'B stops too', 60_000);
@@ -100,6 +102,51 @@ describe('a stopped project synced again', () => {
     await shared(A, B, ra, rb);
     const asked = async (d: Dev) => (await d.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
     await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); return (await asked(A)) && (await asked(B)); }, 'both ask', 90_000, 1000);
+  }, 600_000);
+
+  it('a device that changed nothing never asks while the other, still on, is slow to join', async () => {
+    const { A, B, ra, rb } = await pair();
+    await stopBoth(A, B, ra, rb);
+    write(rb, 'new.txt', 'new on B\n');
+    // B hears of A's history and takes a long while to do anything about it
+    let slow = true;
+    const proto = MeshProject.prototype as unknown as { integrateLocked(...a: unknown[]): Promise<unknown> };
+    const real = proto.integrateLocked;
+    vi.spyOn(proto, 'integrateLocked').mockImplementation(async function (this: { root: string }, ...a: unknown[]) { return slow && this.root === fs.realpathSync(rb) ? { updated: false, copies: [] } : real.apply(this, a); });
+    await A.svc.syncAgain(ra);
+    await W.until(async () => { await look(B); return B.svc.projectShared(rb); }, 'B shares it', 60_000, 1000);
+    const asked = async () => (await A.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
+    let everAsked = false;
+    const pumpBoth = async () => { await A.svc.sharedProject(ra)?.pump(); await B.svc.sharedProject(rb)?.pump(); everAsked ||= await asked(); };
+    await W.until(async () => { await pumpBoth(); return false; }, 'a long while', 120_000, 2000).catch(() => undefined);
+    expect(everAsked).toBe(false);
+    slow = false;
+    await W.until(async () => { await pumpBoth(); return fs.existsSync(path.join(ra, 'new.txt')); }, 'B joined', 120_000, 500);
+    expect(everAsked).toBe(false);
+  }, 600_000);
+
+  it('one side changed and that device goes off: no question, it shows as waited for, and joins when it is back', async () => {
+    const { A, B, ra, rb, reboot } = await pair();
+    await stopBoth(A, B, ra, rb);
+    write(rb, 'new.txt', 'new on B\n');
+    let off = false;   // B has said what it has, and has done nothing about A's yet
+    const proto = MeshProject.prototype as unknown as { integrateLocked(...a: unknown[]): Promise<unknown> };
+    const real = proto.integrateLocked;
+    const spy = vi.spyOn(proto, 'integrateLocked').mockImplementation(async function (this: { root: string }, ...a: unknown[]) { return !off && this.root === fs.realpathSync(rb) ? { updated: false, copies: [] } : real.apply(this, a); });
+    await A.svc.syncAgain(ra);
+    await W.until(async () => { await look(B); return B.svc.projectShared(rb); }, 'B shares it', 60_000, 1000);
+    const asked = async () => (await A.svc.projectAttention()).flatMap((p) => p.attention.map((a) => a.reason)).includes('diverged');
+    await W.until(async () => { await B.svc.sharedProject(rb)?.pump(); await A.svc.sharedProject(ra)?.pump(); return Object.keys((await A.svc.sharedProject(ra)!.status()).peers).length > 0; }, 'A has heard of B', 60_000, 1000);
+    expect(A.svc.waitingProjects()).toEqual([]);   // B is on
+    await W.stop('B'); off = true;
+    let everAsked = false;
+    await W.until(async () => { await A.svc.sharedProject(ra)?.pump(); everAsked ||= await asked(); return false; }, 'a long while', 60_000, 2000).catch(() => undefined);
+    expect(everAsked).toBe(false);
+    expect(A.svc.waitingProjects()).toEqual([{ folder: fs.realpathSync(ra), device: 'B' }]);
+    spy.mockRestore();
+    const back = await reboot('B');
+    await W.until(async () => { await look(back); await A.svc.sharedProject(ra)?.pump(); await back.svc.sharedProject(rb)?.pump(); everAsked ||= await asked(); return fs.existsSync(path.join(ra, 'new.txt')); }, 'joined', 120_000, 500);
+    expect([everAsked, A.svc.waitingProjects()]).toEqual([false, []]);
   }, 600_000);
 
   it('a press that fails to share leaves the project stopped', async () => {
@@ -204,7 +251,7 @@ describe('one of YouCoded\'s own projects (stopped by name)', () => {
       expect([(await syncSpacesStatus({ sourcePath: folder, name: 'projL' })).staysPut, (await syncSpacesStatus({ sourcePath: folder, name: 'other' })).staysPut]).toEqual([true, false]);
       // a press that ends in an error (the folder is in use; it shares nothing) leaves the name stopped
       setDeviceSyncProjects({ turnOn: async () => undefined, reconcile: async () => undefined, stopped: async () => true, again: async () => { throw new Error('cannot share'); } });
-      await syncSpacesImportProject(folder, 'projL', []);
+      expect(await syncSpacesImportProject(folder, 'projL', [])).toEqual({ ok: false, error: 'Unable to turn on sync.', path: folder });
       expect((await readProjectRegistry(personal))[0].state).toBe('stopped');
       const outside = path.join(tmp('outside-'), 'projL'); fs.mkdirSync(outside);
       expect(await syncSpacesImportProject(outside, 'projL', [outside])).toMatchObject({ ok: false });

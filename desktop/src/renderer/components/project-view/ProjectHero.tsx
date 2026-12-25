@@ -2,6 +2,7 @@
 // never truncates), path and GitHub links, description, counts, sync pill, management actions
 // and New conversation (the card's one accent button).
 import { SyncProblemMark } from '../mesh/SyncProblems';
+import { copyWords } from '../mesh/mesh-words';
 import { announce, announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
@@ -42,6 +43,8 @@ interface HeroSync {
   spaceId: string | null;
   lastSynced: string | null;
   errorMessage: string | null;
+  /** The device that is off and that this project is waiting for. */
+  waitingFor?: string | null;
   /** Handed to Report bug / Diagnose, never drawn in the box. */
   reportDetail?: string;
   // Stop syncing on this project (until Enable sync is pressed again), unlike the global "Sync is off".
@@ -247,6 +250,8 @@ export function ProjectHero({
             onDiagnose: syncMenu.choose(() => setReport({ surface: 'Projects sync', diagnose: true, ...(sync.reportDetail ? { error: sync.reportDetail } : {}) })),
           },
         }
+    : sync.waitingFor
+      ? { short: 'Waiting', tone: 'text-fg-2', box: { kind: 'waiting', detail: copyWords.waitingDetail(sync.waitingFor), onStop } }
     // Same words as the project switcher's chip.
     : sync.stopped
       ? { short: 'Not synced', tone: 'text-fg-2', box: { kind: 'stopped', onTurnOn: syncMenu.choose(onTurnOnSync) } }

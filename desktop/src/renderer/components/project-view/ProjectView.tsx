@@ -37,7 +37,7 @@ import { ProjectHero, formatFileCount, formatCount } from './ProjectHero';
 import { ProjectsEmptyCard } from './ProjectsEmptyCard';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { RemoveProjectDialog } from './RemoveProjectDialog';
-import { syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData } from '../sync-dot-state';
+import { syncDotFor, failingSave, findSpaceFor, lastSyncedLabel, type SyncStatusData, waitingOn } from '../sync-dot-state';
 import AddProjectModal from './AddProjectModal';
 import ImportProjectModal from '../ImportProjectModal';
 import { FileFilterPopover } from './FileFilterPopover';
@@ -699,6 +699,7 @@ export function ProjectView(props: ProjectViewProps) {
         reportDetail: failingSave(activeProject!.path, syncStatus)?.why,
         // A stopped project is a permanent detach and must not re-offer "Stop syncing".
         stopped: (heroSpace as any)?.state === 'stopped',
+        waitingFor: heroDot.color === 'gray' ? waitingOn(activeProject!.path, syncStatus) : null,
       }
     : null;
 

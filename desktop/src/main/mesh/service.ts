@@ -295,6 +295,8 @@ const NEWS_STEP_MS = 250;
 /** How long a moved chat's start waits for files that did not come beforehand. The screen waits longer than this plus the fetch before it (continue-wait.ts). */
 /** How long one answer waits for them before saying "not yet": inside the time the asking device listens (move-chat.ts). */
 const SIDE_FILES_ANSWER_MS = 30_000;
+/** Begins the token of a stop that only undoes a "sync it again" that came to nothing. */
+const UNDO = 'u-';
 const SIDE_AHEAD_LIMIT_MS = 4 * 60_000;
 const SIDE_AHEAD_KEPT_MS = 2 * 60_000;
 /** After a hand-over whose files were asked for beforehand: only what changed since. WHY short: the chat is here now, and a long wait could end with it moved and never started. */
@@ -2762,8 +2764,12 @@ export class MeshService {
       },
       log: this.o.log,
       port: {
-        stopsSeen: (project, folder) => this.stopsSeen(project, projectNameOf(folder)),
-        switchOnAgain: async (project, folder, at) => { await this.switchOnAgain(project, projectNameOf(folder), at); },
+        stopsSeen: async (project, folder) => (await this.stopsSeen(project, projectNameOf(folder))) ?? this.stopsKeptOn(project, projectNameOf(folder)),
+        // WHY the stops made since the press are looked at: one that only undid another device's press (UNDO) is not a person's Stop, and must not end a press still waiting its turn
+        switchOnAgain: async (project, folder, at) => {
+          const name = projectNameOf(folder); const undone = (await this.stopsSeen(project, name))?.seen.filter((t) => t.startsWith(UNDO)) ?? [];
+          await this.switchOnAgain(project, name, { seen: [...at.seen, ...undone], byName: at.byName });
+        },
         stopAgain: (project, folder, byName) => this.stopAgain(project, byName ? projectNameOf(folder) : undefined),
         chatFolder: async (chat) => { if (chat.startsWith(PROJECT_REF)) return this.#superProjects?.folderOf(chat) ?? (await this.#otherProjects?.folderOf(chat)) ?? null; const row = (await this.chats(chat)).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
         holders: async (chat) => {
@@ -3160,6 +3166,10 @@ export class MeshService {
   onFailingSaves: (() => void) | null = null;
   /** Shared project folders whose saves keep failing here. */
   failingProjects(): Array<{ folder: string; why: string }> { return [...this.#projectWatchers.values()].filter((w) => w.keepsFailing).map((w) => ({ folder: w.root, why: w.why })); }
+  /** Projects whose join is up to a device that is off (no question while it is: nothing could answer it). */
+  waitingProjects(): Array<{ folder: string; device: string }> {
+    return [...this.#sharedProjects.values()].flatMap((h) => h.project.waitingForOff().slice(0, 1).map((d) => ({ folder: h.folder, device: this.roster.activeDevices().find((x) => toHex(x.deviceId) === d)?.name ?? 'another device' })));
+  }
   async retryProject(folder: string): Promise<void> { await this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.retryNow(); }
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
@@ -3242,7 +3252,7 @@ export class MeshService {
     const real = await realOrResolved(folder);
     const id = (await this.#projectIds.lookup(real)) ?? this.heldAt(real)?.id;
     if (id === undefined || INTERNAL_PROJECT_IDS.has(id)) return false;
-    if (everywhere && (tokens.length || !(await this.stoppedById(id)))) await this.setSetting(stopKey(id), 'stops', (tokens.length ? tokens : [randomBytes(8).toString('hex')]).join(' '));
+    if (everywhere && (tokens.length || !liveStops(await this.settingsOf(stopKey(id))).some((t) => !t.startsWith(UNDO)))) await this.setSetting(stopKey(id), 'stops', (tokens.length ? tokens : [randomBytes(8).toString('hex')]).join(' '));
     const run = this.#reconciling.then(() => this.stopHere(real, !everywhere));
     this.#reconciling = run.catch(() => undefined); // benign: the caller gets the failure from `run`
     await run;
@@ -3287,11 +3297,29 @@ export class MeshService {
     const lift = (at.seen.length ? at.seen : [randomBytes(8).toString('hex')]).join(' ');
     await this.setSetting(stopKey(id), 'onAgain', lift);
     if (name !== undefined && at.byName) await this.setSetting(projectKey(name), 'onAgain', lift);
+    await this.setSetting(this.keepingKey(id), 'keeping', lift);
     return true;
   }
-  /** A "sync it again" that came to nothing: a new stop, under the name too when the name was stopped. */
+  private keepingKey(id: string, device = this.status().deviceId): string { return `${stopKey(id)}:${device}`; }
+  /** The stops other devices have switched off and not taken back. */
+  private async keptByOthers(id: string): Promise<string[]> {
+    const self = this.status().deviceId;
+    const others = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== self);
+    return (await Promise.all(others.map(async (h) => tokensOf((await this.settingsOf(this.keepingKey(id, h))).keeping)))).flat();
+  }
+  /** A press made after another device's already lifted the stop: this one holds the same stops off, so that one taken back does not end both. */
+  private async stopsKeptOn(id: string, name?: string): Promise<StopsSeen | null> {
+    const seen = [...new Set(await this.keptByOthers(id))];
+    if (seen.length === 0) return null;
+    const byName = name !== undefined && tokensOf((await this.settingsOf(projectKey(name))).onAgain).some((t) => seen.includes(t));
+    return { seen, byName };
+  }
+  /** A "sync it again" that came to nothing: a new stop, under the name too when the name was stopped. Not while another device still holds the same stops off: the last to give up stops it. */
   private async stopAgain(id: string, name?: string): Promise<void> {
-    const token = randomBytes(8).toString('hex');
+    const mine = tokensOf((await this.settingsOf(this.keepingKey(id))).keeping);
+    await this.setSetting(this.keepingKey(id), 'keeping', '');
+    if ((await this.keptByOthers(id)).some((t) => mine.includes(t))) return;
+    const token = UNDO + randomBytes(8).toString('hex');
     await this.setSetting(stopKey(id), 'stops', token);
     if (name !== undefined) await this.setSetting(projectKey(name), 'stops', token);
   }

@@ -586,6 +586,7 @@ export async function syncSpacesStatus(asked?: { sourcePath: string; name: strin
     mesh: meshEntries(byName),
     // Shared with other devices and failing to save here, over and over.
     failing: deviceSync?.failing?.() ?? [],
+    waiting: deviceSync?.waiting?.() ?? [],
     // Removed projects and where their GitHub backup is (Backup & Sync lists them).
     removed: [...removedNames].sort().map((name) => ({
       name,
@@ -791,7 +792,7 @@ export async function syncSpacesSyncNowAwaited(spaceId: string, timeoutMs: numbe
 
 // ---- device sync (the Mesh) and projects -----------------------------------------------------------------------------------
 // WHY set from outside: after the switch the Mesh keeps projects in step and this module only backs them up; it cannot import the running Mesh.
-export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
+export interface DeviceSyncProjects { turnOn(folder: string): Promise<unknown>; reconcile(): Promise<void>; failing?(): Array<{ folder: string; why: string }>; waiting?(): Array<{ folder: string; device: string }>; retry?(folder: string): Promise<void>; stop?(folder: string, everywhere: boolean, tokens?: string[]): Promise<boolean>; stopped?(folder: string): Promise<boolean>; again?(folder: string): Promise<boolean>; removed?(folder: string): Promise<boolean>; stoppedByName?(name: string): Promise<boolean> }
 let deviceSync: DeviceSyncProjects | null = null;
 const MESH_SPACE = 'mesh:';
 const deviceSyncFailed = (cause: unknown): void => reportFailure({ what: 'keep a project in step with the other devices (the next start tries again)', cause, where: 'sync-spaces.device-sync' });
@@ -857,6 +858,8 @@ async function projectNameConflict(name: string): Promise<string | null> {
 // DRAFT (needs the owner's approval before it is shown as final copy): "This folder is already kept in sync another way, so it can't also be added here."
 // Until approved, the failure is the general, non-committal sentence below (it asserts no cause).
 const MESH_OWNS_ERROR = 'Unable to add this project.';
+// DRAFT, as above.
+const TURN_ON_ERROR = 'Unable to turn on sync.';
 async function meshOwns(folder: string): Promise<boolean> {
   const real = await fs.promises.realpath(folder).catch(() => path.resolve(folder) /* benign: a folder that does not exist yet is compared by its written path */);
   if (overlapsMeshRoot(real) || overlapsMeshRoot(path.resolve(folder))) return true;
@@ -901,13 +904,14 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   // WHY the name's stop is lifted only once the press has worked: one that ends in an error must leave the project stopped everywhere
   const liftName = stopped && path.basename(sourcePath) === name;
-  const onAgain = async (folder: string): Promise<void> => {
-    try { await deviceSync?.again?.(folder); } catch (cause) { deviceSyncFailed(cause as Error); return; }
+  const onAgain = async (folder: string): Promise<boolean> => {
+    try { await deviceSync?.again?.(folder); } catch (cause) { reportFailure({ what: 'turn sync back on for a stopped project', cause, where: 'sync-spaces.device-sync' }); return false; }
     if (liftName && roots) { await setProjectOnAgain(roots.personalRoot, name); await pushPersonal(); }
+    return true;
   };
   // already where a synced project lives: nothing to move
   if (inPlace) {
-    await onAgain(sourcePath);
+    if (!(await onAgain(sourcePath))) return { ok: false as const, error: TURN_ON_ERROR, path: sourcePath };
     broadcast({ type: 'projects-changed', spaceId: 'projects' });
     return { ok: true as const, path: sourcePath, warnings: [] as string[] };
   }
@@ -919,7 +923,8 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
     youcodedRoot: roots.youcodedRoot,
   });
   if (result.ok) registerProject(name, result.path);
-  if (result.ok && stopped) await onAgain(result.path);
+  // WHY with the new path: the folder has already moved, so Try again has to start from where it is now
+  if (result.ok && stopped && !(await onAgain(result.path))) { broadcast({ type: 'projects-changed', spaceId: 'projects' }); return { ok: false as const, error: TURN_ON_ERROR, path: result.path, warnings: result.warnings }; }
   if (result.ok && oldPullOff) await turnOnAfterSwitch(result.path);
   else if (result.ok && engine && roots) {
     const space = roots.spaces().find(s => s.id === `project:${name}`);

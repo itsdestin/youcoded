@@ -16,15 +16,15 @@ import { liveStops } from '../../src/main/mesh/control/settings';
 import { tmp } from './helpers';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); await W?.stopAll(); });
 const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64'; const CHAT = `claude-code:${SESSION}`;
 
 // WHY a short quiet time: the folder watch (what starts a round after a save) is real, so the test waits on the file itself; the production default is 1 s
 const WATCH = { debounceMs: 100, maxWaitMs: 400 };
 /** Wait on a condition while the world's relay and clock run, in real time slices: edits travel by the folder watch, never by a hand-driven round. */
 const live = (cond: () => boolean | Promise<boolean>, what: string): Promise<void> => vi.waitFor(async () => { await W.until(cond, what, 3_000, 500); }, { timeout: 90_000, interval: 300 });
-async function setup(extra: Record<string, unknown> = {}, holder: Record<string, unknown> = {}) {
-  W = serviceWorld(['A', 'B'], { files: true });
+async function setup(extra: Record<string, unknown> = {}, holder: Record<string, unknown> = {}, names = ['A', 'B']) {
+  W = serviceWorld(names, { files: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
   const A = await W.boot('A', { ...holder, homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { ...extra, homeFolder: os.homedir(), projectWatch: WATCH, projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
   await A.svc.createSet(); await W.pair('A', 'B');
@@ -112,6 +112,64 @@ describe('copy a chat\'s project through two real services', () => {
     const stops = async (d: typeof A) => liveStops(await d.svc.settingsOf(`rec:project:id:${facts.facts.project}`)).length;
     await live(async () => (await stops(A)) > 0 && (await stops(B)) > 0, 'both say stopped');
     await live(async () => { await A.svc.reconcileSyncedProjects(); return !A.svc.projectShared(folderA); }, 'the holder lets it go');
+  });
+
+  it.each(['pressed together', 'pressed after the first was heard', 'and then the other too', 'while the other is still in line'])('two devices turn a stopped project on, %s: one Cancel does not stop it for the other', async (how) => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n');
+    const off = { oldSyncTwoWay: () => false, syncedProjects: async () => ({ on: [], off: [], all: [] }) };
+    const { A, B } = await setup({}, off, ['A', 'B', 'C']);
+    const homeC = tmp('homeC-');
+    const C = await W.boot('C', { homeFolder: homeC, projectWatch: WATCH, projectIsHere: async (p) => p.startsWith(homeC) && fs.existsSync(p) });
+    await W.pair('A', 'C');
+    await W.until(() => B.svc.status().rosterCount >= 4 && C.svc.status().rosterCount >= 4, 'all know all', 60_000);
+    await A.svc.chatFeedPoke();
+    await W.until(async () => !!(await C.svc.chats()).find((x) => x.chatId === CHAT), 'C lists the chat', 30_000);
+    const online = [B.svc.status().deviceId, C.svc.status().deviceId]; (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => online;
+    for (const d of [B, C]) (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A.svc.status().deviceId];
+    await A.svc.shareFolder(folderA);
+    await A.svc.stopFolder(folderA, true);
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'B\'s question');
+    if (!facts.ok) throw new Error('no facts');
+    expect((await settle(C.svc.fetchProjectFacts(CHAT), 'C\'s question')).ok).toBe(true);
+    const key = `rec:project:id:${facts.facts.project}`;
+    const events: Record<'B' | 'C', FetchEvent[]> = { B: [], C: [] };
+    B.svc.onFetchEvent((e) => events.B.push(e)); C.svc.onFetchEvent((e) => events.C.push(e));
+    // WHY held at the check: both copies must still be under way when it is cancelled (the pieces of these tiny files arrive at once)
+    let release = (): void => {}; const gate = new Promise<void>((r) => { release = r; }); let held = 0;
+    const adopt = MeshProject.prototype.adoptWholeBundle;
+    vi.spyOn(MeshProject.prototype, 'adoptWholeBundle').mockImplementation(async function (this: MeshProject, ...args) { held++; await gate; return adopt.apply(this, args); });
+    const bJob = await settle(B.svc.fetchProject(CHAT), 'B\'s press');
+    if (how === 'pressed after the first was heard') await live(async () => liveStops(await C.svc.settingsOf(key)).length === 0, 'C hears B switched it on');
+    // C's turn comes only after B has given up: its second look at the stops (the first is the press) is held until then
+    let cTurn = (): void => {};
+    if (how === 'while the other is still in line') {
+      const gateC = new Promise<void>((r) => { cTurn = r; }); let looks = 0;
+      const see = C.svc.stopsSeen.bind(C.svc);
+      vi.spyOn(C.svc, 'stopsSeen').mockImplementation(async (...a) => { if (++looks === 2) await gateC; return see(...a); });
+    }
+    const cJob = await settle(C.svc.fetchProject(CHAT), 'C\'s press');
+    if (!bJob.ok || !cJob.ok) throw new Error('not started');
+    await W.until(() => held >= (how === 'and then the other too' ? 2 : 1), 'the files have arrived', 120_000);
+    await W.until(() => false, 'the two hear of each other', 2_000, 500).catch(() => undefined);
+    B.svc.cancelFetch(bJob.job);
+    if (how === 'and then the other too') C.svc.cancelFetch(cJob.job);
+    release();
+    const ended = (d: 'B' | 'C') => events[d].find((e) => e.type === 'done' || e.type === 'failed');
+    await W.until(() => !!ended('B'), 'B ends', 120_000);
+    expect(ended('B')?.type).toBe('failed');
+    if (how === 'while the other is still in line') { await live(async () => liveStops(await C.svc.settingsOf(key)).length > 0, 'C hears B gave up'); cTurn(); }
+    if (how === 'and then the other too') {
+      await W.until(() => !!ended('C'), 'C ends', 120_000);
+      await live(async () => liveStops(await A.svc.settingsOf(key)).length > 0, 'stopped again');
+      await live(async () => { await A.svc.reconcileSyncedProjects(); return !A.svc.projectShared(folderA); }, 'the holder lets it go');
+      return;
+    }
+    await A.svc.reconcileSyncedProjects();
+    await W.until(() => !!ended('C'), 'C ends', 120_000);
+    expect(ended('C')).toMatchObject({ type: 'done', syncing: true });
+    await live(async () => liveStops(await A.svc.settingsOf(key)).length === 0, 'it stays on');
+    await A.svc.reconcileSyncedProjects();
+    expect(A.svc.projectShared(folderA)).toBe(true);
   });
 
   it('a stopped project\'s copy cut by quitting is not a cancel: it stays switched on', async () => {

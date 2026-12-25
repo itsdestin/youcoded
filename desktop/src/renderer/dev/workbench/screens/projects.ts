@@ -54,6 +54,12 @@ export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/remove/missing', 'dialog'), params: { projects: 'many' } },
   pr('projects/add', 'dialog'),
   pr('projects/turn-on-sync', 'dialog'),
+  { ...pr('projects/turn-on-sync#failed', 'dialog'), params: { turnon: 'fail' }, open: [{ do: 'click', target: { role: 'button', label: 'Enable sync' } }], mark: 'projects/turn-on-sync' },
+  { ...pr('projects#waiting', 'view'), params: { sync: 'waiting' }, open: ['Sync status: Waiting'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects/switcher#waiting', 'dialog'), params: { sync: 'waiting' }, mark: 'projects/switcher', waitMs: 800 },
+  { ...pr('projects/turn-on-sync#failed-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { turnon: 'fail', platform: 'android' }, open: [{ do: 'click', target: { role: 'button', label: 'Enable sync' } }], mark: 'projects/turn-on-sync' },
+  { ...pr('projects#waiting-phone', 'view'), viewport: { width: 390, height: 844 }, params: { sync: 'waiting', platform: 'android' }, open: ['Sync status: Waiting'], mark: 'projects', waitMs: 600 },
+  { ...pr('projects/switcher#waiting-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'waiting', platform: 'android' }, mark: 'projects/switcher', waitMs: 800 },
   pr('projects/files/folder/docs', 'view'),
   { ...pr('projects/files/folder/Locked', 'view', 'error-state'), params: { filesLocked: '1' } },
   // A large file of a synced project that is not on this device (flat list: its folder is elsewhere).
